@@ -1,0 +1,37 @@
+name: Generate reviewed frontend security lock
+on:
+  push:
+    branches: [security/generate-frontend-release-lock]
+permissions:
+  contents: read
+concurrency:
+  group: security-lock-generation
+  cancel-in-progress: true
+jobs:
+  generate:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/security/generate-frontend-release-lock'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.7
+          run_install: false
+      - name: Generate lockfile from registry
+        working-directory: frontend
+        run: pnpm install --lockfile-only --ignore-scripts
+      - name: Record generated patch for review
+        run: |
+          git diff -- frontend/pnpm-lock.yaml
+          sha256sum frontend/pnpm-lock.yaml
+      - name: Verify frozen dependency audit
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm audit --audit-level low
