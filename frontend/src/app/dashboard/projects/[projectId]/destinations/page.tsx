@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { DestinationManager } from "@/components/destination-manager";
 import { djangoFetch } from "@/lib/backend";
-import { destinationPageNumber, parseDestinationPage } from "@/lib/destination-pages";
+import { destinationPageNumber, parseDestinationPage, parseDestinationCapacity, type DestinationCapacity } from "@/lib/destination-pages";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { sessionToken } from "@/lib/session";
 import type { Destination, PageResult, Project } from "@/lib/types";
@@ -25,6 +25,7 @@ export default async function DestinationsPage({
   const apiOrigin = docsApiBaseUrl().catch(() => null);
   let project: Project;
   let destinations: PageResult<Destination>;
+  let capacity: DestinationCapacity | null = null;
   const root = "/dashboard/projects/" + projectId + "/destinations";
   try {
     const [projectResponse, listResponse] = await Promise.all([
@@ -49,6 +50,7 @@ export default async function DestinationsPage({
     const parsed = parseDestinationPage(listData, page);
     if (!parsed) throw new Error("Invalid destination page");
     destinations = parsed;
+    capacity = parseDestinationCapacity(listResponse.headers);
   } catch (error) {
     if (error && typeof error === "object" && "digest" in error) throw error;
     return (
@@ -79,6 +81,7 @@ export default async function DestinationsPage({
         projectId={projectId}
         pagination={{ page, count: destinations.count }}
         initial={destinations.results}
+        initialCapacity={capacity}
         canManage={canManage}
         reachabilityRequired={project.destination_reachability}
         atomicContractAvailable={project.atomic_destination_contract === true}
