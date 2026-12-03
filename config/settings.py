@@ -396,6 +396,12 @@ HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR = env_optional_int(
     "HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR",
 )
 
+# Blank preserves existing paid-plan project capacity until an explicit rollout.
+HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT = env_optional_int("HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT")
+HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT = env_optional_int("HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT")
+for _project_limit in (HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT, HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT):
+    if _project_limit is not None and _project_limit < 1:
+        raise ImproperlyConfigured("Paid active project limits must be positive or blank.")
 
 # Hookstride launch pricing is non-secret configuration. Currency is GHS,
 # amounts are in pesewas and payments are prepaid through Paystack.
