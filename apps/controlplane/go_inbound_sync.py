@@ -10,7 +10,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Q
 
 from apps.ingress.models import EventRoute, IncomingSource
-from apps.ingress.route_conditions import validate_conditions
+from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 
 logger = logging.getLogger(__name__)
 
@@ -46,12 +46,15 @@ def seal_managed_sources(project_id, key):
     ).filter(
         ~Q(source__provider="shopify") | Q(event_pattern__in=("*", "shopify.event")),
     ).order_by("source_id", "event_pattern", "endpoint_id")
+    source_by_id = {source.id: source for source in sources}
     by_source = {}
     for source, pattern, destination, conditions in routes.values_list(
         "source_id", "event_pattern", "endpoint_id", "conditions",
     ):
         route = {"event_pattern": pattern, "destination": str(destination)}
         if conditions:
+            if not advanced_route_available(source_by_id[source]):
+                continue
             # Never discard a typed predicate or downgrade it to an unconditional
             # route. An old data-plane binary rejects the new object safely.
             route["conditions"] = validate_conditions(conditions)
