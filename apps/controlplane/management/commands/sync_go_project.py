@@ -9,7 +9,8 @@ from django.db import DatabaseError
 from apps.controlplane.go_delivery_sync import delivery_config_key
 from apps.controlplane.go_history_key import history_key_digest
 from apps.controlplane.go_inbound_sync import inbound_config_key
-from apps.controlplane.go_project_sync import ProjectSyncConflict, sync_project
+from apps.controlplane.go_project_sync import PROJECT_UNAVAILABLE, ProjectSyncConflict, sync_project
+from apps.webhooks.models import Project
 
 MAX_PROJECTS = 200
 
@@ -18,19 +19,34 @@ class Command(BaseCommand):
     help = "Refresh the Go intake configuration for explicitly selected staging projects."
 
     def add_arguments(self, parser):
-        scope = parser.add_mutually_exclusive_group(required=True)
+        scope = parser.add_mutually_exclusive_group()
         scope.add_argument("--project", type=UUID)
         scope.add_argument("--projects", help="Comma-separated staging project UUIDs")
         parser.add_argument("--enable-delivery", action="store_true")
+        parser.add_argument("--allow-idle", action="store_true", help=(
+            "Staging reconciliation may succeed with no selected or active project."
+        ))
 
     def handle(self, *args, **options):
         dsn = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL", "").strip()
         if not dsn:
             raise CommandError("Set HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL.") from None
 
-        project_ids, history_keys = self.project_configuration(
-            options["project"], options["projects"],
-        )
+        allow_idle = options["allow_idle"]
+        empty_scope = options["project"] is None and options["projects"] is None
+        if empty_scope:
+            if not allow_idle:
+                raise CommandError("Specify --project or --projects.")
+            if (
+                os.environ.get("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN")
+                or os.environ.get("HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS") not in (None, "", "{}")
+            ):
+                raise CommandError("Clear project history tokens before selecting idle mode.")
+            project_ids, history_keys = [], {}
+        else:
+            project_ids, history_keys = self.project_configuration(
+                options["project"], options["projects"],
+            )
         try:
             encoded_inbound = os.environ.get("HOOKSTRIDE_GO_INBOUND_CONFIG_KEY", "")
             inbound_key = inbound_config_key(encoded_inbound) if encoded_inbound else None
@@ -47,6 +63,16 @@ class Command(BaseCommand):
         connection_options = {"password": password} if password else {}
         try:
             with psycopg.connect(dsn, connect_timeout=5, **connection_options) as target:
+                if empty_scope:
+                    try:
+                        # An empty registry is healthy only when both schemas are reachable.
+                        Project.objects.exists()
+                        target.execute(
+                            "SELECT id, config_expires_at FROM hookstride_data.projects LIMIT 0"
+                        )
+                    except (DatabaseError, psycopg.Error):
+                        raise CommandError("Go idle configuration database check failed.") from None
+                    self.stdout.write("Go configuration reconciled: no selected projects.")
                 for project_id in project_ids:
                     try:
                         with target.transaction():
@@ -62,6 +88,12 @@ class Command(BaseCommand):
                         )
                         continue
                     if result.disabled_reason:
+                        if allow_idle and result.disabled_reason == PROJECT_UNAVAILABLE:
+                            # sync_project has already committed the scoped deactivation.
+                            self.stdout.write(
+                                f"Go project {project_id} unavailable; left disabled."
+                            )
+                            continue
                         failures.append(result.disabled_reason)
                         continue
                     refreshed += 1

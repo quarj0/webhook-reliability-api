@@ -13,6 +13,8 @@ from apps.controlplane.go_inbound_sync import seal_managed_sources, sync_inbound
 from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
+PROJECT_UNAVAILABLE = "The Django project is missing or inactive."
+
 
 @dataclass(frozen=True)
 class IntakeConfiguration:
@@ -43,7 +45,7 @@ def read_configuration(
             .first()
         )
         if not project:
-            return IntakeConfiguration(disabled_reason="The Django project is missing or inactive.")
+            return IntakeConfiguration(disabled_reason=PROJECT_UNAVAILABLE)
 
         if (
             ProjectSubscription.objects.filter(project_id=project_id)

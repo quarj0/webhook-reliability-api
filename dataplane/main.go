@@ -105,10 +105,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	managedSources, err := configureManagedInbound(
-		reader, os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"),
-		os.Getenv("HOOKSTRIDE_GO_INBOUND_CONFIG_KEY"),
-	)
+	pilot := os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID")
+	managedKey := os.Getenv("HOOKSTRIDE_GO_INBOUND_CONFIG_KEY")
+	idleSelection := os.Getenv("HOOKSTRIDE_GO_ALLOW_IDLE_WORKER") == "1" &&
+		pilot == "" && os.Getenv("HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS") == ""
+	if idleSelection {
+		managedKey = ""
+	}
+	managedSources, err := configureManagedInbound(reader, pilot, managedKey)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -140,7 +144,7 @@ func main() {
 		Addr: listen,
 		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
 			publicManagedIngress: os.Args[1] == "serve-public-ingress",
-			publicProjectAPI:     os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
+			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:            admission,
 			destinationHealthReader: postgresStore{metrics},

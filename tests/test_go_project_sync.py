@@ -248,6 +248,49 @@ def test_django_configuration_controls_go_intake(staging_project, go_intake, set
 
 
 @pytest.mark.django_db(transaction=True)
+def test_staging_idle_reconciliation_preserves_fail_closed_admission(
+    staging_project, go_intake, monkeypatch,
+):
+    client, dsn = go_intake
+    project = staging_project()
+    _, raw = APIKey.issue(project=project, name="Idle test")
+    endpoint = Endpoint.objects.create(
+        project=project, name="Test", url="https://example.com"
+    )
+    call_command("sync_go_project", project=project.pk)
+    project.is_active = False
+    project.save(update_fields=["is_active"])
+    call_command("sync_go_project", project=project.pk, allow_idle=True)
+    response = client.post(
+        "/api/v1/events/",
+        headers={"Authorization": f"Bearer {raw}", "Idempotency-Key": "idle"},
+        json={"endpoint": str(endpoint.pk), "event_type": "staging.test", "payload": {}},
+    )
+    assert response.status_code == 401
+    unknown = uuid4()
+    call_command("sync_go_project", project=unknown, allow_idle=True)
+    with psycopg.connect(dsn) as target:
+        assert target.execute(
+            "SELECT active FROM hookstride_data.projects WHERE id = %s", (project.pk,),
+        ).fetchone() == (False,)
+        assert target.execute(
+            "SELECT id FROM hookstride_data.projects WHERE id = %s", (unknown,),
+        ).fetchone() is None
+
+    project.is_active = True
+    project.save(update_fields=["is_active"])
+    ProjectSubscription.objects.create(project=project, plan_code="flex", provider="direct")
+    with pytest.raises(CommandError, match="paid plan"):
+        call_command("sync_go_project", project=project.pk, allow_idle=True)
+
+    monkeypatch.delenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", raising=False)
+    monkeypatch.delenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS", raising=False)
+    with pytest.raises(CommandError, match="Specify --project"):
+        call_command("sync_go_project")
+    call_command("sync_go_project", allow_idle=True)
+
+
+@pytest.mark.django_db(transaction=True)
 def test_bounded_multi_project_sync_refreshes_independently(
     staging_project, go_intake, monkeypatch,
 ):

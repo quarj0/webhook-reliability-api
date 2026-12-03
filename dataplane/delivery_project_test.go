@@ -146,3 +146,21 @@ func TestProjectWorkerDeliversSignedFanoutAndPreservesDeferredJobs(t *testing.T)
 	runClaim(t, ctx, worker, false)
 	checkAttempt(t, ctx, pool, accepted[1].ID, 1, http.StatusNoContent, "delivered", "delivered")
 }
+
+func TestStagingIdleDeliveryScope(t *testing.T) {
+	projects, err := stagingDeliveryProjects("", "", true)
+	if err != nil || len(projects) != 0 {
+		t.Fatal("idle scope must contain no projects")
+	}
+	if _, err := stagingDeliveryProjects("", "", false); err == nil {
+		t.Fatal("strict worker accepted empty scope")
+	}
+	if _, err := stagingDeliveryProjects("invalid", "", true); err == nil {
+		t.Fatal("idle mode accepted invalid project scope")
+	}
+	const project = "11111111-1111-1111-1111-111111111111"
+	projects, err = stagingDeliveryProjects(project, "", true)
+	if err != nil || len(projects) != 1 || projects[0] != project {
+		t.Fatal("idle mode changed explicit project scope")
+	}
+}
