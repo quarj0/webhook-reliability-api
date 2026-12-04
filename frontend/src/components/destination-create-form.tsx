@@ -219,7 +219,8 @@ export function DestinationCreateForm({
       onCreated(data.destination, data.signing_secret, confirmed);
       setCredential("");
       setName("");
-      setUrl("");
+      setHTTPSURL("");
+      setTunnelURL("");
       setProbe(undefined);
     } catch {
       setCredential("");
