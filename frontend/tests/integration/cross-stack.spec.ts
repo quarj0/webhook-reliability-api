@@ -212,8 +212,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const currency = page.getByRole("combobox", { name: "Display currency" });
   await expect(currency).toBeVisible();
   await currency.selectOption("USD");
-  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
-  await expect(page.getByText("Estimated · charged GHS 99.00", { exact: true })).toBeVisible();
+  await expect(page.getByText("≈ USD 15.92", { exact: true })).toBeVisible();
+  await expect(page.getByText("Estimated · charged GHS 199.00", { exact: true })).toBeVisible();
   await page.reload();
   await expect(currency).toHaveValue("USD");
   let checkoutBody: unknown;
@@ -222,7 +222,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     await route.fulfill({ status: 503, json: { detail: "Test checkout unavailable" } });
   });
   page.once("dialog", async dialog => {
-    expect(dialog.message().replace(/\s/g, " ")).toContain("The charge is GHS 99.00");
+    expect(dialog.message().replace(/\s/g, " ")).toContain("The charge is GHS 199.00");
     await dialog.accept();
   });
   await page.getByRole("button", { name: "Choose Team" }).click();
