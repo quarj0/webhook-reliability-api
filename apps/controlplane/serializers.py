@@ -3,6 +3,8 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.text import slugify
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.webhooks.models import APIKey, Project
@@ -158,6 +160,7 @@ class ControlProjectSerializer(serializers.ModelSerializer):
     destination_reachability = serializers.SerializerMethodField()
     event_api_origin = serializers.SerializerMethodField()
     atomic_destination_contract = serializers.SerializerMethodField()
+    workspace_plan_features = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
@@ -174,6 +177,7 @@ class ControlProjectSerializer(serializers.ModelSerializer):
             "destination_reachability",
             "event_api_origin",
             "atomic_destination_contract",
+            "workspace_plan_features",
             "created_at",
         ]
 
@@ -190,6 +194,15 @@ class ControlProjectSerializer(serializers.ModelSerializer):
         from apps.destinations.capabilities import atomic_destination_contract_available
 
         return atomic_destination_contract_available(obj)
+
+    @extend_schema_field(OpenApiTypes.OBJECT)
+    def get_workspace_plan_features(self, obj):
+        from apps.billing.workspace_entitlements import workspace_plan_features
+
+        by_workspace = self.context.setdefault("plan_features_by_workspace", {})
+        if obj.account_id not in by_workspace:
+            by_workspace[obj.account_id] = workspace_plan_features(obj.account_id)
+        return by_workspace[obj.account_id]
 
     def get_event_api_origin(self, obj: Project) -> str:
         from apps.events.go_history import uses_go_history

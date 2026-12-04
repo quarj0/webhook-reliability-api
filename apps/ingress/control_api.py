@@ -228,7 +228,9 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 "go_custom_enabled": bool(shopify_origin),
                 "sources": [
                     _source_dict(src, shopify_origin)
-                    for src in IncomingSource.objects.filter(project=project)
+                    for src in IncomingSource.objects.filter(
+                        project=project,
+                    ).select_related("project")
                 ],
                 "ingest_path": "/ingest/v1/<source_id>/",
                 "capacity": ingress_capacity(project, "source"),
@@ -423,7 +425,10 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
                     endpoint__project=project,
                     is_active=True,
                 )
-                if not route.source.uses_go or not advanced_route_available(route.source):
+                conditions = serializer.validated_data["conditions"]
+                if not route.source.uses_go or (
+                    conditions and not advanced_route_available(route.source)
+                ):
                     raise ValidationError({
                         "conditions": "Advanced conditions are unavailable for this source.",
                     })
@@ -437,7 +442,7 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
                     raise ValidationError({
                         "event_pattern": "Use * or shopify.event for Shopify routing.",
                     })
-                route.conditions = serializer.validated_data["conditions"]
+                route.conditions = conditions
                 route.save(update_fields=["conditions"])
         except IntegrityError:
             raise ValidationError("This route already exists.") from None

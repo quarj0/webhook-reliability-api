@@ -8,6 +8,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
+from apps.billing.workspace_entitlements import require_plan_feature
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.events import go_history
@@ -78,6 +79,7 @@ class DestinationRecoveryHealthView(ControlPlaneAuthenticatedView):
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
         if not go_history.uses_go_history(project):
             raise Http404
+        require_plan_feature(project, "advanced_recovery")
         value = go_history._read(project, f"destinations/{endpoint.pk}/health/", event=True)
         snapshot = validate_snapshot(value, project.pk, endpoint.pk)
         # The authoritative control-plane pause takes precedence over an

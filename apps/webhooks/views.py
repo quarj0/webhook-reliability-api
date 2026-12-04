@@ -15,7 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.billing.workspace_entitlements import lock_workspace
+from apps.billing.workspace_entitlements import lock_workspace, require_plan_feature
 
 from .acceptance_receipts import active_receipts, compact_receipt, payload_digest
 from .allowances import usage_snapshot
@@ -346,6 +346,8 @@ class DeliveryWindowMetricsView(APIView):
                 {"days": ["Choose a window of 1, 7, or 30 days."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if raw_days == "30":
+            require_plan_feature(request.auth.project, "advanced_analytics")
 
         return Response(
             delivery_window_snapshot(project=request.auth.project, days=int(raw_days))

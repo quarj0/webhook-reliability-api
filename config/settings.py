@@ -438,6 +438,9 @@ HOOKSTRIDE_FLEX_ACTIVE_API_KEY_LIMIT = env_optional_int("HOOKSTRIDE_FLEX_ACTIVE_
 # Blank preserves existing paid-plan project capacity until an explicit rollout.
 HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT = env_optional_int("HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT")
 HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT = env_optional_int("HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT")
+HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = env_optional_bool(
+    "HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED", False,
+)
 for _project_limit in (HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT, HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT):
     if _project_limit is not None and _project_limit < 1:
         raise ImproperlyConfigured("Paid active project limits must be positive or blank.")

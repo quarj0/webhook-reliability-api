@@ -1,0 +1,67 @@
+"""Approved tier entitlements for the staged rollout. Ops drafts are separate."""
+
+from django.conf import settings
+
+POLICY_VERSION = 1
+
+# Keep purchases and historical allowances in the existing billing records.
+# These ceilings govern new resource admissions and never multiply on renewal.
+RESOURCE_LIMITS = {
+    "free": {
+        "active_projects": 1,
+        "active_api_keys": 3,
+        "active_destinations": 3,
+        "active_sources": 2,
+        "active_routes": 5,
+        "reference_bindings": 100,
+        "registration_keys": 1,
+    },
+    "flex": {
+        "active_projects": 3,
+        "active_api_keys": 10,
+        "active_destinations": 10,
+        "active_sources": 5,
+        "active_routes": 25,
+        "reference_bindings": 1000,
+        "registration_keys": 3,
+    },
+    "team": {
+        "active_projects": 10,
+        "active_api_keys": 25,
+        "active_destinations": 25,
+        "active_sources": 15,
+        "active_routes": 100,
+        "reference_bindings": 10000,
+        "registration_keys": 10,
+    },
+}
+
+FEATURE_PLANS = {
+    "advanced_routing": frozenset({"flex", "team"}),
+    "payload_transformations": frozenset({"flex", "team"}),
+    "slack_alerts": frozenset({"flex", "team"}),
+    "paid_notification_credits": frozenset({"flex", "team"}),
+    "custom_webhook_alerts": frozenset({"team"}),
+    "advanced_recovery": frozenset({"team"}),
+    "advanced_analytics": frozenset({"team"}),
+}
+
+
+def plan_resource_limits(resource, setting_suffix):
+    limits = {
+        plan: getattr(settings, f"HOOKSTRIDE_{plan.upper()}_{setting_suffix}", None)
+        for plan in RESOURCE_LIMITS
+    }
+    if not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
+        return limits
+    for plan, configured in limits.items():
+        approved = RESOURCE_LIMITS[plan][resource]
+        limits[plan] = approved if configured is None else min(approved, configured)
+    return limits
+
+
+def active_project_limits():
+    return {
+        **plan_resource_limits("active_projects", "ACTIVE_PROJECT_LIMIT"),
+        "free": RESOURCE_LIMITS["free"]["active_projects"],
+    }

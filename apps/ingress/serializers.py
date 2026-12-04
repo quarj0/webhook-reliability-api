@@ -7,6 +7,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
+from apps.billing.workspace_entitlements import require_plan_feature
 from apps.webhooks.models import Endpoint
 
 from .delivery_contracts import InvalidDeliveryContract, validate_field_map
@@ -371,6 +372,8 @@ class EndpointDeliveryContractSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         credential = validated_data.pop("credential", "")
         contract = EndpointDeliveryContract(**validated_data)
+        if contract.payload_format != EndpointDeliveryContract.Format.ENVELOPE:
+            require_plan_feature(contract.endpoint.project, "payload_transformations")
         if contract.auth_mode != EndpointDeliveryContract.Authentication.SIGNED:
             contract.set_credential(credential)
         contract.save()
@@ -378,6 +381,12 @@ class EndpointDeliveryContractSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         credential = validated_data.pop("credential", None)
+        payload_format = validated_data.get("payload_format", instance.payload_format)
+        field_map = validated_data.get("field_map", instance.field_map)
+        if payload_format != EndpointDeliveryContract.Format.ENVELOPE and (
+            payload_format != instance.payload_format or field_map != instance.field_map
+        ):
+            require_plan_feature(instance.endpoint.project, "payload_transformations")
         for field, value in validated_data.items():
             setattr(instance, field, value)
         if instance.auth_mode == EndpointDeliveryContract.Authentication.SIGNED:

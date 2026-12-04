@@ -30,3 +30,25 @@ Django owns configuration and authorization. Go owns inbound routing and outboun
 3. Confirm preview does not save settings, create events or deliveries, debit quota, or contact the test destination. Confirm project authorization and supported validation errors.
 
 Record each step as pass, fail, or blocked, with the deployed revisions and observed browser or delivery evidence. Keep routing and payload-format results separate; a passing routing smoke test does not unblock payload preview or production.
+
+## Verify Free, Flex, and Team access
+
+Use the approved policy version through `HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=1`
+in the reviewed Django staging stack. Configure the same setting on the Go
+configuration sync when testing an eligible Go project. The existing routing,
+ingress, payload-contract and notification rollout switches still apply. Saved
+Ops drafts do not activate a new policy.
+
+Use separate synthetic Free, Flex, and Team workspaces. Confirm their effective
+plan and included features on Billing, including in a sibling project of a paid
+workspace. Check the configured resource ceilings, invitations, typed routing,
+raw and mapped JSON, external alert eligibility and 30-day analytics. Keep the
+short analytics windows and normal signed envelope available on every plan.
+Expire the synthetic Team pass and check that Free restrictions apply. Existing
+destination formats stay readable and can be returned to the standard envelope.
+Check that a downgrade never converts a typed route into an unconditional rule.
+
+Use Django delivery for paid tier acceptance until the
+[paid Go billing gates](GO_WORKSPACE_BILLING_MIGRATION.md) pass. Verify
+Go dead-letter gateway and bulk replay separately with the
+[Go recovery contract](GO_DEAD_LETTER_RECOVERY.md).
