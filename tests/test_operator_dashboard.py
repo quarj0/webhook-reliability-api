@@ -444,12 +444,12 @@ def test_staff_paths_reject_second_active_handover(client, access_assertion):
     ops_url = f"/internal/operator/tickets/{old.pk}/"
     legacy_url = f"/control/v1/support/admin/tickets/{old.pk}/"
     assert client.post(
-        ops_url, {"version": old.updated_at.isoformat(), "status": "open"},
+        ops_url, {"version": old.updated_at.isoformat(), "reopen_reason": "Customer follow-up"},
         headers=headers, content_type="application/json",
     ).status_code == 409
     assert client.post(
-        legacy_url, {"status": "in_progress"}, headers={"Authorization": "Bearer " + token},
-        content_type="application/json",
+        legacy_url, {"version": old.updated_at.isoformat(), "reopen_reason": "Customer follow-up"},
+        headers={"Authorization": "Bearer " + token}, content_type="application/json",
     ).status_code == 409
     old.refresh_from_db()
     assert old.status == "resolved"
@@ -457,7 +457,7 @@ def test_staff_paths_reject_second_active_handover(client, access_assertion):
     active.status = "closed"
     active.save(update_fields=["status"])
     assert client.post(
-        ops_url, {"version": old.updated_at.isoformat(), "status": "open"},
+        ops_url, {"version": old.updated_at.isoformat(), "reopen_reason": "Customer follow-up"},
         headers=headers, content_type="application/json",
     ).status_code == 200
 
@@ -668,7 +668,7 @@ def test_concurrent_staff_reopen_same_chat_only_one_wins(access_assertion, monke
         pytest.skip("PostgreSQL required for actual row-lock contention")
 
     cache.clear()
-    monkeypatch.setattr("apps.operator_dashboard.desk.enqueue_notifications", lambda: None)
+    monkeypatch.setattr("apps.support.lifecycle.enqueue_notifications", lambda: None)
     get_user_model().objects.create_user(username="race-staff", email=EMAIL, is_staff=True)
     customer = get_user_model().objects.create_user(username="race-chat-customer")
     token = access_assertion()
@@ -690,7 +690,7 @@ def test_concurrent_staff_reopen_same_chat_only_one_wins(access_assertion, monke
                 barrier.wait()
                 return Client().post(
                     f"/internal/operator/tickets/{ticket.pk}/",
-                    {"version": ticket.updated_at.isoformat(), "status": "open"},
+                    {"version": ticket.updated_at.isoformat(), "reopen_reason": "Follow-up"},
                     content_type="application/json",
                     headers={"X-Hookstride-Operator-Assertion": token},
                 ).status_code
@@ -1046,3 +1046,185 @@ def test_commercial_policy_requires_supervisor_and_audits_versioned_drafts(
         url, body, content_type="application/json", headers=headers,
     ).status_code == 409
     assert "no-store" in saved.headers["Cache-Control"]
+
+
+@pytest.mark.django_db
+def test_staff_reopen_is_explicit_private_and_audited(client, access_assertion, settings):
+    from django.contrib.admin.models import LogEntry
+    from django.core.cache import cache
+
+    from apps.controlplane.models import ControlToken
+
+    cache.clear()
+    settings.SUPPORT_HUMAN_INBOX_ENABLED = True
+    staff = get_user_model().objects.create_user(
+        username="reopen-staff", email=EMAIL, is_staff=True,
+    )
+    owner = get_user_model().objects.create_user(username="reopen-customer")
+    now = timezone.now()
+    _, staff_key = ControlToken.issue(
+        user=staff, name="Legacy", expires_at=now + timedelta(hours=1),
+    )
+    _, owner_key = ControlToken.issue(user=owner, name="Owner", expires_at=now + timedelta(hours=1))
+    ticket = SupportTicket.objects.create(
+        user=owner, assigned_to=staff, in_app=True, status="closed", satisfaction=4,
+        resolution_at=now, email="person@example.test", subject="Closed ticket",
+        description="Customer description", category="technical",
+    )
+    ops = f"/internal/operator/tickets/{ticket.pk}/"
+    legacy = f"/control/v1/support/admin/tickets/{ticket.pk}/"
+    customer = f"/control/v1/support/human/{ticket.pk}/"
+    ops_auth = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    staff_auth = {"Authorization": "Bearer " + staff_key}
+    owner_auth = {"Authorization": "Bearer " + owner_key}
+    version = ticket.updated_at.isoformat()
+
+    def post(url, data, headers):
+        return client.post(url, data, headers=headers, content_type="application/json")
+
+    for changes in (
+        {"status": "open"}, {"status": "resolved"}, {"priority": "urgent"},
+        {"note": "Private note"}, {"note": "Reply", "reply": True},
+        {"assignment": "release"},
+    ):
+        assert post(ops, {"version": version, **changes}, ops_auth).status_code == 409
+    assert post(legacy, {"status": "open"}, staff_auth).status_code == 409
+    assert post(legacy, {"note": "Internal edit"}, staff_auth).status_code == 409
+    assert post(legacy, {"reopen_reason": "Missing version"}, staff_auth).status_code == 400
+    assert post(ops, {"version": version, "reopen_reason": "  "}, ops_auth).status_code == 400
+    assert post(ops, {
+        "version": version, "reopen_reason": "Follow-up", "priority": "urgent",
+    }, ops_auth).status_code == 400
+    assert post(customer, {"action": "reopen", "version": version}, owner_auth).status_code == 409
+    assert post(
+        legacy, {"version": version, "reopen_reason": "Unauthorized"}, owner_auth,
+    ).status_code == 403
+    assert not ticket.notes.exists() and not ticket.notifications.exists()
+
+    reason = "Customer requested a follow-up."
+    assert post(ops, {"version": version, "reopen_reason": reason}, ops_auth).status_code == 200
+    assert post(ops, {"version": version, "reopen_reason": reason}, ops_auth).status_code == 409
+    ticket.refresh_from_db()
+    assert ticket.status == "open" and ticket.assigned_to_id == staff.pk
+    assert ticket.satisfaction is None and ticket.resolution_at is None
+    assert ticket.notes.filter(
+        author=staff, is_public=False, content="Reopened: " + reason,
+    ).exists()
+    assert LogEntry.objects.filter(
+        user=staff, object_id=str(ticket.pk), change_message="ops:ticket.reopen:closed",
+    ).count() == 1
+    notice = ticket.notifications.get(kind="status")
+    assert reason not in notice.body and "Open" in notice.body
+    assert reason not in client.get(customer, headers=owner_auth).content.decode()
+
+    ticket.status = "resolved"
+    ticket.save(update_fields=["status", "updated_at"])
+    version = ticket.updated_at.isoformat()
+    assert post(ops, {"version": version, "status": "in_progress"}, ops_auth).status_code == 409
+    assert post(
+        legacy, {"version": version, "reopen_reason": reason}, staff_auth,
+    ).status_code == 200
+    assert LogEntry.objects.filter(
+        user=staff, object_id=str(ticket.pk), change_message="ops:ticket.reopen:resolved",
+    ).count() == 1
+
+
+@pytest.mark.django_db
+def test_customer_presence_is_opt_in_scoped_ephemeral_and_staff_only(
+    client, access_assertion, settings, monkeypatch
+):
+    from django.core.cache import cache
+
+    from apps.controlplane.models import ControlToken
+    from apps.support.human import presence_cache_key
+
+    cache.clear()
+    settings.SUPPORT_HUMAN_INBOX_ENABLED = True
+    get_user_model().objects.create_user(username="presence-staff", email=EMAIL, is_staff=True)
+    owner = get_user_model().objects.create_user(username="presence-owner")
+    other = get_user_model().objects.create_user(username="presence-other")
+    account = Account.objects.create(name="Presence", slug="support-presence")
+    member = AccountMembership.objects.create(user=owner, account=account, role="owner")
+    now = timezone.now()
+
+    def auth(user):
+        _, key = ControlToken.issue(user=user, name="Browser", expires_at=now + timedelta(hours=1))
+        return {"Authorization": "Bearer " + key}
+
+    owner_auth, other_auth = auth(owner), auth(other)
+    staff_auth = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    common = {
+        "user": owner, "account": account, "email": "presence@example.test",
+        "subject": "Support", "description": "Customer description", "category": "technical",
+    }
+    ticket = SupportTicket.objects.create(**common, in_app=True)
+    email_only = SupportTicket.objects.create(**common, in_app=True, email_required=True)
+    externally_handled = SupportTicket.objects.create(**common, in_app=False)
+    closed = SupportTicket.objects.create(**common, in_app=True, status="closed")
+    url = f"/control/v1/support/human/{ticket.pk}/"
+    ops = f"/internal/operator/tickets/{ticket.pk}/"
+
+    def signal(url, headers, **extra):
+        return client.post(
+            url, {"action": "presence", **extra}, headers=headers,
+            content_type="application/json",
+        )
+
+    def staff_presence(url=ops):
+        response = client.get(url, headers=staff_auth)
+        assert response.status_code == 200
+        assert "no-store" in response.headers["Cache-Control"]
+        return response.json()["customer_presence"]
+
+    assert staff_presence() == "unknown"
+    detail = client.get(url, headers=owner_auth)
+    assert detail.json()["presence_version"] == 1
+    assert "customer_presence" not in detail.json()
+    assert staff_presence() == "unknown"  # GET and account sign-in never mark presence.
+    assert signal(url, other_auth).status_code == 404
+    assert signal(url, owner_auth, version=ticket.updated_at.isoformat()).status_code == 400
+    assert client.get(ops, headers=owner_auth).status_code == 403
+    for unavailable in [email_only, externally_handled, closed]:
+        detail_url = f"/control/v1/support/human/{unavailable.pk}/"
+        assert "presence_version" not in client.get(detail_url, headers=owner_auth).json()
+        assert signal(detail_url, owner_auth).status_code == 404
+        assert staff_presence(f"/internal/operator/tickets/{unavailable.pk}/") == "unknown"
+
+    captured = []
+    real_set = cache.set
+
+    def observe(key, value, timeout):
+        captured.append((key, value, timeout))
+        return real_set(key, value, timeout=timeout)
+
+    version = ticket.updated_at
+    monkeypatch.setattr("apps.support.human.cache.set", observe)
+    response = signal(url, owner_auth)
+    assert response.status_code == 200 and response.json() == {"ok": True}
+    assert captured == [(presence_cache_key(ticket), True, 45)]
+    assert str(ticket.pk) not in captured[0][0] and owner.username not in captured[0][0]
+    assert staff_presence() == "recent"
+    ticket.refresh_from_db()
+    assert ticket.updated_at == version and not ticket.notes.exists()
+    assert not ticket.notifications.exists()
+    routes = ["/control/v1/support/human/?unread=1", "/internal/operator/tickets/"]
+    for route, headers in zip(routes, [owner_auth, staff_auth], strict=True):
+        assert "customer_presence" not in client.get(route, headers=headers).content.decode()
+
+    member.is_active = False
+    member.save(update_fields=["is_active"])
+    assert staff_presence() == "unknown"
+    assert signal(url, owner_auth).status_code == 404
+    member.is_active = True
+    member.save(update_fields=["is_active"])
+    cache.delete(presence_cache_key(ticket))  # Expired ephemeral marker.
+    assert staff_presence() == "unknown"
+
+    def unavailable_cache(*a, **kw):
+        raise RuntimeError("Cache temporarily unavailable")
+
+    monkeypatch.setattr("apps.support.human.cache.set", unavailable_cache)
+    assert signal(url, owner_auth).status_code == 200
+    assert staff_presence() == "unknown"
+    settings.SUPPORT_HUMAN_INBOX_ENABLED = False
+    assert signal(url, owner_auth).status_code == 404
