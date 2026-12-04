@@ -74,16 +74,31 @@ func (c deliveryPayloadContract) valid() bool {
 		if len(c.FieldMap) < 1 || len(c.FieldMap) > 24 {
 			return false
 		}
-		encoded, err := json.Marshal(c.FieldMap)
-		if err != nil || len(encoded) > 4096 {
-			return false
-		}
+		// Measure the typed contract rather than the raw spelling. JSONB
+		// expands exponents and normalizes escapes before a retry reads it.
+		canonical := make(map[string]any, len(c.FieldMap))
 		for dst, source := range c.FieldMap {
 			if _, ok := contractPath(dst, 5); !ok {
 				return false
 			}
-			if _, _, ok := contractSource(source); !ok {
+			path, literal, ok := contractSource(source)
+			if !ok {
 				return false
+			}
+			if literal == nil {
+				canonical[dst] = path
+			} else {
+				var value any
+				decoder := json.NewDecoder(bytes.NewReader(literal))
+				decoder.UseNumber()
+				if decodeOne(decoder, &value) != nil {
+					return false
+				}
+				value, err := normalizeDeliveryNumbers(value)
+				if err != nil {
+					return false
+				}
+				canonical[dst] = map[string]any{"const": value}
 			}
 			for prefix := dst; strings.Contains(prefix, "."); {
 				prefix = prefix[:strings.LastIndexByte(prefix, '.')]
@@ -92,7 +107,8 @@ func (c deliveryPayloadContract) valid() bool {
 				}
 			}
 		}
-		return true
+		encoded, err := json.Marshal(canonical)
+		return err == nil && len(encoded) <= 4096
 	default:
 		return false
 	}

@@ -116,6 +116,32 @@ func TestDeliveryPayloadContractRejectsForbiddenOrAmplifiedMapping(t *testing.T)
 	}
 }
 
+func largeNumericDeliveryMapping(literal string) map[string]json.RawMessage {
+	fieldMap := make(map[string]json.RawMessage)
+	for i := range 14 {
+		fieldMap["constant_"+string(rune('a'+i))] = json.RawMessage(`{"const":` + literal + `}`)
+	}
+	return fieldMap
+}
+
+func TestDeliveryMappingBudgetIgnoresEquivalentNumberSpelling(t *testing.T) {
+	compact := deliveryPayloadContract{Format: "mapped", FieldMap: largeNumericDeliveryMapping("1e300")}
+	expanded := deliveryPayloadContract{Format: "mapped", FieldMap: largeNumericDeliveryMapping("1" + strings.Repeat("0", 300))}
+	budgetExceeded := deliveryPayloadContract{Format: "mapped", FieldMap: largeNumericDeliveryMapping(strings.Repeat("1", 310))}
+	if !compact.valid() || !expanded.valid() || budgetExceeded.valid() {
+		t.Fatal("mapping budget must depend on canonical content, not exponent spelling")
+	}
+	job := deliveryJob{payload: json.RawMessage(`{}`)}
+	want, err := renderDeliveryPayload(job, compact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := renderDeliveryPayload(job, expanded)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("stored and preview renderings differ: %q vs %q, %v", got, want, err)
+	}
+}
+
 func TestGoDeliveryFormatSnapshotRemainsPinnedOnRetry(t *testing.T) {
 	ctx, pool := deliveryTestDatabase(t)
 	store := postgresStore{pool}
@@ -126,7 +152,7 @@ func TestGoDeliveryFormatSnapshotRemainsPinnedOnRetry(t *testing.T) {
 	if err != nil || job == nil {
 		t.Fatalf("claim: %v", err)
 	}
-	original := deliveryTarget{payloadContract: &deliveryPayloadContract{Format: "mapped", FieldMap: map[string]json.RawMessage{"stored": json.RawMessage(`"event.id"`)}}, authMode: "bearer", credential: "nonpersistent-fixture"}
+	original := deliveryTarget{payloadContract: &deliveryPayloadContract{Format: "mapped", FieldMap: largeNumericDeliveryMapping("1e300")}, authMode: "bearer", credential: "nonpersistent-fixture"}
 	forged := *job
 	forged.lease = "22222222-2222-2222-2222-222222222222"
 	if _, err := store.freezeDeliveryContract(ctx, forged, original); !errors.Is(err, errDeliveryLeaseExpired) {
@@ -138,7 +164,10 @@ func TestGoDeliveryFormatSnapshotRemainsPinnedOnRetry(t *testing.T) {
 	}
 	var raw string
 	if err := pool.QueryRow(ctx, "SELECT payload_contract_snapshot::text FROM hookstride_data.delivery_outbox WHERE event_id=$1::uuid", id).Scan(&raw); err != nil || strings.Contains(raw, original.credential) {
-		t.Fatalf("snapshot leaks receiver credential: %v", err)
+		t.Fatalf("snapshot leaks receiver credential or cannot be read: %v", err)
+	}
+	if len(raw) <= 4096 || !strings.Contains(raw, "1"+strings.Repeat("0", 300)) {
+		t.Fatal("fixture did not exercise PostgreSQL's expanded numeric spelling")
 	}
 	makeDue(t, ctx, pool, id)
 	retry, err := store.claimDelivery(ctx, scope, deliveryLease)
