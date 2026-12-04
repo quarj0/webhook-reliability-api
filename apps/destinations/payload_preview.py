@@ -13,6 +13,7 @@ from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 
+from apps.billing.workspace_entitlements import require_plan_feature
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.go_history_key import history_key_digest
@@ -179,6 +180,8 @@ class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
             raise ValidationError({
                 "detail": "Choose a valid payload format and matching field map.",
             })
+        if mode != "envelope":
+            require_plan_feature(project, "payload_transformations")
         try:
             validate_event_type(data["event_type"])
             _bounded_tree(data["payload"])

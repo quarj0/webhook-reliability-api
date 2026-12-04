@@ -42,7 +42,7 @@ def capture_test_code(email, subject, body, *, html=None):
         target.write_text(json.dumps({"email": email, "deletion_link": body.splitlines()[-1]}))
         target.chmod(0o600)
         return
-    match = re.search(r"code is ([A-Z2-9]{8})", body)
+    match = re.search(r"code is ([0-9]{8})\b", body)
     if match is None:
         raise RuntimeError("Missing test verification code.")
     target = Path(os.environ["HOOKSTRIDE_E2E_CODE_FILE"])

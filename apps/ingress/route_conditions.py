@@ -6,6 +6,7 @@ import re
 
 from django.conf import settings
 
+from apps.billing.workspace_entitlements import plan_feature_available
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 
 _PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
@@ -14,6 +15,10 @@ _FORBIDDEN = {"__proto__", "constructor", "prototype"}
 
 
 def advanced_route_available(source):
+    if settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED and not plan_feature_available(
+        source.project.account_id, "advanced_routing",
+    ):
+        return False
     if source.uses_go:
         return (
             settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED

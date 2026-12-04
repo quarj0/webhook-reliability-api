@@ -1,17 +1,14 @@
 """Plan-aware capacity for trusted references and narrow credentials."""
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
-from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
+from apps.billing.plan_policy import plan_resource_limits
+from apps.billing.workspace_entitlements import effective_resource_plan, lock_workspace
 
 
 def _limits(kind):
-    return {
-        plan: getattr(settings, f"HOOKSTRIDE_{plan.upper()}_{kind.upper()}_LIMIT")
-        for plan in ("free", "team", "flex")
-    }
+    return plan_resource_limits(f"{kind}s", f"{kind.upper()}_LIMIT")
 
 
 def lock_reference_capacity(project, kind):
@@ -25,9 +22,7 @@ def reference_capacity(project, kind):
     limits = _limits(kind)
     if all(value is None for value in limits.values()):
         return None
-    plans = set(active_paid_subscriptions(project.account_id).values_list("plan_code", flat=True))
-    plan = "team" if "team" in plans else "flex" if "flex" in plans else "free"
-    limit = limits[plan]
+    limit = limits[effective_resource_plan(project.account_id)]
     if limit is None:
         return None
     if kind == "reference_binding":

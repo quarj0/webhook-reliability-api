@@ -1,16 +1,12 @@
 """Opt-in capacity for customer-managed active destinations."""
-from django.conf import settings
 from rest_framework.exceptions import PermissionDenied
 
-from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
+from apps.billing.plan_policy import plan_resource_limits
+from apps.billing.workspace_entitlements import effective_resource_plan, lock_workspace
 
 
 def _limits():
-    return {
-        "free": settings.HOOKSTRIDE_FREE_ACTIVE_DESTINATION_LIMIT,
-        "team": settings.HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT,
-        "flex": settings.HOOKSTRIDE_FLEX_ACTIVE_DESTINATION_LIMIT,
-    }
+    return plan_resource_limits("active_destinations", "ACTIVE_DESTINATION_LIMIT")
 
 
 def lock_destination_capacity(project):
@@ -27,9 +23,7 @@ def destination_capacity(project):
     limits = _limits()
     if all(limit is None for limit in limits.values()):
         return None
-    plans = set(active_paid_subscriptions(project.account_id).values_list("plan_code", flat=True))
-    plan = "team" if "team" in plans else "flex" if "flex" in plans else "free"
-    limit = limits[plan]
+    limit = limits[effective_resource_plan(project.account_id)]
     if limit is None:
         return None
     active = Endpoint.objects.filter(project=project, is_active=True).count()

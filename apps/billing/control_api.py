@@ -13,9 +13,11 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.alerts.channels import available_channels
 from apps.alerts.credits import PLAN_CODE, credit_offer, credit_snapshot
 from apps.alerts.models import NotificationCreditPack
 from apps.billing.go_escrow_balances import outstanding_flex_credits
+from apps.billing.plan_policy import active_project_limits
 from apps.billing.purchase_terms import (
     FLEX_MAX_BUNDLES_PER_CHECKOUT,
     flex_bundle_limit,
@@ -30,7 +32,12 @@ from apps.billing.renewal import (
     reserve_checkout,
 )
 from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
-from apps.billing.workspace_entitlements import flex_credits, lock_workspace
+from apps.billing.workspace_entitlements import (
+    flex_credits,
+    lock_workspace,
+    require_plan_feature,
+    workspace_plan_features,
+)
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
@@ -38,6 +45,7 @@ from apps.controlplane.models import (
     BillingRefund,
     ProjectSubscription,
 )
+from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project
 
@@ -46,15 +54,8 @@ def _resource_limits_catalog():
     """Use the enforcement modules themselves; absent branches report unknown."""
     from importlib import import_module
 
-    from apps.billing import workspace_entitlements
-
     plans = ("free", "team", "flex")
-    catalog = {plan: {"active_projects": 1 if plan == "free" else None} for plan in plans}
-    if hasattr(workspace_entitlements, "workspace_project_allowance"):
-        for plan in ("team", "flex"):
-            catalog[plan]["active_projects"] = getattr(
-                settings, f"HOOKSTRIDE_{plan.upper()}_ACTIVE_PROJECT_LIMIT", None,
-            )
+    catalog = {plan: {"active_projects": limit} for plan, limit in active_project_limits().items()}
     readers = (
         ("active_api_keys", "resource_limits", "_api_key_limits", ()),
         ("active_destinations", "destination_capacity", "_limits", ()),
@@ -105,6 +106,34 @@ def _owner(user, project_id):
     )
 
 
+def _workspace_plan_access(project, notification_credits):
+    features = workspace_plan_features(project.account_id)
+    if features is None:
+        return None
+    channels = available_channels(project)
+    try:
+        require_django_delivery(project.pk)
+        django_delivery = True
+    except DjangoDeliveryDisabled:
+        # The current Go pilot does not synchronize paid workspaces.
+        django_delivery = False
+    ingress = django_delivery and settings.WEBHOOK_INGRESS_ENABLED
+    available = {
+        "advanced_routing": ingress and settings.WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED,
+        "payload_transformations": ingress,
+        "slack_alerts": "slack" in channels,
+        "paid_notification_credits": notification_credits["offer"] is not None,
+        "custom_webhook_alerts": "webhook" in channels,
+        # Circuit recovery and bulk replay need the paid Go rollout.
+        "advanced_recovery": False,
+        "advanced_analytics": django_delivery,
+    }
+    features["available"] = {
+        name: included and available[name] for name, included in features["included"].items()
+    }
+    return features
+
+
 class BillingOverviewView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
@@ -120,6 +149,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
         refunds = BillingRefund.objects.filter(
             billing_record__subscription=subscription,
         ).select_related("billing_record").order_by("-updated_at")[:50]
+        notification_credits = credit_snapshot(project.account_id)
         plans = _plan_catalog()
         return Response(
             {
@@ -138,7 +168,8 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     for refund in refunds
                 ],
                 "workspace_allowance": usage_snapshot(project),
-                "notification_credits": credit_snapshot(project.account_id),
+                "workspace_plan_features": _workspace_plan_access(project, notification_credits),
+                "notification_credits": notification_credits,
                 "subscription": {
                     "plan_code": subscription.plan_code,
                     "provider": subscription.provider,
@@ -317,6 +348,7 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
         identity = checkout_integration_identity()
         with transaction.atomic():
             lock_workspace(project.account_id)
+            require_plan_feature(project, "paid_notification_credits")
             subscription = ProjectSubscription.objects.select_for_update().get(project=project)
             if settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:
                 return Response(
