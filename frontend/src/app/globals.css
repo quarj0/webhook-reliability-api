@@ -2730,25 +2730,6 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
 .console-shell .billing-plan-options .billing-offer-price > span:last-child:not(.display-price) {
   color: var(--muted);
 }
-.billing-resource-limits {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 6px;
-  margin: 0;
-  padding: 0;
-  font-size: 12px;
-  line-height: 1.35;
-}
-.billing-resource-limits > div {
-  display: inline-flex;
-  gap: 4px;
-  max-width: 100%;
-  padding: 3px 6px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-}
-.billing-resource-limits dt { overflow-wrap: anywhere; }
-.billing-resource-limits dd { margin: 0; font-weight: 700; }
 .console-shell .billing-flex-quantity {
   display: grid;
   gap: 4px;
@@ -2790,7 +2771,6 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
   font-weight: 700;
 }
 
-.console-shell .billing-resource-guidance,
 .console-shell .billing-plan-options .billing-renewal-unavailable {
   color: var(--muted);
   font-size: 13px;
