@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { AcceptInvitation } from "@/components/accept-invitation";
+import { workspaceInvitationSignInUrl } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 
 export const metadata = {
@@ -25,12 +26,9 @@ export default async function InvitationPage({
       </main>
     );
   }
+  const signInUrl = workspaceInvitationSignInUrl(token);
   const session = await sessionToken();
-  if (!session)
-    redirect(
-      "/login?next=" +
-        encodeURIComponent("/app/invitations/accept/?token=" + token),
-    );
+  if (!session) redirect(signInUrl);
   return (
     <main className="wrap py-20">
       <div className="panel mx-auto max-w-lg p-9">
@@ -39,7 +37,7 @@ export default async function InvitationPage({
           The invitation is bound to the email address that received it. Accept
           to add this workspace to your account.
         </p>
-        <AcceptInvitation token={token} />
+        <AcceptInvitation token={token} signInUrl={signInUrl} />
       </div>
     </main>
   );
