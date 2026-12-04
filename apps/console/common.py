@@ -25,6 +25,7 @@ from apps.ingress.models import (
 )
 from apps.webhooks.models import APIKey, Endpoint, Event, Project
 from apps.webhooks.usage import get_current_usage
+from apps.workspaces.invite_handoff import take_invite_handoff
 
 SELECTED_PROJECT_SESSION_KEY = "console_selected_project_id"
 KEY_EXPIRY_DAYS = {0, 7, 30, 90, 180, 365, 730, 1095}
@@ -207,6 +208,7 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
             "reference_keys": reference_keys,
             "sample_endpoint": sample_endpoint,
             "base_url": base_url,
+            "invite_handoff_url": take_invite_handoff(request),
         },
     )
 
@@ -233,7 +235,9 @@ def _render_empty_console(request, *, error=""):
         .order_by("account__name")
     )
     return render(
-        request, "dashboard/no_projects.html", {"workspaces": workspaces, "error": error}
+        request,
+        "dashboard/no_projects.html",
+        {"workspaces": workspaces, "error": error, "invite_handoff_url": take_invite_handoff(request)},
     )
 
 

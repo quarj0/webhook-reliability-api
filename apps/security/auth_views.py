@@ -28,6 +28,7 @@ from apps.security.passwordless import (
     require_secure_transport,
     verified_user,
 )
+from apps.workspaces.invite_handoff import mark_invite_accepted
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +116,7 @@ def _pending_invitation(request, user):
     if token:
         try:
             accept_invitation(token=token, user=user)
+            mark_invite_accepted(request)
         except ValidationError:
             # Invitation remains unaccepted. The user can request a new link.
             logger.info("An invitation could not be accepted after verified login.")
@@ -187,6 +189,7 @@ def verify_email(request):
                 with transaction.atomic():
                     user = verified_user(email=challenge.email, create_workspace=False)
                     accept_invitation(token=invite_token, user=user)
+                mark_invite_accepted(request)
                 request.session.pop("workspace_invite_token", None)
         pending_google = request.session.pop("pending_google_link", None)
         if (
@@ -250,6 +253,7 @@ def google_callback(request):
                     "Create an account first."
                 ),
             )
+        invitation_accepted = False
         with transaction.atomic():
             try:
                 user = verified_user(
@@ -276,9 +280,12 @@ def google_callback(request):
                 # exact verified-email invitation atomically with creation.
                 # Owners/admins still must enroll MFA before dashboard access.
                 accept_invitation(token=invite_token, user=user)
+                invitation_accepted = True
                 request.session.pop("workspace_invite_token", None)
             # For an existing MFA user, keep the token in the session until
             # _pending_invitation runs *after* successful MFA verification.
+        if invitation_accepted:
+            mark_invite_accepted(request)
         return _finalize_login(request, user)
     except (ValidationError, ImproperlyConfigured) as exc:
         return _auth_page(request, signup=False, error=_message(exc))
