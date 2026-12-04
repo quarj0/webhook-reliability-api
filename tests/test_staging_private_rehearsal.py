@@ -43,7 +43,10 @@ class StagingPrivateRehearsalTests(TestCase):
     @patch.object(private, "run_django")
     def test_bad_mint_output_does_not_run_the_rehearsal(self, django):
         django.side_effect = [private.RESULT + "not-a-credential", ""]
-        with self.assertRaises(private.slots.ReleaseError), private.private_credential("staging-source"):
+        with (
+            self.assertRaises(private.slots.ReleaseError),
+            private.private_credential("staging-source"),
+        ):
             self.fail("No authenticated rehearsal is allowed")
         self.assertNotIn(private.TOKEN_ENV, os.environ)
         self.assertEqual(django.call_count, 2)
@@ -63,7 +66,9 @@ class StagingPrivateRehearsalTests(TestCase):
     def test_slot_database_mismatch_is_rejected(self, _live, _docker, _check):
         with (
             patch.object(
-                private.slots, "inspect", side_effect=[inspect_fixture("production"), inspect_fixture("foreign")]
+                private.slots,
+                "inspect",
+                side_effect=[inspect_fixture("production"), inspect_fixture("foreign")],
             ),
             self.assertRaisesRegex(private.slots.ReleaseError, "same staging database"),
         ):
