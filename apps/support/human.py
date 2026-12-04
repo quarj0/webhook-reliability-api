@@ -1,9 +1,12 @@
 """Authenticated customer side of the existing human ticket thread."""
+from contextlib import suppress
 from itertools import islice
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q
+from django.utils.crypto import salted_hmac
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
@@ -64,6 +67,48 @@ def ticket_scope_is_readable(user, ticket, scope_cache=None):
     if key not in scope_cache:
         scope_cache[key] = readable_project_scope(user, recorded)
     return scope_cache[key]
+
+
+PRESENCE_VERSION = 1
+PRESENCE_TTL_SECONDS = 45
+
+
+def presence_eligible(ticket):
+    return (
+        settings.SUPPORT_HUMAN_INBOX_ENABLED
+        and ticket.in_app
+        and not ticket.email_required
+        and ticket.status in ACTIVE
+        and ticket.user_id is not None
+    )
+
+
+def presence_cache_key(ticket):
+    # No raw identifier is retained, and lifecycle changes invalidate old signals.
+    return "support:presence:" + salted_hmac(
+        "hookstride-ticket-presence",
+        f"{ticket.pk}:{ticket.user_id}:{ticket.updated_at.isoformat()}",
+        algorithm="sha256",
+    ).hexdigest()
+
+
+def staff_customer_presence(ticket):
+    if not presence_eligible(ticket):
+        return "unknown"
+    try:
+        if cache.get(presence_cache_key(ticket)) is not True:
+            return "unknown"
+    except Exception:
+        return "unknown"
+    owner = ticket.user
+    if (
+        owner is None
+        or not owner.is_active
+        or not owned_tickets(owner).filter(pk=ticket.pk).exists()
+        or not ticket_scope_is_readable(owner, ticket)
+    ):
+        return "unknown"
+    return "recent"
 
 
 def readable_tickets(user, queryset):
@@ -146,6 +191,7 @@ class CustomerHumanView(APIView):
                                    "created_at": item.created_at})
         return Response({
             **summary(ticket), "description": redact_stored_text(ticket.description),
+            **({"presence_version": PRESENCE_VERSION} if presence_eligible(ticket) else {}),
             "transcript": transcript,
             "transcript_attached": ticket.conversation_id is not None,
             "last_staff_message_id": next(
@@ -164,6 +210,21 @@ class CustomerHumanView(APIView):
         form.is_valid(raise_exception=True)
         data = form.validated_data
         action = data["action"]
+        if action == "presence":
+            bucket(request, purpose="human-presence", limit=20, window=60)
+            ticket = owned_tickets(request.user).select_related("conversation").filter(
+                pk=ticket_id,
+            ).first()
+            if (
+                not ticket
+                or not presence_eligible(ticket)
+                or not ticket_scope_is_readable(request.user, ticket)
+            ):
+                raise NotFound("Ticket unavailable.")
+            # Ephemeral activity is optional. Do not log customer action or identifiers.
+            with suppress(Exception):
+                cache.set(presence_cache_key(ticket), True, timeout=PRESENCE_TTL_SECONDS)
+            return Response({"ok": True})
         if action == "read":
             bucket(request, purpose="human-receipt", limit=180, window=60)
         else:
@@ -250,7 +311,7 @@ class CustomerHumanView(APIView):
 
 
 class HumanMessageInput(serializers.Serializer):
-    action = serializers.ChoiceField(choices=["message", "read", "reopen", "rate"],
+    action = serializers.ChoiceField(choices=["message", "read", "reopen", "rate", "presence"],
         default="message")
     message = serializers.CharField(min_length=1, max_length=4000, required=False)
     version = serializers.DateTimeField(required=False)
@@ -261,7 +322,10 @@ class HumanMessageInput(serializers.Serializer):
     def validate(self, data):
         action = data["action"]
         required = {"message": {"message", "version"}, "read": {"message_id"},
-                    "reopen": {"version"}, "rate": {"version", "rating"}}[action]
+                    "reopen": {"version"}, "rate": {"version", "rating"},
+                    "presence": set()}[action]
+        if action == "presence" and set(self.initial_data) != {"action"}:
+            raise serializers.ValidationError("Presence accepts only the action field.")
         if not required.issubset(data):
             raise serializers.ValidationError("Missing required action fields.")
         return data

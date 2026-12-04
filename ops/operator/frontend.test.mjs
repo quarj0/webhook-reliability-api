@@ -121,7 +121,8 @@ const flatten = node => [node, ...node.children.flatMap(flatten)];
 const findText = (node, text) => flatten(node).find(item => item.textContent === text);
 const field = (node, name) => flatten(node).find(item => item.name === name);
 
-function startDesk({ supervisor = false } = {}) {
+function startDesk({ supervisor = false, ticketData = {}, confirm = () => true, ticketGate } = {}) {
+  const currentTicket = {...ticket,...ticketData};
   const nodes = Object.fromEntries([...deskHtml.matchAll(/\bid="([^"]+)"/g)]
     .map(match => [match[1],new DeskNode("div")]));
   const tabs = ["tickets","customers","announcements","support-reports","audit","commercial-settings"]
@@ -129,7 +130,12 @@ function startDesk({ supervisor = false } = {}) {
   const calls = [];
   let denied = false, unavailable = false;
   const notices = [];
+  let now = Date.parse(analytics.as_of), timerIndex = 0;
+  const timers = new Map(), pageEvents = {}, windowEvents = {};
+  class DeskClock extends Date { static now() { return now; } }
   const document = {
+    visibilityState:"visible",
+    addEventListener:(name, listener) => { pageEvents[name] = listener; },
     getElementById:id => nodes[id],
     querySelectorAll:() => tabs,
     createElement:tag => new DeskNode(tag),
@@ -142,9 +148,12 @@ function startDesk({ supervisor = false } = {}) {
     *[Symbol.iterator]() { for (const item of this.fields) yield [item.name,item.value]; }
   }
   vm.runInNewContext(deskSource,{
-    document, URLSearchParams, AbortController, Date, FormData:FakeFormData,
+    document, URLSearchParams, AbortController, Date:DeskClock, FormData:FakeFormData,
+    performance:{now:()=>now},
+    setTimeout:(fn, delay) => { const id = ++timerIndex; timers.set(id,{fn,due:now+delay}); return id; },
+    clearTimeout:id => timers.delete(id),
     crypto:{randomUUID:()=>ticketId},
-    window:{confirm:()=>true,matchMedia:()=>({matches:false})},
+    window:{confirm,matchMedia:()=>({matches:false}),addEventListener:(name,listener)=>{windowEvents[name]=listener;}},
     fetch:async (path,options) => {
       const body = options.body ? JSON.parse(options.body) : null;
       calls.push({path,body});
@@ -165,14 +174,27 @@ function startDesk({ supervisor = false } = {}) {
         if (body?.action === "withdraw") notices[0].withdrawn_at=analytics.as_of;
         return Response.json({announcements:notices,next_page:null,can_publish:supervisor});
       }
-      if (path === "/api/tickets/"+ticketId) return Response.json(ticket);
-      return Response.json({tickets:[ticket],next_page:null});
+      if (path.startsWith("/api/audit?")) return Response.json({entries:[{
+        action_time:analytics.as_of,user_id:"782",object_id:"20A",change_message:"ops:<img src=x onerror=alert(1)>",
+      }],next_page:null});
+      if (path === "/api/tickets/"+ticketId) {
+        if (ticketGate) await ticketGate;
+        return Response.json(currentTicket);
+      }
+      return Response.json({tickets:[currentTicket],next_page:null});
     },
   });
   return {
     nodes,calls,notices,tabs,
     deny:()=>{denied=true;},
     outage:value=>{unavailable=value;},
+    tick(ms) {
+      now += ms;
+      for (const [id,timer] of timers) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+    },
+    visibility(state) { document.visibilityState = state; pageEvents.visibilitychange(); },
+    pageEvent(name) { windowEvents[name](); },
+    activeTimers:()=>timers.size,
     async tab(name) { tabs.find(item => item.dataset.view === name).listeners.click(); await settle(); },
     async openTicket() {
       nodes["desk-list"].querySelector("button").listeners.click();
@@ -201,27 +223,148 @@ test("desk exposes report periods and refresh, and clears private content on acc
   assert.ok(app.tabs.every(item=>item.disabled));
 });
 
-test("desk transfer and recovery controls retain ticket version and correct reply channel", async () => {
-  const app = startDesk();
+const deskForm = (detail, kind) => detail.querySelectorAll("form").find(form => form.dataset.ticketAction === kind);
+const submit = form => form.listeners.submit({preventDefault() {}});
+const mutations = app => app.calls.filter(call => call.body).map(call => call.body);
+
+test("desk keeps customer replies and internal notes separate and preserves an unrelated draft", async () => {
+  const prompts = [];
+  const app = startDesk({ticketData:{customer_presence:"recent"},confirm:prompt => { prompts.push(prompt); return true; }});
   await settle();
   await app.openTicket();
   const detail = app.nodes["desk-detail"];
-  const form = detail.querySelector("form");
-  assert.ok(findText(detail,"Send reply by email"));
-  const channel = field(form,"channel");
+  const reply = deskForm(detail, "reply"), note = deskForm(detail, "note");
+  assert.ok(findText(reply,"Emails the full reply to the customer. It remains available to staff on this ticket."));
+  assert.ok(findText(detail,"Unknown"));
+  field(note,"internal_note").value = "Private working notes";
+  field(reply,"customer_reply").value = "Customer-facing response";
+  const channel = field(reply,"channel");
   channel.value = "in_app";
   channel.listeners.change({target:channel});
-  assert.ok(findText(detail,"Send public reply (in-app; email notification)"));
-  channel.value = "email_required";
-  field(form,"assignee_id").value = operatorId;
-  await form.listeners.submit({preventDefault(){}});
-  const transfer = app.calls.find(call=>call.body)?.body;
-  assert.equal(transfer.assignment,"transfer");
-  assert.equal(transfer.assignee_id,operatorId);
-  assert.equal(transfer.version,ticket.updated_at);
-  assert.equal(transfer.reply,false);
-  assert.equal(field(detail,"recovery_state").querySelectorAll("option")
+  assert.ok(findText(reply, "Posts to the in-app ticket and emails a full copy to the customer."));
+  await submit(reply);
+  assert.deepEqual(mutations(app), [{version:ticket.updated_at,note:"Customer-facing response",reply:true,email_required:false}]);
+  assert.match(prompts[0], /email a full copy/);
+  const refreshedNote = deskForm(detail,"note");
+  assert.equal(field(refreshedNote,"internal_note").value,"Private working notes");
+  await submit(refreshedNote);
+  assert.deepEqual(mutations(app).at(-1), {version:ticket.updated_at,note:"Private working notes",reply:false});
+  assert.equal(prompts.length,1);
+  assert.equal(detail.querySelectorAll("input").some(input=>input.name==="reply"), false);
+});
+
+test("desk transfer and recovery controls retain ticket version and never send the reply or note draft", async () => {
+  const app = startDesk();
+  await settle();
+  await app.openTicket();
+  const detail = app.nodes["desk-detail"], settings = deskForm(detail,"settings");
+  field(deskForm(detail,"reply"),"customer_reply").value = "Customer draft";
+  field(deskForm(detail,"note"),"internal_note").value = "Private draft";
+  field(settings,"assignee_id").value = operatorId;
+  await submit(settings);
+  assert.deepEqual(mutations(app), [{assignment:"transfer",assignee_id:operatorId,version:ticket.updated_at}]);
+  const recovery = deskForm(detail, "recovery");
+  assert.equal(field(recovery,"recovery_state").querySelectorAll("option")
     .some(item=>item.value==="review_required"),false);
+  field(recovery,"recovery_state").value = "awaiting_evidence";
+  await submit(recovery);
+  assert.equal(mutations(app).length,1);
+  field(recovery,"recovery_note").value = "Independent evidence requested.";
+  await submit(recovery);
+  assert.deepEqual(mutations(app).at(-1), {version:ticket.updated_at,recovery_state:"awaiting_evidence",note:"Independent evidence requested.",reply:false});
+});
+
+test("closed tickets require a confirmed, private reopen reason, while resolved tickets can be closed", async () => {
+  let confirm = false;
+  const app = startDesk({ticketData:{status:"closed",customer_presence:"recent",satisfaction:4},confirm:()=>confirm});
+  await settle(); await app.openTicket();
+  const detail = app.nodes["desk-detail"];
+  assert.ok(findText(detail, "Unknown"));
+  assert.ok(findText(detail, "4/5"));
+  assert.deepEqual(detail.querySelectorAll("form").map(form=>form.dataset.ticketAction), ["reopen"]);
+  const reopen = deskForm(detail, "reopen"), reason = field(reopen,"reopen_reason");
+  assert.equal(reason.maxLength,400);
+  await submit(reopen);
+  assert.equal(mutations(app).length,0);
+  reason.value = "  Customer provided a new incident reference.  ";
+  await submit(reopen);
+  assert.equal(mutations(app).length,0);
+  confirm = true;
+  await submit(reopen);
+  assert.deepEqual(mutations(app), [{version:ticket.updated_at,reopen_reason:"Customer provided a new incident reference."}]);
+  const resolved = startDesk({ticketData:{status:"resolved",in_app:false}});
+  await settle(); await resolved.openTicket();
+  const resolvedDetail = resolved.nodes["desk-detail"];
+  assert.ok(findText(resolvedDetail, "Email support tickets do not collect satisfaction ratings."));
+  assert.ok(findText(resolvedDetail,"Unknown"));
+  assert.ok(deskForm(resolvedDetail,"note"));
+  await submit(deskForm(resolvedDetail,"status"));
+  assert.deepEqual(mutations(resolved), [{version:ticket.updated_at,status:"closed"}]);
+});
+
+test("desk only shows recent customer activity on an active in-app ticket", async () => {
+  const app = startDesk({ticketData:{status:"open",in_app:true,email_required:false,customer_presence:"recent"}});
+  await settle(); await app.openTicket();
+  assert.ok(findText(app.nodes["desk-detail"],"Customer recently opened this ticket"));
+});
+
+test("desk expires recent activity without polling and does not restore it on tab return", async () => {
+  const app = startDesk({ticketData:{in_app:true,email_required:false,customer_presence:"recent"}});
+  await settle(); await app.openTicket();
+  const detail = app.nodes["desk-detail"];
+  const requestCount = app.calls.length;
+  assert.ok(findText(detail,"Customer recently opened this ticket"));
+  app.tick(9_999);
+  assert.ok(findText(detail,"Customer recently opened this ticket"));
+  app.tick(1);
+  assert.ok(findText(detail,"Unknown"));
+  assert.equal(app.calls.length,requestCount);
+  await app.openTicket();
+  assert.ok(findText(detail,"Customer recently opened this ticket"));
+  app.visibility("hidden");
+  app.visibility("visible");
+  assert.ok(findText(detail,"Unknown"));
+  assert.equal(app.activeTimers(),0);
+  await app.openTicket();
+  app.pageEvent("pagehide");
+  app.pageEvent("pageshow");
+  assert.ok(findText(detail,"Unknown"));
+  await app.openTicket();
+  await app.tab("audit");
+  assert.equal(app.activeTimers(),0);
+});
+
+test("desk never lights up a stale or backgrounded detail response", async () => {
+  for (const background of [false,true]) {
+    let release;
+    const ticketGate = new Promise(resolve => { release = resolve; });
+    const app = startDesk({ticketData:{in_app:true,email_required:false,customer_presence:"recent"},ticketGate});
+    await settle();
+    const pending = app.openTicket();
+    if (background) {
+      app.visibility("hidden");
+      app.visibility("visible");
+    } else app.tick(12_000);
+    release();
+    await pending;
+    assert.ok(findText(app.nodes["desk-detail"],"Unknown"));
+    assert.equal(app.activeTimers(),0);
+  }
+});
+
+test("operator activity details use only existing audit list data, as escaped text", async () => {
+  const app = startDesk();
+  await settle(); await app.tab("audit");
+  const detail = app.nodes["desk-detail"];
+  assert.ok(findText(detail,"Select an activity entry to view its audit metadata."));
+  const before = app.calls.length;
+  app.nodes["desk-list"].querySelector("button").listeners.click();
+  await settle();
+  assert.equal(app.calls.length,before);
+  assert.ok(findText(detail,"Read-only audit metadata. Customer messages and sensitive records are not shown here."));
+  assert.ok(findText(detail,"ops:<img src=x onerror=alert(1)>"));
+  assert.ok(findText(detail,"20A"));
+  assert.equal(detail.querySelectorAll("img").length,0);
 });
 
 test("desk announcements are read-only for staff and supervisor publication is plain text", async () => {
