@@ -38,7 +38,7 @@ inputmode="numeric" pattern="(?:[0-9]{8}|[A-HJ-NP-Za-hj-np-z2-9]{8})" aria-descr
   <input type="text" id="code-digit-{{ forloop.counter }}" aria-label="Digit {{ forloop.counter }} of 8"
     inputmode="numeric" maxlength="{% if forloop.first %}8{% else %}1{% endif %}"
     autocomplete="{% if forloop.first %}one-time-code{% else %}off{% endif %}"
-    autocapitalize="characters" spellcheck="false" pattern="[0-9A-HJ-NP-Za-hj-np-z]" required>
+    autocapitalize="characters" spellcheck="false" pattern="[0-9A-HJ-NP-Za-hj-np-z]" required disabled>
 {% endfor %}
 </div>
 <p class="subtext" id="help" role="status" aria-live="polite">Enter the code from your email.</p>

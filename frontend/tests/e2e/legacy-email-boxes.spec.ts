@@ -2,25 +2,33 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { pasteCode } from "../helpers/paste-code";
 
-async function loadBoxes(page: Page) {
-  const script = await readFile(
-    "../apps/controlplane/static/dashboard/pasted-verification.js", "utf8",
-  );
+async function loadBoxes(page: Page, enhanced = true) {
+  const [script, template] = await Promise.all([
+    readFile("../apps/controlplane/static/dashboard/pasted-verification.js", "utf8"),
+    readFile("../apps/controlplane/templates/dashboard/verify.html", "utf8"),
+  ]);
   await page.route("**/fixture-email-boxes.js", (route) =>
-    route.fulfill({ contentType: "text/javascript", body: script }),
+    enhanced ? route.fulfill({ contentType: "text/javascript", body: script }) : route.abort(),
   );
+  // Render the actual template's loop and first-cell attributes without a Django server.
+  const markup = template
+    .replace(/<link rel="stylesheet" href="[^"]+">/, "")
+    .replace(/<script type="module" src="[^"]+"><\/script>/,
+      '<script type="module" src="/fixture-email-boxes.js"></script>')
+    .replace(/\{% for digit in "12345678" %\}([\s\S]*?)\{% endfor %\}/, (_, cell: string) =>
+      Array.from({ length: 8 }, (_, i) => cell
+        .replaceAll("{{ forloop.counter }}", String(i + 1))
+        .replace(/\{% if forloop.first %\}(.*?)\{% else %\}(.*?)\{% endif %\}/g,
+          (_match, first: string, rest: string) => i === 0 ? first : rest),
+      ).join(""),
+    )
+    .replace(/\{% if error %\}[\s\S]*?\{% endif %\}/, "")
+    .replace(/\{%[^%]*%\}/g, "");
   await page.goto("/support");
-  const digits = Array.from({ length: 8 }, (_, i) =>
-    `<input id="code-digit-${i + 1}" aria-label="Digit ${i + 1} of 8"
-       inputmode="numeric" maxlength="${i === 0 ? 8 : 1}" required>`,
-  ).join("");
-  await page.setContent(`<form id="verify-form">
-    <label for="code">Verification code</label>
-    <input id="code" name="code" data-paste-verification="email" required>
-    <div data-email-code-boxes hidden>${digits}</div>
-    <button type="submit">Verify and continue</button>
-    </form><script type="module" src="/fixture-email-boxes.js"></script>`);
-  await expect(page.getByRole("textbox", { name: "Digit 1 of 8" })).toBeVisible();
+  await page.setContent(markup);
+  if (enhanced) {
+    await expect(page.getByRole("textbox", { name: "Digit 1 of 8" })).toBeVisible();
+  }
   await page.evaluate(() => {
     const form = document.querySelector("form")!;
     form.addEventListener("submit", (event) => {
@@ -57,6 +65,16 @@ test("legacy email boxes distribute a pasted code and keep its leading zero", as
   await pasteCode(page.getByRole("textbox", { name: "Digit 4 of 8" }), " 0123 4567 ");
   await expect(page.getByRole("textbox", { name: "Digit 1 of 8" })).toHaveValue("0");
   await expect(page.getByRole("textbox", { name: "Digit 8 of 8" })).toHaveValue("7");
+  await expect(form).toHaveAttribute("data-code", "01234567");
+  await expect(form).toHaveAttribute("data-attempts", "1");
+});
+
+test("the actual legacy template allows manual Verify without JavaScript enhancement", async ({ page }) => {
+  await loadBoxes(page, false);
+  const form = page.locator("#verify-form");
+  await expect(page.locator("[data-email-code-boxes] input").first()).toBeDisabled();
+  await page.getByRole("textbox", { name: "Verification code" }).fill("01234567");
+  await page.getByRole("button", { name: "Verify and continue" }).click();
   await expect(form).toHaveAttribute("data-code", "01234567");
   await expect(form).toHaveAttribute("data-attempts", "1");
 });
