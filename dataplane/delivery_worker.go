@@ -163,7 +163,25 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 			return result, nil
 		}
 	}
+	if target.payloadContract != nil || len(job.payloadContractSnapshot) != 0 {
+		ctxSnapshot, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
+		frozen, err := w.store.freezeDeliveryContract(ctxSnapshot, job, target)
+		cancel()
+		if err != nil { return result, err }
+		if frozen.AuthMode != "" && frozen.AuthMode != "signed" && frozen.AuthMode != target.authMode {
+			result.failureType = "invalid_payload_contract"
+			result.outcome = "failed"
+			return result, nil
+		}
+		target.payloadContract = frozen.Contract
+		target.authMode = frozen.AuthMode
+	}
 	req, err := signedDeliveryRequest(ctx, target, job, time.Now())
+	if errors.Is(err, errDeliveryPayloadContract) {
+		result.failureType = "invalid_payload_contract"
+		result.outcome = "failed"
+		return result, nil
+	}
 	if err != nil {
 		return result, err
 	}

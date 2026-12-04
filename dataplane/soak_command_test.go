@@ -135,7 +135,7 @@ func TestSyntheticSoakCommandSmoke(t *testing.T) {
 	}{
 		{first.project, first.endpoints[0], firstSecret, 10}, {second.project, second.endpoints[0], secondSecret, 3},
 	} {
-		worker := deliveryWorker{store: store, target: deliveryTarget{destinationScope{group.project, group.destination}, receiverURL, []byte(group.secret)}, client: &http.Client{Timeout: 5 * time.Second}}
+		worker := deliveryWorker{store: store, target: deliveryTarget{scope: destinationScope{group.project, group.destination}, url: receiverURL, secret: []byte(group.secret)}, client: &http.Client{Timeout: 5 * time.Second}}
 		for i := 0; i < group.count; i++ {
 			runClaim(t, ctx, worker, true)
 		}

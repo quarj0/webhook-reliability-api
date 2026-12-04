@@ -103,6 +103,75 @@ class DestinationManagementAPITests(TestCase):
         self.assertEqual(self.client.post(url, sample, format="json").status_code, 403)
         self.assertEqual(self.client.get(url).status_code, 403)
 
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        GO_PAYLOAD_CONTRACTS_ENABLED=True,
+        GO_DASHBOARD_ORIGIN="http://hookstride-go-dashboard:8088",
+        GO_DASHBOARD_READ_TOKEN="whdr_" + "a" * 64,
+    )
+    def test_go_preview_uses_private_project_scoped_renderer(self):
+        import httpx
+
+        from apps.destinations.payload_preview import PREVIEW_ID, PREVIEW_TIME
+
+        url = f"/control/v1/projects/{self.project.pk}/delivery-preview/"
+        sample = {
+            "payload_format": "raw",
+            "field_map": {},
+            "event_type": "order.completed",
+            "payload": {"status": "paid"},
+        }
+        calls = []
+
+        def renderer(request):
+            calls.append(request.method)
+            self.assertEqual(request.url.path, "/api/v1/delivery-preview/")
+            self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
+            self.assertEqual(request.headers["Authorization"], "Bearer whdr_" + "a" * 64)
+            headers = {"X-Hookstride-Data-Plane": "go"}
+            if request.method == "GET":
+                return httpx.Response(200, json={"available": True}, headers=headers)
+            return httpx.Response(200, json={
+                "body": '{"status":"go-rendered"}',
+                "bytes": 24,
+                "payload_format": "raw",
+                "sample_event_id": str(PREVIEW_ID),
+                "sample_created_at": PREVIEW_TIME.isoformat(),
+            }, headers=headers)
+
+        with self.settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)), httpx.Client(
+            transport=httpx.MockTransport(renderer),
+        ) as private_client, patch(
+            "apps.destinations.payload_preview._GO_PREVIEW_CLIENT", private_client,
+        ):
+            self.assertEqual(self.client.get(url).status_code, 200)
+            count = Event.objects.count()
+            response = self.client.post(url, sample, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data["body"], '{"status":"go-rendered"}')
+            self.assertEqual(Event.objects.count(), count)
+            with self.settings(GO_PAYLOAD_CONTRACTS_ENABLED=False):
+                self.assertEqual(self.client.get(url).status_code, 404)
+            self.authenticate(self.viewer)
+            self.assertEqual(self.client.post(url, sample, format="json").status_code, 403)
+        self.assertEqual(calls, ["GET", "POST"])
+
+    def test_go_preview_forwarding_preserves_sample_decimal_lexemes(self):
+        import json
+
+        from apps.destinations.payload_preview import _go_preview_request
+
+        raw = (
+            b'{ "payload_format":"mapped", "field_map":{"value":{"const":1e2}},'
+            b'"payload":{"first":"ignored"}, "event_type":"order.completed",'
+            b'"payload":{"amount":0.1234567890123456789, "other":"payload"} }'
+        )
+        forwarded = _go_preview_request(json.loads(raw), raw)
+        self.assertIn(b'"amount":0.1234567890123456789', forwarded)
+        self.assertIn(b'"const":100.0', forwarded)
+        self.assertNotIn(b'"ignored"', forwarded)
+        self.assertEqual(json.loads(forwarded), json.loads(raw))
+
     def authenticate(self, user):
         _, token = ControlToken.issue(
             user=user,

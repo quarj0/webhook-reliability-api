@@ -140,10 +140,15 @@ func main() {
 			}
 		}
 	}
+	var previewAuthorization func(context.Context, [32]byte, string) error
+	if !idleSelection && os.Getenv("HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED") == "1" {
+		previewAuthorization = (postgresStore{reader}).authorizeDeliveryPreview
+	}
 	srv := http.Server{
 		Addr: listen,
 		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
 			publicManagedIngress: os.Args[1] == "serve-public-ingress",
+			previewAuthorization: previewAuthorization,
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:            admission,

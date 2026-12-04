@@ -51,10 +51,10 @@ func TestDeliveryIsolatedDuringStalledReceiver(t *testing.T) {
 	defer unblock()
 
 	slowWorker := deliveryWorker{store: store, target: deliveryTarget{
-		destinationScope{slow.project, slow.endpoints[0]}, receiver.URL + "/slow", []byte("slow-fixture-secret"),
+		scope: destinationScope{slow.project, slow.endpoints[0]}, url: receiver.URL + "/slow", secret: []byte("slow-fixture-secret"),
 	}, client: receiver.Client()}
 	fastWorker := deliveryWorker{store: store, target: deliveryTarget{
-		destinationScope{fast.project, fast.endpoints[0]}, receiver.URL + "/fast", []byte("fast-fixture-secret"),
+		scope: destinationScope{fast.project, fast.endpoints[0]}, url: receiver.URL + "/fast", secret: []byte("fast-fixture-secret"),
 	}, client: receiver.Client()}
 
 	runCtx, stop := context.WithCancel(ctx)
@@ -108,7 +108,7 @@ func TestDeliveryLeaseRecoveryAfterUnrecordedSuccess(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer receiver.Close()
-	worker := deliveryWorker{store: store, target: deliveryTarget{scope, receiver.URL, []byte("fixture-secret")}, client: receiver.Client()}
+	worker := deliveryWorker{store: store, target: deliveryTarget{scope: scope, url: receiver.URL, secret: []byte("fixture-secret")}, client: receiver.Client()}
 
 	old, err := store.claimDelivery(ctx, scope, deliveryLease)
 	if err != nil || old == nil {
@@ -156,7 +156,7 @@ func TestDeliveryTimeoutHasNoReceiverResponseSample(t *testing.T) {
 	defer receiver.Close()
 	defer close(release)
 	worker := deliveryWorker{target: deliveryTarget{
-		destinationScope{destination: "destination-fixture"}, receiver.URL, []byte("fixture-secret"),
+		scope: destinationScope{destination: "destination-fixture"}, url: receiver.URL, secret: []byte("fixture-secret"),
 	}, client: receiver.Client()}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -214,7 +214,7 @@ func TestDeliveryWorkerPollsExpiredLeaseWithoutWakeup(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer receiver.Close()
-	worker := deliveryWorker{store: store, target: deliveryTarget{scope, receiver.URL, []byte("fixture-secret")}, client: receiver.Client()}
+	worker := deliveryWorker{store: store, target: deliveryTarget{scope: scope, url: receiver.URL, secret: []byte("fixture-secret")}, client: receiver.Client()}
 
 	// Start the worker with no broker, injected wakeup, or forced expiry. Its
 	// normal poll should reclaim this event as soon as the lease expires.
@@ -257,7 +257,7 @@ func TestDeliveryProxyOutageLeavesRetryBudgetIntact(t *testing.T) {
 	client := syntheticReceiverClient(proxyURL)
 	defer client.CloseIdleConnections()
 
-	target := deliveryTarget{scope, "https://receiver.invalid/", []byte("fixture-secret")}
+	target := deliveryTarget{scope: scope, url: "https://receiver.invalid/", secret: []byte("fixture-secret")}
 	worker := deliveryWorker{store: store, target: target, client: client}
 	runClaim(t, ctx, worker, true)
 	runClaim(t, ctx, worker, false)

@@ -11,6 +11,8 @@ from apps.controlplane.go_delivery_sync import seal_destinations, sync_destinati
 from apps.controlplane.go_history_key import sync_history_key
 from apps.controlplane.go_inbound_sync import seal_managed_sources, sync_inbound_sources
 from apps.controlplane.models import ProjectSubscription
+from apps.destinations.capabilities import go_destination_payload_available
+from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
 PROJECT_UNAVAILABLE = "The Django project is missing or inactive."
@@ -101,11 +103,17 @@ def read_configuration(
                 keys=active_keys,
                 destinations=destination_names,
             )
+        contracts = None
+        if go_destination_payload_available(project):
+            contracts = EndpointDeliveryContract.objects.in_bulk(
+                destinations.values_list("id", flat=True),
+            )
         try:
             delivery = seal_destinations(
                 project_id,
                 destinations.values_list("id", "url", "signing_secret_ciphertext"),
                 delivery_key,
+                contracts=contracts,
             )
         except ValidationError as exc:
             return IntakeConfiguration(disabled_reason=exc.messages[0])
