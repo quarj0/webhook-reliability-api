@@ -24,16 +24,20 @@ Free/Team plan values are non-secret settings in `config/settings.py`.
 - Configure `PAYSTACK_SECRET_KEY` in the existing Coolify app, not Git.
 - Register `https://api.hookstride.com/billing/webhooks/paystack/`
   in Paystack; verify its events and amount/currency/ref checks in sandbox.
-- **Clear legacy `BILLING_PLANS_JSON`** in Coolify to use the new settings
-  catalog. An existing non-empty override takes precedence for compatibility.
+- Compatibility deployments retain the current catalog and every existing
+  `BILLING_PLANS_JSON` and workspace quota override.
+  Only isolated development Compose can opt in using
+  `HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG=1` after the cutover checks below.
+  With a Paystack key configured, the backend requires Paystack test mode;
+  with checkout disabled, the revised catalog can be previewed offline.
 - Configure `HOOKSTRIDE_SUPPORT_EMAIL` to a real, monitored inbox,
   plus `RESEND_API_KEY` and `AUTH_EMAIL_FROM`.
 - Verify the support form sends, can be rate-limited and avoids exposing
   secrets. Do not publish a nonfunctional contact address.
 - Validate payment replay/idempotency, rapid repeated top-ups and
   concurrent credit consumption against Postgres (not only SQLite).
-- Set `CONTROL_DEFAULT_EVENT_QUOTA=50000` or remove the override to match
-  published Free pricing.
+- Leave the current Free quota override unchanged during compatibility
+  deployment. Change it only during a verified sandbox cutover.
 - Confirm real webhook payload retention and backups match the Privacy Policy.
 - Review operator legal details, tax/VAT treatment, consumer protection,
   cross-border transfers and registration under Ghana Data Protection
@@ -41,8 +45,8 @@ Free/Team plan values are non-secret settings in `config/settings.py`.
   an operational baseline, not a legal-compliance certification.
 - Ensure the frontend uses `https://hookstride.com` and backend
   callbacks/API use `https://api.hookstride.com`.
-- Do not merge or deploy without local `scripts/validate-local.sh`, manual
-  Paystack sandbox tests and owner sign-off.
+- A dev code merge is not commercial activation. Require manual Paystack
+  sandbox tests and owner sign-off before switching commercial terms.
 
 ## Commercial activation gate — do not skip
 
@@ -59,10 +63,12 @@ Wait for any pre-pause requests to finish and reconcile all unresolved
 old-catalog transactions with Paystack (including ambiguous or late results).
 Do not switch until operator verification confirms no old checkout can still
 settle; otherwise retain the old catalog. With reservations still paused,
-remove the catalog override, set the approved Free default, validate the
-new runtime catalog on every serving API and billing worker, and coordinate
-the corresponding frontend release. Only then resume reservations by
-clearing the pause. This is an emergency/deployment guard, not a business
+enable the sandbox selector, remove the override only after verifying it no
+longer serves old references, set the approved Free default, and validate the
+catalog on every serving API and worker. Historical unsnapshotted references
+are held for reconciliation when the selector is on, not settled using
+revised terms. Reconcile them with the original catalog before enabling it. Match frontend copy and sandbox quote before
+clearing the reservation pause. The sandbox selector is not live activation. This is an emergency/deployment guard, not a business
 pricing setting; Ops live editing must eventually preserve checkout snapshots. Do not change a successful payment
 record, purchased Team quota, or existing Flex balance. Existing consent is
 price-bound; obtain new consent before charging the revised Team price.

@@ -1,5 +1,7 @@
 """Keep accepted commercial terms independent of later catalog edits."""
 
+from django.conf import settings
+
 
 def snapshot_plan(plan):
     return {
@@ -14,6 +16,9 @@ def snapshot_plan(plan):
 def record_plan(record, catalog):
     """Historical unsnapshotted references still require the cutover gate."""
     if record.reserved_plan is None:
+        if settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG:
+            # Reconcile unsnapshotted purchases with the original catalog before cutover.
+            return None
         return catalog().get(record.plan_code)
     plan = record.reserved_plan
     if not isinstance(plan, dict) or set(plan) != {
