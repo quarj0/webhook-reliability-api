@@ -17,7 +17,8 @@ test("pricing defaults to USD estimates and loads rates without location lookup"
     page.locator("#pricing").getByText("≈ USD 15.92", { exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("radio", { name: /^USD/ })).toBeChecked();
-  await expect(page.getByText("Estimated · charged GHS 199.00", { exact: true })).toBeVisible();
+  await expect(page.locator("#pricing").getByText("Estimated · charged GHS 199.00", { exact: true })).toBeVisible();
+  await expect(page.locator("#pricing .billing-currency-note")).toHaveCount(0);
   expect(lookups, "USD default loads the shared exchange-rate feed once").toBe(1);
 });
 
