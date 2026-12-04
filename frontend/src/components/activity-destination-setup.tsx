@@ -12,10 +12,12 @@ export function ActivityDestinationSetup({
   projectId,
   reachabilityRequired,
   atomicContractAvailable = false,
+  transformationsAvailable,
 }: {
   projectId: string;
   reachabilityRequired?: boolean;
   atomicContractAvailable?: boolean;
+  transformationsAvailable?: boolean;
 }) {
   const [creating, setCreating] = useState(false);
   const [secret, setSecret] = useState("");
@@ -46,6 +48,7 @@ export function ActivityDestinationSetup({
           projectId={projectId}
           reachabilityRequired={reachabilityRequired}
           atomicContractAvailable={atomicContractAvailable}
+          transformationsAvailable={transformationsAvailable}
           onCancel={close}
           onCreated={(destination, signingSecret, contractReady) => {
             close();
@@ -57,6 +60,7 @@ export function ActivityDestinationSetup({
       )}
       {created && !secret && !contractReady && (
         <DestinationSetupContract key={created.id} projectId={projectId} destination={created}
+          transformationsAvailable={transformationsAvailable}
           onContinue={() => setContractReady(true)}
           onFinishLater={() => { setCreated(null); router.refresh(); }} />
       )}

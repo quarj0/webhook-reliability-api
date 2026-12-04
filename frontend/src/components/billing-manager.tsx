@@ -26,6 +26,16 @@ const resourceLabels: Record<string, string> = {
   reference_bindings: "Stored reference bindings (project)",
   registration_keys: "Active registration keys (project)",
 };
+
+const featureLabels = {
+  advanced_routing: "Advanced routing",
+  payload_transformations: "Payload transformations",
+  slack_alerts: "Slack alerts",
+  paid_notification_credits: "Notification credit purchases",
+  custom_webhook_alerts: "Custom webhook alerts",
+  advanced_recovery: "Advanced delivery recovery",
+  advanced_analytics: "30-day delivery analytics",
+};
 function ResourceLimits({catalog, plan}: {catalog: unknown; plan: string}) {
   if (!catalog || typeof catalog !== "object" || !Object.hasOwn(catalog, plan)) return null;
   const limits = (catalog as Record<string, unknown>)[plan];
@@ -77,6 +87,7 @@ function BillingManagerContent({
   const paidCheckoutPending = useRef(false);
   const [paidCheckoutUnknown, setPaidCheckoutUnknown] = useState(false);
   const notificationCredits = parseNotificationCredits(initial.notification_credits);
+  const planFeatures = initial.workspace_plan_features;
 
   const router = useRouter();
   const checkoutReturnKey = "hookstride:billing:checkout:" + projectId;
@@ -409,6 +420,26 @@ function BillingManagerContent({
           </>
         ) : <p>Workspace allowance is unavailable. Check the project overview.</p>}
       </section>
+      {planFeatures && (
+        <section className="workspace-card" aria-labelledby="plan-access-heading">
+          <h2 id="plan-access-heading">Features on your {title(planFeatures.plan)} plan</h2>
+          <dl>
+            {Object.entries(featureLabels).map(([key, label]) => {
+              const included = planFeatures.included[key];
+              if (typeof included !== "boolean") return null;
+              let status = included ? "Included" : "Upgrade required";
+              if (included && planFeatures.available?.[key] === false) status += " · unavailable here";
+              return (
+                <div className="flex justify-between gap-3" key={key}>
+                  <dt>{label}</dt>
+                  <dd>{status}</dd>
+                </div>
+              );
+            })}
+          </dl>
+          <ResourceLimits catalog={initial.resource_limits} plan={planFeatures.plan} />
+        </section>
+      )}
       <section className="workspace-card" aria-labelledby="plan-heading">
         <div className="workspace-card-head">
           <h2 id="plan-heading">Upgrade</h2>
