@@ -2,14 +2,16 @@ import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
 const token = "synthetic-invitation-fixture-not-a-real-token";
-const path = "/app/invitations/accept/?token=" + token;
-const onboarding = "https://example.test" + path;
+// Next canonicalizes a trailing slash on the frontend; Django requires one.
+const acceptPath = "/app/invitations/accept";
+const path = acceptPath + "?token=" + token;
+const onboarding = "https://example.test" + acceptPath + "/?token=" + token;
 
 test("signed-out invite opens first-party onboarding", async ({ request, page }) => {
   const response = await request.get(path, { maxRedirects: 0 });
   expect(response.status()).toBe(307);
   expect(response.headers().location).toBe(onboarding);
-  const malformedPath = "/app/invitations/accept/?token=%2F%2Fevil.test";
+  const malformedPath = acceptPath + "?token=%2F%2Fevil.test";
   const malformed = await request.get(
     malformedPath,
     { maxRedirects: 0 },
