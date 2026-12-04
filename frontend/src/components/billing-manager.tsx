@@ -26,16 +26,16 @@ const resourceLabels: Record<string, string> = {
   reference_bindings: "Stored reference bindings (project)",
   registration_keys: "Active registration keys (project)",
 };
-function ResourceLimits({catalog, plan}: {catalog: unknown; plan: string}) {
-  if (!catalog || typeof catalog !== "object" || !Object.hasOwn(catalog, plan)) return null;
+function resourceLimits(catalog: unknown, plan: string) {
+  if (!catalog || typeof catalog !== "object" || !Object.hasOwn(catalog, plan)) return [];
   const limits = (catalog as Record<string, unknown>)[plan];
-  if (!limits || typeof limits !== "object") return null;
-  const entries = Object.entries(resourceLabels).flatMap(([key, label]) => {
+  if (!limits || typeof limits !== "object") return [];
+  return Object.entries(resourceLabels).flatMap(([key, label]) => {
     const value = (limits as Record<string, unknown>)[key];
-    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? [{key, label, value}] : [];
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+      ? [{ key, label, value }]
+      : [];
   });
-  if (!entries.length) return null;
-  return <div className="mt-3"><p><strong>Configured resource allowances</strong></p><dl>{entries.map(({key,label,value}) => <div className="flex justify-between gap-3" key={key}><dt>{label}</dt><dd>{value.toLocaleString()}</dd></div>)}</dl><p className="workspace-muted text-sm">Unlisted limits are not confirmed by this server.</p></div>;
 }
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
@@ -95,6 +95,10 @@ function BillingManagerContent({
   const planCode = initial.subscription.plan_code;
   const credits = initial.subscription.flex_credits;
   const subscription = initial.subscription;
+  const offers = Object.entries(initial.plans)
+    .filter(([code]) => code !== "free")
+    .map(([code, plan]) => ({ code, plan, limits: resourceLimits(initial.resource_limits, code) }));
+  const hasUnlistedLimits = offers.some(({ limits }) => limits.length < Object.keys(resourceLabels).length);
   const renewalPending = subscription.renewal_pending === true;
   const renewalEnabled = subscription.auto_renew === true;
   const consentPending = subscription.renewal_consent_pending === true;
@@ -419,32 +423,41 @@ function BillingManagerContent({
           className="workspace-plan-grid billing-plan-options"
           aria-label="Upgrade and renewal options"
         >
-          {Object.entries(initial.plans).filter(([code]) => code !== "free").map(([code, plan]) => (
+          {offers.map(({ code, plan, limits }) => (
             <article className="workspace-plan billing-plan-row" key={code}>
               <div className="billing-plan-copy">
                 <h3>{title(code)}</h3>
-                <ResourceLimits catalog={initial.resource_limits} plan={code} />
+                {limits.length > 0 && (
+                  <dl className="billing-resource-limits" aria-label={title(code) + " resource limits"}>
+                    {limits.map(({ key, label, value }) => (
+                      <div key={key}>
+                        <dt>{label}</dt>
+                        <dd>{value.toLocaleString()}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
                 {code === "team" && canOptIn && !renewalEnabled && (
                   <label className="billing-renewal-choice">
                     <input type="checkbox" checked={optIn} disabled={busy} onChange={(event) => setOptIn(event.target.checked)} />
                     <span>
-                      <strong>Automatically renew every 30 days</strong>
-                      <small>{formatMoney(plan.currency, plan.amount_major)} per renewal with a reusable card. Off by default; cancel anytime in Billing.</small>
+                      <span className="billing-renewal-title">Automatically renew every 30 days</span>
+                      <small>{formatMoney(plan.currency, plan.amount_major)} per renewal with a reusable card. Optional; cancel in Billing.</small>
                     </span>
                   </label>
                 )}
                 {code === "team" && !subscription.auto_renew_available && !renewalEnabled && (
-                  <p className="workspace-muted">Automatic renewal is not available in this environment. Manual checkout remains available.</p>
+                  <p className="billing-renewal-unavailable">Manual renewal only.</p>
                 )}
               </div>
               <div className="billing-plan-controls">
-                <strong>
+                <span className="billing-offer-price">
                   <DisplayPrice
                     amount={plan.amount_major}
                     settlementCurrency={plan.currency}
                   />
-                  {code === "team" ? <small> / 30 days</small> : code === "flex" ? <small> / bundle</small> : null}
-                </strong>
+                  {code === "team" ? <span> / 30 days</span> : code === "flex" ? <span> / bundle</span> : null}
+                </span>
                 {planCode === "flex" && code !== "flex" && credits > 0 ? (
                   <span className="workspace-muted">
                     Use remaining Flex credits first
@@ -469,6 +482,11 @@ function BillingManagerContent({
             </article>
           ))}
         </div>
+        {hasUnlistedLimits && (
+          <p className="billing-resource-guidance">
+            Only limits reported by the server are shown. An unlisted limit does not mean unlimited.
+          </p>
+        )}
         <p className="workspace-muted">
           By continuing, you agree to the{" "}
           <Link href="/billing-policy" className="underline">Billing and Refund Policy</Link>
