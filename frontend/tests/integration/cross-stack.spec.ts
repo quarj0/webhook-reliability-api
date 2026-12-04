@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { expect, test } from "@playwright/test";
+import { pasteCode } from "../helpers/paste-code";
 
 function codeFor(secret: string): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -28,7 +29,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   test.setTimeout(150_000); // Multi-step signup, MFA, routing, billing and team checks.
   const longProject = "Staging" + "UnbrokenProjectName".repeat(5);
   await page.route("**/api/display-currency", route => route.fulfill({ json: {
-    currency: "EUR", rates: { USD: 0.08, EUR: 0.07, updatedAt: new Date().toISOString() },
+    rates: { USD: 0.08, EUR: 0.07, updatedAt: new Date().toISOString() },
   } }));
   const email = "integration.owner." + randomUUID() + "@example.test";
   await page.goto("/login?signup=1");
@@ -52,16 +53,14 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     } catch { /* The backend email capture has not written its first code yet. */ }
     return verification.length;
   }, { timeout: 15_000 }).toBe(8);
-  await page.getByRole("textbox", { name: "Verification code" }).fill(verification);
-  await page.getByRole("button", { name: /Verify and continue/i }).click();
+  await pasteCode(page.getByRole("textbox", { name: "Verification code" }), verification);
   await expect(page).toHaveURL(/\/mfa/, { timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Set up your authenticator" })).toBeVisible();
 
   const key = page.locator("code");
   await expect(key).toBeVisible();
   const secret = (await key.innerText()).trim();
-  await page.getByRole("textbox", { name: "Verification or recovery code" }).fill(codeFor(secret));
-  await page.getByRole("button", { name: "Verify and continue" }).click();
+  await pasteCode(page.getByRole("textbox", { name: "Verification or recovery code" }), codeFor(secret));
   const recoveryDialog = page.getByRole("dialog", { name: "Save your recovery codes" });
   await expect(recoveryDialog).toBeVisible();
   await expect(recoveryDialog.locator(".hs-secret-dialog-value")).not.toBeEmpty();
@@ -95,13 +94,19 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.goto("/dashboard");
   await expect(page.getByRole("heading", { name: "Choose a project" })).toBeVisible();
 
-  // Continue with the project created through Support. Free allows one active project.
-  await page.getByRole("link", { name: new RegExp(longProject) }).click();
+  await page.getByRole("link", { name: new RegExp(longProject) }).first().click();
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
   await expect(page.getByRole("heading", { name: longProject })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
   await expect(page.getByRole("heading", { name: "Delivery health" })).toBeVisible();
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
+  const allowance = page.getByRole("region", { name: "Delivery usage" });
+  await expect(allowance).toContainText("EVENTS REMAINING");
+  await expect(allowance).toContainText("1,000");
+  expect(await page.getByRole("heading", { name: "Delivery health" }).evaluate((heading) => {
+    const setup = document.querySelector(".dashboard-two-col");
+    return Boolean(setup && (heading.compareDocumentPosition(setup) & Node.DOCUMENT_POSITION_FOLLOWING));
+  })).toBe(true);
   for (const theme of ["light", "dark"]) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
@@ -138,14 +143,13 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(staleActivity).not.toBeVisible();
   await page.setViewportSize({ width: 1440, height: 1000 });
 
-  await page.getByRole("link", { name: "Destinations", exact: true }).click();
-  // The overview also renders a destination form. Wait for the target route
-  // before filling, otherwise navigation can replace an already-filled form.
-  await expect(page).toHaveURL(new RegExp("/dashboard/projects/" + projectId + "/destinations$"));
-  await expect(page.getByRole("heading", { name: "Webhook destinations" })).toBeVisible();
-  // Controlled SSR inputs can lose values typed before hydration. The submit
-  // button already exposes the application's readiness state.
-  const addDestination = page.getByRole("button", { name: "Add destination" });
+  await expect(page.getByRole("button", { name: "Pause live updates" })).toBeVisible();
+  await page.getByRole("button", { name: "Pause live updates" }).click();
+  await expect(page.getByRole("button", { name: "Resume live updates" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Add destination", exact: true }).click();
+  const destinationSetup = page.getByRole("region", { name: "Add a destination" });
+  const addDestination = destinationSetup.getByRole("button", { name: "Add destination" });
   await expect(addDestination).toBeEnabled({ timeout: 20_000 });
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
   await page.getByRole("textbox", { name: "HTTPS webhook URL" }).fill(
@@ -178,8 +182,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   expect(destinationShown?.trim() === createdDestination.signing_secret).toBe(true);
   await destinationSecret.getByRole("button", { name: "Done" }).click();
   // Verify durable backend persistence after a full page reload.
+  await page.getByRole("link", { name: "Destinations", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Webhook destinations" })).toBeVisible();
   await page.reload();
-  await expect(page.getByText("CI Receiver")).toBeVisible();
+  await expect(page.getByText("CI Receiver", { exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "Connections", exact: true }).click();
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
@@ -209,13 +215,13 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Billing for " + longProject })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Payment history" })).toBeVisible();
-  const currency = page.getByRole("combobox", { name: "Display currency" });
+  const currency = page.getByRole("radiogroup", { name: "Display currency" });
   await expect(currency).toBeVisible();
-  await currency.selectOption("USD");
+  await currency.locator(".currency-option", { hasText: "USD" }).click();
   await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
   await expect(page.getByText("Estimated · charged GHS 99.00", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(currency).toHaveValue("USD");
+  await expect(currency.getByRole("radio", { name: /^USD/ })).toBeChecked();
   let checkoutBody: unknown;
   await page.route("**/billing/checkout", async route => {
     checkoutBody = route.request().postDataJSON();
@@ -252,7 +258,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(supportPanel).toContainText(createdSource.id!);
 
   // Exact allowance facts and confirmed Support actions use the real backend.
-  await supportQuestion.fill("How many event units are left in my plan?");
+  await supportQuestion.fill("How many event units remain?");
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(supportPanel).toContainText("1,000 event units remaining", { timeout: 15_000 });
   await page.getByRole("button", { name: "Project assistance", exact: true }).click();
@@ -272,6 +278,21 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("button", { name: "Back to chat", exact: false }).click();
   await page.setViewportSize({ width: 1440, height: 1000 });
 
+  // Inspect the accepted event without losing the delivery-list route.
+  await page.goto("/dashboard/projects/" + projectId + "/events");
+  const listUrl = page.url();
+  const detail = page.getByRole("link", { name: /View delivery details for/ }).first();
+  await detail.click();
+  const inspector = page.getByRole("dialog");
+  await expect(inspector.getByRole("heading", { name: "Delivery timeline" })).toBeVisible();
+  await expect(inspector.getByText("No delivery attempts yet.")).toBeVisible();
+  expect(page.url()).toBe(listUrl);
+  await page.keyboard.press("Escape");
+  await expect(inspector).not.toBeVisible();
+  await expect(detail).toBeFocused();
+  await page.goto("/dashboard/projects/" + projectId + "/team");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+
   // Server recovery works after the browser's conversation token is lost.
   await page.evaluate((id) => sessionStorage.removeItem("hookstride:support:" + id), projectId);
   await page.reload();
@@ -280,6 +301,21 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(restored).toContainText(createdSource.id!, { timeout: 15_000 });
   await page.getByRole("button", { name: "Conversation history" }).click();
   await expect(page.getByLabel("Conversation history")).toContainText("what is my project id");
+
+  // Delete the persisted conversation, not just its browser token.
+  await page.getByRole("button", { name: "Back to conversation" }).click();
+  page.once("dialog", dialog => dialog.accept());
+  const savedConversation = await page.evaluate(id => sessionStorage.getItem("hookstride:support:" + id), projectId);
+  expect(Boolean(savedConversation)).toBe(true);
+  const deleted = page.waitForResponse(response => response.url().endsWith("/api/support/ai") && response.request().method() === "DELETE");
+  await page.getByRole("button", { name: "Delete this conversation" }).click();
+  expect((await deleted).status()).toBe(200);
+  const gone = await page.request.get("/api/support/ai?conversation=" + encodeURIComponent(savedConversation!));
+  expect(gone.status()).toBe(403);
+  await expect(restored).not.toContainText(createdSource.id!);
+  await page.reload();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).not.toContainText(createdSource.id!);
 
   // Even an authenticated, existing cookie must fail when its ciphertext
   // has been modified. The server must not accept the raw or tampered value.
@@ -300,4 +336,8 @@ test("cross-origin browser mutations remain forbidden", async ({ request }) => {
   });
   expect(result.status()).toBe(403);
   expect(await result.json()).toEqual({ detail: "Invalid origin." });
+  const removal = await request.delete("/api/support/ai", {
+    headers: { Origin: "https://untrusted.example.test" }, data: { clear_history: true },
+  });
+  expect(removal.status()).toBe(403);
 });

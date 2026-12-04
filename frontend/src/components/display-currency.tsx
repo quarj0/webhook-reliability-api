@@ -1,34 +1,45 @@
 "use client";
 
-import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
-import { displayPrice, formatMoney, validCurrencyChoice, type CurrencyChoice, type DisplayCurrency, type DisplayRates } from "@/lib/display-currency";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  CURRENCY_NAMES, DEFAULT_DISPLAY_CURRENCY, DISPLAY_CURRENCIES, displayPrice, formatMoney,
+  validCurrencyChoice, type DisplayCurrency, type DisplayRates,
+} from "@/lib/display-currency";
 
 const CurrencyContext = createContext<{ currency: DisplayCurrency; rates: DisplayRates | null;
-  choice: CurrencyChoice; choose: (value: CurrencyChoice) => void; loaded: boolean } | null>(null);
+  choose: (value: DisplayCurrency) => void; loaded: boolean } | null>(null);
 const STORAGE_KEY = "hookstride:display-currency:v1";
+
 export function DisplayCurrencyProvider({ children }: { children: ReactNode }) {
-  const [choice, setChoice] = useState<CurrencyChoice>("auto");
-  const [local, setLocal] = useState<DisplayCurrency>("USD");
+  const [currency, setCurrency] = useState<DisplayCurrency>(DEFAULT_DISPLAY_CURRENCY);
   const [rates, setRates] = useState<DisplayRates | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const requested = useRef(false);
+  const mounted = useRef(true);
   useEffect(() => {
-    const controller = new AbortController();
-    try { const saved = localStorage.getItem(STORAGE_KEY); if (validCurrencyChoice(saved)) setChoice(saved); } catch { /* storage can be unavailable */ }
-    void fetch("/api/display-currency", { signal: controller.signal }).then(async response => {
+    mounted.current = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Restore browser-only currency preferences.
+    try { const saved = localStorage.getItem(STORAGE_KEY); if (validCurrencyChoice(saved)) setCurrency(saved); } catch { /* storage can be unavailable */ }
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    // Exchange rates are only needed once a converted currency is selected.
+    if (currency === DEFAULT_DISPLAY_CURRENCY || requested.current) return;
+    requested.current = true;
+    void fetch("/api/display-currency").then(async response => {
       if (!response.ok) throw new Error("Unavailable");
       const data = await response.json();
-      if (controller.signal.aborted) return;
-      if (["GHS", "USD", "EUR"].includes(data.currency)) setLocal(data.currency);
-      if (data.rates && [data.rates.USD, data.rates.EUR].every((value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0)
-          && typeof data.rates.updatedAt === "string") setRates(data.rates);
-    }).catch(() => {}).finally(() => { if (!controller.signal.aborted) setLoaded(true); });
-    return () => controller.abort();
-  }, []);
-  function choose(value: CurrencyChoice) {
-    setChoice(value);
+      const valid = data.rates && [data.rates.USD, data.rates.EUR].every((value: unknown) =>
+        typeof value === "number" && Number.isFinite(value) && value > 0) && typeof data.rates.updatedAt === "string";
+      if (!mounted.current) return;
+      if (valid) setRates(data.rates); else setFailed(true);
+    }).catch(() => { if (mounted.current) setFailed(true); });
+  }, [currency]);
+  function choose(value: DisplayCurrency) {
+    setCurrency(value);
     try { localStorage.setItem(STORAGE_KEY, value); } catch { /* preference is optional */ }
   }
-  return <CurrencyContext.Provider value={{ currency: choice === "auto" ? local : choice, rates, choice, choose, loaded }}>{children}</CurrencyContext.Provider>;
+  return <CurrencyContext.Provider value={{ currency, rates, choose, loaded: rates !== null || failed }}>{children}</CurrencyContext.Provider>;
 }
 function useDisplayCurrency() {
   const value = useContext(CurrencyContext);
@@ -36,17 +47,25 @@ function useDisplayCurrency() {
   return value;
 }
 export function CurrencyControls() {
-  const { choice, choose, currency, rates, loaded } = useDisplayCurrency();
-  const id = useId();
+  const { currency, choose, rates, loaded } = useDisplayCurrency();
+  const name = useId();
+  const labelId = useId();
   return <div className="currency-controls">
-    <label htmlFor={id}>Display currency</label>
-    <select id={id} value={choice} onChange={event => { if (validCurrencyChoice(event.target.value)) choose(event.target.value); }}>
-      <option value="auto">Automatic ({currency})</option>
-      <option value="GHS">GHS — Ghanaian cedi</option><option value="USD">USD — US dollar</option><option value="EUR">EUR — Euro</option>
-    </select>
+    <span id={labelId} className="currency-label">Display currency</span>
+    <div className="currency-options" role="radiogroup" aria-labelledby={labelId}>
+      {DISPLAY_CURRENCIES.map(code => <label key={code} className={"currency-option" + (code === currency ? " is-selected" : "")}>
+        <input type="radio" name={name} value={code} checked={code === currency} onChange={() => choose(code)} />
+        <span className="currency-code">{code}</span>
+        <span className="currency-name">{CURRENCY_NAMES[code]}</span>
+      </label>)}
+    </div>
+    <p className="sr-only" role="status">
+      {currency === DEFAULT_DISPLAY_CURRENCY ? "Showing exact prices in Ghanaian cedis." : "Showing estimated prices in " + CURRENCY_NAMES[currency] + "."}
+    </p>
     <details className="currency-info"><summary>About currency conversion</summary>
       <p>Converted USD and EUR prices are estimates. GHS plans are charged in Ghanaian cedis. Your bank converts the charge into your card’s currency; its exchange rate and fees may differ.</p>
-      {rates ? <p>Reference rates dated {rates.updatedAt.slice(0, 10)} · <a href="https://www.exchangerate-api.com" target="_blank" rel="noreferrer">Rates by ExchangeRate-API</a>.</p>
+      {currency === DEFAULT_DISPLAY_CURRENCY ? <p>Prices are shown in Ghanaian cedis, the currency you are charged in. Choose USD or EUR to see estimated equivalents.</p>
+        : rates ? <p>Reference rates dated {rates.updatedAt.slice(0, 10)} · <a href="https://www.exchangerate-api.com" target="_blank" rel="noreferrer">Rates by ExchangeRate-API</a>.</p>
         : <p>{loaded ? "Conversion is unavailable. Exact GHS prices are shown." : "Loading estimated equivalents. Exact GHS prices remain available."}</p>}
     </details>
   </div>;

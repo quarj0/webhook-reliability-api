@@ -7,6 +7,8 @@ import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
 import type { TeamResponse } from "@/lib/console-entities";
 
+export const metadata = { title: "Team" };
+
 export default async function TeamPage({
   params,
 }: {

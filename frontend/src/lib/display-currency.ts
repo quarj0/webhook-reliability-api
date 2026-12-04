@@ -1,16 +1,16 @@
 export const DISPLAY_CURRENCIES = ["GHS", "USD", "EUR"] as const;
 export type DisplayCurrency = typeof DISPLAY_CURRENCIES[number];
-export type CurrencyChoice = DisplayCurrency | "auto";
+export type CurrencyChoice = DisplayCurrency;
 export type DisplayRates = { USD: number; EUR: number; updatedAt: string };
 
-// Use the euro area, rather than assuming every European country uses EUR.
-const EURO_AREA = new Set("AT BE CY DE EE ES FI FR GR HR IE IT LT LU LV MT NL PT SI SK BG".split(" "));
-export function currencyForCountry(country: unknown): DisplayCurrency {
-  const code = typeof country === "string" ? country.toUpperCase() : "";
-  return code === "GH" ? "GHS" : EURO_AREA.has(code) ? "EUR" : "USD";
-}
-export function validCurrencyChoice(value: unknown): value is CurrencyChoice {
-  return value === "auto" || DISPLAY_CURRENCIES.includes(value as DisplayCurrency);
+/** Plans are charged in cedis, so exact prices are the default. Visitors switch
+ *  currency themselves; nothing is inferred from their location. */
+export const DEFAULT_DISPLAY_CURRENCY: DisplayCurrency = "GHS";
+export const CURRENCY_NAMES: Record<DisplayCurrency, string> = {
+  GHS: "Ghanaian cedi", USD: "US dollar", EUR: "Euro",
+};
+export function validCurrencyChoice(value: unknown): value is DisplayCurrency {
+  return DISPLAY_CURRENCIES.includes(value as DisplayCurrency);
 }
 export function formatMoney(currency: string, major: number) {
   return new Intl.NumberFormat("en", { style: "currency", currency, currencyDisplay: "code",

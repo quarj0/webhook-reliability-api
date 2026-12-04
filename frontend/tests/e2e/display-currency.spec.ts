@@ -1,13 +1,25 @@
 import { expect, test } from "@playwright/test";
 
-test("actual pricing offers dated estimates and remembers a manual currency", async ({ page }) => {
-  await page.route("**/api/display-currency", route => route.fulfill({ json: {
-    currency: "EUR", rates: { USD: 0.08, EUR: 0.07, updatedAt: "2026-11-11T00:00:00Z" },
-  } }));
+const feed = { rates: { USD: 0.08, EUR: 0.07, updatedAt: "2026-11-11T00:00:00Z" } };
+
+test("pricing shows exact cedi prices first and never looks up the visitor's location", async ({ page }) => {
+  let lookups = 0;
+  await page.route("**/api/display-currency", route => { lookups += 1; return route.fulfill({ json: feed }); });
   await page.goto("/#pricing");
-  const selector = page.getByRole("combobox", { name: "Display currency" });
+  await expect(page.locator("#pricing").getByText("GHS 99.00", { exact: true })).toBeVisible();
+  await expect(page.locator("#pricing").getByText(/≈/)).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: /^GHS/ })).toBeChecked();
+  expect(lookups, "exchange rates are only fetched once a converted currency is chosen").toBe(0);
+});
+
+test("actual pricing switches straight to the chosen currency and remembers it", async ({ page }) => {
+  await page.route("**/api/display-currency", route => route.fulfill({ json: feed }));
+  await page.goto("/#pricing");
+  await expect(page.getByRole("heading", { name: "Same core features on Free, Team and Flex." })).toBeVisible();
+  const option = (code: string) => page.locator(".currency-option", { hasText: code });
+  await option("EUR").click();
   await expect(page.getByText("≈ EUR 6.93", { exact: true })).toBeVisible();
-  await selector.selectOption("USD");
+  await option("USD").click();
   await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
   await page.getByText("About currency conversion", { exact: true }).click();
   await expect(page.getByText(/Reference rates dated 2026-11-11/)).toBeVisible();
@@ -17,16 +29,22 @@ test("actual pricing offers dated estimates and remembers a manual currency", as
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), "Pricing overflow at " + width).toBeLessThanOrEqual(3);
   }
   await page.reload();
-  await expect(selector).toHaveValue("USD");
-  await selector.selectOption("GHS");
+  await expect(page.getByRole("radio", { name: /^USD/ })).toBeChecked();
+  await option("GHS").click();
   await expect(page.locator("#pricing").getByText("GHS 99.00", { exact: true })).toBeVisible();
   await expect(page.locator("#pricing").getByText(/≈/)).toHaveCount(0);
+});
+
+test("a retired automatic preference falls back to cedis", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("hookstride:display-currency:v1", "auto"));
+  await page.goto("/#pricing");
+  await expect(page.getByRole("radio", { name: /^GHS/ })).toBeChecked();
 });
 
 test("failed conversion keeps exact GHS prices usable", async ({ page }) => {
   await page.route("**/api/display-currency", route => route.fulfill({ status: 503, json: {} }));
   await page.goto("/#pricing");
-  await page.getByRole("combobox", { name: "Display currency" }).selectOption("EUR");
+  await page.locator(".currency-option", { hasText: "EUR" }).click();
   await expect(page.locator("#pricing").getByText("GHS 99.00", { exact: true })).toBeVisible();
   await page.getByText("About currency conversion", { exact: true }).click();
   await expect(page.getByText("Conversion is unavailable. Exact GHS prices are shown.")).toBeVisible();

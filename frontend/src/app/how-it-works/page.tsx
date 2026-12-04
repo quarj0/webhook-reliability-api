@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { publicMetadata } from "@/lib/public-metadata";
 import { PublicShell } from "@/components/public-shell";
-export const metadata: Metadata = {
-  title: "How Hookstride works",
-  description:
-    "Learn how Hookstride accepts, signs, retries, and tracks webhook deliveries between your applications.",
-  alternates: { canonical: "/how-it-works" },
-};
+export const metadata: Metadata = publicMetadata(
+  "How Hookstride works",
+  "Learn how Hookstride accepts, signs, retries, and tracks webhook deliveries between your applications.",
+  "/how-it-works",
+);
 export default function HowPage() {
   return (
     <PublicShell>
@@ -68,6 +69,14 @@ export default function HowPage() {
                 HTTP POST to your chosen receiving URL.
               </strong>{" "}
               It tracks attempts and retries transient failures.
+            </p>
+            <p>
+              Hookstride can also verify incoming webhooks from supported
+              providers and route matching events to your applications.
+              Event filters, trusted
+              references and bounded fan-out let teams share integrations
+              without giving Hookstride control of their business logic.{" "}
+              <a href="/integrations">Explore integrations and routing →</a>
             </p>
             <div
               className="explainer-flow"
@@ -262,9 +271,9 @@ export default function HowPage() {
               <table className="explainer-table">
                 <thead>
                   <tr>
-                    <th>Task</th>
-                    <th>Your application</th>
-                    <th>Hookstride</th>
+                    <th scope="col">Task</th>
+                    <th scope="col">Your application</th>
+                    <th scope="col">Hookstride</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -337,8 +346,8 @@ export default function HowPage() {
               <table className="explainer-table">
                 <thead>
                   <tr>
-                    <th>Credential</th>
-                    <th>Where to store or configure it</th>
+                    <th scope="col">Credential</th>
+                    <th scope="col">Where to store or configure it</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -368,8 +377,7 @@ export default function HowPage() {
                       <strong>
                         Connections → Incoming sources → Stripe → Signing secret
                       </strong>
-                      , only when the inbound gateway is enabled; otherwise your
-                      own Stripe webhook receiver
+                      , or your own Stripe webhook receiver if you handle verification yourself
                     </td>
                   </tr>
                   <tr>
@@ -408,24 +416,7 @@ export default function HowPage() {
                 </tbody>
               </table>
             </div>
-            <p className="explainer-note">
-              <strong>Two different paths:</strong> For the standard outgoing
-              API, your provider keys remain in your application. If the{" "}
-              <strong>optional inbound gateway</strong> is enabled, create an
-              incoming source in Hookstride, copy its generated URL into the
-              provider's webhook settings, and enter the provider's correct
-              webhook verification credential in Hookstride. For any other
-              service, verify its webhook in your own backend before submitting
-              an event to Hookstride. A sender you control can instead use the
-              documented Custom HMAC contract; it cannot bypass verification.
-              Inbound gateway production activation requires its security review.
-            </p>
-            <p>
-              <a className="text-link" href="/docs#provider-credentials">
-                See the credential table, source setup and environment-variable
-                examples →
-              </a>
-            </p>
+
           </section>
 
           <section className="explainer-section" id="setup">
@@ -475,6 +466,31 @@ export default function HowPage() {
             <span className="eyebrow">09 / COMMON QUESTIONS</span>
             <h2>Questions developers ask first</h2>
             <div className="explainer-faq">
+              <details>
+                <summary>What does each plan include?</summary>
+                <p>
+                  Free, Team and Flex include the same core delivery features:
+                  HMAC signatures, retries, idempotency, replay, searchable logs,
+                  delivery health, and the API, CLI and dashboard. Workspace
+                  permissions apply on every plan. Free includes 1,000 accepted
+                  events each calendar month. Team is GHS 99 for a 30-day pass,
+                  with 100,000 accepted events per calendar month while active.
+                  Flex is GHS 30 for 10,000 credits that carry forward until used.
+                  Payments do not renew automatically. <Link href="/#pricing">Compare pricing</Link>.
+                </p>
+              </details>
+              <details>
+                <summary>What can Hookstride do?</summary>
+                <p>
+                  Hookstride sends and receives webhooks. It delivers your
+                  application events with HMAC signatures, automatic retries,
+                  searchable logs, replay and idempotency. Incoming connections
+                  verify Stripe, Paystack, GitHub and custom HMAC senders and
+                  route matching events to one or more configured destinations.
+                  Manage destinations, routing and delivery activity through
+                  the dashboard, API and CLI, with free and prepaid plans.
+                </p>
+              </details>
               <details>
                 <summary>
                   Can Hookstride deliver notification events from a chat app?
@@ -535,7 +551,7 @@ export default function HowPage() {
                   the optional <code>POST /api/v1/events/fanout/</code> endpoint
                   with an Idempotency-Key. Each destination receives its own
                   signed, independently retried event and consumes one event
-                  allowance unit. The separately enabled incoming gateway can
+                  allowance unit. The incoming gateway can
                   also route a verified upstream notification to multiple
                   destinations.
                 </p>
@@ -549,9 +565,10 @@ export default function HowPage() {
                   Not to send your own events. Your checkout API credentials
                   belong on your backend. The optional Stripe incoming
                   connection needs its endpoint signing secret—not its API key.
-                  Paystack is different: its webhook HMAC uses the full-access
-                  Paystack secret API key, so only configure that connection
-                  after reviewing the security implications.
+                  For Paystack, prefer an endpoint-specific signing secret when
+                  supported; legacy signature integrations may require a
+                  full-access API key. Review that risk before connecting a
+                  legacy sender and never paste secrets into Support.
                 </p>
               </details>
               <details>
@@ -559,7 +576,7 @@ export default function HowPage() {
                   Does Hookstride receive external provider webhooks too?
                 </summary>
                 <p>
-                  Yes, where the optional inbound gateway is enabled. Configure
+                  Yes. Hookstride supports incoming webhook verification and routing. Configure
                   an incoming source, the provider's signing secret, and a route
                   to an active destination. The core events API remains
                   available without incoming connections. The gateway supports

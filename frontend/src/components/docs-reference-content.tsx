@@ -353,9 +353,9 @@ export async function ReferenceContent({
           <table className="error-table">
             <thead>
               <tr>
-                <th>Status</th>
-                <th>Meaning</th>
-                <th>Action</th>
+                <th scope="col">Status</th>
+                <th scope="col">Meaning</th>
+                <th scope="col">Action</th>
               </tr>
             </thead>
             <tbody>

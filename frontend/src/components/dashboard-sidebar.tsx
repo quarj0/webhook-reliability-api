@@ -56,18 +56,22 @@ export function DashboardSidebar({
           },
           { label: "API keys", icon: "⌘", href: projectBase + "#keys" },
           { label: "Connections", icon: "⇄", href: projectBase + "/incoming" },
-          { label: "Activity", icon: "◴", href: projectBase + "/events" },
+          { label: "Delivery logs", icon: "◴", href: projectBase + "/events" },
         ]
       : []),
-    ...(supportStaff ? [{ label: "Support inbox", icon: "✉", href: "/dashboard/support" }] : []),
-    { label: "Authenticator", icon: "◇", href: "/dashboard/security" },
-    { label: "Control token", icon: "◎", href: "/dashboard/control-token" },
     ...(projectBase && ["owner", "admin"].includes(role)
       ? [{ label: "Team", icon: "♙", href: projectBase + "/team" }]
       : []),
     ...(projectBase && role === "owner"
       ? [{ label: "Billing", icon: "▦", href: projectBase + "/billing" }]
       : []),
+  ];
+  // Account-level pages are not scoped to the open project, so they sit in
+  // their own group instead of between project items.
+  const accountItems: NavItem[] = [
+    ...(supportStaff ? [{ label: "Support inbox", icon: "✉", href: "/dashboard/support" }] : []),
+    { label: "Authenticator", icon: "◇", href: "/dashboard/security" },
+    { label: "Control token", icon: "◎", href: "/dashboard/control-token" },
   ];
   function selected(item: NavItem) {
     if (item.active) return true;
@@ -76,6 +80,22 @@ export function DashboardSidebar({
       projectPath &&
       basePath.startsWith(projectPath + "/") &&
       (pathname === basePath || pathname.startsWith(basePath + "/")),
+    );
+  }
+  function renderItem(item: NavItem) {
+    return (
+      <Link
+        key={item.label}
+        href={item.href}
+        className={selected(item) ? "current" : ""}
+        aria-current={selected(item) ? "page" : undefined}
+        onClick={() => setExpanded(false)}
+      >
+        <span className="nav-symbol" aria-hidden="true">
+          {item.icon}
+        </span>
+        <span>{item.label}</span>
+      </Link>
     );
   }
   return (
@@ -119,20 +139,11 @@ export function DashboardSidebar({
         aria-label="Workspace navigation"
         id="workspace-navigation"
       >
-        {items.map((item) => (
-          <Link
-            key={item.label}
-            href={item.href}
-            className={selected(item) ? "current" : ""}
-            aria-current={selected(item) ? "page" : undefined}
-            onClick={() => setExpanded(false)}
-          >
-            <span className="nav-symbol" aria-hidden="true">
-              {item.icon}
-            </span>
-            <span>{item.label}</span>
-          </Link>
-        ))}
+        {items.map(renderItem)}
+        <div role="group" aria-labelledby="nav-account-label">
+          <span id="nav-account-label" className="nav-group-label">Account</span>
+          {accountItems.map(renderItem)}
+        </div>
       </nav>
       <div className="console-sidebar-bottom">
         <span className="account-email">{email || "Your account"}</span>

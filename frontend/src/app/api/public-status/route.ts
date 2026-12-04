@@ -65,7 +65,24 @@ async function inspect(upstreamUrl: string): Promise<Snapshot> {
     if (!parsed || typeof parsed !== "object" || !("status" in parsed)) {
       return unavailable("backend_response_invalid");
     }
-    const checked_at = new Date().toISOString();
+    let checked_at = new Date().toISOString();
+    if ("database_probe" in parsed && parsed.database_probe &&
+        typeof parsed.database_probe === "object" &&
+        "mode" in parsed.database_probe && parsed.database_probe.mode === "sampled") {
+      const sample = parsed.database_probe;
+      if (!("checked_at" in sample) || typeof sample.checked_at !== "string") {
+        return unavailable("backend_response_invalid");
+      }
+      const timestamp = Date.parse(sample.checked_at);
+      const age = Date.now() - timestamp;
+      const interval = "interval_seconds" in sample ? sample.interval_seconds : null;
+      if (!Number.isFinite(timestamp) || typeof interval !== "number" ||
+          ![1800, 3600, 7200, 21600, 43200, 86400].includes(interval) ||
+          age < 0 || age > (interval + 60) * 1000) {
+        return unavailable("backend_response_invalid");
+      }
+      checked_at = sample.checked_at;
+    }
     if (response.ok && parsed.status === "operational") {
       return { status: "operational", checked_at };
     }

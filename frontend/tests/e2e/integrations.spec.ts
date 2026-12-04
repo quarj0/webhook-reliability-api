@@ -12,7 +12,10 @@ test("public integration guide accurately presents available providers and limit
     .toContainText("whsec_");
   await expect(providerTable.getByRole("row", { name: /Paystack/ }))
     .toContainText("Legacy");
-  await expect(page.getByText(/when the gateway is enabled/i)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Route a provider's webhooks" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Configure incoming routing/ }))
+    .toHaveAttribute("href", "/docs#inbound-routing");
+  await expect(page.getByText(/verified events by type, exact match or trusted reference/i)).toBeVisible();
   await expect(page.getByText(/verify its webhook in your backend/i)).toBeVisible();
   await expect(page.getByText(/Selecting Custom does not verify/i)).toBeVisible();
   await expect(page.getByRole("heading", { name: /Incoming signature verification/ })).toBeVisible();
@@ -36,7 +39,7 @@ test("routing and status have discoverable URLs", async ({ request }) => {
   const sitemap = await request.get("/sitemap.xml");
   expect(sitemap.status()).toBe(200);
   const xml = await sitemap.text();
-  expect(xml).toContain("https://hookstride.com/status");
+  expect(xml).not.toContain("https://hookstride.com/status");
   expect(xml).toContain("https://hookstride.com/integrations");
 });
 

@@ -5,6 +5,8 @@ import toast from "react-hot-toast";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
+import { DeliveryInspector } from "@/components/delivery-inspector";
+import { deliveryTimeLabel } from "@/lib/delivery-time";
 import type { DeliveryEvent, PageResult } from "@/lib/types";
 
 const statuses = ["", "pending", "delivering", "delivered", "failed"] as const;
@@ -30,6 +32,8 @@ export function ActivityResults({
   const [page, setPage] = useState(initialPage);
   const [busy, setBusy] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [live, setLive] = useState(true);
+  const [inspectedId, setInspectedId] = useState<string | null>(null);
 
   const inflight = useRef<AbortController | null>(null);
   const baseLink = "/dashboard/projects/" + projectId + "/events";
@@ -46,7 +50,7 @@ export function ActivityResults({
         "/api/projects/" + projectId + "/events" + (query ? "?" + query : ""),
         { signal: controller.signal, cache: "no-store" },
       );
-      if (!response.ok) throw new Error("Could not refresh activity. Please try again.");
+      if (!response.ok) throw new Error("Could not refresh the delivery logs. Please try again.");
       const result = (await response.json()) as PageResult<DeliveryEvent>;
       if (controller.signal.aborted) return;
       setEvents(result);
@@ -67,7 +71,7 @@ export function ActivityResults({
     } catch (reason) {
       if (!controller.signal.aborted) {
         setRefreshFailed(true);
-        toast.error(reason instanceof Error ? reason.message : "Could not refresh activity.");
+        toast.error(reason instanceof Error ? reason.message : "Could not refresh the delivery logs.");
       }
     } finally {
       if (inflight.current === controller) inflight.current = null;
@@ -125,6 +129,7 @@ export function ActivityResults({
   // Keep the currently selected activity filters and page updated without
   // forcing navigation or showing a loading spinner on every refresh.
   useEffect(() => {
+    if (!live || inspectedId) return;
     let active = true;
     let pending: AbortController | null = null;
 
@@ -173,7 +178,7 @@ export function ActivityResults({
       document.removeEventListener("visibilitychange", onVisible);
       pending?.abort();
     };
-  }, [projectId, filters, page, busy]);
+  }, [projectId, filters, page, busy, live, inspectedId]);
 
   const selected = filters.status ?? "";
   const exportQuery = new URLSearchParams(filters);
@@ -191,9 +196,13 @@ export function ActivityResults({
           <h2 id="activity-results">Delivery activity</h2>
           <p aria-live="polite">{events.count.toLocaleString()} matching events</p>
         </div>
-        {canExport && (
-          <div className="activity-export-actions">
-            {events.count > 0 ? (
+        <div className="activity-export-actions">
+          <button type="button" className="workspace-button workspace-button-alt"
+            onClick={() => setLive((current) => !current)}>
+            {live ? "Pause live updates" : "Resume live updates"}
+          </button>
+          {canExport && (
+            events.count > 0 ? (
               <>
                 <a className="workspace-button workspace-button-alt" href={exportLink("csv")}>
                   Export CSV
@@ -204,9 +213,9 @@ export function ActivityResults({
               </>
             ) : (
               <span className="workspace-muted">Nothing to export</span>
-            )}
-          </div>
-        )}
+            )
+          )}
+        </div>
       </div>
       {canExport && events.count > 200 && (
         <p className="workspace-muted" role="note">
@@ -243,7 +252,7 @@ export function ActivityResults({
       </nav>
       
       {busy && <p className="workspace-muted" role="status">Updating activity…</p>}
-      {refreshFailed && <p className="workspace-muted" role="status">
+      {live && refreshFailed && <p className="workspace-muted" role="status">
         Live updates are unavailable. Showing the last available activity; updates retry automatically.
       </p>}
       {events.results.length ? (
@@ -251,8 +260,8 @@ export function ActivityResults({
           <table className="workspace-table activity-table">
             <thead>
               <tr>
-                <th>Event</th><th>Origin</th><th>Destination</th>
-                <th>Status</th><th>Attempts</th><th>Created (UTC)</th>
+                <th scope="col">Event</th><th scope="col">Origin</th><th scope="col">Destination</th>
+                <th scope="col">Status</th><th scope="col">Attempts</th><th scope="col">Delivery time</th><th scope="col">Created (UTC)</th>
               </tr>
             </thead>
             <tbody>
@@ -263,6 +272,13 @@ export function ActivityResults({
                       className="activity-event-link"
                       href={baseLink + "/" + event.id}
                       aria-label={"View delivery details for " + event.event_type + ", " + event.id}
+                      prefetch={false}
+                      onClick={(click) => {
+                        if (click.defaultPrevented || click.button !== 0 || click.metaKey || click.ctrlKey ||
+                          click.shiftKey || click.altKey) return;
+                        click.preventDefault();
+                        setInspectedId(event.id);
+                      }}
                     >
                       <strong>{event.event_type}</strong>
                       <code className="workspace-muted activity-id">{event.id}</code>
@@ -272,11 +288,22 @@ export function ActivityResults({
                   <td data-label="Destination">{event.destination_name}</td>
                   <td data-label="Status">
                     <span className={"activity-status status-" + event.status}>{event.status}</span>
+                    {event.status === "failed" && !event.next_attempt_at && (
+                      <small className="workspace-muted activity-status-note">No retries scheduled</small>
+                    )}
+                    {event.status === "pending" && event.next_attempt_at && (
+                      <small className="workspace-muted activity-status-note">
+                        Retry scheduled {new Date(event.next_attempt_at).toLocaleTimeString("en-GB", {
+                          timeZone: "UTC", hour: "2-digit", minute: "2-digit", second: "2-digit",
+                        })} UTC
+                      </small>
+                    )}
                   </td>
                   <td data-label="Attempts">{event.attempt_count}</td>
+                  <td data-label="Delivery time">{deliveryTimeLabel(event.created_at, event.delivered_at)}</td>
                   <td data-label="Created">
                     {new Date(event.created_at).toLocaleString("en-GB", {
-                      timeZone: "UTC", dateStyle: "medium", timeStyle: "short",
+                      timeZone: "UTC", dateStyle: "medium", timeStyle: "medium",
                     })}
                   </td>
                 </tr>
@@ -285,7 +312,8 @@ export function ActivityResults({
           </table>
         </div>
       ) : (
-        <div className="workspace-empty">No deliveries match the selected filters.</div>
+        <div className="workspace-empty">No deliveries match the selected filters.
+          <span className="workspace-empty-hint">Clear a filter or widen the date range to see more results.</span></div>
       )}
       <nav className="workspace-pagination" aria-label="Event pages">
         {page > 1 ? (
@@ -302,6 +330,8 @@ export function ActivityResults({
           </button>
         ) : <span />}
       </nav>
+      {inspectedId && <DeliveryInspector key={inspectedId} projectId={projectId} eventId={inspectedId}
+        onClose={() => setInspectedId(null)}/>}
     </section>
   );
 }

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 import { DocsShell } from "@/components/docs-shell";
 import { DocsFooter } from "@/components/docs-footer";
@@ -6,12 +7,11 @@ import { ReferenceContent } from "@/components/docs-reference-content";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoDocsExamples } from "@/data/django-docs-examples";
 
-export const metadata: Metadata = {
-  title: "Developer documentation",
-  description:
-    "Hookstride documentation for signed webhook event delivery, retries, security and project setup.",
-  alternates: { canonical: "/docs" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Developer documentation",
+  "Hookstride documentation for signed webhook event delivery, retries, security and project setup.",
+  "/docs",
+);
 
 const receiver = `curl -X POST 'https://api.example.com/api/v1/endpoints/' \\
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
@@ -633,8 +633,8 @@ export default async function DocsPage() {
               <table className="error-table">
                 <thead>
                   <tr>
-                    <th>Value</th>
-                    <th>Use and storage location</th>
+                    <th scope="col">Value</th>
+                    <th scope="col">Use and storage location</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -701,7 +701,7 @@ export default async function DocsPage() {
               </table>
             </div>
             <div className="info-card">
-              <h3>Using Hookstride to send your own events (available now)</h3>
+              <h3>Using Hookstride to send your own events</h3>
               <p>
                 <strong>Example:</strong> ABC Store at <code>shop.example</code>{" "}
                 accepts payments using Stripe. The store keeps its Stripe API
@@ -729,10 +729,10 @@ export default async function DocsPage() {
               </p>
             </div>
             <h3 className="guide-subheading">
-              Optional: forwarding external Stripe or Paystack webhooks
+              Route incoming Stripe or Paystack webhooks
             </h3>
             <p>
-              When the inbound gateway is enabled, open{" "}
+              To configure incoming routing, open{" "}
               <Link className="guide-link" href="/dashboard">
                 Dashboard → Connections
               </Link>{" "}

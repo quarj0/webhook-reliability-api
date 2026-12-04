@@ -38,6 +38,13 @@ export type ApiKey = {
 };
 
 export type Usage = {
+  allowance?: {
+    allowance_type: "credits" | "monthly";
+    event_quota: number | null;
+    events_remaining: number | null;
+    flex_credits_remaining: number | null;
+    effective_plan: string;
+  };
   current: {
     accepted_events?: number;
     event_count?: number;
@@ -92,6 +99,9 @@ export type DeliveryAttempt = {
   attempt_number: number;
   status_code: number | null;
   duration_ms: number | null;
+  internal_pre_dispatch_ms?: number | null;
+  due_wait_ms?: number | null;
+  receiver_response_ms?: number | null;
   request_method: string;
   request_url: string;
   request_headers: Record<string, string>;

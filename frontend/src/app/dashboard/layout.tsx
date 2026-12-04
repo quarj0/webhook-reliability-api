@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
+import type { Metadata } from "next";
 import { LogoutButton } from "@/components/logout-button";
 import { DashboardSidebar } from "@/components/dashboard-sidebar";
 import { WorkspaceTitle } from "@/components/workspace-title";
@@ -10,6 +11,10 @@ import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = {
+  title: "Dashboard",
+  robots: { index: false, follow: false },
+};
 
 export default async function DashboardLayout({
   children,
@@ -70,7 +75,7 @@ export default async function DashboardLayout({
             <LogoutButton />
           </div>
         </header>
-        <main id="main" className="console-main">
+        <main id="main" tabIndex={-1} className="console-main">
           {children}
           <footer className="console-footer">
             <span>Hookstride</span>

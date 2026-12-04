@@ -6,8 +6,27 @@ import { CreateProject } from "@/components/create-project";
 import { ProjectIdentifier } from "@/components/project-identifier";
 
 import { djangoFetch } from "@/lib/backend";
+import { readDeliveryMetrics, type DeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
+
+export const metadata = { title: "Projects" };
+
+function titleCase(value: string | null | undefined, fallback: string) {
+  return value ? value.charAt(0).toUpperCase() + value.slice(1) : fallback;
+}
+
+function ProjectHealthLine({ metrics }: { metrics: DeliveryMetrics | null }) {
+  if (!metrics) return null;
+  const { total, failed } = metrics.events;
+  if (total === 0) return <p className="workspace-muted project-health">No events in the last 24 hours</p>;
+  return (
+    <p className={"project-health " + (failed > 0 ? "delivery-health-warning" : "workspace-muted")}>
+      Last 24 hours: {total.toLocaleString()} {total === 1 ? "event" : "events"} ·{" "}
+      {failed.toLocaleString()} failed
+    </p>
+  );
+}
 
 export default async function DashboardPage() {
   const token = await sessionToken();
@@ -19,6 +38,7 @@ export default async function DashboardPage() {
     account_id: string;
     account_name: string;
     role: string;
+    can_create_project?: boolean;
   }[] = [];
   try {
     const [response, profile] = await Promise.all([
@@ -38,6 +58,27 @@ export default async function DashboardPage() {
     loadError = true;
   }
   if (unauthorized) redirect("/login");
+  const managedWorkspaces = memberships.filter((member) => ["owner", "admin"].includes(member.role));
+  const availableWorkspaces = managedWorkspaces.filter((member) => member.can_create_project !== false);
+
+  // 24-hour delivery health per project, so a failing project is visible
+  // before opening it. Best effort: a slow or failed lookup just hides the line.
+  let health: Record<string, DeliveryMetrics | null> = {};
+  if (!loadError && projects.length) {
+    const entries = await Promise.all(projects.slice(0, 12).map(async (project) => {
+      try {
+        const response = await djangoFetch(
+          "/control/v1/projects/" + project.id + "/delivery-metrics/?days=1",
+          { signal: AbortSignal.timeout(3000) },
+          token,
+        );
+        return [project.id, await readDeliveryMetrics(response)] as const;
+      } catch {
+        return [project.id, null] as const;
+      }
+    }));
+    health = Object.fromEntries(entries);
+  }
 
   return (
     <div>
@@ -46,7 +87,8 @@ export default async function DashboardPage() {
           <div className="section-line">
             <div>
               <span className="kicker">WORKSPACE PROJECTS</span>
-              <h2>Choose a project</h2>
+              <h1>Choose a project</h1>
+              <p className="section-description">Each project keeps its own API keys, destinations and delivery logs.</p>
             </div>
           </div>
           {projects.length === 0 ? (
@@ -72,9 +114,10 @@ export default async function DashboardPage() {
                   </span>
                   <h3>{project.name}</h3>
                   <p>
-                    {project.account_name} · {project.role || "Member"} ·{" "}
-                    {project.subscription?.plan_code || "Free"}
+                    {project.account_name} · {titleCase(project.role, "Member")} ·{" "}
+                    {titleCase(project.subscription?.plan_code, "Free")}
                   </p>
+                  <ProjectHealthLine metrics={health[project.id] ?? null} />
                     <span className="step-link">
                       Open project <ArrowRight size={13} className="inline" />
                     </span>
@@ -101,11 +144,11 @@ export default async function DashboardPage() {
               </h2>
             </div>
           </div>
-          <CreateProject
-            workspaces={memberships.filter((member) =>
-              ["owner", "admin"].includes(member.role),
-            )}
-          />
+          {availableWorkspaces.length > 0 ? (
+            <CreateProject workspaces={availableWorkspaces}/>
+          ) : managedWorkspaces.length > 0 && (
+            <p>Free workspaces can have one active project. Team and Flex can add more.</p>
+          )}
         </section>
       )}
     </div>

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { googleSignInEnabled } from "@/lib/google-signin-policy";
+import { supportTicketDestination } from "@/lib/support-ticket";
 import {
   cookieOptions,
   MFA_COOKIE,
@@ -19,6 +20,7 @@ type State = {
   redirectUri: string;
   createdAt: number;
   signup?: boolean;
+  next?: string | null;
 };
 type Verified = {
   token?: string;
@@ -30,9 +32,10 @@ type Verified = {
   challenge?: string;
 };
 
-function failure(request: NextRequest, detail: string) {
+function failure(request: NextRequest, detail: string, next?: string | null) {
   const login = new URL("/login", request.url);
   login.searchParams.set("google_error", detail);
+  if (next) login.searchParams.set("next", next);
   const result = NextResponse.redirect(login, {
     headers: { "Cache-Control": "no-store" },
   });
@@ -67,15 +70,18 @@ export async function GET(request: NextRequest) {
     return failure(request, "Google sign-in expired. Please try again.");
   }
   const params = request.nextUrl.searchParams;
+  const next = typeof state.next === "string" ? supportTicketDestination(state.next) : null;
+  const destination = next ?? "/dashboard";
+  const fail = (detail: string) => failure(request, detail, next);
   if (params.get("error"))
-    return failure(request, "Google sign-in was cancelled or declined.");
+    return fail("Google sign-in was cancelled or declined.");
   if (params.get("state") !== state.state || !params.get("code")) {
-    return failure(request, "Invalid Google sign-in state. Please try again.");
+    return fail("Invalid Google sign-in state. Please try again.");
   }
   const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
   if (!clientId || !clientSecret)
-    return failure(request, "Google sign-in is not configured.");
+    return fail("Google sign-in is not configured.");
 
   try {
     const response = await fetch("https://oauth2.googleapis.com/token", {
@@ -93,10 +99,10 @@ export async function GET(request: NextRequest) {
       signal: AbortSignal.timeout(12000),
     });
     if (!response.ok)
-      return failure(request, "Google sign-in could not be completed.");
+      return fail("Google sign-in could not be completed.");
     const token = (await response.json()) as { id_token?: string };
     if (typeof token.id_token !== "string")
-      return failure(request, "Google did not return an identity token.");
+      return fail("Google did not return an identity token.");
 
     const django = await djangoFetch("/control/v1/auth/google/verify/", {
       method: "POST",
@@ -113,11 +119,11 @@ export async function GET(request: NextRequest) {
         typeof verified.detail === "string"
           ? verified.detail
           : "Google verification failed. Sign in with email if your account is not linked.";
-      return failure(request, detail.slice(0, 180));
+      return fail(detail.slice(0, 180));
     }
     if (django.status === 202 && verified.requires_mfa && verified.challenge) {
       const result = NextResponse.redirect(
-        new URL("/mfa?next=%2Fdashboard", request.url),
+        new URL("/mfa?next=" + encodeURIComponent(destination), request.url),
         { headers: { "Cache-Control": "no-store" } },
       );
       result.cookies.set(
@@ -135,12 +141,9 @@ export async function GET(request: NextRequest) {
       return result;
     }
     if (!verified.token || !verified.expires_at) {
-      return failure(
-        request,
-        "Invalid response from Google sign-in. Try again.",
-      );
+      return fail("Invalid response from Google sign-in. Try again.");
     }
-    const result = NextResponse.redirect(new URL("/dashboard", request.url), {
+    const result = NextResponse.redirect(new URL(destination, request.url), {
       headers: { "Cache-Control": "no-store" },
     });
     result.cookies.set(
@@ -154,6 +157,6 @@ export async function GET(request: NextRequest) {
     });
     return result;
   } catch {
-    return failure(request, "Google sign-in is temporarily unavailable.");
+    return fail("Google sign-in is temporarily unavailable.");
   }
 }

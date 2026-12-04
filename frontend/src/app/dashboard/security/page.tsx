@@ -5,6 +5,8 @@ import { redirect } from "next/navigation";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 
+export const metadata = { title: "Authenticator" };
+
 export default async function AuthenticatorSecurityPage() {
   const token = await sessionToken();
   if (!token) redirect("/login");

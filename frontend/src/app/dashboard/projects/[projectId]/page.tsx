@@ -5,6 +5,7 @@ import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { KeyManager } from "@/components/key-manager";
 import { DestinationManager } from "@/components/destination-manager";
 import { DeliveryOverview } from "@/components/delivery-overview";
+import { DeleteProject } from "@/components/delete-project";
 import { ProjectIdentifier } from "@/components/project-identifier";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoFetch } from "@/lib/backend";
@@ -17,6 +18,8 @@ import type {
   Project,
   Usage,
 } from "@/lib/types";
+
+export const metadata = { title: "Overview" };
 
 export default async function ProjectPage({
   params,
@@ -47,6 +50,9 @@ export default async function ProjectPage({
     responses[1].json() as Promise<Usage>,
     responses[2].json() as Promise<ApiKey[]>,
   ]);
+  // The dashboard and control API can be deployed independently.
+  const canDelete = project.role === "owner" &&
+    responses[0].headers.get("allow")?.split(",").some((method) => method.trim() === "DELETE");
   // Same recent-delivery panel as the Django production dashboard. Failure of
   // optional activity retrieval must not hide usable project credentials.
   const [activityResponse, destinationResponse, apiOrigin, metricsResponse] = await Promise.all([
@@ -90,7 +96,7 @@ export default async function ProjectPage({
             <span>.</span>
           </h1>
           <p>
-            {project.slug} · {project.role || "Member"}
+            {project.slug} · {(project.role || "member").replace(/^./, (letter) => letter.toUpperCase())}
           </p>
           <ProjectIdentifier id={project.id} name={project.name} className="mt-2" />
         </div>
@@ -108,7 +114,7 @@ export default async function ProjectPage({
           Destinations ↗
         </Link>
         <Link href={"/dashboard/projects/" + projectId + "/events"}>
-          Activity ↗
+          Delivery logs ↗
         </Link>
         <Link href={"/dashboard/projects/" + projectId + "/incoming"}>
           Incoming webhooks ↗
@@ -129,6 +135,16 @@ export default async function ProjectPage({
           </Link>
         )}
       </nav>
+      <DeliveryOverview
+        key={projectId}
+        projectId={projectId}
+        initialUsage={usage}
+        initialEvents={activity}
+        initialRefreshFailed={!activityResponse?.ok}
+        initialMetrics={await readDeliveryMetrics(metricsResponse)}
+        monthlyEventQuota={project.monthly_event_quota}
+        planCode={project.subscription?.plan_code}
+      />
       {activityResponse?.ok && activity.length === 0 && (
         <p className="muted">
           New project? Start by{" "}
@@ -141,7 +157,7 @@ export default async function ProjectPage({
           <Link href={"/dashboard/projects/" + projectId + "/incoming"}>
             connect a webhook provider
           </Link>.
-          Your first delivery will appear in Activity.
+          Your first delivery will appear in the delivery logs.
         </p>
       )}
       <section
@@ -223,15 +239,7 @@ export default async function ProjectPage({
           Manage incoming connections ↗
         </Link>
       </section>
-      <DeliveryOverview
-        key={projectId}
-        projectId={projectId}
-        initialUsage={usage}
-        initialEvents={activity}
-        initialMetrics={await readDeliveryMetrics(metricsResponse)}
-        monthlyEventQuota={project.monthly_event_quota}
-        planCode={project.subscription?.plan_code}
-      />
+      {canDelete ? <DeleteProject id={project.id} name={project.name} /> : null}
     </div>
   );
 }
