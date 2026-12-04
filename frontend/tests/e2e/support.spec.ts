@@ -1070,6 +1070,12 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   let unread = true;
   let unreadStatus = 200;
   let posted = 0;
+  let presenceVersion: number | undefined;
+  let heartbeatCount = 0;
+  await page.addInitScript(() => {
+    document.hasFocus = () => document.documentElement.dataset.testFocused !== "no";
+    Object.defineProperty(document, "hidden", {get: () => document.documentElement.dataset.testHidden === "yes"});
+  });
   await page.clock.install();
   const messages = [{id: "1", role: "human", content: "We are investigating your issue.", created_at: version}];
   const ticket = () => ({
@@ -1089,6 +1095,13 @@ test("human support thread keeps ticket reference, replies, reopening and email 
     const url = new URL(route.request().url());
     if (route.request().method() === "POST") {
       const data = route.request().postDataJSON();
+      if (data.action === "presence") {
+        expect(data).toEqual({action:"presence"});
+        expect(url.searchParams.get("ticket")).toBe(id);
+        heartbeatCount++;
+        await route.fulfill({status:503, json:{detail:"Activity signal unavailable"}});
+        return;
+      }
       if (data.action === "read") {
         expect(data.message_id).toBe("1");
         unread = false;
@@ -1111,7 +1124,7 @@ test("human support thread keeps ticket reference, replies, reopening and email 
         } : {},
       });
     } else if (url.searchParams.has("ticket")) {
-      await route.fulfill({json:{...ticket(),description:"Please investigate my delivery.",
+      await route.fulfill({json:{...ticket(),presence_version:presenceVersion,description:"Please investigate my delivery.",
         transcript:[{id:"original",role:"user",content:"My delivery failed.",created_at:"2026-11-30T03:59:00Z"}],
         messages, last_staff_message_id:"1", next_page:null}});
     } else await route.fulfill({json:{tickets:[ticket()],next_page:null}});
@@ -1131,6 +1144,28 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await expect(widget.getByText(reference,{exact:true})).toBeVisible();
   await expect(widget.getByText("We are investigating your issue.")).toBeVisible();
   await expect.poll(() => unread).toBe(false);
+  const refreshThread = widget.getByRole("button",{name:"Refresh",exact:true});
+  const activityHelp = widget.getByText("Support can see when you’re active in this ticket.");
+  await expect(activityHelp).toHaveCount(0);
+  expect(heartbeatCount).toBe(0); // Older backend.
+  presenceVersion = 1;
+  await page.evaluate(() => { document.documentElement.dataset.testFocused = "no"; });
+  await refreshThread.click();
+  await expect(activityHelp).toBeVisible();
+  expect(heartbeatCount).toBe(0);
+  await page.evaluate(() => {
+    document.documentElement.dataset.testFocused = "yes";
+    document.documentElement.dataset.testHidden = "yes";
+  });
+  await page.clock.runFor(16000);
+  expect(heartbeatCount).toBe(0);
+  await page.evaluate(() => { document.documentElement.dataset.testHidden = "no"; });
+  await refreshThread.click();
+  await expect.poll(() => heartbeatCount).toBe(1);
+  await refreshThread.click();
+  await expect(widget.getByText(reference,{exact:true})).toBeVisible();
+  await expect(widget.getByRole("alert")).toHaveCount(0);
+  expect(heartbeatCount).toBe(1); // Refresh cannot bypass throttling.
   for (const width of [320, 390, 768, 1366]) {
     await page.setViewportSize({width,height:768});
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
@@ -1151,6 +1186,11 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   expect(posted).toBe(1);
   status = "resolved";
   await widget.getByRole("button",{name:"Refresh",exact:true}).click();
+  await expect(widget.getByRole("heading",{name:"Rate your support experience"})).toBeVisible();
+  await expect(activityHelp).toHaveCount(0);
+  const inactiveHeartbeats = heartbeatCount;
+  await page.clock.runFor(16000);
+  expect(heartbeatCount).toBe(inactiveHeartbeats);
   await widget.getByRole("button",{name:"Rate 5 out of 5"}).click();
   await expect(widget.getByText("Thank you for rating support: 5/5.")).toBeVisible();
   page.once("dialog",dialog => dialog.accept());
@@ -1160,6 +1200,10 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await widget.getByRole("button",{name:"Refresh",exact:true}).click();
   await expect(widget.getByRole("link",{name:"support@hookstride.com"})).toHaveAttribute("href","mailto:support@hookstride.com?subject="+reference);
   await expect(widget.getByRole("textbox",{name:"Message to your support agent"})).toHaveCount(0);
+  await expect(activityHelp).toHaveCount(0);
+  const emailHeartbeats = heartbeatCount;
+  await page.clock.runFor(16000);
+  expect(heartbeatCount).toBe(emailHeartbeats);
 
   unreadStatus = 401;
   const authLoss = page.waitForResponse(

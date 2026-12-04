@@ -4,9 +4,11 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 
 type Ticket = { id: string; reference: string; subject: string; status: string; updated_at: string; email_required: boolean; assigned: boolean; unread: boolean; satisfaction: number | null };
 type Message = { id: string; role: string; content: string; created_at: string };
-type Thread = Ticket & { description: string; transcript: Message[]; messages: Message[]; next_page: number | null; last_staff_message_id: string | null };
+type Thread = Ticket & { presence_version?: number; description: string; transcript: Message[]; messages: Message[]; next_page: number | null; last_staff_message_id: string | null };
 const active = (status: string) => ["open", "in_progress"].includes(status);
 const label = (status: string) => status.replaceAll("_", " ");
+const presenceIntervalMs = 15000;
+const allowsPresence = (thread: Thread) => thread.presence_version === 1 && active(thread.status) && !thread.email_required;
 
 async function load<T>(query: string, signal?: AbortSignal, body?: object): Promise<T> {
   const response = await fetch("/api/support/human?" + query, {
@@ -36,6 +38,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
   const latestRead = useRef<AbortController | null>(null);
   const readMessage = useRef<string | null>(null);
   const latestPageKey = useRef<string | null>(null);
+  const lastPresence = useRef<number | null>(null);
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -46,6 +49,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
         if (!cancelled) timer = setTimeout(run, 15000);
         return;
       }
+      controller?.abort();
       controller = new AbortController();
       latestRead.current = controller;
       try {
@@ -53,6 +57,13 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
           const data = await load<Thread>("ticket=" + encodeURIComponent(selected), controller.signal);
           if (!cancelled && version === generation.current) {
             setThread(data);
+            const now = Date.now();
+            if (data.id === selected && allowsPresence(data) && !document.hidden && document.hasFocus()
+                && (lastPresence.current === null || now - lastPresence.current >= presenceIntervalMs)) {
+              lastPresence.current = now;
+              // This is a short-lived activity signal, not part of loading the thread.
+              void load("ticket=" + encodeURIComponent(selected), controller.signal, {action: "presence"}).catch(() => {});
+            }
             // Page offsets shift as new messages arrive. Keep previously seen
             // messages and restart pagination only if the latest page changes.
             const pageKey = JSON.stringify(data.messages.map(m => m.id));
@@ -157,6 +168,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
           <h3>{thread.subject}</h3>
           <p><strong>{thread.reference}</strong> · {label(thread.status)}</p>
           <p>{active(thread.status) ? thread.assigned ? "A support agent is handling your request." : "Waiting for a support agent." : "This support request is closed or resolved."}</p>
+          {allowsPresence(thread) && <p>Support can see when you’re active in this ticket.</p>}
           <p>{thread.description}</p>
           {thread.transcript.length > 0 && <details><summary>Original support conversation</summary>
             {thread.transcript.map(m => <div key={m.id} className="hs-support-message"><strong>{m.role === "user" ? "You" : "AI support"}</strong><p style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{m.content}</p></div>)}
@@ -170,7 +182,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
           </div>
           {!active(thread.status) && <div className="hs-support-quick-actions">
             {thread.status === "resolved" && !thread.email_required && <button type="button" disabled={busy} onClick={() => void ticketAction("reopen")}>Reopen ticket</button>}
-            {thread.satisfaction != null ? <p>Thank you for rating support: {thread.satisfaction}/5.</p> : ["resolved", "closed"].includes(thread.status) && <div aria-label="Rate your support experience"><p>How helpful was your support experience?</p>{[1,2,3,4,5].map(rating => <button key={rating} type="button" disabled={busy} aria-label={"Rate " + rating + " out of 5"} onClick={() => void ticketAction("rate", rating)}>{rating}</button>)}</div>}
+            {thread.satisfaction != null ? <p>Thank you for rating support: {thread.satisfaction}/5.</p> : ["resolved", "closed"].includes(thread.status) && <section aria-label="Rate your support experience"><h4>Rate your support experience</h4><p>How helpful was our support? Choose 1 (not helpful) to 5 (very helpful).</p>{[1,2,3,4,5].map(rating => <button key={rating} type="button" disabled={busy} aria-label={"Rate " + rating + " out of 5"} onClick={() => void ticketAction("rate", rating)}>{rating}</button>)}</section>}
           </div>}
           {thread.email_required ? <p>Continue by email at <a href={"mailto:support@hookstride.com?subject=" + encodeURIComponent(thread.reference)}>support@hookstride.com</a>. Include reference <strong>{thread.reference}</strong>. Do not send credentials or verification codes.</p> :
             active(thread.status) && <form className="hs-support-ticket-form" onSubmit={send}>
