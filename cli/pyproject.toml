@@ -4,14 +4,25 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hookstride-cli"
-version = "0.3.4"
+version = "1.0.0"
 description = "Manage webhook delivery, monitor events, and automate Hookstride workflows from your terminal."
 readme = "README.md"
+keywords = ["webhooks", "hookstride", "cli", "developer-tools"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+]
 requires-python = ">=3.11"
 license = { text = "Proprietary" }
 dependencies = [
   "click>=8.1,<9",
-  "httpx>=0.28,<1",
+  "httpx[socks]>=0.28,<1",
   "prompt-toolkit>=3.0.52,<4",
   "rich>=14,<15",
   "typer>=0.20,<1",

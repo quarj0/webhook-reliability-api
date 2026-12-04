@@ -219,7 +219,7 @@ def _request(
                 response = client.get(path, params=params)
             else:
                 response = client.request(method, path, json=json_body)
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+    except (httpx.HTTPError, httpx.InvalidURL, ImportError, ValueError):
         # Never print provider errors: transport exceptions may include headers.
         raise CLIError(
             "Unable to reach the Hookstride API. Check the URL and connection."
