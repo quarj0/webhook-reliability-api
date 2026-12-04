@@ -9,6 +9,12 @@
 text-align:center;text-transform:uppercase;font-variant-numeric:tabular-nums;
 padding:16px 8px;border:2px solid #9aadb9;border-radius:10px;box-sizing:border-box}
 .auth-card input.code:focus-visible {outline:3px solid #3c88be;outline-offset:3px}
+.email-code-boxes:not([hidden]) {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));
+gap:clamp(3px,1vw,8px);width:min(100%,28rem);margin-top:.5rem}
+.auth-card .email-code-boxes input {min-width:0;width:100%;box-sizing:border-box;
+padding:10px 0;text-align:center;font:inherit;font-size:clamp(1rem,3vw,1.4rem);
+font-variant-numeric:tabular-nums;border:2px solid #9aadb9;border-radius:7px}
+.auth-card .email-code-boxes input:focus-visible {outline:3px solid #3c88be;outline-offset:2px}
 .auth-card .primary-action {display:block;margin-top:16px;width:100%}
 </style></head>
 <body class="auth-page"><a class="auth-brand" href="{% url 'docs' %}">
@@ -17,15 +23,24 @@ padding:16px 8px;border:2px solid #9aadb9;border-radius:10px;box-sizing:border-b
 <section class="auth-intro"><div class="eyebrow">PASSWORDLESS SECURITY</div>
 <h1>Check your inbox.</h1><p>Enter the verification code to continue. Codes expire after ten minutes.</p></section>
 <section class="auth-card">
-<div class="small-kicker">VERIFY EMAIL</div><h2>Enter your 8-character code</h2>
-<p class="subtext">Pasting a complete code verifies automatically.</p>
+<div class="small-kicker">VERIFY EMAIL</div><h2>Enter your 8-digit code</h2>
+<p class="subtext">Type or paste all 8 digits to verify automatically.</p>
 {% if error %}<p role="alert" class="form-error">{{ error }}</p>{% endif %}
 <form method="post" id="verify-form">{% csrf_token %}
 <input type="hidden" name="challenge" value="{{ challenge }}">
-<label for="code">Verification code</label>
+<label id="code-label" for="code">Verification code</label>
 <input id="code" class="code" name="code" maxlength="8" minlength="8"
 autocomplete="one-time-code" data-paste-verification="email" autocapitalize="characters" spellcheck="false"
-inputmode="text" pattern="[A-Za-z2-9]{8}" aria-describedby="help" required autofocus>
+inputmode="numeric" pattern="(?:[0-9]{8}|[A-HJ-NP-Za-hj-np-z2-9]{8})" aria-describedby="help" required autofocus>
+<div class="email-code-boxes" role="group" aria-labelledby="code-label"
+     aria-describedby="help" data-email-code-boxes hidden>
+{% for digit in "12345678" %}
+  <input type="text" id="code-digit-{{ forloop.counter }}" aria-label="Digit {{ forloop.counter }} of 8"
+    inputmode="numeric" maxlength="{% if forloop.first %}8{% else %}1{% endif %}"
+    autocomplete="{% if forloop.first %}one-time-code{% else %}off{% endif %}"
+    autocapitalize="characters" spellcheck="false" pattern="[0-9A-HJ-NP-Za-hj-np-z]" required disabled>
+{% endfor %}
+</div>
 <p class="subtext" id="help" role="status" aria-live="polite">Enter the code from your email.</p>
 <button type="submit" id="verify-btn" class="primary-action">Verify and continue →</button>
 </form>
