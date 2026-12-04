@@ -1732,7 +1732,7 @@ class SupportAPITests(TestCase):
         HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com",
     )
     @patch("apps.support.api.enqueue_notifications")
-    def test_escalation_email_opens_staff_ticket_with_attached_chat(self, enqueue):
+    def test_escalation_links_staff_inbox_and_keeps_attached_chat_private(self, enqueue):
         chat = SupportConversation.objects.create(
             user=self.user, project=self.project, account=self.account
         )
@@ -1754,11 +1754,12 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(created.status_code, 201, created.content)
         ticket = SupportTicket.objects.get()
-        url = f"https://hookstride.com/support/tickets/{ticket.reference}"
+        url = "https://hookstride.com/dashboard/support"
         escalation = support_mail_payload(SupportEmailOutbox.objects.get(kind="escalation"))
         confirmation = support_mail_payload(SupportEmailOutbox.objects.get(kind="confirmation"))
-        self.assertIn(f'href="{url}"', escalation["html"])
+        self.assertIn(f'href="{url}">Open staff support inbox', escalation["html"])
         self.assertIn(url, escalation["text"])
+        self.assertIn(ticket.reference, escalation["text"])
         self.assertNotIn(url, confirmation["text"])
         self.assertNotIn("My webhook failed.", escalation["text"])
 

@@ -133,9 +133,9 @@ signature is configured separately.
 ## Review customer tickets
 
 Open the **Support inbox** in the staff dashboard. Ops links to the same inbox.
-Open a new staff escalation email using **Open support ticket**, or search the
-inbox for the `HS-` reference from an older email. The email link takes you to
-sign-in if needed and returns to that ticket once authenticated.
+Use **Open staff support inbox** in an escalation email, then find the
+ticket using the `HS-` reference in the message. The inbox requires staff
+authentication.
 
 **Conversation context** shows the attached Support chat, if one exists.
 Tickets submitted without a chat and chats deleted by their owner have no

@@ -21,10 +21,10 @@ def support_mail_payload(notice):
     body = notice.body
     link = ""
     if getattr(notice, "kind", "") == "escalation":
-        origin = settings.HOOKSTRIDE_FRONTEND_ORIGIN or "https://hookstride.com"
-        url = f"{origin}/support/tickets/{notice.ticket.reference}"
-        body += f"\n\nOpen support ticket: {url}"
-        link = f'<p><a href="{escape(url, quote=True)}">Open support ticket</a></p>'
+        origin = (settings.HOOKSTRIDE_FRONTEND_ORIGIN or "https://hookstride.com").rstrip("/")
+        url = f"{origin}/dashboard/support"
+        body += f"\n\nOpen staff support inbox: {url}"
+        link = f'<p><a href="{escape(url, quote=True)}">Open staff support inbox</a></p>'
     paragraphs = escape(notice.body).replace("\n", "<br>")
     html = (
         '<div style="font-family:Arial,Helvetica,sans-serif;'

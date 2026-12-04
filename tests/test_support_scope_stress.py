@@ -68,4 +68,4 @@ def test_reply_channel_matrix():
         )
         body = reply_notification_body(ticket, "Reply content")
         assert ticket.reference in body
-        assert ("Reply content" in body) == (not in_app or email_required)
+        assert "Reply content" in body

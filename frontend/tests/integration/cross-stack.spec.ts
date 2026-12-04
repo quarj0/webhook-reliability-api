@@ -263,12 +263,13 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(restored).toContainText(createdSource.id!, { timeout: 15_000 });
   await page.getByRole("button", { name: "Conversation history" }).click();
   await expect(page.getByLabel("Conversation history")).toContainText("what is my project id");
-  await page.getByRole("button", { name: "Conversation history" }).click();
+  await restored.getByRole("button", { name: "Back to conversation" }).click();
 
   // An explicit human request must open the ticket form rather than claim
   // a ticket has been filed or attempt any project action.
-  await page.getByRole("textbox", { name: "Your support question" }).fill("Talk to a person");
-  await page.getByRole("button", { name: "Send question" }).click();
+  await restored.getByRole("textbox", { name: "Your support question" }).fill("Talk to a person");
+  await restored.getByRole("button", { name: "Send question" }).click();
+  await restored.getByRole("button", { name: "Contact a person →", exact: true }).click();
   await expect(restored.getByRole("heading", { name: "Contact a person" })).toBeVisible();
 
   // Even an authenticated, existing cookie must fail when its ciphertext
@@ -280,6 +281,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     browserSession!.value.slice(midpoint + 1);
   await page.context().addCookies([{ ...browserSession!, value: forgedValue }]);
   await page.goto("/dashboard");
+  await expect(page).toHaveURL(/\/login/);
+  // Staff escalation links use an implemented protected inbox route.
+  await page.goto("/dashboard/support");
   await expect(page).toHaveURL(/\/login/);
 });
 
