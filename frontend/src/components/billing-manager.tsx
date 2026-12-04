@@ -84,6 +84,13 @@ function BillingManagerContent({
   const [quoteStale, setQuoteStale] = useState(false);
   const quoteVerified = initial.plan_quote_verification === true;
   const [optIn, setOptIn] = useState(false);
+  const [selectedBundles, setSelectedBundles] = useState(1);
+  const checkoutPending = useRef(false);
+  const advertisedMax = initial.flex_max_bundles_per_checkout;
+  const flexMax = quoteVerified && typeof advertisedMax === "number" &&
+    Number.isSafeInteger(advertisedMax) && advertisedMax > 1 && advertisedMax <= 20
+    ? advertisedMax : 1;
+  const flexBundles = selectedBundles <= flexMax ? selectedBundles : 1;
   const paidCheckoutPending = useRef(false);
   const [paidCheckoutUnknown, setPaidCheckoutUnknown] = useState(false);
   const notificationCredits = parseNotificationCredits(initial.notification_credits);
@@ -95,6 +102,8 @@ function BillingManagerContent({
     const refreshAfterCheckout = () => {
       if (sessionStorage.getItem(checkoutReturnKey) === "1") {
         sessionStorage.removeItem(checkoutReturnKey);
+        checkoutPending.current = false;
+        setBusy(false);
         router.refresh();
       }
     };
@@ -149,7 +158,7 @@ function BillingManagerContent({
       status?: string;
       authorization_url?: string;
     };
-    if (endpoint === "/checkout" && response.status === 409) {
+    if (endpoint.endsWith("checkout") && response.status === 409) {
       setQuoteStale(true);
       throw new Error("Plan quote changed. Reload billing and confirm the updated price.");
     }
@@ -158,20 +167,39 @@ function BillingManagerContent({
     return parsed;
   }
   async function checkout(plan: string) {
-    if (busy || renewalPending || quoteStale || !quoteVerified) return;
+    if (busy || checkoutPending.current || renewalPending || quoteStale || !quoteVerified) return;
+    const offer = initial.plans[plan];
+    if (!offer) return;
     const renew = plan === "team" && canOptIn && optIn;
-    const exact = formatMoney(initial.plans[plan].currency, initial.plans[plan].amount_major);
+    const isFlex = plan === "flex";
+    const quantity = isFlex ? flexBundles : 1;
+    const totalMinor = Math.round(offer.amount_major * 100) * quantity;
+    const credits = offer.credits_per_purchase * quantity;
+    const exact = formatMoney(offer.currency, totalMinor / 100);
+    const purchase = isFlex
+      ? " for " + credits.toLocaleString("en-GB") + " prepaid event credits."
+      : ".";
     if (!window.confirm(
-      "Continue to Paystack? The charge is " + exact +
+      "Continue to Paystack? The charge is " + exact + purchase +
       (renew
-        ? ". By opting in, you authorize " + exact + " every 30 days on an eligible reusable card until cancelled. You can cancel future renewals in Billing."
-        : ". This purchase does not enroll a new automatic renewal.") +
+        ? " By opting in, you authorize " + exact + " every 30 days on an eligible reusable card until cancelled. You can cancel future renewals in Billing."
+        : isFlex ? " This is a one-time payment." : " This purchase does not enroll a new automatic renewal.") +
       " Your bank may apply its own exchange rate and fees.",
     )) return;
+    checkoutPending.current = true;
     setBusy(true);
 
     try {
-      const reply = await act("/checkout", { plan_code: plan, auto_renew: renew, expected_plan_amount_minor: Math.round(initial.plans[plan].amount_major * 100), expected_plan_currency: initial.plans[plan].currency });
+      const reply = await act(isFlex && flexMax > 1 ? "/flex-checkout" : "/checkout", {
+        plan_code: plan,
+        auto_renew: renew,
+        expected_plan_amount_minor: totalMinor,
+        expected_plan_currency: offer.currency,
+        ...(isFlex && flexMax > 1 ? {
+          flex_bundles: quantity,
+          expected_flex_credits: credits,
+        } : {}),
+      });
       if (!reply.authorization_url)
         throw new Error("Checkout URL unavailable.");
       const url = new URL(reply.authorization_url);
@@ -188,6 +216,7 @@ function BillingManagerContent({
       window.location.assign(url.toString());
     } catch (e) {
       toast.error((e as Error).message);
+      checkoutPending.current = false;
       setBusy(false);
     }
   }
@@ -449,7 +478,10 @@ function BillingManagerContent({
         <div className="workspace-card-head">
           <h2 id="plan-heading">Upgrade</h2>
         </div>
-        <CurrencyControls />
+        <div className="billing-display-settings">
+          <CurrencyControls />
+          <p className="billing-currency-note">USD and EUR amounts are estimates. All payments are charged in GHS.</p>
+        </div>
         {(!quoteVerified || quoteStale) && <p role="status" className="workspace-muted">Plan checkout is unavailable until the current price can be verified. <button type="button" className="workspace-button workspace-button-alt" onClick={() => window.location.reload()}>Reload billing</button></p>}
         <div
           className="workspace-plan-grid billing-plan-options"
@@ -459,19 +491,30 @@ function BillingManagerContent({
             <article className="workspace-plan billing-plan-row" key={code}>
               <div className="billing-plan-copy">
                 <h3>{title(code)}</h3>
-                {code === "flex" && (
-                  <details className="billing-flex-examples">
-                    <summary>Buying more Flex credits</summary>
-                    <p>Buy one prepaid bundle at a time. Unused credits carry forward.</p>
-                    <dl aria-label="Example totals for repeat purchases">
-                      {[2, 4, 10, 20].map((bundles) => (
-                        <div key={bundles}>
-                          <dt>{bundles} bundles · {(bundles * plan.credits_per_purchase).toLocaleString("en-GB")} credits</dt>
-                          <dd>{formatMoney(plan.currency, Math.round(plan.amount_major * 100) * bundles / 100)}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                  </details>
+                {code === "flex" && flexMax > 1 && (
+                  <div className="billing-flex-quantity">
+                    <label className="workspace-field">
+                      <span>Credits to buy</span>
+                      <select
+                        value={flexBundles}
+                        disabled={busy || quoteStale || renewalPending}
+                        onChange={(event) => setSelectedBundles(Number(event.target.value))}
+                      >
+                        {Array.from({ length: flexMax }, (_, index) => index + 1).map((count) => (
+                          <option key={count} value={count}>
+                            {money(plan.currency, Math.round(plan.amount_major * 100) * count)} ·{" "}
+                            {(count * plan.credits_per_purchase).toLocaleString("en-GB")} credits
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <small className="workspace-muted">One payment. Unused credits carry forward.</small>
+                  </div>
+                )}
+                {code === "flex" && flexMax === 1 && (
+                  <p className="workspace-muted">
+                    One bundle per payment is available here. Unused credits carry forward.
+                  </p>
                 )}
                 {code === "team" && canOptIn && !renewalEnabled && (
                   <label className="billing-renewal-choice">
@@ -489,11 +532,14 @@ function BillingManagerContent({
               <div className="billing-plan-controls">
                 <span className="billing-offer-price">
                   <DisplayPrice
-                    amount={plan.amount_major}
+                    amount={code === "flex" ? Math.round(plan.amount_major * 100) * flexBundles / 100 : plan.amount_major}
                     settlementCurrency={plan.currency}
+                    showSettlementDetail={false}
                   />
                   {code === "team" && <span> / 30 days</span>}
-                  {code === "flex" && <span> / {plan.credits_per_purchase.toLocaleString("en-GB")} event credits</span>}
+                  {code === "flex" && (
+                    <span aria-live="polite"> / {(plan.credits_per_purchase * flexBundles).toLocaleString("en-GB")} event credits</span>
+                  )}
                 </span>
                 {planCode === "flex" && code !== "flex" && credits > 0 ? (
                   <span className="workspace-muted">

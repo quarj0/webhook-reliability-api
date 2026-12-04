@@ -49,6 +49,7 @@ export type BillingResponse = {
   resource_limits?: unknown;
   workspace_plan_features?: import("@/lib/types").WorkspacePlanFeatures | null;
   plan_quote_verification?: boolean;
+  flex_max_bundles_per_checkout?: number;
   notification_credits?: unknown;
   workspace_allowance?: import("@/lib/types").Usage["allowance"];
   subscription: {

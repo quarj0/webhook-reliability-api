@@ -1,0 +1,65 @@
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { expect, test } from "@playwright/test";
+
+const token = "synthetic-invitation-fixture-not-a-real-token";
+const path = "/app/invitations/accept/?token=" + token;
+const signIn = "/login?next=" + encodeURIComponent(path);
+
+test("wrong invite email is not expired and offers account switching", async ({
+  page,
+  context,
+}) => {
+  // Matches the synthetic Playwright server only, never a real session.
+  const key = createHash("sha256")
+    .update("staging-browser-tests-only-secret-at-least-32-chars")
+    .digest();
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const sealed = Buffer.concat([
+    cipher.update(
+      JSON.stringify({
+        version: 1,
+        token: "whrctl_synthetic_test",
+        expiresAt: Date.now() + 60_000,
+      }),
+    ),
+    cipher.final(),
+  ]);
+  await context.addCookies([
+    {
+      name: "hookstride_web_session",
+      value: Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString(
+        "base64url",
+      ),
+      url: "http://127.0.0.1:3211",
+      httpOnly: true,
+    },
+  ]);
+  let logout = 0;
+  await page.route(
+    "**/api/control/workspaces/invitations/accept",
+    async (route) => {
+      expect(route.request().postDataJSON()).toEqual({ token });
+      await route.fulfill({
+        status: 400,
+        json: ["This invitation was sent to a different email."],
+      });
+    },
+  );
+  await page.route("**/api/auth/logout", async (route) => {
+    logout++;
+    expect(route.request().method()).toBe("POST");
+    await route.fulfill({ json: { success: true } });
+  });
+  await page.goto(path);
+  await page.getByRole("button", { name: "Accept invitation" }).click();
+  const feedback = page.getByRole("alert").and(page.locator(".hs-invite-feedback"));
+  await expect(feedback).toContainText("different email");
+  await expect(feedback).not.toContainText("expired");
+  expect(logout).toBe(0);
+  await page
+    .getByRole("button", { name: "Sign out and use the invited email" })
+    .click();
+  await expect(page).toHaveURL("http://127.0.0.1:3211" + signIn);
+  expect(logout).toBe(1);
+});
