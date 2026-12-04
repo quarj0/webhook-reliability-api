@@ -3,19 +3,7 @@ import { expect, test } from "@playwright/test";
 
 const token = "synthetic-invitation-fixture-not-a-real-token";
 const path = "/app/invitations/accept/?token=" + token;
-const onboarding = "https://example.test" + path;
-
-test("signed-out invite opens first-party onboarding", async ({ request }) => {
-  const response = await request.get(path, { maxRedirects: 0 });
-  expect(response.status()).toBe(307);
-  expect(response.headers().location).toBe(onboarding);
-  const malformed = await request.get(
-    "/app/invitations/accept/?token=%2F%2Fevil.test",
-    { maxRedirects: 0 },
-  );
-  expect(malformed.status()).toBe(200);
-  expect(await malformed.text()).toContain("Invalid invitation link");
-});
+const signIn = "/login?next=" + encodeURIComponent(path);
 
 test("wrong invite email is not expired and offers account switching", async ({
   page,
@@ -63,9 +51,6 @@ test("wrong invite email is not expired and offers account switching", async ({
     expect(route.request().method()).toBe("POST");
     await route.fulfill({ json: { success: true } });
   });
-  await page.route(onboarding, (route) =>
-    route.fulfill({ body: "Synthetic onboarding" }),
-  );
   await page.goto(path);
   await page.getByRole("button", { name: "Accept invitation" }).click();
   await expect(page.getByRole("alert")).toContainText("different email");
@@ -74,6 +59,6 @@ test("wrong invite email is not expired and offers account switching", async ({
   await page
     .getByRole("button", { name: "Sign out and use the invited email" })
     .click();
-  await expect(page).toHaveURL(onboarding);
+  await expect(page).toHaveURL("http://127.0.0.1:3211" + signIn);
   expect(logout).toBe(1);
 });

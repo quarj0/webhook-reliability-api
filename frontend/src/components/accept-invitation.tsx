@@ -5,13 +5,7 @@ import { useRef, useState } from "react";
 
 import { invitationFailure } from "@/lib/workspace-invitation";
 
-export function AcceptInvitation({
-  token,
-  signInUrl,
-}: {
-  token: string;
-  signInUrl: string;
-}) {
+export function AcceptInvitation({ token }: { token: string }) {
   const router = useRouter();
   const working = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -56,7 +50,9 @@ export function AcceptInvitation({
     try {
       const response = await fetch("/api/auth/logout", { method: "POST" });
       if (!response.ok) throw new Error("Could not sign out.");
-      window.location.replace(signInUrl);
+      window.location.replace(
+        "/login?next=" + encodeURIComponent("/app/invitations/accept/?token=" + token),
+      );
     } catch {
       setFeedback({
         message: "Could not sign out. Please try again.",
@@ -79,7 +75,7 @@ export function AcceptInvitation({
       </button>
       {feedback?.switchAccount && (
         <button
-          className="btn secondary"
+          className="btn secondary mt-3"
           type="button"
           disabled={busy}
           onClick={() => void switchAccount()}
