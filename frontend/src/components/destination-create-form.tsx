@@ -67,8 +67,10 @@ export function DestinationCreateForm({
   interactionLocked?: boolean;
 }) {
   const [mode, setMode] = useState<"https" | "local">("https");
+  const [enteringTunnelURL, setEnteringTunnelURL] = useState(false);
   const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
+  const [httpsURL, setHTTPSURL] = useState("");
+  const [tunnelURL, setTunnelURL] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -83,14 +85,22 @@ export function DestinationCreateForm({
   const [port, setPort] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const urlInput = useRef<HTMLInputElement>(null);
+  const portInput = useRef<HTMLInputElement>(null);
+  const focusAfterStep = useRef<"port" | "url" | null>(null);
   const titleId = useId();
+  const portHelpId = titleId + "-port-help";
+  const tunnelHelpId = titleId + "-tunnel-help";
   const urlFieldId = titleId + "-url";
   const probeStatusId = titleId + "-reachability";
   const base = "/api/projects/" + projectId + "/destinations";
   const probeEndpoint = base + "/reachability";
+  const url = mode === "local" ? tunnelURL : httpsURL;
   const receiverURL = url.trim();
+  const validReceiverURL = isHTTPSReceiverURL(receiverURL);
+  const isTunnelURLStep = mode === "local" && enteringTunnelURL;
+  const showReceiverForm = mode === "https" || isTunnelURLStep;
   const probeURL =
-    reachabilityRequired && mode === "https" && isHTTPSReceiverURL(receiverURL)
+    reachabilityRequired && showReceiverForm && validReceiverURL
       ? receiverURL
       : "";
   const feedback =
@@ -101,6 +111,15 @@ export function DestinationCreateForm({
   // The submit button activates only after its client handler is mounted.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => setHydrated(true), []);
+
+  useEffect(() => {
+    if (focusAfterStep.current === "url" && isTunnelURLStep) {
+      urlInput.current?.focus();
+    } else if (focusAfterStep.current === "port" && mode === "local" && !enteringTunnelURL) {
+      portInput.current?.focus();
+    }
+    focusAfterStep.current = null;
+  }, [enteringTunnelURL, isTunnelURLStep, mode]);
 
   useEffect(() => {
     if (!probeURL) return;
@@ -148,7 +167,7 @@ export function DestinationCreateForm({
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (
-      mode !== "https" ||
+      !showReceiverForm ||
       busy || interactionLocked || pending.current || unconfirmed ||
       (reachabilityRequired && !feedback?.reachable)
     )
@@ -201,7 +220,8 @@ export function DestinationCreateForm({
       onCreated(data.destination, data.signing_secret, confirmed);
       setCredential("");
       setName("");
-      setUrl("");
+      setHTTPSURL("");
+      setTunnelURL("");
       setProbe(undefined);
     } catch {
       setCredential("");
@@ -240,7 +260,10 @@ export function DestinationCreateForm({
             type="radio"
             name={titleId + "-mode"}
             checked={mode === "https"}
-            onChange={() => setMode("https")}
+            onChange={() => {
+              setEnteringTunnelURL(false);
+              setMode("https");
+            }}
           />
           <Globe size={18} aria-hidden />
           <span>
@@ -254,6 +277,7 @@ export function DestinationCreateForm({
             name={titleId + "-mode"}
             checked={mode === "local"}
             onChange={() => {
+              setEnteringTunnelURL(false);
               setMode("local");
               setProbe(undefined);
             }}
@@ -268,20 +292,40 @@ export function DestinationCreateForm({
       {interactionLocked && (
         <p role="status" className="workspace-muted">Finish the current destination action before creating another destination.</p>
       )}
-      {mode === "local" ? (
-        <div className="destination-local">
+      {!showReceiverForm ? (
+        <form
+          className="destination-local"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!hydrated || !validPort || busy || interactionLocked || unconfirmed) return;
+            focusAfterStep.current = "url";
+            setEnteringTunnelURL(true);
+          }}
+        >
           <h3>Connect a local receiver</h3>
           <label className="workspace-field">
             <span>Local port</span>
             <input
+              ref={portInput}
               inputMode="numeric"
-              pattern="[0-9]{1,5}"
               value={port}
               placeholder="8080"
-              onChange={(event) => setPort(event.target.value)}
-              maxLength={5}
+              aria-describedby={portHelpId}
+              aria-invalid={Boolean(port && !validPort)}
+              disabled={busy || interactionLocked}
+              onChange={(event) => {
+                setPort(event.target.value);
+                setTunnelURL("");
+                setProbe(undefined);
+              }}
             />
           </label>
+          <p id={portHelpId} className="workspace-muted">
+            {port && !validPort
+              ? "Use a whole-number port from 1 to 65535."
+              : "Enter the port your local app is listening on (1 to 65535)."}
+          </p>
+          <p className="workspace-muted">Start the tunnel on your machine. Hookstride does not start it for you.</p>
           <ol>
             <li>Start the receiver on the selected port.</li>
             <li>
@@ -291,18 +335,18 @@ export function DestinationCreateForm({
             <li>Save that URL as a destination, then send a signed test.</li>
           </ol>
           <button
-            type="button"
+            type="submit"
             className="workspace-button"
-            onClick={() => setMode("https")}
+            disabled={!hydrated || !validPort || busy || interactionLocked || unconfirmed}
           >
-            Enter the tunnel URL
+            Continue to tunnel URL
           </button>
           {validPort && (
             <details>
               <summary>Show optional Cloudflare Tunnel example</summary>
               <p className="workspace-muted">
-                If you use Cloudflare Tunnel, this command starts a tunnel to
-                your port.
+                Run this on your machine for a temporary development tunnel.
+                For production, use a stable HTTPS receiver.
               </p>
               <pre className="event-json">
                 <code>{`cloudflared tunnel --url http://127.0.0.1:${Number(port)}`}</code>
@@ -330,9 +374,30 @@ export function DestinationCreateForm({
               </p>
             </details>
           )}
-        </div>
+        </form>
       ) : (
         <form className="workspace-form-grid" onSubmit={create}>
+          {isTunnelURLStep && (
+            <div className="workspace-full">
+              <h3>Enter your tunnel URL</h3>
+              <p id={tunnelHelpId} className="workspace-muted">
+                Local port {port}. Paste the tunnel provider&apos;s public HTTPS URL, including
+                the webhook path. Save it and send a signed test to verify delivery.
+              </p>
+              <button
+                type="button"
+                className="workspace-button workspace-button-alt"
+                disabled={busy || interactionLocked || unconfirmed}
+                onClick={() => {
+                  focusAfterStep.current = "port";
+                  setEnteringTunnelURL(false);
+                  setProbe(undefined);
+                }}
+              >
+                Edit local port
+              </button>
+            </div>
+          )}
           <label className="workspace-field">
             <span>Destination name</span>
             <input
@@ -354,12 +419,13 @@ export function DestinationCreateForm({
                 maxLength={500}
                 value={url}
                 aria-describedby={
-                  reachabilityRequired ? probeStatusId : undefined
+                  isTunnelURLStep ? `${tunnelHelpId} ${probeStatusId}` : probeStatusId
                 }
                 onChange={(event) => {
                   const nextURL = event.target.value;
                   if (nextURL.trim() !== receiverURL) setProbe(undefined);
-                  setUrl(nextURL);
+                  if (mode === "local") setTunnelURL(nextURL);
+                  else setHTTPSURL(nextURL);
                 }}
                 placeholder="https://api.example.com/webhooks/hookstride/"
               />
@@ -379,27 +445,29 @@ export function DestinationCreateForm({
                 </span>
               )}
             </span>
-            {reachabilityRequired && (
-              <div className="destination-url-status workspace-muted">
-                <span id={probeStatusId} role="status">
-                  {checking ? "Checking URL…" : feedback?.message}
-                </span>
-                {feedback && !feedback.reachable && (
-                  <button
-                    type="button"
-                    className="destination-url-retry"
-                    aria-label="Retry reachability check"
-                    onClick={() => {
-                      urlInput.current?.focus();
-                      setProbe(undefined);
-                      setProbeAttempt((attempt) => attempt + 1);
-                    }}
-                  >
-                    Retry
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="destination-url-status workspace-muted">
+              <span id={probeStatusId} role="status">
+                {receiverURL && !validReceiverURL
+                  ? "Enter the full public HTTPS URL, including the webhook path."
+                  : reachabilityRequired
+                    ? checking ? "Checking URL…" : feedback?.message
+                    : "Live URL check is not available for this project. Send a signed test after saving."}
+              </span>
+              {feedback && !feedback.reachable && (
+                <button
+                  type="button"
+                  className="destination-url-retry"
+                  aria-label="Retry reachability check"
+                  onClick={() => {
+                    urlInput.current?.focus();
+                    setProbe(undefined);
+                    setProbeAttempt((attempt) => attempt + 1);
+                  }}
+                >
+                  Retry
+                </button>
+              )}
+            </div>
           </div>
           {atomicContractAvailable && (
             <label className="workspace-full destination-delivery-option">
