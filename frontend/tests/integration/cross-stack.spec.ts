@@ -396,6 +396,16 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   });
   await expect(localPort).toHaveValue("");
   await expect(localPort).toHaveAttribute("placeholder", "8080");
+  const continueToTunnel = destinationSetup.getByRole("button", { name: "Continue to tunnel URL" });
+  await expect(continueToTunnel).toBeDisabled();
+  for (const invalidPort of ["0", "65536", "8080.5", "abc", "100001"]) {
+    await localPort.fill(invalidPort);
+    await expect(localPort).toHaveAttribute("aria-invalid", "true");
+    await expect(continueToTunnel).toBeDisabled();
+  }
+  await localPort.fill("65535");
+  await expect(continueToTunnel).toBeEnabled();
+  await localPort.fill("");
   const tunnelExample = destinationSetup.getByText(
     "Show optional Cloudflare Tunnel example",
   );
@@ -413,9 +423,17 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(
     destinationSetup.getByRole("textbox", { name: "HTTPS webhook URL" }),
   ).toHaveCount(0);
-  await destinationSetup
-    .getByRole("button", { name: "Enter the tunnel URL" })
-    .click();
+  await continueToTunnel.click();
+  const tunnelURL = destinationSetup.getByRole("textbox", { name: "HTTPS webhook URL" });
+  await expect(destinationSetup.getByRole("heading", { name: "Enter your tunnel URL" })).toBeVisible();
+  await expect(destinationSetup.getByRole("radio", { name: /Local development/ })).toBeChecked();
+  await expect(tunnelURL).toBeFocused();
+  expect(probed).toEqual([]);
+  await destinationSetup.getByRole("button", { name: "Edit local port" }).click();
+  await expect(localPort).toHaveValue("4173");
+  await expect(localPort).toBeFocused();
+  await localPort.press("Enter");
+  await expect(tunnelURL).toBeFocused();
   const addDestination = destinationSetup.getByRole("button", {
     name: "Add destination",
   });
