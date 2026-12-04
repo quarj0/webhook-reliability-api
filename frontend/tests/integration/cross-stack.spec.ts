@@ -254,7 +254,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   // Exact allowance facts and confirmed Support actions use the real backend.
   await supportQuestion.fill("How many event units are left in my plan?");
   await page.getByRole("button", { name: "Send question" }).click();
-  await expect(supportPanel).toContainText("1,000 event units remaining", { timeout: 15_000 });
+  await expect(supportPanel).toContainText("50,000 event units remaining", { timeout: 15_000 });
   await page.getByRole("button", { name: "Project assistance", exact: true }).click();
   const userActions = page.getByRole("region", { name: "More confirmed actions" });
   await expect(userActions).toBeVisible();
@@ -268,7 +268,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   }
   await userActions.getByRole("button", { name: "Confirm this action" }).click();
   await expect(userActions.getByText("Event accepted for delivery. Check Activity for the result.", { exact: true })).toBeVisible();
-  await expect(supportPanel).toContainText("999 of 1000 event units remaining");
+  await expect(supportPanel).toContainText("49999 of 50000 event units remaining");
   await page.getByRole("button", { name: "Back to chat", exact: false }).click();
   await page.setViewportSize({ width: 1440, height: 1000 });
 
