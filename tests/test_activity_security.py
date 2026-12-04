@@ -4,8 +4,10 @@ import json
 from datetime import timedelta
 from unittest.mock import Mock, patch
 
+from django.contrib import admin
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.urls import path
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -28,6 +30,8 @@ from apps.webhooks.models import (
     Project,
 )
 from apps.webhooks.tasks import deliver_event
+
+urlpatterns = [path("admin/", admin.site.urls)]
 
 
 class LogRedactionTests(TestCase):
@@ -106,6 +110,12 @@ class LogRedactionTests(TestCase):
 
 
 class EndpointAdminSecretTests(TestCase):
+    def test_public_urlconf_does_not_serve_admin_with_debug_off(self):
+        for url in ("/admin", "/admin/", "/admin/login/"):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url, secure=True).status_code, 404)
+
+    @override_settings(ROOT_URLCONF=__name__)
     def test_admin_get_does_not_reveal_destination_signing_secret(self):
         admin = get_user_model().objects.create_superuser(
             username="admin-secret-test", email="admin@example.com", password="test-only"
