@@ -39,16 +39,28 @@ const allowed = [
   ),
 ];
 
-export async function POST(
-  request: NextRequest,
-  context: { params: Promise<{ parts: string[] }> },
+type ControlRouteContext = { params: Promise<{ parts: string[] }> };
+const routeConditionsPath = new RegExp(
+  "^projects/" + uuid + "/incoming/routes/" + uuid + "/conditions/$", "i",
+);
+
+export async function POST(request: NextRequest, context: ControlRouteContext) {
+  return writeJson(request, context, "POST");
+}
+
+export async function PATCH(request: NextRequest, context: ControlRouteContext) {
+  return writeJson(request, context, "PATCH");
+}
+
+async function writeJson(
+  request: NextRequest, context: ControlRouteContext, method: "POST" | "PATCH",
 ) {
   if (!validRequestOrigin(request)) {
     return NextResponse.json({ detail: "Invalid origin." }, { status: 403 });
   }
   const { parts } = await context.params;
   const route = parts.join("/") + "/";
-  if (!allowed.some((pattern) => pattern.test(route))) {
+  if (method === "PATCH" ? !routeConditionsPath.test(route) : !allowed.some((pattern) => pattern.test(route))) {
     return NextResponse.json(
       { detail: "Unsupported operation." },
       { status: 404 },
@@ -70,7 +82,7 @@ export async function POST(
     const response = await djangoFetch(
       "/control/v1/" + route,
       {
-        method: "POST",
+        method,
         body: JSON.stringify(payload),
       },
       token,

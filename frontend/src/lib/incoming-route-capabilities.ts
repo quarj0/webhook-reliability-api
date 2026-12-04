@@ -8,6 +8,10 @@ export function sourceRouteMode(source: IncomingSource | undefined): "shopify" |
   return "unavailable";
 }
 
+export function advancedRouteAvailable(source: IncomingSource | undefined): boolean {
+  return source?.advanced_conditions === true && sourceRouteMode(source) !== "unavailable";
+}
+
 export function routeFields(source: IncomingSource | undefined, pattern: string, path: string, value: string) {
   const mode = sourceRouteMode(source);
   if (mode === "unavailable" || !pattern || pattern.length > 160) return null;
