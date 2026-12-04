@@ -217,7 +217,7 @@
       "method": "GET",
       "path": "/control/v1/projects/{project_id}/billing/",
       "title": "Project billing overview",
-      "description": "Owner-only. Read purchase plan, payment and refund records, pricing catalog, access expiry and renewal status. Automatic renewal availability depends on the backend configuration.",
+      "description": "Owner-only. Read the effective workspace offers, payment and refund records, access expiry and renewal status. The example uses compatibility defaults, not a checkout quote. Read plans from this response before displaying prices or starting checkout. Automatic renewal availability depends on backend configuration.",
       "auth": "control",
       "body": null,
       "response": {
@@ -234,12 +234,12 @@
         },
         "plans": {
           "team": {
-            "amount_minor": 19900,
-            "amount_major": 199,
+            "amount_minor": 9900,
+            "amount_major": 99,
             "currency": "GHS",
             "billing_kind": "period",
-            "monthly_event_quota": 250000,
-            "description": "250,000 event units per 30-day prepaid period."
+            "monthly_event_quota": 100000,
+            "description": "100,000 event units per 30-day prepaid period."
           }
         },
         "records": [],
