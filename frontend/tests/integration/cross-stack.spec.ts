@@ -685,13 +685,16 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const currency = page.getByRole("radiogroup", { name: "Display currency" });
   await expect(currency).toBeVisible();
   await currency.locator(".currency-option", { hasText: "USD" }).click();
-  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
-  await expect(
-    page.getByText("Estimated · charged GHS 99.00", { exact: true }),
-  ).toBeVisible();
+  const offers = page.getByRole("region", { name: "Upgrade", exact: true });
+  const settlementNotice = offers.getByText(
+    "USD and EUR amounts are estimates. All payments are charged in GHS.",
+    { exact: true },
+  );
+  await expect(offers.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+  await expect(settlementNotice).toBeVisible();
+  await expect(offers.getByText(/Estimated · charged/)).toHaveCount(0);
   await page.reload();
   await expect(currency.getByRole("radio", { name: /^USD/ })).toBeChecked();
-  const offers = page.getByRole("region", { name: "Upgrade", exact: true });
   await expect(offers.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
   await expect(offers.getByRole("heading", { name: "Flex", exact: true })).toBeVisible();
   const flexOffer = offers.getByRole("article").filter({
@@ -755,7 +758,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
     for (const width of [320, 390, 768, 1366]) {
       await page.setViewportSize({ width, height: 768 });
-      await expect(offers.getByText("Estimated · charged GHS 99.00")).toBeVisible();
+      await expect(settlementNotice).toBeVisible();
+      await expect(offers.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
       await expect(checkout).toBeVisible();
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
