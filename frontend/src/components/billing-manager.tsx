@@ -457,18 +457,9 @@ function BillingManagerContent({
                   </div>
                 )}
                 {code === "flex" && flexMax === 1 && (
-                  <details className="billing-flex-examples">
-                    <summary>Buying more Flex credits</summary>
-                    <p>Buy one prepaid bundle at a time. Unused credits carry forward.</p>
-                    <dl aria-label="Example totals for repeat purchases">
-                      {[2, 4, 10, 20].map((bundles) => (
-                        <div key={bundles}>
-                          <dt>{bundles} bundles · {(bundles * plan.credits_per_purchase).toLocaleString("en-GB")} credits</dt>
-                          <dd>{formatMoney(plan.currency, Math.round(plan.amount_major * 100) * bundles / 100)}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                  </details>
+                  <p className="workspace-muted">
+                    One bundle per payment is available here. Unused credits carry forward.
+                  </p>
                 )}
                 {code === "team" && canOptIn && !renewalEnabled && (
                   <label className="billing-renewal-choice">

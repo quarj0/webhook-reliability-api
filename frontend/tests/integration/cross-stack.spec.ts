@@ -684,11 +684,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     .match(/\/ ([\d,]+) event credits/)?.[1]?.replaceAll(",", ""));
   expect(oneBundle).toBeGreaterThan(0);
   if (!(await quantity.isVisible())) {
-    const examples = flexOffer.getByText("Buying more Flex credits", { exact: true });
-    await examples.click();
-    await expect(flexOffer.getByText(/buy one prepaid bundle at a time/i)).toBeVisible();
-    await expect(flexOffer.locator("dl[aria-label='Example totals for repeat purchases'] > div")).toHaveCount(4);
-    await examples.click();
+    await expect(flexOffer.getByText(/one bundle per payment/i)).toBeVisible();
+    await expect(flexOffer.getByText(/Buying more Flex credits/i)).toHaveCount(0);
   }
   await expect(flexOffer.getByRole("button", { name: /Buy credits/ })).toHaveCount(1);
   await expect(offers.getByText("Configured resource allowances")).toHaveCount(0);
