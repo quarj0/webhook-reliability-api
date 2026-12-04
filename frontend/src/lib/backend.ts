@@ -10,6 +10,17 @@ function origin(): string {
   return url.origin;
 }
 
+// The legacy Django invitation journey supports first-time invitees and binds
+// the token to its own browser session before starting email verification.
+export function workspaceInvitationSignInUrl(token: string): string {
+  if (!/^[A-Za-z0-9_-]{20,128}$/.test(token)) {
+    throw new Error("Invalid invitation token");
+  }
+  const url = new URL("/app/invitations/accept/", origin());
+  url.searchParams.set("token", token);
+  return url.href;
+}
+
 export async function djangoFetch(
   endpoint: string,
   options: RequestInit = {},
