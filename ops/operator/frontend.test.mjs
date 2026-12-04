@@ -200,6 +200,8 @@ test("desk exposes report periods and refresh, and clears private content on acc
   findText(list,"Refresh report").listeners.click();
   await settle();
   assert.equal(app.nodes["desk-content"].hidden,true);
+  assert.equal(app.nodes["desk-access-retry"].hidden,false);
+  assert.match(deskHtml, /id="desk-access-retry"[^>]+href="\/"[^>]+hidden/);
   assert.equal(list.children.length,0);
   assert.equal(app.nodes["desk-detail"].children.length,0);
   assert.ok(app.tabs.every(item=>item.disabled));
@@ -335,11 +337,13 @@ test("desk announcements are read-only for staff and supervisor publication is p
 
 test("desk distinguishes an API outage from denied access and retries without sign-in", async () => {
   const app = startDesk();
+  app.nodes["desk-access-retry"].hidden = true;
   await settle();
   app.outage(true);
   await app.tab("announcements");
   assert.match(app.nodes["desk-message"].textContent,/Support API temporarily unavailable/);
   assert.notEqual(app.nodes["desk-content"].hidden,true);
+  assert.equal(app.nodes["desk-access-retry"].hidden,true);
   assert.ok(app.tabs.every(item=>!item.disabled));
   app.outage(false);
   findText(app.nodes["desk-list"],"Retry").listeners.click();

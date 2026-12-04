@@ -185,7 +185,8 @@ function clearAccess() {
   report.removeAttribute("aria-busy");
   healthReport.removeAttribute("aria-busy");
   message.setAttribute("data-error", "");
-  message.textContent = "Operator access is required. Sign out and retry with your authorized account.";
+  byId("overview-access-retry").hidden = false;
+  message.textContent = "Operator access could not be verified. Check your sign-in to continue with your authorized operator account.";
   healthMessage.textContent = "Operator access required.";
 }
 
