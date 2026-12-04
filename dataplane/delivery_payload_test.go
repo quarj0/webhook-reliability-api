@@ -237,3 +237,46 @@ func TestDeliveryContractRejectsOutOfRangeDecimalWithoutExpansion(t *testing.T) 
 		t.Fatalf("allowed large exponent expanded or changed: %q %v", body, err)
 	}
 }
+
+func TestGoRawPreviewMatchesExpandedJSONBPayload(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	tenant := seedTenant(t, ctx, pool, 10)
+	payload := json.RawMessage(`[1e131071,1e131071,1e131071,1e131071,1e131071]`)
+	key := sha256.Sum256([]byte(tenant.key))
+	if _, _, err := store.accept(ctx, key, acceptance{Deliveries: []delivery{
+		{tenant.endpoints[0], "test.expanded", payload},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := store.claimDelivery(ctx, destinationScope{tenant.project, tenant.endpoints[0]}, deliveryLease)
+	if err != nil || job == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if len(job.payload) <= 2*maxPayload+deliveryPayloadHeadroom {
+		t.Fatalf("expected PostgreSQL-expanded numeric spelling, got %d bytes", len(job.payload))
+	}
+	contract := deliveryPayloadContract{Format: "raw"}
+	stored, err := renderDeliveryPayload(*job, contract)
+	if err != nil || !bytes.Equal(stored, payload) {
+		t.Fatalf("failed to render accepted compact payload: %d bytes, %v", len(stored), err)
+	}
+	preview, err := renderDeliveryPayload(deliveryJob{payload: payload}, contract)
+	if err != nil || !bytes.Equal(stored, preview) {
+		t.Fatalf("preview differs from stored payload: %q vs %q, %v", preview, stored, err)
+	}
+}
+
+func TestReadCompactDeliveryPayloadEnforcesByteBudget(t *testing.T) {
+	const budget = maxPayload + deliveryPayloadHeadroom
+	exact := `{"x":"` + strings.Repeat("x", budget-len(`{"x":""}`)) + `"}`
+	if _, err := readCompactDeliveryPayload([]byte(exact)); err != nil {
+		t.Fatal(err)
+	}
+	over := strings.Replace(exact, `{"x":"`, `{"x":"x`, 1)
+	for _, invalid := range []string{over, `[1]` + `[2]`, `{"x":1,`, `[1,2,`, `{"x":1]`} {
+		if _, err := readCompactDeliveryPayload([]byte(invalid)); !errors.Is(err, errDeliveryPayloadContract) {
+			t.Fatalf("invalid or oversized input of %d bytes accepted", len(invalid))
+		}
+	}
+}

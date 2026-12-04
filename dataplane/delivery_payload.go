@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -207,17 +208,104 @@ func normalizeDeliveryNumbers(value any) (any, error) {
 	return value, nil
 }
 
-func renderDeliveryPayload(job deliveryJob, contract deliveryPayloadContract) ([]byte, error) {
-	if !contract.valid() || len(job.payload) > 2*maxPayload+deliveryPayloadHeadroom || !utf8.Valid(job.payload) {
-		return nil, errDeliveryPayloadContract
-	}
-	var payload any
-	decoder := json.NewDecoder(bytes.NewReader(job.payload))
+// Decode a stored JSONB value into its bounded compact representation. PostgreSQL
+// expands numeric exponents when sending JSONB; that spelling is not the delivery
+// size. Check the budget incrementally rather than building an unbounded tree.
+func readCompactDeliveryPayload(raw []byte) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	if decodeOne(decoder, &payload) != nil {
+	remaining := maxPayload + deliveryPayloadHeadroom
+	consume := func(n int) error {
+		remaining -= n
+		if remaining < 0 {
+			return errDeliveryPayloadContract
+		}
+		return nil
+	}
+	var read func(int) (any, error)
+	read = func(depth int) (any, error) {
+		if depth > 10_000 { // Match encoding/json's normal nesting limit.
+			return nil, errDeliveryPayloadContract
+		}
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, errDeliveryPayloadContract
+		}
+		switch value := token.(type) {
+		case json.Number:
+			number, err := canonicalDeliveryNumber(value)
+			if err != nil {
+				return nil, err
+			}
+			return number, consume(len(number))
+		case json.Delim:
+			if err := consume(2); err != nil { // opening and closing delimiters
+				return nil, err
+			}
+			switch value {
+			case '{':
+				object := map[string]any{}
+				for i := 0; decoder.More(); i++ {
+					key, err := decoder.Token()
+					name, ok := key.(string)
+					if err != nil || !ok {
+						return nil, errDeliveryPayloadContract
+					}
+					encoded, err := deliveryContractJSON(name)
+					if err != nil || consume(len(encoded)+1) != nil || (i > 0 && consume(1) != nil) {
+						return nil, errDeliveryPayloadContract
+					}
+					child, err := read(depth + 1)
+					if err != nil {
+						return nil, err
+					}
+					object[name] = child
+				}
+				if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
+					return nil, errDeliveryPayloadContract
+				}
+				return object, nil
+			case '[':
+				items := []any{}
+				for i := 0; decoder.More(); i++ {
+					if i > 0 && consume(1) != nil {
+						return nil, errDeliveryPayloadContract
+					}
+					child, err := read(depth + 1)
+					if err != nil {
+						return nil, err
+					}
+					items = append(items, child)
+				}
+				if end, err := decoder.Token(); err != nil || end != json.Delim(']') {
+					return nil, errDeliveryPayloadContract
+				}
+				return items, nil
+			}
+			return nil, errDeliveryPayloadContract
+		default:
+			encoded, err := deliveryContractJSON(value)
+			if err != nil {
+				return nil, errDeliveryPayloadContract
+			}
+			return value, consume(len(encoded))
+		}
+	}
+	value, err := read(0)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return nil, errDeliveryPayloadContract
 	}
-	payload, err := normalizeDeliveryNumbers(payload)
+	return value, nil
+}
+
+func renderDeliveryPayload(job deliveryJob, contract deliveryPayloadContract) ([]byte, error) {
+	if !contract.valid() || !utf8.Valid(job.payload) {
+		return nil, errDeliveryPayloadContract
+	}
+	payload, err := readCompactDeliveryPayload(job.payload)
 	if err != nil {
 		return nil, err
 	}
