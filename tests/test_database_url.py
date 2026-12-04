@@ -88,6 +88,11 @@ class DatabaseUrlTests(SimpleTestCase):
                 "PAYSTACK_WEBHOOK_SECRET:-",
                 "PAYSTACK_RENEWAL_ENCRYPTION_KEY:-",
                 "BILLING_PLANS_JSON:-",
+                # The existing Ops desk stays unavailable until Access is configured.
+                "HOOKSTRIDE_OPS_ACCESS_ISSUER:-",
+                "HOOKSTRIDE_OPS_ACCESS_AUD:-",
+                "HOOKSTRIDE_OPS_OPERATOR_EMAILS:-",
+                "HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS:-",
                 "HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED:-0",
                 "HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN:-",
                 "HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY:-",

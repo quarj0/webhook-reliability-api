@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Support desk · Hookstride</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/desk.mjs"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-content">
+      <div class="brand"><span class="mark" aria-hidden="true">H</span> Hookstride <span class="brand-scope">Operations</span></div>
+      <nav aria-label="Operator links">
+        <a href="https://status.hookstride.com">Service status</a>
+        <a href="/cdn-cgi/access/logout">Sign out</a>
+      </nav>
+    </div>
+  </header>
+  <div class="workspace">
+    <aside class="sidebar">
+      <nav class="section-nav" aria-label="Operations">
+        <span class="nav-label">Customer operations</span>
+        <button type="button" data-view="tickets" aria-pressed="true">Support tickets</button>
+        <button type="button" data-view="customers" aria-pressed="false">Customers &amp; workspaces</button>
+        <button type="button" data-view="announcements" aria-pressed="false">Customer announcements</button>
+        <button type="button" data-view="support-reports" aria-pressed="false">Support reports</button>
+        <button type="button" data-view="commercial-settings" aria-pressed="false">Plans &amp; commercial settings</button>
+        <button type="button" data-view="audit" aria-pressed="false">Operator activity</button>
+        <a href="/overview">Business reports &amp; metrics</a>
+      </nav>
+      <p class="sidebar-note">Production · staff access</p>
+    </aside>
+    <main class="desk">
+      <div class="page-heading"><div><h1 id="desk-title">Support tickets</h1><p class="muted">Resolve customer issues without leaving the support desk.</p></div></div>
+      <p id="desk-message" role="status" aria-live="polite"></p>
+      <div id="desk-content">
+        <form id="ticket-filter" class="desk-filters">
+          <label>Ticket reference<input name="reference" placeholder="HS-123456789ABC" maxlength="15" autocomplete="off"></label>
+          <label>Status<select name="status"><option value="">All statuses</option><option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select></label>
+          <label>Priority<select name="priority"><option value="">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option></select></label>
+          <label>Category<select name="category"><option value="">All categories</option><option value="technical">Technical</option><option value="billing">Billing</option><option value="refund">Refund</option><option value="dispute">Payment dispute</option><option value="security">Security</option><option value="account">Account access</option><option value="other">Other / reports</option></select></label>
+          <label>Recovery stage<select name="recovery"><option value="">Any ticket</option><option value="not_started">Not started</option><option value="awaiting_evidence">Awaiting evidence</option><option value="review_required">Supervisor review</option><option value="declined">Declined</option></select></label>
+          <label>Assignment<select name="assignment"><option value="">Anyone</option><option value="mine">Assigned to me</option><option value="unassigned">Unassigned</option></select></label>
+          <button class="primary">Apply filters</button>
+        </form>
+        <form id="customer-filter" class="desk-filters" hidden>
+          <label>Find workspace<input name="q" placeholder="Exact email, workspace ID, slug or name" maxlength="254" autocomplete="off"></label>
+          <button class="primary">Search</button>
+        </form>
+        <div class="desk-grid" id="desk-grid">
+          <section class="panel desk-list" aria-label="Results"><div id="desk-list"></div><div class="desk-pagination"><button id="prev-page" class="secondary" disabled>Previous</button><span id="page-number">Page 1</span><button id="next-page" class="secondary" disabled>Next</button></div></section>
+          <section class="panel desk-detail" id="desk-detail" aria-label="Selected record"><p class="muted">Select a ticket to investigate the issue.</p></section>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

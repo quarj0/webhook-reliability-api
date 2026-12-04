@@ -14,6 +14,11 @@ restricted to Django staff users with valid control-plane authentication.
 - `SUPPORT_CONVERSATION_RETENTION_DAYS`: 30 days by default. Celery Beat
   purges expired conversations not linked to an open or historical ticket.
   Ticket-linked context remains until support ticket retention is reviewed.
+- `SUPPORT_HUMAN_INBOX_ENABLED`: defaults off. In development, enable only after
+  verifying both deployed revisions negotiate inbox protocol version 1. Signed-in
+  customers must opt each new ticket into the inbox. Existing inbox tickets stay
+  readable after disabling new opt-ins. Staff replies are sent in full by email
+  whether or not the ticket also appears in the inbox.
 - `SUPPORT_NOTIFICATION_EMAIL`: inbox for human escalations; defaults to the
   existing `HOOKSTRIDE_SUPPORT_EMAIL`.
 - `SUPPORT_EMAIL_FROM`: optional sender for branded support-ticket emails,
@@ -87,7 +92,7 @@ be supplied as model context. Review logs and persisted historical conversations
 for previously generated unsafe content; redact/purge where required by policy.
 Run regression tests and manual adversarial evaluation before production rollout.
 
-## Safe assistance and confirmed account actions
+## Read-only assistance and human support
 
 The assistant's capabilities introduction and destination-creation guidance
 are deterministic answers and do not consume model tokens. For authenticated
@@ -97,11 +102,14 @@ safe HTTP status/transport categories. Raw logs, payloads, headers and arbitrary
 stored error strings are never sent to the model or customer-facing response.
 A visitor without an authorized project receives sign-in guidance.
 
-Reviewed destination, source and routing changes require separate forms,
-explicit confirmation and the existing project-scoped authorization checks.
-The UI handles a newly issued destination secret outside AI chat history.
-AI text by itself has no write permissions. Billing, credentials, team and
-account-security changes remain in their protected dashboard controls.
+Support chat provides product guidance and authorized read-only diagnostics.
+Its interactive actions are project selection, ticket submission and human
+support conversation/replies. Account changes stay in the dashboard or
+authorized developer tools. The existing authenticated action APIs are also
+used by CLI and ordinary dashboard components; retain their role, scoping and
+confirmation checks. They are not tools available to the assistant.
+Preserve durable human threads, optional transcript attachment, private notes,
+unread status and staff replies. Ticket submission requires customer approval.
 
 ## Branded support emails
 
@@ -121,6 +129,18 @@ signature is configured separately.
 - `GET/POST /control/v1/support/admin/tickets/<uuid>/`: staff review, internal
   notes, replies and status updates.
 - The existing `POST /control/v1/support/contact/` remains available.
+
+## Review customer tickets
+
+Open the **Support inbox** in the staff dashboard. Ops links to the same inbox.
+Use **Open staff support inbox** in an escalation email, then find the
+ticket using the `HS-` reference in the message. The inbox requires staff
+authentication.
+
+**Conversation context** shows the attached Support chat, if one exists.
+Tickets submitted without a chat and chats deleted by their owner have no
+transcript. Staff can add an internal note, reply to the customer or update
+the ticket status from the same screen.
 
 ## Release checks
 

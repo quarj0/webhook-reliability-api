@@ -81,22 +81,13 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     Date.now() / 1000 + 12 * 60 * 60 + 60,
   );
 
-  // First-project creation also works from Support with account-scoped approval.
-  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
-  await page.getByRole("button", { name: "Choose a project", exact: true }).click();
-  await page.getByRole("button", { name: "Create a project", exact: true }).click();
-  const createInSupport = page.getByRole("region", { name: "Create a project in Support" });
-  await createInSupport.getByRole("combobox", { name: "Workspace", exact: true }).selectOption({ label: "Integration Workspace" });
-  await createInSupport.getByLabel("New project name", { exact: true }).fill(longProject);
-  await createInSupport.getByLabel("New project slug (optional)", { exact: true }).fill("support-first");
-  await createInSupport.getByRole("button", { name: "Review project creation" }).click();
-  await createInSupport.getByRole("button", { name: "Confirm project creation" }).click();
-  await expect(page.getByRole("heading", { name: longProject + ".", exact: true })).toBeVisible();
-  await page.goto("/dashboard");
-  await expect(page.getByRole("heading", { name: "Choose a project" })).toBeVisible();
-
-  // Continue with the project created through Support. Free allows one active project.
-  await page.getByRole("link", { name: new RegExp(longProject) }).click();
+  // Project creation belongs in the dashboard, never in the Support chat.
+  const create = page.getByRole("region", { name: "Create project" });
+  if (!(await create.isVisible())) {
+    await page.getByText("Create a project", { exact: true }).click();
+  }
+  await create.getByLabel("Project name").fill(longProject);
+  await create.getByRole("button", { name: /Create project/ }).click();
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
   await expect(page.getByRole("heading", { name: longProject })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
@@ -251,25 +242,17 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(supportPanel).toContainText("Source ID:", { timeout: 15_000 });
   await expect(supportPanel).toContainText(createdSource.id!);
 
-  // Exact allowance facts and confirmed Support actions use the real backend.
+  // Confirm the staged allowance and ensure the chat guides rather than mutates.
   await supportQuestion.fill("How many event units are left in my plan?");
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(supportPanel).toContainText("50,000 event units remaining", { timeout: 15_000 });
-  await page.getByRole("button", { name: "Project assistance", exact: true }).click();
-  const userActions = page.getByRole("region", { name: "More confirmed actions" });
-  await expect(userActions).toBeVisible();
-  await userActions.getByLabel("Action", { exact: true }).selectOption("event.test");
-  await userActions.getByLabel("Destination", { exact: true }).selectOption(createdDestination.destination!.id!);
-  await userActions.getByRole("button", { name: "Review this action" }).click();
-  await expect(userActions.getByRole("button", { name: "Confirm this action" })).toBeVisible();
+  await supportQuestion.fill("Send a test event for me");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(supportPanel).toContainText("cannot make account changes from a chat instruction");
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
   }
-  await userActions.getByRole("button", { name: "Confirm this action" }).click();
-  await expect(userActions.getByText("Event accepted for delivery. Check Activity for the result.", { exact: true })).toBeVisible();
-  await expect(supportPanel).toContainText("49999 of 50000 event units remaining");
-  await page.getByRole("button", { name: "Back to chat", exact: false }).click();
   await page.setViewportSize({ width: 1440, height: 1000 });
 
   // Server recovery works after the browser's conversation token is lost.
@@ -280,6 +263,14 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(restored).toContainText(createdSource.id!, { timeout: 15_000 });
   await page.getByRole("button", { name: "Conversation history" }).click();
   await expect(page.getByLabel("Conversation history")).toContainText("what is my project id");
+  await restored.getByRole("button", { name: "Back to conversation" }).click();
+
+  // An explicit human request must open the ticket form rather than claim
+  // a ticket has been filed or attempt any project action.
+  await restored.getByRole("textbox", { name: "Your support question" }).fill("Talk to a person");
+  await restored.getByRole("button", { name: "Send question" }).click();
+  await restored.getByRole("button", { name: "Contact a person →", exact: true }).click();
+  await expect(restored.getByRole("heading", { name: "Contact a person" })).toBeVisible();
 
   // Even an authenticated, existing cookie must fail when its ciphertext
   // has been modified. The server must not accept the raw or tampered value.
@@ -290,6 +281,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     browserSession!.value.slice(midpoint + 1);
   await page.context().addCookies([{ ...browserSession!, value: forgedValue }]);
   await page.goto("/dashboard");
+  await expect(page).toHaveURL(/\/login/);
+  // Staff escalation links use an implemented protected inbox route.
+  await page.goto("/dashboard/support");
   await expect(page).toHaveURL(/\/login/);
 });
 

@@ -79,6 +79,18 @@ class SupportTicket(models.Model):
         max_length=10, choices=Priority.choices, default=Priority.NORMAL
     )
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN)
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="assigned_support_tickets",
+    )
+    in_app = models.BooleanField(default=False)
+    email_required = models.BooleanField(default=False)
+    # Keep tenant authorization provenance if the attached chat is deleted.
+    attached_project_ids = models.JSONField(default=list, null=True, blank=True)
+    customer_read_at = models.DateTimeField(null=True, blank=True)
+    satisfaction = models.PositiveSmallIntegerField(null=True, blank=True)
+    resolution_at = models.DateTimeField(null=True, blank=True)
+    recovery_state = models.CharField(max_length=20, blank=True, default="")
     notification_sent_at = models.DateTimeField(null=True, blank=True)
     confirmation_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -118,6 +130,7 @@ class SupportTicketNote(models.Model):
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     content = models.TextField()
     is_public = models.BooleanField(default=False)
+    is_customer = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -140,3 +153,13 @@ class SupportActionApproval(models.Model):
         indexes = [
             models.Index(fields=["project", "created_at"], name="sup_action_project_idx"),
         ]
+
+
+class SupportAnnouncement(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    title = models.CharField(max_length=120)
+    message = models.CharField(max_length=1000)
+    published_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+    published_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)

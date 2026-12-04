@@ -13,6 +13,11 @@ from .mail import send_support_mail
 logger = logging.getLogger(__name__)
 
 
+def reply_notification_body(ticket, content):
+    """Keep a complete email reply even when the ticket also has an inbox thread."""
+    return "Ticket " + ticket.reference + "\n\n" + content
+
+
 def new_notification(ticket, kind, recipient, subject, body):
     from .models import SupportEmailOutbox
 

@@ -102,9 +102,17 @@ _PRIVATE_QUESTION = (
 
 )
 
+# Shared input, historical-read and AI-output guard for credential-bearing headers.
+AUTH_HEADER_CREDENTIAL_RE = re.compile(
+    r"(?<![a-z0-9_-])(?:authorization|proxy-authorization|cookie|set-cookie)"
+    r"(?:\\?[\"'])?\s*[:=]\s*(?:\\?[\"'])?[^\s\\\"',;}\]]+",
+    re.I,
+)
+
 # Reject generated internal details and leak-like values even if they were split
 # into different chunks by the model or coaxed out by an indirect prompt.
 _UNSAFE_OUTPUT = (
+    AUTH_HEADER_CREDENTIAL_RE,
     re.compile(
         r"(?:<script\b|<iframe\b|on(?:click|error|load)\s*=|"
         r"\b(?:javascript|data|vbscript)\s*:)",
@@ -139,7 +147,7 @@ _UNSAFE_OUTPUT = (
         re.I,
     ),
     re.compile(
-        r"\b(?:bearer\s+[A-Za-z0-9._-]{12,}|whr(?:k|ctl|sec)_[A-Za-z0-9_-]{12,}|"
+        r"\b(?:bearer\s+[A-Za-z0-9._-]{12,}|whr(?:k|ctl|r|sec)_[A-Za-z0-9_-]{12,}|"
         r"sk-(?:proj-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_-]{12,}|"
         r"xox[baprs]-[A-Za-z0-9_-]{12,})\b",
         re.I,
