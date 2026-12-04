@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { ExternalLink } from "lucide-react";
+import "@/styles/dashboard.css";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import type { Metadata } from "next";
@@ -43,7 +45,7 @@ export default async function DashboardLayout({
   const me = response.data;
   const projects = projectResponse?.data ?? [];
   return (
-    <div className="console-shell">
+    <div className="console-shell hs-dashboard">
       <a className="skip" href="#main">
         Skip to content
       </a>
@@ -55,14 +57,13 @@ export default async function DashboardLayout({
       />
       <div className="console-content">
         <header className="console-topbar">
-          <div>
-            <span className="topbar-eyebrow">YOUR WORKSPACE</span>
+          <div className="hs-console-context">
             <WorkspaceTitle projects={projects} />
           </div>
           <div className="topbar-links">
             <ThemeToggle className="console-theme-toggle" />
-            <Link href="/docs">API docs ↗</Link>
-            <LogoutButton />
+            <Link href="/docs">API docs <ExternalLink size={13} aria-hidden="true" /></Link>
+            <span className="hs-mobile-signout"><LogoutButton /></span>
           </div>
         </header>
         <main id="main" tabIndex={-1} className="console-main">
