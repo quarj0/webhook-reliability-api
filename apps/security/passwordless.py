@@ -28,7 +28,8 @@ from apps.controlplane.models import (
 from apps.webhooks.models import Account
 
 logger = logging.getLogger(__name__)
-CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+NUMERIC_CODE_ALPHABET = "0123456789"
+LEGACY_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 8
 CHALLENGE_DURATION = timedelta(minutes=10)
 INVITE_DURATION = timedelta(days=7)
@@ -142,7 +143,7 @@ def issue_code(*, email, workspace_name="", request=None):
         raise ValidationError("Workspace name is too long.")
     _limit_email_code_request(address=address, request=request)
 
-    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+    code = "".join(secrets.choice(NUMERIC_CODE_ALPHABET) for _ in range(CODE_LENGTH))
     # A new request revokes every previously unconsumed code for this email.
     EmailChallenge.objects.filter(
         email=address,
@@ -180,8 +181,10 @@ def consume_code(*, challenge_id, code):
         if challenge.used_at or challenge.expires_at <= now or challenge.attempts >= 5:
             raise ValidationError("Invalid or expired code.")
         challenge.attempts += 1
-        valid_format = len(code) == CODE_LENGTH and all(
-            c in CODE_ALPHABET for c in code
+        # Old alphanumeric codes can still finish sign-in until their original expiry.
+        valid_format = len(code) == CODE_LENGTH and (
+            all(c in NUMERIC_CODE_ALPHABET for c in code)
+            or all(c in LEGACY_CODE_ALPHABET for c in code)
         )
         correct = valid_format and hmac.compare_digest(
             digest(f"{challenge.email}:{code}"), challenge.code_digest
