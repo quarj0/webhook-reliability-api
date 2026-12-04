@@ -106,14 +106,19 @@ def live_source(*, require_healthy=True):
         candidate = inspect("container", ident)
         labels = candidate["Config"].get("Labels") or {}
         slot = labels.get(MARKER)
-        # Docker image labels can carry the original Compose project/service.
-        # Exclude only our named, explicitly non-public staging slots.
-        if (
-            slot in {"blue", "green"}
-            and candidate.get("Name", "").lstrip("/") == slot_name(slot)
-            and labels.get("traefik.enable") == "false"
-        ):
-            continue
+        # A private slot may inherit the original Coolify Compose labels.
+        if slot in {"blue", "green"} and labels.get("traefik.enable") == "false":
+            name = candidate.get("Name", "").lstrip("/")
+            expected = slot_name(slot)
+            if name == expected:
+                continue
+            # An operator can retain an old slot by stopping it and appending
+            # the exact mktemp suffix. Never ignore an active or public match.
+            archived = re.fullmatch(re.escape(expected) + r"-before-[A-Za-z0-9]{6}", name)
+            binding = {"8000/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(slot_port(slot))}]}
+            if (archived and candidate.get("State", {}).get("Running") is False
+                    and candidate.get("HostConfig", {}).get("PortBindings") == binding):
+                continue
         sources.append(candidate)
     require(len(sources) == 1, "Expected one Django staging API.")
     source = sources[0]
