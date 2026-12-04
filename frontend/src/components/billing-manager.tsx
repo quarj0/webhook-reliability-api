@@ -17,27 +17,6 @@ import type { BillingResponse } from "@/lib/console-entities";
 import { formatAllowanceCountdown, nextUtcMonth } from "@/lib/workspace-allowance";
 import { isUnresolvedPayment, paymentStatusLabel, paymentReturnMessage, isFinalVerification, verifyReturnedPayment } from "@/lib/payment-status";
 
-const resourceLabels: Record<string, string> = {
-  active_projects: "Active projects (workspace)",
-  active_api_keys: "Active API keys (project)",
-  active_destinations: "Active destinations (project)",
-  active_sources: "Active sources (project)",
-  active_routes: "Active routes (project)",
-  reference_bindings: "Stored reference bindings (project)",
-  registration_keys: "Active registration keys (project)",
-};
-function ResourceLimits({catalog, plan}: {catalog: unknown; plan: string}) {
-  if (!catalog || typeof catalog !== "object" || !Object.hasOwn(catalog, plan)) return null;
-  const limits = (catalog as Record<string, unknown>)[plan];
-  if (!limits || typeof limits !== "object") return null;
-  const entries = Object.entries(resourceLabels).flatMap(([key, label]) => {
-    const value = (limits as Record<string, unknown>)[key];
-    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? [{key, label, value}] : [];
-  });
-  if (!entries.length) return null;
-  return <div className="mt-3"><p><strong>Configured resource allowances</strong></p><dl>{entries.map(({key,label,value}) => <div className="flex justify-between gap-3" key={key}><dt>{label}</dt><dd>{value.toLocaleString()}</dd></div>)}</dl><p className="workspace-muted text-sm">Unlisted limits are not confirmed by this server.</p></div>;
-}
-
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
   currency +
@@ -95,6 +74,7 @@ function BillingManagerContent({
   const planCode = initial.subscription.plan_code;
   const credits = initial.subscription.flex_credits;
   const subscription = initial.subscription;
+  const offers = Object.entries(initial.plans).filter(([code]) => code !== "free");
   const renewalPending = subscription.renewal_pending === true;
   const renewalEnabled = subscription.auto_renew === true;
   const consentPending = subscription.renewal_consent_pending === true;
@@ -341,7 +321,11 @@ function BillingManagerContent({
               {renewalEnabled && subscription.current_period_end && (
                 <p>Next renewal is due at the end of prepaid access: {new Date(subscription.current_period_end).toLocaleString("en-GB", { timeZone: "UTC" })} UTC.</p>
               )}
-              {!renewalEnabled && !consentPending && !renewalPending && <p>Renew manually or opt in with an eligible card at your next Team checkout.</p>}
+              {!renewalEnabled && !consentPending && !renewalPending && (
+                <p>{subscription.auto_renew_available
+                  ? "Renew manually or opt in with an eligible card at your next Team checkout."
+                  : "You can renew Team manually."}</p>
+              )}
             </div>
             {(renewalEnabled || consentPending) && (
               <button type="button" className="workspace-button secondary" disabled={busy} onClick={() => void cancelRenewal()}>
@@ -419,32 +403,46 @@ function BillingManagerContent({
           className="workspace-plan-grid billing-plan-options"
           aria-label="Upgrade and renewal options"
         >
-          {Object.entries(initial.plans).filter(([code]) => code !== "free").map(([code, plan]) => (
+          {offers.map(([code, plan]) => (
             <article className="workspace-plan billing-plan-row" key={code}>
               <div className="billing-plan-copy">
                 <h3>{title(code)}</h3>
-                <ResourceLimits catalog={initial.resource_limits} plan={code} />
+                {code === "flex" && (
+                  <details className="billing-flex-examples">
+                    <summary>Buying more Flex credits</summary>
+                    <p>Buy one prepaid bundle at a time. Unused credits carry forward.</p>
+                    <dl aria-label="Example totals for repeat purchases">
+                      {[2, 4, 10, 20].map((bundles) => (
+                        <div key={bundles}>
+                          <dt>{bundles} bundles · {(bundles * plan.credits_per_purchase).toLocaleString("en-GB")} credits</dt>
+                          <dd>{formatMoney(plan.currency, Math.round(plan.amount_major * 100) * bundles / 100)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </details>
+                )}
                 {code === "team" && canOptIn && !renewalEnabled && (
                   <label className="billing-renewal-choice">
                     <input type="checkbox" checked={optIn} disabled={busy} onChange={(event) => setOptIn(event.target.checked)} />
                     <span>
-                      <strong>Automatically renew every 30 days</strong>
-                      <small>{formatMoney(plan.currency, plan.amount_major)} per renewal with a reusable card. Off by default; cancel anytime in Billing.</small>
+                      <span className="billing-renewal-title">Automatically renew every 30 days</span>
+                      <small>Optional. {formatMoney(plan.currency, plan.amount_major)} per renewal with an eligible card. Cancel anytime in Billing.</small>
                     </span>
                   </label>
                 )}
                 {code === "team" && !subscription.auto_renew_available && !renewalEnabled && (
-                  <p className="workspace-muted">Automatic renewal is not available in this environment. Manual checkout remains available.</p>
+                  <p className="billing-renewal-unavailable">Automatic renewal is unavailable here. You can still renew manually.</p>
                 )}
               </div>
               <div className="billing-plan-controls">
-                <strong>
+                <span className="billing-offer-price">
                   <DisplayPrice
                     amount={plan.amount_major}
                     settlementCurrency={plan.currency}
                   />
-                  {code === "team" ? <small> / 30 days</small> : code === "flex" ? <small> / bundle</small> : null}
-                </strong>
+                  {code === "team" && <span> / 30 days</span>}
+                  {code === "flex" && <span> / {plan.credits_per_purchase.toLocaleString("en-GB")} event credits</span>}
+                </span>
                 {planCode === "flex" && code !== "flex" && credits > 0 ? (
                   <span className="workspace-muted">
                     Use remaining Flex credits first
