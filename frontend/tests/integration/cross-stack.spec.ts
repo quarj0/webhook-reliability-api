@@ -679,7 +679,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     has: page.getByRole("heading", { name: "Flex", exact: true }),
   });
   await expect(flexOffer.locator(".billing-offer-price")).toContainText(/\/ [\d,]+ event credits/);
-  const quantity = flexOffer.getByRole("combobox", { name: "Flex bundles" });
+  const quantity = flexOffer.getByRole("combobox", { name: "Credits to buy" });
   const oneBundle = Number((await flexOffer.locator(".billing-offer-price").textContent())!
     .match(/\/ ([\d,]+) event credits/)?.[1]?.replaceAll(",", ""));
   expect(oneBundle).toBeGreaterThan(0);
@@ -738,6 +738,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     ).toBeVisible();
   }
   if (await quantity.isVisible()) {
+    await expect(quantity.locator('option[value="10"]')).toHaveText(
+      "GHS 300.00 · " + (10 * oneBundle).toLocaleString("en-GB") + " credits",
+    );
     await quantity.selectOption("10");
     await expect(flexOffer.locator(".billing-offer-price")).toContainText(
       (10 * oneBundle).toLocaleString("en-GB") + " event credits",

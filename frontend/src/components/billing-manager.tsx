@@ -439,7 +439,7 @@ function BillingManagerContent({
                 {code === "flex" && flexMax > 1 && (
                   <div className="billing-flex-quantity">
                     <label className="workspace-field">
-                      <span>Flex bundles</span>
+                      <span>Credits to buy</span>
                       <select
                         value={flexBundles}
                         disabled={busy || quoteStale || renewalPending}
@@ -447,7 +447,7 @@ function BillingManagerContent({
                       >
                         {Array.from({ length: flexMax }, (_, index) => index + 1).map((count) => (
                           <option key={count} value={count}>
-                            {count} {count === 1 ? "bundle" : "bundles"} ·{" "}
+                            {money(plan.currency, Math.round(plan.amount_major * 100) * count)} ·{" "}
                             {(count * plan.credits_per_purchase).toLocaleString("en-GB")} credits
                           </option>
                         ))}
