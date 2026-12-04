@@ -679,12 +679,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     has: page.getByRole("heading", { name: "Flex", exact: true }),
   });
   await expect(flexOffer.locator(".billing-offer-price")).toContainText(/\/ [\d,]+ event credits/);
-  const examples = flexOffer.getByText("Buying more Flex credits", { exact: true });
-  await examples.click();
-  await expect(flexOffer.getByText(/buy one prepaid bundle at a time/i)).toBeVisible();
-  await expect(flexOffer.locator("dl[aria-label='Example totals for repeat purchases'] > div")).toHaveCount(4);
+  const quantity = flexOffer.getByRole("combobox", { name: "Flex bundles" });
+  const oneBundle = Number((await flexOffer.locator(".billing-offer-price").textContent())!
+    .match(/\/ ([\d,]+) event credits/)?.[1]?.replaceAll(",", ""));
+  expect(oneBundle).toBeGreaterThan(0);
+  if (!(await quantity.isVisible())) {
+    const examples = flexOffer.getByText("Buying more Flex credits", { exact: true });
+    await examples.click();
+    await expect(flexOffer.getByText(/buy one prepaid bundle at a time/i)).toBeVisible();
+    await expect(flexOffer.locator("dl[aria-label='Example totals for repeat purchases'] > div")).toHaveCount(4);
+    await examples.click();
+  }
   await expect(flexOffer.getByRole("button", { name: /Buy credits/ })).toHaveCount(1);
-  await examples.click();
   await expect(offers.getByText("Configured resource allowances")).toHaveCount(0);
   expect(await offers.locator(".billing-resource-guidance").count()).toBeLessThanOrEqual(1);
   const renewalOptIn = offers.getByRole("checkbox", { name: /Automatically renew every 30 days/ });
@@ -695,7 +701,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     await renewalOptIn.uncheck();
   }
   let checkoutBody: unknown;
-  await page.route("**/billing/checkout", async (route) => {
+  await page.route(/\/billing\/(?:flex-)?checkout$/, async (route) => {
     checkoutBody = route.request().postDataJSON();
     await route.fulfill({
       status: 503,
@@ -727,6 +733,29 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     await expect(
       page.getByText("Test checkout unavailable", { exact: true }),
     ).toBeVisible();
+  }
+  if (await quantity.isVisible()) {
+    await quantity.selectOption("10");
+    await expect(flexOffer.locator(".billing-offer-price")).toContainText(
+      (10 * oneBundle).toLocaleString("en-GB") + " event credits",
+    );
+    checkoutBody = undefined;
+    page.once("dialog", async (dialog) => {
+      const message = dialog.message().replace(/\s/g, " ");
+      expect(message).toContain("The charge is GHS 300.00");
+      expect(message).toContain((10 * oneBundle).toLocaleString("en-GB") + " prepaid event credits");
+      await dialog.dismiss();
+    });
+    const buyFlex = flexOffer.getByRole("button", { name: /Buy credits/ });
+    await buyFlex.click();
+    expect(checkoutBody).toBeUndefined();
+    page.once("dialog", async (dialog) => { await dialog.accept(); });
+    await buyFlex.click();
+    await expect.poll(() => checkoutBody).toEqual({
+      plan_code: "flex", auto_renew: false, expected_plan_currency: "GHS",
+      expected_plan_amount_minor: 30000, flex_bundles: 10,
+      expected_flex_credits: 10 * oneBundle,
+    });
   }
   const originalBillingTheme = await page.evaluate(() => document.documentElement.dataset.theme);
   for (const theme of ["light", "dark"]) {

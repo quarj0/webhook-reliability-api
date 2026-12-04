@@ -2749,6 +2749,14 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
 }
 .billing-resource-limits dt { overflow-wrap: anywhere; }
 .billing-resource-limits dd { margin: 0; font-weight: 700; }
+.console-shell .billing-flex-quantity {
+  display: grid;
+  gap: 4px;
+  width: min(100%, 310px);
+  margin-top: 8px;
+}
+.console-shell .billing-flex-quantity .workspace-field { gap: 4px; }
+
 .console-shell .billing-flex-examples {
   max-width: 360px;
   margin-top: 7px;
