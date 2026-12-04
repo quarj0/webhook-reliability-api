@@ -13,6 +13,34 @@ const list = $("desk-list"), detail = $("desk-detail"), message = $("desk-messag
 let view = "tickets", page = 1, next = null, filters = new URLSearchParams();
 let listController, detailController, saving = false, denied = false;
 let activeDetail = null;
+const presenceDisplayMs = 10_000;
+let presenceEpoch = 0, presenceTimer, presenceLabel;
+
+function clearTicketPresence() {
+  presenceEpoch++;
+  clearTimeout(presenceTimer);
+  presenceTimer = undefined;
+  if (presenceLabel) presenceLabel.textContent = "Unknown";
+  presenceLabel = undefined;
+}
+function presenceSnapshot() {
+  return {epoch:presenceEpoch, wall:Date.now(), monotonic:performance.now(),
+    foreground:document.visibilityState === "visible"};
+}
+function showTicketPresence(cell, snapshot) {
+  if (!snapshot || !snapshot.foreground || snapshot.epoch !== presenceEpoch || document.visibilityState !== "visible") return;
+  // The API exposes no marker age. Keep a short display window and count
+  // request latency and clock/sleep time against it.
+  const remaining = presenceDisplayMs - Math.max(Date.now() - snapshot.wall, performance.now() - snapshot.monotonic);
+  if (remaining <= 0) return;
+  presenceLabel = cell;
+  cell.textContent = "Customer recently opened this ticket";
+  presenceTimer = setTimeout(() => {
+    if (snapshot.epoch === presenceEpoch) clearTicketPresence();
+  }, remaining);
+}
+document.addEventListener("visibilitychange", clearTicketPresence);
+for (const event of ["blur", "focus", "pagehide", "pageshow"]) window.addEventListener(event, clearTicketPresence);
 
 function notice(text, error = false) {
   message.textContent = text;
@@ -20,6 +48,7 @@ function notice(text, error = false) {
 }
 function clearAccess() {
   denied = true;
+  clearTicketPresence();
   listController?.abort();
   detailController?.abort();
   activeDetail = null;
@@ -54,14 +83,15 @@ function action(text, fn) {
   button.addEventListener("click", () => { if (!saving && !denied) fn(); });
   return button;
 }
-function pair(name, value) {
-  const row = el("div");
-  row.append(el("dt", name), el("dd", value ?? "—"));
+function pair(name, value, rendered) {
+  const row = el("div"), cell = el("dd", value ?? "—");
+  row.append(el("dt", name), cell);
+  rendered?.(cell);
   return row;
 }
 function rows(parent, entries) {
   const dl = el("dl", undefined, "rows");
-  dl.append(...entries.map(([name,value]) => pair(name,value)));
+  dl.append(...entries.map(([name,value,rendered]) => pair(name,value,rendered)));
   parent.append(dl);
 }
 function heading(parent, title) { parent.append(el("h3", title, "desk-section-title")); }
@@ -82,6 +112,7 @@ function ticketEntry(t) {
   return entry(t.subject, t.reference + " · " + label(t.status) + " · " + label(t.priority) + " · " + label(t.category) + " · " + (t.assigned_to_me ? "Mine" : t.assigned_to ? "Assigned" : "Unassigned") + (t.recovery_state ? " · Recovery: " + label(t.recovery_state) : ""), () => inspect("tickets/" + t.id, renderTicket));
 }
 function renderAudit(item) {
+  clearTicketPresence();
   detailController?.abort();
   activeDetail = null;
   detail.replaceChildren(el("h2", "Operator activity entry"));
@@ -90,6 +121,7 @@ function renderAudit(item) {
   if (window.matchMedia("(max-width: 850px)").matches) detail.scrollIntoView({block:"start"});
 }
 function resetDetail() {
+  clearTicketPresence();
   detailController?.abort();
   activeDetail = null;
   detail.replaceChildren(el("p", view === "audit" ? "Select an activity entry to view its audit metadata." : "Select a record to inspect.", "muted"));
@@ -143,6 +175,8 @@ async function loadList() {
 }
 async function inspect(path, render) {
   if (denied) return;
+  clearTicketPresence();
+  const snapshot = presenceSnapshot();
   detailController?.abort();
   const current = new AbortController();
   detailController = current;
@@ -153,7 +187,7 @@ async function inspect(path, render) {
     if (current.signal.aborted || denied) return;
     activeDetail = path;
     detail.replaceChildren();
-    render(data);
+    render(data, snapshot);
     if (window.matchMedia("(max-width: 850px)").matches) detail.scrollIntoView({block:"start"});
   } catch (error) {
     if (current.signal.aborted || denied) return;
@@ -238,14 +272,14 @@ function ticketAction(t, form, title, build, {primary = false, draft = ""} = {})
   detail.append(form);
 }
 
-function renderTicket(t) {
+function renderTicket(t, snapshot) {
   const terminal = ["resolved", "closed"].includes(t.status);
   const recentlyActive = t.in_app && !t.email_required && !terminal && t.customer_presence === "recent";
   detail.append(el("p", t.reference, "muted"), el("h2", t.subject));
   rows(detail, [
     ["Customer", t.email],
     ["Channel", t.email_required ? "Email follow-up required" : t.in_app ? "In-app support" : "Email"],
-    ["Ticket activity", recentlyActive ? "Customer recently opened this ticket" : "Unknown"],
+    ["Ticket activity", "Unknown", recentlyActive ? cell => showTicketPresence(cell, snapshot) : null],
     ["Category", label(t.category)], ["Status", label(t.status)], ["Priority", label(t.priority)],
     ["Assignment", t.assigned_to_me ? "Assigned to you" : t.assigned_to ? "Staff ID " + t.assigned_to : "Unassigned"],
     ["Opened", time(t.created_at)], ["Updated", time(t.updated_at)],

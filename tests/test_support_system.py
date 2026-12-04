@@ -1844,6 +1844,40 @@ class SupportAPITests(TestCase):
         self.assertEqual(deliver_support_outbox(), 0)
         send.assert_not_called()
 
+    def test_staff_reopen_uses_version_from_legacy_queue_and_detail(self):
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
+        ticket = SupportTicket.objects.create(
+            email="customer@example.test", subject="Closed request",
+            description="A legacy staff workflow", category="technical", status="closed",
+        )
+        queue = "/control/v1/support/admin/tickets/"
+        detail = queue + str(ticket.pk) + "/"
+        listed = self.client.get(queue, **self.auth())
+        opened = self.client.get(detail, **self.auth())
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(opened.status_code, 200)
+        version = opened.json()["updated_at"]
+        self.assertEqual(listed.json()["tickets"][0]["updated_at"], version)
+        self.assertEqual(version, ticket.updated_at.isoformat())
+
+        def change(data):
+            return self.client.post(
+                detail, data, content_type="application/json", **self.auth(),
+            )
+
+        self.assertEqual(change({"status": "open"}).status_code, 409)
+        request = {"version": version, "reopen_reason": "Follow-up requested."}
+        self.assertEqual(change(request).status_code, 200)
+        self.assertEqual(change(request).status_code, 409)
+        latest = self.client.get(detail, **self.auth()).json()
+        self.assertEqual(latest["status"], "open")
+        self.assertNotEqual(latest["updated_at"], version)
+        self.assertTrue(any(
+            not note["public"] and "Follow-up requested." in note["content"]
+            for note in latest["notes"]
+        ))
+
     def test_staff_ticket_pagination_keeps_old_open_requests_accessible(self):
         self.user.is_staff = True
         self.user.save(update_fields=["is_staff"])

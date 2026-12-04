@@ -761,6 +761,7 @@ class StaffTicketsView(APIView):
                     "status": t.status,
                     "project": str(t.project_id) if t.project_id else None,
                     "created_at": t.created_at.isoformat(),
+                    "updated_at": t.updated_at.isoformat(),
                 } for t in batch[:page_size]
             ],
             "next_page": page + 1 if len(batch) > page_size else None,
@@ -811,6 +812,7 @@ class StaffTicketDetailView(APIView):
             "subject": redact_stored_text(ticket.subject),
             "description": redact_stored_text(ticket.description),
             "category": ticket.category, "status": ticket.status,
+            "updated_at": ticket.updated_at.isoformat(),
             "priority": ticket.priority, "conversation": messages,
             "notes": [
                 {"content": redact_stored_text(n.content), "public": n.is_public,

@@ -1,4 +1,5 @@
 """Authenticated customer side of the existing human ticket thread."""
+from contextlib import suppress
 from itertools import islice
 
 from django.conf import settings
@@ -220,11 +221,9 @@ class CustomerHumanView(APIView):
                 or not ticket_scope_is_readable(request.user, ticket)
             ):
                 raise NotFound("Ticket unavailable.")
-            try:
+            # Ephemeral activity is optional. Do not log customer action or identifiers.
+            with suppress(Exception):
                 cache.set(presence_cache_key(ticket), True, timeout=PRESENCE_TTL_SECONDS)
-            except Exception:
-                # Ephemeral activity is optional. Do not log customer action or identifiers.
-                pass
             return Response({"ok": True})
         if action == "read":
             bucket(request, purpose="human-receipt", limit=180, window=60)
