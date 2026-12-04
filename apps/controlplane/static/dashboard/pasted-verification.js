@@ -40,6 +40,7 @@ for (const input of document.querySelectorAll('[data-paste-verification]')) {
     const initial = normalized(input.value, kind);
     input.type = 'hidden';
     input.removeAttribute('autofocus');
+    cells.forEach(cell => { cell.disabled = false; });
     boxes.hidden = false;
     const focusCell = index => {
       const cell = cells[index];
