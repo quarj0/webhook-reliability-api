@@ -101,8 +101,22 @@ def live_source(*, require_healthy=True):
     args = ["ps"] if require_healthy else ["ps", "-a"]
     ids = docker(*args, "--filter", f"label=com.docker.compose.project={PROJECT}",
                  "--filter", "label=com.docker.compose.service=api", "-q").decode().split()
-    require(len(ids) == 1, "Expected one Django staging API.")
-    source = inspect("container", ids[0])
+    sources = []
+    for ident in ids:
+        candidate = inspect("container", ident)
+        labels = candidate["Config"].get("Labels") or {}
+        slot = labels.get(MARKER)
+        # Docker image labels can carry the original Compose project/service.
+        # Exclude only our named, explicitly non-public staging slots.
+        if (
+            slot in {"blue", "green"}
+            and candidate.get("Name", "").lstrip("/") == slot_name(slot)
+            and labels.get("traefik.enable") == "false"
+        ):
+            continue
+        sources.append(candidate)
+    require(len(sources) == 1, "Expected one Django staging API.")
+    source = sources[0]
     source_config(source, require_healthy=require_healthy)
     return source
 
