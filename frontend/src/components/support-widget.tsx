@@ -159,6 +159,7 @@ export function SupportWidget() {
   // A valid authenticated unread response doubles as a compatibility probe.
   // Older backends can still accept regular support tickets, but have no inbox.
   const [unreadCount, setUnreadCount] = useState<number | null>(null);
+  const [acceptsInboxTickets, setAcceptsInboxTickets] = useState(false);
   const humanSupportAvailable = unreadCount !== null;
   const humanTicket = humanSupportAvailable ? linkedHumanTicket : null;
   const unreadSupport = unreadCount ?? 0;
@@ -179,21 +180,30 @@ export function SupportWidget() {
           if (response.ok) {
             const data = (await response.json().catch(() => null)) as {
               unread_count?: unknown;
+              inbox_version?: unknown;
+              accepts_inbox_tickets?: unknown;
             } | null;
             const count = data?.unread_count;
             if (!cancelled) {
               const valid =
+                data?.inbox_version === 1 &&
+                typeof data.accepts_inbox_tickets === "boolean" &&
                 typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
               setUnreadCount(valid ? count : null);
+              setAcceptsInboxTickets(valid && data.accepts_inbox_tickets === true);
               if (!valid) setHumanTicket(null);
             }
-          } else if (!cancelled && [401, 403, 404, 410].includes(response.status)) {
-            // Authorization or the inbox endpoint was removed; close the thread.
-            setUnreadCount(null);
-            setHumanTicket(null);
+          } else if (!cancelled) {
+            setAcceptsInboxTickets(false);
+            if ([401, 403, 404, 410].includes(response.status)) {
+              // Authorization or the inbox endpoint was removed; close the thread.
+              setUnreadCount(null);
+              setHumanTicket(null);
+            }
           }
         } catch {
-          // A transient fetch failure must not unmount a verified thread or its draft.
+          // A transient failure disables new opt-ins but preserves a verified thread and draft.
+          if (!cancelled) setAcceptsInboxTickets(false);
         }
       }
       if (!cancelled) timer = setTimeout(refresh, 30000);
@@ -714,7 +724,9 @@ export function SupportWidget() {
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
     const attachConversation = fields.attach === "on";
+    const inboxRequested = acceptsInboxTickets && fields.inbox === "on";
     delete fields.attach;
+    delete fields.inbox;
     // Authenticated members use their verified email when this field is blank.
     const replyEmail = String(fields.email || "").trim();
     if (replyEmail) fields.email = replyEmail;
@@ -726,6 +738,7 @@ export function SupportWidget() {
         body: JSON.stringify({
           ...fields,
           category,
+          ...(inboxRequested ? { inbox_version: 1 } : {}),
           ...(conversation && attachConversation ? { conversation } : {}),
           ...(projectId ? { project_id: projectId } : {}),
         }),
@@ -740,7 +753,7 @@ export function SupportWidget() {
         throw new Error(data.detail || "We couldn’t create your support ticket. Please try again.");
       }
       setTicketReference(data.reference);
-      if (humanSupportAvailable && data.in_app && data.ticket_id) {
+      if (inboxRequested && humanSupportAvailable && data.in_app && data.ticket_id) {
         setShowTicket(false);
         setHumanTicket(data.ticket_id);
       }
@@ -1020,6 +1033,12 @@ export function SupportWidget() {
                       placeholder="Tell us what happened."
                     />
                   </label>
+                  {acceptsInboxTickets && humanSupportAvailable && (
+                    <label>
+                      <input type="checkbox" name="inbox" />
+                      Also show this ticket in my Support inbox
+                    </label>
+                  )}
                   <button
                     type="submit"
                     className="hs-support-primary"

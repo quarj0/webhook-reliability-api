@@ -45,6 +45,7 @@ export async function POST(request: NextRequest) {
     !categories.has(input.category) ||
     (input.email !== undefined &&
       (typeof input.email !== "string" || input.email.length > 254)) ||
+    (input.inbox_version !== undefined && input.inbox_version !== 1) ||
     (input.project_id !== undefined && typeof input.project_id !== "string") ||
     (input.conversation !== undefined &&
       (typeof input.conversation !== "string" ||
@@ -57,6 +58,7 @@ export async function POST(request: NextRequest) {
   }
   try {
     const token = await sessionToken();
+    if (!token) delete input.inbox_version;
     const response = await djangoFetch(
       "/control/v1/support/tickets/",
       { method: "POST", body: JSON.stringify(input) },

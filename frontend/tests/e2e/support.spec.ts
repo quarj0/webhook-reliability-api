@@ -1038,12 +1038,13 @@ for (const unreadStatus of [404, 200]) {
       if (!url.searchParams.has("unread")) inboxRequests++;
       await route.fulfill({
         status: unreadStatus,
-        json: unreadStatus === 404 ? { detail: "Not found." } : { unread_count: "0" },
+        json: unreadStatus === 404 ? { detail: "Not found." } : { unread_count: 0 },
       });
     });
-    await page.route("**/api/support/tickets", (route) =>
-      route.fulfill({ status: 201, json: { reference, status: "open" } }),
-    );
+    await page.route("**/api/support/tickets", (route) => {
+      expect(route.request().postDataJSON().inbox_version).toBeUndefined();
+      return route.fulfill({ status: 201, json: { reference, status: "open" } });
+    });
     await page.goto("/support");
     const probe = page.waitForResponse("**/api/support/human?unread=1");
     await page.getByRole("button", { name: "Open Hookstride Support" }).click();
@@ -1079,7 +1080,9 @@ test("human support thread keeps ticket reference, replies, reopening and email 
     json: {conversation: "attached-chat", messages: [{id:"original", role:"user", content:"My delivery failed."}]},
   }));
   await page.route("**/api/support/tickets", async route => {
-    expect(route.request().postDataJSON().conversation).toBe("attached-chat");
+    const input = route.request().postDataJSON();
+    expect(input.conversation).toBe("attached-chat");
+    expect(input.inbox_version).toBe(1);
     await route.fulfill({status:201, json:{ticket_id:id, reference, in_app:true, status:"open"}});
   });
   await page.route("**/api/support/human?**", async route => {
@@ -1103,7 +1106,9 @@ test("human support thread keeps ticket reference, replies, reopening and email 
     } else if (url.searchParams.has("unread")) {
       await route.fulfill({
         status: unreadStatus,
-        json: unreadStatus === 200 ? { unread_count: unread ? 1 : 0 } : {},
+        json: unreadStatus === 200 ? {
+          unread_count: unread ? 1 : 0, inbox_version: 1, accepts_inbox_tickets: true,
+        } : {},
       });
     } else if (url.searchParams.has("ticket")) {
       await route.fulfill({json:{...ticket(),description:"Please investigate my delivery.",
@@ -1118,6 +1123,9 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await expect(widget.getByRole("button", { name: /My support tickets/ })).toBeVisible();
   await widget.getByRole("button",{name:/Need a person.*Request human support/}).click();
   await expect(widget.getByRole("checkbox",{name:/Attach this conversation/})).toBeChecked();
+  const optIn = widget.getByRole("checkbox", { name: /Also show this ticket/ });
+  await expect(optIn).not.toBeChecked();
+  await optIn.check();
   await widget.getByRole("textbox",{name:"Subject"}).fill("Delivery assistance");
   await widget.getByRole("button",{name:"Create ticket"}).click();
   await expect(widget.getByText(reference,{exact:true})).toBeVisible();
