@@ -10,6 +10,7 @@ from apps.billing.control_api import (
     BillingOverviewView,
     BillingRenewalView,
     BillingVerifyView,
+    FlexBillingCheckoutView,
 )
 from apps.destinations.api_views import (
     DestinationDeliveryContractView,
@@ -278,6 +279,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/billing/checkout/",
         BillingCheckoutView.as_view(),
         name="control-billing-checkout",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/flex-checkout/",
+        FlexBillingCheckoutView.as_view(),
+        name="control-billing-flex-checkout",
     ),
     path(
         "projects/<uuid:project_id>/billing/renewal/",

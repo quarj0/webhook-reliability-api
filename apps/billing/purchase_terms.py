@@ -2,6 +2,31 @@
 
 from django.conf import settings
 
+FLEX_MAX_BUNDLES_PER_CHECKOUT = 20
+# Use a common safe integer bound for gateway amounts and the grant ledger.
+_MAX_FLEX_TOTAL = 2_147_483_647
+
+
+def flex_bundle_limit(plan):
+    if not plan or plan["billing_kind"] != "credits" or plan["monthly_event_quota"] is not None:
+        return 0
+    return min(
+        FLEX_MAX_BUNDLES_PER_CHECKOUT,
+        _MAX_FLEX_TOTAL // plan["amount_minor"],
+        _MAX_FLEX_TOTAL // plan["credits_per_purchase"],
+    )
+
+
+def flex_purchase_terms(plan, bundles):
+    """Quote one charge and one aggregate grant from server-priced bundles."""
+    if not 1 <= bundles <= flex_bundle_limit(plan):
+        return None
+    return {
+        **plan,
+        "amount_minor": plan["amount_minor"] * bundles,
+        "credits_per_purchase": plan["credits_per_purchase"] * bundles,
+    }
+
 
 def snapshot_plan(plan):
     return {

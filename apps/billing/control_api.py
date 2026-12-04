@@ -18,6 +18,11 @@ from apps.alerts.credits import PLAN_CODE, credit_offer, credit_snapshot
 from apps.alerts.models import NotificationCreditPack
 from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.plan_policy import active_project_limits
+from apps.billing.purchase_terms import (
+    FLEX_MAX_BUNDLES_PER_CHECKOUT,
+    flex_bundle_limit,
+    flex_purchase_terms,
+)
 from apps.billing.renewal import (
     cancel_renewal,
     checkout_integration_identity,
@@ -77,6 +82,10 @@ class CheckoutSerializer(serializers.Serializer):
     auto_renew = serializers.BooleanField(default=False)
     expected_plan_amount_minor = serializers.IntegerField(min_value=0, required=False)
     expected_plan_currency = serializers.CharField(min_length=3, max_length=3, required=False)
+    flex_bundles = serializers.IntegerField(
+        min_value=1, max_value=FLEX_MAX_BUNDLES_PER_CHECKOUT, required=False,
+    )
+    expected_flex_credits = serializers.IntegerField(min_value=1, required=False)
     expected_quantity = serializers.IntegerField(min_value=1, required=False)
     expected_amount_minor = serializers.IntegerField(min_value=100, required=False)
 
@@ -141,6 +150,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
             billing_record__subscription=subscription,
         ).select_related("billing_record").order_by("-updated_at")[:50]
         notification_credits = credit_snapshot(project.account_id)
+        plans = _plan_catalog()
         return Response(
             {
                 "refunds": [
@@ -175,7 +185,8 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                         0, flex_credits(subscription) - outstanding_flex_credits(subscription.pk),
                     ),
                 },
-                "plans": _plan_catalog(),
+                "plans": plans,
+                "flex_max_bundles_per_checkout": flex_bundle_limit(plans.get("flex")),
                 "resource_limits": _resource_limits_catalog(),
                 "plan_quote_verification": True,
                 "records": [
@@ -194,17 +205,30 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
 
 
 class BillingCheckoutView(ControlPlaneAuthenticatedView):
+    require_flex_bundles = False
+
     @extend_schema(request=CheckoutSerializer, responses={201: dict})
     def post(self, request, project_id):
         project = _owner(request.user, project_id)
         serializer = CheckoutSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        code = serializer.validated_data["plan_code"]
-        if code == PLAN_CODE:
+        quote = serializer.validated_data
+        code = quote["plan_code"]
+        bundles = quote.get("flex_bundles")
+        expected_credits = quote.get("expected_flex_credits")
+        if self.require_flex_bundles:
+            required = {"expected_plan_amount_minor", "expected_plan_currency"}
             if (
-                "expected_plan_amount_minor" in serializer.validated_data
-                or "expected_plan_currency" in serializer.validated_data
+                code != "flex" or bundles is None or expected_credits is None
+                or not required <= quote.keys()
             ):
+                raise ValidationError({
+                    "detail": "Flex bundle checkout requires the complete displayed quote.",
+                })
+        elif bundles is not None or expected_credits is not None:
+            raise ValidationError({"detail": "Use the Flex bundle checkout for bundle quantities."})
+        if code == PLAN_CODE:
+            if "expected_plan_amount_minor" in quote or "expected_plan_currency" in quote:
                 raise ValidationError({"detail": "Unexpected subscription quote."})
             return self._notification_checkout(request, project, serializer.validated_data)
         if (
@@ -215,7 +239,13 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
         plan = _plan_catalog().get(code)
         if not plan:
             raise ValidationError({"plan_code": "Unknown plan."})
-        quote = serializer.validated_data
+        if self.require_flex_bundles:
+            plan = flex_purchase_terms(plan, bundles)
+            if not plan or expected_credits != plan["credits_per_purchase"]:
+                return Response(
+                    {"detail": "Flex quote changed. Refresh billing before purchasing."},
+                    status=status.HTTP_409_CONFLICT,
+                )
         if (
             ("expected_plan_amount_minor" in quote or "expected_plan_currency" in quote)
             and (quote.get("expected_plan_amount_minor") != plan["amount_minor"]
@@ -363,6 +393,12 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
                 }, status=409)
             NotificationCreditPack.objects.filter(record=current).update(checkout_issued=True)
         return Response({"authorization_url": url, "reference": reference}, status=201)
+
+
+class FlexBillingCheckoutView(BillingCheckoutView):
+    """Distinct path so older API replicas cannot fall back to a single bundle."""
+
+    require_flex_bundles = True
 
 
 class BillingRenewalView(ControlPlaneAuthenticatedView):
