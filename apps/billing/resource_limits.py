@@ -1,18 +1,14 @@
 """Plan-scoped management capacity independent of event quotas."""
-from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
+from apps.billing.plan_policy import plan_resource_limits
 from apps.billing.workspace_entitlements import effective_resource_plan, lock_workspace
 
 
 def _api_key_limits():
-    return {
-        "free": settings.HOOKSTRIDE_FREE_ACTIVE_API_KEY_LIMIT,
-        "team": settings.HOOKSTRIDE_TEAM_ACTIVE_API_KEY_LIMIT,
-        "flex": settings.HOOKSTRIDE_FLEX_ACTIVE_API_KEY_LIMIT,
-    }
+    return plan_resource_limits("active_api_keys", "ACTIVE_API_KEY_LIMIT")
 
 
 def lock_api_key_capacity(project):

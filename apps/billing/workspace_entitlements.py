@@ -10,6 +10,8 @@ from rest_framework.exceptions import PermissionDenied
 from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import Account, Project
 
+from .plan_policy import FEATURE_PLANS, POLICY_VERSION, active_project_limits
+
 
 @dataclass(frozen=True)
 class WorkspaceEntitlement:
@@ -120,6 +122,32 @@ def effective_resource_plan(account_id):
     return "free"
 
 
+def plan_feature_available(account_id, feature):
+    return not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED or (
+        effective_resource_plan(account_id) in FEATURE_PLANS[feature]
+    )
+
+
+def workspace_plan_features(account_id):
+    if not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
+        return None
+    plan = effective_resource_plan(account_id)
+    return {
+        "version": POLICY_VERSION,
+        "plan": plan,
+        "included": {feature: plan in plans for feature, plans in FEATURE_PLANS.items()},
+    }
+
+
+def require_plan_feature(project, feature):
+    if not plan_feature_available(project.account_id, feature):
+        raise PermissionDenied({
+            "detail": "This feature is unavailable on the current workspace plan.",
+            "code": "PLAN_FEATURE_REQUIRED",
+            "feature": feature,
+        })
+
+
 def workspace_project_allowance(account_id):
     """Read-only advisory snapshot; enforce creation only under workspace lock.
 
@@ -128,10 +156,11 @@ def workspace_project_allowance(account_id):
     """
     subscriptions = tuple(active_paid_subscriptions(account_id))
     plans = {row.plan_code for row in subscriptions}
+    limits = active_project_limits()
     if "team" in plans:
-        plan, limit = "team", settings.HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT
+        plan, limit = "team", limits["team"]
     elif "flex" in plans:
-        plan, limit = "flex", settings.HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT
+        plan, limit = "flex", limits["flex"]
         # An exhausted Flex purchase does not admit additional projects. Keep
         # the advisory allowance and the transactional creation gate identical.
         if not any(flex_credits(row) > 0 for row in subscriptions if row.plan_code == "flex"):

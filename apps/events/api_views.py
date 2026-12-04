@@ -16,6 +16,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
+from apps.billing.workspace_entitlements import require_plan_feature
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
@@ -326,6 +327,8 @@ class ProjectDeliveryWindowMetricsView(ControlPlaneAuthenticatedView):
                 {"days": ["Choose a window of 1, 7, or 30 days."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if raw_days == "30":
+            require_plan_feature(project, "advanced_analytics")
         if go_history.uses_go_history(project):
             return Response(go_history.delivery_metrics(project, raw_days))
         return Response(delivery_window_snapshot(project=project, days=int(raw_days)))

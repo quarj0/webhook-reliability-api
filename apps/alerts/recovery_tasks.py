@@ -12,6 +12,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from apps.billing.workspace_entitlements import plan_feature_available
 from apps.events import go_history
 from apps.webhooks.models import Endpoint
 
@@ -39,7 +40,11 @@ MAX_NOTICE_AGE = timedelta(hours=12)
 
 
 def available(project):
-    return settings.GO_RECOVERY_ALERTS_ENABLED and go_history.uses_go_history(project)
+    return (
+        settings.GO_RECOVERY_ALERTS_ENABLED
+        and go_history.uses_go_history(project)
+        and plan_feature_available(project.account_id, "advanced_recovery")
+    )
 
 
 def validate_page(value, project_id, after, now):

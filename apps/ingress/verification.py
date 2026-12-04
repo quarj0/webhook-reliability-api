@@ -183,12 +183,16 @@ def valid_match_path(path: str) -> bool:
     )
 
 
-def matches_route(route, data: dict, event_type: str) -> bool:
+def matches_route(route, data: dict, event_type: str, *, advanced_available=None) -> bool:
     if not event_pattern_matches(route.event_pattern, event_type):
         return False
     if getattr(route, "conditions", {}) != {} or getattr(route, "condition_signature", ""):
         return (
-            bool(route.conditions) and advanced_route_available(route.source)
+            bool(route.conditions)
+            and (
+                advanced_route_available(route.source) if advanced_available is None
+                else advanced_available
+            )
             and conditions_match(route.conditions, data)
         )
     if route.match_path:
