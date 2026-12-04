@@ -75,6 +75,11 @@ trusted proxy path. The adapter does not add retry middleware or replay writes.
 
     python3 -m scripts.staging_traefik_release preflight
 
+The proxy path may use Coolify's installer layout: UID 9999, group root,
+mode 0700 under `/data/coolify`, on a root-controlled parent. Symlinks,
+other non-root owners, and group/other-writable components remain rejected.
+Do not change Coolify's directory ownership to satisfy this check.
+
 When the original route, both candidates and independent synthetic traffic
 are ready, start the external authenticated continuity probe from the
 infrastructure repo, then:
