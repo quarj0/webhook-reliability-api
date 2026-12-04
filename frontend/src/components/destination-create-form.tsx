@@ -51,6 +51,7 @@ export function DestinationCreateForm({
   projectId,
   reachabilityRequired,
   atomicContractAvailable = false,
+  transformationsAvailable = true,
   onCreated,
   onCancel,
   onBusyChange,
@@ -59,6 +60,7 @@ export function DestinationCreateForm({
   projectId: string;
   reachabilityRequired?: boolean;
   atomicContractAvailable?: boolean;
+  transformationsAvailable?: boolean;
   onCreated: (destination: Destination, signingSecret: string, contractReady?: boolean) => void;
   onCancel?: () => void;
   onBusyChange?: (busy: boolean) => void;
@@ -418,7 +420,9 @@ export function DestinationCreateForm({
               <div className="workspace-full"><h3>02 · Delivery format</h3><p className="workspace-muted">Save the payload format with the receiver in one operation.</p></div>
               <label className="workspace-field"><span>Payload format</span>
                 <select value={format} onChange={event => setFormat(event.target.value)}>
-                  <option value="envelope">Standard envelope</option><option value="raw">Original JSON</option><option value="mapped">Mapped JSON</option>
+                  <option value="envelope">Standard envelope</option>
+                  <option value="raw" disabled={!transformationsAvailable}>Original JSON</option>
+                  <option value="mapped" disabled={!transformationsAvailable}>Mapped JSON</option>
                 </select>
               </label>
               {format === "mapped" && <label className="workspace-full workspace-field"><span>Field map (JSON)</span>

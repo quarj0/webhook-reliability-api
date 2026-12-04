@@ -168,6 +168,7 @@ export default async function EventsPage({
           projectId={projectId}
           reachabilityRequired={project.destination_reachability}
           atomicContractAvailable={project.atomic_destination_contract === true}
+          transformationsAvailable={project.workspace_plan_features?.included.payload_transformations !== false}
         />
       )}
     </div>

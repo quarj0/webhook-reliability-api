@@ -105,7 +105,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await recoveryDialog.getByRole("button", { name: "Done" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(
-    page.getByRole("heading", { name: "Choose a project" }),
+    page.getByRole("heading", { name: "Projects", exact: true }),
   ).toBeVisible();
 
   const browserSession = (await page.context().cookies()).find(
@@ -135,7 +135,14 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toBeVisible();
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
   const allowance = page.getByRole("region", { name: "Delivery usage" });
-  await expect(allowance).toContainText("EVENTS REMAINING");
+  await expect(allowance).toContainText("Workspace events left");
+  const accounting = allowance.getByText("How usage is counted", { exact: true });
+  await expect(allowance.getByText(/Automatic retries do not consume additional units/)).toBeHidden();
+  await accounting.focus();
+  await page.keyboard.press("Enter");
+  await expect(allowance.getByText(/Automatic retries do not consume additional units/)).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(allowance.getByText(/Automatic retries do not consume additional units/)).toBeHidden();
   await expect(allowance).toContainText("1,000");
   await expect(
     page.getByRole("heading", { name: "API keys", exact: true }),
@@ -150,13 +157,13 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     0,
   );
   const projectNavigation = page.getByRole("navigation", {
-    name: "Project sections",
+    name: "Workspace navigation",
   });
   await expect(
     projectNavigation.getByRole("link", { name: /Destinations/ }),
   ).toBeVisible();
   await expect(
-    projectNavigation.getByRole("link", { name: /Incoming webhooks/ }),
+    projectNavigation.getByRole("link", { name: "Connections", exact: true }),
   ).toBeVisible();
   expect(
     await page
@@ -174,7 +181,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     await page.evaluate((value) => {
       document.documentElement.dataset.theme = value;
     }, theme);
-    for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
+    for (const width of [320, 360, 390, 430, 768, 1024, 1366, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       expect(
         await page.evaluate(
@@ -202,6 +209,15 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
       ).toBeLessThanOrEqual(3);
     }
   }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const menu = page.getByRole("button", { name: "Toggle workspace navigation" });
+  await expect(projectNavigation).toBeHidden();
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await expect(projectNavigation.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+  await expect(projectNavigation.getByRole("link", { name: "Billing" })).toBeVisible();
+  await menu.click();
+  await expect(projectNavigation).toBeHidden();
   await page.setViewportSize({ width: 1440, height: 1000 });
   const overviewRoute = "**/api/projects/" + projectId + "/overview";
   await page.route(overviewRoute, (route) => route.abort());
@@ -219,7 +235,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
 
   const deliveryLogs = "/dashboard/projects/" + projectId + "/events";
-  await page.getByRole("link", { name: "Analytics", exact: true }).click();
+  await projectNavigation.getByRole("link", { name: "Analytics", exact: true }).click();
+  await expect(projectNavigation.getByRole("link", { name: "Analytics", exact: true }))
+    .toHaveAttribute("aria-current", "page");
+  await expect(projectNavigation.locator('a[aria-current="page"]')).toHaveCount(1);
   await expect(
     page.getByRole("heading", { name: "Project delivery totals" }),
   ).toBeVisible();
@@ -536,7 +555,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.unroute(testStatusRoute);
   await testDestination.getByRole("button", { name: "Done" }).click();
   // Verify durable backend persistence after a full page reload.
-  await page.getByRole("link", { name: "Destinations", exact: true }).click();
+  await projectNavigation.getByRole("link", { name: "Destinations", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Webhook destinations" }),
   ).toBeVisible();
@@ -666,13 +685,16 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const currency = page.getByRole("radiogroup", { name: "Display currency" });
   await expect(currency).toBeVisible();
   await currency.locator(".currency-option", { hasText: "USD" }).click();
-  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
-  await expect(
-    page.getByText("Estimated · charged GHS 99.00", { exact: true }),
-  ).toBeVisible();
+  const offers = page.getByRole("region", { name: "Upgrade", exact: true });
+  const settlementNotice = offers.getByText(
+    "USD and EUR amounts are estimates. All payments are charged in GHS.",
+    { exact: true },
+  );
+  await expect(offers.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+  await expect(settlementNotice).toBeVisible();
+  await expect(offers.getByText(/Estimated · charged/)).toHaveCount(0);
   await page.reload();
   await expect(currency.getByRole("radio", { name: /^USD/ })).toBeChecked();
-  const offers = page.getByRole("region", { name: "Upgrade", exact: true });
   await expect(offers.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
   await expect(offers.getByRole("heading", { name: "Flex", exact: true })).toBeVisible();
   const flexOffer = offers.getByRole("article").filter({
@@ -765,7 +787,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
     for (const width of [320, 390, 768, 1366]) {
       await page.setViewportSize({ width, height: 768 });
-      await expect(offers.getByText("Estimated · charged GHS 99.00")).toBeVisible();
+      await expect(settlementNotice).toBeVisible();
+      await expect(offers.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
       await expect(checkout).toBeVisible();
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),

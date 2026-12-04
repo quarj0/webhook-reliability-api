@@ -81,6 +81,7 @@ export default async function DeliverySettingsPage({
         initial={contract}
         projectId={projectId}
         destinationId={destinationId}
+        transformationsAvailable={project.workspace_plan_features?.included.payload_transformations !== false}
       />
     </div>
   );

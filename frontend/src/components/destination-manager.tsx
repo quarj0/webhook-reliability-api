@@ -35,6 +35,7 @@ export function DestinationManager({
   canManage,
   reachabilityRequired,
   atomicContractAvailable = false,
+  transformationsAvailable,
   recoveryHealthAvailable = false,
   apiOrigin,
 }: {
@@ -45,6 +46,7 @@ export function DestinationManager({
   canManage: boolean;
   reachabilityRequired?: boolean;
   atomicContractAvailable?: boolean;
+  transformationsAvailable?: boolean;
   recoveryHealthAvailable?: boolean;
   apiOrigin: string | null;
 }) {
@@ -268,6 +270,7 @@ export function DestinationManager({
           projectId={projectId}
           reachabilityRequired={reachabilityRequired}
           atomicContractAvailable={atomicContractAvailable}
+          transformationsAvailable={transformationsAvailable}
           interactionLocked={Boolean(editingId || busy || secret || testing || configuring)}
           onBusyChange={setCreating}
           onCreated={(destination, signingSecret, contractReady) => {
@@ -287,6 +290,7 @@ export function DestinationManager({
       )}
       {configuring && !secret && (
         <DestinationSetupContract key={configuring.id} projectId={projectId} destination={configuring}
+          transformationsAvailable={transformationsAvailable}
           onContinue={() => { setTesting(configuring); setConfiguring(null); }}
           onFinishLater={() => setConfiguring(null)} />
       )}

@@ -24,7 +24,9 @@ test("alert navigation is grouped with owner actions, and notifications use the 
   const sidebar = readFileSync(new URL("../../src/components/dashboard-sidebar.tsx", import.meta.url), "utf8");
   const page = readFileSync(new URL("../../src/app/dashboard/projects/[projectId]/alerts/page.tsx", import.meta.url), "utf8");
   const css = readFileSync(new URL("../../src/styles/console.css", import.meta.url), "utf8");
-  assert.match(sidebar, /projectBase && role === "owner"\s*\? \[\s*\{ label: "Alerts"/);
+  assert.match(sidebar,
+    /projectBase\s*&&\s*role\s*===\s*"owner"\s*\?\s*\[\s*\{\s*label:\s*"Alerts",(?:(?!\blabel:\s*")[\s\S]){0,180}?href:\s*projectBase\s*\+\s*"\/alerts"/,
+  );
   assert.match(page, /className="workspace-panels">\s*<FailureAlertSettings[\s\S]*?<RecoveryAlertSettings/);
   assert.match(css, /\.console-shell \.workspace-panels > \.integration-card \{\s*margin-block: 0;/);
 });

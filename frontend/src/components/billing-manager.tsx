@@ -17,6 +17,37 @@ import type { BillingResponse } from "@/lib/console-entities";
 import { formatAllowanceCountdown, nextUtcMonth } from "@/lib/workspace-allowance";
 import { isUnresolvedPayment, paymentStatusLabel, paymentReturnMessage, isFinalVerification, verifyReturnedPayment } from "@/lib/payment-status";
 
+const resourceLabels: Record<string, string> = {
+  active_projects: "Active projects (workspace)",
+  active_api_keys: "Active API keys (project)",
+  active_destinations: "Active destinations (project)",
+  active_sources: "Active sources (project)",
+  active_routes: "Active routes (project)",
+  reference_bindings: "Stored reference bindings (project)",
+  registration_keys: "Active registration keys (project)",
+};
+
+const featureLabels = {
+  advanced_routing: "Advanced routing",
+  payload_transformations: "Payload transformations",
+  slack_alerts: "Slack alerts",
+  paid_notification_credits: "Notification credit purchases",
+  custom_webhook_alerts: "Custom webhook alerts",
+  advanced_recovery: "Advanced delivery recovery",
+  advanced_analytics: "30-day delivery analytics",
+};
+function ResourceLimits({catalog, plan}: {catalog: unknown; plan: string}) {
+  if (!catalog || typeof catalog !== "object" || !Object.hasOwn(catalog, plan)) return null;
+  const limits = (catalog as Record<string, unknown>)[plan];
+  if (!limits || typeof limits !== "object") return null;
+  const entries = Object.entries(resourceLabels).flatMap(([key, label]) => {
+    const value = (limits as Record<string, unknown>)[key];
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? [{key, label, value}] : [];
+  });
+  if (!entries.length) return null;
+  return <div className="mt-3"><p><strong>Configured resource allowances</strong></p><dl>{entries.map(({key,label,value}) => <div className="flex justify-between gap-3" key={key}><dt>{label}</dt><dd>{value.toLocaleString()}</dd></div>)}</dl><p className="workspace-muted text-sm">Unlisted limits are not confirmed by this server.</p></div>;
+}
+
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
   currency +
@@ -63,6 +94,7 @@ function BillingManagerContent({
   const paidCheckoutPending = useRef(false);
   const [paidCheckoutUnknown, setPaidCheckoutUnknown] = useState(false);
   const notificationCredits = parseNotificationCredits(initial.notification_credits);
+  const planFeatures = initial.workspace_plan_features;
 
   const router = useRouter();
   const checkoutReturnKey = "hookstride:billing:checkout:" + projectId;
@@ -422,11 +454,34 @@ function BillingManagerContent({
           </>
         ) : <p>Workspace allowance is unavailable. Check the project overview.</p>}
       </section>
+      {planFeatures && (
+        <section className="workspace-card" aria-labelledby="plan-access-heading">
+          <h2 id="plan-access-heading">Features on your {title(planFeatures.plan)} plan</h2>
+          <dl>
+            {Object.entries(featureLabels).map(([key, label]) => {
+              const included = planFeatures.included[key];
+              if (typeof included !== "boolean") return null;
+              let status = included ? "Included" : "Upgrade required";
+              if (included && planFeatures.available?.[key] === false) status += " · unavailable here";
+              return (
+                <div className="flex justify-between gap-3" key={key}>
+                  <dt>{label}</dt>
+                  <dd>{status}</dd>
+                </div>
+              );
+            })}
+          </dl>
+          <ResourceLimits catalog={initial.resource_limits} plan={planFeatures.plan} />
+        </section>
+      )}
       <section className="workspace-card" aria-labelledby="plan-heading">
         <div className="workspace-card-head">
           <h2 id="plan-heading">Upgrade</h2>
         </div>
-        <CurrencyControls />
+        <div className="billing-display-settings">
+          <CurrencyControls />
+          <p className="billing-currency-note">USD and EUR amounts are estimates. All payments are charged in GHS.</p>
+        </div>
         {(!quoteVerified || quoteStale) && <p role="status" className="workspace-muted">Plan checkout is unavailable until the current price can be verified. <button type="button" className="workspace-button workspace-button-alt" onClick={() => window.location.reload()}>Reload billing</button></p>}
         <div
           className="workspace-plan-grid billing-plan-options"
@@ -479,6 +534,7 @@ function BillingManagerContent({
                   <DisplayPrice
                     amount={code === "flex" ? Math.round(plan.amount_major * 100) * flexBundles / 100 : plan.amount_major}
                     settlementCurrency={plan.currency}
+                    showSettlementDetail={false}
                   />
                   {code === "team" && <span> / 30 days</span>}
                   {code === "flex" && (

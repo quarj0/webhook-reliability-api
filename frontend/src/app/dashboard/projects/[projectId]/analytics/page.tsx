@@ -25,7 +25,7 @@ export default async function AnalyticsPage({
   if (!token) redirect("/login");
 
   const { days } = await searchParams;
-  const windowDays = reportingWindows.find((value) => value === days) ?? "7";
+  const requestedWindow = reportingWindows.find((value) => value === days) ?? "7";
   const projectPath = "/dashboard/projects/" + projectId;
   const analyticsPath = projectPath + "/analytics";
   const base = "/control/v1/projects/" + projectId + "/";
@@ -34,7 +34,7 @@ export default async function AnalyticsPage({
   const [projectResponse, statsResponse, metricsResponse] = await Promise.all([
     get<Project>("", response => response.json()),
     get<DeliveryStats>("delivery-stats/", response => response.json()),
-    get("delivery-metrics/?days=" + windowDays, readDeliveryMetrics),
+    get("delivery-metrics/?days=" + requestedWindow, readDeliveryMetrics),
   ]);
 
   if (projectResponse?.status === 401) redirect("/login");
@@ -54,7 +54,13 @@ export default async function AnalyticsPage({
 
   const project = projectResponse.data;
   const stats = statsResponse?.data;
-  const metrics = metricsResponse?.data ?? null;
+  const canUseExtendedWindow = project.workspace_plan_features?.included.advanced_analytics !== false;
+  const windowDays = !canUseExtendedWindow && requestedWindow === "30" ? "7" : requestedWindow;
+  const metrics = (
+    windowDays === requestedWindow
+      ? metricsResponse
+      : await get("delivery-metrics/?days=" + windowDays, readDeliveryMetrics)
+  )?.data ?? null;
   const rawTotals = stats?.events;
   const totals = rawTotals && [rawTotals.total, rawTotals.delivered, rawTotals.failed, rawTotals.pending, rawTotals.success_rate].every(value => typeof value === "number" && Number.isFinite(value) && value >= 0) ? rawTotals : null;
   return (
@@ -115,9 +121,10 @@ export default async function AnalyticsPage({
             <div>
               <h2 id="analytics-performance">Delivery performance</h2>
               <p className="workspace-muted">Reporting windows use UTC.</p>
+              {!canUseExtendedWindow && <p className="workspace-muted">Team includes 30-day analytics.</p>}
             </div>
             <nav aria-label="Reporting window" className="workspace-actions">
-              {reportingWindows.map((value) => (
+              {reportingWindows.filter(value => canUseExtendedWindow || value !== "30").map((value) => (
                 <Link
                   key={value}
                   href={analyticsPath + "?days=" + value}

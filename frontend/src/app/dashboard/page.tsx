@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Boxes, CheckCircle2 } from "lucide-react";
+import { ArrowRight, Boxes } from "lucide-react";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
@@ -88,13 +88,12 @@ export default async function DashboardPage() {
   );
 
   return (
-    <div>
+    <div className="hs-project-index">
       {!loadError && (
         <div className="setup-section">
           <div className="section-line">
             <div>
-              <span className="kicker">WORKSPACE PROJECTS</span>
-              <h1>Choose a project</h1>
+              <h1>Projects</h1>
               <p className="section-description">
                 Each project keeps its own API keys, destinations and delivery
                 logs.
@@ -118,14 +117,11 @@ export default async function DashboardPage() {
                     href={"/dashboard/projects/" + project.id}
                     className="block"
                   >
-                    <span className="step-index">
-                      {String(index + 1).padStart(2, "0")}
-                    </span>
-                    <span className="step-state">
-                      <CheckCircle2 size={13} className="inline" />{" "}
+                    <span className="hs-project-state" data-active={project.is_active}>
+                      <i aria-hidden="true" />
                       {project.is_active ? "Active" : "Paused"}
                     </span>
-                    <h3>{project.name}</h3>
+                    <h2>{project.name}</h2>
                     <p>
                       {project.account_name} ·{" "}
                       {titleCase(project.role, "Member")} ·{" "}
@@ -163,7 +159,6 @@ export default async function DashboardPage() {
         <section className="setup-section" id="new-project">
           <div className="section-line">
             <div>
-              <span className="kicker">WORKSPACE</span>
               <h2>
                 {projects.length ? "Add another project" : "Create a project"}
               </h2>
