@@ -1163,7 +1163,7 @@ def test_customer_presence_is_opt_in_scoped_ephemeral_and_staff_only(
 ):
     from django.core.cache import cache
 
-    from apps.controlplane.models import ControlToken
+    from apps.controlplane.models import ControlToken, UserMFA
     from apps.support.human import presence_cache_key
 
     cache.clear()
@@ -1174,12 +1174,16 @@ def test_customer_presence_is_opt_in_scoped_ephemeral_and_staff_only(
     account = Account.objects.create(name="Presence", slug="support-presence")
     member = AccountMembership.objects.create(user=owner, account=account, role="owner")
     now = timezone.now()
+    UserMFA.objects.create(user=owner, encrypted_secret="fixture-only", confirmed_at=now)
 
-    def auth(user):
-        _, key = ControlToken.issue(user=user, name="Browser", expires_at=now + timedelta(hours=1))
+    def auth(user, *, verified=False):
+        _, key = ControlToken.issue(
+            user=user, name="Browser", expires_at=now + timedelta(hours=1),
+            mfa_verified=verified,
+        )
         return {"Authorization": "Bearer " + key}
 
-    owner_auth, other_auth = auth(owner), auth(other)
+    owner_auth, other_auth = auth(owner, verified=True), auth(other)
     staff_auth = {"X-Hookstride-Operator-Assertion": access_assertion()}
     common = {
         "user": owner, "account": account, "email": "presence@example.test",
@@ -1205,7 +1209,9 @@ def test_customer_presence_is_opt_in_scoped_ephemeral_and_staff_only(
         return response.json()["customer_presence"]
 
     assert staff_presence() == "unknown"
+    assert client.get(url, headers=auth(owner)).status_code == 401  # Owner still needs MFA.
     detail = client.get(url, headers=owner_auth)
+    assert detail.status_code == 200, detail.json()
     assert detail.json()["presence_version"] == 1
     assert "customer_presence" not in detail.json()
     assert staff_presence() == "unknown"  # GET and account sign-in never mark presence.
@@ -1214,7 +1220,9 @@ def test_customer_presence_is_opt_in_scoped_ephemeral_and_staff_only(
     assert client.get(ops, headers=owner_auth).status_code == 403
     for unavailable in [email_only, externally_handled, closed]:
         detail_url = f"/control/v1/support/human/{unavailable.pk}/"
-        assert "presence_version" not in client.get(detail_url, headers=owner_auth).json()
+        detail = client.get(detail_url, headers=owner_auth)
+        assert detail.status_code == (200 if unavailable.in_app else 404), detail.json()
+        assert "presence_version" not in detail.json()
         assert signal(detail_url, owner_auth).status_code == 404
         assert staff_presence(f"/internal/operator/tickets/{unavailable.pk}/") == "unknown"
 
