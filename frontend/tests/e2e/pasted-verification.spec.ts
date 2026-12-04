@@ -2,10 +2,10 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { pasteCode } from "../helpers/paste-code";
 
-test("complete pasted email code verifies once without Enter, and errors allow retry", async ({
+test("complete email code verifies once on typing or paste, and errors allow manual retry", async ({
   page,
 }) => {
-  let attempts = 0;
+  const attempts: string[] = [];
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -14,8 +14,7 @@ test("complete pasted email code verifies once without Enter, and errors allow r
     route.fulfill({ json: { challenge: "test-only" } }),
   );
   await page.route("**/api/auth/verify", async (route) => {
-    attempts++;
-    expect(route.request().postDataJSON().code).toBe("01234567");
+    attempts.push(route.request().postDataJSON().code);
     await held;
     await route.fulfill({
       status: 400,
@@ -27,13 +26,22 @@ test("complete pasted email code verifies once without Enter, and errors allow r
     .getByRole("textbox", { name: "Email address" })
     .fill("paste@example.test");
   await page.getByRole("button", { name: "Send sign-in code" }).click();
-  const input = page.getByRole("textbox", { name: "Verification code" });
+  const group = page.getByRole("group", { name: "Verification code" });
+  const boxes = group.getByRole("textbox");
+  const input = boxes.first();
+  await expect(boxes).toHaveCount(8);
   await expect(input).toBeVisible();
   await expect(input).toHaveAttribute("inputmode", "numeric");
+  await expect(input).toHaveAttribute("autocomplete", "one-time-code");
+  for (const width of [320, 390, 1366]) {
+    await page.setViewportSize({ width, height: 768 });
+    await expect(boxes.last()).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(2);
+  }
   await pasteCode(input, "0123");
-  expect(attempts).toBe(0);
-  await pasteCode(input, " 0123 4567\n");
-  await expect.poll(() => attempts).toBe(1);
+  expect(attempts.length).toBe(0);
+  await pasteCode(boxes.nth(3), " 0123 4567\n");
+  await expect.poll(() => attempts.length).toBe(1);
   await expect(input).toBeDisabled();
   await pasteCode(input, "01234567");
   await input.evaluate((element) =>
@@ -41,11 +49,47 @@ test("complete pasted email code verifies once without Enter, and errors allow r
       .closest("form")!
       .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
-  expect(attempts).toBe(1);
+  expect(attempts.length).toBe(1);
   release();
   await expect(input).toBeEnabled();
   await pasteCode(input, "01234567");
-  await expect.poll(() => attempts).toBe(2);
+  await expect(input).toHaveValue("0");
+  await expect(boxes.last()).toHaveValue("7");
+  expect(attempts).toEqual(["01234567"]);
+  await page.getByRole("button", { name: "Verify and continue" }).click();
+  await expect.poll(() => attempts).toEqual(["01234567", "01234567"]);
+
+  await expect(input).toBeEnabled();
+  for (const box of await boxes.all()) await box.clear();
+  await input.focus();
+  await page.keyboard.type("0765432");
+  await expect(boxes.last()).toBeFocused();
+  expect(attempts).toHaveLength(2);
+  await page.keyboard.press("ArrowLeft");
+  await expect(boxes.nth(6)).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Backspace");
+  await expect(boxes.nth(6)).toBeFocused();
+  await expect(boxes.nth(6)).toHaveValue("");
+  await page.keyboard.type("21");
+  await expect.poll(() => attempts).toEqual(["01234567", "01234567", "07654321"]);
+  await expect(input).toBeEnabled();
+  await pasteCode(input, "07654321");
+  expect(attempts).toHaveLength(3);
+
+  // Pending legacy challenges still work through the explicit Verify action.
+  await page.getByRole("button", { name: "My code includes letters" }).click();
+  await expect(input).toHaveAttribute("inputmode", "text");
+  for (const box of await boxes.all()) await box.clear();
+  await input.focus();
+  await page.keyboard.type("ACDEF234");
+  expect(attempts).toHaveLength(3);
+  await page.getByRole("button", { name: "Verify and continue" }).click();
+  await expect.poll(() => attempts).toEqual(["01234567", "01234567", "07654321", "ACDEF234"]);
+  await expect(input).toBeEnabled();
+  // Browser/OS OTP suggestions deliver the full value to the first field.
+  await input.fill("01345678");
+  await expect.poll(() => attempts).toEqual(["01234567", "01234567", "07654321", "ACDEF234", "01345678"]);
 });
 
 for (const code of ["123 456", " ABCDEF0123456789\n"]) {

@@ -39,21 +39,33 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   const [email, setEmail] = useState("");
   const [workspaceName, setWorkspaceName] = useState("");
   const [challenge, setChallenge] = useState("");
-  const [code, setCode] = useState("");
+  const [digits, setDigits] = useState(() => Array<string>(8).fill(""));
+  const [legacyEntry, setLegacyEntry] = useState(false);
 
   const [requiresMfa, setRequiresMfa] = useState(false);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
+  const verificationFinished = useRef(false);
+  const digitInputs = useRef<Array<HTMLInputElement | null>>([]);
+  const digitValues = useRef(digits);
+  const verificationValue = useRef("");
+  const lastVerificationAttempt = useRef<string | null>(null);
   useEffect(() => {
     if (googleError) toast.error(googleError, { id: "google-sign-in-error" });
   }, [googleError]);
 
   async function submit(
     event: FormEvent<HTMLFormElement> | null,
-    pastedCode?: string,
+    automaticCode?: string,
   ) {
     event?.preventDefault();
-    if (submitting.current) return;
+    if (submitting.current || verificationFinished.current) return;
+    const verificationCode = automaticCode ?? verificationValue.current;
+    if (step === "verify") {
+      if (!/^(?:[0-9]{8}|[A-HJ-NP-Z2-9]{8})$/.test(verificationCode)) return;
+      if (automaticCode !== undefined && lastVerificationAttempt.current === verificationCode) return;
+      lastVerificationAttempt.current = verificationCode;
+    }
     const requestedWorkspace = workspaceName.trim();
     if (step === "email" && signup && !requestedWorkspace) {
       toast.error("Enter a workspace name.");
@@ -74,7 +86,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                   email,
                   ...(signup ? { workspace_name: requestedWorkspace } : {}),
                 }
-              : { challenge, code: pastedCode ?? code },
+              : { challenge, code: verificationCode },
           ),
         },
       );
@@ -92,6 +104,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
         setChallenge(data.challenge);
         setStep("verify");
       } else {
+        verificationFinished.current = true;
         const destination = signInDestination(next);
         router.replace(
           data.requires_mfa
@@ -103,9 +116,42 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
     } catch {
       toast.error("Could not connect to the authentication service.");
     } finally {
-      submitting.current = false;
-      setBusy(false);
+      if (!verificationFinished.current) {
+        submitting.current = false;
+        setBusy(false);
+      }
     }
+  }
+
+  function focusDigit(index: number) {
+    const input = digitInputs.current[index];
+    input?.focus();
+    input?.select();
+  }
+
+  function updateDigits(next: string[], fromPaste = false) {
+    if (submitting.current || verificationFinished.current) return;
+    if (next.some((value, index) => value !== digitValues.current[index])) {
+      digitValues.current = next;
+      verificationValue.current = next.every(Boolean) ? next.join("") : "";
+      lastVerificationAttempt.current = null;
+      setDigits(next);
+    }
+    const current = verificationValue.current;
+    if (fromPaste || /^[0-9]{8}$/.test(current)) void submit(null, current);
+  }
+
+  function editDigit(index: number, value: string) {
+    const characters = value.toUpperCase().replace(/[^0-9A-Z]/g, "");
+    const next = [...digitValues.current];
+    if (characters.length === 8) {
+      // Some devices put a whole one-time code into the first input.
+      updateDigits(characters.split(""), true);
+      return;
+    }
+    next[index] = characters.at(-1) ?? "";
+    updateDigits(next);
+    if (characters && index < 7) focusDigit(index + 1);
   }
 
   return (
@@ -186,30 +232,50 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                 )}
               </>
             ) : (
-              <div className="field">
-                <label htmlFor="auth-code">Verification code</label>
-                <input
-                  id="auth-code"
-                  aria-label="Verification code"
-                  required
-                  minLength={8}
-                  maxLength={8}
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  disabled={busy}
-                  value={code}
-                  onPaste={(event) =>
-                    pastedVerification(event, "email", (value) => {
-                      setCode(value);
-                      void submit(null, value);
-                    })
-                  }
-                  onChange={(event) =>
-                    setCode(event.target.value.toUpperCase())
-                  }
-                  placeholder="00000000"
-                />
-              </div>
+              <fieldset className="field" style={{ border: 0, padding: 0, minWidth: 0 }}>
+                <legend style={{ marginBottom: 8, padding: 0, fontWeight: 600 }}>Verification code</legend>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(8, minmax(0, 1fr))", gap: "clamp(3px, 1vw, 8px)" }}>
+                  {digits.map((digit, index) => (
+                    <input
+                      key={index}
+                      ref={(input) => { digitInputs.current[index] = input; }}
+                      aria-label={`Digit ${index + 1} of 8`}
+                      required
+                      inputMode={legacyEntry ? "text" : "numeric"}
+                      autoCapitalize="characters"
+                      spellCheck={false}
+                      autoComplete={index === 0 ? "one-time-code" : "off"}
+                      disabled={busy}
+                      value={digit}
+                      style={{ width: "100%", minWidth: 0, textAlign: "center", paddingInline: 0 }}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onPaste={(event) =>
+                        pastedVerification(event, "email", (value) => {
+                          updateDigits(value.split(""), true);
+                          focusDigit(7);
+                        })
+                      }
+                      onChange={(event) => editDigit(index, event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "ArrowLeft" && index > 0) {
+                          event.preventDefault();
+                          focusDigit(index - 1);
+                        } else if (event.key === "ArrowRight" && index < 7) {
+                          event.preventDefault();
+                          focusDigit(index + 1);
+                        } else if (event.key === "Backspace" && !digitValues.current[index] && index > 0) {
+                          event.preventDefault();
+                          editDigit(index - 1, "");
+                          focusDigit(index - 1);
+                        }
+                      }}
+                    />
+                  ))}
+                </div>
+                <button type="button" className="auth-switch auth-switch-button" disabled={busy} aria-pressed={legacyEntry} onClick={() => setLegacyEntry(value => !value)}>
+                  My code includes letters
+                </button>
+              </fieldset>
             )}
 
             {requiresMfa && (
@@ -256,9 +322,16 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
             <button
               type="button"
               className="auth-switch auth-switch-button"
+              disabled={busy}
               onClick={() => {
+                verificationValue.current = "";
+                lastVerificationAttempt.current = null;
+                const emptyDigits = Array<string>(8).fill("");
+                digitValues.current = emptyDigits;
+                setDigits(emptyDigits);
+                setLegacyEntry(false);
+                setChallenge("");
                 setStep("email");
-
                 setRequiresMfa(false);
               }}
             >

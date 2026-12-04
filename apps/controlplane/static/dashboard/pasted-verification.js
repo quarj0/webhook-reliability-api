@@ -10,6 +10,19 @@ const bound = new WeakSet();
 for (const input of document.querySelectorAll('[data-paste-verification]')) {
   const form = input.form;
   if (!form) continue;
+  const kind = input.dataset.pasteVerification;
+  const boxes = kind === 'email' ? form.querySelector('[data-email-code-boxes]') : null;
+  const cells = boxes ? [...boxes.querySelectorAll('input')] : [];
+  let lastAutoCode = null;
+  function autoVerify(code) {
+    if (!code || code === lastAutoCode || form.dataset.verificationSubmitting === '1') return;
+    queueMicrotask(() => {
+      if (form.dataset.verificationSubmitting === '1' || code === lastAutoCode ||
+          normalized(input.value, kind) !== code || !form.reportValidity()) return;
+      lastAutoCode = code;
+      form.requestSubmit();
+    });
+  }
   if (!bound.has(form)) {
     bound.add(form);
     form.addEventListener('submit', event => {
@@ -21,14 +34,76 @@ for (const input of document.querySelectorAll('[data-paste-verification]')) {
       if (button) button.disabled = true;
     }, { capture: true });
   }
+  if (cells.length === 8) {
+    const label = form.querySelector('label[for="code"]');
+    if (label) label.htmlFor = cells[0].id;
+    const initial = normalized(input.value, kind);
+    input.type = 'hidden';
+    input.removeAttribute('autofocus');
+    boxes.hidden = false;
+    const focusCell = index => {
+      const cell = cells[index];
+      if (cell) { cell.focus(); cell.select(); }
+    };
+    const sync = () => {
+      input.value = cells.map(cell => cell.value).join('');
+      autoVerify(normalized(input.value, kind));
+    };
+    const fill = code => { cells.forEach((cell, i) => { cell.value = code[i]; }); };
+    if (initial) fill(initial);
+    cells.forEach((cell, index) => {
+      cell.addEventListener('focus', () => cell.select());
+      cell.addEventListener('input', event => {
+        if (event.isComposing) return;
+        if (cell.value.length > 1) {
+          const whole = normalized(cell.value, kind);
+          if (whole) { fill(whole); focusCell(7); sync(); return; }
+        }
+        cell.value = cell.value.toUpperCase().replace(/[^A-HJ-NP-Z0-9]/g, '').slice(-1);
+        if (cell.value && index < 7) focusCell(index + 1);
+        sync();
+      });
+      cell.addEventListener('keydown', event => {
+        if (event.key === 'Backspace' && !cell.value && index > 0) {
+          event.preventDefault();
+          cells[index - 1].value = '';
+          focusCell(index - 1);
+          sync();
+        } else if ((event.key === 'ArrowLeft' && index > 0) ||
+                   (event.key === 'ArrowRight' && index < 7)) {
+          event.preventDefault();
+          focusCell(index + (event.key === 'ArrowLeft' ? -1 : 1));
+        }
+      });
+      cell.addEventListener('paste', event => {
+        const code = normalized(event.clipboardData?.getData('text') || '', kind);
+        if (!code || form.dataset.verificationSubmitting === '1') return;
+        event.preventDefault();
+        fill(code);
+        focusCell(7);
+        sync();
+      });
+    });
+    window.addEventListener('pageshow', event => {
+      if (!event.persisted) return;
+      delete form.dataset.verificationSubmitting;
+      const button = form.querySelector('button[type=submit]');
+      if (button) button.disabled = false;
+    });
+    if (document.activeElement === document.body) focusCell(0);
+    continue;
+  }
+  if (kind === 'email' && form.id === 'verify-form') {
+    input.addEventListener('input', event => {
+      if (!event.isComposing) autoVerify(normalized(input.value, kind));
+    });
+  }
   input.addEventListener('paste', event => {
-    const code = normalized(event.clipboardData?.getData('text') || '', input.dataset.pasteVerification);
+    const code = normalized(event.clipboardData?.getData('text') || '', kind);
     if (!code || form.dataset.verificationSubmitting === '1') return;
     event.preventDefault();
     input.value = code;
     input.dispatchEvent(new Event('input', { bubbles: true }));
-    queueMicrotask(() => {
-      if (form.dataset.verificationSubmitting !== '1' && form.reportValidity()) form.requestSubmit();
-    });
+    autoVerify(code);
   });
 }
