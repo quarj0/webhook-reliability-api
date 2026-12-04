@@ -2749,6 +2749,39 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
 }
 .billing-resource-limits dt { overflow-wrap: anywhere; }
 .billing-resource-limits dd { margin: 0; font-weight: 700; }
+.console-shell .billing-flex-examples {
+  max-width: 360px;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.console-shell .billing-flex-examples summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--teal-text, var(--teal));
+  font-weight: 700;
+}
+.console-shell .billing-flex-examples p {
+  margin: 5px 0;
+  font-size: inherit;
+}
+.console-shell .billing-flex-examples dl {
+  margin: 0;
+}
+.console-shell .billing-flex-examples dl > div {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line);
+}
+.console-shell .billing-flex-examples dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
 .console-shell .billing-resource-guidance,
 .console-shell .billing-plan-options .billing-renewal-unavailable {
   color: var(--muted);

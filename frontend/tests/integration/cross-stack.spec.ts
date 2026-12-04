@@ -675,6 +675,16 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const offers = page.getByRole("region", { name: "Upgrade", exact: true });
   await expect(offers.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
   await expect(offers.getByRole("heading", { name: "Flex", exact: true })).toBeVisible();
+  const flexOffer = offers.getByRole("article").filter({
+    has: page.getByRole("heading", { name: "Flex", exact: true }),
+  });
+  await expect(flexOffer.locator(".billing-offer-price")).toContainText(/\/ [\d,]+ event credits/);
+  const examples = flexOffer.getByText("Buying more Flex credits", { exact: true });
+  await examples.click();
+  await expect(flexOffer.getByText(/buy one prepaid bundle at a time/i)).toBeVisible();
+  await expect(flexOffer.locator("dl[aria-label='Example totals for repeat purchases'] > div")).toHaveCount(4);
+  await expect(flexOffer.getByRole("button", { name: /Buy credits/ })).toHaveCount(1);
+  await examples.click();
   await expect(offers.getByText("Configured resource allowances")).toHaveCount(0);
   expect(await offers.locator(".billing-resource-guidance").count()).toBeLessThanOrEqual(1);
   const renewalOptIn = offers.getByRole("checkbox", { name: /Automatically renew every 30 days/ });

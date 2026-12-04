@@ -437,6 +437,20 @@ function BillingManagerContent({
                     ))}
                   </dl>
                 )}
+                {code === "flex" && (
+                  <details className="billing-flex-examples">
+                    <summary>Buying more Flex credits</summary>
+                    <p>Buy one prepaid bundle at a time. Unused credits carry forward.</p>
+                    <dl aria-label="Example totals for repeat purchases">
+                      {[2, 4, 10, 20].map((bundles) => (
+                        <div key={bundles}>
+                          <dt>{bundles} bundles · {(bundles * plan.credits_per_purchase).toLocaleString("en-GB")} credits</dt>
+                          <dd>{formatMoney(plan.currency, Math.round(plan.amount_major * 100) * bundles / 100)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </details>
+                )}
                 {code === "team" && canOptIn && !renewalEnabled && (
                   <label className="billing-renewal-choice">
                     <input type="checkbox" checked={optIn} disabled={busy} onChange={(event) => setOptIn(event.target.checked)} />
@@ -456,7 +470,8 @@ function BillingManagerContent({
                     amount={plan.amount_major}
                     settlementCurrency={plan.currency}
                   />
-                  {code === "team" ? <span> / 30 days</span> : code === "flex" ? <span> / bundle</span> : null}
+                  {code === "team" && <span> / 30 days</span>}
+                  {code === "flex" && <span> / {plan.credits_per_purchase.toLocaleString("en-GB")} event credits</span>}
                 </span>
                 {planCode === "flex" && code !== "flex" && credits > 0 ? (
                   <span className="workspace-muted">
