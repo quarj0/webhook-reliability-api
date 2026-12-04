@@ -14,6 +14,11 @@ restricted to Django staff users with valid control-plane authentication.
 - `SUPPORT_CONVERSATION_RETENTION_DAYS`: 30 days by default. Celery Beat
   purges expired conversations not linked to an open or historical ticket.
   Ticket-linked context remains until support ticket retention is reviewed.
+- `SUPPORT_HUMAN_INBOX_ENABLED`: defaults off. In development, enable only after
+  verifying both deployed revisions negotiate inbox protocol version 1. Signed-in
+  customers must opt each new ticket into the inbox. Existing inbox tickets stay
+  readable after disabling new opt-ins. Staff replies are sent in full by email
+  whether or not the ticket also appears in the inbox.
 - `SUPPORT_NOTIFICATION_EMAIL`: inbox for human escalations; defaults to the
   existing `HOOKSTRIDE_SUPPORT_EMAIL`.
 - `SUPPORT_EMAIL_FROM`: optional sender for branded support-ticket emails,

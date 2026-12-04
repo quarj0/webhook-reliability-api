@@ -13,7 +13,13 @@ from rest_framework.views import APIView
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.models import AccountMembership
 
-from .api import bucket, redact_stored_text, redact_transcript_message, safe_text
+from .api import (
+    HUMAN_INBOX_VERSION,
+    bucket,
+    redact_stored_text,
+    redact_transcript_message,
+    safe_text,
+)
 from .conversation_assistance import (
     conversation_project_scope,
     normalize_project_scope,
@@ -104,6 +110,8 @@ class CustomerHumanView(APIView):
         if ticket_id is None:
             if request.query_params.get("unread") == "1":
                 return Response({
+                    "inbox_version": HUMAN_INBOX_VERSION,
+                    "accepts_inbox_tickets": settings.SUPPORT_HUMAN_INBOX_ENABLED,
                     "unread_count": sum(
                         1 for _ in readable_tickets(request.user, tickets.filter(unread=True))
                     ),

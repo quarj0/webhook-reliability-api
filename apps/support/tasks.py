@@ -14,12 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 def reply_notification_body(ticket, content):
-    """In-app replies notify; email escalations deliver the actual reply."""
-    if ticket.in_app and not ticket.email_required:
-        return (
-            "A support reply is available in your Hookstride Support inbox. Reference: "
-            + ticket.reference
-        )
+    """Keep a complete email reply even when the ticket also has an inbox thread."""
     return "Ticket " + ticket.reference + "\n\n" + content
 
 

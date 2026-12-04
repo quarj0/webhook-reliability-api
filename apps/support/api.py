@@ -62,6 +62,7 @@ from .tasks import enqueue_notifications, new_notification, reply_notification_b
 
 logger = logging.getLogger(__name__)
 SALT = "hookstride-support-conversation-v1"
+HUMAN_INBOX_VERSION = 1
 SECRET_RE = re.compile(
     r"(?i)(?:whr(?:k|ctl|r|sec)_[a-z0-9_-]{12,}|"
     r"whsec_[a-z0-9]{12,}|sk_(?:test|live)_[a-z0-9]{8,}|"
@@ -614,6 +615,7 @@ class TicketInput(serializers.Serializer):
     project_id = serializers.UUIDField(required=False)
     conversation = serializers.CharField(required=False, max_length=500)
     website = serializers.CharField(required=False, allow_blank=True)
+    inbox_version = serializers.ChoiceField(choices=[HUMAN_INBOX_VERSION], required=False)
 
     def validate_subject(self, value):
         return safe_text(value)
@@ -632,6 +634,10 @@ class SupportTicketView(APIView):
         form.is_valid(raise_exception=True)
         data = form.validated_data
         bucket(request, purpose="tickets", limit=8 if request.user.is_authenticated else 2)
+        use_inbox = (
+            request.user.is_authenticated and settings.SUPPORT_HUMAN_INBOX_ENABLED
+            and data.get("inbox_version") == HUMAN_INBOX_VERSION
+        )
         # Honeypot responses never create tickets or send mail.
         if data.get("website"):
             return Response({"detail": "Request received."}, status=202)
@@ -655,7 +661,7 @@ class SupportTicketView(APIView):
                 conv = SupportConversation.objects.select_for_update().filter(pk=conv.pk).first()
                 if not conv:
                     raise PermissionDenied("Conversation unavailable.")
-                if request.user.is_authenticated:
+                if use_inbox:
                     existing = SupportTicket.objects.filter(
                         user=request.user, conversation=conv, in_app=True,
                         status__in=[SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS],
@@ -675,7 +681,7 @@ class SupportTicketView(APIView):
                     conversation_project_scope(conv)
                     if conv and request.user.is_authenticated else []
                 ),
-                in_app=request.user.is_authenticated,
+                in_app=use_inbox,
                 email=email,
                 subject=data["subject"],
                 description=data["description"],

@@ -175,6 +175,7 @@ class SupportAPITests(TestCase):
         self.assertEqual(self.client.get(url, **self.auth()).status_code, 404)
         self.assertEqual(self.client.get(count, **self.auth()).json()["unread_count"], 0)
 
+    @override_settings(SUPPORT_HUMAN_INBOX_ENABLED=True)
     def test_unscoped_human_ticket_reauthorizes_every_project_and_action(self):
         from apps.support.models import SupportTicketNote
 
@@ -194,7 +195,8 @@ class SupportAPITests(TestCase):
         created = self.client.post(
             "/control/v1/support/tickets/",
             {"conversation": conversation_token(chat), "subject": "Project assistance",
-             "description": "Please investigate both projects.", "category": "technical"},
+             "description": "Please investigate both projects.", "category": "technical",
+             "inbox_version": 1},
             content_type="application/json", **self.auth(),
         )
         self.assertEqual(created.status_code, 201, created.content)
@@ -255,11 +257,10 @@ class SupportAPITests(TestCase):
         self.assertEqual(self.client.get("/control/v1/support/human/", **self.auth()).json()[
             "tickets"], [])
 
-    def test_legacy_staff_reply_uses_current_ticket_channel(self):
+    def test_staff_reply_email_keeps_content_for_every_ticket_channel(self):
         self.user.is_staff = True
         self.user.save(update_fields=["is_staff"])
-        for in_app, email_required, expected_content in [(True, True, True), (True, False,
-            False), (False, False, True)]:
+        for in_app, email_required in [(True, True), (True, False), (False, False)]:
             ticket = SupportTicket.objects.create(
                 user=self.user, in_app=in_app, email_required=email_required,
                 email="member@example.test", subject="Channel test", description="Support request",
@@ -272,9 +273,34 @@ class SupportAPITests(TestCase):
             )
             self.assertEqual(response.status_code, 200, response.content)
             notice = ticket.notifications.get(kind="reply")
-            self.assertEqual("Follow the verified recovery instructions." in notice.body,
-                expected_content)
+            self.assertIn("Follow the verified recovery instructions.", notice.body)
             self.assertIn(ticket.reference, notice.body)
+
+    def test_new_inbox_tickets_require_authentication_flag_and_client_opt_in(self):
+        tickets = "/control/v1/support/tickets/"
+        probe = "/control/v1/support/human/?unread=1"
+        data = {
+            "subject": "Delivery support", "description": "Please investigate this event.",
+            "category": "technical", "email": "visitor@example.test",
+        }
+        for enabled, opted_in, signed_in, in_app in [
+            (False, True, True, False),
+            (True, False, True, False),
+            (True, True, False, False),
+            (True, True, True, True),
+        ]:
+            with self.settings(SUPPORT_HUMAN_INBOX_ENABLED=enabled):
+                capability = self.client.get(probe, **self.auth()).json()
+                self.assertEqual(capability["inbox_version"], 1)
+                self.assertEqual(capability["accepts_inbox_tickets"], enabled)
+                response = self.client.post(
+                    tickets, {**data, **({"inbox_version": 1} if opted_in else {})},
+                    content_type="application/json", **(self.auth() if signed_in else {}),
+                )
+                self.assertEqual(response.status_code, 201, response.content)
+                ticket = SupportTicket.objects.get(reference=response.json()["reference"])
+                self.assertEqual(ticket.in_app, in_app)
+                self.assertEqual("ticket_id" in response.json(), in_app)
 
     def test_human_queue_stress_filters_before_pagination_and_counts(self):
         from apps.support.models import SupportTicketNote
