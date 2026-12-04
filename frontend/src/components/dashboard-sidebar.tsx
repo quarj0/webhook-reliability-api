@@ -3,7 +3,22 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import { Bell } from "lucide-react";
+import {
+  Activity,
+  ArrowUpRight,
+  Bell,
+  ChartNoAxesColumn,
+  CreditCard,
+  House,
+  KeyRound,
+  Menu,
+  Plug2,
+  Settings,
+  ShieldCheck,
+  Ticket,
+  Users,
+  X,
+} from "lucide-react";
 import { LogoutButton } from "@/components/logout-button";
 import type { Project } from "@/lib/types";
 
@@ -13,7 +28,12 @@ type Props = {
   projects?: Project[];
   supportStaff?: boolean;
 };
-type NavItem = { label: string; icon: ReactNode; href: string; active?: boolean };
+type NavItem = {
+  label: string;
+  icon: ReactNode;
+  href: string;
+  active?: boolean;
+};
 
 export function DashboardSidebar({
   email,
@@ -40,7 +60,7 @@ export function DashboardSidebar({
   const projectPath = match ? "/dashboard/projects/" + match[1] : "";
   const accountName =
     activeProject?.account_name || workspaceName || "Hookstride";
-  const projectName = activeProject?.name || "Developer console";
+  const projectName = activeProject?.name || "All projects";
   const role = activeProject?.role ?? "";
 
   // Django's production sidebar uses real project anchors and only exposes
@@ -48,7 +68,7 @@ export function DashboardSidebar({
   const items: NavItem[] = [
     {
       label: "Overview",
-      icon: "⌂",
+      icon: <House />,
       href: projectPath || "/dashboard",
       active:
         pathname === "/dashboard" ||
@@ -58,22 +78,46 @@ export function DashboardSidebar({
       ? [
           {
             label: "Destinations",
-            icon: "↗",
+            icon: <ArrowUpRight />,
             href: projectBase + "/destinations",
           },
-          { label: "API keys", icon: "⌘", href: projectBase + "#keys" },
-          { label: "Connections", icon: "⇄", href: projectBase + "/incoming" },
-          { label: "Delivery logs", icon: "◴", href: projectBase + "/events" },
-          { label: "Analytics", icon: "▥", href: projectBase + "/analytics" },
+          {
+            label: "API keys",
+            icon: <KeyRound />,
+            href: projectBase + "#keys",
+          },
+          {
+            label: "Connections",
+            icon: <Plug2 />,
+            href: projectBase + "/incoming",
+          },
+          {
+            label: "Delivery logs",
+            icon: <Activity />,
+            href: projectBase + "/events",
+          },
+          {
+            label: "Analytics",
+            icon: <ChartNoAxesColumn />,
+            href: projectBase + "/analytics",
+          },
         ]
       : []),
     ...(projectBase && ["owner", "admin"].includes(role)
-      ? [{ label: "Team", icon: "♙", href: projectBase + "/team" }]
+      ? [{ label: "Team", icon: <Users />, href: projectBase + "/team" }]
       : []),
     ...(projectBase && role === "owner"
       ? [
-          { label: "Alerts", icon: <Bell size={13} aria-hidden="true" />, href: projectBase + "/alerts" },
-          { label: "Billing", icon: "▦", href: projectBase + "/billing" },
+          {
+            label: "Alerts",
+            icon: <Bell size={13} aria-hidden="true" />,
+            href: projectBase + "/alerts",
+          },
+          {
+            label: "Billing",
+            icon: <CreditCard />,
+            href: projectBase + "/billing",
+          },
         ]
       : []),
   ];
@@ -81,23 +125,37 @@ export function DashboardSidebar({
   // their own group instead of between project items.
   const accountItems: NavItem[] = [
     ...(supportStaff
-      ? [{ label: "Support inbox", icon: "✉", href: "/dashboard/support" }]
+      ? [
+          {
+            label: "Support inbox",
+            icon: <Ticket />,
+            href: "/dashboard/support",
+          },
+        ]
       : []),
     {
       label: "Account settings",
-      icon: "⚙",
+      icon: <Settings />,
       href: "/dashboard/account",
       active: pathname.startsWith("/dashboard/account"),
     },
-    { label: "Authenticator", icon: "◇", href: "/dashboard/security" },
-    { label: "Control token", icon: "◎", href: "/dashboard/control-token" },
+    {
+      label: "Authenticator",
+      icon: <ShieldCheck />,
+      href: "/dashboard/security",
+    },
+    {
+      label: "Control token",
+      icon: <KeyRound />,
+      href: "/dashboard/control-token",
+    },
   ];
   function selected(item: NavItem) {
     if (item.active) return true;
     const basePath = item.href.split("#")[0];
     return Boolean(
-      projectPath &&
-      basePath.startsWith(projectPath + "/") &&
+      !item.href.includes("#") &&
+      basePath !== "/dashboard" &&
       (pathname === basePath || pathname.startsWith(basePath + "/")),
     );
   }
@@ -133,9 +191,7 @@ export function DashboardSidebar({
         <span className="auth-mark">
           W<span>.</span>
         </span>
-        <strong>
-          HOOKSTRIDE <small>WORKSPACE</small>
-        </strong>
+        <strong>Hookstride</strong>
       </Link>
       <button
         className="console-mobile-menu"
@@ -146,16 +202,19 @@ export function DashboardSidebar({
         aria-label="Toggle workspace navigation"
         onClick={() => setExpanded((value) => !value)}
       >
-        <span aria-hidden="true">☰</span>{" "}
+        {expanded ? (
+          <X size={18} aria-hidden="true" />
+        ) : (
+          <Menu size={18} aria-hidden="true" />
+        )}
         <span className="mobile-menu-text">Menu</span>
       </button>
-      <span className="side-label">WORKSPACE</span>
       <div className="sidebar-workspace">
-        <span className="workspace-avatar">
+        <span className="workspace-avatar" aria-hidden="true">
           {accountName.slice(0, 1).toUpperCase()}
         </span>
-        <span>
-          {accountName}
+        <span className="hs-workspace-id">
+          <strong>{accountName}</strong>
           <small>{projectName}</small>
         </span>
       </div>
@@ -164,7 +223,12 @@ export function DashboardSidebar({
         aria-label="Workspace navigation"
         id="workspace-navigation"
       >
-        {items.map(renderItem)}
+        <div role="group" aria-labelledby="nav-project-label">
+          <span id="nav-project-label" className="nav-group-label">
+            {projectBase ? "Project" : "Workspace"}
+          </span>
+          {items.map(renderItem)}
+        </div>
         <div role="group" aria-labelledby="nav-account-label">
           <span id="nav-account-label" className="nav-group-label">
             Account

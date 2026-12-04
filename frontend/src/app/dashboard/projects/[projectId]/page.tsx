@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Activity, ArrowUpRight } from "lucide-react";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 
@@ -84,62 +85,32 @@ export default async function ProjectPage({
 
   return (
     <div className="project-overview">
-      <section className="console-hero">
+      <header className="hs-project-header">
         <div>
-          <span className="hero-eyebrow">
-            YOUR WORKSPACE · {project.account_name}
-          </span>
-          <h1>
-            {project.name}
-            <span>.</span>
-          </h1>
+          <div className="hs-project-title">
+            <h1>{project.name}</h1>
+            <span className="hs-project-state" data-active={project.is_active}>
+              <i aria-hidden="true" />
+              {project.is_active ? "Active" : "Inactive"}
+            </span>
+          </div>
           <p>
-            {project.slug} ·{" "}
+            {project.account_name} · {project.slug} ·{" "}
             {(project.role || "member").replace(/^./, (letter) =>
               letter.toUpperCase(),
             )}
           </p>
-          <ProjectIdentifier
-            id={project.id}
-            name={project.name}
-            className="mt-2"
-          />
+          <ProjectIdentifier id={project.id} name={project.name} />
         </div>
-        <div className="hero-side">
-          <span className="pill">
-            <i /> {project.is_active ? "Active project" : "Inactive project"}
-          </span>
-          <Link className="step-link" href="/dashboard">
-            Switch project ↗
+        <div className="hs-project-actions">
+          <Link className="hs-console-action" href={"/dashboard/projects/" + projectId + "/destinations"}>
+            <ArrowUpRight size={16} aria-hidden="true" /> Destinations
+          </Link>
+          <Link className="hs-console-action hs-console-action-primary" href={"/dashboard/projects/" + projectId + "/events"}>
+            <Activity size={16} aria-hidden="true" /> Delivery logs
           </Link>
         </div>
-      </section>
-      <nav className="console-project-nav" aria-label="Project sections">
-        <Link href={"/dashboard/projects/" + projectId + "/destinations"}>
-          Destinations ↗
-        </Link>
-        <Link href={"/dashboard/projects/" + projectId + "/events"}>
-          Delivery logs ↗
-        </Link>
-        <Link href={"/dashboard/projects/" + projectId + "/incoming"}>
-          Incoming webhooks ↗
-        </Link>
-        {["owner", "admin"].includes(project.role ?? "") && (
-          <Link href={"/dashboard/projects/" + projectId + "/team"}>
-            Team ↗
-          </Link>
-        )}
-        {project.role === "owner" && (
-          <Link href={"/dashboard/projects/" + projectId + "/alerts"}>
-            Failure alerts ↗
-          </Link>
-        )}
-        {project.role === "owner" && (
-          <Link href={"/dashboard/projects/" + projectId + "/billing"}>
-            Billing ↗
-          </Link>
-        )}
-      </nav>
+      </header>
       <Suspense
         fallback={
           <p className="workspace-muted" role="status">
