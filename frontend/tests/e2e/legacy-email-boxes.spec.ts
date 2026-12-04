@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { pasteCode } from "../helpers/paste-code";
 
 async function loadBoxes(page: Page, enhanced = true) {
   const [script, template] = await Promise.all([
@@ -62,7 +61,13 @@ test("legacy email boxes advance, allow correction, and verify once on the last 
 test("legacy email boxes distribute a pasted code and keep its leading zero", async ({ page }) => {
   await loadBoxes(page);
   const form = page.locator("#verify-form");
-  await pasteCode(page.getByRole("textbox", { name: "Digit 4 of 8" }), " 0123 4567 ");
+  await page.getByRole("textbox", { name: "Digit 4 of 8" }).evaluate((input) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", " 0123 4567 ");
+    input.dispatchEvent(new ClipboardEvent("paste", {
+      clipboardData: data, bubbles: true, cancelable: true,
+    }));
+  });
   await expect(page.getByRole("textbox", { name: "Digit 1 of 8" })).toHaveValue("0");
   await expect(page.getByRole("textbox", { name: "Digit 8 of 8" })).toHaveValue("7");
   await expect(form).toHaveAttribute("data-code", "01234567");
@@ -73,8 +78,52 @@ test("the actual legacy template allows manual Verify without JavaScript enhance
   await loadBoxes(page, false);
   const form = page.locator("#verify-form");
   await expect(page.locator("[data-email-code-boxes] input").first()).toBeDisabled();
+  await expect(page.getByRole("textbox", { name: "Verification code" })).toHaveAttribute("inputmode", "text");
   await page.getByRole("textbox", { name: "Verification code" }).fill("01234567");
   await page.getByRole("button", { name: "Verify and continue" }).click();
   await expect(form).toHaveAttribute("data-code", "01234567");
   await expect(form).toHaveAttribute("data-attempts", "1");
+});
+
+
+test("legacy email boxes can switch to a text keyboard for an already issued code", async ({ page }) => {
+  await loadBoxes(page);
+  const digit = page.getByRole("textbox", { name: "Digit 1 of 8" });
+  await expect(digit).toHaveAttribute("inputmode", "numeric");
+  await page.getByRole("button", { name: "My code includes letters" }).click();
+  await expect(digit).toHaveAttribute("inputmode", "text");
+  await page.keyboard.type("ABCD2345");
+  await expect(page.locator("#verify-form")).toHaveAttribute("data-code", "ABCD2345");
+});
+
+
+test("legacy MFA can retry the same pasted code after a failed request", async ({ page }) => {
+  const script = await readFile("../apps/controlplane/static/dashboard/pasted-verification.js", "utf8");
+  await page.route("**/fixture-mfa-retry.js", (route) =>
+    route.fulfill({ contentType: "text/javascript", body: script }),
+  );
+  await page.goto("/support");
+  await page.setContent('<form id="mfa-form"><input aria-label="MFA code" data-paste-verification="mfa" required><button type="submit">Verify</button></form><script type="module" src="/fixture-mfa-retry.js"></script>');
+  await page.evaluate(() => {
+    const form = document.querySelector("form")!;
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      form.dataset.attempts = String(Number(form.dataset.attempts || 0) + 1);
+      // mfa-setup.js releases the submission guard after a failed request.
+      delete form.dataset.verificationSubmitting;
+      form.querySelector("button")!.disabled = false;
+    });
+  });
+  const field = page.getByRole("textbox", { name: "MFA code" });
+  const paste = () => field.evaluate((input) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "012345");
+    input.dispatchEvent(new ClipboardEvent("paste", {
+      clipboardData: data, bubbles: true, cancelable: true,
+    }));
+  });
+  await paste();
+  await expect(page.locator("#mfa-form")).toHaveAttribute("data-attempts", "1");
+  await paste();
+  await expect(page.locator("#mfa-form")).toHaveAttribute("data-attempts", "2");
 });
