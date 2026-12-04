@@ -12,6 +12,7 @@ import httpx
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 
+from apps.billing.plan_policy import FEATURE_PLANS
 from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.ingress.secrets import decrypt_secret, encrypt_secret
 from apps.webhooks.security import validate_public_webhook_url
@@ -20,6 +21,7 @@ from .models import ProjectNotificationChannel
 from .transport import post_notification
 
 KINDS = ("slack", "webhook")
+PLAN_FEATURES = {"slack": "slack_alerts", "webhook": "custom_webhook_alerts"}
 
 
 def available_channels(project):
@@ -35,6 +37,10 @@ def available_channels(project):
     return [
         kind for kind in KINDS
         if plan in getattr(settings, f"HOOKSTRIDE_{kind.upper()}_ALERT_PLANS", ())
+        and (
+            not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED
+            or plan in FEATURE_PLANS[PLAN_FEATURES[kind]]
+        )
     ]
 
 

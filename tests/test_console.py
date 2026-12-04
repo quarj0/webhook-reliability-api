@@ -33,7 +33,7 @@ class ConsoleOnboardingTests(TestCase):
             response = self.client.post(reverse(url), payload, secure=True)
         self.assertEqual(response.status_code, 302)
         challenge = EmailChallenge.objects.filter(email=email).latest("created_at")
-        code = re.search(r"code is ([A-Z2-9]{8})", mail.call_args.args[2]).group(1)
+        code = re.search(r"code is ([0-9]{8})\b", mail.call_args.args[2]).group(1)
         return challenge, code
 
     def _verify_code(self, challenge, code):

@@ -79,12 +79,14 @@ class VerificationEmailDeliveryTests(TestCase):
 
     @patch("apps.security.passwordless.httpx.post")
     def test_issued_code_appears_in_both_email_versions(self, post):
-        challenge = issue_code(email="someone@example.com", workspace_name="Example")
+        with patch("apps.security.passwordless.secrets.choice", side_effect="01023456"):
+            challenge = issue_code(email="someone@example.com", workspace_name="Example")
         self.assertIsNotNone(challenge.pk)
         payload = post.call_args.kwargs["json"]
-        match = re.search(r"code is ([A-Z2-9]{8})", payload["text"])
+        match = re.search(r"code is ([0-9]{8})\b", payload["text"])
         self.assertIsNotNone(match)
         code = match.group(1)
+        self.assertEqual(code, "01023456")
         self.assertIn(code, payload["html"])
         self.assertEqual(payload["subject"], "Your Hookstride verification code")
         self.assertNotIn(challenge.code_digest, payload["html"])

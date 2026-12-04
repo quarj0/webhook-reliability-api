@@ -3,6 +3,7 @@ from django.conf import settings
 from django.db.models import Sum
 from django.utils import timezone
 
+from apps.billing.workspace_entitlements import plan_feature_available
 from apps.controlplane.models import BillingRecord
 from apps.webhooks.models import Project
 
@@ -52,7 +53,10 @@ def credit_snapshot(account_id):
         "balance": available_packs(account_id).aggregate(
             total=Sum("remaining", default=0),
         )["total"],
-        "offer": credit_offer(),
+        "offer": (
+            credit_offer() if plan_feature_available(account_id, "paid_notification_credits")
+            else None
+        ),
         "paid_admission_available": paid_admission_available(),
         "project_hour_limit": (
             settings.HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR if paid_admission_available() else None

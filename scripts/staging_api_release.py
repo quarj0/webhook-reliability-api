@@ -101,8 +101,27 @@ def live_source(*, require_healthy=True):
     args = ["ps"] if require_healthy else ["ps", "-a"]
     ids = docker(*args, "--filter", f"label=com.docker.compose.project={PROJECT}",
                  "--filter", "label=com.docker.compose.service=api", "-q").decode().split()
-    require(len(ids) == 1, "Expected one Django staging API.")
-    source = inspect("container", ids[0])
+    sources = []
+    for ident in ids:
+        candidate = inspect("container", ident)
+        labels = candidate["Config"].get("Labels") or {}
+        slot = labels.get(MARKER)
+        # A private slot may inherit the original Coolify Compose labels.
+        if slot in {"blue", "green"} and labels.get("traefik.enable") == "false":
+            name = candidate.get("Name", "").lstrip("/")
+            expected = slot_name(slot)
+            if name == expected:
+                continue
+            # An operator can retain an old slot by stopping it and appending
+            # the exact mktemp suffix. Never ignore an active or public match.
+            archived = re.fullmatch(re.escape(expected) + r"-before-[A-Za-z0-9]{6}", name)
+            binding = {"8000/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(slot_port(slot))}]}
+            if (archived and candidate.get("State", {}).get("Running") is False
+                    and candidate.get("HostConfig", {}).get("PortBindings") == binding):
+                continue
+        sources.append(candidate)
+    require(len(sources) == 1, "Expected one Django staging API.")
+    source = sources[0]
     source_config(source, require_healthy=require_healthy)
     return source
 
