@@ -15,6 +15,12 @@ directory containing the reviewed scripts, on the VPS host:
 sudo python3 -m scripts.staging_webhook_fixture setup --deployments-fenced
 ```
 
+If the private Docker health check timed out before producing a destination URL,
+use `setup --retry-incomplete --deployments-fenced` with the updated scripts.
+It retries transient Docker timeouts for up to 60 seconds and only archives
+an incomplete state directory when no fixture container, fixture route,
+binding, or receipts exist. No route or API slot is cleaned up by this flag.
+
 In the **dev** dashboard, open workspace **Beta**, project
 `49f09150-50ac-456d-a8b2-d5a0878f0677`. Create a dedicated destination named
 `Beta cutover fixture (temporary)` using the URL printed by setup. Leave the

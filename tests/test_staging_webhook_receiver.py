@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import stat
+import subprocess
 import tempfile
 import threading
 import time
@@ -22,6 +23,54 @@ SECRET = "synthetic-fixture-signing-secret"
 
 
 class ReceiverTests(unittest.TestCase):
+    def test_private_health_retries_a_docker_timeout(self):
+        now = [0.0]
+        attempts = []
+
+        def probe(timeout):
+            attempts.append(timeout)
+            if len(attempts) == 1:
+                now[0] += timeout
+                raise subprocess.TimeoutExpired("fixture", timeout)
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        fixture.wait_for_receiver(probe, clock=lambda: now[0], sleep=sleep)
+        self.assertEqual(attempts, [10, 10])
+        self.assertEqual(now[0], 10.5)
+
+    def test_private_health_has_a_total_retry_deadline(self):
+        now = [0.0]
+
+        def probe(timeout):
+            now[0] += timeout
+            raise subprocess.TimeoutExpired("fixture", timeout)
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        with self.assertRaisesRegex(fixture.slots.ReleaseError, "within 60 seconds"):
+            fixture.wait_for_receiver(probe, clock=lambda: now[0], sleep=sleep)
+        self.assertEqual(now[0], 60)
+
+    def test_incomplete_fixture_archiving_never_moves_a_binding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / "beta-receiver"
+            config = state / "config"
+            config.mkdir(parents=True)
+            binding = config / "binding.json"
+            binding.write_text("{}")
+            with patch.object(fixture, "STATE", state), patch.object(fixture, "root_private"):
+                with self.assertRaisesRegex(fixture.slots.ReleaseError, "binding or receipts"):
+                    fixture.archive_incomplete_state()
+                self.assertTrue(binding.exists())
+                binding.unlink()
+                fixture.archive_incomplete_state()
+                self.assertFalse(state.exists())
+                self.assertEqual(len(list(root.glob("beta-receiver-incomplete-*"))), 1)
+
     def test_binding_mount_preserves_group_traversal_under_operator_umask(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(fixture.os, "chown") as own:
             previous = os.umask(0o077)

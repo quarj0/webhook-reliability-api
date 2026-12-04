@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -78,17 +79,40 @@ def prepare_mounts(state):
     return config, journal
 
 
-def setup(tls):
+def wait_for_receiver(check, *, clock=time.monotonic, sleep=time.sleep):
+    deadline = clock() + 60
+    while (remaining := deadline - clock()) > 0:
+        try:
+            check(min(10, remaining))
+            return
+        except (slots.ReleaseError, subprocess.TimeoutExpired):
+            remaining = deadline - clock()
+            if remaining > 0:
+                sleep(min(0.5, remaining))
+    raise slots.ReleaseError("Fixture private health check did not pass within 60 seconds.")
+
+
+def archive_incomplete_state():
+    root_private(STATE)
+    for path in (STATE / "config/binding.json", STATE / "journal/receipts.jsonl"):
+        slots.require(not os.path.lexists(path), "Fixture has a binding or receipts; stop.")
+    backup = STATE.with_name("beta-receiver-incomplete-" + secrets.token_hex(8))
+    slots.require(not os.path.lexists(backup), "Backup path occupied; stop.")
+    STATE.rename(backup)
+
+
+def setup(tls, *, retry_incomplete=False):
     no_pending = not any(
         path.exists() for path in (public.JOURNAL, slots.STATE / "proxy/cutover.pending.json")
     )
     slots.require(public.read_route(public.ROUTE) is None and no_pending,
                   "Use the original staging route and resolve any journal before setup.")
-    slots.require(
-        public.read_route(ROUTE) is None and not STATE.exists(), "Fixture already exists."
-    )
-    slots.require(not slots.docker("ps", "-a", "--filter", f"name=^{FIXTURE}$", "-q").strip(),
+    slots.require(public.read_route(ROUTE) is None, "Fixture route already exists.")
+    slots.require(not slots.docker("ps", "-a", "--filter", f"name={FIXTURE}", "-q").strip(),
                   "Fixture container already exists.")
+    if retry_incomplete and os.path.lexists(STATE):
+        archive_incomplete_state()
+    slots.require(not os.path.lexists(STATE), "Fixture state already exists.")
     slots.check_slot("blue")
     blue = slots.inspect("container", slots.slot_name("blue"))
     image = blue["Image"]
@@ -123,14 +147,9 @@ def setup(tls):
             f"c.request('HEAD',{path!r},headers={{'Host': {slots.HOST!r}}}); "
             "assert c.getresponse().status == 204"
         )
-        for _ in range(8):
-            try:
-                slots.docker("exec", FIXTURE, "python", "-c", code, timeout=3)
-                break
-            except slots.ReleaseError:
-                time.sleep(0.5)
-        else:
-            raise slots.ReleaseError("Fixture did not answer its private health check.")
+        wait_for_receiver(
+            lambda timeout: slots.docker("exec", FIXTURE, "python", "-c", code, timeout=timeout)
+        )
         public.write_route(ROUTE, route)
         opener = public.urllib.request.build_opener(
             public.urllib.request.ProxyHandler({}), public.NoRedirect()
@@ -220,7 +239,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("setup", "bind", "receipts", "remove"))
     parser.add_argument("--deployments-fenced", action="store_true")
+    parser.add_argument("--retry-incomplete", action="store_true")
     args = parser.parse_args()
+    if args.retry_incomplete and args.action != "setup":
+        parser.error("--retry-incomplete is only valid with setup")
     try:
         slots.require(os.geteuid() == 0 and args.deployments_fenced,
                       "Use a private root session and keep ordinary staging deployments paused.")
@@ -238,11 +260,13 @@ def main():
             else:
                 tls = public.topology()
                 if args.action == "setup":
-                    setup(tls)
+                    setup(tls, retry_incomplete=args.retry_incomplete)
                 else:
                     remove(tls)
     except slots.ReleaseError as exc:
         parser.exit(1, str(exc) + "\n")
+    except subprocess.TimeoutExpired:
+        parser.exit(1, "Docker did not respond in time. Inspect staging fixture state privately.\n")
     except (Exception, KeyboardInterrupt):
         parser.exit(1, "Fixture action stopped. Inspect staging fixture state privately.\n")
 
