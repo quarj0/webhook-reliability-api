@@ -152,7 +152,7 @@ export function DashboardSidebar({
     },
   ];
   function selected(item: NavItem) {
-    if (item.active) return true;
+    if (item.active !== undefined) return item.active;
     const basePath = item.href.split("#")[0];
     return Boolean(
       !item.href.includes("#") &&

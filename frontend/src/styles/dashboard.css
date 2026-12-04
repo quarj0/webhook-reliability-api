@@ -207,6 +207,8 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
   background: var(--console-subtle);
 }
 .hs-dashboard .console-main .workspace-table td { border-color: var(--console-border); }
+/* Keep off-screen labels inside each table’s own scroll container. */
+.hs-dashboard .workspace-scroll { position: relative; }
 .hs-dashboard .console-main .workspace-table :is(td, th) :where(a, button):focus-visible { outline-offset: 0; }
 .hs-dashboard .console-main .workspace-field :is(input:not([type=checkbox], [type=radio]), select, textarea) {
   color: var(--console-text);

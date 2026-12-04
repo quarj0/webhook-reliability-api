@@ -235,7 +235,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
 
   const deliveryLogs = "/dashboard/projects/" + projectId + "/events";
-  await page.getByRole("link", { name: "Analytics", exact: true }).click();
+  await projectNavigation.getByRole("link", { name: "Analytics", exact: true }).click();
+  await expect(projectNavigation.getByRole("link", { name: "Analytics", exact: true }))
+    .toHaveAttribute("aria-current", "page");
+  await expect(projectNavigation.locator('a[aria-current="page"]')).toHaveCount(1);
   await expect(
     page.getByRole("heading", { name: "Project delivery totals" }),
   ).toBeVisible();
