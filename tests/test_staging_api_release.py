@@ -122,3 +122,30 @@ def test_live_source_refuses_unrecognized_duplicate_even_with_slot_label(name, e
         pytest.raises(ReleaseError, match="Expected one Django staging API"),
     ):
         live_source()
+
+
+@pytest.mark.parametrize("name,running,enabled,host,excluded", [
+    ("hookstride-staging-api-rehearsal-blue-before-Aa0Bb1", False, "false", "127.0.0.1", True),
+    ("hookstride-staging-api-rehearsal-blue-before-Aa0Bb1", True, "false", "127.0.0.1", False),
+    ("hookstride-staging-api-rehearsal-blue-before-Aa0Bb1", False, "true", "127.0.0.1", False),
+    ("hookstride-staging-api-rehearsal-blue-before-Aa0Bb1", False, "false", "0.0.0.0", False),
+    ("hookstride-staging-api-rehearsal-blue-before-unknown", False, "false", "127.0.0.1", False),
+])
+def test_topology_only_excludes_explicitly_stopped_private_archived_slot(
+    name, running, enabled, host, excluded,
+):
+    source = fixture()
+    archived = fixture()
+    archived["Name"] = "/" + name
+    archived["State"]["Running"] = running
+    archived["Config"]["Labels"].update({MARKER: "blue", "traefik.enable": enabled})
+    archived["HostConfig"] = {"PortBindings": {"8000/tcp": [{"HostIp": host, "HostPort": "18081"}]}}
+    with (
+        patch("scripts.staging_api_release.docker", return_value=b"source archived"),
+        patch("scripts.staging_api_release.inspect", side_effect=[source, archived]),
+    ):
+        if excluded:
+            assert live_source(require_healthy=False) is source
+        else:
+            with pytest.raises(ReleaseError, match="Expected one Django staging API"):
+                live_source(require_healthy=False)
