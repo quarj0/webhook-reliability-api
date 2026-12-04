@@ -13,13 +13,14 @@ for (const input of document.querySelectorAll('[data-paste-verification]')) {
   const kind = input.dataset.pasteVerification;
   const boxes = kind === 'email' ? form.querySelector('[data-email-code-boxes]') : null;
   const cells = boxes ? [...boxes.querySelectorAll('input')] : [];
+  const emailOnly = kind === 'email';
   let lastAutoCode = null;
   function autoVerify(code) {
-    if (!code || code === lastAutoCode || form.dataset.verificationSubmitting === '1') return;
+    if (!code || (emailOnly && code === lastAutoCode) || form.dataset.verificationSubmitting === '1') return;
     queueMicrotask(() => {
-      if (form.dataset.verificationSubmitting === '1' || code === lastAutoCode ||
+      if (form.dataset.verificationSubmitting === '1' || (emailOnly && code === lastAutoCode) ||
           normalized(input.value, kind) !== code || !form.reportValidity()) return;
-      lastAutoCode = code;
+      if (emailOnly) lastAutoCode = code;
       form.requestSubmit();
     });
   }
@@ -52,6 +53,17 @@ for (const input of document.querySelectorAll('[data-paste-verification]')) {
     };
     const fill = code => { cells.forEach((cell, i) => { cell.value = code[i]; }); };
     if (initial) fill(initial);
+    const mode = form.querySelector('[data-email-code-keyboard]');
+    if (mode) {
+      mode.hidden = false;
+      mode.addEventListener('click', () => {
+        const text = mode.getAttribute('aria-pressed') !== 'true';
+        mode.setAttribute('aria-pressed', String(text));
+        cells.forEach(cell => { cell.inputMode = text ? 'text' : 'numeric'; });
+        const next = cells.findIndex(cell => !cell.value);
+        focusCell(next === -1 ? 0 : next);
+      });
+    }
     cells.forEach((cell, index) => {
       cell.addEventListener('focus', () => cell.select());
       cell.addEventListener('input', event => {
