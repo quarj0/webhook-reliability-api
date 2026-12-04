@@ -179,8 +179,6 @@ Run `hookstride --help` for all commands or append `--help` to a command for its
 - If a command is denied, check the selected project, your workspace role, and whether the feature is enabled.
 - If an event is accepted but not delivered, run `hookstride events show EVENT_UUID` to see its attempts. If the API is unavailable, run `hookstride status` or check the service status page.
 
-Never include tokens, signing secrets or private event payloads in a support request.
-
 ## Resources
 
 - [Website](https://hookstride.com)
