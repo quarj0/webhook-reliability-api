@@ -2,6 +2,8 @@ import hashlib
 import hmac
 import http.client
 import json
+import os
+import stat
 import tempfile
 import threading
 import time
@@ -20,6 +22,18 @@ SECRET = "synthetic-fixture-signing-secret"
 
 
 class ReceiverTests(unittest.TestCase):
+    def test_binding_mount_preserves_group_traversal_under_operator_umask(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(fixture.os, "chown") as own:
+            previous = os.umask(0o077)
+            try:
+                config, journal = fixture.prepare_mounts(Path(directory))
+            finally:
+                os.umask(previous)
+            own.assert_any_call(config, 0, fixture.UID)
+            own.assert_any_call(journal, fixture.UID, fixture.UID)
+            self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o750)
+            self.assertEqual(stat.S_IMODE(journal.stat().st_mode), 0o700)
+
     def test_own_exact_staging_path_only(self):
         http = json.loads(fixture.route_config(RUN, {"certResolver": "fixture"}))["http"]
         self.assertEqual(set(http["routers"]), {fixture.FIXTURE})

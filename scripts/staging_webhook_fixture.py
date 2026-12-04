@@ -11,6 +11,7 @@ import secrets
 import shutil
 import stat
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -65,6 +66,18 @@ def meta():
     return cfg
 
 
+def prepare_mounts(state):
+    config = state / "config"
+    config.mkdir(mode=0o750)
+    os.chown(config, 0, UID)
+    # main uses umask 077; chmod is necessary for the container group to traverse the mount.
+    config.chmod(0o750)
+    journal = state / "journal"
+    journal.mkdir(mode=0o700)
+    os.chown(journal, UID, UID)
+    return config, journal
+
+
 def setup(tls):
     no_pending = not any(
         path.exists() for path in (public.JOURNAL, slots.STATE / "proxy/cutover.pending.json")
@@ -82,12 +95,7 @@ def setup(tls):
     slots.require(re.fullmatch(r"sha256:[0-9a-f]{64}", image), "Unexpected staging image ID.")
     run = secrets.token_hex(12)
     STATE.mkdir(mode=0o700)
-    config = STATE / "config"
-    config.mkdir(mode=0o750)
-    os.chown(config, 0, UID)
-    journal = STATE / "journal"
-    journal.mkdir(mode=0o700)
-    os.chown(journal, UID, UID)
+    config, journal = prepare_mounts(STATE)
     (STATE / "run.json").write_text(json.dumps({"run": run, "expires": int(time.time()) + 7200}))
     source = STATE / "receiver.py"
     source.write_bytes(Path(receiver.__file__).read_bytes())
@@ -107,7 +115,10 @@ def setup(tls):
         )
         path = "/_hookstride_fixture/" + run
         code = (
-            "import http.client; "
+            "import http.client, os; "
+            "assert os.getuid() == 24081; "
+            "assert os.access('/fixture/config', os.X_OK); "
+            "assert os.access('/fixture/journal', os.W_OK); "
             "c=http.client.HTTPConnection('127.0.0.1',8000,timeout=2); "
             f"c.request('HEAD',{path!r},headers={{'Host': {slots.HOST!r}}}); "
             "assert c.getresponse().status == 204"
@@ -164,14 +175,30 @@ def bind():
     path = STATE / "config/binding.json"
     slots.require(not path.exists(), "Fixture is already bound.")
     cfg.update(destination=dest, secret=key)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
-    with os.fdopen(fd, "w") as out:
-        os.fchown(out.fileno(), 0, UID)
-        os.fchmod(out.fileno(), 0o640)
-        json.dump(cfg, out)
-        out.flush()
-        os.fsync(out.fileno())
-    print("Fixture bound. The secret was not printed or passed to Docker.")
+    fd, temporary = tempfile.mkstemp(prefix=".binding-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as out:
+            os.fchown(out.fileno(), 0, UID)
+            os.fchmod(out.fileno(), 0o640)
+            json.dump(cfg, out)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, path)
+        try:
+            code = (
+                "import json, os, pathlib; "
+                "assert os.getuid() == 24081; "
+                "d=json.loads(pathlib.Path('/fixture/config/binding.json').read_text()); "
+                f"assert d['run'] == {cfg['run']!r} and d['destination'] == {dest!r} "
+                "and bool(d['secret'])"
+            )
+            slots.docker("exec", FIXTURE, "python", "-c", code, timeout=5)
+        except (Exception, KeyboardInterrupt):
+            path.unlink()
+            raise
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    print("Fixture bound. The receiver can read the binding without logging it.")
 
 
 def remove(tls):
