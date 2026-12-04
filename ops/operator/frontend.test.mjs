@@ -121,7 +121,7 @@ const flatten = node => [node, ...node.children.flatMap(flatten)];
 const findText = (node, text) => flatten(node).find(item => item.textContent === text);
 const field = (node, name) => flatten(node).find(item => item.name === name);
 
-function startDesk({ supervisor = false, ticketData = {}, confirm = () => true } = {}) {
+function startDesk({ supervisor = false, ticketData = {}, confirm = () => true, ticketGate } = {}) {
   const currentTicket = {...ticket,...ticketData};
   const nodes = Object.fromEntries([...deskHtml.matchAll(/\bid="([^"]+)"/g)]
     .map(match => [match[1],new DeskNode("div")]));
@@ -130,7 +130,12 @@ function startDesk({ supervisor = false, ticketData = {}, confirm = () => true }
   const calls = [];
   let denied = false, unavailable = false;
   const notices = [];
+  let now = Date.parse(analytics.as_of), timerIndex = 0;
+  const timers = new Map(), pageEvents = {}, windowEvents = {};
+  class DeskClock extends Date { static now() { return now; } }
   const document = {
+    visibilityState:"visible",
+    addEventListener:(name, listener) => { pageEvents[name] = listener; },
     getElementById:id => nodes[id],
     querySelectorAll:() => tabs,
     createElement:tag => new DeskNode(tag),
@@ -143,9 +148,12 @@ function startDesk({ supervisor = false, ticketData = {}, confirm = () => true }
     *[Symbol.iterator]() { for (const item of this.fields) yield [item.name,item.value]; }
   }
   vm.runInNewContext(deskSource,{
-    document, URLSearchParams, AbortController, Date, FormData:FakeFormData,
+    document, URLSearchParams, AbortController, Date:DeskClock, FormData:FakeFormData,
+    performance:{now:()=>now},
+    setTimeout:(fn, delay) => { const id = ++timerIndex; timers.set(id,{fn,due:now+delay}); return id; },
+    clearTimeout:id => timers.delete(id),
     crypto:{randomUUID:()=>ticketId},
-    window:{confirm,matchMedia:()=>({matches:false})},
+    window:{confirm,matchMedia:()=>({matches:false}),addEventListener:(name,listener)=>{windowEvents[name]=listener;}},
     fetch:async (path,options) => {
       const body = options.body ? JSON.parse(options.body) : null;
       calls.push({path,body});
@@ -169,7 +177,10 @@ function startDesk({ supervisor = false, ticketData = {}, confirm = () => true }
       if (path.startsWith("/api/audit?")) return Response.json({entries:[{
         action_time:analytics.as_of,user_id:"782",object_id:"20A",change_message:"ops:<img src=x onerror=alert(1)>",
       }],next_page:null});
-      if (path === "/api/tickets/"+ticketId) return Response.json(currentTicket);
+      if (path === "/api/tickets/"+ticketId) {
+        if (ticketGate) await ticketGate;
+        return Response.json(currentTicket);
+      }
       return Response.json({tickets:[currentTicket],next_page:null});
     },
   });
@@ -177,6 +188,13 @@ function startDesk({ supervisor = false, ticketData = {}, confirm = () => true }
     nodes,calls,notices,tabs,
     deny:()=>{denied=true;},
     outage:value=>{unavailable=value;},
+    tick(ms) {
+      now += ms;
+      for (const [id,timer] of timers) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+    },
+    visibility(state) { document.visibilityState = state; pageEvents.visibilitychange(); },
+    pageEvent(name) { windowEvents[name](); },
+    activeTimers:()=>timers.size,
     async tab(name) { tabs.find(item => item.dataset.view === name).listeners.click(); await settle(); },
     async openTicket() {
       nodes["desk-list"].querySelector("button").listeners.click();
@@ -288,6 +306,50 @@ test("desk only shows recent customer activity on an active in-app ticket", asyn
   const app = startDesk({ticketData:{status:"open",in_app:true,email_required:false,customer_presence:"recent"}});
   await settle(); await app.openTicket();
   assert.ok(findText(app.nodes["desk-detail"],"Customer recently opened this ticket"));
+});
+
+test("desk expires recent activity without polling and does not restore it on tab return", async () => {
+  const app = startDesk({ticketData:{in_app:true,email_required:false,customer_presence:"recent"}});
+  await settle(); await app.openTicket();
+  const detail = app.nodes["desk-detail"];
+  const requestCount = app.calls.length;
+  assert.ok(findText(detail,"Customer recently opened this ticket"));
+  app.tick(9_999);
+  assert.ok(findText(detail,"Customer recently opened this ticket"));
+  app.tick(1);
+  assert.ok(findText(detail,"Unknown"));
+  assert.equal(app.calls.length,requestCount);
+  await app.openTicket();
+  assert.ok(findText(detail,"Customer recently opened this ticket"));
+  app.visibility("hidden");
+  app.visibility("visible");
+  assert.ok(findText(detail,"Unknown"));
+  assert.equal(app.activeTimers(),0);
+  await app.openTicket();
+  app.pageEvent("pagehide");
+  app.pageEvent("pageshow");
+  assert.ok(findText(detail,"Unknown"));
+  await app.openTicket();
+  await app.tab("audit");
+  assert.equal(app.activeTimers(),0);
+});
+
+test("desk never lights up a stale or backgrounded detail response", async () => {
+  for (const background of [false,true]) {
+    let release;
+    const ticketGate = new Promise(resolve => { release = resolve; });
+    const app = startDesk({ticketData:{in_app:true,email_required:false,customer_presence:"recent"},ticketGate});
+    await settle();
+    const pending = app.openTicket();
+    if (background) {
+      app.visibility("hidden");
+      app.visibility("visible");
+    } else app.tick(12_000);
+    release();
+    await pending;
+    assert.ok(findText(app.nodes["desk-detail"],"Unknown"));
+    assert.equal(app.activeTimers(),0);
+  }
 });
 
 test("operator activity details use only existing audit list data, as escaped text", async () => {
