@@ -53,8 +53,9 @@ test("wrong invite email is not expired and offers account switching", async ({
   });
   await page.goto(path);
   await page.getByRole("button", { name: "Accept invitation" }).click();
-  await expect(page.getByRole("alert")).toContainText("different email");
-  await expect(page.getByRole("alert")).not.toContainText("expired");
+  const feedback = page.getByRole("alert").and(page.locator(".hs-invite-feedback"));
+  await expect(feedback).toContainText("different email");
+  await expect(feedback).not.toContainText("expired");
   expect(logout).toBe(0);
   await page
     .getByRole("button", { name: "Sign out and use the invited email" })
