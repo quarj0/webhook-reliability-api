@@ -47,7 +47,7 @@ from .diagnostics import (
 )
 from .intents import canned_answer, usage_policy_answer
 from .knowledge import retrieve
-from .lifecycle import conflicting_handover, lock_staff_ticket
+from .lifecycle import lock_staff_ticket, reopen_staff_ticket, staff_update_problem
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .policy import (
     AUTH_HEADER_CREDENTIAL_RE,
@@ -775,6 +775,15 @@ class StaffTicketInput(serializers.Serializer):
     )
     note = serializers.CharField(max_length=4000, required=False)
     reply = serializers.BooleanField(default=False)
+    version = serializers.DateTimeField(required=False)
+    reopen_reason = serializers.CharField(max_length=400, required=False)
+
+    def validate(self, data):
+        if "reopen_reason" in data and set(self.initial_data) != {"version", "reopen_reason"}:
+            raise serializers.ValidationError(
+                "Reopening requires a version and cannot be combined with another ticket update."
+            )
+        return data
 
 
 class StaffTicketDetailView(APIView):
@@ -830,8 +839,19 @@ class StaffTicketDetailView(APIView):
             ticket = lock_staff_ticket(ticket.pk)
             if ticket is None:
                 raise PermissionDenied("Ticket unavailable.")
-            if conflicting_handover(ticket, data.get("status")):
-                return Response({"detail": "Another active ticket handles this chat."}, status=409)
+            reopen_reason = (
+                safe_text(data["reopen_reason"]) if "reopen_reason" in data else None
+            )
+            if reopen_reason is not None and ticket.updated_at != data["version"]:
+                return Response({"detail": "Ticket changed. Reload before saving."}, status=409)
+            problem = staff_update_problem(
+                ticket, data.get("status"), reopening=reopen_reason is not None
+            )
+            if problem:
+                return Response({"detail": problem}, status=409)
+            if reopen_reason is not None:
+                reopen_staff_ticket(ticket, request.user, reopen_reason)
+                return Response({"reference": ticket.reference, "status": ticket.status})
             if "status" in data and ticket.status != data["status"]:
                 previous_status = ticket.status
                 ticket.status = data["status"]

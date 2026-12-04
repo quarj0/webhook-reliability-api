@@ -7,7 +7,7 @@ const el = (tag, text, className) => {
 };
 const time = value => value ? new Date(value).toLocaleString("en-GB", {timeZone:"UTC"}) + " UTC" : "—";
 const label = value => String(value ?? "—").replaceAll("_", " ");
-const statusOptions = ["open", "in_progress", "resolved", "closed"];
+const activeStatuses = ["open", "in_progress"];
 const priorityOptions = ["normal", "high", "urgent"];
 const list = $("desk-list"), detail = $("desk-detail"), message = $("desk-message");
 let view = "tickets", page = 1, next = null, filters = new URLSearchParams();
@@ -80,10 +80,18 @@ function entry(title, subtitle, fn) {
 function ticketEntry(t) {
   return entry(t.subject, t.reference + " · " + label(t.status) + " · " + label(t.priority) + " · " + label(t.category) + " · " + (t.assigned_to_me ? "Mine" : t.assigned_to ? "Assigned" : "Unassigned") + (t.recovery_state ? " · Recovery: " + label(t.recovery_state) : ""), () => inspect("tickets/" + t.id, renderTicket));
 }
+function renderAudit(item) {
+  detailController?.abort();
+  activeDetail = null;
+  detail.replaceChildren(el("h2", "Operator activity entry"));
+  empty(detail, "Read-only audit metadata. Customer messages and sensitive records are not shown here.");
+  rows(detail, [["Action", item.change_message], ["Occurred", time(item.action_time)], ["Staff ID", item.user_id], ["Record reference", item.object_id]]);
+  if (window.matchMedia("(max-width: 850px)").matches) detail.scrollIntoView({block:"start"});
+}
 function resetDetail() {
   detailController?.abort();
   activeDetail = null;
-  detail.replaceChildren(el("p", "Select a record to inspect.", "muted"));
+  detail.replaceChildren(el("p", view === "audit" ? "Select an activity entry to view its audit metadata." : "Select a record to inspect.", "muted"));
 }
 function setView(newView) {
   if (saving || denied) return;
@@ -118,7 +126,7 @@ async function loadList() {
     for (const item of items) {
       if (view === "tickets") list.append(ticketEntry(item));
       else if (view === "customers") list.append(entry(item.name, item.slug + " · " + (item.active ? "Enabled" : "Disabled"), () => inspect("customers/" + item.id, renderCustomer)));
-      else block(list, item.change_message, time(item.action_time) + " · Staff ID " + item.user_id + " · Record " + item.object_id);
+      else list.append(entry(item.change_message, time(item.action_time) + " · Staff ID " + item.user_id, () => renderAudit(item)));
     }
     if (!items.length) empty(list, "No matching records.");
     next = data.next_page;
@@ -164,97 +172,219 @@ function select(name, options, value) {
   wrapper.append(field);
   return wrapper;
 }
+function ticketForm(kind, title, help) {
+  const form = el("form", undefined, "desk-update desk-ticket-form");
+  form.dataset.ticketAction = kind;
+  form.append(el("h4", title));
+  if (help) empty(form, help);
+  return form;
+}
+
+function ticketText(form, name, title, maxLength = 4000) {
+  const field = el("textarea");
+  field.name = name; field.required = true; field.rows = 4; field.maxLength = maxLength;
+  const wrapper = el("label", title);
+  wrapper.append(field);
+  form.append(wrapper);
+  return field;
+}
+
+function ticketAction(t, form, title, build, {primary = false, draft = ""} = {}) {
+  const button = el("button", title, primary ? "primary" : "secondary");
+  button.type = "submit";
+  const feedback = el("p", undefined, "muted");
+  feedback.setAttribute("role", "status");
+  form.append(button, feedback);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (saving || denied || activeDetail !== "tickets/" + t.id) return;
+    feedback.textContent = "";
+    const body = build(new FormData(form), feedback);
+    if (!body) return;
+    const preserved = {};
+    for (const field of detail.querySelectorAll("textarea")) {
+      if (field.name !== draft && field.value) preserved[field.name] = field.value;
+    }
+    const controls = [...detail.querySelectorAll("input"), ...detail.querySelectorAll("select"),
+      ...detail.querySelectorAll("textarea"), ...detail.querySelectorAll("button")];
+    const wasDisabled = controls.map(field => field.disabled);
+    saving = true;
+    for (const field of controls) field.disabled = true;
+    feedback.textContent = "Saving…";
+    try {
+      await api("tickets/" + t.id, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({version:t.updated_at,...body})});
+      if (denied) return;
+      await inspect("tickets/" + t.id, renderTicket);
+      for (const field of detail.querySelectorAll("textarea")) {
+        if (Object.hasOwn(preserved, field.name)) field.value = preserved[field.name];
+      }
+      if (view === "tickets") await loadList();
+      if (!denied) notice({
+        reply:"Customer reply submitted.", note:"Internal note added.", reopen:"Ticket reopened.",
+        status:"Ticket status updated.", settings:"Priority and assignment updated.",
+        recovery:"Recovery triage updated.",
+      }[form.dataset.ticketAction] || "Ticket updated.");
+    } catch (error) {
+      if (!denied) {
+        feedback.textContent = error.message + " If the result is uncertain, reload before retrying.";
+        detail.append(action("Reload ticket", () => inspect("tickets/" + t.id, renderTicket)));
+      }
+    } finally {
+      saving = false;
+      if (!denied) controls.forEach((field, index) => { field.disabled = wasDisabled[index]; });
+    }
+  });
+  detail.append(form);
+}
+
 function renderTicket(t) {
+  const terminal = ["resolved", "closed"].includes(t.status);
+  const recentlyActive = t.in_app && !t.email_required && !terminal && t.customer_presence === "recent";
   detail.append(el("p", t.reference, "muted"), el("h2", t.subject));
-  rows(detail, [["Customer",t.email],["Channel",t.email_required ? "Email follow-up required" : t.in_app ? "In-app support" : "Email"],["Category",label(t.category)],["Status",label(t.status)],["Satisfaction",t.satisfaction == null ? "Not rated" : t.satisfaction + "/5"],["Priority",label(t.priority)],["Assignment",t.assigned_to_me ? "Assigned to you" : t.assigned_to ? "Staff ID " + t.assigned_to : "Unassigned"],["Opened",time(t.created_at)],["Updated",time(t.updated_at)]]);
+  rows(detail, [
+    ["Customer", t.email],
+    ["Channel", t.email_required ? "Email follow-up required" : t.in_app ? "In-app support" : "Email"],
+    ["Ticket activity", recentlyActive ? "Customer recently opened this ticket" : "Unknown"],
+    ["Category", label(t.category)], ["Status", label(t.status)], ["Priority", label(t.priority)],
+    ["Assignment", t.assigned_to_me ? "Assigned to you" : t.assigned_to ? "Staff ID " + t.assigned_to : "Unassigned"],
+    ["Opened", time(t.created_at)], ["Updated", time(t.updated_at)],
+  ]);
   const links = el("div", undefined, "desk-actions");
   if (t.account_id) links.append(action("Open workspace", () => inspect("customers/" + t.account_id, renderCustomer)));
   if (t.project_id) links.append(action("Investigate project", () => inspect("projects/" + t.project_id, renderProject)));
   links.append(action("Refresh conversation", () => inspect("tickets/" + t.id, renderTicket)));
   detail.append(links);
-  heading(detail,"Customer issue"); block(detail,"Request",t.description);
-  heading(detail,"Responses & internal notes");
-  if (t.notes_truncated) empty(detail,"Showing the latest 50 notes.");
-  if (!t.notes.length) empty(detail,"No notes yet.");
-  for (const n of t.notes) block(detail,(n.customer ? "Customer message" : n.public ? "Staff reply" : "Internal note") + " · " + time(n.created_at),n.content);
-  const history = el("details"); history.append(el("summary","Attached support conversation"));
-  if (t.conversation_truncated) empty(history,"Showing the latest 40 messages.");
-  if (!t.conversation.length) empty(history,"No conversation attached.");
-  for (const m of t.conversation) block(history,label(m.role) + " · " + time(m.created_at),m.content);
+
+  heading(detail, "Customer issue");
+  block(detail, "Request", t.description);
+  heading(detail, "Conversation");
+  if (t.notes_truncated) empty(detail, "Showing the latest 50 entries.");
+  if (!t.notes.length) empty(detail, "No replies or internal notes yet.");
+  for (const n of t.notes) block(detail, (n.customer ? "Customer message" : n.public ? "Customer-facing staff reply" : "Internal note · Staff only") + " · " + time(n.created_at), n.content);
+  const history = el("details"); history.append(el("summary", "Attached support conversation"));
+  if (t.conversation_truncated) empty(history, "Showing the latest 40 messages.");
+  if (!t.conversation.length) empty(history, "No conversation attached.");
+  for (const m of t.conversation) block(history, label(m.role) + " · " + time(m.created_at), m.content);
   detail.append(history);
-  heading(detail,"Update ticket");
-  const form = el("form",undefined,"desk-update");
-  form.append(select("status",statusOptions,t.status),select("priority",priorityOptions,t.priority));
-  if (!t.assigned_to || t.assigned_to_me) form.append(select("assignment",["keep", t.assigned_to_me ? "release" : "claim"],"keep"));
+
+  heading(detail, "Customer satisfaction");
+  if (!t.in_app) empty(detail, "Email support tickets do not collect satisfaction ratings.");
+  else {
+    rows(detail, [["In-app rating", t.satisfaction == null ? "Not rated" : t.satisfaction + "/5"]]);
+    empty(detail, terminal
+      ? "Signed-in customers can leave one rating from 1 to 5 on a resolved or closed in-app ticket."
+      : "A signed-in customer can rate the in-app ticket once it is resolved or closed.");
+  }
+
+  heading(detail, "Messages");
+  if (!terminal) {
+    const reply = ticketForm("reply", "Reply to customer");
+    const channel = t.in_app ? select("channel", ["in_app", "email_required"], t.email_required ? "email_required" : "in_app") : null;
+    const delivery = el("p", undefined, "muted");
+    const deliveryText = () => {
+      delivery.textContent = channel?.querySelector("select").value === "in_app"
+        ? "Posts to the in-app ticket and emails a full copy to the customer."
+        : "Emails the full reply to the customer. It remains available to staff on this ticket.";
+    };
+    if (channel) {
+      reply.append(channel);
+      channel.querySelector("select").addEventListener("change", deliveryText);
+    }
+    deliveryText(); reply.append(delivery);
+    const replyText = ticketText(reply, "customer_reply", "Customer reply");
+    ticketAction(t, reply, "Send customer reply", (values, feedback) => {
+      const text = replyText.value.trim();
+      if (!text) { feedback.textContent = "Enter a customer reply first."; return; }
+      const viaApp = t.in_app && values.get("channel") === "in_app";
+      if (!window.confirm(viaApp
+        ? "Send this reply in the app and email a full copy to the customer?"
+        : "Email this reply to the customer?")) return;
+      const body = {note:text,reply:true};
+      if (t.in_app && (values.get("channel") === "email_required") !== t.email_required) body.email_required = !viaApp;
+      return body;
+    }, {primary:true, draft:"customer_reply"});
+  } else empty(detail, "Reopen this ticket before sending a customer reply.");
+
+  if (t.status !== "closed") {
+    const note = ticketForm("note", "Add internal note", "Staff only. This does not message or notify the customer.");
+    const noteText = ticketText(note, "internal_note", "Internal note");
+    ticketAction(t, note, "Add internal note", (_values, feedback) => {
+      const text = noteText.value.trim();
+      if (!text) { feedback.textContent = "Enter an internal note first."; return; }
+      return {note:text,reply:false};
+    }, {draft:"internal_note"});
+  } else empty(detail, "Closed tickets are read-only until reopened.");
+
+  heading(detail, "Ticket status");
+  if (terminal) {
+    empty(detail, t.status === "resolved" ? "The issue is marked solved." : "The ticket is closed. Keep a record of why it needs more work before reopening.");
+    const reopen = ticketForm("reopen", "Reopen ticket", "Give a staff-only reason. The reason is kept with the ticket for audit.");
+    const reason = ticketText(reopen, "reopen_reason", "Reason for reopening", 400);
+    ticketAction(t, reopen, "Reopen ticket", (_values, feedback) => {
+      const text = reason.value.trim();
+      if (!text || text.length > 400) { feedback.textContent = "Enter a reopening reason of up to 400 characters."; return; }
+      if (!window.confirm("Reopen this ticket and notify the customer of the status change? Your reason remains internal.")) return;
+      return {reopen_reason:text};
+    }, {draft:"reopen_reason"});
+    if (t.status === "resolved") {
+      const close = ticketForm("status", "Close resolved ticket", "Close the record when no more follow-up is needed.");
+      ticketAction(t, close, "Close ticket", () => {
+        if (!window.confirm("Close this resolved ticket and notify the customer?")) return;
+        return {status:"closed"};
+      });
+    }
+  } else {
+    const status = ticketForm("status", "Change ticket status", "Resolve when the issue is solved. Close when work is ending without marking it solved. Status changes notify the customer.");
+    status.append(select("status", [...activeStatuses, "resolved", "closed"], t.status));
+    ticketAction(t, status, "Change status", (values, feedback) => {
+      const value = values.get("status");
+      if (!value || value === t.status) { feedback.textContent = "Choose a different status."; return; }
+      if (!window.confirm("Set this ticket to " + label(value) + " and notify the customer?")) return;
+      return {status:value};
+    });
+  }
+
+  if (t.status === "closed") return;
+  heading(detail, "Ticket management");
+  const settings = ticketForm("settings", "Priority and assignment", "Urgent: active security issue or broad outage. High: an important workflow is blocked. Normal: routine requests and general questions.");
+  settings.append(select("priority", priorityOptions, t.priority));
+  if (!t.assigned_to || t.assigned_to_me) settings.append(select("assignment", ["keep", t.assigned_to_me ? "release" : "claim"], "keep"));
   const targets = (t.operators || []).filter(u => String(u.id) !== String(t.assigned_to));
   if (targets.length) {
     const transfer = el("select"); transfer.name = "assignee_id";
-    const keep = el("option","Keep current assignment"); keep.value = ""; transfer.append(keep);
-    for (const user of targets) { const option = el("option",user.email); option.value = user.id; transfer.append(option); }
-    const field = el("label","Transfer ticket to"); field.append(transfer); form.append(field);
+    const keep = el("option", "Keep current assignment"); keep.value = ""; transfer.append(keep);
+    for (const user of targets) { const option = el("option", user.email); option.value = user.id; transfer.append(option); }
+    const field = el("label", "Transfer ticket to"); field.append(transfer); settings.append(field);
   }
-  if (["account","security"].includes(t.category)) {
-    heading(detail,"Account recovery triage");
-    empty(detail,"Never request passwords, OTPs or recovery codes. Verify independent ownership evidence through established contacts; email alone is insufficient. This workflow cannot reset MFA.");
-    rows(detail,[["Recovery stage",label(t.recovery_state || "not started")]]);
-    if (t.assigned_to_me || t.can_review_recovery) form.append(select("recovery_state",["keep","awaiting_evidence",...(t.can_review_recovery ? ["review_required","declined"] : [])],"keep"));
-  }
-  const channel = t.in_app ? select("channel",["in_app","email_required"],t.email_required ? "email_required" : "in_app") : null;
-  if (channel) form.append(channel);
-  const note = el("textarea"); note.name = "note"; note.rows = 4; note.maxLength = 4000;
-  const noteLabel = el("label","Message or internal note"); noteLabel.append(note);
-  const check = el("input"); check.type = "checkbox"; check.name = "reply";
-  const checkLabel = el("label",undefined,"desk-check");
-  const replyLabel = el("span",!t.in_app || t.email_required ? "Send reply by email" : "Send public reply (in-app; email notification)");
-  checkLabel.append(check,replyLabel);
-  if (channel) channel.querySelector("select").addEventListener("change",event => {
-    replyLabel.textContent = event.target.value === "email_required" ? "Send reply by email" : "Send public reply (in-app; email notification)";
-  });
-  const save = el("button","Save ticket update","primary"); save.type = "submit";
-  const feedback = el("p",undefined,"muted"); feedback.setAttribute("role","status");
-  form.append(noteLabel,checkLabel,save,feedback);
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (saving || denied || activeDetail !== "tickets/" + t.id) return;
-    const values = new FormData(form);
-    const body = {version:t.updated_at,status:values.get("status"),priority:values.get("priority"),reply:check.checked};
-    if (note.value.trim()) body.note = note.value.trim();
+  ticketAction(t, settings, "Save priority and assignment", (values, feedback) => {
+    const body = {};
+    const priority = values.get("priority");
+    if (priority && priority !== t.priority) body.priority = priority;
     if (["claim","release"].includes(values.get("assignment"))) body.assignment = values.get("assignment");
     if (values.get("assignee_id")) {
       if (body.assignment) { feedback.textContent = "Choose either a transfer or claim/release."; return; }
       body.assignment = "transfer"; body.assignee_id = values.get("assignee_id");
       if (!window.confirm("Transfer this ticket to the selected operator?")) return;
     }
-    if (values.get("recovery_state") && values.get("recovery_state") !== "keep") {
-      body.recovery_state = values.get("recovery_state");
-      if (!body.note || body.reply) { feedback.textContent = "Add a private recovery triage note."; return; }
-    }
-    if (t.in_app && (values.get("channel") === "email_required") !== t.email_required) {
-      body.email_required = values.get("channel") === "email_required";
-      if (!body.reply || !body.note) { feedback.textContent = "Explain the channel change in a public reply."; return; }
-    }
-    if (body.reply && !body.note) { feedback.textContent = "Enter a customer reply first."; return; }
-    if ((body.reply || body.status !== t.status) && !window.confirm("This update will notify the customer by email. Continue?")) return;
-    saving = true;
-    for (const field of form.elements) field.disabled = true;
-    feedback.textContent = "Saving…";
-    try {
-      await api("tickets/" + t.id,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-      if (denied) return;
-      await inspect("tickets/" + t.id,renderTicket);
-      if (view === "tickets") await loadList();
-      if (!denied) notice("Ticket updated.");
-    } catch (error) {
-      if (!denied) {
-        feedback.textContent = error.message + " If the result is uncertain, reload before retrying.";
-        detail.append(action("Reload ticket",() => inspect("tickets/" + t.id,renderTicket)));
-      }
-    } finally {
-      saving = false;
-      if (!denied) for (const field of form.elements) field.disabled = false;
-    }
+    if (!Object.keys(body).length) { feedback.textContent = "No priority or assignment change selected."; return; }
+    return body;
   });
-  detail.append(form);
+
+  if (["account","security"].includes(t.category)) {
+    heading(detail, "Account recovery triage");
+    empty(detail, "Never request passwords, verification codes or recovery codes. Verify ownership independently through established account contacts; a matching email alone is not enough. This support desk cannot reset MFA.");
+    rows(detail, [["Recovery stage", label(t.recovery_state || "not started")]]);
+    if (t.assigned_to_me || t.can_review_recovery) {
+      const recovery = ticketForm("recovery", "Record a recovery step", "Document which verification steps were completed, without including credentials or private evidence.");
+      recovery.append(select("recovery_state", ["keep","awaiting_evidence",...(t.can_review_recovery ? ["review_required","declined"] : [])], "keep"));
+      const recoveryText = ticketText(recovery, "recovery_note", "Internal recovery note");
+      ticketAction(t, recovery, "Save recovery triage", (values, feedback) => {
+        const stage = values.get("recovery_state"), text = recoveryText.value.trim();
+        if (!stage || stage === "keep" || !text) { feedback.textContent = "Choose a recovery stage and add an internal triage note."; return; }
+        return {recovery_state:stage,note:text,reply:false};
+      }, {draft:"recovery_note"});
+    }
+  }
 }
 function renderAnnouncements(data) {
   detail.replaceChildren(el("h2","Customer communications"));
