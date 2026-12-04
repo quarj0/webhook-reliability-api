@@ -672,8 +672,31 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toBeVisible();
   await page.reload();
   await expect(currency.getByRole("radio", { name: /^USD/ })).toBeChecked();
-  const renewalOptIn = page.getByRole("checkbox", { name: /Automatically renew every 30 days/ });
-  if (await renewalOptIn.count()) await expect(renewalOptIn).not.toBeChecked();
+  const offers = page.getByRole("region", { name: "Upgrade", exact: true });
+  await expect(offers.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
+  await expect(offers.getByRole("heading", { name: "Flex", exact: true })).toBeVisible();
+  const flexOffer = offers.getByRole("article").filter({
+    has: page.getByRole("heading", { name: "Flex", exact: true }),
+  });
+  await expect(flexOffer.locator(".billing-offer-price")).toContainText(/\/ [\d,]+ event credits/);
+  const examples = flexOffer.getByText("Buying more Flex credits", { exact: true });
+  await examples.click();
+  await expect(flexOffer.getByText(/buy one prepaid bundle at a time/i)).toBeVisible();
+  await expect(flexOffer.locator("dl[aria-label='Example totals for repeat purchases'] > div")).toHaveCount(4);
+  await expect(flexOffer.getByRole("button", { name: /Buy credits/ })).toHaveCount(1);
+  await examples.click();
+  await expect(offers.getByText("Configured resource allowances")).toHaveCount(0);
+  await expect(offers.getByText(/Only limits reported/i)).toHaveCount(0);
+  await expect(offers.getByText(/Active projects \(workspace\)/)).toHaveCount(0);
+  await expect(offers.getByText(/By continuing, you agree/)).toBeVisible();
+  const renewalOptIn = offers.getByRole("checkbox", { name: /Automatically renew every 30 days/ });
+  if (await renewalOptIn.count()) {
+    await expect(offers.getByText(/Optional\. .* per renewal with an eligible card/)).toBeVisible();
+    await expect(renewalOptIn).not.toBeChecked();
+    await renewalOptIn.check();
+    await expect(renewalOptIn).toBeChecked();
+    await renewalOptIn.uncheck();
+  }
   let checkoutBody: unknown;
   await page.route("**/billing/checkout", async (route) => {
     checkoutBody = route.request().postDataJSON();
@@ -708,15 +731,26 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
       page.getByText("Test checkout unavailable", { exact: true }),
     ).toBeVisible();
   }
-  for (const width of [320, 390, 768, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth - innerWidth,
-      ),
-      "Actual billing overflow at " + width,
-    ).toBeLessThanOrEqual(3);
+  const originalBillingTheme = await page.evaluate(() => document.documentElement.dataset.theme);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    for (const width of [320, 390, 768, 1366]) {
+      await page.setViewportSize({ width, height: 768 });
+      await expect(offers.getByText("Estimated · charged GHS 99.00")).toBeVisible();
+      await expect(checkout).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+        "Actual billing overflow in " + theme + " at " + width,
+      ).toBeLessThanOrEqual(3);
+      expect(await offers.locator(".billing-plan-row").evaluateAll((rows) =>
+        rows.every((row) => row.scrollWidth <= row.clientWidth + 2)
+      ), "Billing offer row overflows its container").toBe(true);
+    }
   }
+  await page.evaluate((value) => {
+    if (value) document.documentElement.dataset.theme = value;
+    else delete document.documentElement.dataset.theme;
+  }, originalBillingTheme);
   await page.setViewportSize({ width: 1440, height: 1000 });
 
   await page.getByRole("link", { name: "Team", exact: true }).click();
