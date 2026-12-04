@@ -8,6 +8,7 @@ from uuid import UUID
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
+from .billing_catalog import catalog_defaults
 from .db_url import parse_postgres_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -373,7 +374,10 @@ WEBHOOK_RECONCILE_INTERVAL_SECONDS = env_optional_int(
 WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 500)
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
-CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 50000)
+_catalog_default_quota, HOOKSTRIDE_DIRECT_PLANS = catalog_defaults()
+CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int(
+    "CONTROL_DEFAULT_EVENT_QUOTA", _catalog_default_quota,
+)
 # Deployment-only emergency/cutover guard; never disables payment verification.
 HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED = env_optional_bool(
     "HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED", False,
@@ -412,28 +416,11 @@ for _project_limit in (HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT, HOOKSTRIDE_FLEX_ACT
     if _project_limit is not None and _project_limit < 1:
         raise ImproperlyConfigured("Paid active project limits must be positive or blank.")
 
-# Hookstride launch pricing is non-secret configuration. Currency is GHS,
-# amounts are in pesewas and payments are prepaid through Paystack.
-# Team is a 30-day pass; Flex credits are consumed per accepted event.
+# Preserve the legacy Free offer independently of custom workspace quotas.
 HOOKSTRIDE_FREE_PLAN = {
-    "code": "free", "monthly_event_quota": CONTROL_DEFAULT_EVENT_QUOTA, "currency": "GHS",
-}
-HOOKSTRIDE_DIRECT_PLANS = {
-    "team": {
-        "amount_minor": 19900,
-        "currency": "GHS",
-        "monthly_event_quota": 250000,
-        "billing_kind": "period",
-        "description": "250,000 event units per 30-day prepaid period.",
-    },
-    "flex": {
-        "amount_minor": 3000,
-        "currency": "GHS",
-        "monthly_event_quota": None,
-        "billing_kind": "credits",
-        "credits_per_purchase": 25000,
-        "description": "25,000 prepaid event credits with no automatic renewal.",
-    },
+    "code": "free",
+    "monthly_event_quota": 1000,
+    "currency": "GHS",
 }
 CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = env_optional_int(
     "CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS", 90

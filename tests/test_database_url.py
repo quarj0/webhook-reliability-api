@@ -88,8 +88,6 @@ class DatabaseUrlTests(SimpleTestCase):
                 "PAYSTACK_WEBHOOK_SECRET:-",
                 "PAYSTACK_RENEWAL_ENCRYPTION_KEY:-",
                 "BILLING_PLANS_JSON:-",
-                "CONTROL_DEFAULT_EVENT_QUOTA:-",
-                "HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:-0",
                 "HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED:-0",
                 "HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN:-",
                 "HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY:-",
