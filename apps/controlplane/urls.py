@@ -33,6 +33,7 @@ from apps.ingress.control_api import (
     IncomingBindingsView,
     IncomingRegistrationKeysView,
     IncomingRegistrationRevokeView,
+    IncomingRouteConditionsView,
     IncomingRoutesView,
     IncomingSourceSecretView,
     IncomingSourcesView,
@@ -210,6 +211,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/incoming/routes/",
         IncomingRoutesView.as_view(),
         name="control-incoming-routes",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/routes/<uuid:route_id>/conditions/",
+        IncomingRouteConditionsView.as_view(),
+        name="control-incoming-route-conditions",
     ),
     path(
         "projects/<uuid:project_id>/incoming/bindings/",

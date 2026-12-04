@@ -17,7 +17,11 @@ def advanced_route_available(source):
     if source.uses_go:
         return (
             settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED
-            and source.go_managed and source.provider == "custom"
+            and (
+                source.provider == "shopify"
+                or (source.go_managed and source.provider == "custom")
+            )
+            and not source.reference_path
             and source.routing == "rules"
             and str(source.project_id) == settings.GO_DASHBOARD_PROJECT_ID.lower()
         )

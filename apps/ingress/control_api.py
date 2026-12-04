@@ -111,6 +111,16 @@ class RouteInput(serializers.Serializer):
         return attrs
 
 
+class RouteConditionsInput(serializers.Serializer):
+    conditions = serializers.JSONField()
+
+    def validate_conditions(self, value):
+        try:
+            return validate_conditions(value)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+
 class BindingInput(serializers.Serializer):
     source = serializers.UUIDField()
     endpoint = serializers.UUIDField()
@@ -395,6 +405,43 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
             {"id": str(route.pk), "conditions": route.conditions},
             status=status.HTTP_201_CREATED,
         )
+
+
+class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=RouteConditionsInput, responses={200: dict})
+    def patch(self, request, project_id, route_id):
+        project = _project(request, project_id, write=True)
+        serializer = RouteConditionsInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            with transaction.atomic():
+                lock_ingress_capacity(project)
+                route = get_object_or_404(
+                    EventRoute.objects.select_for_update(of=("self",)).select_related("source"),
+                    pk=route_id,
+                    source__project=project,
+                    endpoint__project=project,
+                    is_active=True,
+                )
+                if not route.source.uses_go or not advanced_route_available(route.source):
+                    raise ValidationError({
+                        "conditions": "Advanced conditions are unavailable for this source.",
+                    })
+                if route.match_path or route.match_value:
+                    raise ValidationError({
+                        "conditions": "Choose advanced or legacy matching, not both.",
+                    })
+                if route.source.provider == "shopify" and route.event_pattern not in (
+                    "*", "shopify.event",
+                ):
+                    raise ValidationError({
+                        "event_pattern": "Use * or shopify.event for Shopify routing.",
+                    })
+                route.conditions = serializer.validated_data["conditions"]
+                route.save(update_fields=["conditions"])
+        except IntegrityError:
+            raise ValidationError("This route already exists.") from None
+        return Response({"id": str(route.pk), "conditions": route.conditions})
 
 
 class IncomingBindingsView(ControlPlaneAuthenticatedView):

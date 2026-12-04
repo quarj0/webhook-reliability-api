@@ -493,6 +493,56 @@ def test_only_go_pilot_advertises_public_event_api(staging_project, settings):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_shopify_default_route_conditions_are_project_and_role_scoped(staging_project, settings):
+    from apps.ingress.models import EventRoute, IncomingSource
+
+    settings.WEBHOOK_INGRESS_ENABLED = True
+    settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"x" * 32).decode()
+    project = staging_project()
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    other_project = Project.objects.create(
+        account=project.account, name="Other project", slug=str(uuid4()),
+    )
+    source = IncomingSource.objects.create(
+        project=project, provider="shopify", name="Orders", routing="rules",
+        signing_secret="test-shopify-app-secret",
+    )
+    endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://example.com")
+    route = EventRoute.objects.create(
+        source=source, endpoint=endpoint, event_pattern="*",
+    )
+    user = get_user_model().objects.create_user(username="shopify-routing-user")
+    membership = AccountMembership.objects.create(
+        account=project.account, user=user, role=AccountMembership.Role.VIEWER,
+    )
+    _, token = ControlToken.issue(
+        user=user, name="Dashboard", expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    control = APIClient()
+    control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    path = f"/control/v1/projects/{project.id}/incoming/routes/{route.id}/conditions/"
+    conditions = {"mode": "any", "rules": [{"path": "order_number", "op": "exists"}]}
+    request = {"conditions": conditions}
+    assert control.patch(path, request, format="json").status_code == 403
+
+    membership.role = AccountMembership.Role.DEVELOPER
+    membership.save(update_fields=["role"])
+    other_path = path.replace(str(project.id), str(other_project.id))
+    assert control.patch(other_path, request, format="json").status_code == 404
+    route.refresh_from_db()
+    assert route.conditions == {}
+
+    response = control.patch(path, request, format="json")
+    assert response.status_code == 200, response.json()
+    route.refresh_from_db()
+    assert route.conditions == conditions
+    assert route.condition_signature
+    assert route.source_id == source.id and route.endpoint_id == endpoint.id
+    assert route.event_pattern == "*"
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("provider", ["shopify", "custom"])
 def test_dashboard_managed_source_routes_only_through_go(
     staging_project, monkeypatch, settings, request, provider
@@ -510,6 +560,8 @@ def test_dashboard_managed_source_routes_only_through_go(
     )
     monkeypatch.setenv("HOOKSTRIDE_TEST_PUBLIC_INGRESS", "1")
     project = staging_project()
+    project.monthly_event_quota = 5
+    project.save(update_fields=["monthly_event_quota"])
     monkeypatch.setenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", str(project.id))
     go, dsn = request.getfixturevalue("go_intake")
     settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
@@ -546,24 +598,37 @@ def test_dashboard_managed_source_routes_only_through_go(
     else:
         secret = source.json()["signing_secret"]
     assert secret not in control.get(sources).content.decode()
+    assert source.json()["advanced_conditions"] is True
+    conditions = {"mode": "all", "rules": [
+        {"path": "test", "op": "eq", "value": True},
+        {"path": "id", "op": "exists"},
+    ]}
     if provider == "custom":
         from apps.ingress.models import EventRoute
-        assert source.json()["advanced_conditions"] is True
         EventRoute.objects.filter(source_id=source.json()["id"]).delete()
         route = control.post(
             f"/control/v1/projects/{project.id}/incoming/routes/",
             {
                 "source": source.json()["id"], "endpoint": str(endpoint.id),
                 "event_pattern": "hookstride.synthetic.*",
-                "conditions": {"mode": "all", "rules": [
-                    {"path": "test", "op": "eq", "value": True},
-                    {"path": "id", "op": "exists"},
-                ]},
+                "conditions": conditions,
             }, format="json",
         )
         assert route.status_code == 201, route.json()
     else:
-        assert source.json()["advanced_conditions"] is False
+        route_id = source.json()["default_route"]["id"]
+        route_url = f"/control/v1/projects/{project.id}/incoming/routes/{route_id}/conditions/"
+        assert control.patch(route_url, {}, format="json").status_code == 400
+        assert control.patch(
+            route_url.replace(route_id, str(uuid4())), {"conditions": conditions}, format="json",
+        ).status_code == 404
+        settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = False
+        unavailable = control.patch(route_url, {"conditions": conditions}, format="json")
+        assert unavailable.status_code == 400
+        settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
+        rule = control.patch(route_url, {"conditions": conditions}, format="json")
+        assert rule.status_code == 200, rule.json()
+        assert rule.json() == {"id": route_id, "conditions": conditions}
     path = "/ingest/v1/" + source.json()["id"] + "/"
     assert control.post(path, {}, format="json").status_code == 404
     path = "/go" + path
@@ -600,6 +665,17 @@ def test_dashboard_managed_source_routes_only_through_go(
         assert secret.encode() not in ciphertext
 
     if provider == "shopify":
+        unmatched = b'{"id":"fixture-other","test":false}'
+        unmatched_headers = {
+            **headers,
+            "X-Shopify-Topic": "test/true",
+            "X-Shopify-Hmac-Sha256": base64.b64encode(
+                hmac.digest(secret.encode(), unmatched, "sha256")
+            ).decode(),
+        }
+        rejection = go.post(path, content=unmatched, headers=unmatched_headers)
+        assert rejection.status_code == 200, rejection.text
+        assert rejection.json()["routed"] == 0
         Endpoint.objects.filter(pk=endpoint.pk).update(is_active=False)
         call_command("sync_go_project", project=project.id, enable_delivery=True)
         assert go.post(path, content=raw, headers=headers).status_code == 404
