@@ -399,10 +399,20 @@ export function DestinationCreateForm({
               </div>
             )}
           </div>
-          {atomicContractAvailable && <label className="workspace-full workspace-field">
-            <span><input type="checkbox" checked={configureNow} disabled={busy || interactionLocked || unconfirmed}
-              onChange={event => { setConfigureNow(event.target.checked); setCredential(""); }} /> Configure delivery before creating</span>
-          </label>}
+          {atomicContractAvailable && (
+            <label className="workspace-full destination-delivery-option">
+              <input
+                type="checkbox"
+                checked={configureNow}
+                disabled={busy || interactionLocked || unconfirmed}
+                onChange={(event) => {
+                  setConfigureNow(event.target.checked);
+                  setCredential("");
+                }}
+              />
+              <span>Configure delivery before creating</span>
+            </label>
+          )}
           {atomic && <>
             <fieldset className="workspace-full workspace-form-grid delivery-setup-widget" disabled={busy || interactionLocked || unconfirmed}>
               <div className="workspace-full"><h3>02 · Delivery format</h3><p className="workspace-muted">Save the payload format with the receiver in one operation.</p></div>

@@ -101,3 +101,43 @@ test("destinations use compact actions and responsive rows", async ({
   });
   await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
 });
+
+
+test("destination setup uses a compact inline checkbox with a clickable label", async ({ page }) => {
+  await page.goto("/login");
+  const styles = await page.locator('link[rel="stylesheet"]').evaluateAll((nodes) =>
+    nodes.map((node) => (node as HTMLLinkElement).href),
+  );
+  await page.setContent(`<head>${styles.map((href) => '<link rel="stylesheet" href="' + href + '">').join("")}</head>
+    <body><main class="console-shell"><section class="workspace-card">
+    <form class="workspace-form-grid">
+      <label class="workspace-field"><span>Destination name</span><input name="name"></label>
+      <label class="workspace-field"><span>HTTPS webhook URL</span><input name="url"></label>
+      <label class="workspace-full destination-delivery-option">
+        <input type="checkbox"><span>Configure delivery before creating</span>
+      </label>
+    </form></section></main></body>`);
+  const caption = page.getByText("Configure delivery before creating", { exact: true });
+  const option = page.getByRole("checkbox", { name: "Configure delivery before creating" });
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((v) => { document.documentElement.dataset.theme = v; }, theme);
+    for (const width of [320, 390, 1366]) {
+      await page.setViewportSize({ width, height: 768 });
+      const a = await option.boundingBox();
+      const b = await caption.boundingBox();
+      expect(a).not.toBeNull();
+      expect(b).not.toBeNull();
+      expect(a!.width).toBe(16);
+      expect(a!.height).toBe(16);
+      expect(b!.x).toBeGreaterThan(a!.x + a!.width);
+      expect(Math.abs((a!.y + a!.height / 2) - (b!.y + b!.height / 2))).toBeLessThan(3);
+      const labelHeight = await caption.locator("..").evaluate((el) => el.getBoundingClientRect().height);
+      expect(labelHeight).toBeGreaterThanOrEqual(width <= 650 ? 44 : 32);
+    }
+  }
+  await caption.click();
+  await expect(option).toBeChecked();
+  await option.focus();
+  await page.keyboard.press("Space");
+  await expect(option).not.toBeChecked();
+});
