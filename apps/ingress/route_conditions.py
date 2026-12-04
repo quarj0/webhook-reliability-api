@@ -14,7 +14,18 @@ _FORBIDDEN = {"__proto__", "constructor", "prototype"}
 
 
 def advanced_route_available(source):
-    if not settings.WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED or source.uses_go:
+    if source.uses_go:
+        return (
+            settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED
+            and (
+                source.provider == "shopify"
+                or (source.go_managed and source.provider == "custom")
+            )
+            and not source.reference_path
+            and source.routing == "rules"
+            and str(source.project_id) == settings.GO_DASHBOARD_PROJECT_ID.lower()
+        )
+    if not settings.WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED:
         return False
     try:
         require_django_delivery(source.project_id)

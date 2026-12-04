@@ -13,9 +13,12 @@ import (
 )
 
 type deliveryTarget struct {
-	scope  destinationScope
-	url    string
-	secret []byte
+	scope           destinationScope
+	url             string
+	secret          []byte
+	payloadContract *deliveryPayloadContract
+	authMode        string
+	credential      string
 }
 
 func signedDeliveryRequest(ctx context.Context, target deliveryTarget, job deliveryJob, now time.Time) (*http.Request, error) {
@@ -25,7 +28,13 @@ func signedDeliveryRequest(ctx context.Context, target deliveryTarget, job deliv
 		CreatedAt time.Time       `json:"created_at"`
 		Data      json.RawMessage `json:"data"`
 	}{job.id, job.eventType, job.createdAt.UTC(), job.payload}
-	body, err := json.Marshal(envelope)
+	var body []byte
+	var err error
+	if target.payloadContract == nil {
+		body, err = json.Marshal(envelope)
+	} else {
+		body, err = renderDeliveryPayload(job, *target.payloadContract)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -44,5 +53,11 @@ func signedDeliveryRequest(ctx context.Context, target deliveryTarget, job deliv
 	req.Header.Set("X-Webhook-Event", job.eventType)
 	req.Header.Set("X-Webhook-Timestamp", stamp)
 	req.Header.Set("X-Webhook-Signature", "v1="+hex.EncodeToString(mac.Sum(nil)))
+	switch target.authMode {
+	case "bearer":
+		req.Header.Set("Authorization", "Bearer "+target.credential)
+	case "api_key":
+		req.Header.Set("X-Api-Key", target.credential)
+	}
 	return req, nil
 }

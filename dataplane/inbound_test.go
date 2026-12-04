@@ -147,7 +147,7 @@ func TestInboundConcurrentDelivery(t *testing.T) {
 		w.WriteHeader(204)
 	}))
 	defer receiver.Close()
-	worker := deliveryWorker{store: store, target: deliveryTarget{destinationScope{owner.project, owner.endpoints[0]}, receiver.URL, []byte("outbound-test")}, client: receiver.Client()}
+	worker := deliveryWorker{store: store, target: deliveryTarget{scope: destinationScope{owner.project, owner.endpoints[0]}, url: receiver.URL, secret: []byte("outbound-test")}, client: receiver.Client()}
 	runClaim(t, ctx, worker, true)
 	checkAttempt(t, ctx, pool, eventID, 1, 204, "delivered", "delivered")
 	runClaim(t, ctx, worker, false)

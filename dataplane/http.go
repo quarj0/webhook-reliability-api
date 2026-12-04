@@ -33,6 +33,7 @@ type api struct {
 	recoveryNoticeReader recoveryNoticeStore
 	admission            *projectAdmission
 	ready                func(context.Context) error
+	previewAuthorization func(context.Context, [32]byte, string) error
 }
 
 func (a api) routes() http.Handler {
@@ -55,6 +56,12 @@ func (a api) routes() http.Handler {
 	mux.HandleFunc("GET /health/{$}", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, health)
 	})
+	// Private dashboard route: never add a /go public alias.
+	if a.previewAuthorization != nil {
+		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
+		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
+		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
+	}
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
 	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)

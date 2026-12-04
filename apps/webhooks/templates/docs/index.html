@@ -813,6 +813,14 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
               <p class="muted-caption">Use a documented signed incoming format, or verify external events in your backend before forwarding them through the outgoing API.</p>
             </div>
             <div class="info-card">
+              <h3>Advanced routing conditions and payload preview</h3>
+              <p>Where the source advertises advanced conditions, combine one to five typed JSON field rules using <code>all</code> or <code>any</code>. Use <code>eq</code> for scalar equality and <code>exists</code> for field presence. Do not combine these with the legacy exact-field selector. Event-type matching still applies.</p>
+              <p>Example conditions:</p>
+              <pre class="json-preview"><code>{"mode":"all","rules":[{"path":"data.status","op":"eq","value":"paid"},{"path":"data.id","op":"exists"}]}</code></pre>
+              <p>Supported destination contracts can render an envelope, original JSON or a bounded field map. When available, preview a synthetic sample in the destination settings without sending or saving anything. These features are capability-dependent; they are not available for every runtime or project.</p>
+              <a href="https://hookstride.com/docs/reference">API reference</a>
+            </div>
+            <div class="info-card">
               <h3>Trusted reference routing</h3>
               <p>Sharing one sender account across several applications? Register each operation's reference from its
                 owning backend before the sender creates it. When a signed webhook arrives, the gateway routes it only

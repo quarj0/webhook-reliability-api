@@ -127,7 +127,7 @@ func parseInbound(src inboundSource, body []byte) (inboundMessage, error) {
 	destinations := map[string]bool{}
 	for _, route := range src.Routes {
 		prefix, wild := strings.CutSuffix(route.Pattern, "*")
-		if (route.Reference == "" || route.Reference == ref) && (route.Pattern == msg.Type || wild && strings.HasPrefix(msg.Type, prefix)) && routeConditionsMatch(data, route.Conditions) {
+		if (route.Reference == "" || route.Reference == ref) && (route.Pattern == msg.Type || wild && strings.HasPrefix(msg.Type, prefix)) && route.matchesConditions(data) {
 			destinations[strings.ToLower(route.Destination)] = true
 		}
 	}

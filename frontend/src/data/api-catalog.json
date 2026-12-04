@@ -217,7 +217,7 @@
       "method": "GET",
       "path": "/control/v1/projects/{project_id}/billing/",
       "title": "Project billing overview",
-      "description": "Owner-only. Read purchase plan, payment and refund records, pricing catalog, access expiry and renewal status. Automatic renewal availability depends on the backend configuration.",
+      "description": "Owner-only. Read the effective workspace offers, payment and refund records, access expiry and renewal status. The example uses compatibility defaults, not a checkout quote. Read plans from this response before displaying prices or starting checkout. Automatic renewal availability depends on backend configuration.",
       "auth": "control",
       "body": null,
       "response": {
@@ -234,12 +234,12 @@
         },
         "plans": {
           "team": {
-            "amount_minor": 19900,
-            "amount_major": 199,
+            "amount_minor": 9900,
+            "amount_major": 99,
             "currency": "GHS",
             "billing_kind": "period",
-            "monthly_event_quota": 250000,
-            "description": "250,000 event units per 30-day prepaid period."
+            "monthly_event_quota": 100000,
+            "description": "100,000 event units per 30-day prepaid period."
           }
         },
         "records": [],
@@ -744,7 +744,7 @@
       "method": "POST",
       "path": "/api/v1/routes/",
       "title": "Create event routing rule",
-      "description": "Forward signed events to a project-owned destination matching an event type and optional field.",
+      "description": "Forward verified incoming events to a project-owned destination matching an event type and optional legacy field selector. For capability-enabled advanced conditions, use the Account Control API after checking the source's advertised capability; do not send conditions to older project API deployments.",
       "auth": "project",
       "body": {
         "source": "SOURCE_UUID",
@@ -969,6 +969,118 @@
         },
         "auth_mode": "bearer",
         "credential_configured": true
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/incoming/routes/",
+      "title": "Create an incoming routing rule",
+      "description": "Developer or higher. Before submitting this example, GET /control/v1/projects/{project_id}/incoming/sources/ and verify the selected source explicitly returns advanced_conditions: true. If missing or false, do not submit conditions: older servers may ignore them. Confirm the response contains the exact saved condition set before sending events. Source and active destination must belong to the project. Supports all/any, 1–5 rules, eq typed scalar or exists. Invalid, unsupported or duplicate rules return 400.",
+      "auth": "control",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "event_pattern": "order.*",
+        "conditions": {
+          "mode": "all",
+          "rules": [
+            {
+              "path": "data.status",
+              "op": "eq",
+              "value": "paid"
+            },
+            {
+              "path": "data.id",
+              "op": "exists"
+            }
+          ]
+        }
+      },
+      "response": {
+        "id": "RULE_UUID",
+        "conditions": {
+          "mode": "all",
+          "rules": [
+            {
+              "path": "data.status",
+              "op": "eq",
+              "value": "paid"
+            },
+            {
+              "path": "data.id",
+              "op": "exists"
+            }
+          ]
+        }
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/delivery-preview/",
+      "title": "Check payload preview availability",
+      "description": "Developer or higher. Returns available: true for supported projects. A 404 means the feature or project is unavailable; do not attempt preview for unsupported projects.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "available": true
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/delivery-preview/",
+      "title": "Preview a destination payload",
+      "description": "First call GET /control/v1/projects/{project_id}/delivery-preview/ and require available: true. If unavailable or missing, do not submit a preview. Developer or higher. Dry run only: no delivery, configuration save, event creation or quota debit. Use synthetic JSON; request limit 24 KiB, sample payload limit 16 KiB (or lower project/system limit), output limit 64 KiB. Choose envelope, raw or mapped; nonmapped formats require an empty field_map. Invalid data returns 400, oversized request 413, unavailable project or runtime 404.",
+      "auth": "control",
+      "body": {
+        "payload_format": "mapped",
+        "field_map": {
+          "order_id": "payload.data.id",
+          "event": "event.type"
+        },
+        "event_type": "order.completed",
+        "payload": {
+          "data": {
+            "id": "example-123",
+            "status": "paid"
+          }
+        }
+      },
+      "response": {
+        "body": "{\"event\":\"order.completed\",\"order_id\":\"example-123\"}",
+        "bytes": 52,
+        "payload_format": "mapped",
+        "sample_event_id": "00000000-0000-4000-8000-000000000001",
+        "sample_created_at": "2026-01-01T00:00:00+00:00"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/incoming/sources/",
+      "title": "Check incoming source capabilities",
+      "description": "List project-owned incoming sources and routing capabilities. Advanced conditions may be used only when the selected source explicitly advertises advanced_conditions: true. Absence or false means unsupported. Do not infer availability from provider name or an older deployment.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "sources": [
+          {
+            "id": "SOURCE_UUID",
+            "name": "Example source",
+            "provider": "custom",
+            "routing": "rules",
+            "reference_path": "",
+            "is_active": true,
+            "advanced_conditions": false
+          }
+        ],
+        "ingest_path": "/ingest/v1/<source_id>/"
       },
       "status": 200
     }

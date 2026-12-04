@@ -42,6 +42,9 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	if err := pool.QueryRow(startup, `
 		SELECT to_regclass('hookstride_data.destination_delivery') IS NOT NULL
 		  AND to_regclass('hookstride_data.recovery_notice_sequences') IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM information_schema.columns
+		    WHERE table_schema = 'hookstride_data' AND table_name = 'delivery_outbox'
+		      AND column_name = 'payload_contract_snapshot')
 		  AND EXISTS (
 		    SELECT 1 FROM information_schema.columns
 		    WHERE table_schema = 'hookstride_data' AND table_name = 'recovery_notices'
@@ -140,19 +143,29 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 		nonce, ciphertext := job.config[:aead.NonceSize()], job.config[aead.NonceSize():]
 		aad := []byte("hookstride:go-destination:v1:" + project + ":" + job.destination)
 		raw, err := aead.Open(nil, nonce, ciphertext, aad)
-		if err != nil {
-			return deliveryTarget{}, unavailable
+		v2 := err != nil
+		if v2 {
+			// v1 workers fail closed on v2 instead of signing a legacy envelope.
+			aad = []byte("hookstride:go-destination:v2:" + project + ":" + job.destination)
+			raw, err = aead.Open(nil, nonce, ciphertext, aad)
+			if err != nil { return deliveryTarget{}, unavailable }
 		}
 		var config struct {
 			URL    string `json:"url"`
 			Secret string `json:"secret"`
+			Contract *deliveryPayloadContract `json:"payload_contract"`
+			AuthMode string `json:"auth_mode"`
+			Credential string `json:"credential"`
 		}
-		if err := json.Unmarshal(raw, &config); err != nil || !validReceiverURL(config.URL) || config.Secret == "" {
+		if err := json.Unmarshal(raw, &config); err != nil || !validReceiverURL(config.URL) || config.Secret == "" ||
+			(v2 && (config.Contract == nil || !config.Contract.valid() || !validDeliveryAuth(config.AuthMode, config.Credential))) ||
+			(!v2 && (config.Contract != nil || config.AuthMode != "" || config.Credential != "")) {
 			return deliveryTarget{}, unavailable
 		}
 		return deliveryTarget{
 			scope: destinationScope{project: project, destination: job.destination},
-			url:   config.URL, secret: []byte(config.Secret),
+			url: config.URL, secret: []byte(config.Secret), payloadContract: config.Contract,
+			authMode: config.AuthMode, credential: config.Credential,
 		}, nil
 	}, nil
 }

@@ -2,6 +2,7 @@ ALTER TABLE hookstride_data.delivery_outbox
     ADD COLUMN IF NOT EXISTS scope_project uuid,
     ADD COLUMN IF NOT EXISTS scope_destination uuid,
     ADD COLUMN IF NOT EXISTS lease_token uuid,
+    ADD COLUMN IF NOT EXISTS payload_contract_snapshot jsonb,
     ADD COLUMN IF NOT EXISTS completed_attempts integer NOT NULL DEFAULT 0;
 
 -- Upgrade queued work created before the worker existed.
