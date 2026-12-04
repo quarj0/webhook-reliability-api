@@ -146,9 +146,8 @@ test("email verification transitions privileged members to MFA", async ({
   await expect(
     page.getByRole("heading", { name: "Verify your email" }),
   ).toBeVisible();
-  await page
-    .getByRole("textbox", { name: "Verification code" })
-    .fill("ABCD2345");
+  await page.getByRole("textbox", { name: "Digit 1 of 8" }).focus();
+  await page.keyboard.type("ABCD2345");
   await page.getByRole("button", { name: /Verify and continue/i }).click();
   await expect(page).toHaveURL(/\/mfa/);
   await expect(

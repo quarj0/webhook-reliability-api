@@ -80,7 +80,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     )
     .toBe(8);
   await pasteCode(
-    page.getByRole("textbox", { name: "Verification code" }),
+    page.getByRole("textbox", { name: "Digit 1 of 8" }),
     verification,
   );
   await expect(page).toHaveURL(/\/mfa/, { timeout: 15_000 });

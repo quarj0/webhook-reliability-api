@@ -11,6 +11,34 @@
 .workspace-field{font-size:12px;font-weight:700;display:flex;flex-direction:column;gap:7px}
 .workspace-field input,.workspace-field select{min-height:42px;width:100%;border:1px solid #cbdcde;border-radius:8px;padding:10px 12px;background:#fff;color:var(--ink);font:inherit}
 .workspace-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.destination-delivery-option {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: 8px;
+  min-block-size: 32px;
+  max-inline-size: 100%;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.destination-delivery-option input[type="checkbox"] {
+  flex: 0 0 16px;
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 0;
+  accent-color: var(--teal);
+  cursor: inherit;
+}
+.destination-delivery-option input:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 3px;
+}
+.destination-delivery-option:has(input:disabled) { cursor: default; }
+@media (max-width: 650px) {
+  .destination-delivery-option { min-block-size: 44px; }
+}
 .workspace-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:18px}
 .workspace-button{background:var(--ink);color:white;border:0;border-radius:8px;padding:11px 15px;font-size:12px;font-weight:700;cursor:pointer}
 .workspace-button:disabled{opacity:.6;cursor:wait}
