@@ -2718,8 +2718,9 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
 .console-shell .billing-plan-options .billing-offer-price {
   display: inline-flex;
   align-items: baseline;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 0 4px;
+  min-width: 0;
   max-width: 100%;
   font-size: 14px;
 }
@@ -2732,10 +2733,15 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
   font-size: 13px;
 }
 .console-shell .billing-plan-options .billing-offer-price .display-price {
+  display: inline;
+  flex: none;
+  white-space: nowrap;
   font-size: 16px;
   font-weight: 700;
 }
 .console-shell .billing-plan-options .billing-offer-price > span:last-child:not(.display-price) {
+  /* At very narrow widths let the units wrap internally, not below the amount. */
+  min-width: 0;
   color: var(--muted);
 }
 .console-shell .billing-flex-examples {

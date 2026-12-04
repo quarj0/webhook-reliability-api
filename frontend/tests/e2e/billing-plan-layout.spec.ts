@@ -64,6 +64,7 @@ test("billing upgrade rows remain unboxed and readable on phones", async ({
         const priceGaps = Array.from(document.querySelectorAll(".billing-offer-price"), (offer) => {
           const [amount, unit] = Array.from(offer.children, (part) => part.getBoundingClientRect());
           return {
+            label: offer.textContent?.trim(),
             horizontal: unit.left - amount.right,
             vertical: Math.abs(unit.top - amount.top),
           };
@@ -88,9 +89,10 @@ test("billing upgrade rows remain unboxed and readable on phones", async ({
       expect(computed.background).toBe("rgba(0, 0, 0, 0)");
       expect(computed.buttonClipped).toBe(false);
       for (const gap of computed.priceGaps) {
-        expect(gap.horizontal, "space between price and unit").toBeGreaterThanOrEqual(0);
-        expect(gap.horizontal, "space between price and unit").toBeLessThanOrEqual(6);
-        expect(gap.vertical, "price and unit align on one line").toBeLessThanOrEqual(5);
+        const at = theme + " " + width + "px " + gap.label;
+        expect(gap.horizontal, "space between price and unit: " + at).toBeGreaterThanOrEqual(0);
+        expect(gap.horizontal, "space between price and unit: " + at).toBeLessThanOrEqual(6);
+        expect(gap.vertical, "price and unit align on one line: " + at).toBeLessThanOrEqual(5);
       }
       expect(computed.columns, theme + " columns at " + width).toBe(width <= 700 ? 1 : 2);
       if (width <= 700) {
