@@ -1,0 +1,184 @@
+"use client";
+
+import { FormEvent, useEffect, useRef, useState } from "react";
+
+type Ticket = { id: string; reference: string; subject: string; status: string; updated_at: string; email_required: boolean; assigned: boolean; unread: boolean; satisfaction: number | null };
+type Message = { id: string; role: string; content: string; created_at: string };
+type Thread = Ticket & { description: string; transcript: Message[]; messages: Message[]; next_page: number | null; last_staff_message_id: string | null };
+const active = (status: string) => ["open", "in_progress"].includes(status);
+const label = (status: string) => status.replaceAll("_", " ");
+
+async function load<T>(query: string, signal?: AbortSignal, body?: object): Promise<T> {
+  const response = await fetch("/api/support/human?" + query, {
+    cache: "no-store", signal,
+    ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  if (response.status === 401 || response.status === 403) throw new Error("Sign in to access your support conversations.");
+  const data = await response.json();
+  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not load support. Try again.");
+  return data as T;
+}
+
+export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: string; onBack: () => void }) {
+  const [selected, setSelected] = useState(initialTicket);
+  const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [thread, setThread] = useState<Thread | null>(null);
+  const [page, setPage] = useState(1);
+  const [next, setNext] = useState<number | null>(null);
+  const [older, setOlder] = useState<Message[]>([]);
+  const [olderPage, setOlderPage] = useState<number | null | undefined>(undefined);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const sending = useRef(false);
+  const generation = useRef(0);
+  const latestRead = useRef<AbortController | null>(null);
+  const readMessage = useRef<string | null>(null);
+  const latestPageKey = useRef<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
+    const version = ++generation.current;
+    const run = async () => {
+      if (cancelled || document.hidden || sending.current) {
+        if (!cancelled) timer = setTimeout(run, 15000);
+        return;
+      }
+      controller = new AbortController();
+      latestRead.current = controller;
+      try {
+        if (selected) {
+          const data = await load<Thread>("ticket=" + encodeURIComponent(selected), controller.signal);
+          if (!cancelled && version === generation.current) {
+            setThread(data);
+            // Page offsets shift as new messages arrive. Keep previously seen
+            // messages and restart pagination only if the latest page changes.
+            const pageKey = JSON.stringify(data.messages.map(m => m.id));
+            const shifted = latestPageKey.current !== pageKey;
+            latestPageKey.current = pageKey;
+            setOlder(items => [...new Map([...items, ...data.messages].map(m => [m.id, m])).values()]);
+            setOlderPage(current => shifted || current === undefined ? data.next_page : current);
+            if (!document.hidden && data.unread && data.last_staff_message_id && readMessage.current !== data.last_staff_message_id) {
+              const id = data.last_staff_message_id;
+              readMessage.current = id;
+              try {
+                await load("ticket=" + encodeURIComponent(selected), controller.signal, {action: "read", message_id: id});
+              } catch {
+                if (readMessage.current === id) readMessage.current = null;
+              }
+            }
+          }
+        } else {
+          const data = await load<{ tickets: Ticket[]; next_page: number | null }>("page=" + page, controller.signal);
+          if (!cancelled && version === generation.current) { setTickets(data.tickets); setNext(data.next_page); }
+        }
+        if (!cancelled) setError("");
+      } catch (e) {
+        if (!cancelled && !controller.signal.aborted) {
+          setError(e instanceof Error ? e.message : "Support unavailable.");
+          latestPageKey.current = null;
+          setThread(null); setTickets([]); setOlder([]); setOlderPage(undefined);
+        }
+      } finally { if (!cancelled) timer = setTimeout(run, 15000); }
+    };
+    void run();
+    return () => { cancelled = true; controller?.abort(); clearTimeout(timer); };
+  }, [selected, page, refresh]);
+
+  function select(id: string) {
+    generation.current++;
+    readMessage.current = null;
+    latestPageKey.current = null;
+    setSelected(id); setThread(null); setOlder([]); setOlderPage(undefined); setDraft(""); setError("");
+  }
+  async function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!thread || sending.current || !draft.trim()) return;
+    const version = generation.current;
+    sending.current = true;
+    latestRead.current?.abort();
+    setBusy(true); setError("");
+    try {
+      await load<Ticket>("ticket=" + encodeURIComponent(thread.id), undefined, { message: draft.trim(), version: thread.updated_at });
+      if (version === generation.current) { setDraft(""); setRefresh(x => x + 1); }
+    } catch (e) {
+      if (version === generation.current) { setError((e instanceof Error ? e.message : "Could not send message.") + " Refresh before trying again."); }
+    } finally { sending.current = false; setBusy(false); }
+  }
+  async function ticketAction(action: "reopen" | "rate", rating?: number) {
+    if (!thread || sending.current || busy) return;
+    if (action === "reopen" && !window.confirm("Reopen this support ticket?")) return;
+    const version = generation.current;
+    sending.current = true;
+    latestRead.current?.abort();
+    setBusy(true); setError("");
+    try {
+      await load("ticket=" + encodeURIComponent(thread.id), undefined, {action, version: thread.updated_at, ...(rating === undefined ? {} : {rating})});
+      if (version === generation.current) setRefresh(x => x + 1);
+    } catch (e) {
+      if (version === generation.current) setError(e instanceof Error ? e.message : "Could not update ticket.");
+    } finally { sending.current = false; setBusy(false); }
+  }
+  async function loadOlder() {
+    if (!thread || !olderPage || busy) return;
+    const version = generation.current;
+    setBusy(true);
+    try {
+      const data = await load<Thread>("ticket=" + encodeURIComponent(thread.id) + "&page=" + olderPage);
+      if (version === generation.current) { setOlder(items => [...data.messages, ...items]); setOlderPage(data.next_page); }
+    } catch (e) { if (version === generation.current) setError(e instanceof Error ? e.message : "Could not load messages."); }
+    finally { setBusy(false); }
+  }
+  const displayed = thread ? [...new Map([...older, ...thread.messages].map(m => [m.id, m])).values()].sort((a,b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)) : [];
+  return (
+    <div className="hs-support-ticket-view">
+      <div className="hs-support-quick-actions">
+        <button type="button" disabled={busy} onClick={onBack}>← Back to AI support</button>
+        {selected && <button type="button" disabled={busy} onClick={() => select("")}>All tickets</button>}
+        <button type="button" disabled={busy} onClick={() => setRefresh(x => x + 1)}>Refresh</button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {!selected ? (
+        <div className="hs-support-history" aria-label="Human support tickets">
+          <h3>Your support tickets</h3>
+          {!tickets.length && <p>No tickets loaded. Sign in if you are a visitor.</p>}
+          {tickets.map(t => <button key={t.id} type="button" onClick={() => select(t.id)} className="hs-support-back">
+            {t.subject} · {t.reference} · {label(t.status)}{t.unread ? " · New reply" : ""}
+          </button>)}
+          <div className="hs-support-quick-actions">
+            <button type="button" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button>
+            <button type="button" disabled={!next} onClick={() => setPage(next ?? 1)}>Next</button>
+          </div>
+        </div>
+      ) : thread ? (
+        <>
+          <h3>{thread.subject}</h3>
+          <p><strong>{thread.reference}</strong> · {label(thread.status)}</p>
+          <p>{active(thread.status) ? thread.assigned ? "A support agent is handling your request." : "Waiting for a support agent." : "This support request is closed or resolved."}</p>
+          <p>{thread.description}</p>
+          {thread.transcript.length > 0 && <details><summary>Original support conversation</summary>
+            {thread.transcript.map(m => <div key={m.id} className="hs-support-message"><strong>{m.role === "user" ? "You" : "AI support"}</strong><p style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{m.content}</p></div>)}
+          </details>}
+          <div className="hs-support-messages" aria-live="polite" aria-label="Human support conversation">
+            {olderPage && <button type="button" disabled={busy} onClick={() => void loadOlder()}>Load earlier messages</button>}
+            {displayed.map(m => <div key={m.id} className={"hs-support-message " + (m.role === "customer" ? "hs-support-user" : "hs-support-assistant")}>
+              <strong>{m.role === "customer" ? "You" : "Hookstride support agent"}</strong><p style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{m.content}</p>
+              <small>{new Date(m.created_at).toLocaleString()}</small>
+            </div>)}
+          </div>
+          {!active(thread.status) && <div className="hs-support-quick-actions">
+            {thread.status === "resolved" && !thread.email_required && <button type="button" disabled={busy} onClick={() => void ticketAction("reopen")}>Reopen ticket</button>}
+            {thread.satisfaction != null ? <p>Thank you for rating support: {thread.satisfaction}/5.</p> : ["resolved", "closed"].includes(thread.status) && <div aria-label="Rate your support experience"><p>How helpful was your support experience?</p>{[1,2,3,4,5].map(rating => <button key={rating} type="button" disabled={busy} aria-label={"Rate " + rating + " out of 5"} onClick={() => void ticketAction("rate", rating)}>{rating}</button>)}</div>}
+          </div>}
+          {thread.email_required ? <p>Continue by email at <a href={"mailto:support@hookstride.com?subject=" + encodeURIComponent(thread.reference)}>support@hookstride.com</a>. Include reference <strong>{thread.reference}</strong>. Do not send credentials or verification codes.</p> :
+            active(thread.status) && <form className="hs-support-ticket-form" onSubmit={send}>
+              <label>Message to your support agent<textarea rows={3} maxLength={4000} value={draft} onChange={e => setDraft(e.target.value)} disabled={busy} /></label>
+              <button className="hs-support-primary" disabled={busy || !draft.trim()}>{busy ? "Sending…" : "Send message"}</button>
+            </form>}
+        </>
+      ) : !error && <p role="status">Loading support conversation…</p>}
+    </div>
+  );
+}

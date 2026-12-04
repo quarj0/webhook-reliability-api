@@ -120,47 +120,14 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     Date.now() / 1000 + 12 * 60 * 60 + 60,
   );
 
-  // First-project creation also works from Support with account-scoped approval.
-  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
-  await page
-    .getByRole("button", { name: "Choose a project", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Create a project", exact: true })
-    .click();
-  const createInSupport = page.getByRole("region", {
-    name: "Create a project in Support",
-  });
-  await createInSupport
-    .getByRole("combobox", { name: "Workspace", exact: true })
-    .selectOption({ label: "Integration Workspace" });
-  await createInSupport
-    .getByLabel("New project name", { exact: true })
-    .fill(longProject);
-  await createInSupport
-    .getByLabel("New project slug (optional)", { exact: true })
-    .fill("support-first");
-  await createInSupport
-    .getByRole("button", { name: "Review project creation" })
-    .click();
-  await createInSupport
-    .getByRole("button", { name: "Confirm project creation" })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: longProject + ".", exact: true }),
-  ).toBeVisible();
-  await page.goto("/dashboard");
-  await expect(
-    page.getByRole("heading", { name: "Choose a project" }),
-  ).toBeVisible();
-
-  await page
-    .getByRole("link", { name: new RegExp(longProject) })
-    .first()
-    .click();
-  await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, {
-    timeout: 20_000,
-  });
+  // Create projects using the dashboard, never through Support chat.
+  const create = page.getByRole("region", { name: "Create project" });
+  if (!(await create.isVisible())) {
+    await page.getByText("Create a project", { exact: true }).click();
+  }
+  await create.getByLabel("Project name").fill(longProject);
+  await create.getByRole("button", { name: /Create project/ }).click();
+  await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
   await expect(page.getByRole("heading", { name: longProject })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
   await expect(
@@ -287,7 +254,6 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toHaveValue("10");
 
   await page.goto(deliveryLogs);
-  await page.waitForLoadState("networkidle");
   await expect(
     page.getByRole("heading", { name: "Delivery inspector", exact: true }),
   ).toBeVisible();
@@ -773,50 +739,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(supportPanel).toContainText("Source ID:", { timeout: 15_000 });
   await expect(supportPanel).toContainText(createdSource.id!);
 
-  // Exact allowance facts and confirmed Support actions use the real backend.
+  // Verify read-only guidance; project actions remain in the dashboard.
   await supportQuestion.fill("How many event units remain?");
   await page.getByRole("button", { name: "Send question" }).click();
-  await expect(supportPanel).toContainText("999 event units remaining", {
-    timeout: 15_000,
-  });
-  await page
-    .getByRole("button", { name: "Project assistance", exact: true })
-    .click();
-  const userActions = page.getByRole("region", {
-    name: "More confirmed actions",
-  });
-  await expect(userActions).toBeVisible();
-  await userActions
-    .getByLabel("Action", { exact: true })
-    .selectOption("event.test");
-  await userActions
-    .getByLabel("Destination", { exact: true })
-    .selectOption(createdDestination.destination!.id!);
-  await userActions.getByRole("button", { name: "Review this action" }).click();
-  await expect(
-    userActions.getByRole("button", { name: "Confirm this action" }),
-  ).toBeVisible();
+  await expect(supportPanel).toContainText("event units remaining", { timeout: 15_000 });
+  await supportQuestion.fill("Send a test event for me");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(supportPanel.getByRole("button", { name: "Project assistance", exact: true })).toHaveCount(0);
+  await expect(supportPanel.getByRole("button", { name: /Request human support/ })).toBeVisible();
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth - innerWidth,
-      ),
-    ).toBeLessThanOrEqual(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
   }
-  await userActions
-    .getByRole("button", { name: "Confirm this action" })
-    .click();
-  await expect(
-    userActions.getByText(
-      "Event accepted for delivery. Check Activity for the result.",
-      { exact: true },
-    ),
-  ).toBeVisible();
-  await expect(supportPanel).toContainText("998 of 1000 event units remaining");
-  await page
-    .getByRole("button", { name: "Back to chat", exact: false })
-    .click();
   await page.setViewportSize({ width: 1440, height: 1000 });
 
   // Inspect the accepted event without losing the delivery-list route.

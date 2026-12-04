@@ -327,7 +327,7 @@ export function SupportTicketManager({
                   {detail.notes.map((item, index) => (
                     <div className="support-inbox-note" key={index}>
                       <strong>
-                        {item.public ? "Reply to customer" : "Internal note"}
+                        {item.customer ? "Customer message" : item.public ? "Reply to customer" : "Internal note"}
                       </strong>
                       <p>{item.content}</p>
                     </div>
