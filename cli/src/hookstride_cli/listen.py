@@ -100,18 +100,27 @@ def checked_event(item, source_id):
         raise ListenStopped("Invalid forwarding event.") from None
 
 
+def _forwarding_api_client(origin, token):
+    try:
+        return httpx.Client(
+            base_url=origin,
+            headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
+            timeout=25,
+            follow_redirects=False,
+        )
+    except (httpx.HTTPError, httpx.InvalidURL, ImportError, ValueError):
+        raise ListenStopped(
+            "Unable to configure the Hookstride API connection. Check the URL and proxy settings."
+        ) from None
+
+
 def run_listener(*, origin, token, project_id, source_id, target, ttl, report, resume=None):
     """Keep credentials in memory. Never use local HTTP proxies or print bodies."""
     base = f"/control/v1/projects/{project_id}/local-sessions/"
     session_id = None
     stopped = False
     with (
-        httpx.Client(
-            base_url=origin,
-            headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
-            timeout=25,
-            follow_redirects=False,
-        ) as api,
+        _forwarding_api_client(origin, token) as api,
         httpx.Client(
             timeout=httpx.Timeout(5, connect=2), follow_redirects=False, trust_env=False
         ) as receiver,

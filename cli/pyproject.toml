@@ -22,7 +22,7 @@ requires-python = ">=3.11"
 license = { text = "Proprietary" }
 dependencies = [
   "click>=8.1,<9",
-  "httpx>=0.28,<1",
+  "httpx[socks]>=0.28,<1",
   "prompt-toolkit>=3.0.52,<4",
   "rich>=14,<15",
   "typer>=0.20,<1",

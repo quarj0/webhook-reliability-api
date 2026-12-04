@@ -348,3 +348,17 @@ def test_resume_expired_session_does_not_create_replacement(monkeypatch):
             resume=SESSION,
         )
     assert len(requests) == 1
+
+
+def test_listener_sanitizes_proxy_setup_failure(monkeypatch):
+    def broken_proxy(**_options):
+        raise ImportError("Proxy fixture with private details")
+
+    monkeypatch.setattr(httpx, "Client", broken_proxy)
+    with pytest.raises(listen.ListenStopped, match="Check the URL and proxy settings") as error:
+        listen.run_listener(
+            origin="https://api.example.test", token=TOKEN, project_id=PROJECT, source_id=SOURCE,
+            target="http://127.0.0.1:8000/", ttl=60, report=lambda *_args: None,
+        )
+    assert "private details" not in str(error.value)
+    assert TOKEN not in str(error.value)
