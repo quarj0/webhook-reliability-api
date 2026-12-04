@@ -96,10 +96,11 @@ export function DestinationCreateForm({
   const probeEndpoint = base + "/reachability";
   const url = mode === "local" ? tunnelURL : httpsURL;
   const receiverURL = url.trim();
+  const validReceiverURL = isHTTPSReceiverURL(receiverURL);
   const isTunnelURLStep = mode === "local" && enteringTunnelURL;
   const showReceiverForm = mode === "https" || isTunnelURLStep;
   const probeURL =
-    reachabilityRequired && showReceiverForm && isHTTPSReceiverURL(receiverURL)
+    reachabilityRequired && showReceiverForm && validReceiverURL
       ? receiverURL
       : "";
   const feedback =
@@ -418,8 +419,7 @@ export function DestinationCreateForm({
                 maxLength={500}
                 value={url}
                 aria-describedby={
-                  [isTunnelURLStep ? tunnelHelpId : "", reachabilityRequired ? probeStatusId : ""]
-                    .filter(Boolean).join(" ") || undefined
+                  isTunnelURLStep ? `${tunnelHelpId} ${probeStatusId}` : probeStatusId
                 }
                 onChange={(event) => {
                   const nextURL = event.target.value;
@@ -445,27 +445,29 @@ export function DestinationCreateForm({
                 </span>
               )}
             </span>
-            {reachabilityRequired && (
-              <div className="destination-url-status workspace-muted">
-                <span id={probeStatusId} role="status">
-                  {checking ? "Checking URL…" : feedback?.message}
-                </span>
-                {feedback && !feedback.reachable && (
-                  <button
-                    type="button"
-                    className="destination-url-retry"
-                    aria-label="Retry reachability check"
-                    onClick={() => {
-                      urlInput.current?.focus();
-                      setProbe(undefined);
-                      setProbeAttempt((attempt) => attempt + 1);
-                    }}
-                  >
-                    Retry
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="destination-url-status workspace-muted">
+              <span id={probeStatusId} role="status">
+                {receiverURL && !validReceiverURL
+                  ? "Enter the full public HTTPS URL, including the webhook path."
+                  : reachabilityRequired
+                    ? checking ? "Checking URL…" : feedback?.message
+                    : "Live URL check is not available for this project. Send a signed test after saving."}
+              </span>
+              {feedback && !feedback.reachable && (
+                <button
+                  type="button"
+                  className="destination-url-retry"
+                  aria-label="Retry reachability check"
+                  onClick={() => {
+                    urlInput.current?.focus();
+                    setProbe(undefined);
+                    setProbeAttempt((attempt) => attempt + 1);
+                  }}
+                >
+                  Retry
+                </button>
+              )}
+            </div>
           </div>
           {atomicContractAvailable && (
             <label className="workspace-full destination-delivery-option">
