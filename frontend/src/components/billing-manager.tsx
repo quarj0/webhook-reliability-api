@@ -17,27 +17,6 @@ import type { BillingResponse } from "@/lib/console-entities";
 import { formatAllowanceCountdown, nextUtcMonth } from "@/lib/workspace-allowance";
 import { isUnresolvedPayment, paymentStatusLabel, paymentReturnMessage, isFinalVerification, verifyReturnedPayment } from "@/lib/payment-status";
 
-const resourceLabels: Record<string, string> = {
-  active_projects: "Active projects (workspace)",
-  active_api_keys: "Active API keys (project)",
-  active_destinations: "Active destinations (project)",
-  active_sources: "Active sources (project)",
-  active_routes: "Active routes (project)",
-  reference_bindings: "Stored reference bindings (project)",
-  registration_keys: "Active registration keys (project)",
-};
-function resourceLimits(catalog: unknown, plan: string) {
-  if (!catalog || typeof catalog !== "object" || !Object.hasOwn(catalog, plan)) return [];
-  const limits = (catalog as Record<string, unknown>)[plan];
-  if (!limits || typeof limits !== "object") return [];
-  return Object.entries(resourceLabels).flatMap(([key, label]) => {
-    const value = (limits as Record<string, unknown>)[key];
-    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-      ? [{ key, label, value }]
-      : [];
-  });
-}
-
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
   currency +
@@ -95,10 +74,7 @@ function BillingManagerContent({
   const planCode = initial.subscription.plan_code;
   const credits = initial.subscription.flex_credits;
   const subscription = initial.subscription;
-  const offers = Object.entries(initial.plans)
-    .filter(([code]) => code !== "free")
-    .map(([code, plan]) => ({ code, plan, limits: resourceLimits(initial.resource_limits, code) }));
-  const hasUnlistedLimits = offers.some(({ limits }) => limits.length < Object.keys(resourceLabels).length);
+  const offers = Object.entries(initial.plans).filter(([code]) => code !== "free");
   const renewalPending = subscription.renewal_pending === true;
   const renewalEnabled = subscription.auto_renew === true;
   const consentPending = subscription.renewal_consent_pending === true;
@@ -345,7 +321,11 @@ function BillingManagerContent({
               {renewalEnabled && subscription.current_period_end && (
                 <p>Next renewal is due at the end of prepaid access: {new Date(subscription.current_period_end).toLocaleString("en-GB", { timeZone: "UTC" })} UTC.</p>
               )}
-              {!renewalEnabled && !consentPending && !renewalPending && <p>Renew manually or opt in with an eligible card at your next Team checkout.</p>}
+              {!renewalEnabled && !consentPending && !renewalPending && (
+                <p>{subscription.auto_renew_available
+                  ? "Renew manually or opt in with an eligible card at your next Team checkout."
+                  : "You can renew Team manually."}</p>
+              )}
             </div>
             {(renewalEnabled || consentPending) && (
               <button type="button" className="workspace-button secondary" disabled={busy} onClick={() => void cancelRenewal()}>
@@ -423,20 +403,10 @@ function BillingManagerContent({
           className="workspace-plan-grid billing-plan-options"
           aria-label="Upgrade and renewal options"
         >
-          {offers.map(({ code, plan, limits }) => (
+          {offers.map(([code, plan]) => (
             <article className="workspace-plan billing-plan-row" key={code}>
               <div className="billing-plan-copy">
                 <h3>{title(code)}</h3>
-                {limits.length > 0 && (
-                  <dl className="billing-resource-limits" aria-label={title(code) + " resource limits"}>
-                    {limits.map(({ key, label, value }) => (
-                      <div key={key}>
-                        <dt>{label}</dt>
-                        <dd>{value.toLocaleString()}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
                 {code === "flex" && (
                   <details className="billing-flex-examples">
                     <summary>Buying more Flex credits</summary>
@@ -456,12 +426,12 @@ function BillingManagerContent({
                     <input type="checkbox" checked={optIn} disabled={busy} onChange={(event) => setOptIn(event.target.checked)} />
                     <span>
                       <span className="billing-renewal-title">Automatically renew every 30 days</span>
-                      <small>{formatMoney(plan.currency, plan.amount_major)} per renewal with a reusable card. Optional; cancel in Billing.</small>
+                      <small>Optional. {formatMoney(plan.currency, plan.amount_major)} per renewal with an eligible card. Cancel anytime in Billing.</small>
                     </span>
                   </label>
                 )}
                 {code === "team" && !subscription.auto_renew_available && !renewalEnabled && (
-                  <p className="billing-renewal-unavailable">Manual renewal only.</p>
+                  <p className="billing-renewal-unavailable">Automatic renewal is unavailable here. You can still renew manually.</p>
                 )}
               </div>
               <div className="billing-plan-controls">
@@ -497,11 +467,6 @@ function BillingManagerContent({
             </article>
           ))}
         </div>
-        {hasUnlistedLimits && (
-          <p className="billing-resource-guidance">
-            Only limits reported by the server are shown. An unlisted limit does not mean unlimited.
-          </p>
-        )}
         <p className="workspace-muted">
           By continuing, you agree to the{" "}
           <Link href="/billing-policy" className="underline">Billing and Refund Policy</Link>

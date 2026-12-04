@@ -686,9 +686,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(flexOffer.getByRole("button", { name: /Buy credits/ })).toHaveCount(1);
   await examples.click();
   await expect(offers.getByText("Configured resource allowances")).toHaveCount(0);
-  expect(await offers.locator(".billing-resource-guidance").count()).toBeLessThanOrEqual(1);
+  await expect(offers.getByText(/Only limits reported/i)).toHaveCount(0);
+  await expect(offers.getByText(/Active projects \(workspace\)/)).toHaveCount(0);
+  await expect(offers.getByText(/By continuing, you agree/)).toBeVisible();
   const renewalOptIn = offers.getByRole("checkbox", { name: /Automatically renew every 30 days/ });
   if (await renewalOptIn.count()) {
+    await expect(offers.getByText(/Optional\. .* per renewal with an eligible card/)).toBeVisible();
     await expect(renewalOptIn).not.toBeChecked();
     await renewalOptIn.check();
     await expect(renewalOptIn).toBeChecked();
