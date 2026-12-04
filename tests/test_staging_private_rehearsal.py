@@ -26,11 +26,13 @@ class StagingPrivateRehearsalTests(TestCase):
     @patch.object(private, "run_django")
     def test_fixture_credential_is_cleaned_after_operator_failure(self, django):
         django.side_effect = [private.RESULT + TOKEN + "\n", ""]
-        with self.assertRaisesRegex(RuntimeError, "test failure"):
-            with private.private_credential("staging-source") as address:
-                self.assertTrue(address.endswith("@example.invalid"))
-                self.assertEqual(os.environ[private.TOKEN_ENV], TOKEN)
-                raise RuntimeError("test failure")
+        with (
+            self.assertRaisesRegex(RuntimeError, "test failure"),
+            private.private_credential("staging-source") as address,
+        ):
+            self.assertTrue(address.endswith("@example.invalid"))
+            self.assertEqual(os.environ[private.TOKEN_ENV], TOKEN)
+            raise RuntimeError("test failure")
         self.assertNotIn(private.TOKEN_ENV, os.environ)
         create, clean = [c.args for c in django.call_args_list]
         self.assertEqual(create[2:], clean[2:])
@@ -41,9 +43,8 @@ class StagingPrivateRehearsalTests(TestCase):
     @patch.object(private, "run_django")
     def test_bad_mint_output_does_not_run_the_rehearsal(self, django):
         django.side_effect = [private.RESULT + "not-a-credential", ""]
-        with self.assertRaises(private.slots.ReleaseError):
-            with private.private_credential("staging-source"):
-                self.fail("No authenticated rehearsal is allowed")
+        with self.assertRaises(private.slots.ReleaseError), private.private_credential("staging-source"):
+            self.fail("No authenticated rehearsal is allowed")
         self.assertNotIn(private.TOKEN_ENV, os.environ)
         self.assertEqual(django.call_count, 2)
 
@@ -60,11 +61,13 @@ class StagingPrivateRehearsalTests(TestCase):
     @patch.object(private.slots, "docker", return_value=b"prod")
     @patch.object(private.slots, "live_source", return_value=inspect_fixture("staging"))
     def test_slot_database_mismatch_is_rejected(self, _live, _docker, _check):
-        with patch.object(private.slots, "inspect", side_effect=[
-            inspect_fixture("production"), inspect_fixture("foreign"),
-        ]):
-            with self.assertRaisesRegex(private.slots.ReleaseError, "same staging database"):
-                private.staged_source()
+        with (
+            patch.object(
+                private.slots, "inspect", side_effect=[inspect_fixture("production"), inspect_fixture("foreign")]
+            ),
+            self.assertRaisesRegex(private.slots.ReleaseError, "same staging database"),
+        ):
+            private.staged_source()
 
     @patch.dict(os.environ, {private.TOKEN_ENV: TOKEN}, clear=True)
     @patch.object(private.http.client, "HTTPConnection")
