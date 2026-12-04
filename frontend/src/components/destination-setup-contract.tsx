@@ -5,9 +5,10 @@ import { DeliveryContractForm } from "@/components/delivery-contract-form";
 import { parseDeliveryContract, type DeliveryContract } from "@/lib/delivery-contract";
 import type { Destination } from "@/lib/types";
 
-export function DestinationSetupContract({ projectId, destination, onContinue, onFinishLater }: {
+export function DestinationSetupContract({ projectId, destination, transformationsAvailable, onContinue, onFinishLater }: {
   projectId: string;
   destination: Destination;
+  transformationsAvailable?: boolean;
   onContinue: () => void;
   onFinishLater: () => void;
 }) {
@@ -41,7 +42,7 @@ export function DestinationSetupContract({ projectId, destination, onContinue, o
 
   if (result && typeof result === "object") return (
     <DeliveryContractForm initial={result} projectId={projectId} destinationId={destination.id}
-      onSaved={onContinue} onFinishLater={onFinishLater} />
+      transformationsAvailable={transformationsAvailable} onSaved={onContinue} onFinishLater={onFinishLater} />
   );
   return (
     <section className="workspace-card" aria-label="Configure destination delivery">

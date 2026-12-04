@@ -11,6 +11,7 @@ export function DeliveryContractForm({
   initial,
   projectId,
   destinationId,
+  transformationsAvailable = true,
   onSaved,
   onFinishLater,
 }: {
@@ -19,6 +20,7 @@ export function DeliveryContractForm({
   onFinishLater?: () => void;
   projectId: string;
   destinationId: string;
+  transformationsAvailable?: boolean;
 }) {
   const [format, setFormat] = useState(initial.payload_format);
   const [mapping, setMapping] = useState(
@@ -127,8 +129,8 @@ export function DeliveryContractForm({
             <span>Payload format</span>
             <select value={format} onChange={(e) => setFormat(e.target.value)}>
               <option value="envelope">Standard signed envelope</option>
-              <option value="raw">Original JSON payload</option>
-              <option value="mapped">Mapped JSON payload</option>
+              <option value="raw" disabled={!transformationsAvailable}>Original JSON payload</option>
+              <option value="mapped" disabled={!transformationsAvailable}>Mapped JSON payload</option>
             </select>
           </label>
           {format === "mapped" && (
@@ -141,12 +143,14 @@ export function DeliveryContractForm({
                 rows={9}
                 spellCheck={false}
                 maxLength={16384}
+                readOnly={!transformationsAvailable}
                 onChange={(e) => setMapping(e.target.value)}
               />
-              <button type="button" className="workspace-button workspace-button-alt" onClick={() => setMapping(JSON.stringify({ id: "event.id", status: "payload.status", source: { const: "hookstride" } }, null, 2))}>Use example mapping</button>
+              {transformationsAvailable && <button type="button" className="workspace-button workspace-button-alt" onClick={() => setMapping(JSON.stringify({ id: "event.id", status: "payload.status", source: { const: "hookstride" } }, null, 2))}>Use example mapping</button>}
             </label>
           )}
-          <DeliveryPayloadPreview projectId={projectId} format={format} mapping={mapping} />
+          {!transformationsAvailable && <p className="workspace-muted">Flex and Team include original and mapped JSON.</p>}
+          {(transformationsAvailable || format === "envelope") && <DeliveryPayloadPreview projectId={projectId} format={format} mapping={mapping} />}
         </fieldset>
         <fieldset disabled={busy || unconfirmed} className="workspace-form-grid delivery-setup-widget">
           <div className="workspace-full"><h3>04 · Receiver authentication</h3><p className="workspace-muted">HMAC is always applied. Add receiver authentication only if needed.</p></div>
