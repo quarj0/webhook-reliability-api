@@ -283,24 +283,34 @@ class SupportAPITests(TestCase):
             "subject": "Delivery support", "description": "Please investigate this event.",
             "category": "technical", "email": "visitor@example.test",
         }
-        for enabled, opted_in, signed_in, in_app in [
+        for case, (enabled, opted_in, signed_in, in_app) in enumerate([
             (False, True, True, False),
             (True, False, True, False),
             (True, True, False, False),
             (True, True, True, True),
-        ]:
+        ]):
+            subject = f"Delivery support case {case}"
             with self.settings(SUPPORT_HUMAN_INBOX_ENABLED=enabled):
                 capability = self.client.get(probe, **self.auth()).json()
                 self.assertEqual(capability["inbox_version"], 1)
                 self.assertEqual(capability["accepts_inbox_tickets"], enabled)
                 response = self.client.post(
-                    tickets, {**data, **({"inbox_version": 1} if opted_in else {})},
+                    tickets, {
+                        **data, "subject": subject, **({"inbox_version": 1} if opted_in else {}),
+                    },
                     content_type="application/json", **(self.auth() if signed_in else {}),
                 )
                 self.assertEqual(response.status_code, 201, response.content)
-                ticket = SupportTicket.objects.get(reference=response.json()["reference"])
+                ticket = SupportTicket.objects.get(
+                    subject=subject, user_id=self.user.pk if signed_in else None,
+                )
+                payload = response.json()
+                self.assertEqual(payload["reference"], ticket.reference)
                 self.assertEqual(ticket.in_app, in_app)
-                self.assertEqual("ticket_id" in response.json(), in_app)
+                if in_app:
+                    self.assertEqual(payload["ticket_id"], str(ticket.pk))
+                else:
+                    self.assertNotIn("ticket_id", payload)
 
     def test_human_queue_stress_filters_before_pagination_and_counts(self):
         from apps.support.models import SupportTicketNote
