@@ -5,6 +5,7 @@ import fcntl
 import ipaddress
 import json
 import os
+import stat
 import tempfile
 import time
 import urllib.request
@@ -18,7 +19,9 @@ RULE = f"Host(`{HOST}`) && PathPrefix(`/`)"
 PRIORITY = 500
 ROUTER = "hookstride-staging-api-cutover"
 HEADER = "X-Hookstride-Cutover-Slot"
-DIRECTORY = Path("/data/coolify/proxy/dynamic")
+COOLIFY_DATA = Path("/data/coolify")
+COOLIFY_UID = 9999
+DIRECTORY = COOLIFY_DATA / "proxy/dynamic"
 ROUTE = DIRECTORY / (ROUTER + ".yaml")
 JOURNAL = slots.STATE / "traefik.pending.json"
 
@@ -62,6 +65,24 @@ def router_tls(source):
     return tls
 
 
+def require_proxy_directory(directory):
+    # The official installer owns the private Coolify subtree as 9999:root.
+    # Trust only that exact layout (or root) and reject links on the full path.
+    for path in (*reversed(directory.parents), directory):
+        info = path.lstat()
+        root_owned = info.st_uid == 0 and not info.st_mode & 0o022
+        coolify_owned = (
+            path.is_relative_to(COOLIFY_DATA)
+            and info.st_uid == COOLIFY_UID
+            and info.st_gid == 0
+            and stat.S_IMODE(info.st_mode) == 0o700
+        )
+        slots.require(
+            stat.S_ISDIR(info.st_mode) and (root_owned or coolify_owned),
+            "Proxy path must use private Coolify ownership or be root-controlled.",
+        )
+
+
 def topology():
     # Original router identity is required even if its inactive API has failed.
     source = slots.live_source(require_healthy=False)
@@ -79,9 +100,7 @@ def topology():
     slots.require(directories == ["/traefik/dynamic"], "Verify the file provider directory.")
     slots.require(not any(a.lower() == "--providers.file.watch=false" for a in args),
                   "File-provider watch is disabled.")
-    stat = DIRECTORY.stat()
-    slots.require(not DIRECTORY.is_symlink() and stat.st_uid == 0
-                  and not stat.st_mode & 0o022, "Proxy directory must be root-controlled.")
+    require_proxy_directory(DIRECTORY)
     go = slots.docker("ps", "--filter", "label=com.docker.compose.project="
                       "7lbpuzmgtypztq60rzkofsjd", "--filter",
                       "label=com.docker.compose.service=go-api", "-q").decode().split()

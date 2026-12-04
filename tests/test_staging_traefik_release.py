@@ -1,4 +1,7 @@
 import json
+import stat
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -165,3 +168,31 @@ def test_authenticated_probe_uses_real_profile_shape(monkeypatch, profile, accep
     else:
         with pytest.raises(ReleaseError, match="did not return a profile"):
             route.probe("https://api-dev.hookstride.com", "/control/v1/me/", "fixture", "blue")
+
+
+@pytest.mark.parametrize(("path", "uid", "gid", "mode", "accepted"), [
+    ("/data/coolify/proxy/dynamic", 9999, 0, stat.S_IFDIR | 0o700, True),
+    ("/data/coolify/proxy/dynamic", 0, 0, stat.S_IFDIR | 0o755, True),
+    ("/data/coolify/proxy/dynamic", 9999, 0, stat.S_IFDIR | 0o770, False),
+    ("/data/coolify/proxy/dynamic", 9999, 9999, stat.S_IFDIR | 0o700, False),
+    ("/data/coolify/proxy/dynamic", 1000, 0, stat.S_IFDIR | 0o700, False),
+    ("/data/coolify/proxy", 9999, 0, stat.S_IFLNK | 0o700, False),
+    ("/data", 9999, 0, stat.S_IFDIR | 0o700, False),
+    ("/data", 0, 0, stat.S_IFDIR | 0o775, False),
+])
+def test_proxy_directory_accepts_only_private_coolify_or_root_layout(
+    monkeypatch, path, uid, gid, mode, accepted
+):
+    def fake_lstat(candidate):
+        if str(candidate) == path:
+            return SimpleNamespace(st_uid=uid, st_gid=gid, st_mode=mode)
+        if candidate.is_relative_to(route.COOLIFY_DATA):
+            return SimpleNamespace(st_uid=9999, st_gid=0, st_mode=stat.S_IFDIR | 0o700)
+        return SimpleNamespace(st_uid=0, st_gid=0, st_mode=stat.S_IFDIR | 0o755)
+
+    monkeypatch.setattr(Path, "lstat", fake_lstat)
+    if accepted:
+        route.require_proxy_directory(route.DIRECTORY)
+    else:
+        with pytest.raises(route.slots.ReleaseError, match="Proxy path must"):
+            route.require_proxy_directory(route.DIRECTORY)
