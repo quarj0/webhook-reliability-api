@@ -61,17 +61,17 @@ function render(data) {
   const { delivery, growth, billing, support } = data;
   const { queue } = delivery;
   const wait = queue.oldest_due_seconds;
-  const oldest = wait == null ? "Queue clear" : wait < 60 ? `${n(wait)} s` :
+  const oldest = wait == null ? "No Django deliveries ready" : wait < 60 ? `${n(wait)} s` :
     `${n(Math.floor(wait / 60))} min`;
-  const rate = delivery.success_rate == null ? "No completed events" : delivery.success_rate + "%";
+  const rate = delivery.success_rate == null ? "No completed Django events" : delivery.success_rate + "%";
   const items = [];
-  if (wait >= 120) items.push("Oldest ready delivery has been waiting " + oldest + ".");
-  if (queue.expired) items.push(n(queue.expired) + " in-progress deliveries have expired leases.");
+  if (wait >= 120) items.push("Oldest ready Django delivery has been waiting " + oldest + ".");
+  if (queue.expired) items.push(n(queue.expired) + " in-progress Django deliveries have expired leases.");
   if (support.urgent) items.push(n(support.urgent) + " urgent support tickets are active.");
   if (billing.refunds_for_review) items.push(n(billing.refunds_for_review) + " refunds flagged for review.");
   byId("attention-count").textContent = items.length ? items.length + " to review" : "Clear";
   byId("attention-heading").closest("section").toggleAttribute("data-attention", items.length > 0);
-  byId("attention-list").replaceChildren(...(items.length ? items : ["No issues flagged by these checks."]).map(item => element("li", item)));
+  byId("attention-list").replaceChildren(...(items.length ? items : ["No issues flagged by these checks. Go delivery is not included."]).map(item => element("li", item)));
 
   renderRows("health-kpis", [
     ["Expired leases", n(queue.expired)],
@@ -84,7 +84,7 @@ function render(data) {
     ["Expired delivery leases", n(queue.expired)],
   ]);
   renderRows("delivery-kpis", [
-    ["Accepted events", n(delivery.accepted)], ["Delivered", n(delivery.delivered)],
+    ["Accepted Django events", n(delivery.accepted)], ["Delivered", n(delivery.delivered)],
     ["Permanent failures", n(delivery.failed)], ["Recovered after retry", n(delivery.recovered)],
     ["Success rate", rate], ["Waiting", n(delivery.waiting)],
   ]);
@@ -103,8 +103,8 @@ function render(data) {
   ] : [["Capacity metrics", "Not reported"]]);
   renderRows("growth-kpis", [
     ["New user signups", n(growth.signups)], ["New workspaces", n(growth.new_workspaces)],
-    ["Workspaces sending events", n(growth.active_workspaces)],
-    ["New workspaces with a successful delivery", `${n(growth.activated_workspaces)} of ${n(growth.new_workspaces)}`],
+    ["Workspaces sending Django events", n(growth.active_workspaces)],
+    ["New workspaces with a successful Django delivery", `${n(growth.activated_workspaces)} of ${n(growth.new_workspaces)}`],
   ]);
   renderRows("billing-kpis", [
     ["Confirmed charges", cedis.format(billing.charges_minor / 100)],
@@ -258,14 +258,14 @@ async function refreshHealth() {
 function download() {
   if (!snapshot) return;
   const rows = [
-    ["date_utc", "accepted", "delivered", "permanently_failed", "recovered_after_retry"],
-    ...snapshot.delivery.daily.map(row => [row.date, row.accepted, row.delivered, row.failed, row.recovered]),
+    ["date_utc", "accepted", "delivered", "permanently_failed", "recovered_after_retry", "runtime_scope"],
+    ...snapshot.delivery.daily.map(row => [row.date, row.accepted, row.delivered, row.failed, row.recovered, "django_only"]),
   ];
   const csv = rows.map(row => row.join(",")).join("\r\n") + "\r\n";
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
   const link = element("a");
   link.href = url;
-  link.download = `hookstride-delivery-${snapshot.days}d-${snapshot.as_of.slice(0, 10)}.csv`;
+  link.download = `hookstride-django-delivery-${snapshot.days}d-${snapshot.as_of.slice(0, 10)}.csv`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

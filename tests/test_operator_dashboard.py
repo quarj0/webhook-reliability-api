@@ -75,6 +75,34 @@ def test_operator_report_rejects_customer_session_and_unsigned_forwarding(client
 
 
 @pytest.mark.django_db
+def test_operator_report_labels_go_exclusion_without_leaking_read_credentials(
+    client, settings, access_assertion
+):
+    account = Account.objects.create(slug="go-only", name="Go-only customer")
+    project = Project.objects.create(account=account, name="Go-only project", slug="go")
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
+    settings.GO_DASHBOARD_READ_TOKEN = "private-go-read-token"
+    settings.HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS = frozenset()
+    response = client.get(URL, headers={"X-Hookstride-Operator-Assertion": access_assertion()})
+    assert response.status_code == 200
+    report = response.json()
+    assert report["coverage"] == {
+        "delivery_events": "django_only",
+        "delivery_queue": "django_only",
+        "workspace_event_activity": "django_only",
+    }
+    assert report["delivery"]["accepted"] == 0
+    assert report["delivery"]["queue"]["oldest_due_seconds"] is None
+    assert report["growth"]["active_workspaces"] == 0
+    assert report["growth"]["activated_workspaces"] == 0
+    assert report["customer_capacity"]["enabled_workspaces"] == 1
+    for private in (
+        account.name, str(account.pk), str(project.pk), settings.GO_DASHBOARD_READ_TOKEN,
+    ):
+        assert private not in response.content.decode()
+
+
+@pytest.mark.django_db
 def test_operator_report_aggregates_tenants_without_serializing_private_data(
     client, settings, monkeypatch, access_assertion
 ):

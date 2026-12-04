@@ -75,8 +75,8 @@ def delivery(start, now, days, events) -> dict:
     }
     completed = counts["delivered"] + counts["failed"]
 
-    # Operational queue health includes internal workspaces so a failing canary
-    # remains visible even when excluded from product analytics.
+    # This is the Django queue only; include internal workspaces so a failing
+    # Django canary remains visible even when excluded from product analytics.
     pending = Q(status=Event.Status.PENDING)
     due = pending & (Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
     delivering = Q(status=Event.Status.DELIVERING)
@@ -191,6 +191,11 @@ def snapshot(days, now) -> dict:
         "days": days,
         "test_workspaces_excluded": len(excluded),
         "retention_days": settings.WEBHOOK_EVENT_RETENTION_DAYS,
+        "coverage": {
+            "delivery_events": "django_only",
+            "delivery_queue": "django_only",
+            "workspace_event_activity": "django_only",
+        },
         "growth": growth(start, now, events, excluded),
         "customer_capacity": customer_capacity(excluded),
         "delivery": delivery(start, now, days, events),

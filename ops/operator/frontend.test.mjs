@@ -65,6 +65,20 @@ test("health refresh does not rerun historical analytics and a transient report 
   assert.match(nodes.message.textContent,/stale data/);
   assert.equal(nodes["health-report"].hidden,false);
 });
+test("overview labels Django-only figures without treating an empty ready queue as healthy", async () => {
+  const { nodes } = start();
+  await settle();
+  assert.match(html, /Current snapshot · Django only/);
+  assert.match(html, /exclude Go traffic/);
+  assert.match(html, /Go activity is not included/);
+  const labels = id => nodes[id].children.flatMap(row => row.children.map(child => child.textContent));
+  assert.ok(labels("queue-kpis").includes("No Django deliveries ready"));
+  assert.ok(labels("delivery-kpis").includes("Accepted Django events"));
+  assert.ok(labels("growth-kpis").includes("Workspaces sending Django events"));
+  assert.match(nodes["attention-list"].children[0].textContent, /Go delivery is not included/);
+  assert.match(source, /"runtime_scope"/);
+  assert.match(source, /hookstride-django-delivery-/);
+});
 test("authorization rejection clears both reports and disables actions", async () => {
   const {nodes,responses} = start();
   await settle();

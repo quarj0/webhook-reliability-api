@@ -83,7 +83,8 @@
       </section>
 
       <section aria-labelledby="queue-heading">
-        <div class="section-heading"><h2 id="queue-heading">Delivery queue</h2><span class="muted">Current snapshot · all workspaces</span></div>
+        <div class="section-heading"><h2 id="queue-heading">Delivery queue</h2><span class="muted">Current snapshot · Django only</span></div>
+        <p class="muted">Includes Django events from test workspaces. Go queue health is not shown here.</p>
         <dl id="health-kpis" class="kpis"></dl>
         <div class="panel"><dl id="queue-kpis" class="rows"></dl></div>
       </section>
@@ -92,6 +93,7 @@
           <h2 id="delivery-heading">Webhook delivery</h2>
           <button id="export" class="secondary">Export CSV</button>
         </div>
+        <p class="muted">Django delivery only. Accepted events, outcomes and waiting counts exclude Go traffic.</p>
         <dl id="delivery-kpis" class="kpis"></dl>
         <div class="panel chart">
           <div class="panel-heading">
@@ -112,7 +114,7 @@
         <section class="panel" aria-labelledby="growth-heading">
           <div class="panel-heading"><h2 id="growth-heading">Growth</h2></div>
           <dl id="growth-kpis" class="rows"></dl>
-          <p class="muted">A new workspace is activated when an event it accepted in this period has been delivered.</p>
+          <p class="muted">Workspace sending and activation counts are Django only. Activation means a new workspace had a Django event delivered in this period. Go activity is not included.</p>
         </section>
         <section class="panel" aria-labelledby="billing-heading">
           <div class="panel-heading"><h2 id="billing-heading">Billing</h2><span class="pill">GHS</span></div>

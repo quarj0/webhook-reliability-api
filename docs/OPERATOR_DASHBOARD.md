@@ -69,13 +69,14 @@ Apply support migrations 0006–0011 and all pending production migrations using
   and on request. Historical analytics do not poll or start new database jobs. The independent health feed can optionally refresh every 60 seconds while the page is visible; it revalidates operator authorization without running report aggregation. A transient
   refresh failure preserves the last successful report in memory with a stale
   warning; an explicit authorization failure clears it from view.
-- Delivery outcomes follow the selected period's accepted events. The success
-  rate uses completed events as its denominator. Retention limits historical
-  event counts. Queue health includes test workspaces so an internal failure
-  still appears in operations.
+- Accepted events, delivery outcomes, waiting counts, and CSV exports include
+  retained Django events only. The success rate uses completed Django events
+  as its denominator. The overview queue includes Django events from test
+  workspaces, but does not report Go queue health or backlog.
 - Growth counts new user rows (excluding staff and members of configured test
-  workspaces), new workspace rows and workspaces that sent events. Activation
-  counts new workspaces with a delivered event in the period.
+  workspaces), new workspace rows and workspaces that sent Django events.
+  Activation counts new workspaces with a delivered Django event in the period.
+  Go workspace activity is not included in these aggregates.
 - Billing uses confirmed direct GHS charges and locally recorded processed
   refunds. Charges include those subsequently refunded. Flex reports current
   active balances. The existing ledger does not record historical debits by
