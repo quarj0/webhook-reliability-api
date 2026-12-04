@@ -41,7 +41,7 @@ class ControlPlaneTests(APITestCase):
             )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["expires_in"], 600)
-        code_match = re.search(r"code is ([A-Z2-9]{8})", mail.call_args.args[2])
+        code_match = re.search(r"code is ([0-9]{8})\b", mail.call_args.args[2])
         self.assertIsNotNone(code_match)
         return response.data["challenge"], code_match.group(1)
 
