@@ -194,6 +194,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                   required
                   minLength={8}
                   maxLength={8}
+                  inputMode="numeric"
                   autoComplete="one-time-code"
                   disabled={busy}
                   value={code}
@@ -206,7 +207,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                   onChange={(event) =>
                     setCode(event.target.value.toUpperCase())
                   }
-                  placeholder="XXXXXXXX"
+                  placeholder="00000000"
                 />
               </div>
             )}

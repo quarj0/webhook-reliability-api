@@ -15,7 +15,7 @@ test("complete pasted email code verifies once without Enter, and errors allow r
   );
   await page.route("**/api/auth/verify", async (route) => {
     attempts++;
-    expect(route.request().postDataJSON().code).toBe("ABCD2345");
+    expect(route.request().postDataJSON().code).toBe("01234567");
     await held;
     await route.fulfill({
       status: 400,
@@ -29,12 +29,13 @@ test("complete pasted email code verifies once without Enter, and errors allow r
   await page.getByRole("button", { name: "Send sign-in code" }).click();
   const input = page.getByRole("textbox", { name: "Verification code" });
   await expect(input).toBeVisible();
-  await pasteCode(input, "ABCD");
+  await expect(input).toHaveAttribute("inputmode", "numeric");
+  await pasteCode(input, "0123");
   expect(attempts).toBe(0);
-  await pasteCode(input, " abcd 2345\n");
+  await pasteCode(input, " 0123 4567\n");
   await expect.poll(() => attempts).toBe(1);
   await expect(input).toBeDisabled();
-  await pasteCode(input, "ABCD2345");
+  await pasteCode(input, "01234567");
   await input.evaluate((element) =>
     element
       .closest("form")!
@@ -43,7 +44,7 @@ test("complete pasted email code verifies once without Enter, and errors allow r
   expect(attempts).toBe(1);
   release();
   await expect(input).toBeEnabled();
-  await pasteCode(input, "ABCD2345");
+  await pasteCode(input, "01234567");
   await expect.poll(() => attempts).toBe(2);
 });
 
@@ -104,10 +105,10 @@ test("legacy forms verify pasted codes once without Enter", async ({
     });
   });
   const input = page.getByRole("textbox", { name: "Fixture code" });
-  await pasteCode(input, " abcd2345 ");
+  await pasteCode(input, " 01234567 ");
   await expect(page.locator("form")).toHaveAttribute("data-attempts", "1");
-  await expect(input).toHaveValue("ABCD2345");
-  await pasteCode(input, "ABCD2345");
+  await expect(input).toHaveValue("01234567");
+  await pasteCode(input, "01234567");
   await input.evaluate((element) => element.closest("form")!.requestSubmit());
   await expect(page.locator("form")).toHaveAttribute("data-attempts", "1");
 });
