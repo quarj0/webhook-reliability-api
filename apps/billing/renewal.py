@@ -15,6 +15,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.billing.purchase_terms import snapshot_plan
 from apps.billing.team_periods import period_bounds
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
@@ -61,7 +62,7 @@ def note_absent_checkout(reference, identity):
             record.save(update_fields=["checkout_absent_at"])
 
 
-def unresolved_payments_block_renewal(subscription):
+def unresolved_event_payments(subscription):
     records = subscription.billing_records.filter(
         status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
     )
@@ -74,7 +75,11 @@ def unresolved_payments_block_renewal(subscription):
               provider_status="")
             & ~Q(external_id__startswith=PREFIX)
         )
-    return records.exists()
+    return records
+
+
+def unresolved_payments_block_renewal(subscription):
+    return unresolved_event_payments(subscription).exists()
 
 
 def cipher():
@@ -143,6 +148,16 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
             )
         if pending_renewal(sub):
             raise ValidationError("An automatic renewal payment is awaiting verification.")
+        if plan_code == "team":
+            outstanding = unresolved_event_payments(sub).filter(plan_code="team")
+            for previous in outstanding.values_list("reserved_plan", flat=True).iterator():
+                if (
+                    not isinstance(previous, dict)
+                    or previous.get("monthly_event_quota") != plan["monthly_event_quota"]
+                ):
+                    raise ValidationError(
+                        "Resolve the existing Team payment before changing allowance."
+                    )
         if auto_renew and (plan_code != "team" or not renewal_available()):
             raise ValidationError("Automatic renewal is unavailable for this checkout.")
         record = BillingRecord.objects.create(
@@ -150,6 +165,7 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
             external_id=reference, plan_code=plan_code, amount_minor=plan["amount_minor"],
             currency=plan["currency"], status=BillingRecord.Status.UNVERIFIED,
             occurred_at=timezone.now(),
+            reserved_plan=snapshot_plan(plan),
             team_allowance_window=(
                 "calendar_month" if sub.plan_code == "team"
                 and sub.current_period_end and sub.current_period_end > timezone.now()
@@ -175,7 +191,7 @@ def still_owner(subscription, owner_id, email):
     ).exists()
 
 
-def apply_verified_consent(subscription, record, payment):
+def apply_verified_consent(subscription, record, payment, plan):
     """Called only after verified success, inside settlement's workspace lock."""
     if record.plan_code != "team":
         clear_renewal(subscription)
@@ -200,6 +216,7 @@ def apply_verified_consent(subscription, record, payment):
         metadata["renewal_token"] = seal({
             **consent, "authorization_code": auth["authorization_code"],
             "amount_minor": record.amount_minor, "currency": record.currency,
+            "monthly_event_quota": plan["monthly_event_quota"],
         })
     subscription.metadata = metadata
 
@@ -231,9 +248,20 @@ def reserve_renewal(subscription_id):
             sub.save(update_fields=["metadata", "updated_at"])
             return None
         plan = _plan_catalog().get("team")
+        # A pre-snapshot consent predates the quota field. The expiry task
+        # preserves the purchased quota before resetting the operational one.
+        metadata = sub.metadata or {}
+        missing = object()
+        purchased = consent.get("monthly_event_quota", missing)
+        if purchased is missing:
+            purchased = metadata.get("team_purchased_quota", missing)
+        if purchased is missing and sub.status == ProjectSubscription.Status.ACTIVE:
+            purchased = sub.project.monthly_event_quota
+        # Already-expired legacy rows with no trustworthy quota need fresh consent.
         if (
             not plan or consent.get("amount_minor") != plan["amount_minor"]
             or consent.get("currency") != plan["currency"]
+            or purchased is missing or purchased != plan["monthly_event_quota"]
             or not still_owner(sub, consent["owner_id"], consent["email"])
         ):
             clear_renewal(sub)
@@ -250,6 +278,7 @@ def reserve_renewal(subscription_id):
             external_id=reference, plan_code="team", amount_minor=plan["amount_minor"],
             currency=plan["currency"], status=BillingRecord.Status.UNVERIFIED,
             occurred_at=timezone.now(),
+            reserved_plan=snapshot_plan(plan),
             team_allowance_window=(
                 "prepaid_period" if (sub.metadata or {}).get("team_period_start")
                 and not (sub.metadata or {}).get("team_calendar_from")

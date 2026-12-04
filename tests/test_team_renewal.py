@@ -58,6 +58,90 @@ class TeamRenewalTests(TestCase):
         self.sub.current_period_end = timezone.now() - timedelta(seconds=1)
         self.sub.save(update_fields=["current_period_end"])
 
+    def test_legacy_consent_survives_expiry_task_before_renewal(self):
+        from apps.billing.renewal import seal, unseal
+        from apps.billing.tasks import expire_direct_billing_periods
+
+        self.assertEqual(self.verify(self.checkout(True)), "succeeded")
+        self.sub.refresh_from_db()
+        metadata = dict(self.sub.metadata)
+        consent = unseal(metadata["renewal_token"])
+        consent.pop("monthly_event_quota")
+        metadata.pop("team_purchased_quota")
+        metadata["renewal_token"] = seal(consent)
+        self.sub.metadata = metadata
+        self.sub.save(update_fields=["metadata"])
+        self.expire()
+        self.assertEqual(expire_direct_billing_periods(), 1)
+        self.assertEqual(expire_direct_billing_periods(), 0)
+        self.sub.refresh_from_db()
+        self.assertEqual(
+            self.sub.metadata["team_purchased_quota"], self.plan["monthly_event_quota"],
+        )
+        self.assertIsNotNone(reserve_renewal(self.sub.pk))
+
+    def test_reserved_team_terms_survive_catalog_edit(self):
+        from django.conf import settings
+
+        record = self.checkout(True)
+        original = self.plan
+        revised = {
+            **settings.HOOKSTRIDE_DIRECT_PLANS,
+            "team": {
+                **settings.HOOKSTRIDE_DIRECT_PLANS["team"],
+                "amount_minor": original["amount_minor"] + 100,
+                "monthly_event_quota": original["monthly_event_quota"] + 10_000,
+            },
+        }
+        with override_settings(HOOKSTRIDE_DIRECT_PLANS=revised):
+            self.plan = _plan_catalog()["team"]
+            with self.assertRaisesMessage(ValidationError, "Resolve the existing Team payment"):
+                self.checkout(reference="whr_new_quota_before_old_settlement")
+            self.assertEqual(self.verify(record), "succeeded")
+            self.assertEqual(self.verify(record), "already")
+            self.project.refresh_from_db()
+            self.assertEqual(self.project.monthly_event_quota, original["monthly_event_quota"])
+            self.expire()
+            self.assertIsNone(reserve_renewal(self.sub.pk))
+
+    def test_reserved_flex_terms_survive_same_price_quantity_change(self):
+        from django.conf import settings
+
+        original = _plan_catalog()["flex"]
+        record = reserve_checkout(
+            self.project, self.user, reference="whr_flex_old_offer",
+            plan_code="flex", plan=original,
+        )
+        revised = {
+            **settings.HOOKSTRIDE_DIRECT_PLANS,
+            "flex": {
+                **settings.HOOKSTRIDE_DIRECT_PLANS["flex"],
+                "credits_per_purchase": original["credits_per_purchase"] + 10_000,
+            },
+        }
+        with override_settings(HOOKSTRIDE_DIRECT_PLANS=revised):
+            self.assertEqual(self.verify(record), "succeeded")
+            self.assertEqual(self.verify(record), "already")
+            self.sub.refresh_from_db()
+            record.refresh_from_db()
+            self.assertEqual(self.sub.metadata["flex_credits"], original["credits_per_purchase"])
+            self.assertEqual(record.credits_granted, original["credits_per_purchase"])
+
+    def test_same_price_changed_team_quota_requires_new_renewal_consent(self):
+        from django.conf import settings
+
+        self.assertEqual(self.verify(self.checkout(True)), "succeeded")
+        self.expire()
+        revised = {
+            **settings.HOOKSTRIDE_DIRECT_PLANS,
+            "team": {
+                **settings.HOOKSTRIDE_DIRECT_PLANS["team"],
+                "monthly_event_quota": self.plan["monthly_event_quota"] + 10_000,
+            },
+        }
+        with override_settings(HOOKSTRIDE_DIRECT_PLANS=revised):
+            self.assertIsNone(reserve_renewal(self.sub.pk))
+
     def test_reservation_pause_does_not_block_verified_payment(self):
         record = self.checkout(auto_renew=True)
         with override_settings(HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED=True):

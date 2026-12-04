@@ -8,7 +8,7 @@ from uuid import UUID
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
-from .billing_catalog import catalog_defaults
+from .billing_catalog import catalog_defaults, verify_dev_sandbox_key
 from .db_url import parse_postgres_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -374,7 +374,15 @@ WEBHOOK_RECONCILE_INTERVAL_SECONDS = env_optional_int(
 WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 500)
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
-_catalog_default_quota, HOOKSTRIDE_DIRECT_PLANS = catalog_defaults()
+PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
+HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG = env_optional_bool(
+    "HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG", False,
+)
+if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG:
+    verify_dev_sandbox_key(PAYSTACK_SECRET_KEY)
+_catalog_default_quota, HOOKSTRIDE_DIRECT_PLANS = catalog_defaults(
+    revised=HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG,
+)
 CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int(
     "CONTROL_DEFAULT_EVENT_QUOTA", _catalog_default_quota,
 )
@@ -419,7 +427,9 @@ for _project_limit in (HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT, HOOKSTRIDE_FLEX_ACT
 # Preserve the legacy Free offer independently of custom workspace quotas.
 HOOKSTRIDE_FREE_PLAN = {
     "code": "free",
-    "monthly_event_quota": 1000,
+    "monthly_event_quota": (
+        CONTROL_DEFAULT_EVENT_QUOTA if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG else 1000
+    ),
     "currency": "GHS",
 }
 CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = env_optional_int(
@@ -450,7 +460,6 @@ if SUPPORT_AI_API_KEY and (
     raise ImproperlyConfigured("SUPPORT_AI_BASE_URL must be a secure HTTPS origin/path.")
 GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
-PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
 PAYSTACK_WEBHOOK_SECRET = os.getenv("PAYSTACK_WEBHOOK_SECRET", "")
 # Empty disables automatic renewal; use a separate Fernet key in staging.
 PAYSTACK_RENEWAL_ENCRYPTION_KEY = os.getenv("PAYSTACK_RENEWAL_ENCRYPTION_KEY", "")

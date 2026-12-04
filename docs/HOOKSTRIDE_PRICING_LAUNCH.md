@@ -26,8 +26,10 @@ Free/Team plan values are non-secret settings in `config/settings.py`.
   in Paystack; verify its events and amount/currency/ref checks in sandbox.
 - Compatibility deployments retain the current catalog and every existing
   `BILLING_PLANS_JSON` and workspace quota override.
-  Revised offers are exercised with isolated test settings until the
-  reservation snapshots and sandbox activation selector land.
+  Only isolated development Compose can opt in using
+  `HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG=1` after the cutover checks below.
+  With a Paystack key configured, the backend requires Paystack test mode;
+  with checkout disabled, the revised catalog can be previewed offline.
 - Configure `HOOKSTRIDE_SUPPORT_EMAIL` to a real, monitored inbox,
   plus `RESEND_API_KEY` and `AUTH_EMAIL_FROM`.
 - Verify the support form sends, can be rate-limited and avoids exposing
@@ -61,9 +63,12 @@ Wait for any pre-pause requests to finish and reconcile all unresolved
 old-catalog transactions with Paystack (including ambiguous or late results).
 Do not switch until operator verification confirms no old checkout can still
 settle; otherwise retain the old catalog. With reservations still paused,
-keep the existing catalog until the reservation snapshots and explicit
-sandbox selector are available. Validate the full stack before changing
-checkout defaults or advertising the revised offers. This is an emergency/deployment guard, not a business
+enable the sandbox selector, remove the override only after verifying it no
+longer serves old references, set the approved Free default, and validate the
+catalog on every serving API and worker. Historical unsnapshotted references
+are held for reconciliation when the selector is on, not settled using
+revised terms. Reconcile them with the original catalog before enabling it. Match frontend copy and sandbox quote before
+clearing the reservation pause. The sandbox selector is not live activation. This is an emergency/deployment guard, not a business
 pricing setting; Ops live editing must eventually preserve checkout snapshots. Do not change a successful payment
 record, purchased Team quota, or existing Flex balance. Existing consent is
 price-bound; obtain new consent before charging the revised Team price.
@@ -97,6 +102,22 @@ Do not enable or advertise notification packs without approved quantity,
 price and limits. Do not advertise advanced feature restrictions that are
 not yet enforced. Confirm existing billing/retention and capacity tests,
 including public pricing and deployed backend agreement, before promotion.
+
+## Reserved purchase compatibility
+
+New manual and automatic event-plan checkout reservations snapshot the exact
+trusted catalog amount, currency, billing kind and event quantity in the
+existing BillingRecord. Settlement and refund reconciliation use those
+reserved terms; a catalog edit cannot reprice the payment or enlarge its
+credit grant. New renewal consent is bound to the purchased quota as well
+as the price. Older consent is checked against the purchased quota preserved
+at settlement or before expiry resets operational capacity. Already-expired
+legacy rows without a trustworthy recorded quota require fresh consent.
+An unresolved Team checkout prevents a new checkout with a different quota
+on that subscription. An active Team pass still cannot be extended with a
+different allowance until expiry. Unsnapshotted historical references
+continue to require the compatibility cutover procedure above. Do not
+guess historical quantities or backfill them from the new catalog.
 
 ## Credit implementation
 

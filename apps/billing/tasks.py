@@ -33,12 +33,18 @@ def expire_direct_billing_periods():
                 .get(pk=pk)
             )
             if (
-                subscription.current_period_end
+                subscription.status == ProjectSubscription.Status.ACTIVE
+                and subscription.current_period_end
                 and subscription.current_period_end <= now
             ):
-                subscription.status = ProjectSubscription.Status.PAST_DUE
-                subscription.save(update_fields=["status"])
                 project = subscription.project
+                if subscription.plan_code == "team":
+                    subscription.metadata = {
+                        **(subscription.metadata or {}),
+                        "team_purchased_quota": project.monthly_event_quota,
+                    }
+                subscription.status = ProjectSubscription.Status.PAST_DUE
+                subscription.save(update_fields=["status", "metadata"])
                 project.monthly_event_quota = settings.CONTROL_DEFAULT_EVENT_QUOTA
                 project.save(update_fields=["monthly_event_quota"])
                 count += 1

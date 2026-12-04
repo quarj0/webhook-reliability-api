@@ -332,6 +332,7 @@ class FailureAlertTests(TestCase):
             status="pending", occurred_at=timezone.now(),
         )
         consent = {"amount_minor": plan["amount_minor"], "currency": plan["currency"],
+                   "monthly_event_quota": plan["monthly_event_quota"],
                    "owner_id": str(self.owner.pk), "email": self.owner.email,
                    "authorization_code": "AUTH_fixture"}
         with (
