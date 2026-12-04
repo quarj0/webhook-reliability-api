@@ -237,7 +237,11 @@ def _render_empty_console(request, *, error=""):
     return render(
         request,
         "dashboard/no_projects.html",
-        {"workspaces": workspaces, "error": error, "invite_handoff_url": take_invite_handoff(request)},
+        {
+            "workspaces": workspaces,
+            "error": error,
+            "invite_handoff_url": take_invite_handoff(request),
+        },
     )
 
 

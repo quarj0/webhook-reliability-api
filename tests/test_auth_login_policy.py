@@ -159,7 +159,8 @@ class AuthenticationIntentTests(TestCase):
         self.assertContains(dashboard, "Invitation accepted.")
         self.assertContains(dashboard, 'href="https://hookstride-dev.example.test/login"')
         self.assertNotContains(dashboard, token)
-        self.assertNotContains(self.client.get(verified["Location"], secure=True), "Invitation accepted.")
+        refreshed = self.client.get(verified["Location"], secure=True)
+        self.assertNotContains(refreshed, "Invitation accepted.")
 
     @patch("apps.security.passwordless._mail")
     def test_invite_email_mismatch_does_not_send_or_provision(self, mail):
