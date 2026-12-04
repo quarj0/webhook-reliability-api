@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
@@ -188,9 +189,13 @@ export function DashboardSidebar({
         href="/dashboard"
         aria-label="Hookstride dashboard"
       >
-        <span className="auth-mark">
-          W<span>.</span>
-        </span>
+        <Image
+          className="hs-dashboard-mark"
+          src="/mark.svg"
+          width={32}
+          height={32}
+          alt=""
+        />
         <strong>Hookstride</strong>
       </Link>
       <button

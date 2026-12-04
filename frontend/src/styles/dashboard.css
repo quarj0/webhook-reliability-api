@@ -64,20 +64,7 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
   font: 700 17px/1.2 "DM Sans", system-ui, sans-serif;
   letter-spacing: -.035em;
 }
-.hs-dashboard .console-sidebar .console-brand .auth-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: #163b35;
-  color: #effaf6;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  font-size: 22px;
-  padding: 0 2px 0 0;
-  letter-spacing: -.09em;
-}
-.hs-dashboard .console-sidebar .console-brand .auth-mark span { color: #88d6c0; }
+.hs-dashboard .hs-dashboard-mark { flex: 0 0 32px; border-radius: 8px; }
 .hs-dashboard .console-sidebar .sidebar-workspace {
   margin: 13px 11px 10px;
   padding: 8px 9px;
@@ -174,6 +161,9 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
   color: var(--console-text);
   white-space: nowrap;
 }
+.hs-dashboard .console-topbar .topbar-links .console-theme-toggle {
+  justify-content: center;
+}
 .hs-dashboard .console-content .console-main { padding: 27px var(--console-gutter) 66px; }
 .hs-dashboard .console-footer { color: var(--console-muted); border-color: var(--console-border); }
 .hs-dashboard .console-footer a { text-decoration: underline; text-underline-offset: 3px; }
@@ -237,11 +227,28 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
   justify-content: space-between;
   align-items: center;
   gap: 14px 24px;
-  margin-bottom: 24px;
+  margin-bottom: 18px;
 }
 .hs-project-header > div:first-child { min-width: 0; }
 .hs-project-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .hs-project-header p { color: var(--console-muted); margin: 5px 0 7px; overflow-wrap: anywhere; }
+.hs-dashboard .hs-project-header [aria-label="Project ID"] {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 7px;
+  font-size: 12px;
+}
+.hs-dashboard .hs-project-header [aria-label="Project ID"] :is(code, span) { color: var(--console-muted); }
+.hs-dashboard .hs-project-header [aria-label="Project ID"] button {
+  background: none;
+  border: 0;
+  padding: 2px 3px;
+  color: var(--console-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .hs-project-state {
   display: inline-flex;
   align-items: center;
@@ -278,7 +285,7 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
   color: var(--console-on-accent);
 }
 .hs-console-action.hs-console-action-primary:hover { filter: brightness(.94); }
-.hs-usage { margin-bottom: 18px; }
+.hs-usage { margin-bottom: 14px; }
 .hs-usage-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .hs-usage-heading h2 { font: 700 16px/1.3 "DM Sans", system-ui, sans-serif; letter-spacing: -.02em; margin: 0; }
 .hs-usage-heading > span { color: var(--console-muted); font-size: 12px; }
@@ -308,7 +315,9 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
 .hs-dashboard .hs-overview-monitoring .activity-card { margin: 0; min-width: 0; }
 .hs-dashboard .hs-overview-monitoring .delivery-health { padding: 17px; }
 .hs-dashboard .delivery-health .workspace-card-head { gap: 8px; }
-.hs-dashboard .delivery-health .workspace-card-head .workspace-badge:not(.delivery-health-warning) { background: var(--console-subtle); color: var(--console-text); }
+.hs-dashboard .delivery-health .workspace-card-head .workspace-badge[data-state="unavailable"] { background: var(--console-subtle); color: var(--console-text); }
+.hs-dashboard .delivery-health .workspace-card-head .workspace-badge[data-state="clear"] { background: var(--console-accent-soft); color: var(--console-accent); }
+.hs-dashboard .delivery-health .workspace-card-head .workspace-badge[data-state="busy"] { background: var(--console-info-soft); color: var(--console-info); }
 .hs-dashboard .delivery-health-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 14px;
@@ -331,8 +340,8 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
   justify-items: start;
   align-items: center;
   gap: 7px 11px;
-  padding: 9px 15px;
-  min-height: 49px;
+  padding: 7px 15px;
+  min-height: 48px;
   border-color: var(--console-border);
 }
 .hs-dashboard .activity-list .activity-row:hover { background: var(--console-subtle); }
