@@ -371,23 +371,38 @@ test("support offers help once per session and respects dismissal", async ({
   await expect(
     page.getByRole("button", { name: "Open Hookstride Support" }),
   ).toBeVisible();
-  // runFor permits hydration effects to schedule the timer before advancing it.
-  await page.clock.runFor(16000);
-  // First-visit information takes priority; the suggestion appears after acknowledgement.
+  // The button is server-rendered, so its visibility alone does not prove that
+  // the client effect has scheduled the 15-second timer. Advance in bounded
+  // virtual steps until the actual widget renders its suggestion.
+  await page.bringToFront();
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
   const notice = page.getByRole("complementary", {
     name: "Cookie information",
   });
+  const suggestion = page.locator(".hs-support-nudge");
   await expect(notice).toBeVisible();
-  await expect(page.getByText("Do you need help?")).toBeHidden();
+  let attempts = 0;
+  await expect.poll(async () => {
+    if (attempts++ < 8) await page.clock.runFor(5000);
+    return suggestion.count();
+  }, { timeout: 10_000 }).toBe(1);
+  // The real suggestion exists, but first-visit information takes priority.
+  await expect(suggestion).toBeHidden();
   await notice.getByRole("button", { name: "Got it" }).click();
   await expect(page.getByText("Do you need help?")).toBeVisible();
   await page
     .getByRole("button", { name: "Dismiss support suggestion" })
     .click();
-  await expect(page.getByText("Do you need help?")).toHaveCount(0);
+  await expect(suggestion).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() =>
+    sessionStorage.getItem("hookstride:support:nudge-dismissed"),
+  )).toBe("1");
   await page.goto("/docs");
   await page.clock.runFor(16000);
-  await expect(page.getByText("Do you need help?")).toHaveCount(0);
+  await expect(suggestion).toHaveCount(0);
+  expect(await page.evaluate(() =>
+    sessionStorage.getItem("hookstride:support:nudge-dismissed"),
+  )).toBe("1");
 });
 
 test("support can start a new chat after the current conversation reaches its limit", async ({
