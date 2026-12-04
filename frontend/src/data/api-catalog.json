@@ -217,7 +217,7 @@
       "method": "GET",
       "path": "/control/v1/projects/{project_id}/billing/",
       "title": "Project billing overview",
-      "description": "Owner-only. Read purchase plan, payment and refund records, pricing catalog, access expiry and renewal status. Automatic renewal availability depends on the backend configuration.",
+      "description": "Owner-only. Read the effective workspace offers, payment and refund records, access expiry and renewal status. The example uses compatibility defaults, not a checkout quote. Read plans from this response before displaying prices or starting checkout. Automatic renewal availability depends on backend configuration.",
       "auth": "control",
       "body": null,
       "response": {

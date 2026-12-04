@@ -45,7 +45,7 @@ class ProviderPaymentStatusTests(TestCase):
         self.assertEqual(_reconcile_verified_payment(self.record.external_id), "already")
         self.assertEqual(ProjectSubscription.objects.get(
             project=self.project,
-        ).metadata["flex_credits"], 10000)
+        ).metadata["flex_credits"], 25000)
 
     @patch("apps.billing.views._paystack", side_effect=ValueError)
     def test_unknown_provider_outcome_is_not_mislabeled_pending(self, provider):

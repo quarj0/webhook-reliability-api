@@ -262,8 +262,8 @@ def paystack_checkout(request, project_id):
         reserve_checkout(
             project, request.user, reference=reference, plan_code=plan_code, plan=plan,
         )
-    except ValidationError:
-        return HttpResponseForbidden("A renewal payment is awaiting verification.")
+    except ValidationError as exc:
+        return HttpResponseForbidden(str(exc.detail[0]))
     try:
         data = _paystack(
             "/transaction/initialize",
@@ -447,6 +447,13 @@ def _reconcile_verified_payment(reference):
         now = timezone.now()
         previous_team = subscription.plan_code == "team"
         previous_end = subscription.current_period_end
+        if (
+            previous_team and record.plan_code == "team"
+            and previous_end and previous_end > now
+            and subscription.project.monthly_event_quota != plan["monthly_event_quota"]
+        ):
+            logger.error("Verified Team charge conflicts with an active purchased allowance.")
+            return "conflict"
         bounds = period_bounds(subscription, now) if previous_team else None
         legacy_active = (
             previous_team and previous_end is not None and previous_end > now and bounds is None

@@ -1,14 +1,14 @@
 # Hookstride launch — pricing, billing and compliance
 
-## Published plans (all amounts in Ghana cedis)
+## Approved revised plans (all amounts in Ghana cedis; publish after release acceptance)
 
 | Plan |  Price | Entitlement                                                             | Purchase                        |
 | ---- | -----: | ----------------------------------------------------------------------- | ------------------------------- |
-| Free |  GHS 0 | 1,000 new events/calendar month                                         | Automatic on workspace creation |
-| Team | GHS 99 | 100,000 event units per paid 30-day period | Paystack checkout               |
-| Flex | GHS 30 | 10,000 **prepaid** event credits; carry forward until consumed          | Paystack top-up                 |
+| Free |  GHS 0 | 50,000 new events/calendar month                                         | Automatic on workspace creation |
+| Team | GHS 199 | 250,000 event units per paid 30-day period | Paystack checkout               |
+| Flex | GHS 30 | 25,000 **prepaid** event credits; carry forward until consumed          | Paystack top-up                 |
 
-Team allowance resets only when a new paid **30-day period** begins; unused units expire. Free remains calendar-month based. Team automatic renewal is optional, disabled by default, and requires explicit consent plus a verified reusable Paystack card authorization. Flex is **prepaid usage-based**, with no automatic renewal. Eligible Flex credits can cover additional usage after Team units. See [the renewal runbook](TEAM_PREPAID_RENEWAL.md) for sandbox and deployment gates.
+New Team paid-period allowance resets only when a new paid **30-day period** begins; unused units expire. Existing legacy calendar-month contracts remain grandfathered. Free remains calendar-month based. Team automatic renewal is optional, disabled by default, and requires explicit consent plus a verified reusable Paystack card authorization. Flex is **prepaid usage-based**, with no automatic renewal. Eligible Flex credits can cover additional usage after Team units. See [the renewal runbook](TEAM_PREPAID_RENEWAL.md) for sandbox and deployment gates.
 
 **Metering:** a new outbound event or manual replay consumes one unit; fan-out consumes one per destination. A distinct accepted incoming notification consumes one even if several or no destinations match. Idempotent duplicates and automatic retries consume zero additional units. Allowances are shared across a workspace, while payment records are project-specific. Paystack charges are verified via
 the signed callback AND a server-side Paystack transaction lookup before a
@@ -24,16 +24,18 @@ Free/Team plan values are non-secret settings in `config/settings.py`.
 - Configure `PAYSTACK_SECRET_KEY` in the existing Coolify app, not Git.
 - Register `https://api.hookstride.com/billing/webhooks/paystack/`
   in Paystack; verify its events and amount/currency/ref checks in sandbox.
-- **Clear legacy `BILLING_PLANS_JSON`** in Coolify to use the new settings
-  catalog. An existing non-empty override takes precedence for compatibility.
+- Compatibility deployments retain the current catalog and every existing
+  `BILLING_PLANS_JSON` and workspace quota override.
+  Revised offers are exercised with isolated test settings until the
+  reservation snapshots and sandbox activation selector land.
 - Configure `HOOKSTRIDE_SUPPORT_EMAIL` to a real, monitored inbox,
   plus `RESEND_API_KEY` and `AUTH_EMAIL_FROM`.
 - Verify the support form sends, can be rate-limited and avoids exposing
   secrets. Do not publish a nonfunctional contact address.
 - Validate payment replay/idempotency, rapid repeated top-ups and
   concurrent credit consumption against Postgres (not only SQLite).
-- Set `CONTROL_DEFAULT_EVENT_QUOTA=1000` or remove the override to match
-  published Free pricing.
+- Leave the current Free quota override unchanged during compatibility
+  deployment. Change it only during a verified sandbox cutover.
 - Confirm real webhook payload retention and backups match the Privacy Policy.
 - Review operator legal details, tax/VAT treatment, consumer protection,
   cross-border transfers and registration under Ghana Data Protection
@@ -41,8 +43,60 @@ Free/Team plan values are non-secret settings in `config/settings.py`.
   an operational baseline, not a legal-compliance certification.
 - Ensure the frontend uses `https://hookstride.com` and backend
   callbacks/API use `https://api.hookstride.com`.
-- Do not merge or deploy without local `scripts/validate-local.sh`, manual
-  Paystack sandbox tests and owner sign-off.
+- A dev code merge is not commercial activation. Require manual Paystack
+  sandbox tests and owner sign-off before switching commercial terms.
+
+## Commercial activation gate — do not skip
+
+Changing catalog amounts or quantities while checkout references are outstanding
+can reject a valid old-price Team charge or apply the wrong Flex quantity.
+Use a compatibility deployment first, explicitly retaining the old
+`BILLING_PLANS_JSON` and old `CONTROL_DEFAULT_EVENT_QUOTA`. Set
+`HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED=1` across every API and billing worker
+in the existing Compose application, including both slots during a rolling
+deployment. Keep Paystack credentials and all verification/reconciliation
+tasks enabled. Verify that both manual checkout paths and automatic renewal
+reservations refuse new charges while existing references still verify.
+Wait for any pre-pause requests to finish and reconcile all unresolved
+old-catalog transactions with Paystack (including ambiguous or late results).
+Do not switch until operator verification confirms no old checkout can still
+settle; otherwise retain the old catalog. With reservations still paused,
+keep the existing catalog until the reservation snapshots and explicit
+sandbox selector are available. Validate the full stack before changing
+checkout defaults or advertising the revised offers. This is an emergency/deployment guard, not a business
+pricing setting; Ops live editing must eventually preserve checkout snapshots. Do not change a successful payment
+record, purchased Team quota, or existing Flex balance. Existing consent is
+price-bound; obtain new consent before charging the revised Team price.
+An early Team extension with a different quota is unavailable until the
+existing paid pass ends; same-quota early extensions remain supported.
+
+Existing direct Free projects provisioned with the old 1,000 default require
+an operator-reviewed update to 50,000. Inspect exact affected rows and
+exclude intentionally custom quotas and manually provisioned projects; do not
+rewrite paid projects, credits, usage counters or reservations. Verify the
+actual allowance after activation, including already existing Free workspaces.
+
+Use the existing resource configuration variables for the approved capacities.
+Values are Free / Flex / Team, per project unless specified:
+| Existing setting suffix | Free | Flex | Team |
+| --- | ---: | ---: | ---: |
+| ACTIVE_PROJECT_LIMIT (workspace) | 1 | 3 | 10 |
+| ACTIVE_API_KEY_LIMIT | 3 | 10 | 25 |
+| ACTIVE_DESTINATION_LIMIT | 3 | 10 | 25 |
+| ACTIVE_SOURCE_LIMIT | 2 | 5 | 15 |
+| ACTIVE_ROUTE_LIMIT | 5 | 25 | 100 |
+| REFERENCE_BINDING_LIMIT | 100 | 1,000 | 10,000 |
+| REGISTRATION_KEY_LIMIT | 1 | 3 | 10 |
+
+The Free project limit is already enforced. Set the existing
+HOOKSTRIDE_<PLAN>_<SUFFIX> environment values during verified activation.
+Do not revoke existing resources that are above a new limit.
+For configured optional transports use Slack plans flex,team and signed
+custom notification plans team. Keep disabled until transport acceptance.
+Do not enable or advertise notification packs without approved quantity,
+price and limits. Do not advertise advanced feature restrictions that are
+not yet enforced. Confirm existing billing/retention and capacity tests,
+including public pricing and deployed backend agreement, before promotion.
 
 ## Credit implementation
 

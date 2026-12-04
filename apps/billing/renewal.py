@@ -131,6 +131,16 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
     with transaction.atomic():
         lock_workspace(project.account_id)
         sub = ProjectSubscription.objects.select_for_update().get(project=project)
+        if settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:
+            raise ValidationError("New purchases are temporarily unavailable.")
+        if (
+            plan_code == "team" and sub.plan_code == "team"
+            and sub.current_period_end and sub.current_period_end > timezone.now()
+            and sub.project.monthly_event_quota != plan["monthly_event_quota"]
+        ):
+            raise ValidationError(
+                "The new Team allowance is available after your current pass ends."
+            )
         if pending_renewal(sub):
             raise ValidationError("An automatic renewal payment is awaiting verification.")
         if auto_renew and (plan_code != "team" or not renewal_available()):
@@ -204,6 +214,8 @@ def reserve_renewal(subscription_id):
         sub = (ProjectSubscription.objects.select_for_update()
                .select_related("project").get(pk=subscription_id))
         end = sub.current_period_end
+        if settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:
+            return None
         if (
             sub.plan_code != "team" or sub.provider != ProjectSubscription.Provider.DIRECT
             or sub.status not in (

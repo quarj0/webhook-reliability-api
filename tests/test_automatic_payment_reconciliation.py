@@ -60,7 +60,7 @@ class AutomaticPaymentReconciliationTests(TestCase):
         self.due()
         self.assertEqual(reconcile_unresolved_payments(), 0)
         subscription = ProjectSubscription.objects.get(project=self.project)
-        self.assertEqual(subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(subscription.metadata["flex_credits"], 25000)
         self.assertEqual(provider.call_count, 3)
         for call in provider.call_args_list:
             self.assertEqual(call.args, ("/transaction/verify/" + self.record.external_id,))
@@ -96,7 +96,7 @@ class AutomaticPaymentReconciliationTests(TestCase):
         self.due()
         self.assertEqual(reconcile_unresolved_payments(), 0)
         self.project.subscription.refresh_from_db()
-        self.assertEqual(self.project.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(self.project.subscription.metadata["flex_credits"], 25000)
 
     @patch("apps.billing.views._paystack")
     def test_missing_unissued_checkout_releases_only_renewal_fence(self, provider):
