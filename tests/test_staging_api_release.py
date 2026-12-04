@@ -6,11 +6,14 @@ import pytest
 from scripts.staging_api_release import (
     COMMAND,
     HOST,
+    MARKER,
     PROJECT,
     ReleaseError,
     environment,
+    live_source,
     runtime_environment,
     slot_args,
+    slot_name,
     source_config,
 )
 
@@ -85,8 +88,37 @@ def test_topology_does_not_require_healthy_source(running, health):
         patch("scripts.staging_api_release.docker", return_value=b"original"),
         patch("scripts.staging_api_release.inspect", return_value=source),
     ):
-        from scripts.staging_api_release import live_source
-
         assert live_source(require_healthy=False) is source
         with pytest.raises(ReleaseError):
             live_source()
+
+
+@pytest.mark.parametrize("require_healthy", [True, False])
+def test_live_source_excludes_slots_with_inherited_compose_labels(require_healthy):
+    source = fixture()
+    blue = fixture()
+    green = fixture()
+    for color, slot in (("blue", blue), ("green", green)):
+        slot["Name"] = "/" + slot_name(color)
+        slot["Config"]["Labels"].update({MARKER: color, "traefik.enable": "false"})
+    with (
+        patch("scripts.staging_api_release.docker", return_value=b"source blue green"),
+        patch("scripts.staging_api_release.inspect", side_effect=[source, blue, green]),
+    ):
+        assert live_source(require_healthy=require_healthy) is source
+
+
+@pytest.mark.parametrize("name,enabled", [
+    ("/another-api", "false"),
+    ("/hookstride-staging-api-rehearsal-blue", "true"),
+])
+def test_live_source_refuses_unrecognized_duplicate_even_with_slot_label(name, enabled):
+    candidate = fixture()
+    candidate["Name"] = name
+    candidate["Config"]["Labels"].update({MARKER: "blue", "traefik.enable": enabled})
+    with (
+        patch("scripts.staging_api_release.docker", return_value=b"source duplicate"),
+        patch("scripts.staging_api_release.inspect", side_effect=[fixture(), candidate]),
+        pytest.raises(ReleaseError, match="Expected one Django staging API"),
+    ):
+        live_source()
