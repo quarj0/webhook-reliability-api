@@ -197,12 +197,13 @@ const mutations = app => app.calls.filter(call => call.body).map(call => call.bo
 
 test("desk keeps customer replies and internal notes separate and preserves an unrelated draft", async () => {
   const prompts = [];
-  const app = startDesk({confirm:prompt => { prompts.push(prompt); return true; }});
+  const app = startDesk({ticketData:{customer_presence:"recent"},confirm:prompt => { prompts.push(prompt); return true; }});
   await settle();
   await app.openTicket();
   const detail = app.nodes["desk-detail"];
   const reply = deskForm(detail, "reply"), note = deskForm(detail, "note");
   assert.ok(findText(reply,"Emails the full reply to the customer. It remains available to staff on this ticket."));
+  assert.ok(findText(detail,"Unknown"));
   field(note,"internal_note").value = "Private working notes";
   field(reply,"customer_reply").value = "Customer-facing response";
   const channel = field(reply,"channel");
@@ -246,7 +247,7 @@ test("closed tickets require a confirmed, private reopen reason, while resolved 
   const app = startDesk({ticketData:{status:"closed",customer_presence:"recent",satisfaction:4},confirm:()=>confirm});
   await settle(); await app.openTicket();
   const detail = app.nodes["desk-detail"];
-  assert.ok(findText(detail, "Customer recently opened this ticket"));
+  assert.ok(findText(detail, "Unknown"));
   assert.ok(findText(detail, "4/5"));
   assert.deepEqual(detail.querySelectorAll("form").map(form=>form.dataset.ticketAction), ["reopen"]);
   const reopen = deskForm(detail, "reopen"), reason = field(reopen,"reopen_reason");
@@ -267,6 +268,12 @@ test("closed tickets require a confirmed, private reopen reason, while resolved 
   assert.ok(deskForm(resolvedDetail,"note"));
   await submit(deskForm(resolvedDetail,"status"));
   assert.deepEqual(mutations(resolved), [{version:ticket.updated_at,status:"closed"}]);
+});
+
+test("desk only shows recent customer activity on an active in-app ticket", async () => {
+  const app = startDesk({ticketData:{status:"open",in_app:true,email_required:false,customer_presence:"recent"}});
+  await settle(); await app.openTicket();
+  assert.ok(findText(app.nodes["desk-detail"],"Customer recently opened this ticket"));
 });
 
 test("operator activity details use only existing audit list data, as escaped text", async () => {

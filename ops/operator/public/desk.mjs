@@ -239,11 +239,12 @@ function ticketAction(t, form, title, build, {primary = false, draft = ""} = {})
 
 function renderTicket(t) {
   const terminal = ["resolved", "closed"].includes(t.status);
+  const recentlyActive = t.in_app && !t.email_required && !terminal && t.customer_presence === "recent";
   detail.append(el("p", t.reference, "muted"), el("h2", t.subject));
   rows(detail, [
     ["Customer", t.email],
     ["Channel", t.email_required ? "Email follow-up required" : t.in_app ? "In-app support" : "Email"],
-    ["Ticket activity", t.customer_presence === "recent" ? "Customer recently opened this ticket" : "Unknown"],
+    ["Ticket activity", recentlyActive ? "Customer recently opened this ticket" : "Unknown"],
     ["Category", label(t.category)], ["Status", label(t.status)], ["Priority", label(t.priority)],
     ["Assignment", t.assigned_to_me ? "Assigned to you" : t.assigned_to ? "Staff ID " + t.assigned_to : "Unassigned"],
     ["Opened", time(t.created_at)], ["Updated", time(t.updated_at)],
