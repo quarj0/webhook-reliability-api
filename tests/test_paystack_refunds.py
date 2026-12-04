@@ -176,6 +176,35 @@ class RefundReconciliationTests(TestCase):
         self.assertEqual(refund.billing_record_id, self.record.pk)
 
     @patch("apps.billing.views._paystack")
+    def test_full_flex_bulk_refund_reverses_only_its_original_grant(self, paystack):
+        from apps.billing.purchase_terms import flex_purchase_terms, snapshot_plan
+        from apps.billing.views import _plan_catalog
+
+        with patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}):
+            terms = flex_purchase_terms(_plan_catalog()["flex"], 10)
+        grant = terms["credits_per_purchase"]
+        self.record.reserved_plan = snapshot_plan(terms)
+        self.record.amount_minor = terms["amount_minor"]
+        self.record.credits_granted = grant
+        self.record.save(update_fields=["reserved_plan", "amount_minor", "credits_granted"])
+        self.subscription.metadata = {"flex_credits": grant + 100}
+        self.subscription.save(update_fields=["metadata"])
+        self.refund_amount = terms["amount_minor"]
+
+        def provider(path, **kwargs):
+            result = self.provider(path, **kwargs)
+            if path.startswith("/transaction/verify/"):
+                return {**result, "amount": self.refund_amount}
+            return result
+
+        paystack.side_effect = provider
+        self.assertEqual(self.reconcile(self.refund_amount), "processed")
+        self.assertEqual(self.reconcile(self.refund_amount), "already")
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 100)
+        self.assertTrue(BillingRefund.objects.get().entitlement_adjusted)
+
+    @patch("apps.billing.views._paystack")
     def test_pending_go_allocation_requires_review_before_revoking_flex(self, paystack):
         paystack.side_effect = self.provider
         now = datetime(2026, 11, 15, tzinfo=UTC)

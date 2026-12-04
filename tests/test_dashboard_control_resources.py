@@ -183,6 +183,89 @@ class DashboardResourceContractTests(TestCase):
         }, format="json")
         self.assertEqual(response.status_code, 409)
 
+    @patch("apps.billing.control_api._paystack")
+    @patch("apps.billing.views._paystack")
+    def test_flex_bundle_checkout_charges_once_and_grants_reserved_credits(self, verify, provider):
+        from apps.billing.views import _plan_catalog, _reconcile_verified_payment
+
+        plan = _plan_catalog()["flex"]
+        bundle_amount = plan["amount_minor"]
+        bundle_credits = plan["credits_per_purchase"]
+        overview = self.client.get(self.url("billing/"))
+        self.assertEqual(overview.data["flex_max_bundles_per_checkout"], 20)
+        provider.return_value = {"authorization_url": "https://checkout.paystack.com/example-session"}
+        response = self.client.post(
+            self.url("billing/flex-checkout/"),
+            {
+                "plan_code": "flex", "flex_bundles": 10,
+                "expected_plan_amount_minor": 10 * bundle_amount,
+                "expected_plan_currency": plan["currency"],
+                "expected_flex_credits": 10 * bundle_credits,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        record = BillingRecord.objects.get(subscription=self.production.subscription)
+        provider.assert_called_once()
+        self.assertEqual(provider.call_args.args, ("/transaction/initialize",))
+        self.assertEqual(provider.call_args.kwargs["payload"]["amount"], str(10 * bundle_amount))
+        self.assertEqual(record.amount_minor, 10 * bundle_amount)
+        self.assertEqual(record.reserved_plan["credits_per_purchase"], 10 * bundle_credits)
+        self.assertEqual(record.status, "unverified")
+        payment = {
+            "status": "success", "reference": record.external_id, "currency": record.currency,
+        }
+        verify.return_value = {**payment, "amount": bundle_amount}
+        self.assertEqual(_reconcile_verified_payment(record.external_id), "mismatch")
+        record.refresh_from_db()
+        self.assertIsNone(record.credits_granted)
+        verify.return_value = {**payment, "amount": record.amount_minor}
+        # Settlement must use the stored grant, not the current public offer.
+        changed = {
+            **plan, "amount_minor": bundle_amount + 100, "credits_per_purchase": bundle_credits + 1,
+        }
+        with patch("apps.billing.views._plan_catalog", return_value={"flex": changed}):
+            self.assertEqual(_reconcile_verified_payment(record.external_id), "succeeded")
+            self.assertEqual(_reconcile_verified_payment(record.external_id), "already")
+        record.refresh_from_db()
+        subscription = self.production.subscription
+        subscription.refresh_from_db()
+        self.assertEqual(record.credits_granted, 10 * bundle_credits)
+        self.assertEqual(subscription.metadata["flex_credits"], 10 * bundle_credits)
+
+    @patch("apps.billing.control_api._paystack")
+    def test_flex_bundle_checkout_rejects_bad_or_incomplete_quotes_without_charging(self, provider):
+        from apps.billing.views import _plan_catalog
+
+        plan = _plan_catalog()["flex"]
+        quote = {
+            "plan_code": "flex", "flex_bundles": 10,
+            "expected_plan_amount_minor": 10 * plan["amount_minor"],
+            "expected_plan_currency": plan["currency"],
+            "expected_flex_credits": 10 * plan["credits_per_purchase"],
+        }
+        for payload, status_code in (
+            ({**quote, "flex_bundles": 0}, 400),
+            ({**quote, "flex_bundles": 21}, 400),
+            ({**quote, "flex_bundles": 1.5}, 400),
+            ({**quote, "plan_code": "team"}, 400),
+            ({key: value for key, value in quote.items() if key != "expected_flex_credits"}, 400),
+            ({**quote, "expected_plan_amount_minor": plan["amount_minor"]}, 409),
+            ({**quote, "expected_flex_credits": plan["credits_per_purchase"]}, 409),
+            ({**quote, "expected_plan_currency": "USD"}, 409),
+        ):
+            with self.subTest(payload=payload):
+                response = self.client.post(
+                    self.url("billing/flex-checkout/"), payload, format="json",
+                )
+                self.assertEqual(response.status_code, status_code, response.data)
+                self.assertFalse(BillingRecord.objects.exists())
+        self.assertEqual(
+            self.client.post(self.url("billing/checkout/"), quote, format="json").status_code, 400,
+        )
+        self.assertFalse(BillingRecord.objects.exists())
+        provider.assert_not_called()
+
     def as_user(self, user):
         _, token = ControlToken.issue(
             user=user,
