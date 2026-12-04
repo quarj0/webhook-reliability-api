@@ -449,7 +449,10 @@ function BillingManagerContent({
         <div className="workspace-card-head">
           <h2 id="plan-heading">Upgrade</h2>
         </div>
-        <CurrencyControls />
+        <div className="billing-display-settings">
+          <CurrencyControls />
+          <p className="billing-currency-note">USD and EUR amounts are estimates. All payments are charged in GHS.</p>
+        </div>
         {(!quoteVerified || quoteStale) && <p role="status" className="workspace-muted">Plan checkout is unavailable until the current price can be verified. <button type="button" className="workspace-button workspace-button-alt" onClick={() => window.location.reload()}>Reload billing</button></p>}
         <div
           className="workspace-plan-grid billing-plan-options"
@@ -491,6 +494,7 @@ function BillingManagerContent({
                   <DisplayPrice
                     amount={plan.amount_major}
                     settlementCurrency={plan.currency}
+                    showSettlementDetail={false}
                   />
                   {code === "team" && <span> / 30 days</span>}
                   {code === "flex" && <span> / {plan.credits_per_purchase.toLocaleString("en-GB")} event credits</span>}

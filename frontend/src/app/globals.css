@@ -2723,6 +2723,14 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
   max-width: 100%;
   font-size: 14px;
 }
+.console-shell .billing-display-settings .currency-controls {
+  margin-bottom: 7px;
+}
+.console-shell .billing-currency-note {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
 .console-shell .billing-plan-options .billing-offer-price .display-price {
   font-size: 16px;
   font-weight: 700;

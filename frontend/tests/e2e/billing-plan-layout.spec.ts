@@ -13,13 +13,17 @@ test("billing upgrade rows remain unboxed and readable on phones", async ({
     document.body.innerHTML = `
       <div class="console-shell">
         <main class="workspace-main">
+          <p class="billing-currency-note">USD and EUR amounts are estimates. All payments are charged in GHS.</p>
           <div class="workspace-plan-grid billing-plan-options">
             <article class="workspace-plan billing-plan-row">
               <div class="billing-plan-copy">
                 <h3>Team</h3>
               </div>
               <div class="billing-plan-controls">
-                <strong>GHS 99.00 / 30 days</strong><button class="workspace-button">Upgrade to Team →</button>
+                <span class="billing-offer-price">
+                  <span class="display-price"><span>≈ USD 8.32</span></span><span> / 30 days</span>
+                </span>
+                <button class="workspace-button">Upgrade to Team →</button>
               </div>
             </article>
             <article class="workspace-plan billing-plan-row">
@@ -27,7 +31,10 @@ test("billing upgrade rows remain unboxed and readable on phones", async ({
                 <h3>Flex</h3>
               </div>
               <div class="billing-plan-controls">
-                <strong>GHS 30.00</strong><button class="workspace-button">Buy credits →</button>
+                <span class="billing-offer-price">
+                  <span class="display-price"><span>≈ EUR 2.32</span></span><span> / 10,000 event credits</span>
+                </span>
+                <button class="workspace-button">Buy credits →</button>
               </div>
             </article>
           </div>
@@ -47,12 +54,22 @@ test("billing upgrade rows remain unboxed and readable on phones", async ({
     for (const width of [320, 360, 390, 430, 700, 768, 1024, 1366, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(page.getByRole("button", { name: "Buy credits" })).toBeVisible();
+      await expect(page.getByText("USD and EUR amounts are estimates. All payments are charged in GHS.")).toBeVisible();
+      await expect(page.locator(".billing-offer-price .display-price small")).toHaveCount(0);
       const computed = await page.evaluate(() => {
         const row = document.querySelector<HTMLElement>(".billing-plan-row")!;
         const button = document.querySelector<HTMLElement>(".billing-plan-controls .workspace-button")!;
         const history = document.querySelector<HTMLElement>(".billing-history-table tbody tr")!;
         const reference = history.querySelector<HTMLElement>("code")!;
+        const priceGaps = Array.from(document.querySelectorAll(".billing-offer-price"), (offer) => {
+          const [amount, unit] = Array.from(offer.children, (part) => part.getBoundingClientRect());
+          return {
+            horizontal: unit.left - amount.right,
+            vertical: Math.abs(unit.top - amount.top),
+          };
+        });
         return {
+          priceGaps,
           viewportWidth: document.documentElement.scrollWidth,
           shadow: getComputedStyle(row).boxShadow,
           radius: getComputedStyle(row).borderRadius,
@@ -70,6 +87,11 @@ test("billing upgrade rows remain unboxed and readable on phones", async ({
       expect(computed.radius).toBe("0px");
       expect(computed.background).toBe("rgba(0, 0, 0, 0)");
       expect(computed.buttonClipped).toBe(false);
+      for (const gap of computed.priceGaps) {
+        expect(gap.horizontal, "space between price and unit").toBeGreaterThanOrEqual(0);
+        expect(gap.horizontal, "space between price and unit").toBeLessThanOrEqual(6);
+        expect(gap.vertical, "price and unit align on one line").toBeLessThanOrEqual(5);
+      }
       expect(computed.columns, theme + " columns at " + width).toBe(width <= 700 ? 1 : 2);
       if (width <= 700) {
         expect(computed.buttonWidth).toBeCloseTo(computed.controlsWidth, 0);
@@ -91,6 +113,9 @@ test("dashboard billing shows purchase controls without promotional plan offers"
   expect(billing).not.toContain("Checkout is charged in the plan’s settlement currency");
   expect(billing).not.toContain("Payments are prepaid and processed by Paystack.");
   expect(billing).toContain("By continuing, you agree to the");
+  expect(billing).toContain("USD and EUR amounts are estimates. All payments are charged in GHS.");
+  expect(billing).toContain("showSettlementDetail={false}");
+  expect(pricing).not.toContain("showSettlementDetail");
   expect(billing).toContain("Automatically renew every 30 days");
   expect(billing).toContain("Continue to Paystack? The charge is ");
   expect(billing).not.toContain("Payment records are project-specific; allowances are workspace-wide.");

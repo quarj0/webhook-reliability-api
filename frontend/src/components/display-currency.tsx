@@ -184,9 +184,11 @@ export function CurrencyControls() {
 export function DisplayPrice({
   amount,
   settlementCurrency = SETTLEMENT_CURRENCY,
+  showSettlementDetail = true,
 }: {
   amount: number;
   settlementCurrency?: string;
+  showSettlementDetail?: boolean;
 }) {
   const { currency, rates } = useDisplayCurrency();
   const display = displayPrice(amount, settlementCurrency, currency, rates);
@@ -196,7 +198,7 @@ export function DisplayPrice({
         {display.estimated ? "≈ " : ""}
         {formatMoney(display.currency, display.amount)}
       </span>
-      {display.estimated && (
+      {display.estimated && showSettlementDetail && (
         <small>
           Estimated · charged {formatMoney(settlementCurrency, amount)}
         </small>
