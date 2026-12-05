@@ -775,10 +775,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     ).toBeVisible();
   }
   if (await quantity.isVisible()) {
-    await expect(quantity.locator('option[value="10"]')).toHaveText(
-      "GHS 300.00 · " + (10 * oneBundle).toLocaleString("en-GB") + " credits",
-    );
+    const tenBundles = quantity.locator('option[value="10"]');
+    const optionCredits = (10 * oneBundle).toLocaleString("en-GB") + " credits";
+    await expect(tenBundles).toHaveText("≈ USD 24.00 · " + optionCredits);
     await quantity.selectOption("10");
+    await currency.locator(".currency-option", { hasText: "EUR" }).click();
+    await expect(tenBundles).toHaveText("≈ EUR 21.00 · " + optionCredits);
+    await expect(quantity).toHaveValue("10");
+    await expect(flexOffer.locator(".billing-offer-price")).toContainText("≈ EUR 21.00");
+    await currency.locator(".currency-option", { hasText: "GHS" }).click();
+    await expect(tenBundles).toHaveText("GHS 300.00 · " + optionCredits);
+    await currency.locator(".currency-option", { hasText: "USD" }).click();
+    await expect(tenBundles).toHaveText("≈ USD 24.00 · " + optionCredits);
     await expect(flexOffer.locator(".billing-offer-price")).toContainText(
       (10 * oneBundle).toLocaleString("en-GB") + " event credits",
     );
