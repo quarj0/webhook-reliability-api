@@ -49,6 +49,36 @@ def is_isolated_staging_catalog_host(allowed_hosts):
     )
 
 
+def valid_staging_catalog_scope(*, allowed_hosts, frontend_origin, override):
+    return (
+        is_isolated_staging_catalog_host(allowed_hosts)
+        and frontend_origin == STAGING_FRONTEND_ORIGIN
+        and not override
+    )
+
+
+def verify_revised_staging_catalog(*, allowed_hosts, frontend_origin, paystack_key, override):
+    verify_dev_sandbox_key(paystack_key)
+    if not valid_staging_catalog_scope(
+        allowed_hosts=allowed_hosts, frontend_origin=frontend_origin, override=override,
+    ):
+        raise ImproperlyConfigured(
+            "The revised billing catalog requires isolated canonical staging with no override."
+        )
+
+
+def preserves_staging_legacy_settlement(*, allowed_hosts, frontend_origin, paystack_key, override):
+    """Keep the prior default resolver for old references; never authorize a payment."""
+    key = paystack_key.strip()
+    return (
+        valid_staging_catalog_scope(
+            allowed_hosts=allowed_hosts, frontend_origin=frontend_origin, override=override,
+        )
+        and key.startswith("sk_test_")
+        and key != "sk_test_"
+    )
+
+
 def staging_catalog_preview(*, allowed_hosts, frontend_origin, paystack_key, override, revised):
     """Non-purchasable projection; never feeds live prices or entitlement checks."""
     if (

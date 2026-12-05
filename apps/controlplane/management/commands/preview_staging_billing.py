@@ -12,6 +12,7 @@ from config.billing_catalog import (
     STAGING_FRONTEND_ORIGIN,
     catalog_defaults,
     is_isolated_staging_catalog_host,
+    preserves_staging_legacy_settlement,
 )
 
 
@@ -73,6 +74,13 @@ def _preview():
     revised_free, revised = catalog_defaults(revised=True)
     pending_legacy = _unsettled_legacy_count()
     historical = _legacy_settled_refund_counts()
+    revised_enabled = settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG
+    preserves_unsettled = preserves_staging_legacy_settlement(
+        allowed_hosts=settings.ALLOWED_HOSTS,
+        frontend_origin=settings.HOOKSTRIDE_FRONTEND_ORIGIN,
+        paystack_key=settings.PAYSTACK_SECRET_KEY,
+        override=override,
+    ) and (revised_enabled or active == _plan_catalog(legacy_defaults=True))
     blockers = []
     if settings.HOOKSTRIDE_FRONTEND_ORIGIN != STAGING_FRONTEND_ORIGIN:
         blockers.append("The canonical staging frontend origin is not configured.")
@@ -82,7 +90,7 @@ def _preview():
         blockers.append("Paystack test-mode credential is not configured.")
     if override:
         blockers.append("BILLING_PLANS_JSON overrides the default offers.")
-    if pending_legacy:
+    if pending_legacy and not preserves_unsettled:
         blockers.append("Legacy pending payments without reserved terms require reconciliation.")
 
     if historical["without_authoritative_refund_terms"]:
@@ -91,7 +99,8 @@ def _preview():
     return {
         "historical_unsnapshotted_settled": historical,
         "catalog_source": "operator_override" if override else "defaults",
-        "revised_sandbox_catalog_flag": settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG,
+        "revised_sandbox_catalog_flag": revised_enabled,
+        "unsnapshotted_settlement_legacy_defaults_preserved": preserves_unsettled,
         "commercial_entitlements_flag": settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED,
         "reservations_paused": settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED,
         "paystack_key_mode": key_mode,
