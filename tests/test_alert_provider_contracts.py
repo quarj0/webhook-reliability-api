@@ -73,10 +73,10 @@ class AlertProviderContractTests(TestCase):
             "pagerduty", self.alert, self.message, kind="circuit_opened", secret=KEY,
         )
         self.alert.pk = UUID(int=4)
-        recovered = provider_payload(
-            "pagerduty", self.alert, self.message, kind="delivery_recovered", secret=KEY,
+        repeated_open = provider_payload(
+            "pagerduty", self.alert, self.message, kind="circuit_opened", secret=KEY,
         )
-        self.assertEqual(recovered["event_action"], "resolve")
-        self.assertEqual(recovered["dedup_key"], opened["dedup_key"])
-        self.assertNotEqual(recovered["dedup_key"], failure["dedup_key"])
-        self.assertNotIn("payload", recovered)
+        self.assertEqual(repeated_open["dedup_key"], opened["dedup_key"])
+        self.assertNotEqual(repeated_open["dedup_key"], failure["dedup_key"])
+        with self.assertRaises(ValueError):
+            provider_payload("pagerduty", self.alert, self.message, kind="delivery_recovered", secret=KEY)

@@ -5,7 +5,9 @@ from urllib.parse import parse_qsl, urlsplit
 PAGERDUTY_EVENTS_URL = "https://events.pagerduty.com/v2/enqueue"
 PROVIDERS = ("discord", "teams", "pagerduty")
 _DISCORD_PATH = re.compile(r"/api/webhooks/[0-9]{17,20}/[A-Za-z0-9_-]{20,200}")
-_TEAMS_HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.environment\.api\.powerplatform\.com")
+_TEAMS_HOST = re.compile(
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.environment\.api\.powerplatform\.com",
+)
 _TEAMS_PATH = re.compile(r"/powerautomate/automations/direct/(?:cu/[0-9]+/)?workflows/"
                          r"[a-fA-F0-9]{32}/triggers/manual/paths/invoke")
 _SIGNATURE = re.compile(r"[A-Za-z0-9_-]{20,200}")
@@ -16,7 +18,8 @@ def provider_target(kind, data):
     """Normalize write-only credentials; validated URL is still subject to public egress checks."""
     if kind == "pagerduty":
         key = data.get("routing_key")
-        if set(data) != {"routing_key"} or not isinstance(key, str) or not _ROUTING_KEY.fullmatch(key):
+        if (set(data) != {"routing_key"} or not isinstance(key, str)
+                or not _ROUTING_KEY.fullmatch(key)):
             raise ValueError("Use a 32-character PagerDuty Events API v2 integration key.")
         return {"url": PAGERDUTY_EVENTS_URL, "secret": key}
 
@@ -38,7 +41,9 @@ def provider_target(kind, data):
             if (not _TEAMS_HOST.fullmatch(parsed.hostname)
                     or not _TEAMS_PATH.fullmatch(parsed.path)):
                 raise ValueError
-            pairs = parse_qsl(parsed.query, strict_parsing=True, keep_blank_values=True, max_num_fields=4)
+            pairs = parse_qsl(
+                parsed.query, strict_parsing=True, keep_blank_values=True, max_num_fields=4,
+            )
             query = dict(pairs)
             if (len(pairs) != 4 or set(query) != {"api-version", "sp", "sv", "sig"}
                     or query["api-version"] != "1" or query["sv"] != "1.0"
@@ -81,12 +86,11 @@ def provider_payload(provider, outbox, message, *, kind, secret=""):
     if provider != "pagerduty" or not isinstance(secret, str) or not _ROUTING_KEY.fullmatch(secret):
         raise ValueError("Invalid notification provider credentials.")
     key = f"hookstride:notification:{outbox.pk}"
-    if kind in {"circuit_opened", "delivery_recovered"}:
+    if kind == "delivery_recovered":
+        raise ValueError("PagerDuty recovery does not change incident status.")
+    if kind == "circuit_opened":
         key = f"hookstride:circuit:{outbox.project_id}:{outbox.destination_id}"
     result = {"routing_key": secret, "event_action": "trigger", "dedup_key": key}
-    if kind == "delivery_recovered":
-        result["event_action"] = "resolve"
-        return result
     return {
         **result,
         "payload": {
