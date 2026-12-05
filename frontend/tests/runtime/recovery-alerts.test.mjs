@@ -36,8 +36,9 @@ const render = initial => renderToStaticMarkup(React.createElement(RecoveryAlert
 test("recovery settings never claim delivery completion or enable an unconfirmed preference", () => {
   assert.match(render(valid), /role="switch" aria-label="Recovery alerts" aria-checked="false"/);
   assert.match(render({ ...valid, enabled: true }), /role="switch" aria-label="Recovery alerts" aria-checked="true"/);
-  assert.match(render({ ...valid, history_gap: true }), /earlier observations are unavailable/);
-  assert.match(render(valid), /Other deliveries may still be queued/);
+  assert.match(render({ ...valid, enabled: true, history_gap: true }), /earlier observations are unavailable/);
+  assert.match(render({ ...valid, enabled: true }), /Other deliveries may still be queued/);
+  assert.doesNotMatch(render({ ...valid, history_gap: true }), /earlier observations|About recovery alerts|owner@example/);
   assert.doesNotMatch(render(null), /<button|role="switch"/);
   assert.match(render(null), /Refresh to check your recovery alert preference/);
 });

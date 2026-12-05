@@ -1,6 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { RecoveryAlertSettings } from "@/components/recovery-alert-settings";
+import type { RecoveryAlertState } from "@/lib/recovery-alerts";
+import { alertSettingsAccess, parseAlertEntitlements, type RuleState } from "@/lib/alert-rule-policy";
 import { parseNotificationCredits } from "@/lib/notification-credits";
 import { useRef, useState, type ReactNode } from "react";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
@@ -18,20 +21,33 @@ export type FailureAlertState = {
   workspace_notification_budget?: unknown;
   notification_credits?: unknown;
   paid_alerts_enabled?: boolean;
+  alert_entitlements?: unknown;
 };
 
 export function FailureAlertSettings({
   projectId,
   initial,
-  recoverySettings,
+  recoveryKind = "unsupported",
+  initialRecovery = null,
   channelSettings,
 }: {
   projectId: string;
   initial: FailureAlertState;
-  recoverySettings?: ReactNode;
+  recoveryKind?: "ready" | "unsupported" | "unavailable";
+  initialRecovery?: RecoveryAlertState | null;
   channelSettings?: ReactNode;
 }) {
   const [state, setState] = useState(initial);
+  const [failure, setFailure] = useState<RuleState>(initial.enabled === true ? "on" : initial.enabled === false ? "off" : "unconfirmed");
+  const [recovery, setRecovery] = useState<RuleState>(initialRecovery
+    ? initialRecovery.enabled ? "on" : "off"
+    : recoveryKind === "unsupported" ? "unsupported" : "unconfirmed");
+  const [rulePending, setRulePending] = useState(false);
+  const policy = parseAlertEntitlements(state.alert_entitlements);
+  const settings = alertSettingsAccess(policy, failure, recovery);
+  const editable = !rulePending && settings === "enabled";
+  const paid = policy?.tier === "paid";
+  const free = policy?.tier === "free";
   const [busy, setBusy] = useState(false);
   const [limitUnknown, setLimitUnknown] = useState(false);
   const [budgetUnknown, setBudgetUnknown] = useState(false);
@@ -61,9 +77,36 @@ export function FailureAlertSettings({
     setBudgetUnknown(false);
   }
 
+  async function syncRules(nextRecovery?: boolean | null) {
+    if (nextRecovery !== undefined) setRecovery(nextRecovery === null ? "unconfirmed" : nextRecovery ? "on" : "off");
+    setRulePending(true);
+    try {
+      const result = await boundedBackendRead<Partial<FailureAlertState>>(
+        signal => fetch(root, { signal, cache: "no-store" }), response => response.json(), 5000,
+      );
+      const snapshot = result?.data;
+      const entitlement = parseAlertEntitlements(snapshot?.alert_entitlements);
+      const cap = includedAlertLimit(snapshot?.alerts_per_hour, snapshot?.max_alerts_per_hour);
+      if (!result?.ok || !entitlement || cap === null || typeof snapshot?.enabled !== "boolean" ||
+          snapshot.max_alerts_per_hour !== entitlement.max_alerts_per_hour) {
+        setState(previous => ({ ...previous, alert_entitlements: undefined }));
+        return;
+      }
+      const enabled = snapshot.enabled;
+      setState(previous => ({ ...previous, enabled,
+        alert_entitlements: entitlement, alerts_per_hour: cap, max_alerts_per_hour: entitlement.max_alerts_per_hour }));
+      setFailure(enabled ? "on" : "off");
+      setDraftLimit(cap);
+      setLimitUnknown(false);
+    } finally {
+      setRulePending(false);
+    }
+  }
+
   async function update(enabled: boolean) {
-    if (pending.current) return;
+    if (pending.current || rulePending || !policy || failure === "unconfirmed") return;
     pending.current = true;
+    setRulePending(true);
     setBusy(true);
     try {
       const response = await fetch(root, {
@@ -74,9 +117,10 @@ export function FailureAlertSettings({
       const result = (await response.json()) as FailureAlertState & {
         detail?: string;
       };
-      if (!response.ok)
-        throw new Error(result.detail || "Could not update alerts.");
+      if (!response.ok || result.enabled !== enabled || !parseAlertEntitlements(result.alert_entitlements))
+        throw new Error(result.detail || "Could not confirm the alert rule.");
       setState(result);
+      setFailure(enabled ? "on" : "off");
       setDraftLimit(includedAlertLimit(result.alerts_per_hour, result.max_alerts_per_hour) ?? 1);
       setLimitUnknown(false);
       setBudgetUnknown(false);
@@ -84,15 +128,17 @@ export function FailureAlertSettings({
         enabled ? "Failure alerts enabled." : "Failure alerts paused.",
       );
     } catch (error) {
+      setFailure("unconfirmed");
       toast.error((error as Error).message);
     } finally {
       pending.current = false;
+      setRulePending(false);
       setBusy(false);
     }
   }
 
   async function sendTest() {
-    if (pending.current) return;
+    if (pending.current || !editable || failure !== "on") return;
     pending.current = true;
     setBusy(true);
     try {
@@ -111,7 +157,7 @@ export function FailureAlertSettings({
   }
 
   async function setPaid(enabled: boolean) {
-    if (pending.current || paidUnknown || !credits) return;
+    if (pending.current || !editable || !paid || paidUnknown || !credits) return;
     if (enabled && !window.confirm("Use prepaid notification credits when the included allowance is exhausted? Each newly queued extra notification reserves one credit. No automatic purchases.")) return;
     pending.current = true; setBusy(true);
     try {
@@ -128,7 +174,7 @@ export function FailureAlertSettings({
   }
 
   async function saveLimit() {
-    if (pending.current || limitUnknown || currentLimit === null ||
+    if (pending.current || !editable || !paid || limitUnknown || currentLimit === null ||
         includedAlertLimit(draftLimit, state.max_alerts_per_hour) === null) return;
     pending.current = true;
     setBusy(true);
@@ -155,42 +201,54 @@ export function FailureAlertSettings({
 
   return (
     <>
-      <div className="delivery-alerts-overview">
-        <section className="integration-card delivery-alerts-summary" aria-labelledby="failure-alert-heading">
-          <div className="delivery-alerts-summary-head">
-            <div>
-              <h2 id="failure-alert-heading">Failure alerts</h2>
-              <p className="muted">After all delivery retries fail.</p>
-            </div>
-            <button type="button" role="switch" aria-label="Failure alerts" aria-checked={state.enabled}
-              className="delivery-alerts-switch" disabled={busy} onClick={() => void update(!state.enabled)}>
-              <span className="delivery-alerts-switch-track" aria-hidden="true" />
-              <span aria-hidden="true">{state.enabled ? "On" : "Off"}</span>
-            </button>
-          </div>
-          {state.enabled && <button type="button" className="workspace-button workspace-button-alt"
-            disabled={busy} onClick={() => void sendTest()}>Send test email</button>}
-        </section>
-        {recoverySettings}
-      </div>
-      {channelSettings}
-      <section className="integration-card delivery-alerts-limits" aria-labelledby="notification-limits-heading">
+      <section className="integration-card delivery-alerts-rules" aria-labelledby="alert-rules-heading">
         <div className="delivery-alerts-summary-head">
           <div>
-            <h2 id="notification-limits-heading">Limits and usage</h2>
-            <p className="muted">Manage included notifications for this project.</p>
+            <h2 id="alert-rules-heading">Alert rules</h2>
+            <p className="muted">Each switch controls only its own alert type.</p>
           </div>
-          <span className="pill">{currentLimit === null ? "Up to " + state.max_alerts_per_hour : currentLimit} / hour</span>
         </div>
-        <dl className="delivery-alerts-metrics" aria-label="Project notifications in the last 24 hours">
-          <div><dt>Queued · 24h</dt><dd>{state.pending_last_24h.toLocaleString()}</dd></div>
-          <div><dt>Suppressed · 24h</dt><dd>{state.suppressed_last_24h.toLocaleString()}</dd></div>
-        </dl>
-      {currentLimit !== null && (
-        <fieldset className="delivery-alerts-limit-options" disabled={busy || limitUnknown}>
-          <legend className="text-sm font-medium">Hourly notification limit</legend>
+        <section className="delivery-alerts-rule" aria-labelledby="failure-alert-heading">
+          <div className="delivery-alerts-summary-head delivery-alerts-rule-head">
+            <div>
+              <h3 id="failure-alert-heading">Failure alerts</h3>
+              {failure === "on" && <p className="muted">After all delivery retries fail.</p>}
+            </div>
+            {failure === "unconfirmed" ? <span className="pill">Unconfirmed</span> :
+              <button type="button" role="switch" aria-label="Failure alerts" aria-checked={failure === "on"}
+                className="delivery-alerts-switch" disabled={busy || rulePending || !policy}
+                onClick={() => void update(failure !== "on")}>
+                <span className="delivery-alerts-switch-track" aria-hidden="true" />
+              </button>}
+          </div>
+          {failure === "on" && <div className="delivery-alerts-rule-setting">
+            <span className="muted">Test your failure alert by email.</span>
+            <button type="button" className="workspace-button workspace-button-alt"
+              disabled={busy || !editable} onClick={() => void sendTest()}>Send test email</button>
+          </div>}
+        </section>
+        {paid && policy?.recovery && (policy.recovery_available && recoveryKind === "ready" ?
+          <RecoveryAlertSettings projectId={projectId} initial={initialRecovery} locked={rulePending || busy}
+            onChanging={() => setRulePending(true)} onChanged={syncRules} /> :
+          <section className="delivery-alerts-rule" aria-labelledby="recovery-alert-heading">
+            <div className="delivery-alerts-summary-head delivery-alerts-rule-head">
+              <h3 id="recovery-alert-heading">Recovery alerts</h3>
+              <span className="pill">{policy?.recovery_available && recoveryKind === "unavailable" ? "Unconfirmed" : "Unavailable"}</span>
+            </div>
+          </section>)}
+        {rulePending ? <p className="muted" role="status">Checking alert settings…</p> :
+          settings === "off" ? <p className="muted">Turn on an alert rule to change the limit or channels.</p> :
+          settings === "unconfirmed" && <div className="delivery-alerts-rule-setting">
+            <p className="muted" role="status">Alert settings could not be confirmed.</p>
+            <button type="button" className="workspace-button workspace-button-alt"
+              onClick={() => window.location.reload()}>Refresh alert settings</button>
+          </div>}
+      {paid && policy && currentLimit !== null && (
+        <fieldset className="delivery-alerts-limit-options" disabled={!editable || busy || limitUnknown}>
+          <legend className="delivery-alerts-rule-cap-legend">Included alerts per hour</legend>
+          <p id="included-alert-limit-help" className="muted text-sm">Shared cap · resets hourly in UTC</p>
           <div className="delivery-alerts-limit-choices">
-            {[1, 2, 3, 4, 5].map(value => (
+            {Array.from({ length: policy.max_alerts_per_hour }, (_, index) => index + 1).map(value => (
               <label key={value} className="delivery-alerts-limit-choice">
                 <input
                   type="radio"
@@ -198,25 +256,40 @@ export function FailureAlertSettings({
                   name={"included-alert-limit-" + projectId}
                   value={value}
                   checked={draftLimit === value}
+                  aria-label={value + " per hour"}
                   aria-describedby="included-alert-limit-help"
                   onChange={() => setDraftLimit(value)}
                 />
-                {value} per hour
+                {value}
               </label>
             ))}
           </div>
-          <p id="included-alert-limit-help" className="muted text-sm">
-            Failure alerts, recovery alerts and the test email share this limit. It resets each UTC hour.
-          </p>
-          <button type="button" className="workspace-button workspace-button-alt"
-            disabled={busy || limitUnknown || draftLimit === currentLimit}
-            onClick={() => void saveLimit()}>Save limit</button>
+          {draftLimit !== currentLimit && !limitUnknown && <button type="button" className="workspace-button workspace-button-alt"
+            disabled={busy} onClick={() => void saveLimit()}>Save limit</button>}
           {limitUnknown && <p role="status" className="muted">Limit unconfirmed. Refresh to check the saved setting.</p>}
         </fieldset>
       )}
-        <details className="delivery-alerts-details">
-          <summary>More settings</summary>
-          <p className="muted">Email recipient: <strong className="delivery-alerts-wrap">{state.recipient_email}</strong></p>
+        {free && <p className="delivery-alerts-rule-setting">Included alerts: 1 per UTC hour.</p>}
+        {free && editable && <div className="delivery-alerts-rule-setting">
+          <span className="muted">Compare paid plans for recovery alerts, more channels, and a higher hourly limit.</span>
+          <Link className="workspace-back" href={"/dashboard/projects/" + projectId + "/billing"}>See plans</Link>
+        </div>}
+      </section>
+      {free ? <section className="integration-card delivery-alerts-channels" aria-labelledby="free-channel-heading">
+        <div className="delivery-alerts-summary-head">
+          <div><h2 id="free-channel-heading">Channels</h2><p className="muted">Email · verified workspace owner</p></div>
+          <span className="pill">{editable ? "Failure alerts only" : "Read-only"}</span>
+        </div>
+      </section> : channelSettings && <fieldset className="delivery-alerts-channel-access" aria-label="Notification channel settings" disabled={!editable}
+        data-channel-settings={rulePending ? "checking" : editable ? "editable" : "read-only"}>
+        {channelSettings}
+      </fieldset>}
+      <details className="integration-card delivery-alerts-more">
+        <summary>Usage and more settings</summary>
+        <dl className="delivery-alerts-metrics" aria-label="Project notifications in the last 24 hours">
+          <div><dt>Queued · 24h</dt><dd>{state.pending_last_24h.toLocaleString()}</dd></div>
+          <div><dt>Suppressed · 24h</dt><dd>{state.suppressed_last_24h.toLocaleString()}</dd></div>
+        </dl>
       {budget && <section aria-label="Workspace notification budget" className="delivery-setup-widget my-3">
         <h3>Shared workspace notification budget</h3>
         <p className="muted text-sm">Applies to included notification reservations across all projects, independent of event credits.</p>
@@ -227,13 +300,13 @@ export function FailureAlertSettings({
             <small>{budget.month_limit !== null && Math.max(0, budget.month_limit - budget.month_reserved).toLocaleString() + " remaining"}</small></div>
         </div>
         <p className="muted text-sm" role="status">{budgetUnknown ? "Could not refresh; showing the last known reservations." : "Last loaded reservation snapshot. Actual admission is checked by the backend."}</p>
-        <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={async () => {
-          if (pending.current) return;
+        <button type="button" className="workspace-button workspace-button-alt" disabled={busy || !editable} onClick={async () => {
+          if (pending.current || !editable) return;
           pending.current = true; setBusy(true);
           try { await refreshBudget(); } finally { pending.current = false; setBusy(false); }
         }}>Refresh budget</button>
       </section>}
-      {credits && (credits.paid_admission_available || credits.balance > 0 || state.paid_alerts_enabled === true) && (
+      {editable && paid && credits && (credits.paid_admission_available || credits.balance > 0 || state.paid_alerts_enabled === true) && (
         <section className="delivery-setup-widget my-3" aria-label="Paid notification credits">
           <h3>Paid notification overflow</h3>
           <p><strong>{credits.balance.toLocaleString()}</strong> workspace credits remaining</p>
@@ -252,8 +325,7 @@ export function FailureAlertSettings({
           <p role="status" className="muted">{paidUnknown || budgetUnknown ? "Snapshot or preference unconfirmed. Refresh to reconcile." : state.paid_alerts_enabled ? "Paid overflow opted in." : "Paid overflow off."}</p>
         </section>
       )}
-        </details>
-      </section>
+      </details>
     </>
   );
 }
