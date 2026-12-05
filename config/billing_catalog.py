@@ -3,7 +3,6 @@
 from django.core.exceptions import ImproperlyConfigured
 
 STAGING_API_HOST = "api-dev.hookstride.com"
-PRODUCTION_API_HOST = "api.hookstride.com"
 STAGING_FRONTEND_ORIGIN = "https://hookstride-dev.quarjoba.workers.dev"
 
 
@@ -41,12 +40,10 @@ def verify_dev_sandbox_key(secret):
         )
 
 def is_isolated_staging_catalog_host(allowed_hosts):
-    hosts = {host.strip().lower().rstrip(".") for host in allowed_hosts}
-    return (
-        STAGING_API_HOST in hosts
-        and PRODUCTION_API_HOST not in hosts
-        and not any(host == "*" or host.startswith(".") for host in hosts)
-    )
+    # Staging healthchecks dial loopback but send the canonical Host header.
+    # Even a non-wildcard extra host may route production traffic.
+    hosts = {host.strip().lower().removesuffix(".") for host in allowed_hosts}
+    return hosts == {STAGING_API_HOST}
 
 
 def valid_staging_catalog_scope(*, allowed_hosts, frontend_origin, override):

@@ -85,8 +85,13 @@ class StagingBillingPreviewTests(SimpleTestCase):
         self.assertEqual(len(report["local_blockers"]), 3)
         self.assertFalse(report["provider_mode_verified"])
 
-    def test_refuses_production_and_wildcard_before_reading_records(self):
-        for hosts in (["api.hookstride.com"], ["api-dev.hookstride.com", "*"]):
+    def test_refuses_production_and_extra_hosts_before_reading_records(self):
+        for hosts in (
+            ["api.hookstride.com"],
+            ["api-dev.hookstride.com", "*"],
+            ["api-dev.hookstride.com", "api.hookstride.voteeasy.net"],
+            ["api-dev.hookstride.com", "arbitrary.example.test"],
+        ):
             with (
                 self.subTest(hosts=hosts),
                 override_settings(ALLOWED_HOSTS=hosts),
@@ -113,6 +118,8 @@ class StagingOfferPreviewTests(SimpleTestCase):
         for change in (
             {"allowed_hosts": ["api-dev.hookstride.com", "api.hookstride.com"]},
             {"allowed_hosts": ["api-dev.hookstride.com", ".hookstride.com"]},
+            {"allowed_hosts": ["api-dev.hookstride.com", "api.hookstride.voteeasy.net"]},
+            {"allowed_hosts": ["api-dev.hookstride.com", "arbitrary.example.test"]},
             {"frontend_origin": "https://hookstride.com"},
             {"paystack_key": "sk_live_fixture"},
             {"paystack_key": "invalid_fixture"},

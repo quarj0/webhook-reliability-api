@@ -59,6 +59,9 @@ class BillingCatalogDefaultsTests(SimpleTestCase):
         for change in (
             {"allowed_hosts": ["api-dev.hookstride.com", "api.hookstride.com"]},
             {"allowed_hosts": ["api-dev.hookstride.com", "*"]},
+            {"allowed_hosts": ["api-dev.hookstride.com", "api.hookstride.voteeasy.net"]},
+            {"allowed_hosts": ["api-dev.hookstride.com", "arbitrary.example.test"]},
+            {"allowed_hosts": ["api-dev.hookstride.com", "localhost"]},
             {"frontend_origin": "https://hookstride.com"},
             {"paystack_key": "sk_live_fixture"},
             {"override": True},
@@ -132,6 +135,8 @@ class RevisedStagingLegacySettlementTests(TestCase):
             {"PAYSTACK_SECRET_KEY": ""},
             {"PAYSTACK_SECRET_KEY": "not-a-paystack-mode"},
             {"ALLOWED_HOSTS": ["api.hookstride.com", "api-dev.hookstride.com"]},
+            {"ALLOWED_HOSTS": ["api-dev.hookstride.com", "api.hookstride.voteeasy.net"]},
+            {"ALLOWED_HOSTS": ["api-dev.hookstride.com", "arbitrary.example.test"]},
             {"HOOKSTRIDE_FRONTEND_ORIGIN": "https://hookstride.com"},
         ):
             with self.subTest(override=override), override_settings(**override):
