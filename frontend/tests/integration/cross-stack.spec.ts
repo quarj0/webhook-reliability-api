@@ -699,6 +699,58 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   expect(sourceShown?.trim() === createdSource.signing_secret).toBe(true);
   await connectionSecret.getByRole("button", { name: "Done" }).click();
 
+  const testStep = page.getByRole("region", { name: "Confirm a real delivery" });
+  const idValue = testStep.getByRole("button", { name: /^Copy Source ID value:/ });
+  const urlValue = testStep.getByRole("button", { name: /^Copy Incoming HTTPS URL value:/ });
+  const routing = page.locator("#incoming-routing");
+  const routeInputs = [
+    routing.getByLabel("Event pattern"),
+    routing.getByLabel("Match JSON path (optional)"),
+    routing.getByLabel("Match value"),
+  ];
+  const addRoute = routing.getByRole("button", { name: "Add event route" });
+  await expect(idValue).toHaveText(createdSource.id!);
+  await expect(urlValue).toContainText("/ingest/v1/" + createdSource.id + "/");
+  const expectedIngest = (await urlValue.textContent())?.trim();
+  await expect(testStep.getByText("Source ID:", { exact: true })).toBeVisible();
+  await expect(testStep.getByText("Incoming HTTPS URL:", { exact: true })).toBeVisible();
+  await expect(testStep.locator("input[readonly]")).toHaveCount(0);
+  await expect(testStep.getByText(createdSource.signing_secret!, { exact: true })).toHaveCount(0);
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true, value: {
+        writeText: async (text: string) => { document.body.dataset.incomingCopied = text; },
+      },
+    });
+  });
+  const copied = () => page.evaluate(() => document.body.dataset.incomingCopied);
+  await idValue.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(copied).toBe(createdSource.id);
+  await testStep.getByRole("button", { name: "Copy URL", exact: true }).click();
+  await expect.poll(copied).toBe(expectedIngest);
+  await testStep.getByRole("button", { name: "Copy ID", exact: true }).click();
+  await expect.poll(copied).toBe(createdSource.id);
+  await urlValue.click();
+  await expect.poll(copied).toBe(expectedIngest);
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await expect.poll(async () => {
+    const controls = await Promise.all([...routeInputs, addRoute].map(item => item.boundingBox()));
+    if (controls.some(item => item === null)) return Infinity;
+    const bottoms = controls.flatMap(item => item ? [item.y + item.height] : []);
+    return Math.max(...bottoms) - Math.min(...bottoms);
+  }).toBeLessThanOrEqual(2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const [first, submit] = await Promise.all([routeInputs[0].boundingBox(), addRoute.boundingBox()]);
+  expect(submit!.y).toBeGreaterThan(first!.y + first!.height);
+  for (const panel of [routing, testStep]) {
+    await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth))
+      .toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Billing for " + longProject }),

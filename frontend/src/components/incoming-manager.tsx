@@ -1,6 +1,7 @@
 "use client";
 
 import toast from "react-hot-toast";
+import styles from "./incoming-connections.module.css";
 
 import { FormEvent, useRef, useState } from "react";
 import { readIngressCapacity, type IngressCapacity } from "@/lib/ingress-capacity";
@@ -833,7 +834,7 @@ export function IncomingManager({
           </table>
         </div>
       </section>
-      <section className="workspace-card" id="incoming-destination">
+      <section className={`workspace-card ${styles.compactCard}`} id="incoming-destination">
         <p className="incoming-section-label">STEP 02 · SELECT RECEIVER</p>
         <h2>Choose where events go</h2>
         {destinationPage.count === 0 && (
@@ -845,12 +846,12 @@ export function IncomingManager({
           </div>
         )}
         {canManage && (
-          <div id="incoming-routing" className="incoming-routing-controls">
+          <div id="incoming-routing" className={`incoming-routing-controls ${styles.routingControls}`}>
             <p className="incoming-section-label">
               STEP 03 · ROUTE VERIFIED EVENTS
             </p>
             <h3>Configure routing</h3>
-            <div className="mt-5 grid gap-4 md:grid-cols-2">
+            <div className={styles.routingSelectors}>
               <label>
                 <span className="mb-2 block text-sm">Source</span>
                 <select
@@ -862,7 +863,7 @@ export function IncomingManager({
                     setPattern("*");
                     setMatchPath("");
                     setMatchValue("");
-      setAdvanced(false);
+                    setAdvanced(false);
                   }}
                 >
                   <option value="">Select a source</option>
@@ -878,64 +879,58 @@ export function IncomingManager({
                 selected={selectedDestination} onSelect={setSelectedDestination} />
             </div>
             {routeMode !== "unavailable" && (
-              <form
-                onSubmit={createRoute}
-                className="mt-5 flex flex-wrap items-end gap-3"
-              >
-                <label className="min-w-56 flex-1">
-                  <span className="mb-2 block text-sm">Event pattern</span>
-                  {routeMode === "shopify" ? (
-                    <select className="field" value={pattern} disabled={busy} onChange={e => setPattern(e.target.value)}>
-                      <option value="*">All verified events</option>
-                      <option value="shopify.event">Shopify events</option>
-                    </select>
-                  ) : (
-                    <input className="field" required maxLength={160} value={pattern} disabled={busy}
-                      onChange={e => setPattern(e.target.value)} placeholder="task.* or sensor.*" />
+              <form onSubmit={createRoute} className={styles.routeForm}>
+                <div className={`${styles.routeFields} ${routeMode === "conditional" && !advanced ? styles.conditionFields : ""}`}>
+                  <label className={styles.routeField}>
+                    <span>Event pattern</span>
+                    {routeMode === "shopify" ? (
+                      <select className="field" value={pattern} disabled={busy} onChange={e => setPattern(e.target.value)}>
+                        <option value="*">All verified events</option>
+                        <option value="shopify.event">Shopify events</option>
+                      </select>
+                    ) : (
+                      <input className="field" required maxLength={160} value={pattern} disabled={busy}
+                        onChange={e => setPattern(e.target.value)} placeholder="task.* or sensor.*" />
+                    )}
+                  </label>
+                  {routeMode === "conditional" && !advanced && <>
+                    <label className={styles.routeField}>
+                      <span>Match JSON path (optional)</span>
+                      <input className="field" value={matchPath} maxLength={160}
+                        onChange={(e) => setMatchPath(e.target.value)} placeholder="data.status" />
+                    </label>
+                    <label className={styles.routeField}>
+                      <span>Match value</span>
+                      <input className="field" value={matchValue} maxLength={255}
+                        onChange={(e) => setMatchValue(e.target.value)} placeholder="confirmed" />
+                    </label>
+                  </>}
+                  {(!advanced || !advancedAvailable) && (
+                    <button type="submit" className={`workspace-button ${styles.routeSubmit}`}
+                      disabled={busy || routeUnconfirmed || !destinationId || !ruleFields}>
+                      Add event route
+                    </button>
                   )}
-                </label>
-                {advancedAvailable && <label className="basis-full flex gap-2 items-center">
+                </div>
+                {advancedAvailable && <label className="flex gap-2 items-center">
                   <input type="checkbox" checked={advanced} disabled={busy} onChange={e => setAdvanced(e.target.checked)} />
                   Use advanced conditions
                 </label>}
-                {advanced && advancedAvailable && <label className="basis-full">
-                  <span className="mb-2 block text-sm">Conditions (JSON)</span>
-                  <textarea className="field w-full font-mono" rows={5} maxLength={4096} value={conditionText} disabled={busy} onChange={e => setConditionText(e.target.value)} />
-                  <span className="workspace-muted text-sm">Combine 1–5 rules using all (every rule) or any (at least one). Use eq for typed equality and exists for field presence. For example, match data.status to paid and require data.id. Use dotted object paths; do not combine with the legacy selector.</span>
-                  {!conditions && <p role="status">Enter valid conditions before creating a route.</p>}
-                </label>}
-                {routeMode === "conditional" && !advanced && <>
-                <label className="min-w-40 flex-1">
-                  <span className="mb-2 block text-sm">
-                    Match JSON path (optional)
-                  </span>
-                  <input
-                    className="field"
-                    value={matchPath}
-                    maxLength={160}
-                    onChange={(e) => setMatchPath(e.target.value)}
-                    placeholder="data.status"
-                  />
-                </label>
-                <label className="min-w-36 flex-1">
-                  <span className="mb-2 block text-sm">Match value</span>
-                  <input
-                    className="field"
-                    value={matchValue}
-                    maxLength={255}
-                    onChange={(e) => setMatchValue(e.target.value)}
-                    placeholder="confirmed"
-                  />
-                </label>
+                {advanced && advancedAvailable && <>
+                  <label className={styles.routeField}>
+                    <span>Conditions (JSON)</span>
+                    <textarea className="field w-full font-mono" rows={5} maxLength={4096} value={conditionText} disabled={busy}
+                      onChange={e => setConditionText(e.target.value)} />
+                    <span className="workspace-muted text-sm">Combine 1–5 rules using all (every rule) or any (at least one). Use eq for typed equality and exists for field presence. For example, match data.status to paid and require data.id. Use dotted object paths; do not combine with the legacy selector.</span>
+                    {!conditions && <p role="status">Enter valid conditions before creating a route.</p>}
+                  </label>
+                  <button type="submit" className={`workspace-button ${styles.routeSubmit}`}
+                    disabled={busy || routeUnconfirmed || !destinationId || !ruleFields}>
+                    Add event route
+                  </button>
                 </>}
-                {routeMode !== "conditional" && !advancedAvailable && <p className="workspace-muted text-sm basis-full">This connection currently routes by event type. JSON field matching is not available for this source.</p>}
-                {routeMode === "shopify" && advancedAvailable && <p className="workspace-muted text-sm basis-full">Shopify conditions use fields in the signed JSON body, not topic headers. To restrict the default destination, edit its existing rule below.</p>}
-                <button
-                  disabled={busy || routeUnconfirmed || !destinationId || !ruleFields}
-                  className="workspace-button"
-                >
-                  Add event route
-                </button>
+                {routeMode !== "conditional" && !advancedAvailable && <p className="workspace-muted text-sm">This connection currently routes by event type. JSON field matching is not available for this source.</p>}
+                {routeMode === "shopify" && advancedAvailable && <p className="workspace-muted text-sm">Shopify conditions use fields in the signed JSON body, not topic headers. To restrict the default destination, edit its existing rule below.</p>}
               </form>
             )}
             {selected?.routing === "reference" && (

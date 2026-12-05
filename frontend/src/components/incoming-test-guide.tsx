@@ -1,5 +1,7 @@
 "use client";
 
+import styles from "./incoming-connections.module.css";
+
 import Link from "next/link";
 import { useState } from "react";
 
@@ -132,7 +134,7 @@ export function IncomingTestGuide({
 
   return (
     <section
-      className="workspace-card incoming-test-panel"
+      className={`workspace-card incoming-test-panel ${styles.compactCard} ${styles.testPanel}`}
       id="incoming-test"
       aria-labelledby="incoming-test-heading"
     >
@@ -176,39 +178,32 @@ export function IncomingTestGuide({
             {testGuidance[source.provider] ||
               "Use the external sender's test webhook tool."}
           </p>
-          <div className="incoming-test-url">
-            <label htmlFor="incoming-test-source-id">Source ID</label>
-            <div className="incoming-inline-control">
-              <input
-                id="incoming-test-source-id"
-                readOnly
-                value={source.id}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-              <button
-                type="button"
-                className="workspace-button workspace-button-alt"
-                onClick={() => void copy(source.id, "Source ID")}
-              >
+          <div className={styles.copyRows}>
+            <div className={styles.copyRow}>
+              <span>Source ID:</span>
+              <button type="button" className={styles.copyValue}
+                aria-label={`Copy Source ID value: ${source.id}`}
+                onClick={() => void copy(source.id, "Source ID")}>
+                <code>{source.id}</code>
+              </button>
+              <button type="button" className={styles.copyAction} onClick={() => void copy(source.id, "Source ID")}>
                 Copy ID
               </button>
             </div>
-          </div>
-          {ingestUrl && (
-            <div className="incoming-test-url">
-              <label htmlFor="incoming-test-ingest">Incoming HTTPS URL</label>
-              <div className="incoming-inline-control">
-                <input id="incoming-test-ingest" readOnly value={ingestUrl} />
-                <button
-                  type="button"
-                  className="workspace-button workspace-button-alt"
-                  onClick={() => void copy(ingestUrl, "Incoming URL")}
-                >
+            {ingestUrl && (
+              <div className={styles.copyRow}>
+                <span>Incoming HTTPS URL:</span>
+                <button type="button" className={styles.copyValue}
+                  aria-label={`Copy Incoming HTTPS URL value: ${ingestUrl}`}
+                  onClick={() => void copy(ingestUrl, "Incoming URL")}>
+                  <code>{ingestUrl}</code>
+                </button>
+                <button type="button" className={styles.copyAction} onClick={() => void copy(ingestUrl, "Incoming URL")}>
                   Copy URL
                 </button>
               </div>
-            </div>
-          )}
+            )}
+          </div>
           {!isRouted && (
             <p className="incoming-caution" role="note">
               A valid webhook can be accepted without a matching route, but it
