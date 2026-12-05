@@ -57,6 +57,7 @@ class PasswordlessTestCase(TestCase):
         # Extract test-only code from mocked provider payload, not from the database.
         body = mail.call_args.args[2]
         code = body.split("is ", 1)[1].split(".", 1)[0]
+        self.assertRegex(code, r"\A[0-9]{8}\Z")
         result = consume_code(challenge_id=challenge.pk, code=code)
         user = verified_user(email=result.email, workspace_name=result.workspace_name)
         self.assertFalse(user.has_usable_password())
@@ -65,6 +66,23 @@ class PasswordlessTestCase(TestCase):
         self.assertEqual(Project.objects.get().name, "Production")
         with self.assertRaises(ValidationError):
             consume_code(challenge_id=challenge.pk, code=code)
+
+    @patch("apps.controlplane.passwordless._mail")
+    @patch("apps.controlplane.passwordless.secrets.choice", side_effect="01234567")
+    def test_numeric_email_code_keeps_leading_zeros(self, choice, mail):
+        challenge = issue_code(email="test@example.com")
+        self.assertEqual(choice.call_count, 8)
+        self.assertTrue(all(call.args == ("0123456789",) for call in choice.call_args_list))
+        self.assertIn("01234567", mail.call_args.args[2])
+        self.assertEqual(consume_code(challenge_id=challenge.pk, code="01234567").pk, challenge.pk)
+
+    @patch("apps.controlplane.passwordless._mail")
+    def test_existing_alphanumeric_code_works_until_its_original_expiry(self, mail):
+        legacy_code = "ABCD2345"
+        challenge = issue_code(email="test@example.com")
+        challenge.code_digest = digest(f"{challenge.email}:{legacy_code}")
+        challenge.save(update_fields=["code_digest"])
+        self.assertEqual(consume_code(challenge_id=challenge.pk, code=legacy_code).pk, challenge.pk)
 
     @patch("apps.controlplane.passwordless._mail")
     def test_wrong_code_attempts_are_persisted(self, mail):

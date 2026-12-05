@@ -72,7 +72,7 @@ class AuthenticationIntentTests(TestCase):
         self.assertEqual(EmailChallenge.objects.count(), 1)
         mail.assert_called_once()
         body = mail.call_args.args[2]
-        code = re.search(r"code is ([A-Z2-9]{8})", body).group(1)
+        code = re.search(r"code is ([0-9]{8})\b", body).group(1)
         verified = self.client.post(
             "/control/v1/auth/email/verify/",
             {"challenge": response.json()["challenge"], "code": code},
@@ -95,7 +95,7 @@ class AuthenticationIntentTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(get_user_model().objects.count(), 0)
-        code = re.search(r"code is ([A-Z2-9]{8})", mail.call_args.args[2]).group(1)
+        code = re.search(r"code is ([0-9]{8})\b", mail.call_args.args[2]).group(1)
         verified = self.client.post(
             "/control/v1/auth/email/verify/",
             {"challenge": response.json()["challenge"], "code": code},
@@ -132,7 +132,7 @@ class AuthenticationIntentTests(TestCase):
             "/app/login/", {"email": "invitee@example.com"}, secure=True
         )
         self.assertEqual(start.status_code, 302)
-        code = re.search(r"code is ([A-Z2-9]{8})", mail.call_args.args[2]).group(1)
+        code = re.search(r"code is ([0-9]{8})\b", mail.call_args.args[2]).group(1)
         challenge = EmailChallenge.objects.get(email="invitee@example.com")
         self.assertFalse(
             get_user_model().objects.filter(email="invitee@example.com").exists()
@@ -230,7 +230,7 @@ class AuthenticationIntentTests(TestCase):
         mail.reset_mock()
         self.client.get("/app/invitations/accept/", {"token": token}, secure=True)
         self.client.post("/app/login/", {"email": "invitee@example.com"}, secure=True)
-        code = re.search(r"code is ([A-Z2-9]{8})", mail.call_args.args[2]).group(1)
+        code = re.search(r"code is ([0-9]{8})\b", mail.call_args.args[2]).group(1)
         challenge = EmailChallenge.objects.get(email="invitee@example.com")
         WorkspaceInvitation.objects.filter(email="invitee@example.com").update(
             revoked_at=timezone.now()

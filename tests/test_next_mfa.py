@@ -36,7 +36,7 @@ class NextMFATests(TestCase):
                 secure=True,
             )
         self.assertEqual(response.status_code, 200, response.data)
-        code = re.search(r"code is ([A-Z2-9]{8})", sent.call_args.args[2]).group(1)
+        code = re.search(r"code is ([0-9]{8})\b", sent.call_args.args[2]).group(1)
         headers = {"HTTP_X_HOOKSTRIDE_MFA_FLOW": "next"} if mfa_flow else {}
         return self.client.post(
             "/control/v1/auth/email/verify/",
