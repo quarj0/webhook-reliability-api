@@ -2889,19 +2889,26 @@ html[data-theme="dark"] .console-shell .destination-list-section {
   border: 1px solid var(--line);
   border-radius: 15px;
   box-shadow: none;
-  padding: 22px 24px;
+  padding: 14px 18px;
   overflow: hidden;
 }
 @media (max-width: 650px) {
   .console-shell .destination-list-section,
   html[data-theme="dark"] .console-shell .destination-list-section {
     border-radius: 12px;
-    padding: 18px 15px;
+    padding: 12px 14px;
   }
 }
 .console-shell .destination-list-section .workspace-card-head {
   border-bottom: 1px solid var(--line);
-  padding-bottom: 15px;
+  padding-bottom: 8px;
+  margin-bottom: 0;
+}
+.console-shell .destination-list-section .destination-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 .console-shell .destination-table {
   min-width: 0;
@@ -2913,7 +2920,7 @@ html[data-theme="dark"] .console-shell .destination-list-section {
 .console-shell .destination-table th:nth-child(4) { width: 34%; }
 .console-shell .destination-table td,
 .console-shell .destination-table th {
-  padding: 15px 10px;
+  padding: 9px 8px;
   overflow-wrap: anywhere;
 }
 .console-shell .destination-table td:first-child,
@@ -2929,24 +2936,27 @@ html[data-theme="dark"] .console-shell .destination-list-section {
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.console-shell .destination-table .destination-status-badge {
-  display: inline-flex;
-  min-width: max-content;
+.console-shell .destination-list-section .destination-status {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
-  overflow-wrap: normal;
-  word-break: normal;
+}
+.console-shell .destination-list-section .destination-status[data-active="true"] {
+  color: var(--ink);
+  font-weight: 650;
 }
 .console-shell .workspace-actions.destination-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 15px;
+  gap: 2px 10px;
   margin: 0;
 }
 .console-shell .destination-actions .destination-action {
   display: inline-flex;
   width: auto;
-  min-height: 28px;
+  min-height: 30px;
   flex: 0 0 auto;
   align-items: center;
   padding: 2px 0;
@@ -2954,7 +2964,7 @@ html[data-theme="dark"] .console-shell .destination-list-section {
   border-radius: 0;
   box-shadow: none;
   background: transparent;
-  color: var(--teal-text, var(--teal));
+  color: var(--ink);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -2968,21 +2978,22 @@ html[data-theme="dark"] .console-shell .destination-list-section {
   text-underline-offset: 3px;
 }
 .console-shell .destination-actions .destination-action:focus-visible {
-  outline: 2px solid var(--teal);
-  outline-offset: 3px;
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 .console-shell .destination-actions .destination-action:disabled {
   opacity: 0.5;
   cursor: wait;
 }
 .console-shell .destination-actions .destination-action-danger {
-  color: #bd4a3f;
+  color: var(--muted);
+  font-weight: 500;
 }
-html[data-theme="dark"] .console-shell .destination-actions .destination-action {
-  color: #8edbc6;
-}
-html[data-theme="dark"] .console-shell .destination-actions .destination-action-danger {
-  color: #ffa69d;
+@media (max-width: 650px), (pointer: coarse) {
+  .console-shell .destination-actions .destination-action {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 @media (max-width: 1100px) {
   .console-shell .destination-table,
@@ -2994,7 +3005,7 @@ html[data-theme="dark"] .console-shell .destination-actions .destination-action-
   }
   .console-shell .destination-table thead { display: none; }
   .console-shell .destination-table tr {
-    padding: 14px 0;
+    padding: 10px 0;
     border-bottom: 1px solid var(--line);
   }
   .console-shell .destination-table tr:last-child { border-bottom: 0; }
@@ -3002,9 +3013,9 @@ html[data-theme="dark"] .console-shell .destination-actions .destination-action-
     display: grid;
     grid-template-columns: 108px minmax(0, 1fr);
     align-items: start;
-    gap: 12px;
+    gap: 8px;
     border: 0;
-    padding: 5px 0;
+    padding: 4px 0;
     text-align: left;
   }
   .console-shell .destination-table td::before {
@@ -3017,14 +3028,11 @@ html[data-theme="dark"] .console-shell .destination-actions .destination-action-
 @media (max-width: 480px) {
   .console-shell .destination-table td {
     display: block;
-    padding: 8px 0;
+    padding: 6px 0;
   }
   .console-shell .destination-table td::before {
     display: block;
-    margin-bottom: 5px;
-  }
-  .console-shell .destination-actions {
-    gap: 8px 15px;
+    margin-bottom: 3px;
   }
 }
 

@@ -198,7 +198,7 @@ test("destinations panel keeps rounded borders in both themes and at laptop and 
         width <= 650 ? "12px" : "15px",
       );
       expect(style.paddingLeft, `${theme} content spacing at ${width}px`).toBe(
-        width <= 650 ? "15px" : "24px",
+        width <= 650 ? "14px" : "18px",
       );
       expect(
         style.background,
