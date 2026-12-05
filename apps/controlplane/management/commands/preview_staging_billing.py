@@ -8,7 +8,11 @@ from django.core.management.base import BaseCommand, CommandError
 
 from apps.billing.views import _plan_catalog
 from apps.controlplane.models import BillingRecord
-from config.billing_catalog import catalog_defaults, is_isolated_staging_catalog_host
+from config.billing_catalog import (
+    STAGING_FRONTEND_ORIGIN,
+    catalog_defaults,
+    is_isolated_staging_catalog_host,
+)
 
 
 def _offer(plan):
@@ -43,6 +47,22 @@ def _unsettled_legacy_count():
     ).exclude(provider_status__in=("failed", "abandoned")).count()
 
 
+def _legacy_settled_refund_counts():
+    settled = BillingRecord.objects.filter(
+        provider=BillingRecord.Provider.DIRECT,
+        plan_code__in=("team", "flex"),
+        reserved_plan__isnull=True,
+        status=BillingRecord.Status.SUCCEEDED,
+    )
+    supported_flex = settled.filter(plan_code="flex", credits_granted__gt=0)
+    return {
+        "flex_with_recorded_grant": supported_flex.count(),
+        "without_authoritative_refund_terms": settled.exclude(
+            plan_code="flex", credits_granted__gt=0,
+        ).count(),
+    }
+
+
 def _preview():
     if not is_isolated_staging_catalog_host(settings.ALLOWED_HOSTS):
         raise CommandError("This read-only billing preview requires the exact staging API host.")
@@ -52,7 +72,12 @@ def _preview():
     active = _plan_catalog()
     revised_free, revised = catalog_defaults(revised=True)
     pending_legacy = _unsettled_legacy_count()
+    historical = _legacy_settled_refund_counts()
     blockers = []
+    if settings.HOOKSTRIDE_FRONTEND_ORIGIN != STAGING_FRONTEND_ORIGIN:
+        blockers.append("The canonical staging frontend origin is not configured.")
+    if not settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:
+        blockers.append("Pause new reservations and renewals before the cutover check.")
     if key_mode != "test_prefix_only":
         blockers.append("Paystack test-mode credential is not configured.")
     if override:
@@ -60,7 +85,11 @@ def _preview():
     if pending_legacy:
         blockers.append("Legacy pending payments without reserved terms require reconciliation.")
 
+    if historical["without_authoritative_refund_terms"]:
+        blockers.append("Review historical paid records without authoritative refund terms.")
+
     return {
+        "historical_unsnapshotted_settled": historical,
         "catalog_source": "operator_override" if override else "defaults",
         "revised_sandbox_catalog_flag": settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG,
         "commercial_entitlements_flag": settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED,
