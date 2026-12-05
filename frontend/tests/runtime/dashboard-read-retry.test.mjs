@@ -79,7 +79,9 @@ function loadModule(path, requireModule = () => assert.fail("unexpected module")
 }
 
 const retry = loadModule("../../src/lib/dashboard-read-retry.ts");
-const { readProjectOverview } = loadModule("../../src/lib/bounded-backend-read.ts", (path) => {
+const bounded = loadModule("../../src/lib/bounded-backend-read.ts");
+const { readProjectOverview } = loadModule("../../src/lib/project-overview-read.ts", (path) => {
+  if (path === "./bounded-backend-read") return bounded;
   assert.equal(path, "./dashboard-read-retry");
   return retry;
 });
