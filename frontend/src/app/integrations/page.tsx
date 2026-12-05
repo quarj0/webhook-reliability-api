@@ -6,8 +6,8 @@ import { PublicShell } from "@/components/public-shell";
 import "./integrations.css";
 
 export const metadata: Metadata = publicMetadata(
-  "Webhook routing and integrations",
-  "Connect your applications and supported webhook providers through one event routing and delivery layer, with flexible destination rules and fan-out.",
+  "Webhook Integrations and Event Routing",
+  "Verify incoming webhooks from supported providers or send your own events. Route matching events to destinations and inspect each delivery independently.",
   "/integrations",
 );
 
@@ -50,17 +50,16 @@ export default function IntegrationsPage() {
       <main id="main" className="integration-guide">
         <div className="container integration-guide-inner">
           <span className="eyebrow">INTEGRATIONS &amp; ROUTING</span>
-          <h1>Connect the systems you use.</h1>
+          <h1>Webhook integrations and event routing</h1>
           <p className="integration-lead">
-            Connect your backend to one or more services through a single
-            delivery API. Each destination has its own delivery lifecycle,
-            so your application can keep its integrations independent.
+            Send a webhook to one or more destinations from your backend.
+            Each destination has its own delivery status, attempts, and retries.
           </p>
           <p className="integration-lead">
             Hookstride also supports incoming connections for Stripe, Paystack,
             GitHub, Shopify and custom HMAC senders. Configure a connection to route
-            verified events by type, exact match or trusted reference to one or
-            more destinations. The outgoing API works independently of incoming
+            verified events to one or more destinations using the routing options
+            supported by that source. The outgoing API works independently of incoming
             connections. Shopify uses event subscription routing where its ingress
             is enabled.
           </p>

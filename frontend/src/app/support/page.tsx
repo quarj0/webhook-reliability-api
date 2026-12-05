@@ -5,8 +5,8 @@ import { PublicShell } from "@/components/public-shell";
 import { SupportContactForm } from "@/components/support-contact-form";
 
 export const metadata: Metadata = publicMetadata(
-  "Contact Hookstride \u2014 Developer Support",
-  "Contact Hookstride about webhook integrations, account access, billing, security and privacy.",
+  "Webhook Developer Support",
+  "Get help with webhook delivery, signature verification, integrations, account access, or billing. Contact Hookstride support.",
   "/support",
 );
 type SupportPageProps = { searchParams: Promise<{ topic?: string }> };
@@ -23,9 +23,7 @@ export default async function SupportPage({ searchParams }: SupportPageProps) {
             <div>
               <span className="eyebrow">CONTACT HOOKSTRIDE</span>
               <h1>
-                We&apos;re here to help
-                <br />
-                you keep events moving.
+                Hookstride support
               </h1>
               <p>
                 Questions about an integration, your workspace, or a billing

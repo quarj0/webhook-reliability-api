@@ -8,8 +8,8 @@ import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoDocsExamples } from "@/data/django-docs-examples";
 
 export const metadata: Metadata = publicMetadata(
-  "Developer documentation",
-  "Hookstride documentation for signed webhook event delivery, retries, security and project setup.",
+  "Webhook Documentation and Quickstart",
+  "Send your first webhook, verify HMAC signatures, handle retries safely, and configure incoming connections with Hookstride.",
   "/docs",
 );
 
@@ -62,9 +62,7 @@ export default async function DocsPage() {
               HEADACHE
             </div>
             <h1>
-              Every event.
-              <br />
-              <em>Accounted for.</em>
+              Webhook documentation
             </h1>
             <p>
               From device alerts and task updates to notification triggers and
