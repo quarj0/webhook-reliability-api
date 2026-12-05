@@ -6,6 +6,7 @@ import { BillingManager } from "@/components/billing-manager";
 import { djangoFetch } from "@/lib/backend";
 import { formatMoney } from "@/lib/display-currency";
 import { visibleStagingBillingPreview } from "@/lib/staging-billing-preview";
+import { PLAN_COMPARISON_HREF } from "@/lib/standard-billing-offers";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
 import { loadBillingAllowance } from "@/lib/workspace-allowance";
@@ -97,8 +98,12 @@ export default async function BillingPage({
             </div>
           </dl>
           <p className="workspace-muted">
-            Checkout still uses the active offers below. Existing purchases are unchanged.{" "}
-            <Link href="/billing-policy" className="underline">Read the Billing and Refund Policy</Link>.
+            Checkout still uses the active offers below. Existing purchases are unchanged.
+          </p>
+          <p className="workspace-muted">
+            <Link href={PLAN_COMPARISON_HREF} className="underline">Compare all plan benefits</Link>
+            {" · "}
+            <Link href="/billing-policy" className="underline">Read the Billing and Refund Policy</Link>
           </p>
         </section>
       )}

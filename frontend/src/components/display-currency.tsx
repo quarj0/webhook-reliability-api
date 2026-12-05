@@ -149,13 +149,11 @@ export function CurrencyControls() {
       <details className="currency-info">
         <summary>About currency conversion</summary>
         <p>
-          Converted USD and EUR prices are estimates. GHS plans are charged in
-          Ghanaian cedis. Your bank converts the charge into your card’s
-          currency; its exchange rate and fees may differ.
+          Your bank converts the charge into your card’s currency. Its exchange
+          rate and fees may differ.
         </p>
         {currency === SETTLEMENT_CURRENCY ? (
           <p>
-            Prices are shown in Ghanaian cedis, the currency you are charged in.
             Choose USD or EUR to see estimated equivalents.
           </p>
         ) : rates ? (
@@ -181,14 +179,18 @@ export function CurrencyControls() {
     </div>
   );
 }
+export function CurrencySettlementNote({ className }: { className?: string }) {
+  return (
+    <p className={className}>All payments are charged in GHS.</p>
+  );
+}
+
 export function DisplayPrice({
   amount,
   settlementCurrency = SETTLEMENT_CURRENCY,
-  showSettlementDetail = true,
 }: {
   amount: number;
   settlementCurrency?: string;
-  showSettlementDetail?: boolean;
 }) {
   const { currency, rates } = useDisplayCurrency();
   const display = displayPrice(amount, settlementCurrency, currency, rates);
@@ -198,11 +200,6 @@ export function DisplayPrice({
         {display.estimated ? "≈ " : ""}
         {formatMoney(display.currency, display.amount)}
       </span>
-      {display.estimated && showSettlementDetail && (
-        <small>
-          Estimated · charged {formatMoney(settlementCurrency, amount)}
-        </small>
-      )}
     </span>
   );
 }

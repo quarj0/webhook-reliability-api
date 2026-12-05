@@ -709,6 +709,39 @@ a:focus-visible {
   color: #a23e34;
   padding: 15px;
 }
+#pricing {
+  scroll-margin-block-start: 100px;
+}
+.pricing-shared-benefits {
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.pricing-shared-benefits h3 { font-size: 16px; margin: 0 0 9px; }
+.pricing-shared-benefits ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+  gap: 6px 24px;
+  margin: 0;
+  padding-inline-start: 18px;
+  list-style-type: disc;
+  color: var(--muted);
+}
+.pricing-grid .pricing-plan-summary { margin: 0; color: var(--muted); }
+#pricing .pricing-grid .pricing-price {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0 5px;
+}
+#pricing .pricing-grid .pricing-price .display-price,
+#pricing .pricing-grid .pricing-price small {
+  flex: none;
+  white-space: nowrap;
+}
+@media (max-width: 750px) {
+  #pricing, #pricing .pricing-comparison { scroll-margin-block-start: 16px; }
+}
 .pricing-grid .pricing-price {
   font:
     700 clamp(27px, 3vw, 35px)/1.2 "Space Grotesk",
@@ -725,6 +758,30 @@ a:focus-visible {
   border-color: #cfdddd !important;
   background: #f6fbf9;
 }
+.pricing-currency-note,
+.pricing-catalog-note {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+#pricing .currency-controls,
+.policy-offer-amounts .currency-controls {
+  margin-bottom: 8px;
+}
+.pricing-catalog-note { margin-bottom: 18px; }
+.policy-offer-amounts .display-price { display: inline; }
+.pricing-comparison {
+  scroll-margin-block-start: 90px;
+  margin-top: 20px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.pricing-comparison summary { cursor: pointer; font-weight: 700; }
+.pricing-comparison p { margin: 10px 0; color: var(--muted); }
+.pricing-comparison-scroll { overflow-x: auto; }
+.pricing-comparison table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.pricing-comparison :is(th, td) { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; }
 .pricing-footnote {
   font-size: 12px;
   color: #5e6f79;
