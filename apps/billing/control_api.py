@@ -1,5 +1,6 @@
 """Owner-only, project-isolated payment and subscription Control API."""
 
+import os
 import secrets
 from urllib.parse import urlsplit
 
@@ -50,6 +51,7 @@ from apps.controlplane.models import (
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project
+from config.billing_catalog import staging_catalog_preview
 
 
 def _resource_limits_catalog():
@@ -153,6 +155,13 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
         ).select_related("billing_record").order_by("-updated_at")[:50]
         notification_credits = credit_snapshot(project.account_id)
         plans = _plan_catalog()
+        preview = staging_catalog_preview(
+            allowed_hosts=settings.ALLOWED_HOSTS,
+            frontend_origin=settings.HOOKSTRIDE_FRONTEND_ORIGIN,
+            paystack_key=settings.PAYSTACK_SECRET_KEY,
+            override=bool(os.getenv("BILLING_PLANS_JSON", "").strip()),
+            revised=settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG,
+        )
         return Response(
             {
                 "refunds": [
@@ -189,6 +198,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     ),
                 },
                 "plans": plans,
+                **({"staging_catalog_preview": preview} if preview is not None else {}),
                 "flex_max_bundles_per_checkout": flex_bundle_limit(plans.get("flex")),
                 "resource_limits": _resource_limits_catalog(),
                 "plan_quote_verification": True,
