@@ -4,18 +4,23 @@ import { useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { parseRecoveryAlerts, type RecoveryAlertState } from "@/lib/recovery-alerts";
 
-export function RecoveryAlertSettings({ projectId, initial }: {
+export function RecoveryAlertSettings({ projectId, initial, locked, onChanging, onChanged }: {
   projectId: string;
   initial: RecoveryAlertState | null;
+  locked?: boolean;
+  onChanging?: () => void;
+  onChanged?: (state: boolean | null) => Promise<void>;
 }) {
   const [state, setState] = useState(initial);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
 
   async function update(enabled: boolean) {
-    if (inFlight.current || !state) return;
+    if (inFlight.current || !state || locked) return;
     inFlight.current = true;
     setBusy(true);
+    onChanging?.();
+    let confirmed: boolean | null = null;
     try {
       const response = await fetch("/api/projects/" + projectId + "/recovery-alerts", {
         method: "PUT",
@@ -25,12 +30,14 @@ export function RecoveryAlertSettings({ projectId, initial }: {
       const next = response.ok ? parseRecoveryAlerts(await response.json()) : null;
       if (!next || next.enabled !== enabled) throw new Error("unconfirmed");
       setState(next);
+      confirmed = next.enabled;
       toast.success(enabled ? "Recovery alerts enabled." : "Recovery alerts paused.");
     } catch {
       // Do not show an obsolete preference after an uncertain mutation.
       setState(null);
       toast.error("Could not confirm the change. Refresh to check your preference.");
     } finally {
+      await onChanged?.(confirmed);
       inFlight.current = false;
       setBusy(false);
     }
@@ -44,7 +51,7 @@ export function RecoveryAlertSettings({ projectId, initial }: {
           {state?.enabled && <p className="muted">When a destination goes down or starts delivering again.</p>}
         </div>
         {state ? <button type="button" role="switch" aria-label="Recovery alerts" aria-checked={state.enabled}
-            className="delivery-alerts-switch" disabled={busy} onClick={() => void update(!state.enabled)}>
+            className="delivery-alerts-switch" disabled={busy || locked} onClick={() => void update(!state.enabled)}>
           <span className="delivery-alerts-switch-track" aria-hidden="true" />
          </button> : <span className="pill">Unavailable</span>}
       </div>

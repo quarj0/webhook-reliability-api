@@ -13,6 +13,8 @@ const { includedAlertLimit, alertLimitConfirmed, parseWorkspaceNotificationBudge
 test("only an explicit supported integer limit enables the new setting", () => {
   for (const value of [undefined, null, "1", true, 0, 6, 1.5]) assert.equal(includedAlertLimit(value, 5), null);
   for (let value = 1; value <= 5; value++) assert.equal(includedAlertLimit(value, 5), value);
+  assert.equal(includedAlertLimit(1, 1), 1);
+  assert.equal(includedAlertLimit(2, 1), null);
   assert.equal(includedAlertLimit(2, 10), null);
 });
 test("a write must confirm the exact requested allowance", () => {
@@ -27,7 +29,7 @@ test("alert navigation is grouped with owner actions, and notifications use the 
   assert.match(sidebar,
     /projectBase\s*&&\s*role\s*===\s*"owner"\s*\?\s*\[\s*\{\s*label:\s*"Alerts",(?:(?!\blabel:\s*")[\s\S]){0,180}?href:\s*projectBase\s*\+\s*"\/alerts"/,
   );
-  assert.match(page, /className="workspace-panels">\s*<FailureAlertSettings[\s\S]*?<RecoveryAlertSettings/);
+  assert.match(page, /className="workspace-panels">\s*<FailureAlertSettings[\s\S]*?recoveryKind=\{recovery\.kind\}/);
   assert.match(css, /\.console-shell \.workspace-panels > \.integration-card \{\s*margin-block: 0;/);
 });
 
@@ -44,6 +46,11 @@ test("workspace notification budget supports optional caps and over-limit snapsh
 test("the saved hourly limit is rendered as one accessible radio group", () => {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
+  const policySource = readFileSync(new URL("../../src/lib/alert-rule-policy.ts", import.meta.url), "utf8");
+  const policyModule = { exports: {} };
+  vm.runInNewContext(ts.transpileModule(policySource, { compilerOptions: {
+    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
+  } }).outputText, { exports: policyModule.exports, module: policyModule });
   const component = readFileSync(new URL("../../src/components/failure-alert-settings.tsx", import.meta.url), "utf8");
   const result = ts.transpileModule(component, {
     compilerOptions: {
@@ -59,6 +66,8 @@ test("the saved hourly limit is rendered as one accessible radio group", () => {
     module: loaded,
     require: name => {
       if (name === "@/lib/alert-allowance") return m.exports;
+      if (name === "@/lib/alert-rule-policy") return policyModule.exports;
+      if (name === "@/components/recovery-alert-settings") return { RecoveryAlertSettings: () => null };
       if (name === "@/lib/notification-credits") return { parseNotificationCredits: () => null };
       if (name === "@/lib/bounded-backend-read" || name === "react-hot-toast") return {};
       if (name === "next/link") return "a";
@@ -66,10 +75,12 @@ test("the saved hourly limit is rendered as one accessible radio group", () => {
     },
   });
   const { FailureAlertSettings } = loaded.exports;
+  const paid = { tier: "paid", max_alerts_per_hour: 5, recovery: true, recovery_available: false, channels: ["email"], settings_enabled: true };
   const render = initial => renderToStaticMarkup(React.createElement(FailureAlertSettings, {
-    projectId: "fixture", initial: {
+    projectId: "fixture", channelSettings: React.createElement("button", { type: "button" }, "Connect Webhook"),
+    initial: {
       enabled: true, recipient_email: "owner@example.test", max_alerts_per_hour: 5,
-      pending_last_24h: 0, suppressed_last_24h: 0, ...initial,
+      pending_last_24h: 0, suppressed_last_24h: 0, alert_entitlements: paid, ...initial,
     },
   }));
   const html = render({ alerts_per_hour: 3 });
@@ -90,4 +101,16 @@ test("the saved hourly limit is rendered as one accessible radio group", () => {
   assert.match(render({ enabled: true, alerts_per_hour: 3 }), /Send test email/);
   assert.doesNotMatch(html, /<select\b/);
   assert.doesNotMatch(render({ alerts_per_hour: undefined }), /type="radio"/);
+  const off = render({ enabled: false, alerts_per_hour: 3, alert_entitlements: { ...paid, settings_enabled: false } });
+  assert.match(off, /aria-label="Notification channel settings" disabled=""/);
+  assert.doesNotMatch(off, /See plans|Send test email/);
+  const free = { ...paid, tier: "free", max_alerts_per_hour: 1, recovery: false };
+  const freeOn = render({ alerts_per_hour: 1, max_alerts_per_hour: 1, alert_entitlements: free });
+  assert.match(freeOn, /Included alerts: 1 per UTC hour/);
+  assert.match(freeOn, /See plans/);
+  assert.doesNotMatch(freeOn, /type="radio"|Connect Webhook/);
+  const unknown = render({ enabled: true, alerts_per_hour: 3, alert_entitlements: undefined });
+  assert.match(unknown, /Alert settings could not be confirmed/);
+  assert.match(unknown, /aria-label="Notification channel settings" disabled=""/);
+  assert.doesNotMatch(unknown, /See plans/);
 });

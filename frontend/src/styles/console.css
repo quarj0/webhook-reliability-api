@@ -1871,6 +1871,12 @@ code {
   min-height: 44px;
   justify-content: center;
 }
+.delivery-alerts-channel-access {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+}
 .delivery-alerts-more > summary {
   color: var(--ink);
   cursor: pointer;

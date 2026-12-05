@@ -56,10 +56,13 @@ test("real alert settings use the delivery layout and preserve server-driven vis
   const channel = read("components/notification-channel-settings.tsx");
   const recovery = read("components/recovery-alert-settings.tsx");
   expect(route).toContain('project.role !== "owner"');
-  expect(route).toContain('recovery.kind !== "unsupported"');
+  expect(route).toContain('recoveryKind={recovery.kind}');
   expect(route).toContain('channel?.status !== 404');
   expect(failure).toContain('className="integration-card delivery-alerts-rules"');
   expect(failure).toContain('type="radio"');
+  expect(failure).toContain('disabled={!editable || busy || limitUnknown}');
+  expect(failure).toContain('aria-label="Notification channel settings" disabled={!editable}');
+  expect(failure).toContain('free && editable');
   expect(channel).toContain('className="delivery-alerts-channel-list"');
   expect(channel).not.toContain('role="switch"');
   expect(recovery).toContain('aria-checked={state.enabled}');
