@@ -2679,6 +2679,20 @@ html[data-theme="dark"] .console-shell .management-token-status-expired {
 
 
 /* Billing plans are compact rows, not large nested cards. */
+.console-shell .billing-staging-offers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px 20px;
+  margin: 14px 0;
+}
+.console-shell .billing-staging-offers dt {
+  font-weight: 700;
+}
+.console-shell .billing-staging-offers dd {
+  margin: 3px 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .console-shell .billing-plan-options {
   display: block;
   border-top: 1px solid var(--line);
