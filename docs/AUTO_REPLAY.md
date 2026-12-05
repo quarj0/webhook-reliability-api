@@ -8,4 +8,20 @@ Automatic replay is off by default. The Control API destination response include
 - Replay keeps the original signed ID, frozen payload format and attempt history, with `auto_replayed_at` marking scheduling. It does not consume another event allowance unit. Continue deduplicating webhook requests by ID because delivery remains at least once.
 - A manual replay and an automatic replay cannot claim the same source concurrently. Disabling the setting or materially changing the receiver configuration invalidates work for the previous policy. Opt-in is not retroactive.
 
-Apply the additive Go `init-schema` update and Django migrations before deploying the new binaries.
+## Staging rollout
+
+1. Apply Django migration `webhooks.0014_endpoint_auto_replay_epoch` **before**
+   starting the new Go configuration sync. The sync's read-only Django source
+   role uses existing table-level SELECT on `webhooks_endpoint`. If an
+   installation grants SELECT per column instead, confirm it can also read
+   `auto_replay_epoch`; no source write privilege is needed.
+2. Run the Go build's additive `init-schema` before starting the new API or
+   worker. In both app-repo Go staging Compose variants, PostgreSQL bootstraps
+   `hookstride_go` and the provisioner and worker connect as that same owner.
+   No additional staging Go grants are required. If a deployment substitutes
+   a restricted worker role, check its existing permissions on
+   `hookstride_data.delivery_outbox`: auto-replay also inserts a row there.
+3. Wait for successful configuration sync and then verify one opt-in on
+   managed dev. The standard staging release deploys the Django app first,
+   then the Go app; the worker starts after the Go schema provisioner and
+   config sync succeed. For a manual or split rollout, preserve that order.
