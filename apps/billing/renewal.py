@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from apps.billing.purchase_terms import snapshot_plan
 from apps.billing.team_periods import period_bounds
-from apps.billing.workspace_entitlements import lock_workspace
+from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
 from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
 
 PREFIX = "whr_renew_"
@@ -120,6 +120,48 @@ def cancel_renewal(project):
         sub = ProjectSubscription.objects.select_for_update().get(project=project)
         clear_renewal(sub)
         sub.save(update_fields=["metadata", "updated_at"])
+
+
+def _workspace_team_renewals(account_id):
+    return ProjectSubscription.objects.filter(
+        project__account_id=account_id,
+    ).filter(
+        Q(
+            provider=ProjectSubscription.Provider.DIRECT,
+            plan_code="team",
+            metadata__has_key="renewal_token",
+        )
+        # The Team checkout can still be unpaid and the current plan can be Free.
+        | Q(metadata__has_key="renewal_reference")
+    )
+
+
+def workspace_team_change(account_id):
+    paid = tuple(active_paid_subscriptions(account_id))
+    team = [row for row in paid if row.plan_code == "team"]
+    ends = [row.current_period_end for row in team]
+    return {
+        "active": bool(team),
+        "paid_until": max(ends) if ends and all(ends) else None,
+        "renewal_configured": _workspace_team_renewals(account_id).exists(),
+        "payment_pending": BillingRecord.objects.filter(
+            subscription__project__account_id=account_id,
+            plan_code="team",
+            status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
+        ).exists(),
+        "next_plan": "flex" if any(row.plan_code == "flex" for row in paid) else "free",
+    }
+
+
+def cancel_workspace_team_renewal(account_id):
+    """Stop future renewals without changing paid periods, credits or payment records."""
+    with transaction.atomic():
+        lock_workspace(account_id)
+        subscriptions = _workspace_team_renewals(account_id).select_for_update().order_by("pk")
+        for subscription in subscriptions:
+            clear_renewal(subscription)
+            subscription.save(update_fields=["metadata", "updated_at"])
+        return workspace_team_change(account_id)
 
 
 def pending_renewal(subscription):

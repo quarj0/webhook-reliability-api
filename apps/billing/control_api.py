@@ -1,5 +1,6 @@
 """Owner-only, project-isolated payment and subscription Control API."""
 
+import os
 import secrets
 from urllib.parse import urlsplit
 
@@ -25,11 +26,13 @@ from apps.billing.purchase_terms import (
 )
 from apps.billing.renewal import (
     cancel_renewal,
+    cancel_workspace_team_renewal,
     checkout_integration_identity,
     note_unissued_checkout,
     pending_renewal,
     renewal_available,
     reserve_checkout,
+    workspace_team_change,
 )
 from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
 from apps.billing.workspace_entitlements import (
@@ -48,6 +51,7 @@ from apps.controlplane.models import (
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project
+from config.billing_catalog import staging_catalog_preview
 
 
 def _resource_limits_catalog():
@@ -151,6 +155,13 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
         ).select_related("billing_record").order_by("-updated_at")[:50]
         notification_credits = credit_snapshot(project.account_id)
         plans = _plan_catalog()
+        preview = staging_catalog_preview(
+            allowed_hosts=settings.ALLOWED_HOSTS,
+            frontend_origin=settings.HOOKSTRIDE_FRONTEND_ORIGIN,
+            paystack_key=settings.PAYSTACK_SECRET_KEY,
+            override=bool(os.getenv("BILLING_PLANS_JSON", "").strip()),
+            revised=settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG,
+        )
         return Response(
             {
                 "refunds": [
@@ -169,6 +180,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                 ],
                 "workspace_allowance": usage_snapshot(project),
                 "workspace_plan_features": _workspace_plan_access(project, notification_credits),
+                "workspace_team_change": workspace_team_change(project.account_id),
                 "notification_credits": notification_credits,
                 "subscription": {
                     "plan_code": subscription.plan_code,
@@ -186,6 +198,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     ),
                 },
                 "plans": plans,
+                **({"staging_catalog_preview": preview} if preview is not None else {}),
                 "flex_max_bundles_per_checkout": flex_bundle_limit(plans.get("flex")),
                 "resource_limits": _resource_limits_catalog(),
                 "plan_quote_verification": True,
@@ -409,6 +422,13 @@ class BillingRenewalView(ControlPlaneAuthenticatedView):
         return Response({
             "auto_renew": False, "renewal_pending": pending_renewal(project.subscription),
         })
+
+
+class WorkspaceTeamRenewalView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=None, responses={200: dict})
+    def delete(self, request, project_id):
+        project = _owner(request.user, project_id)
+        return Response(cancel_workspace_team_renewal(project.account_id))
 
 
 class BillingVerifyView(ControlPlaneAuthenticatedView):
