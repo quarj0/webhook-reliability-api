@@ -440,7 +440,9 @@ def test_auto_replay_policy_is_stable_across_reseals_but_bound_to_receiver(stagi
 
     Endpoint.objects.filter(pk=endpoint.pk).update(url="https://example.com/new-receiver")
     changed = read_configuration(project.id, key)
-    assert changed.delivery_replay_policies[endpoint.id] != first.delivery_replay_policies[endpoint.id]
+    assert changed.delivery_replay_policies[endpoint.id] != refreshed.delivery_replay_policies[
+        endpoint.id
+    ]
 
     Endpoint.objects.filter(pk=endpoint.pk).update(auto_replay_epoch=None)
     disabled = read_configuration(project.id, key)
