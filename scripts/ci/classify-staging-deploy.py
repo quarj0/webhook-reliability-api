@@ -56,17 +56,16 @@ def classify_push(event, expected_sha, expected_ref):
         raise ValueError("Missing or inconsistent backend-dev push revisions.")
     if git("rev-parse", "HEAD").strip() != after.encode("ascii"):
         raise ValueError("Checked out revision does not match the verified push.")
-    return classify_range(before, after)
+    return classify(verified_diff(before, after))
 
 
-def classify_range(before, after):
+def verified_diff(before, after):
     for rev in (before, after):
         if not SHA.fullmatch(rev) or rev == "0" * 40:
             raise ValueError("Invalid revision in staging range.")
         git("cat-file", "-e", rev + "^{commit}")
     git("merge-base", "--is-ancestor", before, after)
-    return classify(git("diff", "--name-status", "-z", "--find-renames", "--no-ext-diff",
-                        before, after, "--"))
+    return git("diff", "--name-status", "-z", "--find-renames", "--no-ext-diff", before, after, "--")
 
 
 def deployment_candidate(candidate, latest):
@@ -76,7 +75,15 @@ def deployment_candidate(candidate, latest):
         raise ValueError("Checked out revision does not match the deployment candidate.")
     if candidate == latest:
         return "current"
-    return "current" if classify_range(candidate, latest) == "tooling" else "superseded"
+    diff = verified_diff(candidate, latest)
+    if not diff:
+        # Only candidate freshness may accept an empty diff: both reviewed
+        # revisions are known, ancestry was proven, and the trees are identical.
+        trees = git("rev-parse", candidate + "^{tree}", latest + "^{tree}").splitlines()
+        if len(trees) == 2 and trees[0] == trees[1]:
+            return "current"
+        raise ValueError("Empty staging candidate diff disagrees with the commit trees.")
+    return "current" if classify(diff) == "tooling" else "superseded"
 
 
 def fetch_latest(token):

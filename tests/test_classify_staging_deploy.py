@@ -107,11 +107,19 @@ def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, m
     before = commit("runtime.py", "prior runtime")
     a = commit("runtime.py", "verified runtime A")
     b = commit("scripts/staging_tcp_drain_evidence.py", "tooling B")
+    git("revert", "--no-edit", b)
+    reverted = git("rev-parse", "HEAD")
     c = commit("runtime.py", "new runtime C")
     d = commit("tests/test_staging_traefik_release.py", "tooling D")
     git("checkout", "--detach", a)
     assert classifier.deployment_candidate(a, a) == "current"
     assert classifier.deployment_candidate(a, b) == "current"
+    assert classifier.deployment_candidate(a, reverted) == "current"
+    git("checkout", "--detach", reverted)
+    event = {"before": a, "after": reverted, "ref": classifier.REF, "forced": False}
+    with pytest.raises(ValueError, match="Missing or malformed"):
+        classifier.classify_push(event, reverted, classifier.REF)
+    git("checkout", "--detach", a)
     assert classifier.deployment_candidate(a, c) == "superseded"
     assert classifier.deployment_candidate(a, d) == "superseded"
     with pytest.raises(ValueError, match="Checked out revision"):
