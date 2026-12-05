@@ -79,4 +79,6 @@ class AlertProviderContractTests(TestCase):
         self.assertEqual(repeated_open["dedup_key"], opened["dedup_key"])
         self.assertNotEqual(repeated_open["dedup_key"], failure["dedup_key"])
         with self.assertRaises(ValueError):
-            provider_payload("pagerduty", self.alert, self.message, kind="delivery_recovered", secret=KEY)
+            provider_payload(
+                "pagerduty", self.alert, self.message, kind="delivery_recovered", secret=KEY,
+            )
