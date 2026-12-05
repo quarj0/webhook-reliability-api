@@ -46,16 +46,19 @@ def seal_destinations(
         nonce = os.urandom(12)
         version = "v1"
         config = {"url": url, "secret": secret}
-        if contracts is not None:
+        # Retain v1 for untouched destinations during a rolling upgrade.
+        # Membership is explicit: an invalid stored contract must never turn
+        # into a legacy envelope or copy a different destination's settings.
+        if contracts is not None and destination_id in contracts:
             version = "v2"
             try:
-                contract = contracts.get(destination_id)
-                mode = contract.payload_format if contract else "envelope"
+                contract = contracts[destination_id]
+                if contract is None or contract.endpoint_id != destination_id:
+                    raise ValueError
+                mode = contract.payload_format
                 mapping = validate_field_map(contract.field_map) if mode == "mapped" else {}
-                auth_mode = contract.auth_mode if contract else "signed"
-                credential = (
-                    contract.get_credential() if contract and auth_mode != "signed" else ""
-                )
+                auth_mode = contract.auth_mode
+                credential = contract.get_credential() if auth_mode != "signed" else ""
                 if (
                     mode not in {"envelope", "raw", "mapped"}
                     or auth_mode not in {"signed", "bearer", "api_key"}
