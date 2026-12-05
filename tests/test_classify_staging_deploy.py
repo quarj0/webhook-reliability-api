@@ -43,7 +43,8 @@ def test_real_git_diff_uses_tree_not_commits_array_or_merge_shape(tmp_path, monk
     monkeypatch.chdir(tmp_path)
 
     def git(*args):
-        return subprocess.run(("git", *args), check=True, capture_output=True).stdout.strip().decode()
+        result = subprocess.run(("git", *args), check=True, capture_output=True)
+        return result.stdout.strip().decode()
 
     git("init", "-b", "backend-dev")
     git("config", "user.name", "Fixture")
@@ -80,4 +81,5 @@ def test_real_git_diff_uses_tree_not_commits_array_or_merge_shape(tmp_path, monk
     git("commit", "-m", "rename")
     rename = git("rev-parse", "HEAD")
     with pytest.raises(ValueError):
-        classifier.classify_push({**event, "before": after, "after": rename}, rename, classifier.REF)
+        renamed_event = {**event, "before": after, "after": rename}
+        classifier.classify_push(renamed_event, rename, classifier.REF)
