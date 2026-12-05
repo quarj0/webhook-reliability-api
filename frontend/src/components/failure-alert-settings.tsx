@@ -162,36 +162,40 @@ export function FailureAlertSettings({
         <span className="pill">{state.enabled ? "Enabled" : "Off"}</span>
       </div>
       <p>
-        Notify the verified workspace owner through the selected channel when an event permanently
-        fails after retries. Temporary retry failures do not send alerts.
+        Get notified when a delivery fails after all retries.
       </p>
       <p className="muted">
         Email recipient: <strong style={{ overflowWrap: "anywhere" }}>{state.recipient_email}</strong>.{" "}
-        {currentLimit === null ? "Maximum " + state.max_alerts_per_hour : "Current limit: " + currentLimit + " (maximum " + state.max_alerts_per_hour + ")"} included notifications per project per UTC hour. No webhook
-        payloads, signing secrets or receiver responses are included.
+        {currentLimit === null && "Maximum " + state.max_alerts_per_hour + " included notifications per hour."}
       </p>
       {currentLimit !== null && (
-        <div className="my-3">
-          <label className="block text-sm" htmlFor="included-alert-limit">Hourly notification limit</label>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <select id="included-alert-limit" className="field w-auto max-w-full"
-              value={draftLimit} disabled={busy || limitUnknown}
-              onChange={event => setDraftLimit(Number(event.target.value))}>
-              {[1, 2, 3, 4, 5].map(value => (
-                <option key={value} value={value}>{value} per hour</option>
-              ))}
-            </select>
-            <button type="button" className="workspace-button workspace-button-alt"
-              disabled={busy || limitUnknown || draftLimit === currentLimit}
-              onClick={() => void saveLimit()}>Save limit</button>
+        <fieldset className="my-3 space-y-2" disabled={busy || limitUnknown}>
+          <legend className="text-sm font-medium">Hourly notification limit</legend>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            {[1, 2, 3, 4, 5].map(value => (
+              <label key={value} className="inline-flex min-h-10 cursor-pointer items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  className="size-4 accent-current"
+                  name={"included-alert-limit-" + projectId}
+                  value={value}
+                  checked={draftLimit === value}
+                  aria-describedby="included-alert-limit-help"
+                  onChange={() => setDraftLimit(value)}
+                />
+                {value} per hour
+              </label>
+            ))}
           </div>
-          <p className="muted text-sm mt-2">
-            Shared across terminal failure, recovery and test emails. New notifications
-            reserve a slot in the current UTC hour; changing the limit does not reset
-            used slots. A test uses one available slot and can be queued at most once per UTC hour. Previously queued notifications and retries may arrive later.
+          <p id="included-alert-limit-help" className="muted text-sm">
+            Failure alerts, recovery alerts and the test email share this limit.
+            It resets every hour (UTC), not when you change it.
           </p>
+          <button type="button" className="workspace-button workspace-button-alt"
+            disabled={busy || limitUnknown || draftLimit === currentLimit}
+            onClick={() => void saveLimit()}>Save limit</button>
           {limitUnknown && <p role="status" className="muted">Limit unconfirmed. Refresh to check the saved setting.</p>}
-        </div>
+        </fieldset>
       )}
       {budget && <section aria-label="Workspace notification budget" className="delivery-setup-widget my-3">
         <h3>Shared workspace notification budget</h3>

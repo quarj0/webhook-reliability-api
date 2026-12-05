@@ -40,3 +40,51 @@ test("workspace notification budget supports optional caps and over-limit snapsh
   for (const bad of [undefined, {}, {...value, hour_reserved: -1}, {...value, month_reserved: 1}, {...value, hour_limit: "5"}, {...value, hour_start: "unknown"}])
     assert.equal(parseWorkspaceNotificationBudget(bad), null);
 });
+
+test("the saved hourly limit is rendered as one accessible radio group", () => {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const component = readFileSync(new URL("../../src/components/failure-alert-settings.tsx", import.meta.url), "utf8");
+  const result = ts.transpileModule(component, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const loaded = { exports: {} };
+  vm.runInNewContext(result, {
+    exports: loaded.exports,
+    module: loaded,
+    require: name => {
+      if (name === "@/lib/alert-allowance") return m.exports;
+      if (name === "@/lib/notification-credits") return { parseNotificationCredits: () => null };
+      if (name === "@/lib/bounded-backend-read" || name === "react-hot-toast") return {};
+      if (name === "next/link") return "a";
+      return require(name);
+    },
+  });
+  const { FailureAlertSettings } = loaded.exports;
+  const render = initial => renderToStaticMarkup(React.createElement(FailureAlertSettings, {
+    projectId: "fixture", initial: {
+      enabled: true, recipient_email: "owner@example.test", max_alerts_per_hour: 5,
+      pending_last_24h: 0, suppressed_last_24h: 0, ...initial,
+    },
+  }));
+  const html = render({ alerts_per_hour: 3 });
+  const group = html.match(/<fieldset[^>]*><legend[^>]*>Hourly notification limit<\/legend>(.*?)<\/fieldset>/)?.[1];
+  assert.ok(group);
+  const options = [...group.matchAll(/<label[^>]*>(<input[^>]*\/>)([1-5]) per hour<\/label>/g)];
+  assert.deepEqual(options.map(option => option[2]), ["1", "2", "3", "4", "5"]);
+  for (const [, input, value] of options) {
+    assert.match(input, /type="radio"/);
+    assert.match(input, /name="included-alert-limit-fixture"/);
+    assert.match(input, /aria-describedby="included-alert-limit-help"/);
+    assert.ok(input.includes('value="' + value + '"'));
+    assert.equal(input.includes('checked=""'), value === "3");
+  }
+  assert.match(group, /<button[^>]*disabled=""[^>]*>Save limit<\/button>/);
+  assert.doesNotMatch(html, /<select\b/);
+  assert.doesNotMatch(render({ alerts_per_hour: undefined }), /type="radio"/);
+});

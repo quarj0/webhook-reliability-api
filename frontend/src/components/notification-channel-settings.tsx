@@ -46,7 +46,7 @@ export function NotificationChannelSettings({projectId, initial}: {projectId:str
   }
   return <section className="workspace-card" aria-labelledby="channel-heading">
     <div className="workspace-card-head"><div><h2 id="channel-heading">Notification channel</h2>
-      <p>Choose one delivery channel for new terminal-failure and eligible recovery notifications. Each notification uses the same shared allowance; there is no automatic fan-out.</p></div>
+      <p>Choose where to send failure and recovery alerts. Only one channel can be active at a time.</p></div>
       <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={()=>void refresh()}>Refresh</button></div>
     {!state ? <p role="status">Notification channels unavailable.</p> : <>
       <p role="status">Selected: <strong>{labels[state.selected]}</strong>{state.active ? "" : " · currently unavailable; new external notifications are suppressed."}</p>
@@ -65,7 +65,7 @@ export function NotificationChannelSettings({projectId, initial}: {projectId:str
           <button className="workspace-button" disabled={!state.available.includes(kind)||busy||unknown} type="submit">{busy?"Saving…":"Save notification channel"}</button>
         </fieldset>
       </form>
-      <p className="workspace-muted text-sm">The same verified owner who configures an external channel must enable the alert types below. The existing test email uses an included slot and tests email only. External delivery is retried with the same notification ID; your custom receiver should deduplicate it.</p>
+      <p className="workspace-muted text-sm">Only the verified owner who connects an external channel can enable it for alerts. The test email does not test external channels.</p>
       {unknown&&<p role="alert">Channel save or refresh is unconfirmed. Refresh before editing.</p>}
     </>}
   </section>;
