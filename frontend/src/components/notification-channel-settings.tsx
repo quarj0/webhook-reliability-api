@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationChannelLoader } from "@/components/multi-notification-channel-settings";
 import { useRef, useState, type FormEvent } from "react";
 import toast from "react-hot-toast";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
@@ -7,6 +8,11 @@ import { parseChannelInput, parseChannelState, type ChannelKind, type ChannelSta
 
 const labels = {email:"Email",slack:"Slack",webhook:"Custom signed webhook"};
 export function NotificationChannelSettings({projectId, initial}: {projectId:string; initial:ChannelState|null}) {
+  return <NotificationChannelLoader key={projectId} projectId={projectId}
+    legacy={<LegacyNotificationChannelSettings projectId={projectId} initial={initial} />} />;
+}
+
+function LegacyNotificationChannelSettings({projectId, initial}: {projectId:string; initial:ChannelState|null}) {
   const [state,setState] = useState(initial);
   const [kind,setKind] = useState<ChannelKind>(initial?.selected ?? "email");
   const [url,setUrl] = useState("");

@@ -1,0 +1,57 @@
+export const channelKinds = ["email", "webhook", "slack", "discord", "teams", "pagerduty"] as const;
+export type ChannelKind = (typeof channelKinds)[number];
+export type ChannelRow = {
+  kind: ChannelKind;
+  eligible: boolean;
+  configured: boolean;
+  enabled: boolean;
+};
+export type ChannelSnapshot = { channels: ChannelRow[] };
+export type ChannelCredentials = { url: string } | { url: string; secret: string } | { routing_key: string };
+
+const object = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+export function channelKind(value: unknown): ChannelKind | null {
+  return channelKinds.find(kind => kind === value) ?? null;
+}
+
+export function parseChannels(value: unknown): ChannelSnapshot | null {
+  if (!object(value) || !Array.isArray(value.channels) || value.channels.length !== channelKinds.length) return null;
+  const found = new Map<ChannelKind, ChannelRow>();
+  for (const row of value.channels) {
+    if (!object(row)) return null;
+    const kind = channelKind(row.kind);
+    const { eligible, configured, enabled } = row;
+    if (!kind || found.has(kind) || typeof eligible !== "boolean" || typeof configured !== "boolean" ||
+        typeof enabled !== "boolean" || (enabled && !configured) || (kind === "email" && !configured)) return null;
+    found.set(kind, { kind, eligible, configured, enabled });
+  }
+  return { channels: channelKinds.map(kind => found.get(kind)!) };
+}
+
+export function parseChannelSwitch(value: unknown): { enabled: boolean } | null {
+  return object(value) && Object.keys(value).length === 1 && Object.hasOwn(value, "enabled") &&
+    typeof value.enabled === "boolean" ? { enabled: value.enabled } : null;
+}
+
+export function parseMultiChannelCredentials(kind: ChannelKind, value: unknown): ChannelCredentials | null {
+  if (!object(value) || kind === "email") return null;
+  if (kind === "pagerduty") {
+    return Object.keys(value).length === 1 && typeof value.routing_key === "string" &&
+      /^[A-Za-z0-9]{32}$/.test(value.routing_key) ? { routing_key: value.routing_key } : null;
+  }
+  const url = value.url;
+  if (typeof url !== "string" || url.length > 2048 || !/^https:\/\//i.test(url) || /[^\x21-\x7e]|\\/.test(url)) return null;
+  try {
+    const target = new URL(url);
+    if (!target.hostname || target.username || target.password || target.port || target.hash ||
+        (kind !== "teams" && target.search)) return null;
+  } catch { return null; }
+  if (kind === "webhook") {
+    const secret = value.secret;
+    return Object.keys(value).length === 2 && typeof secret === "string" &&
+      /^[\x21-\x7e]{32,256}$/.test(secret) ? { url, secret } : null;
+  }
+  return Object.keys(value).length === 1 ? { url } : null;
+}
