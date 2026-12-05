@@ -5,7 +5,7 @@ import { PublicShell } from "@/components/public-shell";
 import { ProductStructuredData } from "@/components/product-structured-data";
 
 export const metadata: Metadata = publicMetadata(
-  "Reliable Webhook Infrastructure",
+  "Webhook Delivery Platform",
   siteDescription,
   "/",
 );
@@ -23,15 +23,15 @@ export default function HomePage() {
                 EVENT-DRIVEN SYSTEMS
               </span>
               <h1>
-                Your events.
+                Webhook delivery
                 <br />
-                <em>Our infrastructure.</em>
+                <em>you can trace.</em>
               </h1>
               <p>
-                Connect your applications without building and maintaining your own
-                webhook infrastructure. Hookstride manages event delivery,
-                incoming verification and routing, while your services stay
-                focused on what they do best.
+                Send signed webhooks from your app or route verified webhooks
+                from supported providers. Hookstride retries eligible failures,
+                records delivery attempts, and lets you replay failed events
+                after you fix the receiver.
               </p>
               <div className="hero-buttons">
                 <a className="button button-dark" href="/login">
@@ -42,9 +42,9 @@ export default function HomePage() {
                 </a>
               </div>
               <div className="hero-points">
-                <span>✓ Secure delivery</span>
-                <span>✓ Durable event intake</span>
-                <span>✓ Multi-destination routing</span>
+                <span>✓ HMAC signatures</span>
+                <span>✓ Automatic retries</span>
+                <span>✓ Delivery logs and replay</span>
               </div>
             </div>
             <div

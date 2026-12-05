@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 
 export const siteDescription =
-  "Connect applications, route events and deliver webhooks reliably with Hookstride. Focus on building your product, not managing delivery infrastructure.";
+  "Hookstride is a webhook delivery platform with signed requests, automatic retries, delivery logs, and manual replay. Send app events or route incoming webhooks.";
 export const socialImage = {
   url: "/images/hookstride-social.png",
   width: 1200,
   height: 630,
-  alt: "Hookstride — Reliable webhook infrastructure for event-driven applications",
+  alt: "Hookstride webhook delivery platform",
 };
 
 // Each public page shares branding while keeping its own preview and URL.
@@ -19,7 +19,8 @@ export function publicMetadata(
     ? title
     : title + " — Hookstride";
   return {
-    title,
+    // Use the same complete title even when the renderer does not apply a layout template.
+    title: { absolute: previewTitle },
     description,
     alternates: { canonical: path },
     openGraph: {
@@ -27,7 +28,7 @@ export function publicMetadata(
       siteName: "Hookstride",
       title: previewTitle,
       description,
-      url: "https://hookstride.com" + (path === "/" ? "" : path),
+      url: new URL(path, "https://hookstride.com").toString(),
       images: [socialImage],
     },
     twitter: {

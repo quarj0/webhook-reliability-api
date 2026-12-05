@@ -6,7 +6,7 @@ import { LegalSection, LegalShell } from "@/components/legal-shell";
 
 export const metadata: Metadata = publicMetadata(
   "Service Providers and Subprocessors",
-  "The categories of services that may process personal data for Hookstride and how to request further details.",
+  "See the categories of service providers that may process personal data for Hookstride and how to request more information.",
   "/subprocessors",
 );
 

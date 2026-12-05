@@ -5,7 +5,7 @@ test("public integration guide accurately presents available providers and limit
 }) => {
   await page.goto("/integrations");
   await expect(
-    page.getByRole("heading", { name: "Connect the systems you use." }),
+    page.getByRole("heading", { name: "Webhook integrations and event routing" }),
   ).toBeVisible();
 
   const providerTable = page.getByRole("table");
@@ -27,7 +27,7 @@ test("public integration guide accurately presents available providers and limit
   ).toHaveAttribute("href", "/docs#inbound-routing");
   await expect(
     page.getByText(
-      /verified events by type, exact match or trusted reference/i,
+      /verified events to one or more destinations using the routing options supported by that source/i,
     ),
   ).toBeVisible();
   await expect(

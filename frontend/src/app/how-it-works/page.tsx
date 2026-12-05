@@ -3,8 +3,8 @@ import Link from "next/link";
 import { publicMetadata } from "@/lib/public-metadata";
 import { PublicShell } from "@/components/public-shell";
 export const metadata: Metadata = publicMetadata(
-  "How Hookstride works",
-  "Explore how Hookstride connects your services, manages event delivery and routes incoming webhooks while your application stays in control.",
+  "How Webhook Delivery Works",
+  "Follow a webhook from API acceptance to signed delivery. See when Hookstride retries a failed request and what to check when a receiver goes offline.",
   "/how-it-works",
 );
 export default function HowPage() {
@@ -15,12 +15,12 @@ export default function HowPage() {
           <div className="container narrow">
             <span className="eyebrow">EVENT DELIVERY INFRASTRUCTURE</span>
             <h1>
-              How Hookstride works
+              How webhook delivery works
             </h1>
             <p>
-              Connect your services through a managed delivery layer. Explore
-              how events move from your application to their destinations,
-              and how incoming integrations fit into the same workflow.
+              Follow an event from your application to its destination. See
+              what happens when a receiver is offline and which parts of the
+              workflow stay in your application.
             </p>
             <div className="hero-buttons">
               <a className="button button-dark" href="/docs#quickstart">
