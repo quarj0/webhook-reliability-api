@@ -83,7 +83,7 @@ class AlertIssueActionsTests(TestCase):
         self.assertEqual(self.action(notice, "ignore").data["state"], "ignored")
         notice.refresh_from_db()
         self.assertEqual(notice.status, FailureAlertOutbox.Status.SUPPRESSED)
-        with patch("apps.alerts.tasks.reserve_paid_notification") as paid:
+        with patch("apps.alerts.fanout_worker.reserve_paid_notification") as paid:
             self.assertEqual(self.failure(503).status, FailureAlertOutbox.Status.SUPPRESSED)
             paid.assert_not_called()
         self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1)

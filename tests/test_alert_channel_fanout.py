@@ -17,7 +17,7 @@ from apps.alerts.models import (
 )
 from apps.alerts.tasks import deliver_failure_alerts, queue_failure
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
-from apps.webhooks.models import Account, Endpoint, Event, Project
+from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 
 DISCORD_URL = "https://discord.com/api/webhooks/123456789012345678/" + "test" * 8
 SLACK_URL = "https://hooks.slack.com/services/T123/B456/Secret123"
@@ -189,3 +189,34 @@ class AlertChannelFanoutTests(TestCase):
         delivery = AlertChannelDelivery.objects.get(failure__event=event)
         self.assertEqual(delivery.channel_kind, "email")
         self.assertEqual(delivery.failure.owner, self.owner)
+
+    def test_ignored_issue_suppresses_pending_channels_without_another_reservation(self):
+        self.configure_discord()
+        self.set_enabled("discord", True)
+        event = self.failed_event()
+        DeliveryAttempt.objects.create(event=event, attempt_number=1, status_code=503)
+        self.assertTrue(queue_failure(event.pk))
+        notice = FailureAlertOutbox.objects.get(event=event)
+        self.assertEqual(AlertChannelDelivery.objects.filter(failure=notice).count(), 2)
+        response = self.client.patch(
+            self.base + f"issues/{notice.pk}/", {"action": "ignore"}, format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        repeated = self.failed_event()
+        DeliveryAttempt.objects.create(event=repeated, attempt_number=1, status_code=503)
+        with patch("apps.alerts.fanout_worker.reserve_paid_notification") as paid:
+            self.assertTrue(queue_failure(repeated.pk))
+            paid.assert_not_called()
+        self.assertFalse(AlertChannelDelivery.objects.filter(failure__event=repeated).exists())
+        self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1)
+        with (
+            patch("apps.alerts.fanout_worker.send_configured_external") as post,
+            patch("apps.alerts.tasks._send_email") as email,
+        ):
+            deliver_failure_alerts()
+            post.assert_not_called()
+            email.assert_not_called()
+        states = AlertChannelDelivery.objects.filter(failure=notice).values_list(
+            "status", flat=True,
+        )
+        self.assertEqual(list(states), ["suppressed", "suppressed"])
