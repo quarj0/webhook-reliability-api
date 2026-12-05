@@ -44,6 +44,9 @@
 
 .routeField :global(.field),
 .routingSelectors :global(.field) {
+  /* The shared console field rule adds 16px of bottom spacing, which
+     lifts each input above the submit button in the end-aligned grid. */
+  margin-bottom: 0;
   min-height: 40px;
   padding: 7px 10px;
 }
