@@ -2,15 +2,17 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import toast from "react-hot-toast";
+import { Hash, Mail, Webhook } from "lucide-react";
 
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import {
-  parseChannels, parseMultiChannelCredentials, type ChannelCredentials, type ChannelKind, type ChannelRow, type ChannelSnapshot,
+  mergeConfirmedChannel, parseChannels, parseMultiChannelCredentials, type ChannelCredentials, type ChannelKind, type ChannelRow, type ChannelSnapshot,
 } from "@/lib/notification-channels";
 
 const labels: Record<ChannelKind, string> = {
   email: "Email", webhook: "Webhook", slack: "Slack", discord: "Discord", teams: "Microsoft Teams", pagerduty: "PagerDuty",
 };
+const badges = { email: <Mail size={17} />, webhook: <Webhook size={17} />, slack: <Hash size={17} />, discord: "D", teams: "T", pagerduty: "P" };
 const instructions: Record<Exclude<ChannelKind, "email">, { label: string; help?: string }> = {
   webhook: { label: "HTTPS notification URL" },
   slack: { label: "Slack incoming webhook URL" },
@@ -43,7 +45,7 @@ export function NotificationChannelLoader({ projectId, legacy }: { projectId: st
   if (state.kind === "ready") return <ChannelSettings root={root} initial={state.snapshot} />;
   return (
     <section className="integration-card delivery-alerts-channels" aria-labelledby="channel-heading">
-      <h2 id="channel-heading">Notification channels</h2>
+      <h2 id="channel-heading">Channels</h2>
       <p role="status">{state.kind === "loading" ? "Loading channels…" : "Could not load notification channels."}</p>
       {state.kind === "unavailable" && <button type="button" className="workspace-button workspace-button-alt" onClick={() => {
         setState({ kind: "loading" });
@@ -55,14 +57,18 @@ export function NotificationChannelLoader({ projectId, legacy }: { projectId: st
 
 function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnapshot }) {
   const [snapshot, setSnapshot] = useState(initial);
-  const [busy, setBusy] = useState(false);
-  const [uncertain, setUncertain] = useState(false);
-  const [editing, setEditing] = useState<Exclude<ChannelKind, "email"> | null>(null);
-  const [address, setAddress] = useState("");
-  const [secret, setSecret] = useState("");
-  const pending = useRef(false);
+  const [busyKinds, setBusyKinds] = useState<ReadonlySet<ChannelKind>>(() => new Set());
+  const [uncertainKinds, setUncertainKinds] = useState<ReadonlySet<ChannelKind>>(() => new Set());
+  const [refreshing, setRefreshing] = useState(false);
+  const [editorState, setEditorState] = useState<{
+    kind: Exclude<ChannelKind, "email">; address: string; secret: string;
+  } | null>(null);
+  const editing = editorState?.kind;
   const editor = useRef<HTMLFormElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
+  const inFlight = useRef(new Set<ChannelKind>());
+  const refreshInFlight = useRef(false);
+
   useEffect(() => {
     if (editing) editor.current?.querySelector<HTMLInputElement>("input")?.focus();
     else if (opener.current) {
@@ -70,24 +76,41 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
       opener.current = null;
     }
   }, [editing]);
-  const startEdit = (kind: Exclude<ChannelKind, "email"> | null) => {
-    setEditing(kind);
-    setAddress("");
-    setSecret("");
-  };
+
+  function startEdit(kind: Exclude<ChannelKind, "email"> | null, control?: HTMLButtonElement) {
+    if (control) opener.current = control;
+    setEditorState(kind ? { kind, address: "", secret: "" } : null);
+  }
+
+  function closeOwnEditor(kind: ChannelKind) {
+    setEditorState(current => current?.kind === kind ? null : current);
+  }
+
+  function applyOwnRow(fresh: ChannelSnapshot, kind: ChannelKind) {
+    setSnapshot(previous => mergeConfirmedChannel(previous, fresh, kind));
+  }
+
+  function markUnconfirmed(kind: ChannelKind) {
+    setUncertainKinds(previous => new Set(previous).add(kind));
+    closeOwnEditor(kind);
+  }
+
+  async function write(kind: ChannelKind, method: "PATCH" | "PUT", input: ChannelCredentials | { enabled: boolean }) {
+    return boundedBackendRead(
+      signal => fetch(root + "/" + kind, {
+        method, signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+      }), response => response.json(), 8000,
+    );
+  }
 
   async function request(
     method: "PATCH" | "PUT", kind: ChannelKind, input: ChannelCredentials | { enabled: boolean }, activate = false,
   ) {
-    if (pending.current || uncertain) return;
-    pending.current = true;
-    setBusy(true);
+    if (refreshInFlight.current || inFlight.current.has(kind) || uncertainKinds.has(kind)) return;
+    inFlight.current.add(kind);
+    setBusyKinds(previous => new Set(previous).add(kind));
     try {
-      const result = await boundedBackendRead(
-        signal => fetch(root + "/" + kind, {
-          method, signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
-        }), response => response.json(), 8000,
-      );
+      const result = await write(kind, method, input);
       const fresh = parseChannels(result?.data);
       const row = fresh?.channels.find(channel => channel.kind === kind);
       const confirmed = "enabled" in input ? row?.enabled === input.enabled : row?.configured;
@@ -95,82 +118,77 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
         if (result?.status === 400) {
           toast.error(method === "PUT" ? "Check the channel credentials and try again." : "This channel cannot be changed right now.");
         } else {
-          setUncertain(true);
-          startEdit(null);
-          toast.error("Change not confirmed. Refresh before editing.");
+          markUnconfirmed(kind);
+          toast.error(labels[kind] + " change not confirmed. Refresh before editing this channel.");
         }
         return;
       }
-      setSnapshot(fresh);
+      applyOwnRow(fresh, kind);
       if (activate) {
-        const enabledResult = await boundedBackendRead(
-          signal => fetch(root + "/" + kind, {
-            method: "PATCH", signal, headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ enabled: true }),
-          }), response => response.json(), 8000,
-        );
+        const enabledResult = await write(kind, "PATCH", { enabled: true });
         const enabledSnapshot = parseChannels(enabledResult?.data);
         if (!enabledResult?.ok || !enabledSnapshot ||
             enabledSnapshot.channels.find(channel => channel.kind === kind)?.enabled !== true) {
-          setUncertain(true);
-          startEdit(null);
-          toast.error("Credentials saved. Refresh to confirm whether the channel turned on.");
+          markUnconfirmed(kind);
+          toast.error("Credentials saved. Refresh to confirm whether " + labels[kind] + " turned on.");
           return;
         }
-        setSnapshot(enabledSnapshot);
-        startEdit(null);
+        applyOwnRow(enabledSnapshot, kind);
+        closeOwnEditor(kind);
         toast.success(labels[kind] + " alerts on.");
         return;
       }
-      startEdit(null);
+      closeOwnEditor(kind);
       toast.success("enabled" in input ? labels[kind] + (input.enabled ? " alerts on." : " alerts off.") :
         labels[kind] + " credentials saved.");
     } finally {
-      pending.current = false;
-      setBusy(false);
+      inFlight.current.delete(kind);
+      setBusyKinds(previous => {
+        const next = new Set(previous);
+        next.delete(kind);
+        return next;
+      });
     }
   }
 
   async function refresh() {
-    if (pending.current) return;
-    pending.current = true;
-    setBusy(true);
+    if (refreshInFlight.current || inFlight.current.size > 0) return;
+    refreshInFlight.current = true;
+    setRefreshing(true);
     try {
       const result = await boundedBackendRead(
         signal => fetch(root, { signal, cache: "no-store" }), response => response.json(), 5000,
       );
       const fresh = parseChannels(result?.data);
       if (!result?.ok || !fresh) {
-        setUncertain(true);
         toast.error("Could not refresh channels.");
         return;
       }
       setSnapshot(fresh);
-      setUncertain(false);
-      startEdit(null);
+      setUncertainKinds(new Set());
     } finally {
-      pending.current = false;
-      setBusy(false);
+      refreshInFlight.current = false;
+      setRefreshing(false);
     }
   }
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editing) return;
-    const input = parseMultiChannelCredentials(editing, editing === "pagerduty" ? { routing_key: address } :
-      editing === "webhook" ? { url: address, secret } : { url: address });
+    if (!editorState) return;
+    const { kind, address, secret } = editorState;
+    const input = parseMultiChannelCredentials(kind, kind === "pagerduty" ? { routing_key: address } :
+      kind === "webhook" ? { url: address, secret } : { url: address });
     if (!input) {
       toast.error("Check the channel credentials and try again.");
       return;
     }
-    void request("PUT", editing, input, !snapshot.channels.find(row => row.kind === editing)?.configured);
+    void request("PUT", kind, input, !snapshot.channels.find(row => row.kind === kind)?.configured);
   }
 
   function toggle(row: ChannelRow, control: HTMLButtonElement) {
     if (!row.eligible && !row.enabled) return;
     if (!row.configured && row.kind !== "email") {
-      opener.current = control;
-      startEdit(editing === row.kind ? null : row.kind);
+      startEdit(editing === row.kind ? null : row.kind, control);
       return;
     }
     void request("PATCH", row.kind, { enabled: !row.enabled });
@@ -180,28 +198,35 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
     <section className="integration-card delivery-alerts-channels" aria-labelledby="channel-heading">
       <div className="delivery-alerts-summary-head"><div>
         <h2 id="channel-heading">Notification channels</h2>
-        <p className="muted">Turn on the channels that should receive alerts. Each alert counts once toward your allowance.</p>
+        <p className="muted">Turn on any combination. Each alert counts once toward your allowance.</p>
       </div>
-      {uncertain && <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={() => void refresh()}>Refresh channels</button>}
+      {uncertainKinds.size > 0 && <button type="button" className="workspace-button workspace-button-alt"
+        disabled={refreshing || busyKinds.size > 0} onClick={() => void refresh()}>{refreshing ? "Refreshing…" : "Refresh channels"}</button>}
       </div>
-      {uncertain && <p role="alert" className="muted">Channel settings are unconfirmed. Refresh before editing.</p>}
-      <ul className="delivery-alerts-channel-list">
+
+      <ul className="delivery-alerts-channel-list delivery-alerts-tile-grid">
         {snapshot.channels.map(row => {
           const { kind } = row;
           const label = labels[kind];
-          return <li key={kind} className="delivery-alerts-channel">
+          const busy = refreshing || busyKinds.has(kind);
+          const uncertain = uncertainKinds.has(kind);
+          const connection = !row.eligible ? "Unavailable for this project" :
+            kind === "email" ? "Owner email" : row.configured ? "Connected" : kind === "webhook" ? "URL needed" : "Not connected";
+          return <li key={kind} className="delivery-alerts-channel delivery-alerts-channel-tile" data-editing={editing === kind}>
             <div className="delivery-alerts-channel-head">
-              <div>
-                <h3 className="font-medium">{label}</h3>
-                {!row.eligible && <p className="muted text-sm">Unavailable for this project.</p>}
+              <div className="delivery-alerts-channel-identity">
+                <span aria-hidden="true" className="delivery-alerts-channel-icon" data-kind={kind}>{badges[kind]}</span>
+                <div className="delivery-alerts-channel-label">
+                  <h3>{label}</h3>
+                  <p className="muted">{connection}{uncertain ? " · Unconfirmed" : row.eligible && " · " + (row.enabled ? "On" : "Off")}</p>
+                </div>
               </div>
               <div className="delivery-alerts-row-actions">
                 {row.eligible && row.enabled && kind !== "email" &&
                   <button type="button" className="workspace-button workspace-button-alt" disabled={busy || uncertain}
                     aria-expanded={editing === kind} aria-controls={editing === kind ? "channel-credentials-" + kind : undefined}
                     onClick={event => {
-                      opener.current = event.currentTarget;
-                      startEdit(editing === kind ? null : kind);
+                      startEdit(editing === kind ? null : kind, event.currentTarget);
                     }}>
                     {"Edit " + label}
                   </button>}
@@ -212,7 +237,6 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
                     aria-controls={!row.configured && editing === kind ? "channel-credentials-" + kind : undefined}
                     className="delivery-alerts-switch">
                     <span className="delivery-alerts-switch-track" aria-hidden="true" />
-                    <span aria-hidden="true">{row.enabled ? "On" : "Off"}</span>
                   </button>}
               </div>
             </div>
@@ -220,14 +244,20 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
               <form id={"channel-credentials-" + kind} ref={editor} className="delivery-setup-widget delivery-alerts-config delivery-alerts-channel-form space-y-3" onSubmit={save}>
                 <label className="workspace-field">
                   <span>{instructions[kind].label}</span>
-                  <input type="password" autoComplete="off" value={address} maxLength={kind === "pagerduty" ? 32 : 2048}
-                    required disabled={busy || uncertain} onChange={event => setAddress(event.target.value)} />
+                  <input type="password" autoComplete="off" value={editorState?.address ?? ""} maxLength={kind === "pagerduty" ? 32 : 2048}
+                    required disabled={busy || uncertain} onChange={event => {
+                      const address = event.target.value;
+                      setEditorState(current => current ? { ...current, address } : current);
+                    }} />
                 </label>
                 {instructions[kind].help && <p className="muted text-sm">{instructions[kind].help}</p>}
                 {kind === "webhook" && <label className="workspace-field">
                   <span>Signing secret</span>
-                  <input type="password" autoComplete="new-password" value={secret} minLength={32} maxLength={256}
-                    required disabled={busy || uncertain} onChange={event => setSecret(event.target.value)} />
+                  <input type="password" autoComplete="new-password" value={editorState?.secret ?? ""} minLength={32} maxLength={256}
+                    required disabled={busy || uncertain} onChange={event => {
+                      const secret = event.target.value;
+                      setEditorState(current => current ? { ...current, secret } : current);
+                    }} />
                   <span className="muted text-sm">32 to 256 characters, with no spaces.</span>
                 </label>}
                 <p className="muted text-sm">Credentials are stored securely and won’t be displayed again.</p>

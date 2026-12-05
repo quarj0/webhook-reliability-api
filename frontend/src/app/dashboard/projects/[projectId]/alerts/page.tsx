@@ -13,7 +13,6 @@ import { AlertIssueActions } from "@/components/alert-issue-actions";
 import { MutedAlertIssues } from "@/components/muted-alert-issues";
 import { alertIssueId, parseAlertIssue, parseMutedAlertPage } from "@/lib/alert-issue";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
-import { RecoveryAlertSettings } from "@/components/recovery-alert-settings";
 import { djangoFetch } from "@/lib/backend";
 import { loadRecoveryAlerts } from "@/lib/recovery-alerts";
 import { sessionToken } from "@/lib/session";
@@ -104,9 +103,8 @@ export default async function AlertsPage({
         <FailureAlertSettings
           projectId={projectId}
           initial={alerts}
-          recoverySettings={recovery.kind !== "unsupported" && (
-            <RecoveryAlertSettings projectId={projectId} initial={recovery.kind === "ready" ? recovery.state : null} />
-          )}
+          recoveryKind={recovery.kind}
+          initialRecovery={recovery.kind === "ready" ? recovery.state : null}
           channelSettings={channel?.status !== 404 && (
             <NotificationChannelSettings projectId={projectId} initial={parseChannelState(channel?.data)} />
           )}

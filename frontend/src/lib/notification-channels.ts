@@ -55,3 +55,12 @@ export function parseMultiChannelCredentials(kind: ChannelKind, value: unknown):
   }
   return Object.keys(value).length === 1 ? { url } : null;
 }
+
+/** A per-kind write can only confirm the row it changed, never siblings. */
+export function mergeConfirmedChannel(
+  previous: ChannelSnapshot, response: ChannelSnapshot, kind: ChannelKind,
+): ChannelSnapshot {
+  const confirmed = response.channels.find(row => row.kind === kind);
+  if (!confirmed) return previous;
+  return { channels: previous.channels.map(row => row.kind === kind ? confirmed : row) };
+}
