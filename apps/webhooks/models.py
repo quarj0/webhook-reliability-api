@@ -277,6 +277,7 @@ class Event(models.Model):
         db_index=True,
     )
     attempt_count = models.PositiveIntegerField(default=0)
+    terminal_http_failure_status = models.PositiveSmallIntegerField(null=True, blank=True)
     last_error = models.TextField(blank=True)
     next_attempt_at = models.DateTimeField(null=True, blank=True)
     delivery_lease_id = models.UUIDField(null=True, blank=True, editable=False)

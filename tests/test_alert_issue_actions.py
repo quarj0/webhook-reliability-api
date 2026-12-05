@@ -1,8 +1,8 @@
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -16,6 +16,7 @@ from apps.alerts.models import (
 from apps.alerts.tasks import _safe_message, deliver_failure_alerts, queue_failure
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
+from apps.webhooks.tasks import deliver_event
 
 
 class AlertIssueActionsTests(TestCase):
@@ -60,6 +61,7 @@ class AlertIssueActionsTests(TestCase):
         event = Event.objects.create(
             endpoint=destination or self.first, event_type="test.failure",
             payload={"private_marker": "not-for-notifications"}, status=Event.Status.FAILED,
+            terminal_http_failure_status=code,
         )
         DeliveryAttempt.objects.create(event=event, attempt_number=1, status_code=code)
         self.assertTrue(queue_failure(event.pk))
@@ -104,6 +106,45 @@ class AlertIssueActionsTests(TestCase):
         FailureAlertIssueMute.objects.update(snoozed_until=timezone.now() - timedelta(seconds=1))
         self.assertEqual(self.client.get(self.url(notice)).data["state"], "active")
         self.assertEqual(self.failure(503).status, FailureAlertOutbox.Status.PENDING)
+
+    @override_settings(WEBHOOK_MAX_ATTEMPTS=1)
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_terminal_http_response_is_muted_with_matching_issue(self, stream, validate):
+        self.action(self.failure(503), "ignore")
+        event = Event.objects.create(
+            endpoint=self.first, event_type="test.failure", payload={},
+        )
+        response = Mock(status_code=503, headers={})
+        response.iter_bytes.return_value = [b""]
+        stream.return_value.__enter__.return_value = response
+        deliver_event.run(str(event.pk))
+        event.refresh_from_db()
+        self.assertEqual(event.status, Event.Status.FAILED)
+        self.assertEqual(event.terminal_http_failure_status, 503)
+        self.assertTrue(queue_failure(event.pk))
+        notice = FailureAlertOutbox.objects.get(event=event)
+        self.assertEqual(notice.issue_http_status, 503)
+        self.assertEqual(notice.status, FailureAlertOutbox.Status.SUPPRESSED)
+
+    def test_preflight_failure_after_503_is_not_muted(self):
+        self.action(self.failure(503), "ignore")
+        event = Event.objects.create(
+            endpoint=self.first, event_type="test.failure", payload={},
+            status=Event.Status.PENDING, attempt_count=1,
+        )
+        DeliveryAttempt.objects.create(event=event, attempt_number=1, status_code=503)
+        self.first.is_active = False
+        self.first.save(update_fields=["is_active"])
+        deliver_event.run(str(event.pk))
+        event.refresh_from_db()
+        self.assertEqual(event.status, Event.Status.FAILED)
+        self.assertIsNone(event.terminal_http_failure_status)
+        self.assertEqual(event.attempt_count, 1)
+        self.assertTrue(queue_failure(event.pk))
+        notice = FailureAlertOutbox.objects.get(event=event)
+        self.assertIsNone(notice.issue_http_status)
+        self.assertEqual(notice.status, FailureAlertOutbox.Status.PENDING)
 
     def test_nonowner_and_sibling_project_cannot_change_issue(self):
         notice = self.failure(503)

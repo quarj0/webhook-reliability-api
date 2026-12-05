@@ -7,7 +7,7 @@ from .models import FailureAlertIssueMute
 
 def failure_http_status(event):
     """Do not guess a reason for legacy, transport-only, or unknown failures."""
-    code = event.attempts.order_by("-attempt_number").values_list("status_code", flat=True).first()
+    code = event.terminal_http_failure_status
     return code if code is not None and 300 <= code <= 599 else None
 
 

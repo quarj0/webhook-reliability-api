@@ -54,10 +54,11 @@ class AlertChannelFanoutTests(TestCase):
         self.client.credentials(HTTP_AUTHORIZATION="Bearer " + raw)
         self.base = f"/control/v1/projects/{self.project.pk}/alerts/"
 
-    def failed_event(self):
+    def failed_event(self, *, terminal_http_failure_status=None):
         return Event.objects.create(
             endpoint=self.endpoint, event_type="test.failure", payload={"secret": "never deliver"},
             status=Event.Status.FAILED,
+            terminal_http_failure_status=terminal_http_failure_status,
         )
 
     def channels(self, response):
@@ -193,7 +194,7 @@ class AlertChannelFanoutTests(TestCase):
     def test_ignored_issue_suppresses_pending_channels_without_another_reservation(self):
         self.configure_discord()
         self.set_enabled("discord", True)
-        event = self.failed_event()
+        event = self.failed_event(terminal_http_failure_status=503)
         DeliveryAttempt.objects.create(event=event, attempt_number=1, status_code=503)
         self.assertTrue(queue_failure(event.pk))
         notice = FailureAlertOutbox.objects.get(event=event)
@@ -202,7 +203,7 @@ class AlertChannelFanoutTests(TestCase):
             self.base + f"issues/{notice.pk}/", {"action": "ignore"}, format="json",
         )
         self.assertEqual(response.status_code, 200, response.data)
-        repeated = self.failed_event()
+        repeated = self.failed_event(terminal_http_failure_status=503)
         DeliveryAttempt.objects.create(event=repeated, attempt_number=1, status_code=503)
         with patch("apps.alerts.fanout_worker.reserve_paid_notification") as paid:
             self.assertTrue(queue_failure(repeated.pk))

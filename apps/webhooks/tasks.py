@@ -118,6 +118,7 @@ def _queue_terminal_failure_alert(event: Event) -> None:
 
 def _fail_without_delivery(event: Event, error: str) -> None:
     event.status = Event.Status.FAILED
+    event.terminal_http_failure_status = None
     event.last_error = error
     event.next_attempt_at = None
     event.delivery_lease_id = None
@@ -129,6 +130,7 @@ def _fail_without_delivery(event: Event, error: str) -> None:
             "next_attempt_at",
             "delivery_lease_id",
             "delivery_lease_until",
+            "terminal_http_failure_status",
         ]
     )
     record_terminal_event(event.endpoint.project_id, delivered=False)
@@ -385,6 +387,10 @@ def deliver_event(self, event_id: str) -> None:
         event.last_error = error or "Webhook delivery failed."
         if not retryable or attempt_number >= settings.WEBHOOK_MAX_ATTEMPTS:
             event.status = Event.Status.FAILED
+            # Record the terminal cause in the same transaction as the event and attempt.
+            event.terminal_http_failure_status = (
+                status_code if status_code is not None and 300 <= status_code <= 599 else None
+            )
             event.next_attempt_at = None
             event.save(
                 update_fields=[
@@ -394,6 +400,7 @@ def deliver_event(self, event_id: str) -> None:
                     "attempt_count",
                     "delivery_lease_id",
                     "delivery_lease_until",
+                    "terminal_http_failure_status",
                 ]
             )
             record_terminal_event(project_id, delivered=False)
