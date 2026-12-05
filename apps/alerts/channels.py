@@ -36,6 +36,8 @@ def available_channels(project):
     if len(key) != 32:
         return []
     plan = workspace_entitlement(project).plan
+    if plan == "free":
+        return []
     return [
         kind for kind in KINDS
         if plan in getattr(settings, f"HOOKSTRIDE_{kind.upper()}_ALERT_PLANS", ())

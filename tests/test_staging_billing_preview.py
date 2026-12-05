@@ -54,6 +54,13 @@ class StagingBillingPreviewTests(SimpleTestCase):
         self.assertEqual(preview["offers"]["team"]["amount_minor"], 19_900)
         self.assertEqual(preview["offers"]["flex"]["credits_per_purchase"], 25_000)
 
+    def test_known_legacy_default_pending_rows_keep_their_settlement_path(self):
+        report = self.preview(legacy=1)
+        self.assertEqual(report["unsnapshotted_unsettled_legacy_count"], 1)
+        self.assertTrue(report["unsnapshotted_settlement_legacy_defaults_preserved"])
+        self.assertEqual(report["local_blockers"], [])
+        self.assertFalse(report["provider_mode_verified"])
+
     @override_settings(PAYSTACK_SECRET_KEY="sk_live_fixture_never_print")
     def test_existing_override_remains_active_and_live_key_blocks(self):
         report = self.preview(override=json.dumps({
@@ -78,8 +85,13 @@ class StagingBillingPreviewTests(SimpleTestCase):
         self.assertEqual(len(report["local_blockers"]), 3)
         self.assertFalse(report["provider_mode_verified"])
 
-    def test_refuses_production_and_wildcard_before_reading_records(self):
-        for hosts in (["api.hookstride.com"], ["api-dev.hookstride.com", "*"]):
+    def test_refuses_production_and_extra_hosts_before_reading_records(self):
+        for hosts in (
+            ["api.hookstride.com"],
+            ["api-dev.hookstride.com", "*"],
+            ["api-dev.hookstride.com", "api.hookstride.voteeasy.net"],
+            ["api-dev.hookstride.com", "arbitrary.example.test"],
+        ):
             with (
                 self.subTest(hosts=hosts),
                 override_settings(ALLOWED_HOSTS=hosts),
@@ -106,6 +118,8 @@ class StagingOfferPreviewTests(SimpleTestCase):
         for change in (
             {"allowed_hosts": ["api-dev.hookstride.com", "api.hookstride.com"]},
             {"allowed_hosts": ["api-dev.hookstride.com", ".hookstride.com"]},
+            {"allowed_hosts": ["api-dev.hookstride.com", "api.hookstride.voteeasy.net"]},
+            {"allowed_hosts": ["api-dev.hookstride.com", "arbitrary.example.test"]},
             {"frontend_origin": "https://hookstride.com"},
             {"paystack_key": "sk_live_fixture"},
             {"paystack_key": "invalid_fixture"},

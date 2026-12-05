@@ -16,6 +16,7 @@ from rest_framework.response import Response
 
 from apps.alerts.channels import available_channels
 from apps.alerts.credits import PLAN_CODE, credit_offer, credit_snapshot
+from apps.alerts.entitlements import paid_alert_plan
 from apps.alerts.models import NotificationCreditPack
 from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.plan_policy import active_project_limits
@@ -345,6 +346,8 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
 
 
     def _notification_checkout(self, request, project, data):
+        if not paid_alert_plan(project.account_id):
+            raise PermissionDenied({"detail": "Notification credits require a paid workspace."})
         offer = credit_offer()
         origin = settings.HOOKSTRIDE_FRONTEND_ORIGIN.rstrip("/")
         if data["auto_renew"]:
@@ -363,6 +366,8 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
         with transaction.atomic():
             lock_workspace(project.account_id)
             require_plan_feature(project, "paid_notification_credits")
+            if not paid_alert_plan(project.account_id):
+                raise PermissionDenied({"detail": "Notification credits require a paid workspace."})
             subscription = ProjectSubscription.objects.select_for_update().get(project=project)
             if settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:
                 return Response(

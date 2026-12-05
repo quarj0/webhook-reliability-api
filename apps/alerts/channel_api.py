@@ -13,6 +13,7 @@ from apps.controlplane.models import AccountMembership
 from apps.webhooks.models import Project
 
 from .channels import KINDS, available_channels, seal_channel, validate_target
+from .entitlements import require_active_alert_rule
 from .models import ProjectAlertChannelMode, ProjectNotificationChannel
 
 
@@ -46,6 +47,7 @@ class ProjectNotificationChannelView(ControlPlaneAuthenticatedView):
         data = request.data
         if not isinstance(data, dict):
             raise ValidationError({"detail": "Provide a notification channel."})
+        require_active_alert_rule(project, request.user)
         kind = data.get("kind")
         if kind == "email":
             if set(data) != {"kind"}:

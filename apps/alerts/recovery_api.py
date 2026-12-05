@@ -21,8 +21,6 @@ class ProjectRecoveryAlertsView(ControlPlaneAuthenticatedView):
     def _project(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.OWNER)
-        if not available(project):
-            raise NotFound()
         return project
 
     @staticmethod
@@ -36,6 +34,8 @@ class ProjectRecoveryAlertsView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         project = self._project(request, project_id)
+        if not available(project):
+            raise NotFound()
         pref = RecoveryAlertPreference.objects.filter(project=project).first()
         return self._snapshot(project, pref, request.user)
 
@@ -48,10 +48,19 @@ class ProjectRecoveryAlertsView(ControlPlaneAuthenticatedView):
         ):
             raise ValidationError({"enabled": "Provide only an enabled boolean."})
         enabled = request.data["enabled"]
+        if enabled and not available(project):
+            raise NotFound()
         with transaction.atomic():
-            pref, _ = RecoveryAlertPreference.objects.select_for_update().get_or_create(
-                project=project, defaults={"owner": request.user},
-            )
+            if enabled:
+                pref, _ = RecoveryAlertPreference.objects.select_for_update().get_or_create(
+                    project=project, defaults={"owner": request.user},
+                )
+            else:
+                pref = RecoveryAlertPreference.objects.select_for_update().filter(
+                    project=project,
+                ).first()
+                if pref is None:
+                    return self._snapshot(project, None, request.user)
             changed = pref.owner_id != request.user.pk or pref.enabled != enabled
             pref.owner = request.user
             if enabled and not owner_is_verified(pref):

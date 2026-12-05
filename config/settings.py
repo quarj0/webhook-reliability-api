@@ -8,7 +8,7 @@ from uuid import UUID
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
-from .billing_catalog import catalog_defaults, verify_dev_sandbox_key
+from .billing_catalog import catalog_defaults, verify_revised_staging_catalog
 from .db_url import parse_postgres_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -392,12 +392,18 @@ WEBHOOK_RECONCILE_INTERVAL_SECONDS = env_optional_int(
 WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 500)
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
+HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
 HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG = env_optional_bool(
     "HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG", False,
 )
 if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG:
-    verify_dev_sandbox_key(PAYSTACK_SECRET_KEY)
+    verify_revised_staging_catalog(
+        allowed_hosts=ALLOWED_HOSTS,
+        frontend_origin=HOOKSTRIDE_FRONTEND_ORIGIN,
+        paystack_key=PAYSTACK_SECRET_KEY,
+        override=bool(os.getenv("BILLING_PLANS_JSON", "").strip()),
+    )
 _catalog_default_quota, HOOKSTRIDE_DIRECT_PLANS = catalog_defaults(
     revised=HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG,
 )
@@ -678,7 +684,6 @@ LOGGING = {
 }
 
 # Exact externally configured origin used for Paystack's Next.js callback.
-HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
 GO_DELIVERY_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", "")
 GO_DASHBOARD_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID", "")
 GO_PAYLOAD_CONTRACTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED", False)

@@ -14,7 +14,7 @@ from apps.alerts.models import (
     ProjectAlertPolicy,
 )
 from apps.alerts.tasks import _safe_message, deliver_failure_alerts, queue_failure
-from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
 from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
 
@@ -30,6 +30,9 @@ class AlertIssueActionsTests(TestCase):
         )
         account = Account.objects.create(name="Issue test", slug="issue-test")
         self.project = Project.objects.create(account=account, name="QA", slug="qa")
+        ProjectSubscription.objects.update_or_create(
+            project=self.project, defaults={"provider": "direct", "plan_code": "team"},
+        )
         self.sibling = Project.objects.create(account=account, name="Other", slug="other")
         self.first = Endpoint.objects.create(
             project=self.project, name="One", url="https://one.example.net/",

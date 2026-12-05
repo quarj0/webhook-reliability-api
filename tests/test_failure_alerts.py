@@ -21,7 +21,7 @@ from apps.alerts.tasks import (
     queue_failure,
     reconcile_failure_alerts,
 )
-from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
 from apps.webhooks.models import Account, Endpoint, Event, Project
 
 
@@ -76,6 +76,11 @@ class FailureAlertTests(TestCase):
         )
         self.client.credentials(HTTP_AUTHORIZATION="Bearer " + raw)
 
+    def paid_plan(self):
+        return ProjectSubscription.objects.update_or_create(
+            project=self.project, defaults={"provider": "direct", "plan_code": "team"},
+        )[0]
+
     def url(self, project=None):
         return f"/control/v1/projects/{project or self.project.pk}/alerts/"
 
@@ -87,8 +92,8 @@ class FailureAlertTests(TestCase):
         )
 
     @override_settings(
-        HOOKSTRIDE_SLACK_ALERT_PLANS=("free",),
-        HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("free",),
+        HOOKSTRIDE_SLACK_ALERT_PLANS=("team",),
+        HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("team",),
         WEBHOOK_EGRESS_PROXY="http://proxy:3128",
         WEBHOOK_INGRESS_ENCRYPTION_KEY="a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
     )
@@ -96,6 +101,9 @@ class FailureAlertTests(TestCase):
         from apps.alerts.channels import active_channel
         from apps.alerts.models import ProjectNotificationChannel
 
+        self.paid_plan()
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
         url = self.url() + "channel/"
         target = "https://hooks.slack.com/services/T123/B456/Secret123"
         with patch("apps.alerts.channels.validate_public_webhook_url"):
@@ -136,6 +144,103 @@ class FailureAlertTests(TestCase):
             self.client.put(url, {"kind": "email"}, format="json").data["selected"], "email",
         )
 
+    @override_settings(
+        HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=False,
+        HOOKSTRIDE_SLACK_ALERT_PLANS=("free",),
+        HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("free",),
+        HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR=None,
+        HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH=9,
+        HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR=5,
+        HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR=5,
+        GO_RECOVERY_ALERTS_ENABLED=True,
+    )
+    def test_free_is_email_only_with_a_fixed_shared_utc_hour(self):
+        from apps.alerts.models import ProjectAlertPolicy, RecoveryAlertPreference
+
+        initial = self.client.get(self.url()).data
+        self.assertEqual(initial["alert_entitlements"], {
+            "tier": "free", "max_alerts_per_hour": 1,
+            "recovery": False, "recovery_available": False,
+            "channels": ["email"], "settings_enabled": False,
+        })
+        self.assertFalse(initial["notification_credits"]["paid_admission_available"])
+        self.assertEqual(initial["workspace_notification_budget"]["month_limit"], 9)
+        self.assertEqual(self.client.patch(
+            self.url() + "channels/email/", {"enabled": True}, format="json",
+        ).status_code, 400)
+        self.assertTrue(self.client.put(
+            self.url(), {"enabled": True}, format="json",
+        ).data["alert_entitlements"]["settings_enabled"])
+        ProjectAlertPolicy.objects.update_or_create(
+            project=self.project, defaults={"included_per_hour": 5, "paid_alerts_enabled": True},
+        )
+        self.assertEqual(self.client.get(self.url()).data["alerts_per_hour"], 1)
+        for changes in ({"alerts_per_hour": 5}, {"paid_alerts_enabled": True}):
+            self.assertEqual(self.client.patch(self.url(), changes, format="json").status_code, 400)
+        for kind in ("webhook", "slack", "discord", "teams", "pagerduty"):
+            self.assertEqual(self.client.patch(
+                self.url() + f"channels/{kind}/", {"enabled": True}, format="json",
+            ).status_code, 400)
+        recovery = f"/control/v1/projects/{self.project.pk}/recovery-alerts/"
+        RecoveryAlertPreference.objects.create(
+            project=self.project, owner=self.owner, enabled=True, enabled_at=timezone.now(),
+        )
+        with self.settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)):
+            enabled = self.client.put(recovery, {"enabled": True}, format="json")
+            self.assertEqual(enabled.status_code, 404)
+            disabled = self.client.put(recovery, {"enabled": False}, format="json")
+            self.assertFalse(disabled.data["enabled"])
+        sibling = Project.objects.create(account=self.account, name="Sibling", slug="sibling")
+        FailureAlertPreference.objects.create(project=sibling, owner=self.owner, enabled=True)
+        endpoint = Endpoint.objects.create(
+            project=sibling, name="Sibling", url="https://receiver.example.net/hook",
+        )
+        now = datetime(2026, 11, 20, 10, tzinfo=UTC)
+        with patch("django.utils.timezone.now", return_value=now):
+            queue_failure(self.failed_event().pk)
+            for target in (self.endpoint, endpoint):
+                event = Event.objects.create(
+                    endpoint=target, event_type="terminal", payload={}, status=Event.Status.FAILED,
+                )
+                self.assertTrue(queue_failure(event.pk))
+                self.assertEqual(FailureAlertOutbox.objects.get(event=event).status, "suppressed")
+            self.assertEqual(FailureAlertRateWindow.objects.get(
+                project=self.project,
+            ).paid_reserved_count, 0)
+        with patch("django.utils.timezone.now", return_value=now + timedelta(hours=1)):
+            event = Event.objects.create(
+                endpoint=endpoint, event_type="after-hour", payload={}, status=Event.Status.FAILED,
+            )
+            self.assertTrue(queue_failure(event.pk))
+            self.assertEqual(FailureAlertOutbox.objects.get(event=event).status, "pending")
+
+    def test_paid_settings_stay_locked_until_rule_is_enabled(self):
+        self.paid_plan()
+        self.assertFalse(self.client.get(self.url()).data["alert_entitlements"]["settings_enabled"])
+        self.assertEqual(self.client.patch(
+            self.url(), {"alerts_per_hour": 3}, format="json",
+        ).status_code, 400)
+        self.assertEqual(self.client.patch(
+            self.url() + "channels/email/", {"enabled": True}, format="json",
+        ).status_code, 400)
+        self.assertEqual(self.client.put(
+            self.url(), {"enabled": True}, format="json",
+        ).status_code, 200)
+        self.assertEqual(self.client.patch(
+            self.url(), {"alerts_per_hour": 3}, format="json",
+        ).data["alerts_per_hour"], 3)
+        self.client.put(self.url(), {"enabled": False}, format="json")
+        response = self.client.patch(
+            self.url() + "channels/email/", {"enabled": False}, format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        email = next(row for row in response.data["channels"] if row["kind"] == "email")
+        self.assertFalse(email["enabled"])
+        self.client.put(self.url(), {"enabled": True}, format="json")
+        event = self.failed_event()
+        queue_failure(event.pk)
+        self.assertEqual(FailureAlertOutbox.objects.get(event=event).status, "suppressed")
+
     def test_external_channel_target_rejects_unsafe_syntax(self):
         from apps.alerts.channels import validate_target
         for kind, url in (
@@ -150,7 +255,7 @@ class FailureAlertTests(TestCase):
                 validate_target(kind, url, resolve_dns=False)
 
     @override_settings(
-        HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("free",), WEBHOOK_EGRESS_PROXY="http://proxy:3128",
+        HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("team",), WEBHOOK_EGRESS_PROXY="http://proxy:3128",
         WEBHOOK_INGRESS_ENCRYPTION_KEY="a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
     )
     def test_custom_notification_signs_safe_body_and_does_not_read_response(self):
@@ -160,6 +265,9 @@ class FailureAlertTests(TestCase):
 
         from apps.alerts.channels import send_external
 
+        self.paid_plan()
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
         secret = "s" * 32
         with patch("apps.alerts.channels.validate_public_webhook_url"):
             result = self.client.put(self.url() + "channel/", {"kind": "webhook",
@@ -201,6 +309,7 @@ class FailureAlertTests(TestCase):
         self.assertEqual(FailureAlertOutbox.objects.count(), 1)
 
     def test_hourly_limit_suppresses_excess_without_double_counting(self):
+        self.paid_plan()
         self.preference.enabled = True
         self.preference.save(update_fields=["enabled"])
         self.assertEqual(self.client.patch(
@@ -223,11 +332,9 @@ class FailureAlertTests(TestCase):
         from apps.alerts.credits import PLAN_CODE, credit_snapshot, freeze_refunded_pack
         from apps.alerts.models import NotificationCreditPack, NotificationCreditReservation
         from apps.billing.views import _reconcile_verified_payment
-        from apps.controlplane.models import BillingRecord, ProjectSubscription
+        from apps.controlplane.models import BillingRecord
 
-        sub, _ = ProjectSubscription.objects.get_or_create(
-            project=self.project, defaults={"provider": "direct", "plan_code": "free"},
-        )
+        sub = self.paid_plan()
         prior = (sub.plan_code, sub.metadata, sub.current_period_end)
         charge = BillingRecord.objects.create(
             subscription=sub, provider="direct", external_id="whr_alert_fixture",
@@ -483,6 +590,7 @@ class FailureAlertTests(TestCase):
 
 
     def test_configurable_limit_is_shared_and_never_resets_current_hour(self):
+        self.paid_plan()
         self.preference.enabled = True
         self.preference.save(update_fields=["enabled"])
         self.assertEqual(self.client.get(self.url()).data["alerts_per_hour"], 1)
@@ -517,6 +625,7 @@ class FailureAlertTests(TestCase):
 
     @patch("apps.alerts.api.send_test_failure_alert.delay")
     def test_test_email_consumes_shared_budget(self, enqueue):
+        self.paid_plan()
         self.preference.enabled = True
         self.preference.save(update_fields=["enabled"])
         queue_failure(self.failed_event().pk)
