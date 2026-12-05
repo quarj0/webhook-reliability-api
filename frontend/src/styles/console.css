@@ -1965,3 +1965,14 @@ code {
 @media (max-width: 700px) {
   .delivery-alerts-overview { grid-template-columns: minmax(0, 1fr); }
 }
+
+.delivery-alerts-channel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  width: 100%;
+  min-width: 0;
+}
+.delivery-alerts-channel-form { flex: 1 1 100%; min-width: 0; }
