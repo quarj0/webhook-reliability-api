@@ -28,3 +28,39 @@ export function parseNotificationActivity(value: unknown): NotificationActivity 
   for (const key of statuses) if (failure[key] + recovery[key] !== totals[key] || hours.reduce((sum, hour) => sum + hour.counts[key], 0) !== totals[key]) return null;
   return {start: value.start, end: value.end, totals, by_kind: {failure, recovery}, hours};
 }
+
+const recentTypes = ["delivery_failed", "delivery_recovered", "circuit_opened", "circuit_closed"] as const;
+const recentChannels = ["email", "webhook", "slack", "discord", "teams", "pagerduty"] as const;
+export type RecentAlert = {
+  id: string;
+  type: typeof recentTypes[number];
+  channel: typeof recentChannels[number] | null;
+  status: typeof statuses[number];
+  created_at: string;
+  sent_at: string | null;
+};
+const alertId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const instant = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+const isInstant = (value: unknown): value is string =>
+  typeof value === "string" && instant.test(value) && Number.isFinite(Date.parse(value));
+
+export function parseRecentAlerts(value: unknown): RecentAlert[] | null {
+  if (!object(value) || !Array.isArray(value.rows) || value.rows.length > 20) return null;
+  const found = new Set<string>();
+  const rows: RecentAlert[] = [];
+  let latest = Number.POSITIVE_INFINITY;
+  for (const row of value.rows) {
+    if (!object(row) || typeof row.id !== "string" || !alertId.test(row.id) ||
+        !isInstant(row.created_at) || (row.sent_at !== null && !isInstant(row.sent_at))) return null;
+    const id = row.id.toLowerCase();
+    const created = Date.parse(row.created_at);
+    const type = recentTypes.find(item => item === row.type);
+    const channel = row.channel === null ? null : recentChannels.find(item => item === row.channel);
+    const status = statuses.find(item => item === row.status);
+    if (found.has(id) || created > latest || !type || channel === undefined || !status) return null;
+    found.add(id);
+    latest = created;
+    rows.push({ id, type, channel, status, created_at: row.created_at, sent_at: row.sent_at });
+  }
+  return rows;
+}

@@ -1962,6 +1962,33 @@ code {
   padding: 4px 0;
 }
 .delivery-alerts-page .hs-notification-table { overflow-x: auto; }
+.delivery-alerts-recent-list { list-style: none; padding: 0; margin: 12px 0 0; }
+.delivery-alerts-recent-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px 18px;
+  border-top: 1px solid var(--line);
+  padding: 9px 0;
+  overflow-wrap: anywhere;
+}
+.delivery-alerts-recent-status {
+  justify-self: start;
+  padding: 3px 9px;
+  background: var(--soft);
+  color: var(--ink2);
+  border-radius: 999px;
+  font-size: 0.85rem;
+}
+.delivery-alerts-recent-status[data-status="sent"] { color: var(--teal-text); }
+.delivery-alerts-recent-status[data-status="exhausted"] { color: var(--coral-text); }
+.delivery-alerts-recent-row time { font-size: 0.85rem; white-space: nowrap; }
+@media (max-width: 520px) {
+  .delivery-alerts-recent-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .delivery-alerts-recent-row > strong { grid-row: 1; grid-column: 1; }
+  .delivery-alerts-recent-status { grid-row: 1; grid-column: 2; justify-self: end; }
+  .delivery-alerts-recent-row > time { justify-self: end; }
+}
 @media (max-width: 700px) {
   .delivery-alerts-overview { grid-template-columns: minmax(0, 1fr); }
 }
