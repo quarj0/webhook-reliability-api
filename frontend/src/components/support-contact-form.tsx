@@ -1,7 +1,5 @@
 "use client";
 
-import toast from "react-hot-toast";
-
 import { FormEvent, useState } from "react";
 
 const topics = [
@@ -24,6 +22,7 @@ export function SupportContactForm({
       : "integration",
   );
   const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ kind: "error" | "success"; message: string } | null>(null);
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -31,6 +30,7 @@ export function SupportContactForm({
 
     const form = event.currentTarget;
     const fields = new FormData(form);
+    setResult(null);
     setBusy(true);
     try {
       const response = await fetch("/api/support", {
@@ -40,18 +40,14 @@ export function SupportContactForm({
       });
       const data = (await response.json()) as { detail?: string };
       if (!response.ok) {
-        toast.error(
-          data.detail || "Could not send the message. Please retry later.",
-        );
+        setResult({ kind: "error", message: data.detail || "Could not send the message. Please retry later." });
         return;
       }
       form.reset();
       setTopic("integration");
-      toast.success(
-        "Your message has been submitted. We'll respond using the address you provided.",
-      );
+      setResult({ kind: "success", message: "Your message has been submitted. We'll respond using the address you provided." });
     } catch {
-      toast.error("Support is temporarily unavailable. Please retry later.");
+      setResult({ kind: "error", message: "Support is temporarily unavailable. Please retry later." });
     } finally {
       setBusy(false);
     }
@@ -66,7 +62,7 @@ export function SupportContactForm({
         or sensitive event payloads.
       </p>
 
-      <form className="contact-form" onSubmit={send}>
+      <form className="contact-form" onSubmit={send} aria-busy={busy}>
         <div className="contact-grid">
           <label>
             Full name
@@ -137,6 +133,7 @@ export function SupportContactForm({
             />
           </label>
         </div>
+        {result && <p className="hs-contact-form-result" data-kind={result.kind} role={result.kind === "error" ? "alert" : "status"}>{result.message}</p>}
         <button className="button button-dark" type="submit" disabled={busy}>
           {busy ? "Sending..." : "Send message"}{" "}
           <span aria-hidden="true">↗</span>

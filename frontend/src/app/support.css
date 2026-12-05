@@ -294,3 +294,52 @@
 @media (pointer: coarse) {
   .hs-support .hs-support-feedback button { min-height: 44px; min-width: 44px; }
 }
+
+/* Keep the conversation and its actions distinct without changing ticket views. */
+.hs-support-title { margin: 0; color: inherit; font-size: 16px; font-weight: 750; line-height: 1.25; }
+.hs-support-panel .hs-support-title:focus-visible { outline: 2px solid var(--support-focus); outline-offset: 4px; border-radius: 2px; }
+.hs-support-panel .hs-support-header { flex-shrink: 0; }
+.hs-support-panel .hs-support-header-actions button { min-width: 38px; min-height: 38px; }
+.hs-support-footer { flex: none; padding: 12px 14px 9px; background: var(--support-row-bg); border-top: 1px solid var(--support-control-border); }
+.hs-support-footer .hs-support-composer { margin: 0; }
+.hs-support-footer .hs-support-composer button { flex: none; width: 44px; height: 44px; }
+.hs-support-footer .hs-support-quick-actions { justify-content: flex-start; gap: 2px 12px; padding: 4px 0 0; }
+.hs-support-footer .hs-support-quick-actions > button { margin: 0; min-height: 32px; color: var(--support-link); text-align: start; }
+.hs-support-footer .hs-support-escalate { font-weight: 700; }
+.hs-support-footer .hs-support-quick-actions > button:not(:disabled):is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 520px) {
+  .hs-support-panel .hs-support-header { padding: 12px; }
+  .hs-support-footer { padding-inline: 12px; }
+  .hs-support-footer .hs-support-composer textarea { font-size: 16px; }
+  .hs-support-footer .hs-support-quick-actions > button { min-height: 44px; }
+}
+
+.hs-support .hs-support-ticket-toolbar { justify-content: flex-start; padding-inline: 0; }
+.hs-support .hs-support-ticket-toolbar button { min-height: 38px; color: var(--support-link); }
+.hs-support .hs-support-ticket-list ul { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
+.hs-support .hs-support-ticket-list li > button {
+  display: grid; gap: 3px; width: 100%; min-height: 48px; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--support-control-border); background: var(--support-row-bg); color: var(--support-readable);
+  text-align: start; overflow-wrap: anywhere; cursor: pointer;
+}
+.hs-support .hs-support-ticket-list li > button:hover { border-color: var(--support-link); }
+.hs-support .hs-support-ticket-list li > button span,
+.hs-support .hs-support-ticket-form label > small { color: var(--support-secondary); font-size: 12px; font-weight: 400; }
+.hs-support .hs-support-ticket-reply { padding-top: 12px; border-top: 1px solid var(--support-control-border); }
+.hs-support p.hs-support-form-error,
+.contact-form .hs-contact-form-result { margin: 2px 0; padding: 10px 12px; border: 1px solid currentColor; border-radius: 8px; }
+.hs-support p.hs-support-form-error,
+.contact-form .hs-contact-form-result[data-kind="error"] { color: #952b25; background: #fff5f3; }
+.contact-form .hs-contact-form-result[data-kind="success"] { color: #185139; background: #edf8f1; }
+:is([data-theme="dark"], .dark) .hs-support p.hs-support-form-error,
+:is([data-theme="dark"], .dark) .contact-form .hs-contact-form-result[data-kind="error"] { color: #ffc2ba; background: #382522; }
+:is([data-theme="dark"], .dark) .contact-form .hs-contact-form-result[data-kind="success"] { color: #bae6c8; background: #1f382b; }
+
+.hs-support .hs-support-ticket-form label.hs-support-checkbox {
+  display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 44px;
+  padding: 4px 0; cursor: pointer;
+}
+.hs-support .hs-support-ticket-form label.hs-support-checkbox > input[type="checkbox"] {
+  appearance: auto; flex: none; width: 18px; height: 18px; min-height: 0; min-width: 0;
+  margin: 0; padding: 0; accent-color: var(--support-focus); cursor: pointer;
+}
