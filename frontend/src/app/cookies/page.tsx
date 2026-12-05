@@ -14,8 +14,8 @@ export default function CookiesPage() {
   return (
     <LegalShell
       title="Cookie and Storage Policy"
+      lastUpdated="3 December 2026"
       intro="Why we use browser storage, and the controls available to you."
-      lastUpdated="8 November 2026"
     >
       <p>
         Hookstride uses essential cookies to sign users in and protect their
@@ -42,6 +42,11 @@ export default function CookiesPage() {
           browsing session.
         </p>
       </LegalSection>
+      <p>
+        Temporary browser session storage may remember a checkout return so
+        the billing interface can refresh verified payment information. It is
+        not proof of payment and does not authorize a new charge.
+      </p>
       <LegalSection title="3. Third-party services">
         <p>
           If you choose a separate sign-in or checkout provider, that provider
