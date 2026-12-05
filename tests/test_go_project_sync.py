@@ -18,6 +18,7 @@ from uuid import uuid4
 import httpx
 import psycopg
 import pytest
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -30,6 +31,7 @@ from apps.controlplane.go_project_sync import read_configuration
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.controlplane.serializers import ControlProjectSerializer
 from apps.ingress import control_api
+from apps.ingress.models import EndpointDeliveryContract
 from apps.projects.creation import create_project
 from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthly
 from apps.webhooks.serializers import EventSerializer
@@ -360,6 +362,66 @@ def test_sync_rolls_back_when_digest_belongs_to_another_project(staging_project,
         target.execute("INSERT INTO hookstride_data.projects (id) VALUES (%s)", (project.id,))
     with pytest.raises(CommandError, match="belongs to a Go-managed fixture"):
         call_command("sync_go_project", project=project.id)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_payload_rollout_seals_v2_only_for_explicit_destination_contracts(
+    settings, staging_project,
+):
+    project = staging_project()
+    settings.WEBHOOK_INGRESS_ENABLED = True
+    settings.GO_PAYLOAD_CONTRACTS_ENABLED = True
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"x" * 32).decode()
+
+    legacy = Endpoint.objects.create(project=project, name="Legacy", url="https://example.com/1")
+    default = Endpoint.objects.create(
+        project=project, name="Explicit envelope", url="https://example.com/2"
+    )
+    mapped = Endpoint.objects.create(project=project, name="Mapped", url="https://example.com/3")
+    EndpointDeliveryContract.objects.create(endpoint=default)
+    mapped_contract = EndpointDeliveryContract(
+        endpoint=mapped, payload_format="mapped", field_map={"kind": "event.type"},
+        auth_mode="bearer",
+    )
+    mapped_contract.set_credential("fixture-receiver-token")
+    mapped_contract.save()
+    key = bytes(range(32))
+    cipher = AESGCM(key)
+
+    def decrypt(endpoint, blob, version):
+        aad = f"hookstride:go-destination:{version}:{project.id}:{endpoint.id}".encode()
+        return json.loads(cipher.decrypt(blob[:12], blob[12:], aad))
+
+    config = read_configuration(project.id, key)
+    assert config.disabled_reason is None
+    blobs = dict(config.delivery)
+    assert decrypt(legacy, blobs[legacy.id], "v1") == {
+        "url": legacy.url,
+        "secret": legacy.signing_secret,
+    }
+    assert decrypt(default, blobs[default.id], "v2")["payload_contract"] == {
+        "payload_format": "envelope", "field_map": {},
+    }
+    payload = decrypt(mapped, blobs[mapped.id], "v2")
+    assert payload["payload_contract"] == {
+        "payload_format": "mapped", "field_map": {"kind": "event.type"},
+    }
+    assert payload["auth_mode"] == "bearer"
+    assert payload["credential"] == "fixture-receiver-token"
+    assert b"fixture-receiver-token" not in blobs[mapped.id]
+    for endpoint in [default, mapped]:
+        with pytest.raises(InvalidTag):
+            decrypt(endpoint, blobs[endpoint.id], "v1")
+    with pytest.raises(InvalidTag):
+        decrypt(legacy, blobs[mapped.id], "v2")
+
+    # A subsequent snapshot with an invalid explicit row cannot emit a v1
+    # fallback, even though that destination still has a valid signing key.
+    EndpointDeliveryContract.objects.filter(endpoint=mapped).update(payload_format="invalid")
+    rejected = read_configuration(project.id, key)
+    assert rejected.disabled_reason == "A Go destination delivery contract is invalid."
+    assert rejected.delivery == ()
 
 
 @pytest.mark.django_db(transaction=True)
