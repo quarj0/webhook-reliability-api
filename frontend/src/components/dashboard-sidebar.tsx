@@ -7,6 +7,7 @@ import { useState, type ReactNode } from "react";
 import {
   Activity,
   ArrowUpRight,
+  Bell,
   ChartNoAxesColumn,
   CreditCard,
   House,
@@ -107,7 +108,18 @@ export function DashboardSidebar({
       ? [{ label: "Team", icon: <Users />, href: projectBase + "/team" }]
       : []),
     ...(projectBase && role === "owner"
-      ? [{ label: "Billing", icon: <CreditCard />, href: projectBase + "/billing" }]
+      ? [
+          {
+            label: "Failure alerts",
+            icon: <Bell />,
+            href: projectBase + "/alerts",
+          },
+          {
+            label: "Billing",
+            icon: <CreditCard />,
+            href: projectBase + "/billing",
+          },
+        ]
       : []),
   ];
   // Account-level pages are not scoped to the open project, so they sit in

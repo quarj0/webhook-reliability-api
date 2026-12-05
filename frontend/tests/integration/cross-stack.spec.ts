@@ -246,6 +246,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(menu).toHaveAttribute("aria-expanded", "true");
   await expect(projectNavigation.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
   await expect(projectNavigation.getByRole("link", { name: "Billing" })).toBeVisible();
+  await expect(
+    projectNavigation.getByRole("link", { name: "Failure alerts", exact: true }),
+  ).toHaveAttribute("href", "/dashboard/projects/" + projectId + "/alerts");
   await menu.click();
   await expect(projectNavigation).toBeHidden();
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -263,6 +266,11 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.unroute(overviewRoute);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
+
+  const alertsLink = projectNavigation.getByRole("link", { name: "Failure alerts", exact: true });
+  await alertsLink.click();
+  await expect(page.getByRole("heading", { name: "Delivery alerts", exact: true })).toBeVisible();
+  await expect(alertsLink).toHaveAttribute("aria-current", "page");
 
   const deliveryLogs = "/dashboard/projects/" + projectId + "/events";
   await projectNavigation.getByRole("link", { name: "Analytics", exact: true }).click();
