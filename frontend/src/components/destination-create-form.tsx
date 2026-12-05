@@ -49,7 +49,8 @@ function errorMessage(body: Feedback, fallback: string) {
 
 export function DestinationCreateForm({
   projectId,
-  reachabilityRequired,
+  reachabilityRequired = false,
+  reachabilityAvailable = reachabilityRequired,
   atomicContractAvailable = false,
   transformationsAvailable = true,
   onCreated,
@@ -59,6 +60,7 @@ export function DestinationCreateForm({
 }: {
   projectId: string;
   reachabilityRequired?: boolean;
+  reachabilityAvailable?: boolean;
   atomicContractAvailable?: boolean;
   transformationsAvailable?: boolean;
   onCreated: (destination: Destination, signingSecret: string, contractReady?: boolean) => void;
@@ -100,12 +102,13 @@ export function DestinationCreateForm({
   const isTunnelURLStep = mode === "local" && enteringTunnelURL;
   const showReceiverForm = mode === "https" || isTunnelURLStep;
   const probeURL =
-    reachabilityRequired && showReceiverForm && validReceiverURL
+    reachabilityAvailable && showReceiverForm && validReceiverURL
       ? receiverURL
       : "";
   const feedback =
     probe?.url === probeURL && probe.endpoint === probeEndpoint ? probe : null;
   const checking = Boolean(probeURL && !feedback);
+  const waitingForRequiredProof = reachabilityRequired && !feedback?.reachable;
   const validPort =
     /^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= 65535;
   // The submit button activates only after its client handler is mounted.
@@ -169,7 +172,7 @@ export function DestinationCreateForm({
     if (
       !showReceiverForm ||
       busy || interactionLocked || pending.current || unconfirmed ||
-      (reachabilityRequired && !feedback?.reachable)
+      waitingForRequiredProof
     )
       return;
     if (!isHTTPSReceiverURL(receiverURL)) {
@@ -449,9 +452,15 @@ export function DestinationCreateForm({
               <span id={probeStatusId} role="status">
                 {receiverURL && !validReceiverURL
                   ? "Enter the full public HTTPS URL, including the webhook path."
-                  : reachabilityRequired
-                    ? checking ? "Checking URL…" : feedback?.message
-                    : "Live URL check is not available for this project. Send a signed test after saving."}
+                  : reachabilityAvailable
+                    ? checking ? "Checking URL…" : feedback?.message && (
+                        feedback.reachable || reachabilityRequired
+                          ? feedback.message
+                          : feedback.message + " You can still save and send a signed test."
+                      )
+                    : reachabilityRequired
+                      ? "This project requires a live URL check, but the check is unavailable."
+                      : "Live URL check is not available for this project. Send a signed test after saving."}
               </span>
               {feedback && !feedback.reachable && (
                 <button
@@ -518,9 +527,8 @@ export function DestinationCreateForm({
               type="submit"
               disabled={
                 busy || interactionLocked || unconfirmed ||
-                checking ||
                 !hydrated ||
-                (reachabilityRequired && !feedback?.reachable)
+                waitingForRequiredProof
               }
             >
               {busy ? "Saving…" : "Add destination →"}
