@@ -543,6 +543,51 @@ def test_prefixed_shopify_origin_requires_managed_edge(settings, monkeypatch):
         assert len(seen) == 2
 
 
+@pytest.mark.parametrize("path", ["", "/go/"])
+def test_shopify_reuses_managed_public_go_api_origin(settings, monkeypatch, path):
+    settings.CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+    project = SimpleNamespace(id=uuid4())
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    settings.GO_INBOUND_ORIGIN = ""
+    base = f"https://api-{uuid4()}.example.test" + path
+    settings.GO_EVENT_API_ORIGIN = base
+    calls = []
+    headers = {"X-Hookstride-Data-Plane": "go", "X-Hookstride-Managed-Ingress": "1"}
+
+    def edge(request):
+        calls.append(request)
+        return httpx.Response(404, headers=headers)
+
+    with httpx.Client(transport=httpx.MockTransport(edge)) as client:
+        monkeypatch.setattr(control_api, "_ingress_edge", client)
+        assert control_api.shopify_ingest_origin(SimpleNamespace(id=uuid4())) == ""
+        assert calls == []
+        assert control_api.shopify_ingest_origin(project) == base.rstrip("/")
+        assert len(calls) == 1
+        assert str(calls[0].url) == (
+            base.rstrip("/") + "/ingest/v1/00000000-0000-0000-0000-000000000000/"
+        )
+        assert calls[0].method == "POST" and not calls[0].content
+
+        # The event API alone is not evidence of inbound support.
+        settings.GO_EVENT_API_ORIGIN = f"https://api-{uuid4()}.example.test/go"
+        del headers["X-Hookstride-Managed-Ingress"]
+        assert control_api.shopify_ingest_origin(project) == ""
+
+
+def test_shopify_explicit_origin_has_precedence_over_public_api(settings, monkeypatch):
+    project = SimpleNamespace(id=uuid4())
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    settings.GO_EVENT_API_ORIGIN = "https://api.example.test/go"
+    monkeypatch.setattr(control_api, "_managed_ingress_reachable", lambda _: pytest.fail(
+        "An explicit origin must never fall back to the public event API"
+    ))
+    settings.GO_INBOUND_ORIGIN = "http://not-https.example.test"
+    assert control_api.shopify_ingest_origin(project) == ""
+    settings.GO_INBOUND_ORIGIN = "https://dedicated.example.test"
+    assert control_api.shopify_ingest_origin(project) == "https://dedicated.example.test"
+
+
 @pytest.mark.django_db(transaction=True)
 def test_only_go_pilot_advertises_public_event_api(staging_project, settings):
     go_project = staging_project()
@@ -627,7 +672,16 @@ def test_dashboard_managed_source_routes_only_through_go(
     monkeypatch.setenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", str(project.id))
     go, dsn = request.getfixturevalue("go_intake")
     settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
-    settings.GO_INBOUND_ORIGIN = "https://go-staging.example.test"
+    settings.GO_INBOUND_ORIGIN = ""
+    settings.GO_EVENT_API_ORIGIN = "https://go-staging.example.test/go"
+
+    def public_edge(probe_request):
+        assert probe_request.url.host == "go-staging.example.test"
+        return go.post(probe_request.url.path, content=probe_request.content)
+
+    edge_client = httpx.Client(transport=httpx.MockTransport(public_edge))
+    request.addfinalizer(edge_client.close)
+    monkeypatch.setattr(control_api, "_ingress_edge", edge_client)
 
     user = get_user_model().objects.create_user(username="go-inbound-developer")
     AccountMembership.objects.create(account=project.account, user=user, role="developer")
@@ -652,7 +706,7 @@ def test_dashboard_managed_source_routes_only_through_go(
         config["signing_secret"] = secret
     source = control.post(sources, config, format="json")
     assert source.status_code == 201, source.json()
-    assert source.json()["ingest_origin"] == settings.GO_INBOUND_ORIGIN
+    assert source.json()["ingest_origin"] == settings.GO_EVENT_API_ORIGIN
     assert source.json()["runtime"] == "go"
     if provider == "shopify":
         assert secret not in source.content.decode()
