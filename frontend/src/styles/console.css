@@ -2096,6 +2096,7 @@ code {
   font-weight: 700;
 }
 .delivery-alerts-channel-icon[data-kind="webhook"] { color: var(--ink2); }
+.delivery-alerts-channel-icon[data-kind="discord"] { background: #232428; }
 .delivery-alerts-channel-tile .delivery-alerts-channel-head { gap: 4px 9px; }
 .delivery-alerts-channel-tile .delivery-alerts-switch {
   min-width: 48px;

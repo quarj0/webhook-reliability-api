@@ -7,7 +7,7 @@ test("the six alert channels fit one phone column and two tablet or desktop colu
     const names = ["Email", "Webhook", "Slack", "Discord", "Microsoft Teams", "PagerDuty"];
     const rows = names.map((name, index) => `<li class="delivery-alerts-channel delivery-alerts-channel-tile">
       <div class="delivery-alerts-channel-head">
-        <div class="delivery-alerts-channel-identity"><span class="delivery-alerts-channel-icon" aria-hidden="true">${name[0]}</span><div class="delivery-alerts-channel-label"><h3>${name}</h3><p>Not connected · Off</p></div></div>
+        <div class="delivery-alerts-channel-identity"><span class="delivery-alerts-channel-icon" data-kind="${name.toLowerCase()}" aria-hidden="true">${name === "Discord" ? '<img src="/alert-channel-icons/discord-clyde-white.svg" width="20" height="15" alt="">' : '<svg width="17" height="17" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor"/></svg>'}</span><div class="delivery-alerts-channel-label"><h3>${name}</h3><p>Not connected · Off</p></div></div>
         <button type="button" role="switch" aria-label="${name} notifications" aria-checked="${index === 0}" class="delivery-alerts-switch"><span class="delivery-alerts-switch-track" aria-hidden="true"></span></button>
       </div>
     </li>`).join("");
@@ -26,6 +26,19 @@ test("the six alert channels fit one phone column and two tablet or desktop colu
       expect(state.cols).toBe(width < 700 ? 1 : 2);
       expect(state.screen).toBeLessThanOrEqual(width + 2);
       expect(state.overflow).toBe(false);
+      const logo = page.locator('[data-kind="discord"] img');
+      await expect(logo).toBeVisible();
+      await expect.poll(() => logo.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(64);
+      const art = await logo.evaluate(element => {
+        const image = element as HTMLImageElement;
+        return {
+          decoded: image.complete && image.naturalWidth === 64,
+          width: image.getBoundingClientRect().width,
+          height: image.getBoundingClientRect().height,
+          surface: getComputedStyle(image.parentElement!).backgroundColor,
+        };
+      });
+      expect(art).toEqual({ decoded: true, width: 20, height: 15, surface: "rgb(35, 36, 40)" });
       if (width !== 360) await testInfo.attach(theme + "-" + width, {
         body: await page.screenshot({ fullPage: true }), contentType: "image/png",
       });

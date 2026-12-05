@@ -62,7 +62,8 @@ test("concurrent channel writes complete independently; a failed row does not lo
   const sent = [];
   const mockIcon = () => null;
   const { ChannelSettings } = load("components/multi-notification-channel-settings.tsx", "\nexport { ChannelSettings };", {
-    react: hooks, "lucide-react": { Hash: mockIcon, Mail: mockIcon, Webhook: mockIcon },
+    react: hooks, "next/image": { __esModule: true, default: mockIcon },
+    "lucide-react": { Mail: mockIcon, MessageSquare: mockIcon, Siren: mockIcon, UsersRound: mockIcon, Webhook: mockIcon },
     "react-hot-toast": { __esModule: true, default: { error() {}, success() {} } },
     "@/lib/bounded-backend-read": { boundedBackendRead: async send => send(undefined) },
     "@/lib/notification-channels": library,
@@ -101,4 +102,16 @@ test("explicit legacy fallback is read-only and cannot present a mutually exclus
   const legacy = src("components/notification-channel-settings.tsx");
   assert.match(legacy, /Existing settings are read-only/);
   assert.doesNotMatch(legacy, /method:|fetch\(|<form|role="switch"/);
+});
+
+test("channel tiles use local artwork or distinct neutral symbols, never letter placeholders", () => {
+  const source = src("components/multi-notification-channel-settings.tsx");
+  assert.doesNotMatch(src("components/failure-alert-settings.tsx"), /Each switch controls only its own alert type\./);
+  assert.match(source, /slack: <MessageSquare size=\{17\}/);
+  assert.match(source, /teams: <UsersRound size=\{17\}/);
+  assert.match(source, /pagerduty: <Siren size=\{17\}/);
+  assert.match(source, /discord: <Image src="\/alert-channel-icons\/discord-clyde-white\.svg" alt="" width=\{20\} height=\{15\}/);
+  assert.match(source, /<span aria-hidden="true" className="delivery-alerts-channel-icon"/);
+  const asset = readFileSync(new URL("../../public/alert-channel-icons/discord-clyde-white.svg", import.meta.url), "utf8");
+  assert.match(asset, /^<svg width="64" height="48" viewBox="0 0 64 48" fill="none" xmlns="http:\/\/www\.w3\.org\/2000\/svg">\n<path d="[a-zA-Z0-9 .,-]+" fill="white"\/>\n<\/svg>\n$/);
 });
