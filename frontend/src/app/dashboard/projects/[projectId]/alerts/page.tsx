@@ -9,6 +9,9 @@ import { NotificationChannelSettings } from "@/components/notification-channel-s
 import { parseChannelState } from "@/lib/notification-channel";
 import { NotificationActivityCard } from "@/components/notification-activity";
 import { parseNotificationActivity } from "@/lib/notification-activity";
+import { AlertIssueActions } from "@/components/alert-issue-actions";
+import { MutedAlertIssues } from "@/components/muted-alert-issues";
+import { alertIssueId, parseAlertIssue, parseMutedAlertPage } from "@/lib/alert-issue";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { RecoveryAlertSettings } from "@/components/recovery-alert-settings";
 import { djangoFetch } from "@/lib/backend";
@@ -20,8 +23,10 @@ export const metadata = { title: "Delivery alerts" };
 
 export default async function AlertsPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ projectId: string }>;
+  searchParams: Promise<{ issue?: string | string[] }>;
 }) {
   const { projectId } = await params;
   if (!/^[a-f0-9-]{36}$/i.test(projectId)) notFound();
@@ -63,11 +68,17 @@ export default async function AlertsPage({
   }
   // The optional recovery feature must not break existing failure alerts.
   // A 404 is the backend eligibility decision, not an implied disabled state.
-  const [recovery, activity, channel] = await Promise.all([
+  const issueParam = (await searchParams).issue;
+  const issueId = alertIssueId(issueParam);
+  const [recovery, activity, channel, issue, mutes] = await Promise.all([
     loadRecoveryAlerts(signal => djangoFetch(root + "recovery-alerts/", {signal}, token)),
     boundedBackendRead(signal => djangoFetch(root + "alerts/activity/", {signal}, token), r => r.json(), 4000),
     boundedBackendRead(signal => djangoFetch(root + "alerts/channel/", {signal}, token), r => r.json(), 4000),
+    issueId ? boundedBackendRead(signal => djangoFetch(root + "alerts/issues/" + issueId + "/", { signal }, token), r => r.json(), 4000) : null,
+    boundedBackendRead(signal => djangoFetch(root + "alerts/issues/mutes/", { signal }, token), r => r.json(), 4000),
   ]);
+  const issueSnapshot = parseAlertIssue(issue?.data, issueId ?? "");
+  const mutePage = parseMutedAlertPage(mutes?.data);
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
@@ -85,9 +96,14 @@ export default async function AlertsPage({
           </p>
         </div>
       </header>
+      {issueParam !== undefined && <div className="workspace-panels mb-4">
+        {issueId ? <AlertIssueActions key={issueId} projectId={projectId} notificationId={issueId} initial={issueSnapshot} /> :
+          <p role="status" className="muted">This alert link is invalid.</p>}
+      </div>}
       <div className="workspace-panels">
         <FailureAlertSettings projectId={projectId} initial={alerts} />
         {channel?.status !== 404 && <NotificationChannelSettings projectId={projectId} initial={parseChannelState(channel?.data)} />}
+        {mutePage && <MutedAlertIssues projectId={projectId} initial={mutePage} />}
         {activity?.status !== 404 && <NotificationActivityCard projectId={projectId} initial={parseNotificationActivity(activity?.data)} />}
         {recovery.kind !== "unsupported" && (
           <RecoveryAlertSettings projectId={projectId} initial={recovery.kind === "ready" ? recovery.state : null} />
