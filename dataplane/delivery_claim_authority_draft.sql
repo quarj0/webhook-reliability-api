@@ -67,6 +67,10 @@ DECLARE
     previous oid;
     table_owner oid;
 BEGIN
+    -- A stale transaction snapshot can miss a newly committed legacy lease.
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE invalid_transaction_state USING MESSAGE = 'Delivery authority requires READ COMMITTED';
+    END IF;
     SELECT relowner INTO STRICT table_owner
     FROM pg_class WHERE oid = 'hookstride_data.projects'::regclass;
     IF current_user <> pg_get_userbyid(table_owner) THEN

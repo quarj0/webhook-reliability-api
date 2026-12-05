@@ -13,7 +13,9 @@ new leases in PostgreSQL using the database connection's authenticated
 A reviewed compatible login and the known old login must be distinct,
 unprivileged, and unable to write the project authority. Table or schema
 ownership must not be shared with worker logins. Do not commission while any
-existing lease token remains, even if its expiration has passed.
+existing lease token remains, even if its expiration has passed. The
+commissioning transaction must use READ COMMITTED so a committed lease from
+another connection cannot be hidden by an older transaction snapshot.
 
 The test uses separate fixture logins and the actual Go claim SQL. It first
 proves the old login can take a lease, proves an undrained lease or unsafe

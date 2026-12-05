@@ -98,11 +98,27 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	id := seedDelivery(t, ctx, postgresStore{admin}, tenant)
 	scope := destinationScope{project: tenant.project, destination: tenant.endpoints[0]}
 
+	stale, err := admin.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stale.Rollback(context.Background()) })
+	var beforeClaim bool
+	if err := stale.QueryRow(ctx, "SELECT lease_token IS NULL FROM hookstride_data.delivery_outbox WHERE event_id=$1",
+		id).Scan(&beforeClaim); err != nil || !beforeClaim {
+		t.Fatalf("could not capture the pre-claim snapshot: %v", err)
+	}
 	held, err := legacy.claimDelivery(ctx, scope, deliveryLease)
 	if err != nil || held == nil || held.id != id {
 		t.Fatalf("legacy must be able to claim before commissioning: %v", err)
 	}
 	commission := "SELECT hookstride_data.commission_delivery_claim_login($1::uuid, $2::name, $3::name)"
+	if _, err := stale.Exec(ctx, commission, tenant.project, newName, oldName); !claimAuthoritySQLState(err, "25000") {
+		t.Fatalf("commissioning accepted a stale REPEATABLE READ snapshot: %v", err)
+	}
+	if err := stale.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := admin.Exec(ctx, commission, tenant.project, newName, oldName); !claimAuthoritySQLState(err, "23514") {
 		t.Fatalf("commissioning did not reject an undrained lease: %v", err)
 	}
