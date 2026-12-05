@@ -6,7 +6,12 @@ import {
   DisplayCurrencyProvider,
   DisplayPrice,
 } from "./display-currency";
-import { PlanComparison, PlanFeatures, UsageMeteringNote } from "./plan-features";
+import {
+  PlanComparison,
+  PlanFeatures,
+  SharedPlanBenefits,
+  UsageMeteringNote,
+} from "./plan-features";
 import { standardBillingOffers } from "@/lib/standard-billing-offers";
 
 export function PricingPlans() {
@@ -28,13 +33,15 @@ export function PricingPlans() {
             Standard offers shown. Your workspace’s verified checkout confirms the
             available price and allowance. Existing purchases keep their terms.
           </p>
-          <div className="feature-grid pricing-grid">
+          <SharedPlanBenefits />
+          <div className="feature-grid pricing-grid" aria-label="Plan-specific benefits">
             <article className="feature">
               <span className="eyebrow">FOR DEVELOPERS</span>
               <h3>Free</h3>
               <p className="pricing-price">
                 <DisplayPrice amount={0} />
               </p>
+              <p className="pricing-plan-summary">A monthly allowance for one project.</p>
               <PlanFeatures code="free" />
               <a className="text-link" href="/login">
                 Start for free →
@@ -46,6 +53,7 @@ export function PricingPlans() {
               <p className="pricing-price">
                 <DisplayPrice amount={standardBillingOffers.team.amount} /> <small>/ 30 days</small>
               </p>
+              <p className="pricing-plan-summary">A fixed allowance for each prepaid period.</p>
               <PlanFeatures code="team" />
               <a className="text-link" href="/login">
                 Get started with Team →
@@ -57,6 +65,7 @@ export function PricingPlans() {
               <p className="pricing-price">
                 <DisplayPrice amount={standardBillingOffers.flex.amount} /> <small>/ bundle</small>
               </p>
+              <p className="pricing-plan-summary">Buy event credits as you need them.</p>
               <PlanFeatures code="flex" />
               <a className="text-link" href="/login">
                 Buy credits in your workspace →

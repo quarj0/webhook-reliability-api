@@ -709,6 +709,38 @@ a:focus-visible {
   color: #a23e34;
   padding: 15px;
 }
+#pricing {
+  scroll-margin-block-start: 100px;
+}
+.pricing-shared-benefits {
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.pricing-shared-benefits h3 { font-size: 16px; margin: 0 0 9px; }
+.pricing-shared-benefits ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+  gap: 6px 24px;
+  margin: 0;
+  padding-inline-start: 18px;
+  list-style-type: disc;
+  color: var(--muted);
+}
+.pricing-grid .pricing-plan-summary { margin: 0; color: var(--muted); }
+#pricing .pricing-grid .pricing-price {
+  flex-wrap: nowrap;
+  gap: 0 5px;
+}
+#pricing .pricing-grid .pricing-price .display-price,
+#pricing .pricing-grid .pricing-price small {
+  flex: none;
+  white-space: nowrap;
+}
+@media (max-width: 750px) {
+  #pricing, #pricing .pricing-comparison { scroll-margin-block-start: 16px; }
+}
 .pricing-grid .pricing-price {
   font:
     700 clamp(27px, 3vw, 35px)/1.2 "Space Grotesk",
