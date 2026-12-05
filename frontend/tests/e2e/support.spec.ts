@@ -655,6 +655,34 @@ test("human support request starts blank and retains guest details after a faile
   expect(attempts).toBe(2);
 });
 
+test("human support respects clearing the conversation attachment option", async ({ page }) => {
+  await page.route("**/api/support/ai**", route => route.fulfill({
+    json: { conversation: "test-existing-chat", messages: [
+      { id: "original", role: "user", content: "My webhook timed out." },
+    ] },
+  }));
+  let submitted = false;
+  await page.route("**/api/support/tickets", async (route) => {
+    submitted = true;
+    expect(route.request().postDataJSON()).not.toHaveProperty("conversation");
+    await route.fulfill({ status: 201, json: { reference: "HS-DETACHED" } });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
+  await expect(dialog.getByText("My webhook timed out.")).toBeVisible();
+  await dialog.getByRole("button", { name: /Request human support/ }).click();
+  const attach = dialog.getByRole("checkbox", { name: /Attach this conversation/ });
+  await expect(attach).toBeChecked();
+  await attach.uncheck();
+  await dialog.getByRole("textbox", { name: "Subject" }).fill("Webhook timeout");
+  await dialog.getByRole("textbox", { name: "Details" }).fill("My webhook timed out with a response of 504.");
+  await dialog.getByRole("textbox", { name: /Reply email/ }).fill("guest@example.com");
+  await dialog.getByRole("button", { name: "Create ticket" }).click();
+  await expect(dialog.getByRole("status")).toContainText("HS-DETACHED");
+  expect(submitted).toBe(true);
+});
+
 test("public contact form reports errors and success beside the submit button", async ({ page }) => {
   let attempts = 0;
   await page.route("**/api/support", route => route.fulfill(++attempts === 1
@@ -1217,21 +1245,28 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await expect(widget.getByText("My delivery failed.")).toBeVisible();
   await expect(widget.getByRole("button", { name: /My support tickets/ })).toBeVisible();
   await widget.getByRole("button",{name:/Need a person.*Request human support/}).click();
-  await expect(widget.getByRole("checkbox",{name:/Attach this conversation/})).toBeChecked();
+  const attach = widget.getByRole("checkbox", { name: /Attach this conversation/ });
+  await expect(attach).toBeChecked();
   const optIn = widget.getByRole("checkbox", { name: /Also show this ticket/ });
   await expect(optIn).not.toBeChecked();
   const originalViewport = page.viewportSize();
   for (const width of [1366, 390]) {
     await page.setViewportSize({ width, height: 768 });
-    const layout = await optIn.evaluate((control) => {
-      const checkbox = control.getBoundingClientRect();
-      const label = control.closest("label")!.getBoundingClientRect();
-      const caption = control.nextElementSibling!.getBoundingClientRect();
-      return { width: checkbox.width, height: checkbox.height, tapHeight: label.height,
-        nextToCaption: checkbox.right < caption.left && checkbox.top < caption.bottom && checkbox.bottom > caption.top };
-    });
-    expect(layout).toMatchObject({ width: 18, height: 18, nextToCaption: true });
-    expect(layout.tapHeight).toBeGreaterThanOrEqual(44);
+    for (const choice of [attach, optIn]) {
+      const layout = await choice.evaluate((control) => {
+        const checkbox = control.getBoundingClientRect();
+        const label = control.closest("label")!.getBoundingClientRect();
+        const caption = control.nextElementSibling!.getBoundingClientRect();
+        return {
+          width: checkbox.width,
+          height: checkbox.height,
+          tapHeight: label.height,
+          nextToCaption: checkbox.right < caption.left && checkbox.top < caption.bottom && checkbox.bottom > caption.top,
+        };
+      });
+      expect(layout).toMatchObject({ width: 18, height: 18, nextToCaption: true });
+      expect(layout.tapHeight).toBeGreaterThanOrEqual(44);
+    }
   }
   if (originalViewport) await page.setViewportSize(originalViewport);
   await optIn.check();
