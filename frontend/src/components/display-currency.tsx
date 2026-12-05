@@ -181,7 +181,7 @@ export function CurrencyControls() {
 }
 export function CurrencySettlementNote({ className }: { className?: string }) {
   return (
-    <p className={className}>USD and EUR amounts are estimates. All payments are charged in GHS.</p>
+    <p className={className}>All payments are charged in GHS.</p>
   );
 }
 
