@@ -34,6 +34,7 @@ type api struct {
 	admission            *projectAdmission
 	ready                func(context.Context) error
 	previewAuthorization func(context.Context, [32]byte, string) error
+	payloadSchemaEvidence func(context.Context, [32]byte, string) (bool, error)
 }
 
 func (a api) routes() http.Handler {
@@ -61,6 +62,9 @@ func (a api) routes() http.Handler {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
+	}
+	if a.payloadSchemaEvidence != nil {
+		mux.HandleFunc("GET /api/v1/delivery-payload-preflight/{$}", bounded(make(chan struct{}, 2), a.inspectDeliveryPayloadReadiness))
 	}
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
 	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {
