@@ -66,7 +66,7 @@ class ProjectAlertIssueView(ControlPlaneAuthenticatedView):
         notice = self._issue(request, project_id, notification_id)
         return self._response(notice, issue_mute(**self._key(notice)))
 
-    @extend_schema(request=dict, responses={200: dict})
+    @extend_schema(request={"application/json": dict}, responses={200: dict})
     def patch(self, request, project_id, notification_id):
         notice = self._issue(request, project_id, notification_id)
         if not isinstance(request.data, dict) or set(request.data) != {"action"}:

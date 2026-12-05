@@ -194,7 +194,9 @@ def deliver_failure_alerts():
                 or not active_channel(outbox)
                 or (
                     outbox.issue_http_status is not None
-                    and is_muted(outbox.project_id, outbox.event.endpoint_id, outbox.issue_http_status)
+                    and is_muted(
+                        outbox.project_id, outbox.event.endpoint_id, outbox.issue_http_status,
+                    )
                 )
             ):
                 outbox.status = FailureAlertOutbox.Status.SUPPRESSED
