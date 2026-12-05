@@ -8,13 +8,19 @@ from django.utils import timezone
 
 from apps.webhooks.models import Project
 
+from .entitlements import FREE_HOURLY_LIMIT, paid_alert_plan
 from .models import FailureAlertRateWindow, ProjectAlertPolicy, WorkspaceAlertAdmissionLock
 
 DEFAULT_PER_PROJECT_HOUR = 1
 MAX_PER_PROJECT_HOUR = 5
 
 
-def included_limit(project_id):
+def included_limit(project_id, *, paid=None):
+    if paid is None:
+        account_id = Project.objects.values_list("account_id", flat=True).get(pk=project_id)
+        paid = paid_alert_plan(account_id)
+    if not paid:
+        return FREE_HOURLY_LIMIT
     return ProjectAlertPolicy.objects.filter(project_id=project_id).values_list(
         "included_per_hour", flat=True,
     ).first() or DEFAULT_PER_PROJECT_HOUR
@@ -28,11 +34,11 @@ def locked_policy(project_id):
     return policy
 
 
-def workspace_limits():
-    return (
-        settings.HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR,
-        settings.HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH,
-    )
+def workspace_limits(*, paid):
+    hourly = settings.HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR
+    if not paid:
+        hourly = min(hourly, FREE_HOURLY_LIMIT) if hourly is not None else FREE_HOURLY_LIMIT
+    return hourly, settings.HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH
 
 
 def _hour_start():
@@ -52,7 +58,7 @@ def _workspace_counts(account_id, hour_start):
 
 
 def workspace_budget_snapshot(account_id):
-    hour_limit, month_limit = workspace_limits()
+    hour_limit, month_limit = workspace_limits(paid=paid_alert_plan(account_id))
     if hour_limit is None and month_limit is None:
         return None
     hour_start = _hour_start()
@@ -68,21 +74,17 @@ def workspace_budget_snapshot(account_id):
 def locked_window(project_id):
     # All producers take the dedicated workspace admission lock before the
     # project policy and window. No provider I/O occurs inside the transaction.
-    hour_limit, month_limit = workspace_limits()
-    account_id = None
-    from .credits import paid_admission_available
-    if hour_limit is not None or month_limit is not None or paid_admission_available():
-        account_id = Project.objects.values_list("account_id", flat=True).get(pk=project_id)
-        WorkspaceAlertAdmissionLock.objects.select_for_update().get_or_create(
-            account_id=account_id,
-        )
+    account_id = Project.objects.values_list("account_id", flat=True).get(pk=project_id)
+    WorkspaceAlertAdmissionLock.objects.select_for_update().get_or_create(account_id=account_id)
+    paid = paid_alert_plan(account_id)
+    hour_limit, month_limit = workspace_limits(paid=paid)
     policy = locked_policy(project_id)
     window_start = _hour_start()
     counter, _ = FailureAlertRateWindow.objects.select_for_update().get_or_create(
         project_id=project_id, window_start=window_start,
     )
-    limit = policy.included_per_hour
-    if account_id is not None and (hour_limit is not None or month_limit is not None):
+    limit = policy.included_per_hour if paid else FREE_HOURLY_LIMIT
+    if hour_limit is not None or month_limit is not None:
         counts = _workspace_counts(account_id, window_start)
         # Existing callers compare reserved_count to this effective threshold
         # and increment the same locked counter after durable outbox creation.

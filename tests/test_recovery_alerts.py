@@ -21,7 +21,7 @@ from apps.alerts.recovery_tasks import (
     safe_recovery_message,
 )
 from apps.alerts.tasks import MAX_PER_PROJECT_HOUR, _safe_message, deliver_failure_alerts
-from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
 from apps.webhooks.models import Account, Endpoint, Project
 
 
@@ -32,6 +32,9 @@ class RecoveryAlertTests(TestCase):
         )
         account = Account.objects.create(name="Recovery", slug="recovery-alerts")
         self.project = Project.objects.create(account=account, name="Recovery", slug="pilot")
+        ProjectSubscription.objects.update_or_create(
+            project=self.project, defaults={"provider": "direct", "plan_code": "team"},
+        )
         self.member = AccountMembership.objects.create(
             account=account, user=self.owner, role=AccountMembership.Role.OWNER,
         )

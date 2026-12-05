@@ -16,7 +16,7 @@ from apps.alerts.models import (
     ProjectAlertChannelMode,
 )
 from apps.alerts.tasks import deliver_failure_alerts, queue_failure
-from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
 from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 
 DISCORD_URL = "https://discord.com/api/webhooks/123456789012345678/" + "test" * 8
@@ -25,7 +25,7 @@ SLACK_URL = "https://hooks.slack.com/services/T123/B456/Secret123"
 
 @override_settings(
     HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=False,
-    HOOKSTRIDE_SLACK_ALERT_PLANS=("free",), HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("free",),
+    HOOKSTRIDE_SLACK_ALERT_PLANS=("team",), HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("team",),
     WEBHOOK_EGRESS_PROXY="http://proxy:3128",
     WEBHOOK_INGRESS_ENCRYPTION_KEY="a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
 )
@@ -36,6 +36,9 @@ class AlertChannelFanoutTests(TestCase):
         )
         account = Account.objects.create(name="Alert fanout", slug="alert-fanout")
         self.project = Project.objects.create(account=account, name="Alerts", slug="alerts")
+        ProjectSubscription.objects.update_or_create(
+            project=self.project, defaults={"provider": "direct", "plan_code": "team"},
+        )
         AccountMembership.objects.create(
             account=account, user=self.owner, role=AccountMembership.Role.OWNER,
         )

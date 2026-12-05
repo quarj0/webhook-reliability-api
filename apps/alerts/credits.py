@@ -7,6 +7,7 @@ from apps.billing.workspace_entitlements import plan_feature_available
 from apps.controlplane.models import BillingRecord
 from apps.webhooks.models import Project
 
+from .entitlements import paid_alert_plan
 from .models import (
     FailureAlertOutbox,
     FailureAlertRateWindow,
@@ -49,21 +50,22 @@ def available_packs(account_id):
 
 
 def credit_snapshot(account_id):
+    admitted = paid_alert_plan(account_id) and paid_admission_available()
     return {
         "balance": available_packs(account_id).aggregate(
             total=Sum("remaining", default=0),
         )["total"],
         "offer": (
-            credit_offer() if plan_feature_available(account_id, "paid_notification_credits")
+            credit_offer()
+            if admitted and plan_feature_available(account_id, "paid_notification_credits")
             else None
         ),
-        "paid_admission_available": paid_admission_available(),
+        "paid_admission_available": admitted,
         "project_hour_limit": (
-            settings.HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR if paid_admission_available() else None
+            settings.HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR if admitted else None
         ),
         "workspace_hour_limit": (
-            settings.HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR
-            if paid_admission_available() else None
+            settings.HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR if admitted else None
         ),
     }
 
@@ -108,6 +110,8 @@ def reserve_paid_notification(counter, outbox):
     if counter.paid_reserved_count >= settings.HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR:
         return False
     account_id = Project.objects.values_list("account_id", flat=True).get(pk=counter.project_id)
+    if not paid_alert_plan(account_id):
+        return False
     used = FailureAlertRateWindow.objects.filter(
         project__account_id=account_id, window_start=counter.window_start,
     ).aggregate(total=Sum("paid_reserved_count", default=0))["total"]
