@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import toast from "react-hot-toast";
+import { Hash, Mail, Webhook } from "lucide-react";
 
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import {
@@ -11,6 +12,7 @@ import {
 const labels: Record<ChannelKind, string> = {
   email: "Email", webhook: "Webhook", slack: "Slack", discord: "Discord", teams: "Microsoft Teams", pagerduty: "PagerDuty",
 };
+const badges = { email: <Mail size={17} />, webhook: <Webhook size={17} />, slack: <Hash size={17} />, discord: "D", teams: "T", pagerduty: "P" };
 const instructions: Record<Exclude<ChannelKind, "email">, { label: string; help?: string }> = {
   webhook: { label: "HTTPS notification URL" },
   slack: { label: "Slack incoming webhook URL" },
@@ -43,7 +45,7 @@ export function NotificationChannelLoader({ projectId, legacy }: { projectId: st
   if (state.kind === "ready") return <ChannelSettings root={root} initial={state.snapshot} />;
   return (
     <section className="integration-card delivery-alerts-channels" aria-labelledby="channel-heading">
-      <h2 id="channel-heading">Notification channels</h2>
+      <h2 id="channel-heading">Channels</h2>
       <p role="status">{state.kind === "loading" ? "Loading channels…" : "Could not load notification channels."}</p>
       {state.kind === "unavailable" && <button type="button" className="workspace-button workspace-button-alt" onClick={() => {
         setState({ kind: "loading" });
@@ -180,20 +182,25 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
     <section className="integration-card delivery-alerts-channels" aria-labelledby="channel-heading">
       <div className="delivery-alerts-summary-head"><div>
         <h2 id="channel-heading">Notification channels</h2>
-        <p className="muted">Turn on the channels that should receive alerts. Each alert counts once toward your allowance.</p>
+        <p className="muted">Turn on any combination. Each alert counts once toward your allowance.</p>
       </div>
       {uncertain && <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={() => void refresh()}>Refresh channels</button>}
       </div>
       {uncertain && <p role="alert" className="muted">Channel settings are unconfirmed. Refresh before editing.</p>}
-      <ul className="delivery-alerts-channel-list">
+      <ul className="delivery-alerts-channel-list delivery-alerts-tile-grid">
         {snapshot.channels.map(row => {
           const { kind } = row;
           const label = labels[kind];
-          return <li key={kind} className="delivery-alerts-channel">
+          const connection = !row.eligible ? "Unavailable for this project" :
+            kind === "email" ? "Owner email" : row.configured ? "Connected" : kind === "webhook" ? "URL needed" : "Not connected";
+          return <li key={kind} className="delivery-alerts-channel delivery-alerts-channel-tile" data-editing={editing === kind}>
             <div className="delivery-alerts-channel-head">
-              <div>
-                <h3 className="font-medium">{label}</h3>
-                {!row.eligible && <p className="muted text-sm">Unavailable for this project.</p>}
+              <div className="delivery-alerts-channel-identity">
+                <span aria-hidden="true" className="delivery-alerts-channel-icon" data-kind={kind}>{badges[kind]}</span>
+                <div className="delivery-alerts-channel-label">
+                  <h3>{label}</h3>
+                  <p className="muted">{connection}{row.eligible && " · " + (row.enabled ? "On" : "Off")}</p>
+                </div>
               </div>
               <div className="delivery-alerts-row-actions">
                 {row.eligible && row.enabled && kind !== "email" &&
@@ -212,7 +219,6 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
                     aria-controls={!row.configured && editing === kind ? "channel-credentials-" + kind : undefined}
                     className="delivery-alerts-switch">
                     <span className="delivery-alerts-switch-track" aria-hidden="true" />
-                    <span aria-hidden="true">{row.enabled ? "On" : "Off"}</span>
                   </button>}
               </div>
             </div>
