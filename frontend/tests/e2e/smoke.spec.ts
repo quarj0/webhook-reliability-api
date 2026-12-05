@@ -51,8 +51,8 @@ test(
       ).toBe(false);
       descriptions.add(description!);
       if (path === "/") {
-        expect(description).toContain("Focus on building your product");
-        expect(html).toContain("Reliable Webhook Infrastructure");
+        expect(description).toContain("webhook delivery platform with signed requests");
+        expect(html).toContain("Webhook Delivery Platform");
         const json = html.match(
           /<script type="application\/ld\+json">([\s\S]*?)<\/script>/,
         )?.[1];
@@ -100,7 +100,7 @@ test(
 test("landing page and sign-in are accessible", async ({ page }) => {
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: /Your events\.\s*Our infrastructure\./i, level: 1 }),
+    page.getByRole("heading", { name: /Webhook delivery\s*you can trace\./i, level: 1 }),
   ).toBeVisible();
   await page
     .getByRole("link", { name: /Get started for free/i })
@@ -260,11 +260,11 @@ test("native documentation pages are available without a session", async ({
   );
   await page.goto("/how-it-works");
   await expect(
-    page.getByRole("heading", { name: /How Hookstride works/i }),
+    page.getByRole("heading", { name: /How webhook delivery works/i }),
   ).toBeVisible();
   await page.goto("/support");
   await expect(
-    page.getByRole("heading", { name: /We.re here to help/i }),
+    page.getByRole("heading", { name: "Hookstride support", level: 1 }),
   ).toBeVisible();
 });
 
@@ -470,7 +470,7 @@ test("Frontend: contact page contains the complete support workflow", async ({
 }) => {
   await page.goto("/support");
   await expect(
-    page.getByRole("heading", { name: /We're here to help/i }),
+    page.getByRole("heading", { name: "Hookstride support", level: 1 }),
   ).toBeVisible();
   await expect(page.locator(".contact-topic")).toHaveCount(3);
   await expect(page.locator(".contact-hero-aside")).toHaveCount(1);
