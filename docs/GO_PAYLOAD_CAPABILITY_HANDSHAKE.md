@@ -1,0 +1,12 @@
+# Private Go payload capability handshake
+
+This diagnostic is an observation, not a rollout switch. It does not change any feature setting or project ownership.
+
+A private Go `GET /api/v1/delivery-payload-preflight/` requires the managed project's dashboard history credential and project scope. It reports the renderer protocol supported by the API binary and whether the expected snapshot column is present with type JSONB. It does not read payloads, disclose project or worker identity, or write records. It is not exposed through the public `/go` prefix. An old API has no route; missing, unauthorized, expired or unreachable evidence is not a positive result. `worker_protocol_verified` is always false until there is a reliable worker fence. Do not consume this response to enable writes or display the feature.
+
+## Required before retiring rollout flags
+
+1. Migrate the Go database and verify the schema and preview diagnostics in the private network. Add versioned, short-lived per-project worker evidence tied to the authorized runtime generation, with no customer or receiver data. One live evaluator is not evidence that older workers are gone.
+2. Prove negative old-worker evidence by draining and fencing the prior worker generation at its claim authority (or by restricting v2 job claims to a separately authorized worker generation). A missing heartbeat, matching API image, or a successful synthetic delivery alone does not prove the old worker cannot still claim. Do not cut over before the fence is verified. A legacy worker that sees an explicit v2 destination cannot decrypt it and will defer rather than send an incorrect legacy body; that protects format, not timely delivery.
+3. Keep Django as control plane. Separate authoring availability from emission of existing sealed contracts: fresh scoped worker/API/schema/config evidence can admit authoring for managed projects; unknown status hides the controls and blocks new writes, without rewriting an existing explicit v2 destination as v1. A previously configured credential and format must not fall back because a readiness probe timed out. Drain existing v2 deliveries before any downgrade.
+4. Replace hand-set switches only after the capability can be derived per project from durable Go ownership, entitlements, and live runtime proof. Paid and multi-project workspaces also need the reconciled shared escrow, scope, and rollback checks described in [Go workspace billing migration](GO_WORKSPACE_BILLING_MIGRATION.md). No global enablement or production activation is implied.

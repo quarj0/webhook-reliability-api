@@ -36,6 +36,46 @@ func (s postgresStore) authorizeDeliveryPreview(ctx context.Context, digest [32]
 	return err
 }
 
+func (s postgresStore) payloadContractSchemaEvidence(ctx context.Context, digest [32]byte, project string) (bool, error) {
+	var snapshotColumn bool
+	err := s.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM pg_attribute
+			WHERE attrelid = to_regclass('hookstride_data.delivery_outbox')
+			  AND attname = 'payload_contract_snapshot' AND atttypid = 'jsonb'::regtype
+			  AND attnum > 0 AND NOT attisdropped
+		)
+		FROM hookstride_data.dashboard_read_keys k
+		JOIN hookstride_data.projects p ON p.id = k.project_id
+		WHERE k.digest = $1 AND p.id = $2::uuid AND p.active
+		  AND p.config_expires_at > statement_timestamp()`, digest[:], project).Scan(&snapshotColumn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, errAuthorization
+	}
+	return snapshotColumn, err
+}
+
+func (a api) inspectDeliveryPayloadReadiness(w http.ResponseWriter, r *http.Request) {
+	digest, ok := dashboardHistoryKeyDigest(r)
+	if !ok {
+		writeStoreError(w, errAuthorization)
+		return
+	}
+	project := strings.ToLower(r.Header.Get("X-Hookstride-Project"))
+	schema, err := a.payloadSchemaEvidence(r.Context(), digest, project)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	// This is evidence only. A new API binary cannot prove old delivery
+	// workers have stopped claiming project jobs.
+	writeJSON(w, http.StatusOK, map[string]any{
+		"preview_protocol":           2,
+		"snapshot_schema_compatible": schema,
+		"worker_protocol_verified":   false,
+	})
+}
+
 func boundedPreviewTree(value any, depth int, nodes *int) bool {
 	*nodes += 1
 	if depth > 24 || *nodes > 4096 {
