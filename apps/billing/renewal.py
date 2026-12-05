@@ -125,10 +125,14 @@ def cancel_renewal(project):
 def _workspace_team_renewals(account_id):
     return ProjectSubscription.objects.filter(
         project__account_id=account_id,
-        provider=ProjectSubscription.Provider.DIRECT,
-        plan_code="team",
     ).filter(
-        Q(metadata__has_key="renewal_token") | Q(metadata__has_key="renewal_reference")
+        Q(
+            provider=ProjectSubscription.Provider.DIRECT,
+            plan_code="team",
+            metadata__has_key="renewal_token",
+        )
+        # The Team checkout can still be unpaid and the current plan can be Free.
+        | Q(metadata__has_key="renewal_reference")
     )
 
 

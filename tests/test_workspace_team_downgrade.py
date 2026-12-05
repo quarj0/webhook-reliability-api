@@ -22,6 +22,10 @@ class WorkspaceTeamDowngradeTests(TestCase):
         self.first = self.make_plan(self.account, "first", "team", 4, {"renewal_token": "test"})
         self.last = self.make_plan(self.account, "last", "team", 12, {"renewal_reference": "test"})
         self.flex = self.make_plan(self.account, "flex", "flex", None, {"flex_credits": 120})
+        self.free = self.make_plan(
+            self.account, "free", "free", None,
+            {"renewal_reference": "pending-on-free", "renewal_consent": "test"},
+        )
         self.foreign = self.make_plan(self.other, "other", "team", 8, {"renewal_token": "other"})
         self.client = APIClient()
         self.client.force_authenticate(self.owner)
@@ -45,6 +49,11 @@ class WorkspaceTeamDowngradeTests(TestCase):
             plan_code="team", amount_minor=9900, currency="GHS", status="pending",
             occurred_at=self.now,
         )
+        BillingRecord.objects.create(
+            subscription=self.free, provider="direct", external_id="pending-on-free",
+            plan_code="team", amount_minor=9900, currency="GHS", status="unverified",
+            occurred_at=self.now,
+        )
         before = workspace_team_change(self.account.pk)
         self.assertTrue(before["renewal_configured"])
         self.assertEqual(before["paid_until"], self.last.current_period_end)
@@ -56,14 +65,20 @@ class WorkspaceTeamDowngradeTests(TestCase):
         self.assertTrue(response.data["payment_pending"])
         self.assertEqual(response.data["paid_until"], self.last.current_period_end)
         self.assertEqual(response.data["next_plan"], "flex")
-        for row in (self.first, self.last, self.flex, self.foreign):
+        for row in (self.first, self.last, self.flex, self.free, self.foreign):
             row.refresh_from_db()
         self.assertEqual(self.first.metadata, {})
         self.assertEqual(self.last.metadata, {})
         self.assertEqual(self.last.current_period_end, before["paid_until"])
         self.assertEqual(self.flex.metadata, {"flex_credits": 120})
+        self.assertEqual(self.free.metadata, {})
+        self.assertEqual(self.free.plan_code, "free")
+        pending = BillingRecord.objects.get(external_id="pending-on-free")
+        self.assertEqual(pending.status, "unverified")
         self.assertEqual(self.foreign.metadata, {"renewal_token": "other"})
-        self.assertEqual(BillingRecord.objects.get(external_id="test-pending-team").status, "pending")
+        self.assertEqual(
+            BillingRecord.objects.get(external_id="test-pending-team").status, "pending"
+        )
         self.assertEqual(self.client.delete(self.url(self.flex)).status_code, 200)
 
     def test_no_cross_workspace_or_viewer_cancellation(self):

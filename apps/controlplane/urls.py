@@ -10,8 +10,8 @@ from apps.billing.control_api import (
     BillingOverviewView,
     BillingRenewalView,
     BillingVerifyView,
-    WorkspaceTeamRenewalView,
     FlexBillingCheckoutView,
+    WorkspaceTeamRenewalView,
 )
 from apps.destinations.api_views import (
     DestinationDeliveryContractView,
