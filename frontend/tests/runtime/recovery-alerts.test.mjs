@@ -34,12 +34,12 @@ test("optional recovery feature distinguishes unsupported, unavailable and actua
 });
 const render = initial => renderToStaticMarkup(React.createElement(RecoveryAlertSettings, { projectId: "owned", initial }));
 test("recovery settings never claim delivery completion or enable an unconfirmed preference", () => {
-  assert.match(render(valid), /Enable recovery alerts/);
-  assert.match(render({ ...valid, enabled: true, history_gap: true }), /Pause recovery alerts/);
-  assert.match(render({ ...valid, history_gap: true }), /earlier recovery observations are no longer available/);
-  assert.match(render(valid), /does not mean the entire/);
-  assert.doesNotMatch(render(null), /<button/);
-  assert.match(render(null), /could not be confirmed/);
+  assert.match(render(valid), /role="switch" aria-label="Recovery alerts" aria-checked="false"/);
+  assert.match(render({ ...valid, enabled: true }), /role="switch" aria-label="Recovery alerts" aria-checked="true"/);
+  assert.match(render({ ...valid, history_gap: true }), /earlier observations are unavailable/);
+  assert.match(render(valid), /Other deliveries may still be queued/);
+  assert.doesNotMatch(render(null), /<button|role="switch"/);
+  assert.match(render(null), /Refresh to check your recovery alert preference/);
 });
 
 test("optional recovery deadline covers stalled headers and body consumption", async () => {

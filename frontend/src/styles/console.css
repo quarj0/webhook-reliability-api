@@ -1819,3 +1819,149 @@ code {
     width: 100%;
   }
 }
+
+/* Delivery alert settings keep primary controls above usage and diagnostics. */
+.delivery-alerts-page .workspace-panels {
+  gap: 16px;
+}
+.delivery-alerts-overview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+.delivery-alerts-overview > :only-child {
+  grid-column: 1 / -1;
+}
+.delivery-alerts-page .workspace-panels .integration-card {
+  margin-block: 0;
+  padding: clamp(14px, 2vw, 22px);
+  box-shadow: none;
+}
+.delivery-alerts-summary-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.delivery-alerts-page :is(.delivery-alerts-summary-head h2, .delivery-alerts-channel h3) {
+  margin: 0;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.delivery-alerts-page .delivery-alerts-summary-head h2 { font-size: 1.05rem; }
+.delivery-alerts-page .delivery-alerts-summary-head p { margin: 4px 0 0; }
+.delivery-alerts-summary > .workspace-button { margin-top: 10px; }
+.delivery-alerts-wrap { overflow-wrap: anywhere; }
+.delivery-alerts-switch, .delivery-alerts-limit-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 4px 9px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.delivery-alerts-switch-track {
+  display: inline-flex;
+  align-items: center;
+  width: 34px;
+  height: 20px;
+  padding: 3px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+}
+.delivery-alerts-switch-track::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.delivery-alerts-switch[aria-checked="true"] .delivery-alerts-switch-track {
+  justify-content: flex-end;
+  background: var(--teal);
+  border-color: var(--teal);
+  color: var(--surface);
+}
+.delivery-alerts-switch:disabled { opacity: 0.65; cursor: not-allowed; }
+.delivery-alerts-page :is(button, summary, input, a):focus-visible {
+  outline: 2px solid var(--teal-text);
+  outline-offset: 3px;
+}
+.delivery-alerts-channel-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.delivery-alerts-channel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.delivery-alerts-channel p { margin: 3px 0 0; }
+.delivery-alerts-row-actions, .delivery-alerts-limit-choices {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.delivery-alerts-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.delivery-alerts-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.delivery-alerts-status[data-active="true"] { color: var(--teal-text); font-weight: 650; }
+.delivery-alerts-config { margin-top: 8px; }
+.delivery-alerts-config fieldset, .delivery-alerts-limit-options { border: 0; padding: 0; min-inline-size: 0; }
+.delivery-alerts-config legend, .delivery-alerts-limit-options legend { font-weight: 650; }
+.delivery-alerts-config :is(legend, label) { margin-bottom: 10px; }
+.delivery-alerts-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  gap: 8px 16px;
+  margin: 12px 0;
+}
+.delivery-alerts-metrics > div {
+  padding: 8px 12px;
+  min-width: 0;
+  background: var(--soft);
+  border-radius: 8px;
+}
+.delivery-alerts-metrics dt { color: var(--muted); font-size: 0.85rem; }
+.delivery-alerts-metrics dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.delivery-alerts-limit-options { margin: 12px 0 0; }
+.delivery-alerts-limit-choices { margin-top: 6px; }
+.delivery-alerts-limit-choice:has(input:checked) { border-color: var(--teal-text); background: var(--soft); }
+.delivery-alerts-limit-choice:focus-within { outline: 2px solid var(--teal-text); outline-offset: 2px; }
+.delivery-alerts-page .delivery-alerts-radio { width: 16px; height: 16px; margin: 0; accent-color: var(--teal-text); }
+.delivery-alerts-details { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.delivery-alerts-details > summary {
+  min-height: 36px;
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 650;
+  padding: 4px 0;
+}
+.delivery-alerts-page .hs-notification-table { overflow-x: auto; }
+@media (max-width: 700px) {
+  .delivery-alerts-overview { grid-template-columns: minmax(0, 1fr); }
+}

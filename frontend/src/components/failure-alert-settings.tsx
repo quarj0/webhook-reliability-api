@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { parseNotificationCredits } from "@/lib/notification-credits";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { alertLimitConfirmed, includedAlertLimit, parseWorkspaceNotificationBudget } from "@/lib/alert-allowance";
 import toast from "react-hot-toast";
@@ -23,9 +23,13 @@ export type FailureAlertState = {
 export function FailureAlertSettings({
   projectId,
   initial,
+  recoverySettings,
+  channelSettings,
 }: {
   projectId: string;
   initial: FailureAlertState;
+  recoverySettings?: ReactNode;
+  channelSettings?: ReactNode;
 }) {
   const [state, setState] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -150,33 +154,47 @@ export function FailureAlertSettings({
   }
 
   return (
-    <section
-      className="integration-card"
-      aria-labelledby="failure-alert-heading"
-    >
-      <div className="integration-head">
-        <div>
-          <span className="kicker">DELIVERY MONITORING</span>
-          <h2 id="failure-alert-heading">Failure alerts</h2>
-        </div>
-        <span className="pill">{state.enabled ? "Enabled" : "Off"}</span>
+    <>
+      <div className="delivery-alerts-overview">
+        <section className="integration-card delivery-alerts-summary" aria-labelledby="failure-alert-heading">
+          <div className="delivery-alerts-summary-head">
+            <div>
+              <h2 id="failure-alert-heading">Failure alerts</h2>
+              <p className="muted">After all delivery retries fail.</p>
+            </div>
+            <button type="button" role="switch" aria-label="Failure alerts" aria-checked={state.enabled}
+              className="delivery-alerts-switch" disabled={busy} onClick={() => void update(!state.enabled)}>
+              <span className="delivery-alerts-switch-track" aria-hidden="true" />
+              <span aria-hidden="true">{state.enabled ? "On" : "Off"}</span>
+            </button>
+          </div>
+          {state.enabled && <button type="button" className="workspace-button workspace-button-alt"
+            disabled={busy} onClick={() => void sendTest()}>Send test email</button>}
+        </section>
+        {recoverySettings}
       </div>
-      <p>
-        Get notified when a delivery fails after all retries.
-      </p>
-      <p className="muted">
-        Email recipient: <strong style={{ overflowWrap: "anywhere" }}>{state.recipient_email}</strong>.{" "}
-        {currentLimit === null && "Maximum " + state.max_alerts_per_hour + " included notifications per hour."}
-      </p>
+      {channelSettings}
+      <section className="integration-card delivery-alerts-limits" aria-labelledby="notification-limits-heading">
+        <div className="delivery-alerts-summary-head">
+          <div>
+            <h2 id="notification-limits-heading">Limits and usage</h2>
+            <p className="muted">Manage included notifications for this project.</p>
+          </div>
+          <span className="pill">{currentLimit === null ? "Up to " + state.max_alerts_per_hour : currentLimit} / hour</span>
+        </div>
+        <dl className="delivery-alerts-metrics" aria-label="Project notifications in the last 24 hours">
+          <div><dt>Queued · 24h</dt><dd>{state.pending_last_24h.toLocaleString()}</dd></div>
+          <div><dt>Suppressed · 24h</dt><dd>{state.suppressed_last_24h.toLocaleString()}</dd></div>
+        </dl>
       {currentLimit !== null && (
-        <fieldset className="my-3 space-y-2" disabled={busy || limitUnknown}>
+        <fieldset className="delivery-alerts-limit-options" disabled={busy || limitUnknown}>
           <legend className="text-sm font-medium">Hourly notification limit</legend>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="delivery-alerts-limit-choices">
             {[1, 2, 3, 4, 5].map(value => (
-              <label key={value} className="inline-flex min-h-10 cursor-pointer items-center gap-2 text-sm">
+              <label key={value} className="delivery-alerts-limit-choice">
                 <input
                   type="radio"
-                  className="size-4 accent-current"
+                  className="delivery-alerts-radio"
                   name={"included-alert-limit-" + projectId}
                   value={value}
                   checked={draftLimit === value}
@@ -188,8 +206,7 @@ export function FailureAlertSettings({
             ))}
           </div>
           <p id="included-alert-limit-help" className="muted text-sm">
-            Failure alerts, recovery alerts and the test email share this limit.
-            It resets every hour (UTC), not when you change it.
+            Failure alerts, recovery alerts and the test email share this limit. It resets each UTC hour.
           </p>
           <button type="button" className="workspace-button workspace-button-alt"
             disabled={busy || limitUnknown || draftLimit === currentLimit}
@@ -197,6 +214,9 @@ export function FailureAlertSettings({
           {limitUnknown && <p role="status" className="muted">Limit unconfirmed. Refresh to check the saved setting.</p>}
         </fieldset>
       )}
+        <details className="delivery-alerts-details">
+          <summary>More settings</summary>
+          <p className="muted">Email recipient: <strong className="delivery-alerts-wrap">{state.recipient_email}</strong></p>
       {budget && <section aria-label="Workspace notification budget" className="delivery-setup-widget my-3">
         <h3>Shared workspace notification budget</h3>
         <p className="muted text-sm">Applies to included notification reservations across all projects, independent of event credits.</p>
@@ -232,34 +252,8 @@ export function FailureAlertSettings({
           <p role="status" className="muted">{paidUnknown || budgetUnknown ? "Snapshot or preference unconfirmed. Refresh to reconcile." : state.paid_alerts_enabled ? "Paid overflow opted in." : "Paid overflow off."}</p>
         </section>
       )}
-      <p className="muted">
-        Last 24 hours: {state.pending_last_24h} queued,{" "}
-        {state.suppressed_last_24h} suppressed by preferences or limits. Inspect
-        the delivery logs for all delivery outcomes.
-      </p>
-      <div
-        className="workspace-actions"
-        style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}
-      >
-        <button
-          type="button"
-          className="workspace-button"
-          disabled={busy}
-          onClick={() => void update(!state.enabled)}
-        >
-          {state.enabled ? "Pause alerts" : "Enable alerts"}
-        </button>
-        {state.enabled && (
-          <button
-            type="button"
-            className="workspace-button workspace-button-alt"
-            disabled={busy}
-            onClick={() => void sendTest()}
-          >
-            Send a test email
-          </button>
-        )}
-      </div>
-    </section>
+        </details>
+      </section>
+    </>
   );
 }
