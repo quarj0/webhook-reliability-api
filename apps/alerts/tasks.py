@@ -19,8 +19,8 @@ from apps.controlplane.models import AccountMembership
 from apps.events import go_history
 from apps.webhooks.models import DeliveryAttempt, Event
 
-from .channels import active_channel, channel_defaults, send_external
-from .credits import reserve_paid_notification
+from .channels import FANOUT, active_channel, channel_defaults, send_external
+from .fanout_worker import dispatch_due, reserve_alert
 from .issues import failure_http_status, is_muted
 from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
 from .policy import MAX_PER_PROJECT_HOUR as MAX_PER_PROJECT_HOUR
@@ -85,14 +85,8 @@ def queue_failure(event_id):
         )
         if muted:
             return created
-        if created and not active_channel(outbox):
-            outbox.status = FailureAlertOutbox.Status.SUPPRESSED
-            outbox.save(update_fields=["status"])
-        elif created and not suppressed:
-            counter.reserved_count += 1
-            counter.save(update_fields=["reserved_count"])
-        elif created:
-            reserve_paid_notification(counter, outbox)
+        if created:
+            reserve_alert(counter, outbox, suppressed=suppressed)
         return created
 
 
@@ -152,6 +146,7 @@ def _send_email(outbox):
 @shared_task(ignore_result=True)
 def deliver_failure_alerts():
     """Recover expired claims; never hold a DB lock across network I/O."""
+    dispatch_due()
     now = timezone.now()
     due = Q(status=FailureAlertOutbox.Status.PENDING) & (
         Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)
@@ -160,7 +155,7 @@ def deliver_failure_alerts():
         Q(lease_until__isnull=True) | Q(lease_until__lte=now)
     )
     ids = list(
-        FailureAlertOutbox.objects.filter(due | stale)
+        FailureAlertOutbox.objects.filter(due | stale).exclude(channel_kind=FANOUT)
         .order_by("created_at").values_list("id", flat=True)[:MAX_BATCH]
     )
     for outbox_id in ids:

@@ -16,8 +16,8 @@ from apps.billing.workspace_entitlements import plan_feature_available
 from apps.events import go_history
 from apps.webhooks.models import Endpoint
 
-from .channels import active_channel, channel_defaults, send_external
-from .credits import reserve_paid_notification
+from .channels import FANOUT, active_channel, channel_defaults, send_external
+from .fanout_worker import dispatch_due, reserve_alert
 from .models import (
     FailureAlertOutbox,
     FailureAlertPreference,
@@ -134,14 +134,8 @@ def reconcile_preference(preference):
                     "status": Status.SUPPRESSED if suppressed else Status.PENDING,
                 },
             )
-            if created and not active_channel(outbox):
-                outbox.status = Status.SUPPRESSED
-                outbox.save(update_fields=["status"])
-            elif created and not suppressed:
-                counter.reserved_count += 1
-                counter.save(update_fields=["reserved_count"])
-            elif created:
-                reserve_paid_notification(counter, outbox)
+            if created:
+                reserve_alert(counter, outbox, suppressed=suppressed)
         # A short page exhausts the retained snapshot. The committed high-water
         # mark exposes gaps even if every notice has already expired.
         if len(rows) < 100 and current.last_sequence < high_water:
@@ -230,10 +224,12 @@ def deliver_recovery_alerts():
         project_id = uuid.UUID(settings.GO_DASHBOARD_PROJECT_ID)
     except ValueError:
         return
+    dispatch_due(recovery_project_id=project_id)
     now = timezone.now()
     due = Q(status=Status.PENDING) & (Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
     stale = Q(status=Status.SENDING) & (Q(lease_until__isnull=True) | Q(lease_until__lte=now))
     ids = list(RecoveryAlertOutbox.objects.filter(due | stale, project_id=project_id)
+               .exclude(channel_kind=FANOUT)
                .order_by("created_at").values_list("id", flat=True)[:MAX_BATCH])
     for notice_id in ids:
         with transaction.atomic():
@@ -355,14 +351,8 @@ def reconcile_terminal_preference(preference):
                     "status": Status.SUPPRESSED if suppressed else Status.PENDING,
                 },
             )
-            if created and not active_channel(outbox):
-                outbox.status = Status.SUPPRESSED
-                outbox.save(update_fields=["status"])
-            elif created and not suppressed:
-                counter.reserved_count += 1
-                counter.save(update_fields=["reserved_count"])
-            elif created:
-                reserve_paid_notification(counter, outbox)
+            if created:
+                reserve_alert(counter, outbox, suppressed=suppressed)
         if len(rows) < 100 and current.go_last_sequence < high_water:
             current.go_history_gap = True
             current.go_last_sequence = high_water

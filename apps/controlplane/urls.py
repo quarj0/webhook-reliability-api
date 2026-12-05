@@ -3,6 +3,7 @@ from django.urls import path
 from apps.alerts.activity import ProjectNotificationActivityView
 from apps.alerts.api import ProjectFailureAlertsView, ProjectFailureAlertTestView
 from apps.alerts.channel_api import ProjectNotificationChannelView
+from apps.alerts.fanout_settings import ProjectAlertChannelKindView, ProjectAlertChannelsView
 from apps.alerts.issue_api import (
     ProjectAlertIssueMuteDetailView,
     ProjectAlertIssueMutesView,
@@ -142,6 +143,14 @@ urlpatterns = [
     path(
         "projects/<uuid:project_id>/alerts/issues/<uuid:notification_id>/",
         ProjectAlertIssueView.as_view(), name="control-project-alert-issue",
+    ),
+    path(
+        "projects/<uuid:project_id>/alerts/channels/",
+        ProjectAlertChannelsView.as_view(), name="control-project-alert-channels",
+    ),
+    path(
+        "projects/<uuid:project_id>/alerts/channels/<str:kind>/",
+        ProjectAlertChannelKindView.as_view(), name="control-project-alert-channel-kind",
     ),
     path(
         "projects/<uuid:project_id>/alerts/channel/",
