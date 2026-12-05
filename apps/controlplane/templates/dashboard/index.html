@@ -22,6 +22,7 @@
     <div class="console-content">
       <header class="console-topbar"><div><span class="topbar-eyebrow">YOUR WORKSPACE</span><strong>{{ project.name }}</strong></div><div class="topbar-links"><a href="{% url 'docs' %}">API docs ↗</a><form method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button type="submit">Sign out</button></form></div></header>
       <main id="main" class="console-main">
+        {% include "dashboard/invite_handoff.html" %}
         <section id="overview" class="console-hero">
           <div><span class="hero-eyebrow">DEVELOPER DASHBOARD</span><h1>Make every event count<span>.</span></h1><p>Send events from any application—booking confirmations, message notifications, task updates, device alerts and more. Hookstride reliably delivers webhooks to your backend services.</p></div>
           <div class="hero-side"><span class="pill"><i></i> {{ project.name }} project</span>{% if projects|length > 1 %}<form method="get" action="{% url 'console' %}"><label for="project-select">Switch project</label><select id="project-select" name="project" onchange="this.form.submit()">{% for item in projects %}<option value="{{ item.id }}"{% if item.id == project.id %} selected{% endif %}>{{ item.account.name }} · {{ item.name }}</option>{% endfor %}</select></form>{% endif %}
