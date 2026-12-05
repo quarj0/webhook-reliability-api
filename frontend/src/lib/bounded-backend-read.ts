@@ -41,7 +41,7 @@ export async function readProjectOverview<T>(
   fetchResponse: (signal: AbortSignal) => Promise<Response>,
   parse: (response: Response) => Promise<T>,
   budgetMs = 5000,
-): Promise<BackendRead<T> | null> {
+): Promise<BackendRead<T | null> | null> {
   const deadline = Date.now() + budgetMs;
   // A closed or invalid response body must not be mistaken for a network error.
   const read = (timeoutMs: number) =>
