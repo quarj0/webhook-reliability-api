@@ -1,6 +1,6 @@
 export function includedAlertLimit(value: unknown, max: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 &&
-    max === 5 && value <= max ? value : null;
+    (max === 1 || max === 5) && value <= max ? value : null;
 }
 
 export function alertLimitConfirmed(value: unknown, requested: number): boolean {

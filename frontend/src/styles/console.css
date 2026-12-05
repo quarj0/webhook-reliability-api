@@ -1821,6 +1821,71 @@ code {
 }
 
 /* Delivery alert settings keep primary controls above usage and diagnostics. */
+.delivery-alerts-rule {
+  margin-top: 8px;
+  padding: 8px 0 4px;
+  border-top: 1px solid var(--line);
+}
+.delivery-alerts-rule-head { align-items: center; flex-wrap: nowrap; }
+.delivery-alerts-rule-head > div { min-width: 0; }
+.delivery-alerts-rule-head h3 { margin: 0; color: var(--ink); line-height: 1.35; font-size: 1rem; }
+.delivery-alerts-rule .delivery-alerts-switch {
+  min-width: 52px;
+  padding: 2px 5px;
+  gap: 0;
+  flex-shrink: 0;
+  justify-content: center;
+  border-color: transparent;
+  background: transparent;
+}
+.delivery-alerts-rule .delivery-alerts-switch-track {
+  width: 42px;
+  height: 24px;
+  padding: 3px;
+  background: var(--muted);
+  border-color: var(--muted);
+  color: var(--surface);
+}
+.delivery-alerts-rule .delivery-alerts-switch-track::before { width: 16px; height: 16px; }
+.delivery-alerts-rule-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 4px 0;
+  padding: 6px 10px;
+  background: var(--soft);
+  border-radius: 8px;
+}
+.delivery-alerts-rules .delivery-alerts-limit-options {
+  padding: 8px 10px;
+  background: var(--soft);
+  border-radius: 8px;
+}
+.delivery-alerts-rules .delivery-alerts-limit-options > legend { padding-inline: 2px; }
+.delivery-alerts-rules .delivery-alerts-limit-options > p { margin: 0; }
+.delivery-alerts-rules .delivery-alerts-limit-options > button { margin-top: 8px; }
+.delivery-alerts-rules .delivery-alerts-limit-choice {
+  min-width: 41px;
+  min-height: 44px;
+  justify-content: center;
+}
+.delivery-alerts-channel-access {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+}
+.delivery-alerts-channel-access[data-channel-settings="read-only"] .delivery-alerts-config {
+  display: none;
+}
+.delivery-alerts-more > summary {
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 650;
+}
+
 .delivery-alerts-page .workspace-panels {
   gap: 16px;
 }
