@@ -65,7 +65,7 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 			FROM hookstride_data.inbound_source_configs c
 			JOIN hookstride_data.projects p ON p.id = c.project_id
 			JOIN hookstride_data.managed_inbound_authority a ON a.project_id = p.id
-			WHERE c.id = $1 AND p.active
+			WHERE c.id = $1 AND p.active AND a.prepared_allocation_id IS NULL
 			  AND c.expires_at > statement_timestamp()
 			  AND p.config_expires_at > statement_timestamp()
 			  AND a.expires_at > statement_timestamp()`, id).Scan(&project, &activation, &snapshot)
