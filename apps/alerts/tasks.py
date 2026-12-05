@@ -19,8 +19,9 @@ from apps.controlplane.models import AccountMembership
 from apps.events import go_history
 from apps.webhooks.models import DeliveryAttempt, Event
 
-from .channels import active_channel, channel_defaults, send_external
-from .credits import reserve_paid_notification
+from .channels import FANOUT, active_channel, channel_defaults, send_external
+from .fanout_worker import dispatch_due, reserve_alert
+from .issues import failure_http_status, is_muted
 from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
 from .policy import MAX_PER_PROJECT_HOUR as MAX_PER_PROJECT_HOUR
 from .policy import locked_window
@@ -61,14 +62,20 @@ def queue_failure(event_id):
         )
         if preference is None or not owner_is_verified(preference):
             return False
-        counter, limit = locked_window(event.endpoint.project_id)
-        suppressed = counter.reserved_count >= limit
+        issue_status = failure_http_status(event)
+        muted = is_muted(event.endpoint.project_id, event.endpoint_id, issue_status)
+        if not muted:
+            counter, limit = locked_window(event.endpoint.project_id)
+            suppressed = counter.reserved_count >= limit
+        else:
+            suppressed = True
         outbox, created = FailureAlertOutbox.objects.get_or_create(
             event=event,
             defaults={
                 "project_id": event.endpoint.project_id,
                 "owner": preference.owner,
                 "recipient_email": preference.owner.email.strip(),
+                "issue_http_status": issue_status,
                 **channel_defaults(event.endpoint.project_id, preference.owner_id),
                 "status": (
                     FailureAlertOutbox.Status.SUPPRESSED
@@ -76,14 +83,10 @@ def queue_failure(event_id):
                 ),
             },
         )
-        if created and not active_channel(outbox):
-            outbox.status = FailureAlertOutbox.Status.SUPPRESSED
-            outbox.save(update_fields=["status"])
-        elif created and not suppressed:
-            counter.reserved_count += 1
-            counter.save(update_fields=["reserved_count"])
-        elif created:
-            reserve_paid_notification(counter, outbox)
+        if muted:
+            return created
+        if created:
+            reserve_alert(counter, outbox, suppressed=suppressed)
         return created
 
 
@@ -105,6 +108,11 @@ def _safe_message(outbox):
     if not origin.startswith("https://") or "@" in origin or "?" in origin:
         origin = "https://hookstride.com"
     url = f"{origin}/dashboard/projects/{outbox.project_id}/events/{event_id}"
+    alerts_url = f"{origin}/dashboard/projects/{outbox.project_id}/alerts"
+    alert_action = (
+        f"Ignore or snooze repeats of this issue: {alerts_url}?issue={outbox.pk}\n"
+        if outbox.issue_http_status is not None else ""
+    )
     return {
         "from": settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM,
         "to": [outbox.recipient_email],
@@ -114,7 +122,8 @@ def _safe_message(outbox):
             f"Event ID: {event_id}\n"
             f"Review the delivery attempts: {url}\n\n"
             "This notification does not include webhook contents or receiver responses.\n"
-            f"To pause alerts, open: {origin}/dashboard/projects/{outbox.project_id}/alerts\n"
+            f"{alert_action}"
+            f"To pause all alerts, open: {alerts_url}\n"
         ),
     }
 
@@ -137,6 +146,7 @@ def _send_email(outbox):
 @shared_task(ignore_result=True)
 def deliver_failure_alerts():
     """Recover expired claims; never hold a DB lock across network I/O."""
+    dispatch_due()
     now = timezone.now()
     due = Q(status=FailureAlertOutbox.Status.PENDING) & (
         Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)
@@ -145,7 +155,7 @@ def deliver_failure_alerts():
         Q(lease_until__isnull=True) | Q(lease_until__lte=now)
     )
     ids = list(
-        FailureAlertOutbox.objects.filter(due | stale)
+        FailureAlertOutbox.objects.filter(due | stale).exclude(channel_kind=FANOUT)
         .order_by("created_at").values_list("id", flat=True)[:MAX_BATCH]
     )
     for outbox_id in ids:
@@ -177,6 +187,12 @@ def deliver_failure_alerts():
                 or outbox.recipient_email.casefold() != pref.owner.email.strip().casefold()
                 or (outbox.go_event_id and not go_terminal_alerts_enabled(outbox.project))
                 or not active_channel(outbox)
+                or (
+                    outbox.issue_http_status is not None
+                    and is_muted(
+                        outbox.project_id, outbox.event.endpoint_id, outbox.issue_http_status,
+                    )
+                )
             ):
                 outbox.status = FailureAlertOutbox.Status.SUPPRESSED
                 outbox.lease_id = None

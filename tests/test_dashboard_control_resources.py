@@ -315,6 +315,40 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(subscription.metadata["flex_credits"], 10 * bundle_credits)
 
     @patch("apps.billing.control_api._paystack")
+    def test_revised_sandbox_quotes_and_reserves_ghs_300_for_250k_flex(self, provider):
+        from config.billing_catalog import catalog_defaults
+
+        with (
+            patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}),
+            override_settings(
+                HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG=True,
+                HOOKSTRIDE_DIRECT_PLANS=catalog_defaults(revised=True)[1],
+                PAYSTACK_SECRET_KEY="sk_test_fixture",
+            ),
+        ):
+            provider.return_value = {
+                "authorization_url": "https://checkout.paystack.com/example-session",
+            }
+            request = {
+                "plan_code": "flex", "flex_bundles": 10,
+                "expected_plan_amount_minor": 30_000, "expected_plan_currency": "GHS",
+            }
+            legacy = self.client.post(self.url("billing/flex-checkout/"), {
+                **request, "expected_flex_credits": 100_000,
+            }, format="json")
+            self.assertEqual(legacy.status_code, 409, legacy.data)
+            provider.assert_not_called()
+            revised = self.client.post(self.url("billing/flex-checkout/"), {
+                **request, "expected_flex_credits": 250_000,
+            }, format="json")
+            self.assertEqual(revised.status_code, 201, revised.data)
+            provider.assert_called_once()
+            self.assertEqual(provider.call_args.kwargs["payload"]["amount"], "30000")
+            self.assertEqual(provider.call_args.kwargs["payload"]["currency"], "GHS")
+            record = BillingRecord.objects.get(subscription=self.production.subscription)
+            self.assertEqual(record.reserved_plan["credits_per_purchase"], 250_000)
+
+    @patch("apps.billing.control_api._paystack")
     def test_flex_bundle_checkout_rejects_bad_or_incomplete_quotes_without_charging(self, provider):
         from apps.billing.views import _plan_catalog
 

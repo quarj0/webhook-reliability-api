@@ -48,6 +48,7 @@ class FailureAlertOutbox(models.Model):
         Event, on_delete=models.CASCADE, related_name="failure_alert", null=True
     )
     go_event_id = models.UUIDField(null=True)
+    issue_http_status = models.PositiveSmallIntegerField(null=True, blank=True)
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     recipient_email = models.EmailField(max_length=254)
@@ -65,6 +66,15 @@ class FailureAlertOutbox(models.Model):
 
     class Meta:
         constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(issue_http_status__isnull=True)
+                    | models.Q(
+                        event__isnull=False, issue_http_status__gte=300, issue_http_status__lte=599
+                    )
+                ),
+                name="alert_failure_issue_valid_status",
+            ),
             models.CheckConstraint(
                 condition=(
                     models.Q(event__isnull=False, go_event_id__isnull=True)
@@ -193,3 +203,101 @@ class ProjectNotificationChannel(models.Model):
     revision = models.UUIDField(default=uuid.uuid4, editable=False)
     ciphertext = models.TextField()
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class FailureAlertIssueMute(models.Model):
+    """Suppress one terminal HTTP failure family, not every destination alert."""
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    destination = models.ForeignKey("webhooks.Endpoint", on_delete=models.CASCADE)
+    http_status = models.PositiveSmallIntegerField()
+    ignored = models.BooleanField(default=False)
+    snoozed_until = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "destination", "http_status"], name="one_failure_mute_per_issue"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(http_status__gte=300, http_status__lte=599),
+                name="failure_mute_valid_http_status",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(ignored=True, snoozed_until__isnull=True)
+                    | models.Q(ignored=False, snoozed_until__isnull=False)
+                ),
+                name="failure_mute_one_mode",
+            ),
+        ]
+
+
+class ProjectAlertChannelMode(models.Model):
+    """The presence of this row switches a project to independent channels."""
+
+    project = models.OneToOneField(Project, on_delete=models.CASCADE, primary_key=True)
+
+
+class ProjectAlertChannel(models.Model):
+    """Write-only credentials for one opt-in channel, isolated by owner."""
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=16)
+    enabled = models.BooleanField(default=False)
+    revision = models.UUIDField(default=uuid.uuid4, editable=False)
+    ciphertext = models.TextField(blank=True, default="")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "owner", "kind"], name="alert_channel_owner_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=[
+                    "email", "webhook", "slack", "discord", "teams", "pagerduty",
+                ]),
+                name="alert_channel_kind_valid",
+            ),
+        ]
+
+
+class AlertChannelDelivery(models.Model):
+    """A retryable delivery for one immutable channel revision of a logical alert."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    failure = models.ForeignKey(FailureAlertOutbox, on_delete=models.CASCADE, null=True)
+    recovery = models.ForeignKey(RecoveryAlertOutbox, on_delete=models.CASCADE, null=True)
+    channel_kind = models.CharField(max_length=16)
+    channel_revision = models.UUIDField()
+    status = models.CharField(
+        max_length=16, choices=FailureAlertOutbox.Status.choices,
+        default=FailureAlertOutbox.Status.PENDING,
+    )
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    lease_id = models.UUIDField(null=True, blank=True, editable=False)
+    lease_until = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(failure__isnull=False, recovery__isnull=True)
+                    | models.Q(failure__isnull=True, recovery__isnull=False)
+                ),
+                name="alert_channel_delivery_one_parent",
+            ),
+            models.UniqueConstraint(
+                fields=["failure", "channel_kind"], name="alert_channel_delivery_once_failure",
+            ),
+            models.UniqueConstraint(
+                fields=["recovery", "channel_kind"], name="alert_channel_delivery_once_recovery",
+            ),
+        ]
+        indexes = [models.Index(
+            fields=["status", "next_attempt_at"], name="alert_channel_delivery_due",
+        )]

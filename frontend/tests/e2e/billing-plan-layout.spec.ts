@@ -3,6 +3,11 @@ import { expect, test } from "@playwright/test";
 // Uses the shipped workspace styles with synthetic pricing content, no login
 // or Paystack network requests.
 test("billing plan rows remain unboxed and readable on phones", async ({ page }) => {
+  // This is a CSS-only fixture. Keep the shipped stylesheets, but stop the
+  // login application from hydrating and replacing our synthetic document.
+  await page.route("**/*", (route) =>
+    route.request().resourceType() === "script" ? route.abort() : route.continue(),
+  );
   await page.goto("/login");
   await page.evaluate(() => {
     document.body.innerHTML = `

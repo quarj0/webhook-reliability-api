@@ -168,8 +168,12 @@ def _managed_ingress_reachable(origin):
 def shopify_ingest_origin(project):
     if not uses_go_history(project):
         return ""
+    # Reuse the public Go API edge when no separate ingress edge is configured.
+    # A derived origin always needs to prove that it serves managed ingress.
+    configured = settings.GO_INBOUND_ORIGIN
+    public_origin = configured or settings.GO_EVENT_API_ORIGIN
     try:
-        origin = urlsplit(settings.GO_INBOUND_ORIGIN)
+        origin = urlsplit(public_origin)
         if (
             origin.scheme == "https"
             and origin.hostname
@@ -180,8 +184,9 @@ def shopify_ingest_origin(project):
             and not origin.query
             and not origin.fragment
         ):
-            base = settings.GO_INBOUND_ORIGIN.rstrip("/")
-            if origin.path.rstrip("/") != "/go" or _managed_ingress_reachable(base):
+            base = public_origin.rstrip("/")
+            needs_probe = not configured or origin.path.rstrip("/") == "/go"
+            if not needs_probe or _managed_ingress_reachable(base):
                 return base
     except ValueError:
         pass

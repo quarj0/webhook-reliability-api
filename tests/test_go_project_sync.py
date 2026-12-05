@@ -18,6 +18,7 @@ from uuid import uuid4
 import httpx
 import psycopg
 import pytest
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -30,6 +31,7 @@ from apps.controlplane.go_project_sync import read_configuration
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.controlplane.serializers import ControlProjectSerializer
 from apps.ingress import control_api
+from apps.ingress.models import EndpointDeliveryContract
 from apps.projects.creation import create_project
 from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthly
 from apps.webhooks.serializers import EventSerializer
@@ -363,6 +365,66 @@ def test_sync_rolls_back_when_digest_belongs_to_another_project(staging_project,
 
 
 @pytest.mark.django_db(transaction=True)
+def test_payload_rollout_seals_v2_only_for_explicit_destination_contracts(
+    settings, staging_project,
+):
+    project = staging_project()
+    settings.WEBHOOK_INGRESS_ENABLED = True
+    settings.GO_PAYLOAD_CONTRACTS_ENABLED = True
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"x" * 32).decode()
+
+    legacy = Endpoint.objects.create(project=project, name="Legacy", url="https://example.com/1")
+    default = Endpoint.objects.create(
+        project=project, name="Explicit envelope", url="https://example.com/2"
+    )
+    mapped = Endpoint.objects.create(project=project, name="Mapped", url="https://example.com/3")
+    EndpointDeliveryContract.objects.create(endpoint=default)
+    mapped_contract = EndpointDeliveryContract(
+        endpoint=mapped, payload_format="mapped", field_map={"kind": "event.type"},
+        auth_mode="bearer",
+    )
+    mapped_contract.set_credential("fixture-receiver-token")
+    mapped_contract.save()
+    key = bytes(range(32))
+    cipher = AESGCM(key)
+
+    def decrypt(endpoint, blob, version):
+        aad = f"hookstride:go-destination:{version}:{project.id}:{endpoint.id}".encode()
+        return json.loads(cipher.decrypt(blob[:12], blob[12:], aad))
+
+    config = read_configuration(project.id, key)
+    assert config.disabled_reason is None
+    blobs = dict(config.delivery)
+    assert decrypt(legacy, blobs[legacy.id], "v1") == {
+        "url": legacy.url,
+        "secret": legacy.signing_secret,
+    }
+    assert decrypt(default, blobs[default.id], "v2")["payload_contract"] == {
+        "payload_format": "envelope", "field_map": {},
+    }
+    payload = decrypt(mapped, blobs[mapped.id], "v2")
+    assert payload["payload_contract"] == {
+        "payload_format": "mapped", "field_map": {"kind": "event.type"},
+    }
+    assert payload["auth_mode"] == "bearer"
+    assert payload["credential"] == "fixture-receiver-token"
+    assert b"fixture-receiver-token" not in blobs[mapped.id]
+    for endpoint in [default, mapped]:
+        with pytest.raises(InvalidTag):
+            decrypt(endpoint, blobs[endpoint.id], "v1")
+    with pytest.raises(InvalidTag):
+        decrypt(legacy, blobs[mapped.id], "v2")
+
+    # A subsequent snapshot with an invalid explicit row cannot emit a v1
+    # fallback, even though that destination still has a valid signing key.
+    EndpointDeliveryContract.objects.filter(endpoint=mapped).update(payload_format="invalid")
+    rejected = read_configuration(project.id, key)
+    assert rejected.disabled_reason == "A Go destination delivery contract is invalid."
+    assert rejected.delivery == ()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_delivery_projection_encrypts_configuration_and_applies_opt_out(
     staging_project, go_intake, monkeypatch
 ):
@@ -481,6 +543,51 @@ def test_prefixed_shopify_origin_requires_managed_edge(settings, monkeypatch):
         assert len(seen) == 2
 
 
+@pytest.mark.parametrize("path", ["", "/go/"])
+def test_shopify_reuses_managed_public_go_api_origin(settings, monkeypatch, path):
+    settings.CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+    project = SimpleNamespace(id=uuid4())
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    settings.GO_INBOUND_ORIGIN = ""
+    base = f"https://api-{uuid4()}.example.test" + path
+    settings.GO_EVENT_API_ORIGIN = base
+    calls = []
+    headers = {"X-Hookstride-Data-Plane": "go", "X-Hookstride-Managed-Ingress": "1"}
+
+    def edge(request):
+        calls.append(request)
+        return httpx.Response(404, headers=headers)
+
+    with httpx.Client(transport=httpx.MockTransport(edge)) as client:
+        monkeypatch.setattr(control_api, "_ingress_edge", client)
+        assert control_api.shopify_ingest_origin(SimpleNamespace(id=uuid4())) == ""
+        assert calls == []
+        assert control_api.shopify_ingest_origin(project) == base.rstrip("/")
+        assert len(calls) == 1
+        assert str(calls[0].url) == (
+            base.rstrip("/") + "/ingest/v1/00000000-0000-0000-0000-000000000000/"
+        )
+        assert calls[0].method == "POST" and not calls[0].content
+
+        # The event API alone is not evidence of inbound support.
+        settings.GO_EVENT_API_ORIGIN = f"https://api-{uuid4()}.example.test/go"
+        del headers["X-Hookstride-Managed-Ingress"]
+        assert control_api.shopify_ingest_origin(project) == ""
+
+
+def test_shopify_explicit_origin_has_precedence_over_public_api(settings, monkeypatch):
+    project = SimpleNamespace(id=uuid4())
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    settings.GO_EVENT_API_ORIGIN = "https://api.example.test/go"
+    monkeypatch.setattr(control_api, "_managed_ingress_reachable", lambda _: pytest.fail(
+        "An explicit origin must never fall back to the public event API"
+    ))
+    settings.GO_INBOUND_ORIGIN = "http://not-https.example.test"
+    assert control_api.shopify_ingest_origin(project) == ""
+    settings.GO_INBOUND_ORIGIN = "https://dedicated.example.test"
+    assert control_api.shopify_ingest_origin(project) == "https://dedicated.example.test"
+
+
 @pytest.mark.django_db(transaction=True)
 def test_only_go_pilot_advertises_public_event_api(staging_project, settings):
     go_project = staging_project()
@@ -565,7 +672,16 @@ def test_dashboard_managed_source_routes_only_through_go(
     monkeypatch.setenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", str(project.id))
     go, dsn = request.getfixturevalue("go_intake")
     settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
-    settings.GO_INBOUND_ORIGIN = "https://go-staging.example.test"
+    settings.GO_INBOUND_ORIGIN = ""
+    settings.GO_EVENT_API_ORIGIN = "https://go-staging.example.test/go"
+
+    def public_edge(probe_request):
+        assert probe_request.url.host == "go-staging.example.test"
+        return go.post(probe_request.url.path, content=probe_request.content)
+
+    edge_client = httpx.Client(transport=httpx.MockTransport(public_edge))
+    request.addfinalizer(edge_client.close)
+    monkeypatch.setattr(control_api, "_ingress_edge", edge_client)
 
     user = get_user_model().objects.create_user(username="go-inbound-developer")
     AccountMembership.objects.create(account=project.account, user=user, role="developer")
@@ -590,7 +706,7 @@ def test_dashboard_managed_source_routes_only_through_go(
         config["signing_secret"] = secret
     source = control.post(sources, config, format="json")
     assert source.status_code == 201, source.json()
-    assert source.json()["ingest_origin"] == settings.GO_INBOUND_ORIGIN
+    assert source.json()["ingest_origin"] == settings.GO_EVENT_API_ORIGIN
     assert source.json()["runtime"] == "go"
     if provider == "shopify":
         assert secret not in source.content.decode()

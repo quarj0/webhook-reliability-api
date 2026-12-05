@@ -2,6 +2,10 @@
 
 from django.core.exceptions import ImproperlyConfigured
 
+STAGING_API_HOST = "api-dev.hookstride.com"
+PRODUCTION_API_HOST = "api.hookstride.com"
+STAGING_FRONTEND_ORIGIN = "https://hookstride-dev.quarjoba.workers.dev"
+
 
 def catalog_defaults(*, revised=False):
     quota = 250_000 if revised else 100_000
@@ -35,3 +39,32 @@ def verify_dev_sandbox_key(secret):
         raise ImproperlyConfigured(
             "The revised dev billing catalog requires Paystack test mode or disabled checkout."
         )
+
+def is_isolated_staging_catalog_host(allowed_hosts):
+    hosts = {host.strip().lower().rstrip(".") for host in allowed_hosts}
+    return (
+        STAGING_API_HOST in hosts
+        and PRODUCTION_API_HOST not in hosts
+        and not any(host == "*" or host.startswith(".") for host in hosts)
+    )
+
+
+def staging_catalog_preview(*, allowed_hosts, frontend_origin, paystack_key, override, revised):
+    """Non-purchasable projection; never feeds live prices or entitlement checks."""
+    if (
+        frontend_origin != STAGING_FRONTEND_ORIGIN
+        or not is_isolated_staging_catalog_host(allowed_hosts)
+        or override
+        or revised
+    ):
+        return None
+    try:
+        verify_dev_sandbox_key(paystack_key)
+    except ImproperlyConfigured:
+        return None
+    free, offers = catalog_defaults(revised=True)
+    return {
+        "mode": "preview_only",
+        "default_event_quota": free,
+        "offers": offers,
+    }

@@ -17,10 +17,12 @@ from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.ingress.secrets import decrypt_secret, encrypt_secret
 from apps.webhooks.security import validate_public_webhook_url
 
-from .models import ProjectNotificationChannel
+from .models import ProjectAlertChannel, ProjectAlertChannelMode, ProjectNotificationChannel
+from .providers import PAGERDUTY_EVENTS_URL, PROVIDERS, provider_payload, provider_target
 from .transport import post_notification
 
 KINDS = ("slack", "webhook")
+FANOUT = "multi"
 PLAN_FEATURES = {"slack": "slack_alerts", "webhook": "custom_webhook_alerts"}
 
 
@@ -75,6 +77,8 @@ def seal_channel(project_id, revision, url, secret):
 
 
 def channel_defaults(project_id, owner_id):
+    if ProjectAlertChannelMode.objects.filter(project_id=project_id).exists():
+        return {"channel_kind": FANOUT}
     # Read the selected revision once at admission. Never reroute old work to
     # a newly configured URL, even if the previous request timed out.
     config = (
@@ -89,6 +93,19 @@ def channel_defaults(project_id, owner_id):
 
 
 def active_channel(outbox):
+    if outbox.channel_kind == FANOUT:
+        return False
+    if ProjectAlertChannelMode.objects.filter(project_id=outbox.project_id).exists():
+        rows = ProjectAlertChannel.objects.filter(
+            project_id=outbox.project_id, owner_id=outbox.owner_id,
+            kind=outbox.channel_kind, enabled=True,
+        )
+        if outbox.channel_kind == "email" and outbox.channel_revision is None:
+            return rows.exists()
+        if outbox.channel_kind in KINDS and outbox.channel_revision:
+            config = rows.filter(revision=outbox.channel_revision).select_related("project").first()
+            return config if config and config.kind in available_channels(config.project) else False
+        return False
     if outbox.channel_kind == "email" and outbox.channel_revision is None:
         return True
     if outbox.channel_kind not in KINDS or not outbox.channel_revision:
@@ -105,17 +122,35 @@ def send_external(outbox, message, *, kind):
     config = active_channel(outbox)
     if not config or config is True:
         raise RuntimeError("notification_channel_unavailable")
+    return send_configured_external(outbox, message, kind=kind, config=config)
+
+
+def send_configured_external(outbox, message, *, kind, config):
+    """Send a configuration already authorized and revision-pinned by its worker."""
     try:
         target = json.loads(decrypt_secret(
             config.ciphertext, aad(config.project_id, config.revision),
         ))
-        url = validate_target(config.kind, target["url"], resolve_dns=False)
+        if config.kind in PROVIDERS:
+            if config.kind == "pagerduty":
+                if target["url"] != PAGERDUTY_EVENTS_URL:
+                    raise ValueError("invalid notification destination")
+                target = provider_target(config.kind, {"routing_key": target["secret"]})
+            else:
+                target = provider_target(config.kind, {"url": target["url"]})
+            url = validate_public_webhook_url(target["url"], resolve_dns=False)
+        else:
+            url = validate_target(config.kind, target["url"], resolve_dns=False)
         stamp = str(int(time.time()))
         headers = {"Content-Type": "application/json"}
         if config.kind == "slack":
             # Disable Slack URL/media expansion and avoid raw event data.
             body = json.dumps({"text": message["subject"] + "\n" + message["text"],
                                "unfurl_links": False, "unfurl_media": False}).encode()
+        elif config.kind in PROVIDERS:
+            body = json.dumps(provider_payload(
+                config.kind, outbox, message, kind=kind, secret=target["secret"],
+            )).encode()
         else:
             secret = target["secret"]
             if not isinstance(secret, str) or len(secret) < 32:
@@ -138,5 +173,7 @@ def send_external(outbox, message, *, kind):
         )
         if not 200 <= status < 300:
             raise RuntimeError("notification_receiver_rejected")
-    except (ValueError, KeyError, TypeError, ImproperlyConfigured, httpx.HTTPError):
+    except (
+        ValueError, KeyError, TypeError, ValidationError, ImproperlyConfigured, httpx.HTTPError,
+    ):
         raise RuntimeError("notification_transport_failed") from None

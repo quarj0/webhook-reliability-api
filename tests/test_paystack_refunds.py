@@ -175,6 +175,48 @@ class RefundReconciliationTests(TestCase):
         self.assertFalse(refund.requires_review)
         self.assertEqual(refund.billing_record_id, self.record.pk)
 
+    @override_settings(HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG=True)
+    @patch("apps.billing.views._paystack")
+    def test_revised_catalog_refunds_verified_legacy_flex_using_only_recorded_grant(self, paystack):
+        paystack.side_effect = self.provider
+        self.assertIsNone(self.record.reserved_plan)
+        self.subscription.metadata = {"flex_credits": 28_000}
+        self.subscription.save(update_fields=["metadata"])
+        self.assertEqual(self.reconcile(), "processed")
+        self.assertEqual(self.reconcile(), "already")
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 18_000)
+        refund = BillingRefund.objects.get()
+        self.assertTrue(refund.entitlement_adjusted)
+        self.assertFalse(refund.requires_review)
+
+    def test_staging_preflight_only_marks_persisted_flex_grants_provable(self):
+        from apps.controlplane.management.commands.preview_staging_billing import (
+            _legacy_settled_refund_counts,
+        )
+
+        self.assertEqual(_legacy_settled_refund_counts(), {
+            "flex_with_recorded_grant": 1,
+            "without_authoritative_refund_terms": 0,
+        })
+        self.record.credits_granted = None
+        self.record.save(update_fields=["credits_granted"])
+        self.assertEqual(_legacy_settled_refund_counts(), {
+            "flex_with_recorded_grant": 0,
+            "without_authoritative_refund_terms": 1,
+        })
+
+    @override_settings(HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG=True)
+    @patch("apps.billing.views._paystack")
+    def test_revised_catalog_refund_does_not_guess_unrecorded_flex_grant(self, paystack):
+        paystack.side_effect = self.provider
+        self.record.credits_granted = None
+        self.record.save(update_fields=["credits_granted"])
+        self.assertEqual(self.reconcile(), "processed")
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 10_000)
+        self.assertTrue(BillingRefund.objects.get().requires_review)
+
     @patch("apps.billing.views._paystack")
     def test_full_flex_bulk_refund_reverses_only_its_original_grant(self, paystack):
         from apps.billing.purchase_terms import flex_purchase_terms, snapshot_plan
