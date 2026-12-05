@@ -12,8 +12,8 @@ Automatic replay is off by default. The Control API destination response include
 
 1. Apply Django migration `webhooks.0014_endpoint_auto_replay_epoch` **before**
    starting the new Go configuration sync. The sync's read-only Django source
-   role uses existing table-level SELECT on `webhooks_endpoint`. If an
-   installation grants SELECT per column instead, confirm it can also read
+   role needs only SELECT on `webhooks_endpoint`. Table-level SELECT covers
+   the new column. If an installation grants SELECT per column, confirm it can also read
    `auto_replay_epoch`; no source write privilege is needed.
 2. Run the Go build's additive `init-schema` before starting the new API or
    worker. In both app-repo Go staging Compose variants, PostgreSQL bootstraps
