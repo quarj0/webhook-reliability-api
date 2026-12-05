@@ -16,6 +16,7 @@ from apps.webhooks.models import Project
 from apps.webhooks.security import validate_public_webhook_url
 
 from .channels import aad, available_channels, seal_channel, validate_target
+from .entitlements import require_active_alert_rule
 from .models import (
     FailureAlertOutbox,
     FailureAlertPreference,
@@ -147,6 +148,7 @@ class ProjectAlertChannelKindView(ProjectAlertChannelsView):
             raise ValidationError({"detail": "Provide credentials for this notification channel."})
         if kind not in eligible_channels(project):
             raise ValidationError({"detail": "This notification channel is unavailable."})
+        require_active_alert_rule(project, request.user)
         url, secret = _credentials(kind, request.data)
         revision = uuid.uuid4()
         try:
@@ -157,6 +159,7 @@ class ProjectAlertChannelKindView(ProjectAlertChannelsView):
             Project.objects.select_for_update(no_key=True).get(pk=project.pk)
             if kind not in eligible_channels(project):
                 raise ValidationError({"detail": "This notification channel is unavailable."})
+            require_active_alert_rule(project, request.user)
             _upgrade(project, request.user)
             ProjectAlertChannel.objects.update_or_create(
                 project=project, owner=request.user, kind=kind,
@@ -174,8 +177,16 @@ class ProjectAlertChannelKindView(ProjectAlertChannelsView):
         enabled = request.data["enabled"]
         with transaction.atomic():
             Project.objects.select_for_update(no_key=True).get(pk=project.pk)
-            if enabled and kind not in eligible_channels(project):
-                raise ValidationError({"detail": "This notification channel is unavailable."})
+            if enabled:
+                if kind not in eligible_channels(project):
+                    raise ValidationError({"detail": "This notification channel is unavailable."})
+                require_active_alert_rule(project, request.user)
+            elif kind != "email" and not multi_mode(project.pk) and not (
+                ProjectNotificationChannel.objects.filter(
+                    project=project, owner=request.user, kind=kind,
+                ).exists()
+            ):
+                return _response(project, request.user)
             _upgrade(project, request.user)
             if kind == "email":
                 row, _ = ProjectAlertChannel.objects.get_or_create(

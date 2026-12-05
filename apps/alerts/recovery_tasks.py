@@ -17,6 +17,7 @@ from apps.events import go_history
 from apps.webhooks.models import Endpoint
 
 from .channels import FANOUT, active_channel, channel_defaults, send_external
+from .entitlements import paid_alert_plan
 from .fanout_worker import dispatch_due, reserve_alert
 from .models import (
     FailureAlertOutbox,
@@ -39,11 +40,17 @@ KINDS = frozenset({"circuit_opened", "circuit_closed", "delivery_recovered", "te
 MAX_NOTICE_AGE = timedelta(hours=12)
 
 
+def plan_allows_recovery(project):
+    return paid_alert_plan(project.account_id) and plan_feature_available(
+        project.account_id, "advanced_recovery",
+    )
+
+
 def available(project):
     return (
         settings.GO_RECOVERY_ALERTS_ENABLED
         and go_history.uses_go_history(project)
-        and plan_feature_available(project.account_id, "advanced_recovery")
+        and plan_allows_recovery(project)
     )
 
 
