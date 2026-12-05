@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,10 +21,11 @@ func runDestinationProbeServer() {
 	}
 	project := strings.ToLower(os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"))
 	token := os.Getenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN")
+	serviceToken := os.Getenv("HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN")
 	client := syntheticReceiverClient(proxy)
 	client.Timeout = 3 * time.Second
 	server := http.Server{
-		Addr: ":8088", Handler: destinationProbeRoutes(project, token, client),
+		Addr: ":8088", Handler: destinationProbeRoutes(project, token, serviceToken, client),
 		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
 		WriteTimeout: 6 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8 * 1024,
 	}
@@ -32,12 +34,13 @@ func runDestinationProbeServer() {
 	}
 }
 
-func destinationProbeRoutes(project, token string, client *http.Client) http.Handler {
+func destinationProbeRoutes(project, token, serviceToken string, client *http.Client) http.Handler {
 	ready := uuidPattern.MatchString(project) && strings.HasPrefix(token, "whdr_") &&
 		len(token) == len("whdr_")+64
 	digest := sha256.Sum256([]byte(token + "\x00" + project))
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/v1/destination-probes/{$}", bounded(make(chan struct{}, 4),
+	slots := make(chan struct{}, 4)
+	mux.HandleFunc("POST /api/v1/destination-probes/{$}", bounded(slots,
 		func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Hookstride-Data-Plane", "go")
 			if !ready {
@@ -51,7 +54,36 @@ func destinationProbeRoutes(project, token string, client *http.Client) http.Han
 			}
 			probeDestination(w, r, client)
 		}))
+	if validDestinationProbeServiceToken(serviceToken) {
+		expected := sha256.Sum256([]byte(serviceToken))
+		mux.HandleFunc("POST /api/v1/destination-probes/delegated/{$}", bounded(slots,
+			func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Hookstride-Data-Plane", "go")
+				scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+				given := sha256.Sum256([]byte(token))
+				if !ok || !strings.EqualFold(scheme, "Bearer") ||
+					!uuidPattern.MatchString(r.Header.Get("X-Hookstride-Project")) ||
+					subtle.ConstantTimeCompare(given[:], expected[:]) != 1 {
+					writeError(w, http.StatusUnauthorized, "invalid probe service credential")
+					return
+				}
+				probeDestination(w, r, client)
+			}))
+	}
 	return mux
+}
+
+func validDestinationProbeServiceToken(token string) bool {
+	const prefix = "whprobe_"
+	if !strings.HasPrefix(token, prefix) || len(token) != len(prefix)+64 {
+		return false
+	}
+	raw := token[len(prefix):]
+	if raw != strings.ToLower(raw) {
+		return false
+	}
+	_, err := hex.DecodeString(raw)
+	return err == nil
 }
 
 func probeDestination(w http.ResponseWriter, r *http.Request, client *http.Client) {

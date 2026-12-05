@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -21,7 +22,7 @@ func TestDestinationProbeRequiresTheConfiguredProjectAndKey(t *testing.T) {
 		requests++
 		return &http.Response{StatusCode: 204, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})}
-	handler := destinationProbeRoutes(project, token, client)
+	handler := destinationProbeRoutes(project, token, "", client)
 	for _, item := range []struct {
 		project, bearer string
 		status          int
@@ -87,5 +88,50 @@ func TestDestinationProbeUsesHeadAndRecognizesPostOnlyReceiver(t *testing.T) {
 			response.Status != status || response.Reachable != (status == 204 || status == 401 || status == 403 || status == 405) {
 			t.Fatalf("unexpected response for %d: %s", status, result.Body)
 		}
+	}
+}
+
+func TestDelegatedDestinationProbeCredentialAndTransportBoundary(t *testing.T) {
+	pilot := "00000000-0000-0000-0000-000000000001"
+	other := "00000000-0000-0000-0000-000000000002"
+	pilotKey := "whdr_" + strings.Repeat("a", 64)
+	service := "whprobe_" + strings.Repeat("b", 64)
+	requests := 0
+	client := syntheticReceiverClient(&url.URL{Scheme: "http", Host: "proxy.example.test:3128"})
+	client.Transport = probeTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.Method != http.MethodHead || r.Header.Get("Authorization") != "" ||
+			r.Header.Get("X-Hookstride-Project") != "" || r.URL.Hostname() != "example.com" {
+			t.Fatal("probe exposed private headers or changed request target")
+		}
+		return &http.Response{
+			StatusCode: http.StatusTemporaryRedirect,
+			Header:     http.Header{"Location": {"https://example.net/redirect"}},
+			Body:       io.NopCloser(strings.NewReader("")),
+		}, nil
+	})
+	handler := destinationProbeRoutes(pilot, pilotKey, service, client)
+	for _, item := range []struct {
+		path, key, project string
+		status             int
+	}{
+		{"/api/v1/destination-probes/delegated/", pilotKey, pilot, 401},
+		{"/api/v1/destination-probes/delegated/", service, "", 401},
+		{"/api/v1/destination-probes/", service, pilot, 401},
+		{"/go/api/v1/destination-probes/delegated/", service, other, 404},
+		{"/api/v1/destination-probes/delegated/", service, pilot, 200},
+		{"/api/v1/destination-probes/delegated/", service, other, 200},
+	} {
+		req := httptest.NewRequest(http.MethodPost, item.path, strings.NewReader(`{"url":"https://example.com/receiver"}`))
+		req.Header.Set("Authorization", "Bearer "+item.key)
+		req.Header.Set("X-Hookstride-Project", item.project)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != item.status || (res.Code == 200 && !strings.Contains(res.Body.String(), `"reachable":false`)) {
+			t.Fatalf("unexpected response: %d %s", res.Code, res.Body.String())
+		}
+	}
+	if requests != 2 {
+		t.Fatalf("expected two HEADs without redirects, got %d", requests)
 	}
 }
