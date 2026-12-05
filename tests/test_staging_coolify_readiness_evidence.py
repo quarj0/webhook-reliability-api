@@ -142,4 +142,4 @@ def test_coolify_transport_uses_fixed_https_origin_get_and_no_proxy(monkeypatch)
     assert request.get_method() == "GET"
     assert request.full_url == gate.ORIGIN + "/applications/example"
     assert build.call_args.args[0].proxies == {}
-    assert isinstance(build.call_args.args[1], gate.route.NoRedirect)
+    assert build.call_args.args[1] is gate.route.NoRedirect
