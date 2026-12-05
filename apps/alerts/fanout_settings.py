@@ -123,7 +123,7 @@ class ProjectAlertChannelsView(ControlPlaneAuthenticatedView):
         require_role(membership, AccountMembership.Role.OWNER)
         return project
 
-    @extend_schema(responses={200: dict})
+    @extend_schema(operation_id="control_project_alert_channels_list", responses={200: dict})
     def get(self, request, project_id):
         return _response(self._project(request, project_id), request.user)
 
@@ -133,7 +133,7 @@ class ProjectAlertChannelKindView(ProjectAlertChannelsView):
         if kind not in CHANNELS:
             raise ValidationError({"detail": "Unknown notification channel."})
 
-    @extend_schema(responses={200: dict})
+    @extend_schema(operation_id="control_project_alert_channel_retrieve", responses={200: dict})
     def get(self, request, project_id, kind):
         project = self._project(request, project_id)
         self._require_kind(kind)
