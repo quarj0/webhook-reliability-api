@@ -65,7 +65,9 @@ def verified_diff(before, after):
             raise ValueError("Invalid revision in staging range.")
         git("cat-file", "-e", rev + "^{commit}")
     git("merge-base", "--is-ancestor", before, after)
-    return git("diff", "--name-status", "-z", "--find-renames", "--no-ext-diff", before, after, "--")
+    return git(
+        "diff", "--name-status", "-z", "--find-renames", "--no-ext-diff", before, after, "--",
+    )
 
 
 def deployment_candidate(candidate, latest):
