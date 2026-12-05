@@ -162,7 +162,7 @@ export default function IntegrationsPage() {
                 <p>
                   Choose a standard envelope, a JSON representation of the
                   original payload, or bounded field mapping. Every destination
-                  gets an independent Hookstride signature.
+                  gets an independent Hookstride signature for the body it receives.
                 </p>
               </div>
             </div>
@@ -187,6 +187,7 @@ export default function IntegrationsPage() {
             </p>
             <div className="integration-links">
               <Link href="/docs#receive-webhooks">Receiver examples →</Link>
+              <Link href="/docs#delivery-recovery">Delivery troubleshooting →</Link>
               <Link href="/docs#provider-credentials">Credential setup →</Link>
               <a href="https://status.hookstride.com/">
                 Check service status →
