@@ -158,6 +158,8 @@ class ControlProjectSerializer(serializers.ModelSerializer):
     role = serializers.SerializerMethodField()
     subscription = ProjectSubscriptionSerializer(read_only=True)
     destination_reachability = serializers.SerializerMethodField()
+    destination_live_url_check = serializers.SerializerMethodField()
+    destination_reachability_required = serializers.SerializerMethodField()
     event_api_origin = serializers.SerializerMethodField()
     atomic_destination_contract = serializers.SerializerMethodField()
     workspace_plan_features = serializers.SerializerMethodField()
@@ -175,6 +177,8 @@ class ControlProjectSerializer(serializers.ModelSerializer):
             "role",
             "subscription",
             "destination_reachability",
+            "destination_live_url_check",
+            "destination_reachability_required",
             "event_api_origin",
             "atomic_destination_contract",
             "workspace_plan_features",
@@ -186,9 +190,19 @@ class ControlProjectSerializer(serializers.ModelSerializer):
         return role_map.get(str(obj.account_id))
 
     def get_destination_reachability(self, obj: Project) -> bool:
+        from apps.destinations.reachability import legacy_probe_enabled
+
+        return legacy_probe_enabled(obj)
+
+    def get_destination_live_url_check(self, obj: Project) -> bool:
         from apps.destinations.reachability import probe_enabled
 
         return probe_enabled(obj)
+
+    def get_destination_reachability_required(self, obj: Project) -> bool:
+        from apps.destinations.reachability import probe_required
+
+        return probe_required(obj)
 
     def get_atomic_destination_contract(self, obj: Project) -> bool:
         from apps.destinations.capabilities import atomic_destination_contract_available
