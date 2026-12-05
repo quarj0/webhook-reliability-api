@@ -1877,6 +1877,9 @@ code {
   margin: 0;
   min-inline-size: 0;
 }
+.delivery-alerts-channel-access[data-channel-settings="read-only"] .delivery-alerts-config {
+  display: none;
+}
 .delivery-alerts-more > summary {
   color: var(--ink);
   cursor: pointer;

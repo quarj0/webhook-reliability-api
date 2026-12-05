@@ -43,9 +43,7 @@ test("workspace notification budget supports optional caps and over-limit snapsh
     assert.equal(parseWorkspaceNotificationBudget(bad), null);
 });
 
-test("the saved hourly limit is rendered as one accessible radio group", () => {
-  const React = require("react");
-  const { renderToStaticMarkup } = require("react-dom/server");
+function loadFailureSettings(hooks, fetchImpl) {
   const policySource = readFileSync(new URL("../../src/lib/alert-rule-policy.ts", import.meta.url), "utf8");
   const policyModule = { exports: {} };
   vm.runInNewContext(ts.transpileModule(policySource, { compilerOptions: {
@@ -64,17 +62,26 @@ test("the saved hourly limit is rendered as one accessible radio group", () => {
   vm.runInNewContext(result, {
     exports: loaded.exports,
     module: loaded,
+    fetch: fetchImpl,
     require: name => {
+      if (name === "react" && hooks) return hooks;
       if (name === "@/lib/alert-allowance") return m.exports;
       if (name === "@/lib/alert-rule-policy") return policyModule.exports;
       if (name === "@/components/recovery-alert-settings") return { RecoveryAlertSettings: () => null };
       if (name === "@/lib/notification-credits") return { parseNotificationCredits: () => null };
-      if (name === "@/lib/bounded-backend-read" || name === "react-hot-toast") return {};
+      if (name === "@/lib/bounded-backend-read") return {};
+      if (name === "react-hot-toast") return { __esModule: true, default: { success() {}, error() {} } };
       if (name === "next/link") return "a";
       return require(name);
     },
   });
-  const { FailureAlertSettings } = loaded.exports;
+  return loaded.exports.FailureAlertSettings;
+}
+
+test("the saved hourly limit is rendered as one accessible radio group", () => {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const FailureAlertSettings = loadFailureSettings();
   const paid = { tier: "paid", max_alerts_per_hour: 5, recovery: true, recovery_available: false, channels: ["email"], settings_enabled: true };
   const render = initial => renderToStaticMarkup(React.createElement(FailureAlertSettings, {
     projectId: "fixture", channelSettings: React.createElement("button", { type: "button" }, "Connect Webhook"),
@@ -116,4 +123,69 @@ test("the saved hourly limit is rendered as one accessible radio group", () => {
   const malformedRule = render({ enabled: "false", alerts_per_hour: 3, alert_entitlements: { ...paid, settings_enabled: false } });
   assert.match(malformedRule, /Alert settings could not be confirmed/);
   assert.doesNotMatch(malformedRule, /role="switch" aria-label="Failure alerts"|See plans/);
+});
+
+test("rule writes temporarily lock the same channel editor, and both-off keeps it read-only", async () => {
+  const React = require("react");
+  function find(node, matches) {
+    if (!node) return undefined;
+    if (Array.isArray(node)) return node.map(child => find(child, matches)).find(Boolean);
+    if (!React.isValidElement(node)) return undefined;
+    return matches(node) ? node : find(node.props.children, matches);
+  }
+  for (const recoveryOn of [true, false]) {
+    // A minimal hook runner lets us inspect React reconciliation identity across
+    // the actual asynchronous rule write without adding a DOM test dependency.
+    const memory = [];
+    let cursor = 0;
+    const hooks = {
+      useState(initial) {
+        const pos = cursor++;
+        if (!(pos in memory)) memory[pos] = initial;
+        return [memory[pos], value => { memory[pos] = typeof value === "function" ? value(memory[pos]) : value; }];
+      },
+      useRef(initial) {
+        const pos = cursor++;
+        if (!(pos in memory)) memory[pos] = { current: initial };
+        return memory[pos];
+      },
+    };
+    let settle;
+    const pending = new Promise(resolve => { settle = resolve; });
+    const FailureAlertSettings = loadFailureSettings(hooks, () => pending);
+    const policy = {
+      tier: "paid", max_alerts_per_hour: 5, recovery: true, recovery_available: true,
+      channels: ["email", "webhook"], settings_enabled: true,
+    };
+    const channel = React.createElement("div", null, "Owner's saved webhook choice and open editor");
+    const initial = { enabled: true, recipient_email: "owner@example.test", max_alerts_per_hour: 5,
+      alerts_per_hour: 2, pending_last_24h: 0, suppressed_last_24h: 0, alert_entitlements: policy };
+    const render = () => {
+      cursor = 0;
+      return FailureAlertSettings({
+        projectId: "fixture", initial, channelSettings: channel, recoveryKind: "ready",
+        initialRecovery: { enabled: recoveryOn, recipient_email: "owner@example.test", history_gap: false },
+      });
+    };
+    const getGate = tree => find(tree, node => node.type === "fieldset" && node.props["aria-label"] === "Notification channel settings");
+    const ready = render();
+    const gate = getGate(ready);
+    assert.equal(gate.props.disabled, false);
+    find(ready, node => node.props["aria-label"] === "Failure alerts").props.onClick();
+    const checking = getGate(render());
+    assert.equal(checking.props.disabled, true);
+    assert.equal(checking.props["data-channel-settings"], "checking");
+    assert.equal(checking.key, gate.key);
+    assert.equal(checking.props.children, gate.props.children);
+
+    settle({ ok: true, json: async () => ({
+      ...initial, enabled: false, alert_entitlements: { ...policy, settings_enabled: recoveryOn },
+    }) });
+    await new Promise(resolve => setImmediate(resolve));
+    const finished = getGate(render());
+    assert.equal(finished.key, gate.key);
+    assert.equal(finished.props.children, gate.props.children);
+    assert.equal(finished.props.disabled, !recoveryOn);
+    assert.equal(finished.props["data-channel-settings"], recoveryOn ? "editable" : "read-only");
+  }
 });

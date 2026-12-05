@@ -280,8 +280,8 @@ export function FailureAlertSettings({
           <div><h2 id="free-channel-heading">Channels</h2><p className="muted">Email · verified workspace owner</p></div>
           <span className="pill">{editable ? "Failure alerts only" : "Read-only"}</span>
         </div>
-      </section> : channelSettings && <fieldset key={editable ? "channel-enabled" : "channel-read-only"}
-        className="delivery-alerts-channel-access" aria-label="Notification channel settings" disabled={!editable}>
+      </section> : channelSettings && <fieldset className="delivery-alerts-channel-access" aria-label="Notification channel settings" disabled={!editable}
+        data-channel-settings={rulePending ? "checking" : editable ? "editable" : "read-only"}>
         {channelSettings}
       </fieldset>}
       <details className="integration-card delivery-alerts-more">
