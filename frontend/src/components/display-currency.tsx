@@ -99,7 +99,7 @@ export function DisplayCurrencyProvider({ children }: { children: ReactNode }) {
     </CurrencyContext.Provider>
   );
 }
-function useDisplayCurrency() {
+export function useDisplayCurrency() {
   const value = useContext(CurrencyContext);
   if (!value) throw new Error("Display currency provider missing");
   return value;

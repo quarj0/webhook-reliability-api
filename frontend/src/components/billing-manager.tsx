@@ -5,8 +5,9 @@ import {
   CurrencyControls,
   DisplayCurrencyProvider,
   DisplayPrice,
+  useDisplayCurrency,
 } from "@/components/display-currency";
-import { formatMoney } from "@/lib/display-currency";
+import { displayPrice, formatMoney } from "@/lib/display-currency";
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { parseNotificationCredits } from "@/lib/notification-credits";
@@ -80,6 +81,7 @@ function BillingManagerContent({
   reference,
   projectLabel,
 }: BillingManagerProps) {
+  const { currency, rates } = useDisplayCurrency();
   const [busy, setBusy] = useState(false);
   const [quoteStale, setQuoteStale] = useState(false);
   const quoteVerified = initial.plan_quote_verification === true;
@@ -558,12 +560,13 @@ function BillingManagerContent({
                         disabled={busy || quoteStale || renewalPending}
                         onChange={(event) => setSelectedBundles(Number(event.target.value))}
                       >
-                        {Array.from({ length: flexMax }, (_, index) => index + 1).map((count) => (
-                          <option key={count} value={count}>
-                            {money(plan.currency, Math.round(plan.amount_major * 100) * count)} ·{" "}
-                            {(count * plan.credits_per_purchase).toLocaleString("en-GB")} credits
-                          </option>
-                        ))}
+                        {Array.from({ length: flexMax }, (_, index) => index + 1).map((count) => {
+                          const exactTotal = Math.round(plan.amount_major * 100) * count / 100;
+                          const display = displayPrice(exactTotal, plan.currency, currency, rates);
+                          const price = (display.estimated ? "≈ " : "") + formatMoney(display.currency, display.amount);
+                          const credits = (count * plan.credits_per_purchase).toLocaleString("en-GB");
+                          return <option key={count} value={count}>{`${price} · ${credits} credits`}</option>;
+                        })}
                       </select>
                     </label>
                     <small className="workspace-muted">One payment. Unused credits carry forward.</small>
