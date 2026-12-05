@@ -26,3 +26,22 @@ test("dated estimates preserve settlement and never invent rates", () => {
   assert.equal(displayPrice(0, "GHS", "EUR", null).amount, 0);
   for (const invalid of [{ ...feed, base_code: "USD" }, { ...feed, time_last_update_unix: (now - 73 * 3600_000) / 1000 }, { ...feed, time_last_update_unix: (now + 2 * 3600_000) / 1000 }, { ...feed, rates: { GHS: 1, USD: Infinity, EUR: 0.07 } }, { ...feed, rates: { GHS: 1, USD: 0 } }]) assert.equal(parseDisplayRates(invalid, now), null);
 });
+
+test("payment history follows the selected currency without changing the recorded charge", () => {
+  const rates = parseDisplayRates(feed, now);
+  const record = Object.freeze({ currency: "GHS", amount_minor: 9900 });
+  const show = (selected, conversion = rates) =>
+    currency.paymentHistoryDisplay(record.amount_minor, record.currency, selected, conversion);
+  assert.deepEqual(show("USD"), { label: "≈ USD 7.92", estimated: true });
+  assert.deepEqual(show("EUR"), { label: "≈ EUR 6.93", estimated: true });
+  assert.deepEqual(show("GHS"), { label: "GHS 99.00", estimated: false });
+  assert.deepEqual(show("EUR", null), show("GHS"));
+  assert.equal(record.amount_minor, 9900);
+  assert.equal(record.currency, "GHS");
+  assert.deepEqual(currency.paymentHistoryDisplay(9900, "EUR", "USD", rates), {
+    label: "EUR 99.00", estimated: false,
+  });
+  assert.deepEqual(currency.paymentHistoryDisplay(0, "GHS", "EUR", rates), {
+    label: "GHS 0.00", estimated: false,
+  });
+});
