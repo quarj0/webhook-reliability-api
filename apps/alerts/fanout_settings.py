@@ -18,10 +18,12 @@ from apps.webhooks.security import validate_public_webhook_url
 from .channels import aad, available_channels, seal_channel, validate_target
 from .models import (
     FailureAlertOutbox,
+    FailureAlertPreference,
     ProjectAlertChannel,
     ProjectAlertChannelMode,
     ProjectNotificationChannel,
     RecoveryAlertOutbox,
+    RecoveryAlertPreference,
 )
 from .providers import PROVIDERS, provider_target
 
@@ -51,7 +53,16 @@ def _upgrade(project, owner):
             revision=prior.revision, ciphertext=prior.ciphertext,
         )
     else:
-        ProjectAlertChannel.objects.create(project=project, owner=owner, kind="email", enabled=True)
+        # Failure and recovery opt-ins may belong to different verified owners.
+        # Preserve the previous email default for each, even if someone else edits a channel.
+        owner_ids = {owner.pk}
+        for pref in (FailureAlertPreference, RecoveryAlertPreference):
+            saved = pref.objects.filter(project=project).values_list("owner_id", flat=True)
+            owner_ids.update(saved)
+        ProjectAlertChannel.objects.bulk_create([
+            ProjectAlertChannel(project=project, owner_id=owner_id, kind="email", enabled=True)
+            for owner_id in owner_ids
+        ])
 
 
 def _snapshot(project, owner):

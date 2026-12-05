@@ -101,7 +101,7 @@ def _authorize(delivery, parent):
 
 def _aggregate(parent):
     """Activity counts logical alerts, not the number of recipients."""
-    parent = type(parent).objects.select_for_update().get(pk=parent.pk)
+    # Caller holds the logical parent row before touching a child delivery.
     field = "failure" if isinstance(parent, FailureAlertOutbox) else "recovery"
     filters = {field: parent}
     deliveries = AlertChannelDelivery.objects.filter(**filters)
@@ -143,8 +143,19 @@ def dispatch_due(*, recovery_project_id=None):
                  else {"failure__isnull": False})
     ids = list(AlertChannelDelivery.objects.filter(due | stale, **selection)
                .order_by("created_at", "id").values_list("id", flat=True)[:MAX_BATCH])
+    parent_model = RecoveryAlertOutbox if recovery_project_id else FailureAlertOutbox
+    parent_fk = "recovery_id" if recovery_project_id else "failure_id"
     for delivery_id in ids:
+        parent_id = AlertChannelDelivery.objects.filter(pk=delivery_id).values_list(
+            parent_fk, flat=True,
+        ).first()
+        if parent_id is None:
+            continue
         with transaction.atomic():
+            # Parent first, consistent with global alert opt-out and cascading deletion.
+            parent = parent_model.objects.select_for_update().filter(pk=parent_id).first()
+            if parent is None:
+                continue
             delivery = (
                 AlertChannelDelivery.objects.select_for_update().filter(pk=delivery_id).first()
             )
@@ -157,7 +168,6 @@ def dispatch_due(*, recovery_project_id=None):
                 or delivery.next_attempt_at and delivery.next_attempt_at > now
             ):
                 continue
-            parent = delivery.recovery if recovery_project_id else delivery.failure
             if _authorize(delivery, parent) is None:
                 _finish(delivery, parent, status=Status.SUPPRESSED)
                 continue
@@ -199,6 +209,9 @@ def dispatch_due(*, recovery_project_id=None):
                     status = Status.PENDING
                     delay = (30, 120, 600, 3600)[min(delivery.attempts - 1, 3)]
         with transaction.atomic():
+            parent = parent_model.objects.select_for_update().filter(pk=parent_id).first()
+            if parent is None:
+                continue
             current = AlertChannelDelivery.objects.select_for_update().filter(
                 pk=delivery_id, lease_id=claim,
             ).first()

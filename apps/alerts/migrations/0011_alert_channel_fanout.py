@@ -5,6 +5,14 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+def guard_reverse(apps, schema_editor):
+    alias = schema_editor.connection.alias
+    if apps.get_model("alerts", "ProjectAlertChannelMode").objects.using(alias).exists():
+        raise RuntimeError("Cannot roll back while independent alert settings exist.")
+    if apps.get_model("alerts", "AlertChannelDelivery").objects.using(alias).exists():
+        raise RuntimeError("Alert delivery history cannot be dropped during rollback.")
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("alerts", "0010_failure_issue_mutes"),
@@ -101,4 +109,5 @@ class Migration(migrations.Migration):
                 )],
             },
         ),
+        migrations.RunPython(migrations.RunPython.noop, guard_reverse),
     ]

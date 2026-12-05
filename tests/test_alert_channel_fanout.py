@@ -166,3 +166,26 @@ class AlertChannelFanoutTests(TestCase):
             post.assert_not_called()
         delivery = AlertChannelDelivery.objects.get(failure__event=event)
         self.assertEqual(delivery.status, "suppressed")
+
+    def test_owner_change_does_not_silently_disable_the_existing_email_recipient(self):
+        second = get_user_model().objects.create_user(
+            username="other-owner@example.net", email="other-owner@example.net",
+        )
+        AccountMembership.objects.create(
+            account=self.project.account, user=second, role=AccountMembership.Role.OWNER,
+        )
+        UserMFA.objects.create(
+            user=second, encrypted_secret="test-only", confirmed_at=timezone.now(),
+        )
+        _, raw = ControlToken.issue(
+            user=second, name="Tests", expires_at=timezone.now() + timedelta(hours=1),
+            mfa_verified=True,
+        )
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + raw)
+        self.configure_discord()
+        self.set_enabled("discord", True)
+        event = self.failed_event()
+        self.assertTrue(queue_failure(event.pk))
+        delivery = AlertChannelDelivery.objects.get(failure__event=event)
+        self.assertEqual(delivery.channel_kind, "email")
+        self.assertEqual(delivery.failure.owner, self.owner)
