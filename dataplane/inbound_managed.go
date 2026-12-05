@@ -14,19 +14,33 @@ import (
 )
 
 type managedInboundSources struct {
-	db      *pgxpool.Pool
-	project string
-	cipher  cipher.AEAD
+	db           *pgxpool.Pool
+	project      string
+	cipher       cipher.AEAD
+	commissioned bool
 }
 
 func configureManagedInbound(db *pgxpool.Pool, project, encodedKey string) (*managedInboundSources, error) {
 	if encodedKey == "" {
 		return nil, nil
 	}
-	key, err := base64.StdEncoding.Strict().DecodeString(encodedKey)
 	project = strings.ToLower(project)
-	if err != nil || len(key) != 32 || !uuidPattern.MatchString(project) {
+	if !uuidPattern.MatchString(project) {
 		return nil, errors.New("managed inbound requires a staging project and a base64-encoded 32-byte key")
+	}
+	return newManagedInbound(db, project, encodedKey, false)
+}
+
+// The commissioned receiver is not selected by singleton startup. Its mode
+// requires a separate ownership controller; an active project is not a grant.
+func newCommissionedManagedInbound(db *pgxpool.Pool, encodedKey string) (*managedInboundSources, error) {
+	return newManagedInbound(db, "", encodedKey, true)
+}
+
+func newManagedInbound(db *pgxpool.Pool, project, encodedKey string, commissioned bool) (*managedInboundSources, error) {
+	key, err := base64.StdEncoding.Strict().DecodeString(encodedKey)
+	if err != nil || len(key) != 32 {
+		return nil, errors.New("managed inbound requires a base64-encoded 32-byte key")
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -36,18 +50,33 @@ func configureManagedInbound(db *pgxpool.Pool, project, encodedKey string) (*man
 	if err != nil {
 		return nil, err
 	}
-	return &managedInboundSources{db: db, project: project, cipher: aead}, nil
+	return &managedInboundSources{db: db, project: project, cipher: aead, commissioned: commissioned}, nil
 }
 
 func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSource, bool, error) {
 	var source inboundSource
 	var snapshot []byte
-	err := s.db.QueryRow(ctx, `
+	project := s.project
+	var activation string
+	var err error
+	if s.commissioned {
+		err = s.db.QueryRow(ctx, `
+			SELECT c.project_id::text, a.activation_id::text, c.config
+			FROM hookstride_data.inbound_source_configs c
+			JOIN hookstride_data.projects p ON p.id = c.project_id
+			JOIN hookstride_data.managed_inbound_authority a ON a.project_id = p.id
+			WHERE c.id = $1 AND p.active
+			  AND c.expires_at > statement_timestamp()
+			  AND p.config_expires_at > statement_timestamp()
+			  AND a.expires_at > statement_timestamp()`, id).Scan(&project, &activation, &snapshot)
+	} else {
+		err = s.db.QueryRow(ctx, `
 		SELECT c.config FROM hookstride_data.inbound_source_configs c
 		JOIN hookstride_data.projects p ON p.id = c.project_id
 		WHERE c.id = $1 AND c.project_id = $2 AND p.active
 		  AND c.expires_at > statement_timestamp()
-		  AND p.config_expires_at > statement_timestamp()`, id, s.project).Scan(&snapshot)
+		  AND p.config_expires_at > statement_timestamp()`, id, project).Scan(&snapshot)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return source, false, nil
 	}
@@ -59,10 +88,10 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	if len(snapshot) < nonceSize+s.cipher.Overhead() {
 		return source, false, invalid
 	}
-	aad := []byte("hookstride:go-inbound:v1:" + s.project + ":" + id)
+	aad := []byte("hookstride:go-inbound:v1:" + project + ":" + id)
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
-		source.ID != id || source.Project != s.project || len(source.Secret) < 16 ||
+		source.ID != id || source.Project != project || len(source.Secret) < 16 ||
 		(source.Provider != "custom" && (source.Provider != "shopify" || len(source.Routes) == 0)) {
 		return inboundSource{}, false, invalid
 	}
@@ -75,5 +104,6 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 		return inboundSource{}, false, invalid
 	}
 	source.snapshot = snapshot
+	source.activation = activation
 	return source, true, nil
 }

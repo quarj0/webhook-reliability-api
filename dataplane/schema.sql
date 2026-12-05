@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS hookstride_data.inbound_source_configs (
 CREATE INDEX IF NOT EXISTS inbound_source_configs_project_idx
     ON hookstride_data.inbound_source_configs(project_id);
 
+-- This table is empty until a trusted ownership controller commissions a project.
+-- Routine config sync cannot grant ownership. After expiry or revocation a new
+-- activation ID is required, so work from an older lease stays fenced.
+CREATE TABLE IF NOT EXISTS hookstride_data.managed_inbound_authority (
+    project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
+    activation_id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+    expires_at timestamptz NOT NULL CHECK (isfinite(expires_at))
+);
+
 CREATE TABLE IF NOT EXISTS hookstride_data.api_keys (
     digest bytea PRIMARY KEY CHECK (octet_length(digest) = 32),
     project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),

@@ -23,7 +23,7 @@ type inboundReply struct {
 }
 
 func (g *groupedIntake) acceptInbound(ctx context.Context, source inboundSource, msg inboundMessage) (inboundResult, error) {
-	if source.snapshot == nil || len(msg.Destinations) != 1 {
+	if source.snapshot == nil || source.activation != "" || len(msg.Destinations) != 1 {
 		return g.postgresStore.acceptInbound(ctx, source, msg)
 	}
 	route := managedRoute{source.Project, source.ID, string(source.snapshot), msg.Destinations[0]}
