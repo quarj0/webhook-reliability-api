@@ -16,6 +16,7 @@ TEST_KEY = "sk_test_fixture_never_print"
 
 @override_settings(
     ALLOWED_HOSTS=["api-dev.hookstride.com"],
+    HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride-dev.quarjoba.workers.dev",
     CONTROL_DEFAULT_EVENT_QUOTA=1_000,
     HOOKSTRIDE_FREE_PLAN={"monthly_event_quota": 1_000},
     HOOKSTRIDE_DIRECT_PLANS=catalog_defaults()[1],
@@ -25,10 +26,14 @@ TEST_KEY = "sk_test_fixture_never_print"
     PAYSTACK_SECRET_KEY=TEST_KEY,
 )
 class StagingBillingPreviewTests(SimpleTestCase):
-    def preview(self, override="", legacy=0):
+    def preview(self, override="", legacy=0, legacy_refunds=0):
         with (
             patch.dict("os.environ", {"BILLING_PLANS_JSON": override}),
             patch(COMMAND + "._unsettled_legacy_count", return_value=legacy),
+            patch(COMMAND + "._legacy_settled_refund_counts", return_value={
+                "flex_with_recorded_grant": 1,
+                "without_authoritative_refund_terms": legacy_refunds,
+            }),
             patch("apps.billing.views._paystack") as provider,
         ):
             output = call_command("preview_staging_billing", stdout=StringIO())
@@ -59,6 +64,19 @@ class StagingBillingPreviewTests(SimpleTestCase):
         self.assertEqual(report["paystack_key_mode"], "live")
         self.assertNotIn("sk_live_fixture_never_print", json.dumps(report))
         self.assertEqual(len(report["local_blockers"]), 3)
+
+    @override_settings(
+        HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com",
+        HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED=False,
+    )
+    def test_preflight_blocks_unsafe_changes_without_showing_payment_references(self):
+        report = self.preview(legacy_refunds=2)
+        self.assertEqual(report["historical_unsnapshotted_settled"], {
+            "flex_with_recorded_grant": 1,
+            "without_authoritative_refund_terms": 2,
+        })
+        self.assertEqual(len(report["local_blockers"]), 3)
+        self.assertFalse(report["provider_mode_verified"])
 
     def test_refuses_production_and_wildcard_before_reading_records(self):
         for hosts in (["api.hookstride.com"], ["api-dev.hookstride.com", "*"]):
