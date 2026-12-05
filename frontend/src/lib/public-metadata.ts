@@ -19,7 +19,8 @@ export function publicMetadata(
     ? title
     : title + " — Hookstride";
   return {
-    title,
+    // Use the same complete title even when the renderer does not apply a layout template.
+    title: { absolute: previewTitle },
     description,
     alternates: { canonical: path },
     openGraph: {

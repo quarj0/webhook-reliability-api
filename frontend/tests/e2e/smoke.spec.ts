@@ -248,7 +248,7 @@ test("native documentation pages are available without a session", async ({
 }) => {
   await page.goto("/docs");
   await expect(
-    page.getByRole("heading", { name: /Every event/ }),
+    page.getByRole("heading", { name: "Webhook documentation", level: 1 }),
   ).toBeVisible();
   await expect(
     page.locator(
@@ -457,7 +457,7 @@ test("production docs visual framework remains accessible and theme survives nav
     .evaluate((element) => getComputedStyle(element).fontFamily);
   expect(headingFont).toContain("Space Grotesk");
   await expect(
-    page.getByRole("heading", { name: /Every event/ }),
+    page.getByRole("heading", { name: "Webhook documentation", level: 1 }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await page.goto("/docs/reference");
