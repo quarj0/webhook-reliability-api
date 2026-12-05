@@ -34,7 +34,7 @@ const providers = [
     name: "Shopify",
     verification: "App signing secret · HMAC-SHA256 (Base64)",
     guidance:
-      "Create a Shopify connection with an active destination, use your Shopify app signing secret, and register the source URL shown in the dashboard. Available where Shopify ingress is enabled.",
+      "Check for Shopify in your project’s Connections. If available, choose an active destination, enter your Shopify app signing secret, and register the webhook URL Hookstride gives you in Shopify.",
   },
   {
     name: "Custom HMAC",
@@ -58,12 +58,12 @@ export default function IntegrationsPage() {
           </p>
           <p className="integration-lead">
             Hookstride also supports incoming connections for Stripe, Paystack,
-            GitHub, Shopify and custom HMAC senders. Configure a connection to route
+            GitHub and custom HMAC senders. Configure a connection to route
             verified events by type, exact match or trusted reference to one or
             more destinations. The outgoing API works independently of incoming
-            connections. Shopify uses event subscription routing where its ingress
-            is enabled. Exact field matching and delivery formats depend on
-            the source and destination capabilities available in your project.
+            connections. Check your project’s Connections page for Shopify
+            availability. Exact field matching and delivery formats depend on
+            the source and destination.
           </p>
           <div
             className="integration-choices"
@@ -213,9 +213,9 @@ export default function IntegrationsPage() {
               notify multiple project destinations in one atomic submission;
               each destination consumes one event allowance unit. Incoming
               routing rules and field mapping remain deliberately constrained.
-              Feature availability and destination limits depend on your
-              project and deployment. Shopify uses event subscriptions;
-              Custom connections expose JSON conditions only when their source advertises the capability.
+              Your project determines which features and destination limits
+              apply. If Shopify is available, it uses event subscriptions.
+              JSON conditions are available on supported Custom connections.
             </p>
           </section>
 
