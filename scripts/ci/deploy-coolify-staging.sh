@@ -34,16 +34,13 @@ read_api() (
   fi
   cat -- "$response_file"
 )
-latest_backend_revision() {
-  read_api "verify the backend-dev revision" --header "Authorization: Bearer $GH_TOKEN" \
-    --header "Accept: application/vnd.github+json" \
-    "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/branches/backend-dev" | jq -er '.commit.sha'
-}
-latest="$(latest_backend_revision)"
-if [[ "$latest" != "$GITHUB_SHA" ]]; then
+classifier="$(dirname -- "${BASH_SOURCE[0]}")/classify-staging-deploy.py"
+candidate_status="$(python3 "$classifier" approve-candidate)"
+if [[ "$candidate_status" == superseded ]]; then
   echo "::notice::Skipping stale $target staging commit."
   exit 0
 fi
+[[ "$candidate_status" == current ]]
 
 if [[ "$target" == django ]]; then
   uuid=axsrfycxktwbug2rufla5wyh
@@ -127,11 +124,12 @@ if [[ "$target" == go ]]; then
   unset app
 fi
 
-latest="$(latest_backend_revision)"
-if [[ "$latest" != "$GITHUB_SHA" ]]; then
+candidate_status="$(python3 "$classifier" approve-candidate)"
+if [[ "$candidate_status" == superseded ]]; then
   echo "::notice::Skipping stale $target staging commit before deployment."
   exit 0
 fi
+[[ "$candidate_status" == current ]]
 if ! response="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 90 --request POST "${headers[@]}" "$api/deploy?uuid=$uuid")"; then
   echo "::error::Could not confirm the $target staging deployment trigger. Check Coolify before retrying."
   exit 1

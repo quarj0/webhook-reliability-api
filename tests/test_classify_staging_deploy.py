@@ -1,0 +1,132 @@
+import importlib.util
+import subprocess
+from pathlib import Path
+
+import pytest
+
+PATH = Path(__file__).parents[1] / "scripts/ci/classify-staging-deploy.py"
+SPEC = importlib.util.spec_from_file_location("classify_staging_deploy", PATH)
+classifier = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(classifier)
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        [b".github/workflows/backend-dev-ci.yml", b"scripts/ci/classify-staging-deploy.py",
+         b"tests/test_classify_staging_deploy.py", b".github/workflows/ci.yml",
+         b"scripts/ci/deploy-coolify-staging.sh", b"tests/test_coolify_staging_pin.py"],
+        [b"scripts/staging_traefik_release.py", b"tests/test_staging_traefik_release.py"],
+        [b"scripts/staging_tcp_drain_evidence.py", b"tests/test_staging_tcp_drain_evidence.py"],
+    ],
+)
+def test_guard_and_both_tooling_prs_skip_deploy(paths):
+    assert classifier.classify(b"".join(b"M\0" + path + b"\0" for path in paths)) == "tooling"
+
+
+def test_runtime_and_mixed_changes_still_deploy():
+    assert classifier.classify(b"M\0apps/webhooks/models.py\0") == "runtime"
+    assert classifier.classify(
+        b"A\0scripts/staging_traefik_release.py\0D\0docker-compose.coolify.staging.yml\0"
+    ) == "runtime"
+    assert classifier.classify(b"M\0scripts/staging_traefik_release.py\n\xff\0") == "runtime"
+
+
+@pytest.mark.parametrize("invalid", [
+    b"", b"M\0", b"M\0somefile", b"R100\0a\0b\0", b"T\0a\0", b"M\0a\0D\0a\0",
+])
+def test_ambiguity_never_yields_a_deploy_classification(invalid):
+    with pytest.raises(ValueError):
+        classifier.classify(invalid)
+
+
+def test_real_git_diff_uses_tree_not_commits_array_or_merge_shape(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        result = subprocess.run(("git", *args), check=True, capture_output=True)
+        return result.stdout.strip().decode()
+
+    git("init", "-b", "backend-dev")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    runtime = Path("app.py")
+    runtime.write_text("first")
+    git("add", ".")
+    git("commit", "-m", "base")
+    before = git("rev-parse", "HEAD")
+
+    operator = Path("scripts/staging_api_release.py")
+    operator.parent.mkdir()
+    operator.write_text("operator tool")
+    git("add", ".")
+    git("commit", "-m", "tooling squash")
+    tooling = git("rev-parse", "HEAD")
+    event = {"before": before, "after": tooling, "ref": classifier.REF, "forced": False,
+             "commits": []}
+    assert classifier.classify_push(event, tooling, classifier.REF) == "tooling"
+
+    runtime.write_text("change")
+    weird_runtime = Path("file with\ttab\nand newline")
+    weird_runtime.write_text("another change")
+    git("add", ".")
+    git("commit", "-m", "runtime")
+    after = git("rev-parse", "HEAD")
+    assert classifier.classify_push({**event, "after": after}, after, classifier.REF) == "runtime"
+    for invalid in ({"before": "0" * 40}, {"after": tooling}, {"forced": True},
+                    {"ref": "refs/heads/main"}, {"before": after}):
+        with pytest.raises(ValueError):
+            classifier.classify_push({**event, "after": after, **invalid}, after, classifier.REF)
+
+    git("mv", str(operator), "scripts/staging_traefik_release.py")
+    git("commit", "-m", "rename")
+    rename = git("rev-parse", "HEAD")
+    with pytest.raises(ValueError):
+        renamed_event = {**event, "before": after, "after": rename}
+        classifier.classify_push(renamed_event, rename, classifier.REF)
+
+
+def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        result = subprocess.run(("git", *args), check=True, capture_output=True)
+        return result.stdout.strip().decode()
+
+    def commit(filename, text):
+        path = Path(filename)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        git("add", ".")
+        git("commit", "-m", text)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-b", "backend-dev")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    before = commit("runtime.py", "prior runtime")
+    a = commit("runtime.py", "verified runtime A")
+    b = commit("scripts/staging_tcp_drain_evidence.py", "tooling B")
+    git("revert", "--no-edit", b)
+    reverted = git("rev-parse", "HEAD")
+    c = commit("runtime.py", "new runtime C")
+    d = commit("tests/test_staging_traefik_release.py", "tooling D")
+    git("checkout", "--detach", a)
+    assert classifier.deployment_candidate(a, a) == "current"
+    assert classifier.deployment_candidate(a, b) == "current"
+    assert classifier.deployment_candidate(a, reverted) == "current"
+    git("checkout", "--detach", reverted)
+    event = {"before": a, "after": reverted, "ref": classifier.REF, "forced": False}
+    with pytest.raises(ValueError, match="Missing or malformed"):
+        classifier.classify_push(event, reverted, classifier.REF)
+    git("checkout", "--detach", a)
+    assert classifier.deployment_candidate(a, c) == "superseded"
+    assert classifier.deployment_candidate(a, d) == "superseded"
+    with pytest.raises(ValueError, match="Checked out revision"):
+        classifier.deployment_candidate(b, b)
+    with pytest.raises(subprocess.CalledProcessError):
+        classifier.deployment_candidate(a, before)
+    with pytest.raises(ValueError, match="Invalid"):
+        classifier.deployment_candidate(a, "0" * 40)
+    git("checkout", "--detach", c)
+    assert classifier.deployment_candidate(c, d) == "current"
