@@ -37,41 +37,26 @@ export function RecoveryAlertSettings({ projectId, initial }: {
   }
 
   return (
-    <section className="integration-card" aria-labelledby="recovery-alert-heading">
-      <div className="integration-head">
+    <section className="integration-card delivery-alerts-summary" aria-labelledby="recovery-alert-heading">
+      <div className="delivery-alerts-summary-head">
         <div>
           <h2 id="recovery-alert-heading">Recovery alerts</h2>
-          <p className="muted">Know when a destination becomes temporarily unavailable and when a delivery succeeds again.</p>
+          <p className="muted">When a destination goes down or starts delivering again.</p>
         </div>
-        <span className="pill">{state ? (state.enabled ? "Enabled" : "Off") : "Unavailable"}</span>
+        {state ? <button type="button" role="switch" aria-label="Recovery alerts" aria-checked={state.enabled}
+            className="delivery-alerts-switch" disabled={busy} onClick={() => void update(!state.enabled)}>
+          <span className="delivery-alerts-switch-track" aria-hidden="true" />
+          <span aria-hidden="true">{state.enabled ? "On" : "Off"}</span>
+        </button> : <span className="pill">Unavailable</span>}
       </div>
-      <p>
-        These optional notifications are separate from permanent failure alerts. They do
-        not include webhook contents, and a recovery notice does not mean the entire
-        backlog has been delivered. Both alert types share the project notification limit.
-      </p>
-      {state ? (
-        <>
-          <p className="muted" style={{ overflowWrap: "anywhere" }}>
-            Email recipient: <strong>{state.recipient_email}</strong> (verified workspace owner).
-          </p>
-          {state.history_gap && (
-            <p role="status" className="muted">
-              Some earlier recovery observations are no longer available. Review delivery logs for retained history.
-            </p>
-          )}
-          <div className="workspace-actions" style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}>
-            <button type="button" className="workspace-button" disabled={busy}
-              onClick={() => void update(!state.enabled)}>
-              {busy ? "Saving…" : state.enabled ? "Pause recovery alerts" : "Enable recovery alerts"}
-            </button>
-          </div>
-        </>
-      ) : (
-        <p role="status" className="muted">
-          Recovery alert preferences could not be confirmed. Refresh the page before making changes.
-        </p>
-      )}
+      {state && <details className="delivery-alerts-details">
+        <summary>Email recipient</summary>
+        <p className="muted delivery-alerts-wrap">{state.recipient_email}</p>
+      </details>}
+      {!state && <p role="status" className="muted">Refresh to check your recovery alert preference.</p>}
+      {state?.history_gap && <p role="status" className="muted">
+        Some earlier observations are unavailable. Check delivery logs for retained history.
+      </p>}
     </section>
   );
 }

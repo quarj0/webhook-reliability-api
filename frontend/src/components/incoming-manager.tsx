@@ -159,6 +159,7 @@ export function IncomingManager({
   const root = "/api/control/projects/" + projectId + "/incoming/";
   const ingestOrigin =
     process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN?.replace(/\/$/, "");
+  const shopifyUnavailable = provider === "shopify" && !shopifyIngestOrigin;
   const goRuleOnly =
     provider === "shopify" || (goCustomEnabled && provider === "custom");
 
@@ -240,7 +241,8 @@ export function IncomingManager({
 
   async function createSource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !canManage || (provider === "shopify" && !defaultDestination?.is_active)) return;
+    if (busy || !canManage || shopifyUnavailable ||
+        (provider === "shopify" && !defaultDestination?.is_active)) return;
     setBusy(true);
 
     setNewCredential("");
@@ -594,7 +596,6 @@ export function IncomingManager({
                     type="radio"
                     name="incoming-provider"
                     value={value}
-                    disabled={value === "shopify" && !shopifyIngestOrigin}
                     checked={provider === value}
                     onChange={() => {
                       setProvider(value);
@@ -612,14 +613,21 @@ export function IncomingManager({
                   <span>
                     <strong>{label}</strong>
                     <small>
+                      {description}
                       {value === "shopify" && !shopifyIngestOrigin
-                        ? "Shopify connections are not available for this project yet."
-                        : description}
+                        ? " Requires Go-managed ingress."
+                        : ""}
                     </small>
                   </span>
                 </label>
               ))}
             </fieldset>
+            {shopifyUnavailable ? (
+              <div className="incoming-provider-hint md:col-span-2" role="status">
+                <p>Shopify setup is not available in this project. It requires a project with Go-managed ingress. Choose an eligible project or select another provider.</p>
+                <Link href="/integrations" className="guide-link">View integration requirements</Link>
+              </div>
+            ) : <>
             <label>
               <span className="mb-2 block text-sm">Source name</span>
               <input
@@ -702,7 +710,8 @@ export function IncomingManager({
                 />
               </label>
             )}
-            <button className="btn md:col-span-2" disabled={busy}>
+            </>}
+            <button className="btn md:col-span-2" disabled={busy || shopifyUnavailable}>
               Create incoming source
             </button>
           </form>

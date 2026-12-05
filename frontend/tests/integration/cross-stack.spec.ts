@@ -647,9 +647,15 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(
     providerCards.getByRole("radio", { name: /Custom/ }),
   ).toBeChecked();
-  await expect(
-    providerCards.getByRole("radio", { name: /Shopify/ }),
-  ).toBeDisabled();
+  await providerCards.getByRole("radio", { name: /Shopify/ }).check();
+  await expect(page.getByRole("status").filter({ hasText: "Shopify setup" })).toContainText(
+    "requires a project with Go-managed ingress",
+  );
+  await expect(page.getByRole("link", { name: "View integration requirements" })).toHaveAttribute(
+    "href", "/integrations",
+  );
+  await expect(page.getByLabel(/Provider verification secret/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create incoming source" })).toBeDisabled();
   await providerCards.getByRole("radio", { name: /GitHub/ }).check();
   await expect(page.getByLabel(/Provider verification secret/)).toBeVisible();
   await providerCards.getByRole("radio", { name: /Custom/ }).check();

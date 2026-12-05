@@ -127,6 +127,10 @@ test("dashboard billing shows purchase controls without promotional plan offers"
   expect(billing).toContain('code !== "free"');
   expect(billing).toContain("Buy credits");
   expect(billing).toContain("Renew Team");
+  expect(billing).toContain('? "Current plan"');
+  expect(billing).toContain('(code === "team" && activeTeam)');
+  expect(billing).toContain('fetch(base + "/workspace-team-renewal", { method: "DELETE" })');
+  expect(billing).toContain("Flex credits stay intact.");
   expect(billing).toContain("onClick={() => void checkout(code)}");
   expect(pricing).toContain("<PlanFeatures");
   expect(pricing).toContain("<UsageMeteringNote");

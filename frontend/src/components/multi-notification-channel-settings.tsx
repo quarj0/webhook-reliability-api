@@ -42,7 +42,7 @@ export function NotificationChannelLoader({ projectId, legacy }: { projectId: st
   if (state.kind === "legacy") return legacy;
   if (state.kind === "ready") return <ChannelSettings root={root} initial={state.snapshot} />;
   return (
-    <section className="workspace-card" aria-labelledby="channel-heading">
+    <section className="integration-card delivery-alerts-channels" aria-labelledby="channel-heading">
       <h2 id="channel-heading">Notification channels</h2>
       <p role="status">{state.kind === "loading" ? "Loading channels…" : "Could not load notification channels."}</p>
       {state.kind === "unavailable" && <button type="button" className="workspace-button workspace-button-alt" onClick={() => {
@@ -61,13 +61,24 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
   const [address, setAddress] = useState("");
   const [secret, setSecret] = useState("");
   const pending = useRef(false);
+  const editor = useRef<HTMLFormElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (editing) editor.current?.querySelector<HTMLInputElement>("input")?.focus();
+    else if (opener.current) {
+      opener.current.focus();
+      opener.current = null;
+    }
+  }, [editing]);
   const startEdit = (kind: Exclude<ChannelKind, "email"> | null) => {
     setEditing(kind);
     setAddress("");
     setSecret("");
   };
 
-  async function request(method: "PATCH" | "PUT", kind: ChannelKind, input: ChannelCredentials | { enabled: boolean }) {
+  async function request(
+    method: "PATCH" | "PUT", kind: ChannelKind, input: ChannelCredentials | { enabled: boolean }, activate = false,
+  ) {
     if (pending.current || uncertain) return;
     pending.current = true;
     setBusy(true);
@@ -91,6 +102,26 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
         return;
       }
       setSnapshot(fresh);
+      if (activate) {
+        const enabledResult = await boundedBackendRead(
+          signal => fetch(root + "/" + kind, {
+            method: "PATCH", signal, headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: true }),
+          }), response => response.json(), 8000,
+        );
+        const enabledSnapshot = parseChannels(enabledResult?.data);
+        if (!enabledResult?.ok || !enabledSnapshot ||
+            enabledSnapshot.channels.find(channel => channel.kind === kind)?.enabled !== true) {
+          setUncertain(true);
+          startEdit(null);
+          toast.error("Credentials saved. Refresh to confirm whether the channel turned on.");
+          return;
+        }
+        setSnapshot(enabledSnapshot);
+        startEdit(null);
+        toast.success(labels[kind] + " alerts on.");
+        return;
+      }
       startEdit(null);
       toast.success("enabled" in input ? labels[kind] + (input.enabled ? " alerts on." : " alerts off.") :
         labels[kind] + " credentials saved.");
@@ -132,55 +163,61 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
       toast.error("Check the channel credentials and try again.");
       return;
     }
-    void request("PUT", editing, input);
+    void request("PUT", editing, input, !snapshot.channels.find(row => row.kind === editing)?.configured);
   }
 
-  function toggle(row: ChannelRow) {
-    if (!row.configured || (!row.eligible && !row.enabled)) return;
+  function toggle(row: ChannelRow, control: HTMLButtonElement) {
+    if (!row.eligible && !row.enabled) return;
+    if (!row.configured && row.kind !== "email") {
+      opener.current = control;
+      startEdit(editing === row.kind ? null : row.kind);
+      return;
+    }
     void request("PATCH", row.kind, { enabled: !row.enabled });
   }
 
   return (
-    <section className="workspace-card" aria-labelledby="channel-heading">
-      <div className="workspace-card-head"><div>
+    <section className="integration-card delivery-alerts-channels" aria-labelledby="channel-heading">
+      <div className="delivery-alerts-summary-head"><div>
         <h2 id="channel-heading">Notification channels</h2>
-        <p>Turn on the channels that should receive alerts. Each alert counts once toward your allowance.</p>
+        <p className="muted">Turn on the channels that should receive alerts. Each alert counts once toward your allowance.</p>
       </div>
       {uncertain && <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={() => void refresh()}>Refresh channels</button>}
       </div>
       {uncertain && <p role="alert" className="muted">Channel settings are unconfirmed. Refresh before editing.</p>}
-      <ul className="space-y-3">
+      <ul className="delivery-alerts-channel-list">
         {snapshot.channels.map(row => {
           const { kind } = row;
           const label = labels[kind];
-          return <li key={kind} className="space-y-2 border-b border-current/10 pb-3 last:border-b-0">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          return <li key={kind} className="delivery-alerts-channel">
+            <div className="delivery-alerts-channel-head">
               <div>
                 <h3 className="font-medium">{label}</h3>
                 {!row.eligible && <p className="muted text-sm">Unavailable for this project.</p>}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {row.eligible && kind !== "email" &&
+              <div className="delivery-alerts-row-actions">
+                {row.eligible && row.enabled && kind !== "email" &&
                   <button type="button" className="workspace-button workspace-button-alt" disabled={busy || uncertain}
                     aria-expanded={editing === kind} aria-controls={editing === kind ? "channel-credentials-" + kind : undefined}
-                    onClick={() => startEdit(editing === kind ? null : kind)}>
-                    {row.configured ? "Edit " + label : "Connect " + label}
+                    onClick={event => {
+                      opener.current = event.currentTarget;
+                      startEdit(editing === kind ? null : kind);
+                    }}>
+                    {"Edit " + label}
                   </button>}
-                {row.configured && (row.eligible || row.enabled) &&
+                {(row.eligible || row.enabled) &&
                   <button type="button" role="switch" aria-label={label + " notifications"} aria-checked={row.enabled}
-                    disabled={busy || uncertain} onClick={() => toggle(row)}
-                    className="workspace-button workspace-button-alt inline-flex items-center gap-2">
-                    <span aria-hidden="true" className={"relative inline-block h-5 w-9 shrink-0 rounded-full border " +
-                      (row.enabled ? "border-emerald-600 bg-emerald-600" : "border-current")}>
-                      <span className={"absolute top-[3px] block size-3 rounded-full " +
-                        (row.enabled ? "left-[18px] bg-white" : "left-[3px] bg-current")} />
-                    </span>
+                    disabled={busy || uncertain} onClick={event => toggle(row, event.currentTarget)}
+                    aria-expanded={!row.configured ? editing === kind : undefined}
+                    aria-controls={!row.configured && editing === kind ? "channel-credentials-" + kind : undefined}
+                    className="delivery-alerts-switch">
+                    <span className="delivery-alerts-switch-track" aria-hidden="true" />
                     <span aria-hidden="true">{row.enabled ? "On" : "Off"}</span>
                   </button>}
               </div>
             </div>
             {kind !== "email" && row.eligible && editing === kind && (
-              <form id={"channel-credentials-" + kind} className="delivery-setup-widget space-y-3" onSubmit={save}>
+              <form id={"channel-credentials-" + kind} ref={editor} className="delivery-setup-widget delivery-alerts-config delivery-alerts-channel-form space-y-3" onSubmit={save}>
                 <label className="workspace-field">
                   <span>{instructions[kind].label}</span>
                   <input type="password" autoComplete="off" value={address} maxLength={kind === "pagerduty" ? 32 : 2048}
@@ -193,9 +230,9 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
                     required disabled={busy || uncertain} onChange={event => setSecret(event.target.value)} />
                   <span className="muted text-sm">32 to 256 characters, with no spaces.</span>
                 </label>}
-                <p className="muted text-sm">Credentials are stored securely and won’t be displayed again. {row.configured ? "" : "Turn on the channel after connecting."}</p>
+                <p className="muted text-sm">Credentials are stored securely and won’t be displayed again.</p>
                 <div className="workspace-actions flex flex-wrap gap-2">
-                  <button type="submit" className="workspace-button" disabled={busy || uncertain}>{busy ? "Saving…" : "Save connection"}</button>
+                  <button type="submit" className="workspace-button" disabled={busy || uncertain}>{busy ? "Saving…" : row.configured ? "Save changes" : "Save and turn on"}</button>
                   <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={() => startEdit(null)}>Cancel</button>
                 </div>
               </form>

@@ -47,3 +47,11 @@ test("typed configuration is separate from switch writes and accepts the signed 
   assert.equal(parseMultiChannelCredentials("pagerduty", { routing_key: "A".repeat(31) }), null);
   assert.equal(parseMultiChannelCredentials("pagerduty", { routing_key: "A".repeat(32) })?.routing_key, "A".repeat(32));
 });
+
+test("off channels expose no editor until setup is requested and enabling is confirmed", () => {
+  const component = readFileSync(new URL("../../src/components/multi-notification-channel-settings.tsx", import.meta.url), "utf8");
+  assert.match(component, /row\.eligible && row\.enabled && kind !== "email"/);
+  assert.match(component, /editing === kind && \(/);
+  assert.match(component, /Save and turn on/);
+  assert.match(component, /enabledSnapshot\.channels\.find/);
+});
