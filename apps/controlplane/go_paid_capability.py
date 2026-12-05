@@ -71,7 +71,11 @@ def inspect_paid_go_project(target, *, workspace_id, allocation_id, project_id):
         ).fetchone()
 
     if row is None or row[:5] != (
-        allocation.target_id, allocation.pk, allocation.epoch, allocation.units, allocation.expires_at,
+        allocation.target_id,
+        allocation.pk,
+        allocation.epoch,
+        allocation.units,
+        allocation.expires_at,
     ):
         raise GoEscrowConflict("The Go database does not have the matching current project grant.")
 
