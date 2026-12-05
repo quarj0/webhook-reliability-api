@@ -38,7 +38,7 @@ export function FailureAlertSettings({
   channelSettings?: ReactNode;
 }) {
   const [state, setState] = useState(initial);
-  const [failure, setFailure] = useState<RuleState>(initial.enabled ? "on" : "off");
+  const [failure, setFailure] = useState<RuleState>(initial.enabled === true ? "on" : initial.enabled === false ? "off" : "unconfirmed");
   const [recovery, setRecovery] = useState<RuleState>(initialRecovery
     ? initialRecovery.enabled ? "on" : "off"
     : recoveryKind === "unsupported" ? "unsupported" : "unconfirmed");

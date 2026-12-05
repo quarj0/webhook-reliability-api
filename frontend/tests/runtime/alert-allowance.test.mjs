@@ -113,4 +113,7 @@ test("the saved hourly limit is rendered as one accessible radio group", () => {
   assert.match(unknown, /Alert settings could not be confirmed/);
   assert.match(unknown, /aria-label="Notification channel settings" disabled=""/);
   assert.doesNotMatch(unknown, /See plans/);
+  const malformedRule = render({ enabled: "false", alerts_per_hour: 3, alert_entitlements: { ...paid, settings_enabled: false } });
+  assert.match(malformedRule, /Alert settings could not be confirmed/);
+  assert.doesNotMatch(malformedRule, /role="switch" aria-label="Failure alerts"|See plans/);
 });
