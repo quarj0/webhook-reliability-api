@@ -205,7 +205,6 @@ export function FailureAlertSettings({
         <div className="delivery-alerts-summary-head">
           <div>
             <h2 id="alert-rules-heading">Alert rules</h2>
-            <p className="muted">Each switch controls only its own alert type.</p>
           </div>
         </div>
         <section className="delivery-alerts-rule" aria-labelledby="failure-alert-heading">

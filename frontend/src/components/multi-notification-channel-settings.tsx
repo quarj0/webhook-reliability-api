@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import toast from "react-hot-toast";
-import { Hash, Mail, Webhook } from "lucide-react";
+import Image from "next/image";
+import { Mail, MessageSquare, Siren, UsersRound, Webhook } from "lucide-react";
 
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import {
@@ -12,7 +13,14 @@ import {
 const labels: Record<ChannelKind, string> = {
   email: "Email", webhook: "Webhook", slack: "Slack", discord: "Discord", teams: "Microsoft Teams", pagerduty: "PagerDuty",
 };
-const badges = { email: <Mail size={17} />, webhook: <Webhook size={17} />, slack: <Hash size={17} />, discord: "D", teams: "T", pagerduty: "P" };
+const badges = {
+  email: <Mail size={17} />,
+  webhook: <Webhook size={17} />,
+  slack: <MessageSquare size={17} />,
+  discord: <Image src="/alert-channel-icons/discord-clyde-white.svg" alt="" width={20} height={15} unoptimized />,
+  teams: <UsersRound size={17} />,
+  pagerduty: <Siren size={17} />,
+};
 const instructions: Record<Exclude<ChannelKind, "email">, { label: string; help?: string }> = {
   webhook: { label: "HTTPS notification URL" },
   slack: { label: "Slack incoming webhook URL" },
