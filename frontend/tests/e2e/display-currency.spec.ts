@@ -138,6 +138,9 @@ test("billing policy uses the saved display currency or USD by default without c
   await page.locator(".currency-option", { hasText: "GHS" }).click();
   await expect(offers.getByText("GHS 199.00", { exact: true })).toBeVisible();
   await expect(offers.getByText("GHS 30.00", { exact: true })).toBeVisible();
+  await expect(offers.getByRole("listitem").filter({ hasText: /^Free:/ })).toContainText("50,000 event units per calendar month");
+  await expect(offers.getByRole("listitem").filter({ hasText: /^Team:/ })).toContainText("250,000 event units per paid 30-day period");
+  await expect(offers.getByRole("listitem").filter({ hasText: /^Flex:/ })).toContainText("25,000 prepaid credits");
 });
 
 test("the plan comparison deep link opens the actual benefits table", async ({ page }) => {

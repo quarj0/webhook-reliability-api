@@ -87,9 +87,20 @@ const billingPolicy = readFileSync(join(root, "src/app/billing-policy/page.tsx")
 if (/\b(?:1,000|10,000|100,000|GHS 99)\b/.test(billingPolicy)) {
   failures.push("Billing policy contains superseded launch pricing or allowances.");
 }
-expectIncludes("src/app/billing-policy/page.tsx", "50,000 event units per calendar month");
-expectIncludes("src/app/billing-policy/page.tsx", "GHS 199 for 250,000 event units");
-expectIncludes("src/app/billing-policy/page.tsx", "GHS 30 for a bundle of 25,000 Flex credits");
+
+// The policy now renders its commercial copy via a currency-aware component.
+// Keep both the approved GHS source amounts and the public render wiring guarded.
+const standardOffers = "src/lib/standard-billing-offers.ts";
+const policyOffers = "src/components/policy-offer-amounts.tsx";
+expectIncludes("src/app/billing-policy/page.tsx", "<PolicyOfferAmounts />");
+expectIncludes(standardOffers, "free: { eventUnits: 50_000 }");
+expectIncludes(standardOffers, "team: { amount: 199, eventUnits: 250_000 }");
+expectIncludes(standardOffers, "flex: { amount: 30, eventCredits: 25_000 }");
+expectIncludes(policyOffers, 'import { standardBillingOffers as offers } from "@/lib/standard-billing-offers";');
+expectIncludes(policyOffers, 'offers.free.eventUnits.toLocaleString("en-US")} event units per calendar month');
+expectIncludes(policyOffers, '<DisplayPrice amount={offers.team.amount} /> for {offers.team.eventUnits.toLocaleString("en-US")} event units per paid 30-day period');
+expectIncludes(policyOffers, '<DisplayPrice amount={offers.flex.amount} /> for a bundle of {offers.flex.eventCredits.toLocaleString("en-US")} prepaid credits');
+expectIncludes(policyOffers, '<CurrencySettlementNote className="pricing-currency-note" />');
 expectIncludes("src/app/data-processing/page.tsx", "7 days on Free, 30 days on Flex and 90 days on Team");
 expectIncludes("src/app/privacy/page.tsx", "Where account deletion is enabled");
 expectIncludes("src/app/cookies/page.tsx", "Temporary browser session storage");
