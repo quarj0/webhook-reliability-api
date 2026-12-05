@@ -26,7 +26,7 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
       "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]] ||
    [[ ( "$mode" == go-load || "$mode" == go-diagnostics ) && "$GITHUB_REF" != refs/heads/backend-dev ]] ||
    [[ "$mode" == go-delivery-load && "$GITHUB_REF" != refs/heads/backend-dev && "$GITHUB_REF" != refs/heads/perf/delivery-latency ]] ||
-   [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/fix/go-staging-idle-projects && "$GITHUB_REF" != refs/heads/feature/go-dead-letter-bulk-replay && "$GITHUB_REF" != refs/heads/feature/go-destination-circuit-breaker && "$GITHUB_REF" != refs/heads/feature/go-conditional-routing && "$GITHUB_REF" != refs/heads/feature/go-payload-transformations && "$GITHUB_REF" != refs/heads/feature/go-durability-gates && "$GITHUB_REF" != refs/heads/feature/go-project-admission && "$GITHUB_REF" != refs/heads/feature/go-shared-fairness && "$GITHUB_REF" != refs/heads/feature/go-reliability-hardening && "$GITHUB_REF" != refs/heads/feature/go-open-loop-validation && "$GITHUB_REF" != refs/heads/feature/go-delivery-hardening-tests && "$GITHUB_REF" != refs/heads/feature/go-delivery-timing-hardening && "$GITHUB_REF" != refs/heads/feature/go-seven-project-capacity && "$GITHUB_REF" != refs/heads/feature/go-adaptive-destination && "$GITHUB_REF" != refs/heads/feature/go-recovery-replay-hardening && "$GITHUB_REF" != refs/heads/feature/go-extended-outage-recovery && "$GITHUB_REF" != refs/heads/feature/go-destination-recovery-health && "$GITHUB_REF" != refs/heads/feature/go-workspace-budget-foundation && "$GITHUB_REF" != refs/heads/feature/go-recovery-notice-feed && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
+   [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/fix/go-staging-idle-projects && "$GITHUB_REF" != refs/heads/feature/go-dead-letter-bulk-replay && "$GITHUB_REF" != refs/heads/feature/go-destination-circuit-breaker && "$GITHUB_REF" != refs/heads/feature/go-conditional-routing && "$GITHUB_REF" != refs/heads/feature/go-payload-transformations && "$GITHUB_REF" != refs/heads/feature/go-durability-gates && "$GITHUB_REF" != refs/heads/feature/go-project-admission && "$GITHUB_REF" != refs/heads/feature/go-shared-fairness && "$GITHUB_REF" != refs/heads/feature/go-reliability-hardening && "$GITHUB_REF" != refs/heads/feature/go-open-loop-validation && "$GITHUB_REF" != refs/heads/feature/go-delivery-hardening-tests && "$GITHUB_REF" != refs/heads/feature/go-delivery-timing-hardening && "$GITHUB_REF" != refs/heads/feature/go-seven-project-capacity && "$GITHUB_REF" != refs/heads/feature/go-adaptive-destination && "$GITHUB_REF" != refs/heads/feature/go-recovery-replay-hardening && "$GITHUB_REF" != refs/heads/feature/go-extended-outage-recovery && "$GITHUB_REF" != refs/heads/feature/go-destination-recovery-health && "$GITHUB_REF" != refs/heads/feature/go-workspace-budget-foundation && "$GITHUB_REF" != refs/heads/feature/go-recovery-notice-feed && "$GITHUB_REF" != refs/heads/test/dev-delivery-claim-authority-contract && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
@@ -215,7 +215,7 @@ case "$mode" in
     (
       cd dataplane
       CGO_ENABLED=0 go test -c -o "$base/go-intake.test" .
-      if [[ "$mode" == go-reliability-test ]]; then
+      if [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/test/dev-delivery-claim-authority-contract ]]; then
         CGO_ENABLED=0 go build -o "$base/hookstride-soak" ./cmd/soak
       fi
     )
@@ -244,6 +244,12 @@ case "$mode" in
     fi
     unset POSTGRES_PASSWORD
     docker -H "$DOCKER_HOST" cp "$base/go-intake.test" "$go_load_db:/tmp/go-intake.test"
+    if [[ "$mode" == go-reliability-test && "$GITHUB_REF" == refs/heads/test/dev-delivery-claim-authority-contract ]]; then
+      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+        "$go_load_db" /tmp/go-intake.test -test.count=1 \
+        -test.run '^TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2$' -test.timeout=60s -test.v
+      exit
+    fi
     load_status=0
     tests=(TestIntakeLatencyUnderTenantLoad TestManagedInboundStagingBenchmark)
     if [[ "$mode" == go-delivery-load ]]; then
