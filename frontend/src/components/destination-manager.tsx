@@ -308,7 +308,7 @@ export function DestinationManager({
       >
         <div className="workspace-card-head">
           <h2 id="destinations-heading">Your destinations</h2>
-          <span className="workspace-badge">
+          <span className="destination-count">
             {pagination ? total : items.length} {(pagination ? total : items.length) === 1 ? "destination" : "destinations"}
           </span>
         </div>
@@ -336,7 +336,7 @@ export function DestinationManager({
                         {item.url}
                       </td>
                       <td data-label="Status">
-                        <span className="workspace-badge destination-status-badge">
+                        <span className="destination-status" data-active={item.is_active}>
                           {item.is_active ? "Active" : "Paused"}
                         </span>
                       </td>
