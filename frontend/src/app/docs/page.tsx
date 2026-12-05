@@ -951,6 +951,40 @@ export default async function DocsPage() {
               </div>
             </div>
           </section>
+          <section className="doc-section" id="delivery-recovery">
+            <SectionHead kicker="OPERATIONS" title="Recover and troubleshoot deliveries">
+              Check what Hookstride accepted and what reached your receiver.
+            </SectionHead>
+            <div className="guide-grid">
+              <article className="info-card">
+                <h3>Accepted is not delivered</h3>
+                <p>
+                  An accepted event is queued for delivery. Inspect its status and
+                  attempts to confirm what happened. A pending event may still
+                  be waiting for its next retry.
+                </p>
+              </article>
+              <article className="info-card">
+                <h3>Retry a submission safely</h3>
+                <p>
+                  Use one <code>Idempotency-Key</code> per logical event. If a
+                  submission times out, retry the same endpoint, key and payload.
+                  Follow the <code>Retry-After</code> header when it is returned.
+                </p>
+              </article>
+              <article className="info-card">
+                <h3>Recover a failed delivery</h3>
+                <p>
+                  Inspect the failed attempts and fix the receiver first. Let
+                  queued retries finish. If the event has failed and is still
+                  retained, you can replay it manually. Replay creates a new
+                  event linked to the original. Make sure your receiver can
+                  handle repeated business events safely.
+                </p>
+              </article>
+            </div>
+          </section>
+
           <ReferenceContent embedded />
           <DocsFooter />
         </div>
