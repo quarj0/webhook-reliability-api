@@ -612,19 +612,14 @@ export function IncomingManager({
                   <Icon size={18} aria-hidden />
                   <span>
                     <strong>{label}</strong>
-                    <small>
-                      {description}
-                      {value === "shopify" && !shopifyIngestOrigin
-                        ? " Requires Go-managed ingress."
-                        : ""}
-                    </small>
+                    <small>{description}</small>
                   </span>
                 </label>
               ))}
             </fieldset>
             {shopifyUnavailable ? (
               <div className="incoming-provider-hint md:col-span-2" role="status">
-                <p>Shopify setup is not available in this project. It requires a project with Go-managed ingress. Choose an eligible project or select another provider.</p>
+                <p>Shopify setup isn’t available for this project yet. When it’s available, Hookstride provides the webhook URL.</p>
                 <Link href="/integrations" className="guide-link">View integration requirements</Link>
               </div>
             ) : <>

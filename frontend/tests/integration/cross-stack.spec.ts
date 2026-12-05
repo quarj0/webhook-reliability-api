@@ -649,7 +649,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toBeChecked();
   await providerCards.getByRole("radio", { name: /Shopify/ }).check();
   await expect(page.getByRole("status").filter({ hasText: "Shopify setup" })).toContainText(
-    "requires a project with Go-managed ingress",
+    "Hookstride provides the webhook URL",
   );
   await expect(page.getByRole("link", { name: "View integration requirements" })).toHaveAttribute(
     "href", "/integrations",
