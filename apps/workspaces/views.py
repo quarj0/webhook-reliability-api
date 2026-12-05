@@ -23,6 +23,7 @@ from apps.security.passwordless import (
     send_invitation,
 )
 from apps.webhooks.models import Project
+from apps.workspaces.invite_handoff import mark_invite_accepted
 
 
 class InviteForm(forms.Form):
@@ -193,6 +194,7 @@ def accept_team_invite(request):
                     "error": str(exc.detail),
                 },
             )
+        mark_invite_accepted(request)
         return redirect("console")
     return render(request, "dashboard/invitation.html", {"token": token, "error": ""})
 
