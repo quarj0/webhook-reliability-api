@@ -67,3 +67,90 @@ test("a simulated deployment burst preserves the retry cap and disperses retries
   assert.ok(new Set(delays).size >= 100);
   assert.ok(delays.every((ms) => ms >= 250 && ms < 1500));
 });
+
+function loadModule(path, requireModule = () => assert.fail("unexpected module")) {
+  const source = readFileSync(new URL(path, import.meta.url), "utf8");
+  const compiled = ts.transpileModule(source, { compilerOptions: {
+    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
+  } }).outputText;
+  const module = { exports: {} };
+  new Function("module", "exports", "require", compiled)(module, module.exports, requireModule);
+  return module.exports;
+}
+
+const retry = loadModule("../../src/lib/dashboard-read-retry.ts");
+const { readProjectOverview } = loadModule("../../src/lib/bounded-backend-read.ts", (path) => {
+  assert.equal(path, "./dashboard-read-retry");
+  return retry;
+});
+const parse = (response) => response.json();
+
+test("overview recovers from a gateway failure or network interruption after one retry", async () => {
+  for (const networkError of [false, true]) {
+    let calls = 0;
+    const result = await readProjectOverview(async (signal) => {
+      assert.equal(signal.aborted, false);
+      if (++calls === 1) {
+        if (networkError) throw new TypeError("fixture network interruption");
+        return new Response(null, { status: 503 });
+      }
+      return Response.json({ name: "Example project" });
+    }, parse);
+    assert.equal(calls, 2);
+    assert.deepEqual(result?.data, { name: "Example project" });
+  }
+});
+
+test("unauthorized, forbidden, missing and throttled reads never retry or parse error bodies", async () => {
+  for (const status of [401, 403, 404, 429, 500]) {
+    let calls = 0;
+    const result = await readProjectOverview(async () => {
+      calls++;
+      return new Response("private upstream body", { status });
+    }, () => { assert.fail("parsed an error body"); });
+    assert.equal(calls, 1);
+    assert.equal(result?.status, status);
+    assert.equal(result?.data, null);
+  }
+});
+
+test("a broken success body is not retried; persistent gateway failures stop after two reads", async () => {
+  let calls = 0;
+  const badBody = await readProjectOverview(async () => {
+    calls++;
+    return new Response("not json");
+  }, parse);
+  assert.equal(badBody?.data, null);
+  assert.equal(calls, 1);
+  calls = 0;
+  const gateway = await readProjectOverview(async () => {
+    calls++;
+    return new Response(null, { status: 503 });
+  }, parse);
+  assert.equal(gateway?.status, 503);
+  assert.equal(calls, 2);
+});
+
+test("a stalled read is aborted and cannot schedule a retry beyond the overall budget", async () => {
+  let signal;
+  let calls = 0;
+  const result = await readProjectOverview((requestSignal) => {
+    signal = requestSignal;
+    calls++;
+    return new Promise(() => {});
+  }, parse, 20);
+  assert.equal(result, null);
+  assert.equal(signal?.aborted, true);
+  assert.equal(calls, 1);
+});
+
+test("overview preserves access decisions and offers a manual refresh in the project scope", () => {
+  const page = readFileSync(new URL("../../src/app/dashboard/projects/[projectId]/page.tsx", import.meta.url), "utf8");
+  const fallback = readFileSync(new URL("../../src/components/dashboard-unavailable.tsx", import.meta.url), "utf8");
+  assert.match(page, /status === 404\) notFound\(\)/);
+  assert.match(page, /status === 401\) redirect\("\/login"\)/);
+  assert.match(page, /status === 403\)\s+return <p role="alert"/);
+  assert.match(page, /<DashboardUnavailable scope="project"/);
+  assert.match(fallback, /automatic = scope === "console" && transient/);
+  assert.match(fallback, /scope === "project"[\s\S]*?router\.refresh\(\)/);
+});

@@ -10,9 +10,11 @@ import {
 import { parseActiveApiKeyLimit } from "@/lib/api-key-capacity";
 import { KeyManager } from "@/components/key-manager";
 import { DeliveryOverview } from "@/components/delivery-overview";
+import { DashboardUnavailable } from "@/components/dashboard-unavailable";
 import { DeleteProject } from "@/components/delete-project";
 import { ProjectIdentifier } from "@/components/project-identifier";
-import { boundedBackendRead } from "@/lib/bounded-backend-read";
+import { boundedBackendRead, readProjectOverview } from "@/lib/bounded-backend-read";
+import { isTransientDashboardStatus } from "@/lib/dashboard-read-retry";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type {
@@ -35,8 +37,8 @@ export default async function ProjectPage({
   const token = await sessionToken();
   if (!token) redirect("/login");
   const root = "/control/v1/projects/" + projectId + "/";
-  const response = boundedBackendRead<Project>(
-    signal => djangoFetch(root, { signal }, token), result => result.json(), 5000,
+  const response = readProjectOverview<Project>(
+    signal => djangoFetch(root, { signal }, token), result => result.json(),
   );
   const optional = async <T,>(
     path: string,
@@ -65,12 +67,11 @@ export default async function ProjectPage({
   const projectResponse = await response;
   if (projectResponse?.status === 404) notFound();
   if (projectResponse?.status === 401) redirect("/login");
+  if (projectResponse?.status === 403)
+    return <p role="alert" className="error">You don’t have access to this project.</p>;
   if (!projectResponse?.ok || !projectResponse.data) {
-    return (
-      <p role="alert" className="error">
-        The project could not be loaded from the backend.
-      </p>
-    );
+    return <DashboardUnavailable scope="project"
+      transient={!projectResponse || isTransientDashboardStatus(projectResponse.status)} />;
   }
   const project = projectResponse.data;
   const canDelete =
