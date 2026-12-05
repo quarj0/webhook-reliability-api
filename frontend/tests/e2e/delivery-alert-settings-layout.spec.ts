@@ -12,8 +12,8 @@ test("delivery alert settings are scannable on mobile and desktop in both themes
 
   for (const theme of ["light", "dark"]) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-    for (const width of [320, 390, 700, 1024, 1366]) {
-      await page.setViewportSize({ width, height: 1000 });
+    for (const width of [320, 360, 390, 700, 768, 1024, 1366]) {
+      await page.setViewportSize({ width, height: width === 1366 ? 768 : 1000 });
       await expect(page.getByRole("switch", { name: "Failure alerts" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Connect Webhook" })).toBeVisible();
       const menu = await page.locator(".delivery-alerts-overview").evaluate(el => ({
@@ -30,7 +30,7 @@ test("delivery alert settings are scannable on mobile and desktop in both themes
       expect(menu.cardWidth).toBeGreaterThan(0);
       expect(menu.panelOverflow).toBe(false);
       expect(menu.controlHeight).toBeGreaterThanOrEqual(44);
-      if (width === 390 || width === 1366) {
+      if (width === 390 || width === 768 || width === 1366) {
         await testInfo.attach(theme + "-" + width, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
       }
     }

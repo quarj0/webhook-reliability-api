@@ -186,8 +186,6 @@ export function FailureAlertSettings({
           <div><dt>Queued · 24h</dt><dd>{state.pending_last_24h.toLocaleString()}</dd></div>
           <div><dt>Suppressed · 24h</dt><dd>{state.suppressed_last_24h.toLocaleString()}</dd></div>
         </dl>
-      {currentLimit === null && "Maximum " + state.max_alerts_per_hour + " included notifications per hour."}
-      </p>
       {currentLimit !== null && (
         <fieldset className="delivery-alerts-limit-options" disabled={busy || limitUnknown}>
           <legend className="text-sm font-medium">Hourly notification limit</legend>
@@ -208,8 +206,7 @@ export function FailureAlertSettings({
             ))}
           </div>
           <p id="included-alert-limit-help" className="muted text-sm">
-            Failure alerts, recovery alerts and the test email share this limit.
-            It resets every hour (UTC), not when you change it.
+            Failure alerts, recovery alerts and the test email share this limit. It resets each UTC hour.
           </p>
           <button type="button" className="workspace-button workspace-button-alt"
             disabled={busy || limitUnknown || draftLimit === currentLimit}

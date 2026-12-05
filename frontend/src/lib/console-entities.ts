@@ -45,7 +45,15 @@ export type BillingRefund = {
   entitlement_adjusted: boolean;
   updated_at: string;
 };
+export type WorkspaceTeamChange = {
+  active: boolean;
+  paid_until: string | null;
+  renewal_configured: boolean;
+  payment_pending: boolean;
+  next_plan: "free" | "flex";
+};
 export type BillingResponse = {
+  workspace_team_change?: WorkspaceTeamChange;
   resource_limits?: unknown;
   workspace_plan_features?: import("@/lib/types").WorkspacePlanFeatures | null;
   plan_quote_verification?: boolean;
