@@ -231,6 +231,8 @@ export function SupportWidget() {
     useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
   const widgetRef = useRef<HTMLDivElement | null>(null);
+  const supportTitleRef = useRef<HTMLHeadingElement | null>(null);
+  const supportToggleRef = useRef<HTMLButtonElement | null>(null);
   const appliedScopeRef = useRef<string | null>(null);
   const historyRequestVersion = useRef(0);
   const historyListVersion = useRef(0);
@@ -253,11 +255,11 @@ export function SupportWidget() {
       }
     };
     const dismissEscape = (event: KeyboardEvent) => {
-      if (
-        event.key === "Escape" &&
-        !hasOneTimeCredential()
-      )
+      if (event.key === "Escape" && !event.defaultPrevented && !hasOneTimeCredential()) {
+        const focusWasInWidget = widgetRef.current?.contains(document.activeElement);
         setOpen(false);
+        if (focusWasInWidget) supportToggleRef.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", dismissOutside);
     document.addEventListener("keydown", dismissEscape);
@@ -265,6 +267,10 @@ export function SupportWidget() {
       document.removeEventListener("pointerdown", dismissOutside);
       document.removeEventListener("keydown", dismissEscape);
     };
+  }, [open]);
+
+  useEffect(() => {
+    if (open) supportTitleRef.current?.focus({ preventScroll: true });
   }, [open]);
 
   useEffect(() => {
@@ -796,13 +802,14 @@ export function SupportWidget() {
       {open && (
         <section
           className="hs-support-panel"
+          id="hs-support-panel"
           role="dialog"
-          aria-label="Hookstride Support"
+          aria-labelledby="hs-support-title"
         >
           <header className="hs-support-header">
             <div>
-              <strong>Hookstride Support</strong>
-              <span>Answers and human support</span>
+              <h2 className="hs-support-title" id="hs-support-title" ref={supportTitleRef} tabIndex={-1}>Hookstride Support</h2>
+              <span>Ask a question or contact our team</span>
             </div>
             <div className="hs-support-header-actions">
               {humanTicket === null && !showTicket && (
@@ -861,6 +868,7 @@ export function SupportWidget() {
                 type="button"
                 onClick={() => {
                   setOpen(false);
+                  supportToggleRef.current?.focus();
                 }}
                 aria-label="Close support"
               >
@@ -1051,7 +1059,7 @@ export function SupportWidget() {
             </div>
           ) : (
             <>
-              <div className="hs-support-messages" aria-live="polite">
+              <div className="hs-support-messages" role="log" aria-label="Support conversation" aria-live="polite">
                 {messages.length === 0 && (
                   <div className="hs-support-empty">
                     <HelpCircle size={24} aria-hidden="true" />
@@ -1168,66 +1176,68 @@ export function SupportWidget() {
                   </button>
                 </div>
               )}
-              <form className="hs-support-composer" onSubmit={send}>
-                <label
-                  htmlFor="hs-support-question"
-                  className="hs-support-sr-only"
-                >
-                  Your support question
-                </label>
-                <textarea
-                  id="hs-support-question"
-                  value={question}
-                  rows={2}
-                  maxLength={1200}
-                  disabled={savedProjectStatus !== "ready"}
-                  placeholder="Ask a question…"
-                  onChange={(e) => setQuestion(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      e.currentTarget.form?.requestSubmit();
-                    }
-                  }}
-                />
-                <button
-                  type="submit"
-                  disabled={
-                    busy ||
-                    savedProjectStatus !== "ready" ||
-                    question.trim().length < 1
-                  }
-                  aria-label="Send question"
-                >
-                  <ArrowUp size={19} />
-                </button>
-              </form>
-              <div className="hs-support-quick-actions">
-                {humanSupportAvailable && (
-                  <button
-                    type="button"
-                    disabled={busy || ticketBusy}
-                    onClick={() => setHumanTicket("")}
+              <div className="hs-support-footer">
+                <form className="hs-support-composer" onSubmit={send}>
+                  <label
+                    htmlFor="hs-support-question"
+                    className="hs-support-sr-only"
                   >
-                    My support tickets{unreadSupport > 0 ? " (" + unreadSupport + " new)" : ""}
-                  </button>
-                )}
-                {!projectId && (
-                  <button
-                    type="button"
+                    Your support question
+                  </label>
+                  <textarea
+                    id="hs-support-question"
+                    value={question}
+                    rows={2}
+                    maxLength={1200}
                     disabled={savedProjectStatus !== "ready"}
-                    onClick={() => setShowProjectPicker(true)}
+                    placeholder="Ask a question…"
+                    onChange={(e) => setQuestion(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        e.currentTarget.form?.requestSubmit();
+                      }
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      busy ||
+                      savedProjectStatus !== "ready" ||
+                      question.trim().length < 1
+                    }
+                    aria-label="Send question"
                   >
-                    Choose a project
+                    <ArrowUp size={19} />
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="hs-support-escalate"
-                  onClick={openHumanTicket}
-                >
-                  Need a person? Request human support →
-                </button>
+                </form>
+                <div className="hs-support-quick-actions" role="group" aria-label="More support options">
+                  {humanSupportAvailable && (
+                    <button
+                      type="button"
+                      disabled={busy || ticketBusy}
+                      onClick={() => setHumanTicket("")}
+                    >
+                      My support tickets{unreadSupport > 0 ? " (" + unreadSupport + " new)" : ""}
+                    </button>
+                  )}
+                  {!projectId && (
+                    <button
+                      type="button"
+                      disabled={savedProjectStatus !== "ready"}
+                      onClick={() => setShowProjectPicker(true)}
+                    >
+                      Choose a project
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="hs-support-escalate"
+                    onClick={openHumanTicket}
+                  >
+                    Need a person? Request human support →
+                  </button>
+                </div>
               </div>
             </>
           )}
@@ -1236,7 +1246,10 @@ export function SupportWidget() {
       <button
         type="button"
         className="hs-support-toggle"
-        aria-label="Open Hookstride Support"
+        ref={supportToggleRef}
+        aria-label={open ? "Close Hookstride Support" : "Open Hookstride Support"}
+        aria-haspopup="dialog"
+        aria-controls={open ? "hs-support-panel" : undefined}
         aria-expanded={open}
         onClick={() => {
           if (open) {

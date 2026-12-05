@@ -608,6 +608,27 @@ test("support selects an authorized project before answering account questions",
   expect(requests[1].project_id).toBe(projectId);
 });
 
+test("support opens with keyboard focus, keeps narrow controls in view and restores focus", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await page.goto("/support");
+  const launcher = page.getByRole("button", { name: "Open Hookstride Support" });
+  await launcher.focus();
+  await launcher.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
+  await expect(dialog.getByRole("heading", { name: "Hookstride Support" })).toBeFocused();
+  await expect(dialog.getByRole("log", { name: "Support conversation" })).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "Your support question" })).toBeInViewport();
+  const options = dialog.getByRole("group", { name: "More support options" });
+  await expect(options.getByRole("button", { name: /Request human support/ })).toBeInViewport();
+  const bounds = await dialog.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect(bounds!.x).toBeGreaterThanOrEqual(0);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(320);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(launcher).toBeFocused();
+});
+
 test("support closes on outside click without clearing the conversation", async ({
   page,
 }) => {

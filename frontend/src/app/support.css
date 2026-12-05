@@ -294,3 +294,22 @@
 @media (pointer: coarse) {
   .hs-support .hs-support-feedback button { min-height: 44px; min-width: 44px; }
 }
+
+/* Keep the conversation and its actions distinct without changing ticket views. */
+.hs-support-title { margin: 0; color: inherit; font-size: 16px; font-weight: 750; line-height: 1.25; }
+.hs-support-panel .hs-support-title:focus-visible { outline: 2px solid var(--support-focus); outline-offset: 4px; border-radius: 2px; }
+.hs-support-panel .hs-support-header { flex-shrink: 0; }
+.hs-support-panel .hs-support-header-actions button { min-width: 38px; min-height: 38px; }
+.hs-support-footer { flex: none; padding: 12px 14px 9px; background: var(--support-row-bg); border-top: 1px solid var(--support-control-border); }
+.hs-support-footer .hs-support-composer { margin: 0; }
+.hs-support-footer .hs-support-composer button { flex: none; width: 44px; height: 44px; }
+.hs-support-footer .hs-support-quick-actions { justify-content: flex-start; gap: 2px 12px; padding: 4px 0 0; }
+.hs-support-footer .hs-support-quick-actions > button { margin: 0; min-height: 32px; color: var(--support-link); text-align: start; }
+.hs-support-footer .hs-support-escalate { font-weight: 700; }
+.hs-support-footer .hs-support-quick-actions > button:not(:disabled):is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 520px) {
+  .hs-support-panel .hs-support-header { padding: 12px; }
+  .hs-support-footer { padding-inline: 12px; }
+  .hs-support-footer .hs-support-composer textarea { font-size: 16px; }
+  .hs-support-footer .hs-support-quick-actions > button { min-height: 44px; }
+}
