@@ -17,8 +17,8 @@ test("pricing defaults to USD estimates and loads rates without location lookup"
     page.locator("#pricing").getByText("≈ USD 15.92", { exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("radio", { name: /^USD/ })).toBeChecked();
-  await expect(page.locator("#pricing").getByText("Estimated · charged GHS 199.00", { exact: true })).toBeVisible();
-  await expect(page.locator("#pricing .billing-currency-note")).toHaveCount(0);
+  await expect(page.locator("#pricing").getByText("USD and EUR amounts are estimates. All payments are charged in GHS.", { exact: true })).toHaveCount(1);
+  await expect(page.locator("#pricing").getByText(/Estimated · charged/)).toHaveCount(0);
   expect(lookups, "USD default loads the shared exchange-rate feed once").toBe(1);
 });
 
@@ -52,6 +52,12 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(page.getByText("≈ EUR 13.93", { exact: true })).toBeVisible();
   await option("USD").click();
   await expect(page.getByText("≈ USD 15.92", { exact: true })).toBeVisible();
+  await pricing.getByText("Compare plan limits and features", { exact: true }).click();
+  await expect(pricing.getByText(/not a guarantee of availability today/)).toBeVisible();
+  const comparison = pricing.getByRole("table", { name: "Standard plan limits and feature inclusions" });
+  await expect(comparison.getByRole("row", { name: /Active projects/ }).getByRole("cell")).toHaveText(["1", "3", "10"]);
+  await expect(comparison.getByRole("row", { name: /Advanced routing/ }).getByRole("cell")).toHaveText(["Not included", "Included", "Included"]);
+  await expect(comparison.getByRole("row", { name: /advanced recovery/ }).getByRole("cell")).toHaveText(["Not included", "Not included", "Included"]);
   await page.getByText("About currency conversion", { exact: true }).click();
   await expect(
     page.getByText(/Reference rates dated 2026-11-11/),
@@ -114,4 +120,22 @@ test("saved GHS preference shows exact prices without a rates request", async ({
   await page.locator(".currency-option", { hasText: "USD" }).click();
   await expect(page.getByText("≈ USD 15.92", { exact: true })).toBeVisible();
   expect(lookups).toBe(1);
+});
+
+test("billing policy uses the saved display currency or USD by default without changing settlement", async ({ page }) => {
+  await page.route("**/api/display-currency", (route) => route.fulfill({ json: feed }));
+  await page.goto("/billing-policy");
+  const offers = page.getByRole("list", { name: "Standard revised offers" });
+  await expect(page.getByRole("radio", { name: /^USD/ })).toBeChecked();
+  await expect(offers.getByText("≈ USD 15.92", { exact: true })).toBeVisible();
+  await expect(offers.getByText("≈ USD 2.40", { exact: true })).toBeVisible();
+  await expect(page.getByText("USD and EUR amounts are estimates. All payments are charged in GHS.", { exact: true })).toHaveCount(1);
+  await expect(page.getByText(/Estimated · charged/)).toHaveCount(0);
+  await page.locator(".currency-option", { hasText: "EUR" }).click();
+  await expect(offers.getByText("≈ EUR 13.93", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("radio", { name: /^EUR/ })).toBeChecked();
+  await page.locator(".currency-option", { hasText: "GHS" }).click();
+  await expect(offers.getByText("GHS 199.00", { exact: true })).toBeVisible();
+  await expect(offers.getByText("GHS 30.00", { exact: true })).toBeVisible();
 });

@@ -3,6 +3,7 @@
 import toast from "react-hot-toast";
 import {
   CurrencyControls,
+  CurrencySettlementNote,
   DisplayCurrencyProvider,
   DisplayPrice,
   useDisplayCurrency,
@@ -540,7 +541,7 @@ function BillingManagerContent({
         </div>
         <div className="billing-display-settings">
           <CurrencyControls />
-          <p className="billing-currency-note">USD and EUR amounts are estimates. All payments are charged in GHS.</p>
+          <CurrencySettlementNote className="billing-currency-note" />
         </div>
         {(!quoteVerified || quoteStale) && <p role="status" className="workspace-muted">Plan checkout is unavailable until the current price can be verified. <button type="button" className="workspace-button workspace-button-alt" onClick={() => window.location.reload()}>Reload billing</button></p>}
         <div
@@ -595,7 +596,6 @@ function BillingManagerContent({
                   <DisplayPrice
                     amount={code === "flex" ? Math.round(plan.amount_major * 100) * flexBundles / 100 : plan.amount_major}
                     settlementCurrency={plan.currency}
-                    showSettlementDetail={false}
                   />
                   {code === "team" && <span> / 30 days</span>}
                   {code === "flex" && (

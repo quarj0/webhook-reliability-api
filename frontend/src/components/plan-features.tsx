@@ -1,4 +1,5 @@
 import type { Plan } from "@/lib/console-entities";
+import { standardBillingOffers as offers } from "@/lib/standard-billing-offers";
 
 type Feature = { text: string; included: boolean | null };
 
@@ -11,8 +12,8 @@ export function PlanFeatures({
 }) {
   const paid = code !== "free";
   const credits = code === "flex";
-  const quota = plan ? plan.monthly_event_quota : code === "team" ? 250000 : 50000;
-  const creditCount = plan?.credits_per_purchase ?? 25000;
+  const quota = plan ? plan.monthly_event_quota : code === "team" ? offers.team.eventUnits : offers.free.eventUnits;
+  const creditCount = plan?.credits_per_purchase ?? offers.flex.eventCredits;
   const features: Feature[] = [
     {
       text: credits
@@ -47,6 +48,44 @@ export function PlanFeatures({
         </li>
       ))}
     </ul>
+  );
+}
+
+const comparison = [
+  ["Active projects", "1", "3", "10"],
+  ["Active API keys per project", "3", "10", "25"],
+  ["Active destinations per project", "3", "10", "25"],
+  ["Active incoming connections per project", "2", "5", "15"],
+  ["Active incoming routes per project", "5", "25", "100"],
+  ["Stored reference bindings per project", "100", "1,000", "10,000"],
+  ["Active registration keys per project", "1", "3", "10"],
+  ["Advanced routing and payload transformations", "Not included", "Included", "Included"],
+  ["Slack alerts and prepaid notification credits", "Not included", "Included", "Included"],
+  ["Custom webhook alerts, advanced recovery and 30-day analytics", "Not included", "Not included", "Included"],
+] as const;
+
+export function PlanComparison() {
+  return (
+    <details className="pricing-comparison">
+      <summary>Compare plan limits and features</summary>
+      <p>
+        These are the standard plan limits and feature inclusions, not a guarantee of
+        availability today. Actual limits may be lower. Advanced features depend on
+        your project and rollout status; check Billing for availability.
+      </p>
+      <div className="pricing-comparison-scroll" role="region" aria-label="Plan comparison table" tabIndex={0}>
+        <table aria-label="Standard plan limits and feature inclusions">
+          <thead>
+            <tr><th scope="col">Benefit</th><th scope="col">Free</th><th scope="col">Flex</th><th scope="col">Team</th></tr>
+          </thead>
+          <tbody>
+            {comparison.map(([label, free, flex, team]) => (
+              <tr key={label}><th scope="row">{label}</th><td>{free}</td><td>{flex}</td><td>{team}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
   );
 }
 

@@ -115,9 +115,8 @@ test("dashboard billing shows purchase controls without promotional plan offers"
   expect(billing).not.toContain("Checkout is charged in the plan’s settlement currency");
   expect(billing).not.toContain("Payments are prepaid and processed by Paystack.");
   expect(billing).toContain("By continuing, you agree to the");
-  expect(billing).toContain("USD and EUR amounts are estimates. All payments are charged in GHS.");
-  expect(billing).toContain("showSettlementDetail={false}");
-  expect(pricing).not.toContain("showSettlementDetail");
+  expect(billing).toContain('<CurrencySettlementNote className="billing-currency-note" />');
+  expect(pricing).toContain('<CurrencySettlementNote className="pricing-currency-note" />');
   expect(billing).toContain("Automatically renew every 30 days");
   expect(billing).toContain("Continue to Paystack? The charge is ");
   expect(billing).not.toContain("Payment records are project-specific; allowances are workspace-wide.");

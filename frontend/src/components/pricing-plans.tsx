@@ -2,10 +2,12 @@
 
 import {
   CurrencyControls,
+  CurrencySettlementNote,
   DisplayCurrencyProvider,
   DisplayPrice,
 } from "./display-currency";
-import { PlanFeatures, UsageMeteringNote } from "./plan-features";
+import { PlanComparison, PlanFeatures, UsageMeteringNote } from "./plan-features";
+import { standardBillingOffers } from "@/lib/standard-billing-offers";
 
 export function PricingPlans() {
   return (
@@ -21,6 +23,11 @@ export function PricingPlans() {
             </p>
           </div>
           <CurrencyControls />
+          <CurrencySettlementNote className="pricing-currency-note" />
+          <p className="pricing-catalog-note">
+            Standard offers shown. Your workspace’s verified checkout confirms the
+            available price and allowance. Existing purchases keep their terms.
+          </p>
           <div className="feature-grid pricing-grid">
             <article className="feature">
               <span className="eyebrow">FOR DEVELOPERS</span>
@@ -37,7 +44,7 @@ export function PricingPlans() {
               <span className="eyebrow">FOR TEAMS</span>
               <h3>Team</h3>
               <p className="pricing-price">
-                <DisplayPrice amount={199} /> <small>/ 30 days</small>
+                <DisplayPrice amount={standardBillingOffers.team.amount} /> <small>/ 30 days</small>
               </p>
               <PlanFeatures code="team" />
               <a className="text-link" href="/login">
@@ -48,7 +55,7 @@ export function PricingPlans() {
               <span className="eyebrow">PREPAID USAGE-BASED</span>
               <h3>Flex</h3>
               <p className="pricing-price">
-                <DisplayPrice amount={30} /> <small>/ bundle</small>
+                <DisplayPrice amount={standardBillingOffers.flex.amount} /> <small>/ bundle</small>
               </p>
               <PlanFeatures code="flex" />
               <a className="text-link" href="/login">
@@ -56,6 +63,7 @@ export function PricingPlans() {
               </a>
             </article>
           </div>
+          <PlanComparison />
           <p className="pricing-footnote">
             <UsageMeteringNote />{" "}
             See our <a href="/billing-policy">billing policy</a> for details.
