@@ -163,14 +163,18 @@ test("pricing anchor clears the header and price units stay adjacent in each cur
       const pairs = await pricing.locator(".pricing-price").evaluateAll((prices) => prices.flatMap((price) => {
         const amount = price.querySelector(".display-price")?.getBoundingClientRect();
         const unit = price.querySelector("small")?.getBoundingClientRect();
-        return amount && unit ? [{ gap: unit.left - amount.right, topDelta: Math.abs(unit.top - amount.top),
-                                  fits: unit.right <= price.getBoundingClientRect().right + 2 }] : [];
+        if (!amount || !unit) return [];
+        return [{
+          gap: unit.left - amount.right,
+          centerDelta: Math.abs((unit.top + unit.bottom - amount.top - amount.bottom) / 2),
+          fits: unit.right <= price.getBoundingClientRect().right + 2,
+        }];
       }));
       expect(pairs).toHaveLength(2);
       for (const pair of pairs) {
         expect(pair.gap, width + "px " + currency).toBeGreaterThanOrEqual(0);
         expect(pair.gap, width + "px " + currency).toBeLessThanOrEqual(8);
-        expect(pair.topDelta, width + "px " + currency).toBeLessThanOrEqual(20);
+        expect(pair.centerDelta, "price-unit alignment at " + width + "px " + currency).toBeLessThanOrEqual(2);
         expect(pair.fits, width + "px " + currency).toBe(true);
       }
     }

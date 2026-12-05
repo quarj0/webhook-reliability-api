@@ -731,6 +731,7 @@ a:focus-visible {
 .pricing-grid .pricing-plan-summary { margin: 0; color: var(--muted); }
 #pricing .pricing-grid .pricing-price {
   flex-wrap: nowrap;
+  align-items: center;
   gap: 0 5px;
 }
 #pricing .pricing-grid .pricing-price .display-price,
