@@ -1,6 +1,6 @@
 from django.urls import path
 
-from apps.alerts.activity import ProjectNotificationActivityView
+from apps.alerts.activity import ProjectNotificationActivityView, ProjectRecentAlertsView
 from apps.alerts.api import ProjectFailureAlertsView, ProjectFailureAlertTestView
 from apps.alerts.channel_api import ProjectNotificationChannelView
 from apps.alerts.fanout_settings import ProjectAlertChannelKindView, ProjectAlertChannelsView
@@ -159,6 +159,10 @@ urlpatterns = [
     path(
         "projects/<uuid:project_id>/alerts/activity/",
         ProjectNotificationActivityView.as_view(), name="control-project-notification-activity",
+    ),
+    path(
+        "projects/<uuid:project_id>/alerts/activity/recent/",
+        ProjectRecentAlertsView.as_view(), name="control-project-recent-alerts",
     ),
     path(
         "projects/<uuid:project_id>/alerts/test/",
