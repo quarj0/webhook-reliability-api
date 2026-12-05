@@ -3,13 +3,17 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
-export function DashboardUnavailable({ transient }: { transient: boolean }) {
+export function DashboardUnavailable({ transient, scope = "console" }: {
+  transient: boolean;
+  scope?: "console" | "project";
+}) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [attempts, setAttempts] = useState(0);
+  const automatic = scope === "console" && transient;
 
   useEffect(() => {
-    if (!transient || pending || attempts >= 6) return;
+    if (!automatic || pending || attempts >= 6) return;
     let started = false;
     function reconnect() {
       if (started || document.visibilityState !== "visible") return;
@@ -25,7 +29,22 @@ export function DashboardUnavailable({ transient }: { transient: boolean }) {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", reconnect);
     };
-  }, [transient, pending, attempts, router]);
+  }, [automatic, pending, attempts, router]);
+
+  if (scope === "project") {
+    return (
+      <section className="workspace-card" aria-labelledby="project-unavailable-title" aria-busy={pending}>
+        <h1 id="project-unavailable-title">{transient ? "Project temporarily unavailable" : "Could not load this project"}</h1>
+        <p className="workspace-muted" role="status">
+          {pending ? "Reloading project…" : "Try again to reload the overview."}
+        </p>
+        <button type="button" className="workspace-button" disabled={pending}
+          onClick={() => startTransition(() => router.refresh())}>
+          {pending ? "Reloading…" : "Try again"}
+        </button>
+      </section>
+    );
+  }
 
   return (
     <main className="wrap py-24">
