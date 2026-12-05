@@ -7,14 +7,30 @@ Django owns configuration and authorization. Go owns inbound routing and outboun
 | Capability | Release evidence | Hosted dev gate |
 | --- | --- | --- |
 | Typed advanced conditions for Go-managed Custom sources | Evaluator and encrypted control-plane snapshot synchronization merged in #497 | Verify the deployed Go revision includes #497, synchronize the test project, and check the source advertises `advanced_conditions: true`. |
-| Typed advanced conditions for other Go providers | Not covered by #497 | Leave gated until the provider's managed ingress and typed-condition synchronization are both verified. |
-| Go payload transformation and delivery preview | Not delivered by #497 | Require the same Go delivery-format contract in preview and real delivery. A legacy Django preview or the Go top-level allowlist/rename format does not pass. |
+| Typed advanced conditions for Go-managed Shopify | Backend and dashboard support merged in #498 and #499 | Use the same isolated Go pilot as Custom; edit the existing default rule to test filtering, and use fields from the signed JSON body, not unsigned topic headers. |
+| Go payload transformation and delivery preview | Go runtime and private preview merged in #500 | Require the same Go delivery-format contract in preview and real delivery. A legacy Django preview or the Go top-level allowlist/rename format does not pass. |
+
+## Paid workspaces and the Go pilot are separate lanes
+
+When commercial entitlements are up, Flex and Team can use advanced routing;
+Free cannot. The current Go commissioning path refuses paid subscriptions,
+active sibling projects, and previous Django intake usage, so enabling the
+Go switch cannot make a paid Team workspace a managed Go project. Do not
+disable commercial enforcement on a shared paid dev deployment or exempt
+a real workspace from Go intake guards merely to make the editor appear.
+
+A controlled Go routing rehearsal needs its own isolated, unused single-
+project Free test workspace, with no paid plan, and its own development
+deployment without commercial plan enforcement. This proves engine behavior
+only. Paid Go activation stays blocked until the
+[workspace billing and ownership cutover](GO_WORKSPACE_BILLING_MIGRATION.md)
+is reviewed and verified; keep the two acceptance results separate.
 
 ## 1. Verify the dev deployment
 
 - Record the exact deployed Django, Go, and frontend revisions. Check migrations, API readiness, and worker health. A merged PR alone is not evidence of deployment or activation.
 - Use a disposable dev project configured for Go-managed Custom ingress and a test receiver you control. Confirm dev ingress, encrypted configuration synchronization, and egress protections are working, and that only Go processes that project's events.
-- After verifying the deployed Go revision and synchronized configuration, enable `WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED=1` in dev only. Inspect the effective configuration: existing environment overrides take precedence. Do not enable the unrelated legacy Django flag to make the controls appear.
+- After verifying the deployed Go revision and synchronized configuration, enable `WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED=1` in the isolated dev Django API and Go `config-sync` services. Inspect the effective configuration: existing environment overrides take precedence. Do not enable the unrelated legacy Django flag to make the controls appear.
 
 ## 2. Test Custom routing through the dev site
 

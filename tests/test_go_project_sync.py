@@ -89,6 +89,40 @@ def test_source_scope_and_eligibility(staging_project):
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("provider", ["custom", "shopify"])
+@pytest.mark.parametrize("plan", ["free", "flex", "team"])
+def test_go_typed_routing_cannot_use_commercial_entitlements_on_current_pilot(
+    staging_project, settings, provider, plan,
+):
+    from apps.billing.workspace_entitlements import plan_feature_available
+    from apps.ingress.models import IncomingSource
+    from apps.ingress.route_conditions import advanced_route_available
+
+    project = staging_project()
+    settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = True
+    settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
+    ProjectSubscription.objects.create(
+        project=project, plan_code=plan, provider="direct", status="active",
+        current_period_end=timezone.now() + timedelta(days=1),
+    )
+    source = IncomingSource(
+        project=project, provider=provider, routing="rules", go_managed=provider == "custom",
+    )
+
+    plan_can_route = plan_feature_available(project.account_id, "advanced_routing")
+    result = read_configuration(project.pk)
+    if plan == "free":
+        assert result.disabled_reason is None
+        assert not plan_can_route
+        assert not advanced_route_available(source)
+    else:
+        assert plan_can_route
+        assert "has a paid plan" in result.disabled_reason
+    assert not (advanced_route_available(source) and result.disabled_reason is None)
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("project_quota", "expected"), [(None, 1000), (1000, 1000), (5000, 1000), (200, 200)]
 )
