@@ -3,7 +3,6 @@ import { standardBillingOffers as offers } from "@/lib/standard-billing-offers";
 import { PlanComparisonDisclosure } from "./plan-comparison-disclosure";
 
 type Feature = { text: string; included: boolean };
-const projectCaps = { free: 1, flex: 3, team: 10 } as const;
 
 const sharedBenefits = [
   "Signed outbound webhooks",
@@ -44,7 +43,7 @@ export function PlanFeatures({
           : `${quota.toLocaleString("en-US")} event units / ${code === "team" ? "30-day period" : "calendar month"}`,
       included: true,
     },
-    { text: paid ? `Up to ${projectCaps[code]} active projects` : "One active project", included: true },
+    { text: paid ? "Additional projects" : "One active project", included: true },
     { text: paid ? "Team invitations" : "No team invitations", included: paid },
     {
       text: `${code === "team" ? 90 : credits ? 30 : 7} days of terminal delivery history`,
@@ -72,20 +71,12 @@ export function PlanFeatures({
 }
 
 const comparison = [
-  ["Active projects", String(projectCaps.free), String(projectCaps.flex), String(projectCaps.team)],
-  ["Active API keys per project", "3", "10", "25"],
-  ["Active destinations per project", "3", "10", "25"],
-  ["Active incoming connections per project", "2", "5", "15"],
-  ["Active incoming routes per project", "5", "25", "100"],
-  ["Stored reference bindings per project", "100", "1,000", "10,000"],
-  ["Active registration keys per project", "1", "3", "10"],
-  ["Advanced routing", "Not included", "Included", "Included"],
-  ["Payload transformations", "Not included", "Included", "Included"],
-  ["Slack alerts", "Not included", "Included", "Included"],
-  ["Prepaid notification credits", "Not included", "Included", "Included"],
-  ["Custom webhook alerts", "Not included", "Not included", "Included"],
-  ["Advanced recovery", "Not included", "Not included", "Included"],
-  ["30-day analytics", "Not included", "Not included", "Included"],
+  ["Billing model", "Monthly allowance", "Prepaid event credits", "Prepaid 30-day access"],
+  ["Active projects", "One project", "Additional projects", "Additional projects"],
+  ["Team invitations", "Not included", "Included", "Included"],
+  ["Terminal delivery history", "7 days", "30 days", "90 days"],
+  ["Unused allowance", "Resets monthly", "Eligible credits carry forward", "Expires at the end of the allowance window"],
+  ["Automatic renewal", "Not needed", "No", "Optional with an eligible card"],
 ] as const;
 
 export function PlanComparison() {
@@ -93,12 +84,11 @@ export function PlanComparison() {
     <PlanComparisonDisclosure>
       <summary>Compare plan limits and features</summary>
       <p>
-        This compares standard limits and plan eligibility, not live availability.
-        Actual limits may be lower. Check your workspace’s Billing page for the
-        capabilities available to your project today.
+        Check your workspace’s Billing page for your active allowance, project limits
+        and available features. Existing purchases keep their terms.
       </p>
       <div className="pricing-comparison-scroll" role="region" aria-label="Plan comparison table" tabIndex={0}>
-        <table aria-label="Standard plan limits and feature inclusions">
+        <table aria-label="Plan terms and benefits">
           <thead>
             <tr><th scope="col">Benefit</th><th scope="col">Free</th><th scope="col">Flex</th><th scope="col">Team</th></tr>
           </thead>
