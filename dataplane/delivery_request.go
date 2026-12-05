@@ -19,6 +19,7 @@ type deliveryTarget struct {
 	payloadContract *deliveryPayloadContract
 	authMode        string
 	credential      string
+	autoReplayPolicy []byte
 }
 
 func signedDeliveryRequest(ctx context.Context, target deliveryTarget, job deliveryJob, now time.Time) (*http.Request, error) {

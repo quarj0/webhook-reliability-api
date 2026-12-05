@@ -20,6 +20,7 @@ type deliveryResult struct {
 	destinationPermit     bool
 	adaptivePermit        bool
 	terminalNotice        bool
+	autoReplayPolicy      []byte
 }
 
 // A recovered claim replaces its lease token. Only its owner can move the job,
@@ -61,6 +62,9 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	if err := recordCircuitResult(ctx, tx, result.circuit, result); err != nil {
 		return false, err
 	}
+	if err := advanceAutoReplay(ctx, tx, job, result, project, destination); err != nil {
+		return false, err
+	}
 	status := result.outcome
 	if result.outcome == "retry" || result.outcome == "deferred" {
 		status = "pending"
@@ -77,7 +81,7 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	if _, err := tx.Exec(ctx, "UPDATE hookstride_data.events SET status = $2 WHERE id = $1::uuid", job.id, status); err != nil {
 		return false, err
 	}
-	if status == "failed" && result.terminalNotice {
+	if status == "failed" && result.terminalNotice && len(job.autoReplayPolicy) == 0 {
 		if err := appendDeliveryNotice(ctx, tx, project, destination, nil, "terminal_failure", &job.id); err != nil {
 			return false, err
 		}

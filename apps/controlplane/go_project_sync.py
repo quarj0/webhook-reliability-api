@@ -114,6 +114,9 @@ def read_configuration(
                 destinations.values_list("id", "url", "signing_secret_ciphertext"),
                 delivery_key,
                 contracts=contracts,
+                auto_replay=dict(destinations.exclude(auto_replay_epoch=None).values_list(
+                    "id", "auto_replay_epoch",
+                )),
             )
         except ValidationError as exc:
             return IntakeConfiguration(disabled_reason=exc.messages[0])

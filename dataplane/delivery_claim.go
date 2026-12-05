@@ -19,6 +19,8 @@ type deliveryJob struct {
 	id                      string
 	destination             string
 	config                  []byte
+	autoReplayPolicy        []byte
+	autoReplayExpired       bool
 	payloadContractSnapshot json.RawMessage
 	eventType               string
 	payload                 json.RawMessage
@@ -93,7 +95,7 @@ func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scop
 		    UPDATE hookstride_data.delivery_outbox o
 		    SET lease_token = gen_random_uuid(), available_at = statement_timestamp() + $3::interval
 		    FROM candidate c WHERE o.event_id = c.event_id
-		    RETURNING o.event_id, o.lease_token, o.completed_attempts, c.due_at, c.reclaimed, c.config, o.payload_contract_snapshot
+		    RETURNING o.event_id, o.lease_token, o.completed_attempts, c.due_at, c.reclaimed, c.config, o.payload_contract_snapshot, o.auto_replay_policy
 		)
 		UPDATE hookstride_data.events e SET status = 'delivering'
 		FROM claimed c WHERE e.id = c.event_id
@@ -101,9 +103,10 @@ func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scop
 		          c.completed_attempts + 1,
 		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - e.created_at)) * 1000))::bigint,
 		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - c.due_at)) * 1000))::bigint,
-		          c.reclaimed, c.payload_contract_snapshot`,
-		scope.project, destination, leaseDuration,
-	).Scan(&job.id, &job.destination, &job.config, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS, &job.dueWaitMS, &job.reclaimed, &job.payloadContractSnapshot)
+		          c.reclaimed, c.payload_contract_snapshot, c.auto_replay_policy,
+		          COALESCE(e.recovery_failed_at + $4::interval <= statement_timestamp(), false)`,
+		scope.project, destination, leaseDuration, autoReplayWindow,
+	).Scan(&job.id, &job.destination, &job.config, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS, &job.dueWaitMS, &job.reclaimed, &job.payloadContractSnapshot, &job.autoReplayPolicy, &job.autoReplayExpired)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

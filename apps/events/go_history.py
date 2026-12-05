@@ -127,6 +127,7 @@ def _event_summary(event, endpoint):
         raise GoHistoryUnavailable from None
     return {
         **summary,
+        **({"auto_replayed_at": event["auto_replayed_at"]} if event.get("auto_replayed_at") else {}),
         "event_type": safe_text(event["event_type"], limit=160),
         "destination_name": safe_text(endpoint.name, limit=120) if endpoint else "",
         "origin": (

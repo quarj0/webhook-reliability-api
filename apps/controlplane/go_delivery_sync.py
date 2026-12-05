@@ -1,4 +1,5 @@
 import base64
+import hmac
 import json
 import os
 from urllib.parse import urlsplit
@@ -23,7 +24,7 @@ def delivery_config_key(value: str) -> bytes:
 
 
 def seal_destinations(
-    project_id: UUID, destinations, key: bytes, *, contracts=None,
+    project_id: UUID, destinations, key: bytes, *, contracts=None, auto_replay=None,
 ) -> tuple[tuple[UUID, bytes], ...]:
     cipher = AESGCM(key)
     sealed = []
@@ -75,6 +76,13 @@ def seal_destinations(
                 auth_mode=auth_mode, credential=credential,
             )
         aad = f"hookstride:go-destination:{version}:{project_id}:{destination_id}".encode("ascii")
+        epoch = (auto_replay or {}).get(destination_id)
+        if epoch is not None:
+            # Bind eligibility to this opt-in and exact receiver configuration.
+            # Resealing unchanged configuration does not change its identity.
+            identity = json.dumps(config, sort_keys=True, separators=(",", ":"))
+            message = f"hookstride:auto-replay:v1:{project_id}:{destination_id}:{epoch}:{identity}"
+            config["auto_replay_policy"] = hmac.digest(key, message.encode(), "sha256").hex()
         payload = json.dumps(config).encode()
         sealed.append((destination_id, nonce + cipher.encrypt(nonce, payload, aad)))
     return tuple(sealed)

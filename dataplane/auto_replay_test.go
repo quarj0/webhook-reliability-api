@@ -1,0 +1,127 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+)
+
+func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
+	for _, scenario := range []struct {
+		name string
+		status int
+		enabled, manual, changed, replayFails bool
+	}{
+		{name: "recover", status: 503, enabled: true},
+		{name: "off by default", status: 503},
+		{name: "permanent failure", status: 403, enabled: true},
+		{name: "prior manual replay", status: 503, enabled: true, manual: true},
+		{name: "changed receiver policy", status: 503, enabled: true, changed: true},
+		{name: "failed auto replay does not loop or duplicate a terminal alert", status: 503, enabled: true, replayFails: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ctx, pool := deliveryTestDatabase(t)
+			store := postgresStore{pool}
+			tenant := seedTenant(t, ctx, pool, 4)
+			dest := tenant.endpoints[0]
+			config := []byte("fixture only")
+			if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET
+				config_expires_at=clock_timestamp()+interval '5 minutes' WHERE id=$1::uuid`,
+				tenant.project); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.destination_delivery
+				(project_id,destination_id,config,expires_at)
+				VALUES ($1::uuid,$2::uuid,$3,clock_timestamp()+interval '5 minutes')`,
+				tenant.project, dest, config); err != nil {
+				t.Fatal(err)
+			}
+			source := seedDelivery(t, ctx, store, tenant)
+			var online atomic.Bool
+			var sourceCalls atomic.Int32
+			r := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				id := r.Header.Get("X-Webhook-Id")
+				verifyReceiverSignature(t, r, "test secret", id, dest)
+				if id == source {
+					sourceCalls.Add(1)
+				}
+				if !online.Load() || id == source && scenario.replayFails {
+					w.WriteHeader(scenario.status)
+				} else {
+					w.WriteHeader(204)
+				}
+			}))
+			defer r.Close()
+			var policy []byte
+			if scenario.enabled {
+				policy = bytes.Repeat([]byte{1}, 32)
+			}
+			w := deliveryWorker{store: store, client: r.Client(), terminalNotices: true}
+			w.target.scope.project = tenant.project
+			w.resolveTarget = func(deliveryJob) (deliveryTarget, error) {
+				return deliveryTarget{scope: destinationScope{tenant.project, dest}, url: r.URL,
+					secret: []byte("test secret"), autoReplayPolicy: policy}, nil
+			}
+			attempts := 1
+			if scenario.status == 503 {
+				attempts = len(retrySchedule)+1
+			}
+			for range attempts {
+				makeDue(t, ctx, pool, source)
+				runClaim(t, ctx, w, true)
+			}
+			checkAttempt(t, ctx, pool, source, attempts, scenario.status, "failed", "failed")
+			runClaim(t, ctx, w, false)
+			if scenario.changed {
+				policy = bytes.Repeat([]byte{2}, 32)
+			}
+			online.Store(true)
+			digest := sha256.Sum256([]byte(tenant.key))
+			manual := acceptance{Scope: "replay:"+source, ReplayedFrom: source}
+			if scenario.manual {
+				if _, _, err := store.accept(ctx, digest, manual); err != nil {
+					t.Fatal(err)
+				}
+				runClaim(t, ctx, w, true)
+			}
+			seedDelivery(t, ctx, store, tenant)
+			runClaim(t, ctx, w, true)
+			verify := scenario.enabled && !scenario.manual && !scenario.changed && scenario.status == 503
+			if verify {
+				waitForStatus(t, ctx, pool, source, "pending")
+				if _, _, err := store.accept(ctx, digest, manual); err != errNotReplayable {
+					t.Fatalf("overlapping manual replay accepted: %v", err)
+				}
+				makeDue(t, ctx, pool, source)
+				runClaim(t, ctx, w, true)
+				if scenario.replayFails {
+					checkAttempt(t, ctx, pool, source, attempts+1, 503, "failed", "failed")
+				} else {
+					checkAttempt(t, ctx, pool, source, attempts+1, 204, "delivered", "delivered")
+				}
+				attempts++
+			}
+			seedDelivery(t, ctx, store, tenant)
+			runClaim(t, ctx, w, true)
+			runClaim(t, ctx, w, false)
+			if got := int(sourceCalls.Load()); got != attempts {
+				t.Fatalf("original ID dispatched %d times, want %d", got, attempts)
+			}
+			var usage, alerts int
+			var audited bool
+			err := pool.QueryRow(ctx, `
+				SELECT u.accepted, e.recovery_replayed_at IS NOT NULL,
+				 (SELECT count(*) FROM hookstride_data.recovery_notices n WHERE n.event_id=e.id)
+				FROM hookstride_data.events e JOIN hookstride_data.monthly_usage u ON u.project_id=e.project_id
+				WHERE e.id=$1::uuid`, source).Scan(&usage, &audited, &alerts)
+			wantUsage := 3
+			if scenario.manual { wantUsage++ }
+			if err != nil || usage != wantUsage || audited != verify || alerts != 1 {
+				t.Fatalf("usage=%d replay=%v alerts=%d error=%v", usage, audited, alerts, err)
+			}
+		})
+	}
+}

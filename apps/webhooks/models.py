@@ -168,6 +168,19 @@ class Endpoint(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    auto_replay_epoch = models.UUIDField(null=True, default=None, editable=False)
+
+    @property
+    def auto_replay_enabled(self) -> bool:
+        return self.auto_replay_epoch is not None
+
+    @auto_replay_enabled.setter
+    def auto_replay_enabled(self, enabled: bool) -> None:
+        if enabled and self.auto_replay_epoch is None:
+            self.auto_replay_epoch = uuid.uuid4()
+        elif not enabled:
+            self.auto_replay_epoch = None
+
     def __init__(self, *args, **kwargs):
         pending = kwargs.pop("signing_secret", None)
         super().__init__(*args, **kwargs)
