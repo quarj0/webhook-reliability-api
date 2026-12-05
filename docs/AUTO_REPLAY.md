@@ -18,6 +18,9 @@ Automatic replay is off by default. The Control API destination response include
 2. Run the Go build's additive `init-schema` before starting the new API or
    worker. In both app-repo Go staging Compose variants, PostgreSQL bootstraps
    `hookstride_go` and the provisioner and worker connect as that same owner.
+   This schema update adds both replay-policy columns before config sync
+   writes them. A pre-upgrade sync writer that overwrites the encrypted row
+   without refreshing the policy binding cannot authorize automatic replay.
    No additional staging Go grants are required. If a deployment substitutes
    a restricted worker role, check its existing permissions on
    `hookstride_data.delivery_outbox`: auto-replay also inserts a row there.

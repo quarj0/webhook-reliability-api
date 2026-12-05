@@ -13,11 +13,12 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 	for _, scenario := range []struct {
 		name string
 		status int
-		enabled, manual, changed, replayFails, reseal, changedInFlight bool
+		enabled, manual, changed, replayFails, reseal, changedInFlight, legacyWriter bool
 	}{
 		{name: "recover", status: 503, enabled: true},
 		{name: "unchanged configuration resealed in flight", status: 503, enabled: true, reseal: true},
 		{name: "policy changes during successful request", status: 503, enabled: true, changedInFlight: true},
+		{name: "old writer leaves stale policy while changing ciphertext", status: 503, enabled: true, legacyWriter: true},
 		{name: "off by default", status: 503},
 		{name: "permanent failure", status: 403, enabled: true},
 		{name: "prior manual replay", status: 503, enabled: true, manual: true},
@@ -41,8 +42,8 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.destination_delivery
-				(project_id,destination_id,config,auto_replay_policy,expires_at)
-				VALUES ($1::uuid,$2::uuid,$3,$4,clock_timestamp()+interval '5 minutes')`,
+				(project_id,destination_id,config,auto_replay_policy,auto_replay_config_digest,expires_at)
+				VALUES ($1::uuid,$2::uuid,$3,$4,sha256($3),clock_timestamp()+interval '5 minutes')`,
 				tenant.project, dest, config, policy); err != nil {
 				t.Fatal(err)
 			}
@@ -59,15 +60,22 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 				if !online.Load() || id == source && scenario.replayFails {
 					w.WriteHeader(scenario.status)
 				} else {
-					if (scenario.reseal || scenario.changedInFlight) && refreshed.CompareAndSwap(false, true) {
+					if (scenario.reseal || scenario.changedInFlight || scenario.legacyWriter) && refreshed.CompareAndSwap(false, true) {
 						next := policy
 						if scenario.changedInFlight {
 							next = changedPolicy
 						}
-						if _, err := pool.Exec(ctx, `UPDATE hookstride_data.destination_delivery
-							SET config=$3, auto_replay_policy=$4
-							WHERE project_id=$1::uuid AND destination_id=$2::uuid`,
-							tenant.project, dest, []byte("second ciphertext with new nonce"), next); err != nil {
+						replacement := []byte("second ciphertext with new nonce")
+						update := `UPDATE hookstride_data.destination_delivery
+							SET config=$3, auto_replay_policy=$4, auto_replay_config_digest=sha256($3)
+							WHERE project_id=$1::uuid AND destination_id=$2::uuid`
+						values := []any{tenant.project, dest, replacement, next}
+						if scenario.legacyWriter {
+							update = `UPDATE hookstride_data.destination_delivery SET config=$3
+								WHERE project_id=$1::uuid AND destination_id=$2::uuid`
+							values = values[:3]
+						}
+						if _, err := pool.Exec(ctx, update, values...); err != nil {
 							t.Error(err)
 						}
 					}
@@ -110,7 +118,7 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 			}
 			seedDelivery(t, ctx, store, tenant)
 			runClaim(t, ctx, w, true)
-			verify := scenario.enabled && !scenario.manual && !scenario.changed && !scenario.changedInFlight && scenario.status == 503
+			verify := scenario.enabled && !scenario.manual && !scenario.changed && !scenario.changedInFlight && !scenario.legacyWriter && scenario.status == 503
 			if verify {
 				waitForStatus(t, ctx, pool, source, "pending")
 				if _, _, err := store.accept(ctx, digest, manual); err != errNotReplayable {

@@ -47,14 +47,16 @@ func advanceAutoReplay(ctx context.Context, tx pgx.Tx, job deliveryJob, result d
 		}
 	}
 	// Use the policy authenticated by the dispatched configuration, not its
-	// nonce-randomized ciphertext. A stale policy cannot authorize dispatch.
+	// nonce-randomized ciphertext. The digest rejects a projection left behind
+	// by a pre-upgrade writer that replaced only the ciphertext.
 	var current bool
 	err := tx.QueryRow(ctx, `
 		SELECT true FROM hookstride_data.destination_delivery m
 		JOIN hookstride_data.projects p ON p.id=m.project_id
 		JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(m.project_id,m.destination_id)
 		WHERE m.project_id=$1::uuid AND m.destination_id=$2::uuid
-		  AND m.auto_replay_policy=$3 AND m.expires_at>clock_timestamp() AND d.active AND p.active
+		  AND m.auto_replay_policy=$3 AND m.auto_replay_config_digest=sha256(m.config)
+		  AND m.expires_at>clock_timestamp() AND d.active AND p.active
 		  AND p.config_expires_at>clock_timestamp()
 		FOR UPDATE OF m`, project, destination, result.autoReplayPolicy).Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {

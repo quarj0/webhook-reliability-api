@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import hmac
 import json
 import os
@@ -95,13 +96,18 @@ def sync_destination_delivery(cursor, project_id, configs, replay_policies):
     if configs:
         cursor.executemany(
             """INSERT INTO hookstride_data.destination_delivery
-                   (project_id, destination_id, config, auto_replay_policy, expires_at)
-               VALUES (%s, %s, %s, %s, statement_timestamp() + interval '5 minutes')
+                   (project_id, destination_id, config, auto_replay_policy,
+                    auto_replay_config_digest, expires_at)
+               VALUES (%s, %s, %s, %s, %s, statement_timestamp() + interval '5 minutes')
                ON CONFLICT (project_id, destination_id) DO UPDATE
                SET config = EXCLUDED.config, auto_replay_policy = EXCLUDED.auto_replay_policy,
+                   auto_replay_config_digest = EXCLUDED.auto_replay_config_digest,
                    expires_at = EXCLUDED.expires_at""",
             [
-                (project_id, destination_id, blob, replay_policies.get(destination_id))
+                (
+                    project_id, destination_id, blob, replay_policies.get(destination_id),
+                    hashlib.sha256(blob).digest() if destination_id in replay_policies else None,
+                )
                 for destination_id, blob in configs
             ],
         )
@@ -109,7 +115,7 @@ def sync_destination_delivery(cursor, project_id, configs, replay_policies):
     # A running synthetic worker must never pick up the managed backlog.
     cursor.execute(
         """UPDATE hookstride_data.destination_delivery
-           SET config = ''::bytea, auto_replay_policy = NULL,
+           SET config = ''::bytea, auto_replay_policy = NULL, auto_replay_config_digest = NULL,
                expires_at = LEAST(expires_at, statement_timestamp())
            WHERE project_id = %s AND NOT (destination_id = ANY(%s::uuid[]))
              AND octet_length(config) > 0""",
