@@ -214,6 +214,14 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             clear_renewal(subscription)
             subscription.save(update_fields=["metadata", "updated_at"])
 
+        settled_flex_with_recorded_grant = (
+            settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG
+            and record.status == BillingRecord.Status.SUCCEEDED
+            and record.plan_code == "flex"
+            and record.reserved_plan is None
+            and type(record.credits_granted) is int
+            and record.credits_granted > 0
+        )
         full_refund = amount_minor == record.amount_minor and not (
             BillingRefund.objects.filter(
                 billing_record=record,
@@ -248,6 +256,13 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 events_ingested__gt=0,
             ).exists()
             catalog = record_plan(record, _plan_catalog)
+            # The original amount and currency were verified above. A settled
+            # Flex record can prove its actual grant without using the new catalog.
+            recorded_terms_match = settled_flex_with_recorded_grant or (
+                catalog is not None
+                and record.amount_minor == catalog["amount_minor"]
+                and record.currency == catalog["currency"]
+            )
             if (
                 subscription.provider != ProjectSubscription.Provider.DIRECT
                 or subscription.plan_code != record.plan_code
@@ -256,9 +271,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 or escrow_requires_refund_review(
                     subscription.project.account_id, record.occurred_at,
                 )
-                or not catalog
-                or record.amount_minor != catalog["amount_minor"]
-                or record.currency != catalog["currency"]
+                or not recorded_terms_match
             ):
                 refund.requires_review = True
             elif record.plan_code == "flex":
