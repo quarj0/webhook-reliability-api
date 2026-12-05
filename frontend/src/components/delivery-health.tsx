@@ -34,14 +34,21 @@ export function DeliveryHealth({
         <div>
           <h2 id="delivery-health-heading">Delivery health</h2>
           <p className="workspace-muted">
-            Current queue · last{" "}
-            {metrics?.window.days === 1
-              ? "24 hours"
-              : (metrics?.window.days ?? 1) + " days"}{" "}
-            of delivery results
+            {metrics
+              ? `Current queue · delivery results from the last ${metrics.window.days === 1 ? "24 hours" : metrics.window.days + " days"}`
+              : "Current queue and recent delivery results"}
           </p>
         </div>
         <span
+          data-state={
+            stale || !queue
+              ? "unavailable"
+              : stalled
+                ? "warning"
+                : queue.pending + queue.delivering > 0
+                  ? "busy"
+                  : "clear"
+          }
           className={
             "workspace-badge" +
             (stalled && !stale ? " delivery-health-warning" : "")
