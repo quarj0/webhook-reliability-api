@@ -131,9 +131,9 @@ export default function HomePage() {
             </div>
             <p className="intro-more">
               <strong>Incoming integrations.</strong> Hookstride verifies
-              incoming webhooks from Stripe, Paystack, GitHub, Shopify and custom
-              HMAC senders, then routes matching events to one or more destinations.
-              Shopify is available where its ingress is enabled.{" "}
+              incoming webhooks from Stripe, Paystack, GitHub and custom HMAC
+              senders, then routes matching events to one or more destinations.
+              Check Connections in your project for Shopify availability.{" "}
               <a className="text-link" href="/integrations">
                 Explore incoming connections and routing →
               </a>

@@ -119,3 +119,19 @@ test("multi-destination API is documented with truthful event metering", async (
     page.getByText(/optional outbound fan-out endpoint/),
   ).toBeVisible();
 });
+
+test("public Shopify setup points to project availability and its generated URL", async ({ page }) => {
+  const guidance = [
+    ["/", "Check Connections in your project for Shopify availability."],
+    ["/integrations", "register the webhook URL Hookstride gives you in Shopify."],
+    ["/docs", "Hookstride provides the webhook URL to register with Shopify."],
+    ["/how-it-works", "Connections in your project to see whether Shopify is available."],
+  ];
+  for (const [url, copy] of guidance) {
+    await page.goto(url);
+    await expect(page.locator("main")).toContainText(copy);
+    await expect(page.locator("main")).not.toContainText(
+      /Shopify ingress is enabled|Shopify requires enabled ingress|public HTTPS ingress URL for Go staging/i,
+    );
+  }
+});

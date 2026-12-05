@@ -34,7 +34,7 @@ const providers = [
     name: "Shopify",
     verification: "App signing secret · HMAC-SHA256 (Base64)",
     guidance:
-      "Create a Shopify connection with an active destination, use your Shopify app signing secret, and register the source URL shown in the dashboard. Available where Shopify ingress is enabled.",
+      "Check for Shopify in your project’s Connections. If available, choose an active destination, enter your Shopify app signing secret, and register the webhook URL Hookstride gives you in Shopify.",
   },
   {
     name: "Custom HMAC",
@@ -57,11 +57,11 @@ export default function IntegrationsPage() {
           </p>
           <p className="integration-lead">
             Hookstride also supports incoming connections for Stripe, Paystack,
-            GitHub, Shopify and custom HMAC senders. Configure a connection to route
+            GitHub and custom HMAC senders. Configure a connection to route
             verified events to one or more destinations using the routing options
             supported by that source. The outgoing API works independently of incoming
-            connections. Shopify uses event subscription routing where its ingress
-            is enabled.
+            connections. Check your project’s Connections page for Shopify
+            availability.
           </p>
           <div
             className="integration-choices"

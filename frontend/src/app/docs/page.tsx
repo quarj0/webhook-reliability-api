@@ -777,11 +777,11 @@ export default async function DocsPage() {
                 <span className="kicker">SHOPIFY</span>
                 <h3>Verify Shopify store events</h3>
                 <p>
-                  Where Shopify ingress is enabled, create a Shopify connection
-                  with an active default destination and your Shopify app
-                  signing secret. Register the source URL displayed in the
-                  dashboard with Shopify. Allow the connection to sync before
-                  sending a test webhook.
+                  Check your project’s Connections page for Shopify. If setup
+                  is available, choose an active default destination and enter
+                  your Shopify app signing secret. Hookstride provides the webhook
+                  URL to register with Shopify. Send a test from Shopify and
+                  confirm it reaches the destination.
                 </p>
                 <p>
                   Verification uses <code>X-Shopify-Hmac-Sha256</code>, a
@@ -879,10 +879,10 @@ export default async function DocsPage() {
                 {baseUrl}/ingest/v1/SOURCE_UUID/
               </div>
               <p className="muted-caption">
-                Use the exact URL displayed for your source; Shopify ingress may
-                have a different origin from the outgoing API. The gateway
-                accepts its documented signed incoming formats. Other senders can connect through a trusted verifying adapter or
-                your backend and the outgoing API.
+                Use the webhook URL shown in Connections, not the outgoing API
+                URL. For other senders, use a trusted adapter that verifies
+                their signatures, or send events from your backend with the
+                outgoing API.
               </p>
             </div>
             <div className="info-card">
