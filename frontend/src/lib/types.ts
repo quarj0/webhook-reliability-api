@@ -24,6 +24,8 @@ export type WorkspacePlanFeatures = {
 
 export type Project = {
   destination_reachability?: boolean;
+  destination_live_url_check?: boolean;
+  destination_reachability_required?: boolean;
   atomic_destination_contract?: boolean;
   workspace_plan_features?: WorkspacePlanFeatures | null;
   event_api_origin?: string;

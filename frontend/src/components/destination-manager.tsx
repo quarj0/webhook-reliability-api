@@ -33,6 +33,7 @@ export function DestinationManager({
   pagination,
   initialCapacity = null,
   canManage,
+  reachabilityAvailable,
   reachabilityRequired,
   atomicContractAvailable = false,
   transformationsAvailable,
@@ -44,6 +45,7 @@ export function DestinationManager({
   pagination?: { page: number; count: number };
   initialCapacity?: DestinationCapacity | null;
   canManage: boolean;
+  reachabilityAvailable?: boolean;
   reachabilityRequired?: boolean;
   atomicContractAvailable?: boolean;
   transformationsAvailable?: boolean;
@@ -268,6 +270,7 @@ export function DestinationManager({
       {canManage && currentPage === 1 && (
         <DestinationCreateForm
           projectId={projectId}
+          reachabilityAvailable={reachabilityAvailable}
           reachabilityRequired={reachabilityRequired}
           atomicContractAvailable={atomicContractAvailable}
           transformationsAvailable={transformationsAvailable}

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { destinationReachabilityCapabilities } from "@/lib/destination-reachability";
 import { DestinationManager } from "@/components/destination-manager";
 import { djangoFetch } from "@/lib/backend";
 import { destinationPageNumber, parseDestinationPage, parseDestinationCapacity, type DestinationCapacity } from "@/lib/destination-pages";
@@ -62,6 +63,7 @@ export default async function DestinationsPage({
   const canManage = ["developer", "admin", "owner"].includes(
     project.role ?? "",
   );
+  const reachability = destinationReachabilityCapabilities(project);
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
@@ -83,7 +85,8 @@ export default async function DestinationsPage({
         initial={destinations.results}
         initialCapacity={capacity}
         canManage={canManage}
-        reachabilityRequired={project.destination_reachability}
+        reachabilityAvailable={reachability.available}
+        reachabilityRequired={reachability.required}
         atomicContractAvailable={project.atomic_destination_contract === true}
         transformationsAvailable={project.workspace_plan_features?.included.payload_transformations !== false}
         recoveryHealthAvailable={Boolean(project.event_api_origin)}

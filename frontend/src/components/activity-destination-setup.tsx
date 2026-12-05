@@ -10,11 +10,13 @@ import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
 export function ActivityDestinationSetup({
   projectId,
+  reachabilityAvailable,
   reachabilityRequired,
   atomicContractAvailable = false,
   transformationsAvailable,
 }: {
   projectId: string;
+  reachabilityAvailable?: boolean;
   reachabilityRequired?: boolean;
   atomicContractAvailable?: boolean;
   transformationsAvailable?: boolean;
@@ -46,6 +48,7 @@ export function ActivityDestinationSetup({
       {creating && (
         <DestinationCreateForm
           projectId={projectId}
+          reachabilityAvailable={reachabilityAvailable}
           reachabilityRequired={reachabilityRequired}
           atomicContractAvailable={atomicContractAvailable}
           transformationsAvailable={transformationsAvailable}

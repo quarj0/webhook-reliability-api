@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { ActivityResults } from "@/components/activity-results";
+import { destinationReachabilityCapabilities } from "@/lib/destination-reachability";
 import { ActivityDestinationSetup } from "@/components/activity-destination-setup";
 import "@/styles/delivery-inspector.css";
 import { notFound, redirect } from "next/navigation";
@@ -128,6 +129,7 @@ export default async function EventsPage({
   const canExport = ["owner", "admin", "developer"].includes(
     project.role ?? "",
   );
+  const reachability = destinationReachabilityCapabilities(project);
 
   return (
     <div className="workspace-main activity-explorer">
@@ -166,7 +168,8 @@ export default async function EventsPage({
       {canExport && (
         <ActivityDestinationSetup
           projectId={projectId}
-          reachabilityRequired={project.destination_reachability}
+          reachabilityAvailable={reachability.available}
+          reachabilityRequired={reachability.required}
           atomicContractAvailable={project.atomic_destination_contract === true}
           transformationsAvailable={project.workspace_plan_features?.included.payload_transformations !== false}
         />
