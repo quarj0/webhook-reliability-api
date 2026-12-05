@@ -556,8 +556,12 @@ HOOKSTRIDE_FLEX_REFERENCE_BINDING_LIMIT = env_optional_int(
 HOOKSTRIDE_FLEX_REGISTRATION_KEY_LIMIT = env_optional_int("HOOKSTRIDE_FLEX_REGISTRATION_KEY_LIMIT")
 
 WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
-WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED = env_optional_bool(
-    "WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED", False,
+# Unset uses plan eligibility for already Django-owned rules sources.
+# An explicit false still pauses their predicates without weakening them.
+WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED = (
+    env_bool("WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED")
+    if env_optional_text("WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED", "")
+    else None
 )
 WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = env_optional_bool(
     "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED", False,

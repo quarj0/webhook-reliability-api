@@ -49,6 +49,7 @@ from apps.controlplane.models import (
     ProjectSubscription,
 )
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
+from apps.ingress.route_conditions import legacy_advanced_route_plan_available
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project
 from config.billing_catalog import staging_catalog_preview
@@ -123,7 +124,7 @@ def _workspace_plan_access(project, notification_credits):
         django_delivery = False
     ingress = django_delivery and settings.WEBHOOK_INGRESS_ENABLED
     available = {
-        "advanced_routing": ingress and settings.WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED,
+        "advanced_routing": ingress and legacy_advanced_route_plan_available(project.account_id),
         "payload_transformations": ingress,
         "slack_alerts": "slack" in channels,
         "paid_notification_credits": notification_credits["offer"] is not None,

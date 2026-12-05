@@ -6,7 +6,8 @@ import re
 
 from django.conf import settings
 
-from apps.billing.workspace_entitlements import plan_feature_available
+from apps.billing.plan_policy import FEATURE_PLANS
+from apps.billing.workspace_entitlements import effective_resource_plan, plan_feature_available
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 
 _PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
@@ -14,14 +15,22 @@ _MISSING = object()
 _FORBIDDEN = {"__proto__", "constructor", "prototype"}
 
 
-def advanced_route_available(source):
-    if settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED and not plan_feature_available(
-        source.project.account_id, "advanced_routing",
-    ):
+def legacy_advanced_route_plan_available(account_id):
+    # Keep an explicit rollback and preserve the old behavior for operators
+    # who explicitly enabled the legacy rollout before commercial enforcement.
+    rollout = settings.WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED
+    if rollout is False:
         return False
+    if rollout is True:
+        return plan_feature_available(account_id, "advanced_routing")
+    return effective_resource_plan(account_id) in FEATURE_PLANS["advanced_routing"]
+
+
+def advanced_route_available(source):
     if source.uses_go:
         return (
             settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED
+            and plan_feature_available(source.project.account_id, "advanced_routing")
             and (
                 source.provider == "shopify"
                 or (source.go_managed and source.provider == "custom")
@@ -30,13 +39,13 @@ def advanced_route_available(source):
             and source.routing == "rules"
             and str(source.project_id) == settings.GO_DASHBOARD_PROJECT_ID.lower()
         )
-    if not settings.WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED:
+    if source.routing != "rules":
         return False
     try:
         require_django_delivery(source.project_id)
     except DjangoDeliveryDisabled:
         return False
-    return source.routing == "rules"
+    return legacy_advanced_route_plan_available(source.project.account_id)
 
 
 def validate_conditions(value):
@@ -112,8 +121,6 @@ def conditions_match(conditions, payload):
         return False
     if not checked:
         return True
-    if not settings.WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED:
-        return False
     matches = []
     for rule in checked["rules"]:
         actual = _get(payload, rule["path"])
