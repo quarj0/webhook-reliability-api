@@ -24,6 +24,7 @@ async function load<T>(query: string, signal?: AbortSignal, body?: object): Prom
 export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: string; onBack: () => void }) {
   const [selected, setSelected] = useState(initialTicket);
   const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [loadedTicketPage, setLoadedTicketPage] = useState<number | null>(null);
   const [thread, setThread] = useState<Thread | null>(null);
   const [page, setPage] = useState(1);
   const [next, setNext] = useState<number | null>(null);
@@ -83,14 +84,14 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
           }
         } else {
           const data = await load<{ tickets: Ticket[]; next_page: number | null }>("page=" + page, controller.signal);
-          if (!cancelled && version === generation.current) { setTickets(data.tickets); setNext(data.next_page); }
+          if (!cancelled && version === generation.current) { setTickets(data.tickets); setNext(data.next_page); setLoadedTicketPage(page); }
         }
         if (!cancelled) setError("");
       } catch (e) {
         if (!cancelled && !controller.signal.aborted) {
           setError(e instanceof Error ? e.message : "Support unavailable.");
           latestPageKey.current = null;
-          setThread(null); setTickets([]); setOlder([]); setOlderPage(undefined);
+          setThread(null); setTickets([]); setLoadedTicketPage(null); setOlder([]); setOlderPage(undefined);
         }
       } finally { if (!cancelled) timer = setTimeout(run, 15000); }
     };
@@ -145,24 +146,36 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
   const displayed = thread ? [...new Map([...older, ...thread.messages].map(m => [m.id, m])).values()].sort((a,b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)) : [];
   return (
     <div className="hs-support-ticket-view">
-      <div className="hs-support-quick-actions">
+      <div className="hs-support-quick-actions hs-support-ticket-toolbar" role="group" aria-label="Support ticket navigation">
         <button type="button" disabled={busy} onClick={onBack}>← Back to AI support</button>
         {selected && <button type="button" disabled={busy} onClick={() => select("")}>All tickets</button>}
         <button type="button" disabled={busy} onClick={() => setRefresh(x => x + 1)}>Refresh</button>
       </div>
-      {error && <p role="alert">{error}</p>}
+      {error && <p className="hs-support-form-error" role="alert">{error}</p>}
       {!selected ? (
-        <div className="hs-support-history" aria-label="Human support tickets">
-          <h3>Your support tickets</h3>
-          {!tickets.length && <p>No tickets loaded. Sign in if you are a visitor.</p>}
-          {tickets.map(t => <button key={t.id} type="button" onClick={() => select(t.id)} className="hs-support-back">
-            {t.subject} · {t.reference} · {label(t.status)}{t.unread ? " · New reply" : ""}
-          </button>)}
-          <div className="hs-support-quick-actions">
-            <button type="button" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button>
-            <button type="button" disabled={!next} onClick={() => setPage(next ?? 1)}>Next</button>
-          </div>
-        </div>
+        <section className="hs-support-ticket-list" aria-labelledby="hs-support-tickets-title">
+          <h3 id="hs-support-tickets-title">Your support tickets</h3>
+          {!error && loadedTicketPage !== page && <p role="status">Loading your tickets…</p>}
+          {!error && loadedTicketPage === page && !tickets.length && <p>No tickets yet. You can request human support from the conversation.</p>}
+          {loadedTicketPage === page && tickets.length > 0 && (
+            <ul>
+              {tickets.map(t => (
+                <li key={t.id}>
+                  <button type="button" onClick={() => select(t.id)}>
+                    <strong>{t.subject}</strong>
+                    <span>{t.reference} · {label(t.status)}{t.unread ? " · New reply" : ""}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {(page > 1 || next) && (
+            <div className="hs-support-quick-actions" role="group" aria-label="Ticket pages">
+              <button type="button" disabled={page === 1 || loadedTicketPage !== page} onClick={() => setPage(p => p - 1)}>Previous</button>
+              <button type="button" disabled={!next || loadedTicketPage !== page} onClick={() => setPage(next ?? 1)}>Next</button>
+            </div>
+          )}
+        </section>
       ) : thread ? (
         <>
           <h3>{thread.subject}</h3>
@@ -173,7 +186,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
           {thread.transcript.length > 0 && <details><summary>Original support conversation</summary>
             {thread.transcript.map(m => <div key={m.id} className="hs-support-message"><strong>{m.role === "user" ? "You" : "AI support"}</strong><p style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{m.content}</p></div>)}
           </details>}
-          <div className="hs-support-messages" aria-live="polite" aria-label="Human support conversation">
+          <div className="hs-support-messages" role="log" aria-live="polite" aria-label="Human support conversation">
             {olderPage && <button type="button" disabled={busy} onClick={() => void loadOlder()}>Load earlier messages</button>}
             {displayed.map(m => <div key={m.id} className={"hs-support-message " + (m.role === "customer" ? "hs-support-user" : "hs-support-assistant")}>
               <strong>{m.role === "customer" ? "You" : "Hookstride support agent"}</strong><p style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{m.content}</p>
@@ -185,7 +198,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
             {thread.satisfaction != null ? <p>Thank you for rating support: {thread.satisfaction}/5.</p> : ["resolved", "closed"].includes(thread.status) && <section aria-label="Rate your support experience"><h4>Rate your support experience</h4><p>How helpful was our support? Choose 1 (not helpful) to 5 (very helpful).</p>{[1,2,3,4,5].map(rating => <button key={rating} type="button" disabled={busy} aria-label={"Rate " + rating + " out of 5"} onClick={() => void ticketAction("rate", rating)}>{rating}</button>)}</section>}
           </div>}
           {thread.email_required ? <p>Continue by email at <a href={"mailto:support@hookstride.com?subject=" + encodeURIComponent(thread.reference)}>support@hookstride.com</a>. Include reference <strong>{thread.reference}</strong>. Do not send credentials or verification codes.</p> :
-            active(thread.status) && <form className="hs-support-ticket-form" onSubmit={send}>
+            active(thread.status) && <form className="hs-support-ticket-form hs-support-ticket-reply" onSubmit={send} aria-busy={busy}>
               <label>Message to your support agent<textarea rows={3} maxLength={4000} value={draft} onChange={e => setDraft(e.target.value)} disabled={busy} /></label>
               <button className="hs-support-primary" disabled={busy || !draft.trim()}>{busy ? "Sending…" : "Send message"}</button>
             </form>}

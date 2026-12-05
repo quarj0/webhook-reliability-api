@@ -155,6 +155,7 @@ export function SupportWidget() {
   const [open, setOpen] = useState(false);
   const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
+  const [ticketError, setTicketError] = useState("");
   const [linkedHumanTicket, setHumanTicket] = useState<string | null>(null);
   // A valid authenticated unread response doubles as a compatibility probe.
   // Older backends can still accept regular support tickets, but have no inbox.
@@ -361,6 +362,7 @@ export function SupportWidget() {
   function openHumanTicket() {
 
     setTicketReference("");
+    setTicketError("");
     setShowProjectPicker(false);
 
 
@@ -726,6 +728,7 @@ export function SupportWidget() {
   async function createTicket(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (ticketBusy) return;
+    setTicketError("");
     setTicketBusy(true);
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
@@ -765,9 +768,7 @@ export function SupportWidget() {
       }
       toast.success("Support ticket created");
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Could not create the ticket.",
-      );
+      setTicketError(error instanceof Error ? error.message : "Could not create the ticket. Please try again.");
     } finally {
       setTicketBusy(false);
     }
@@ -984,14 +985,18 @@ export function SupportWidget() {
                 <form
                   className="hs-support-ticket-form"
                   onSubmit={createTicket}
+                  aria-busy={ticketBusy}
                 >
                   <h3>Contact a person</h3>
                   <p>
-                    Describe the issue without including credentials, recovery
-                    codes or event payloads.
+                    Tell our team what happened and what you expected. Leave out
+                    credentials, recovery codes and private event payloads.
                   </p>
                   {conversation && (
-                    <label><input type="checkbox" name="attach" defaultChecked /> Attach this conversation for the support agent to review.</label>
+                    <label className="hs-support-checkbox">
+                      <input type="checkbox" name="attach" defaultChecked />
+                      <span>Attach this conversation for the support agent to review.</span>
+                    </label>
                   )}
                   <label>
                     Category
@@ -1016,18 +1021,22 @@ export function SupportWidget() {
                       minLength={5}
                       maxLength={160}
                       required
-                      defaultValue="Follow-up to my support conversation"
-                      placeholder="What can we help with?"
+                      defaultValue={conversation ? "Follow-up to my support conversation" : undefined}
+                      placeholder="Summarize the issue"
                     />
                   </label>
                   <label>
-                    Reply email (required for visitors)
+                    Reply email{humanSupportAvailable ? " (optional)" : ""}
                     <input
                       name="email"
                       type="email"
                       maxLength={254}
                       placeholder="you@example.com"
+                      aria-describedby="hs-support-reply-email-hint"
                     />
+                    <small id="hs-support-reply-email-hint">{humanSupportAvailable
+                      ? "Leave blank to use your verified email."
+                      : "Enter your email if you’re not signed in."}</small>
                   </label>
                   <label>
                     Details
@@ -1037,16 +1046,17 @@ export function SupportWidget() {
                       maxLength={4000}
                       rows={5}
                       required
-                      defaultValue="Please review the linked support conversation. I would like help resolving the issue discussed there."
+                      defaultValue={conversation ? "Please review the linked support conversation. I would like help resolving the issue discussed there." : undefined}
                       placeholder="Tell us what happened."
                     />
                   </label>
                   {acceptsInboxTickets && humanSupportAvailable && (
-                    <label>
+                    <label className="hs-support-checkbox">
                       <input type="checkbox" name="inbox" />
-                      Also show this ticket in my Support inbox
+                      <span>Also show this ticket in my Support inbox</span>
                     </label>
                   )}
+                  {ticketError && <p className="hs-support-form-error" role="alert">{ticketError}</p>}
                   <button
                     type="submit"
                     className="hs-support-primary"

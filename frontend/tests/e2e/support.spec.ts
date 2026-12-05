@@ -629,6 +629,52 @@ test("support opens with keyboard focus, keeps narrow controls in view and resto
   await expect(launcher).toBeFocused();
 });
 
+test("human support request starts blank and retains guest details after a failed submission", async ({ page }) => {
+  await page.route("**/api/support/ai**", route => route.fulfill({ json: { messages: [] } }));
+  let attempts = 0;
+  await page.route("**/api/support/tickets", route => route.fulfill(++attempts === 1
+    ? { status: 422, json: { detail: "Please check your request and try again." } }
+    : { status: 201, json: { reference: "HS-UXTEST" } }));
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
+  await dialog.getByRole("button", { name: /Request human support/ }).click();
+  const subject = dialog.getByRole("textbox", { name: "Subject" });
+  const details = dialog.getByRole("textbox", { name: "Details" });
+  await expect(subject).toHaveValue("");
+  await expect(details).toHaveValue("");
+  await subject.fill("Need help with delivery");
+  await details.fill("I expected my webhook to be delivered.");
+  await dialog.getByRole("textbox", { name: /Reply email/ }).fill("guest@example.com");
+  const submit = dialog.getByRole("button", { name: "Create ticket" });
+  await submit.click();
+  await expect(dialog.getByRole("alert")).toContainText("Please check your request");
+  await expect(details).toHaveValue("I expected my webhook to be delivered.");
+  await submit.click();
+  await expect(dialog.getByRole("status")).toContainText("HS-UXTEST");
+  expect(attempts).toBe(2);
+});
+
+test("public contact form reports errors and success beside the submit button", async ({ page }) => {
+  let attempts = 0;
+  await page.route("**/api/support", route => route.fulfill(++attempts === 1
+    ? { status: 422, json: { detail: "Please check the details." } }
+    : { status: 201, json: {} }));
+  await page.goto("/support");
+  const form = page.locator("#contact-form");
+  await form.getByRole("textbox", { name: "Full name" }).fill("Test Visitor");
+  await form.getByRole("textbox", { name: "Email" }).fill("guest@example.com");
+  const msg = form.getByRole("textbox", { name: "Message" });
+  await msg.fill("Please help with a webhook delivery issue.");
+  const send = form.getByRole("button", { name: "Send message" });
+  await send.click();
+  await expect(form.getByRole("alert")).toContainText("Please check the details");
+  await expect(msg).toHaveValue("Please help with a webhook delivery issue.");
+  await send.click();
+  await expect(form.getByRole("status")).toContainText("Your message has been submitted.");
+  await expect(msg).toHaveValue("");
+});
+
 test("support closes on outside click without clearing the conversation", async ({
   page,
 }) => {
@@ -1174,6 +1220,20 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await expect(widget.getByRole("checkbox",{name:/Attach this conversation/})).toBeChecked();
   const optIn = widget.getByRole("checkbox", { name: /Also show this ticket/ });
   await expect(optIn).not.toBeChecked();
+  const originalViewport = page.viewportSize();
+  for (const width of [1366, 390]) {
+    await page.setViewportSize({ width, height: 768 });
+    const layout = await optIn.evaluate((control) => {
+      const checkbox = control.getBoundingClientRect();
+      const label = control.closest("label")!.getBoundingClientRect();
+      const caption = control.nextElementSibling!.getBoundingClientRect();
+      return { width: checkbox.width, height: checkbox.height, tapHeight: label.height,
+        nextToCaption: checkbox.right < caption.left && checkbox.top < caption.bottom && checkbox.bottom > caption.top };
+    });
+    expect(layout).toMatchObject({ width: 18, height: 18, nextToCaption: true });
+    expect(layout.tapHeight).toBeGreaterThanOrEqual(44);
+  }
+  if (originalViewport) await page.setViewportSize(originalViewport);
   await optIn.check();
   await widget.getByRole("textbox",{name:"Subject"}).fill("Delivery assistance");
   await widget.getByRole("button",{name:"Create ticket"}).click();
