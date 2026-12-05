@@ -186,8 +186,21 @@ class AlertChannelFanoutTests(TestCase):
             mfa_verified=True,
         )
         self.client.credentials(HTTP_AUTHORIZATION="Bearer " + raw)
-        self.configure_discord()
-        self.set_enabled("discord", True)
+        # The current failure recipient belongs to another owner. Their consent
+        # cannot unlock this owner's settings, but independent recovery opt-in can.
+        denied = self.client.put(
+            self.base + "channels/discord/", {"url": DISCORD_URL}, format="json",
+        )
+        self.assertEqual(denied.status_code, 400)
+        self.assertFalse(ProjectAlertChannelMode.objects.filter(project=self.project).exists())
+        with self.settings(
+            GO_RECOVERY_ALERTS_ENABLED=True, GO_DASHBOARD_PROJECT_ID=str(self.project.pk),
+        ):
+            recovery_url = f"/control/v1/projects/{self.project.pk}/recovery-alerts/"
+            response = self.client.put(recovery_url, {"enabled": True}, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+            self.configure_discord()
+            self.set_enabled("discord", True)
         event = self.failed_event()
         self.assertTrue(queue_failure(event.pk))
         delivery = AlertChannelDelivery.objects.get(failure__event=event)
