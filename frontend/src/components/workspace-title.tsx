@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { ChevronRight } from "lucide-react";
 import { usePathname } from "next/navigation";
 import type { Project } from "@/lib/types";
 
@@ -11,8 +13,14 @@ export function WorkspaceTitle({ projects }: { projects: Project[] }) {
   );
   const project = match
     ? projects.find((item) => item.id.toLowerCase() === match[1].toLowerCase())
-    : projects.length === 1
-      ? projects[0]
-      : undefined;
-  return <strong>{project?.name ?? "Hookstride"}</strong>;
+    : undefined;
+  return project ? (
+    <>
+      <Link href="/dashboard">Projects</Link>
+      <ChevronRight size={14} aria-hidden="true" />
+      <strong>{project.name}</strong>
+    </>
+  ) : (
+    <strong>Workspace</strong>
+  );
 }
