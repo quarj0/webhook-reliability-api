@@ -5,7 +5,6 @@ from django.test import SimpleTestCase, override_settings
 
 from apps.destinations.reachability import probe_enabled
 
-
 DELIVERY_PROJECT = UUID(int=1)
 HISTORY_PROJECT = UUID(int=2)
 PROBE_TOKEN = "whdr_" + "1" * 64
