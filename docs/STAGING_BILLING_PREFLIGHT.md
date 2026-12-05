@@ -11,9 +11,10 @@ container and database are the intended staging instances. Run:
 python manage.py preview_staging_billing
 ```
 
-The command requires `DJANGO_ALLOWED_HOSTS=api-dev.hookstride.com` with no
-extra hosts. Staging healthchecks dial loopback but send that same Host
-header. It does not call
+The command requires `api-dev.hookstride.com` in `DJANGO_ALLOWED_HOSTS`.
+The only optional second host is `hookstride-dev.quarjoba.workers.dev`. No
+other alias, wildcard, production host or local address is accepted. Staging
+healthchecks dial loopback but send the API Host header. The command does not call
 Paystack, change configuration, create reservations, reconcile payments,
 or write to the database. It prints active offer amounts and a separate,
 clearly labeled preview of the revised default offers; the preview is not a
