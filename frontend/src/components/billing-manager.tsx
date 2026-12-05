@@ -115,6 +115,13 @@ function BillingManagerContent({
   const planCode = initial.subscription.plan_code;
   const credits = initial.subscription.flex_credits;
   const subscription = initial.subscription;
+  const workspaceTeam = initial.workspace_team_change;
+  const activeTeam = workspaceTeam?.active ?? (allowance?.effective_plan === "team");
+  const teamPaidUntil = workspaceTeam?.paid_until
+    ? new Date(workspaceTeam.paid_until).toLocaleDateString("en-GB", { dateStyle: "medium", timeZone: "UTC" })
+    : null;
+  const nextWorkspacePlan = workspaceTeam?.next_plan === "flex" ? "Flex" : "Free";
+  const workspaceRenewalPanel = workspaceTeam?.active || workspaceTeam?.renewal_configured;
   const offers = Object.entries(initial.plans).filter(([code]) => code !== "free");
   const renewalPending = subscription.renewal_pending === true;
   const renewalEnabled = subscription.auto_renew === true;
@@ -168,6 +175,7 @@ function BillingManagerContent({
   }
   async function checkout(plan: string) {
     if (busy || checkoutPending.current || renewalPending || quoteStale || !quoteVerified) return;
+    if (plan === "team" && activeTeam) return;
     const offer = initial.plans[plan];
     if (!offer) return;
     const renew = plan === "team" && canOptIn && optIn;
@@ -272,6 +280,29 @@ function BillingManagerContent({
       setBusy(false);
     }
   }
+  async function stopWorkspaceTeamRenewal() {
+    if (busy || !workspaceTeam?.renewal_configured) return;
+    const access = teamPaidUntil
+      ? " Team access remains paid through " + teamPaidUntil + " UTC."
+      : " This does not end existing paid access.";
+    if (!window.confirm("Turn off future Team renewals for all projects in this workspace?" +
+      access + " Flex credits stay intact. A payment already in progress may still complete.")) return;
+    setBusy(true);
+    try {
+      const response = await fetch(base + "/workspace-team-renewal", { method: "DELETE" });
+      const result = await response.json() as { detail?: string; renewal_configured?: boolean; payment_pending?: boolean };
+      if (!response.ok || result.renewal_configured !== false)
+        throw new Error(result.detail || "Unable to confirm the workspace renewal change.");
+      setOptIn(false);
+      toast.success(result.payment_pending ? "Renewals turned off. A payment is still awaiting verification." : "Workspace Team renewals turned off.");
+      router.refresh();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const [returnResult, setReturnResult] = useState<{ reference: string; status: string } | null>(null);
   const [refreshPending, startRefresh] = useTransition();
   const returnedRecord = initial.records.find((record) => record.reference === reference);
@@ -372,7 +403,34 @@ function BillingManagerContent({
           </p>
         )}
       </section>
-      {(planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
+      {workspaceTeam && workspaceRenewalPanel && (
+        <section className="workspace-card" aria-labelledby="workspace-team-renewal-heading">
+          <div className="workspace-card-head">
+            <div>
+              <h2 id="workspace-team-renewal-heading">Workspace Team renewal</h2>
+              <p role="status">{workspaceTeam.renewal_configured ? "On or awaiting verification" : "Off"}</p>
+              {teamPaidUntil && <p>Team access is paid through {teamPaidUntil} UTC.</p>}
+              {teamPaidUntil && !workspaceTeam.renewal_configured && !workspaceTeam.payment_pending && (
+                <p>All projects in this workspace switch to {nextWorkspacePlan} after this period.</p>
+              )}
+              {workspaceTeam.payment_pending && (
+                <p>A Team payment is still awaiting verification and may extend access.</p>
+              )}
+              {workspaceTeam.active && !teamPaidUntil && (
+                <p>This workspace has Team access without a scheduled end date.</p>
+              )}
+            </div>
+            {workspaceTeam.renewal_configured && (
+              <button type="button" className="workspace-button secondary" disabled={busy}
+                onClick={() => void stopWorkspaceTeamRenewal()}>
+                {teamPaidUntil && !workspaceTeam.payment_pending
+                  ? "Switch to " + nextWorkspacePlan + " at period end" : "Turn off workspace Team renewals"}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+      {!workspaceRenewalPanel && (planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
         <section className="workspace-card" aria-labelledby="renewal-heading">
           <div className="workspace-card-head">
             <div>
@@ -516,7 +574,7 @@ function BillingManagerContent({
                     One bundle per payment is available here. Unused credits carry forward.
                   </p>
                 )}
-                {code === "team" && canOptIn && !renewalEnabled && (
+                {code === "team" && !activeTeam && canOptIn && !renewalEnabled && (
                   <label className="billing-renewal-choice">
                     <input type="checkbox" checked={optIn} disabled={busy} onChange={(event) => setOptIn(event.target.checked)} />
                     <span>
@@ -525,7 +583,7 @@ function BillingManagerContent({
                     </span>
                   </label>
                 )}
-                {code === "team" && !subscription.auto_renew_available && !renewalEnabled && (
+                {code === "team" && !activeTeam && !subscription.auto_renew_available && !renewalEnabled && (
                   <p className="billing-renewal-unavailable">Automatic renewal is unavailable here. You can still renew manually.</p>
                 )}
               </div>
@@ -549,10 +607,12 @@ function BillingManagerContent({
                   <button
                     type="button"
                     className="workspace-button"
-                    disabled={busy || renewalPending || quoteStale || !quoteVerified}
+                    disabled={busy || renewalPending || quoteStale || !quoteVerified || (code === "team" && activeTeam)}
                     onClick={() => void checkout(code)}
                   >
-                    {busy
+                    {code === "team" && activeTeam
+                      ? "Current plan"
+                      : busy
                       ? "Working…"
                       : plan.billing_kind === "credits"
                         ? "Buy credits →"
