@@ -196,3 +196,80 @@ def test_proxy_directory_accepts_only_private_coolify_or_root_layout(
     else:
         with pytest.raises(route.slots.ReleaseError, match="Proxy path must"):
             route.require_proxy_directory(route.DIRECTORY)
+
+
+@pytest.fixture
+def active_preparation(tmp_path, monkeypatch):
+    monkeypatch.setattr(route.slots, "STATE", tmp_path)
+    monkeypatch.setattr(route, "ROUTE", tmp_path / "route.yaml")
+    monkeypatch.setattr(route, "JOURNAL", tmp_path / "pending.json")
+    tls = {"certResolver": "letsencrypt"}
+    original = route.route_config("blue", tls)
+    route.ROUTE.write_text(original)
+    f = SimpleNamespace(
+        original=original, tls=tls, topology=Mock(return_value=tls),
+        docker=Mock(return_value=b""), prepare=Mock(), private=Mock(), public=Mock(),
+    )
+    monkeypatch.setattr(route, "topology", f.topology)
+    monkeypatch.setattr(route.slots, "docker", f.docker)
+    monkeypatch.setattr(route.slots, "prepare", f.prepare)
+    monkeypatch.setattr(route, "check_candidate", f.private)
+    monkeypatch.setattr(route, "wait", f.public)
+    return f
+
+
+def test_prepare_inactive_keeps_verified_active_route(active_preparation, monkeypatch):
+    f = active_preparation
+    write = Mock(side_effect=AssertionError("prepare must not write the route or journal"))
+    monkeypatch.setattr(route, "write_route", write)
+    route.prepare_inactive("green", "image", "revision", "token")
+    f.private.assert_called_once_with("blue", "token")
+    f.public.assert_called_once_with("blue", "token")
+    name = route.slots.slot_name("green")
+    f.docker.assert_called_once_with("ps", "-a", "--filter", f"name=^/{name}$", "-q")
+    f.prepare.assert_called_once_with("green", "image", "revision", baseline=False)
+    assert route.ROUTE.read_text() == f.original
+    assert not route.JOURNAL.exists()
+    write.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("scenario", "target", "message"),
+    [
+        ("active", "blue", "Cannot prepare the active"),
+        ("invalid-slot", "unknown", "Invalid slot"),
+        ("occupied", "green", "occupied"),
+        ("unknown-route", "green", "Unknown managed route"),
+        ("no-route", "green", "No verified managed"),
+        ("public-journal", "green", "interrupted public"),
+        ("private-journal", "green", "interrupted loopback"),
+        ("public-unhealthy", "green", "not healthy"),
+        ("topology-drift", "green", "changed during verification"),
+        ("route-drift", "green", "changed during verification"),
+        ("journal-drift", "green", "journal appeared"),
+    ],
+)
+def test_prepare_inactive_rejects_unsafe_state(active_preparation, scenario, target, message):
+    f = active_preparation
+    if scenario == "occupied":
+        f.docker.return_value = b"container-id\n"
+    elif scenario == "unknown-route":
+        route.ROUTE.write_text("unrecognized file")
+    elif scenario == "no-route":
+        route.ROUTE.unlink()
+    elif scenario == "public-journal":
+        route.JOURNAL.write_text("{}")
+    elif scenario == "private-journal":
+        (route.slots.STATE / "proxy").mkdir()
+        (route.slots.STATE / "proxy/cutover.pending.json").write_text("{}")
+    elif scenario == "public-unhealthy":
+        f.public.side_effect = ReleaseError("Public API not healthy.")
+    elif scenario == "topology-drift":
+        f.topology.side_effect = [f.tls, {"certResolver": "different"}]
+    elif scenario == "route-drift":
+        f.public.side_effect = lambda *_: route.ROUTE.write_text(route.route_config("green", f.tls))
+    elif scenario == "journal-drift":
+        f.public.side_effect = lambda *_: route.JOURNAL.write_text("{}")
+    with pytest.raises(ReleaseError, match=message):
+        route.prepare_inactive(target, "image", "revision", "token")
+    f.prepare.assert_not_called()

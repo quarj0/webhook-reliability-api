@@ -276,10 +276,45 @@ class Transaction:
         write_route(self.journal, None)
 
 
+def prepare_inactive(target, image, revision, token):
+    """Prepare an empty inactive slot; caller owns the staging release lock."""
+    name = slots.slot_name(target)
+    slots.require(
+        read_route(JOURNAL) is None, "Recover interrupted public cutover first.",
+    )
+    slots.require(
+        read_route(slots.STATE / "proxy/cutover.pending.json") is None,
+        "Recover interrupted loopback cutover first.",
+    )
+    tls = topology()
+    previous = read_route(ROUTE)
+    active = slot_for(previous, tls)
+    slots.require(active is not None, "No verified managed staging route is active.")
+    slots.require(target != active, "Cannot prepare the active staging slot.")
+    existing = slots.docker("ps", "-a", "--filter", f"name=^/{name}$", "-q")
+    slots.require(not existing.strip(), "Inactive staging slot is occupied; do not remove it here.")
+    check_candidate(active, token)
+    wait(active, token)
+    slots.require(topology() == tls and read_route(ROUTE) == previous,
+                  "Staging route or proxy topology changed during verification.")
+    slots.require(
+        read_route(JOURNAL) is None
+        and read_route(slots.STATE / "proxy/cutover.pending.json") is None,
+        "Cutover journal appeared during verification; inspect private state.",
+    )
+    slots.prepare(target, image, revision, baseline=False)
+    slots.require(read_route(ROUTE) == previous,
+                  "Staging route changed during preparation; inspect slots privately.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preflight", "switch", "detach", "recover"))
+    parser.add_argument(
+        "action", choices=("preflight", "switch", "detach", "recover", "prepare-inactive"),
+    )
     parser.add_argument("--slot", choices=("blue", "green"))
+    parser.add_argument("--image")
+    parser.add_argument("--revision")
     parser.add_argument("--deployments-fenced", action="store_true")
     parser.add_argument("--emergency", action="store_true",
                         help="Allow switching away from an unhealthy public route")
@@ -290,22 +325,31 @@ def main():
         parser.error("--emergency is only valid with switch or detach")
     if args.complete_pending and args.action != "recover":
         parser.error("--complete-pending is only valid with recover")
+    if (args.action == "prepare-inactive") != bool(args.image and args.revision):
+        parser.error("prepare-inactive requires both --image and --revision")
+    if args.action != "prepare-inactive" and (args.image or args.revision):
+        parser.error("--image and --revision are only valid with prepare-inactive")
     try:
         slots.require(os.geteuid() == 0, "Use a private root operator session.")
-        tls = topology()
         if args.action == "preflight":
+            topology()
             print("Staging Traefik file provider, TLS, Django and Go routing verified.")
             return
         slots.require(args.deployments_fenced, "Suspend CI and Coolify deployments first.")
         token = os.environ.get("HOOKSTRIDE_PROBE_TOKEN")
         slots.require(token and not any(c in token for c in "\r\n"), "Synthetic token required.")
-        slots.require((args.action == "switch") == bool(args.slot), "Specify slot only on switch.")
+        slots.require((args.action in {"switch", "prepare-inactive"}) == bool(args.slot),
+                      "Specify a slot for switch or prepare-inactive only.")
         slots.STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
         stat = slots.STATE.stat()
         slots.require(not slots.STATE.is_symlink() and stat.st_uid == 0
                       and not stat.st_mode & 0o077, "Private root state required.")
         with (slots.STATE / "release.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if args.action == "prepare-inactive":
+                prepare_inactive(args.slot, args.image, args.revision, token)
+                return
+            tls = topology()
             if args.action != "recover":
                 slots.require(not (slots.STATE / "proxy/cutover.pending.json").exists(),
                               "Recover the loopback cutover before switching public traffic.")
