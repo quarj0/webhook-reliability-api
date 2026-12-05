@@ -16,7 +16,7 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.go_history_key import history_key_digest
 from apps.controlplane.models import AccountMembership
-from apps.events.go_history import go_api_url, uses_go_history
+from apps.events.go_history import go_api_url
 from apps.webhooks.security import validate_public_webhook_url
 
 _client = httpx.Client(timeout=4.5, follow_redirects=False, trust_env=False)
@@ -28,7 +28,17 @@ class ProbeUnavailable(APIException):
 
 
 def probe_enabled(project):
-    return bool(settings.GO_DESTINATION_PROBE_ORIGIN) and uses_go_history(project)
+    # The private Go probe authorizes its delivery project, not the history pilot.
+    if (
+        not settings.GO_DESTINATION_PROBE_ORIGIN
+        or str(project.pk) != settings.GO_DELIVERY_PROJECT_ID.lower()
+    ):
+        return False
+    try:
+        history_key_digest(settings.GO_DASHBOARD_READ_TOKEN, project.pk)
+    except ValueError:
+        return False
+    return True
 
 
 def check_destination(project, url, *, force=False):
