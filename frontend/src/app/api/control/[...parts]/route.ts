@@ -109,7 +109,7 @@ export async function DELETE(
   }
   const { parts } = await context.params;
   const route = parts.join("/") + "/";
-  if (!new RegExp("^projects/" + uuid + "/billing/renewal/$", "i").test(route)) {
+  if (!new RegExp("^projects/" + uuid + "/billing/(?:renewal|workspace-team-renewal)/$", "i").test(route)) {
     return NextResponse.json({ detail: "Unsupported operation." }, { status: 404 });
   }
   const token = await sessionToken();

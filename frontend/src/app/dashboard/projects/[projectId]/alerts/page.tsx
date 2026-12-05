@@ -80,7 +80,7 @@ export default async function AlertsPage({
   const issueSnapshot = parseAlertIssue(issue?.data, issueId ?? "");
   const mutePage = parseMutedAlertPage(mutes?.data);
   return (
-    <div className="workspace-main">
+    <div className="workspace-main delivery-alerts-page">
       <header className="workspace-heading">
         <div>
           <Link
@@ -89,10 +89,10 @@ export default async function AlertsPage({
           >
             ← Overview
           </Link>
-          <p className="kicker">PROJECT NOTIFICATIONS</p>
+          <p className="kicker">PROJECT SETTINGS</p>
           <h1>Delivery alerts</h1>
           <p>
-            Configure notifications for permanent delivery failures and eligible destination recovery events.
+            Choose when to get notified and where alerts go.
           </p>
         </div>
       </header>
@@ -101,13 +101,18 @@ export default async function AlertsPage({
           <p role="status" className="muted">This alert link is invalid.</p>}
       </div>}
       <div className="workspace-panels">
-        <FailureAlertSettings projectId={projectId} initial={alerts} />
-        {channel?.status !== 404 && <NotificationChannelSettings projectId={projectId} initial={parseChannelState(channel?.data)} />}
+        <FailureAlertSettings
+          projectId={projectId}
+          initial={alerts}
+          recoverySettings={recovery.kind !== "unsupported" && (
+            <RecoveryAlertSettings projectId={projectId} initial={recovery.kind === "ready" ? recovery.state : null} />
+          )}
+          channelSettings={channel?.status !== 404 && (
+            <NotificationChannelSettings projectId={projectId} initial={parseChannelState(channel?.data)} />
+          )}
+        />
         {mutePage && <MutedAlertIssues projectId={projectId} initial={mutePage} />}
         {activity?.status !== 404 && <NotificationActivityCard projectId={projectId} initial={parseNotificationActivity(activity?.data)} />}
-        {recovery.kind !== "unsupported" && (
-          <RecoveryAlertSettings projectId={projectId} initial={recovery.kind === "ready" ? recovery.state : null} />
-        )}
       </div>
     </div>
   );

@@ -71,7 +71,7 @@ export function MutedAlertIssues({ projectId, initial }: {
 
   return (
     <section className="integration-card" aria-label="Muted issues" aria-busy={busy}>
-      <details>
+      <details className="delivery-alerts-details">
         <summary className="cursor-pointer font-medium">Muted issues</summary>
         {!page.results.length && <p className="muted">No ignored or snoozed issues.</p>}
         {page.results.length > 0 && <ul className="my-2 space-y-3">

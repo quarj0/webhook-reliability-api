@@ -63,7 +63,7 @@ export function AlertIssueActions({ projectId, notificationId, initial }: {
 
   return (
     <section className="integration-card" aria-labelledby="alert-issue-heading" aria-busy={busy}>
-      <div className="integration-head">
+      <div className="delivery-alerts-summary-head">
         <h2 id="alert-issue-heading">Alert actions</h2>
         {issue && <span className="pill">{{ active: "Active", ignored: "Ignored", snoozed: "Snoozed" }[issue.state]}</span>}
       </div>
@@ -72,7 +72,7 @@ export function AlertIssueActions({ projectId, notificationId, initial }: {
         {issue.snoozed_until && <p className="muted">
           Snoozed until {new Date(issue.snoozed_until).toISOString().slice(0, 16).replace("T", " ")} UTC.
         </p>}
-        <div className="workspace-actions flex flex-wrap items-center gap-2">
+        <div className="delivery-alerts-row-actions">
           {issue.state === "active" ? <>
             <button type="button" className="workspace-button" disabled={busy} onClick={() => void update("ignore")}>Ignore repeat alerts</button>
             <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={() => void update("snooze_1h")}>Snooze for 1 hour</button>
