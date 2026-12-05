@@ -108,6 +108,11 @@ export function DestinationCreateForm({
   const feedback =
     probe?.url === probeURL && probe.endpoint === probeEndpoint ? probe : null;
   const checking = Boolean(probeURL && !feedback);
+  const showURLStatus =
+    reachabilityAvailable || reachabilityRequired || Boolean(receiverURL && !validReceiverURL);
+  const urlDescription = isTunnelURLStep
+    ? showURLStatus ? `${tunnelHelpId} ${probeStatusId}` : tunnelHelpId
+    : showURLStatus ? probeStatusId : undefined;
   const waitingForRequiredProof = reachabilityRequired && !feedback?.reachable;
   const validPort =
     /^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= 65535;
@@ -421,9 +426,7 @@ export function DestinationCreateForm({
                 required
                 maxLength={500}
                 value={url}
-                aria-describedby={
-                  isTunnelURLStep ? `${tunnelHelpId} ${probeStatusId}` : probeStatusId
-                }
+                aria-describedby={urlDescription}
                 onChange={(event) => {
                   const nextURL = event.target.value;
                   if (nextURL.trim() !== receiverURL) setProbe(undefined);
@@ -448,35 +451,37 @@ export function DestinationCreateForm({
                 </span>
               )}
             </span>
-            <div className="destination-url-status workspace-muted">
-              <span id={probeStatusId} role="status">
-                {receiverURL && !validReceiverURL
-                  ? "Enter the full public HTTPS URL, including the webhook path."
-                  : reachabilityAvailable
-                    ? checking ? "Checking URL…" : feedback?.message && (
-                        feedback.reachable || reachabilityRequired
-                          ? feedback.message
-                          : feedback.message + " You can still save and send a signed test."
-                      )
-                    : reachabilityRequired
-                      ? "This project requires a live URL check, but the check is unavailable."
-                      : "Live URL check is not available for this project. Send a signed test after saving."}
-              </span>
-              {feedback && !feedback.reachable && (
-                <button
-                  type="button"
-                  className="destination-url-retry"
-                  aria-label="Retry reachability check"
-                  onClick={() => {
-                    urlInput.current?.focus();
-                    setProbe(undefined);
-                    setProbeAttempt((attempt) => attempt + 1);
-                  }}
-                >
-                  Retry
-                </button>
-              )}
-            </div>
+            {showURLStatus && (
+              <div className="destination-url-status workspace-muted">
+                <span id={probeStatusId} role="status">
+                  {receiverURL && !validReceiverURL
+                    ? "Enter the full public HTTPS URL, including the webhook path."
+                    : reachabilityAvailable
+                      ? checking ? "Checking URL…" : feedback?.message && (
+                          feedback.reachable || reachabilityRequired
+                            ? feedback.message
+                            : feedback.message + " You can still save and send a signed test."
+                        )
+                      : reachabilityRequired
+                        ? "This project requires a live URL check, but the check is unavailable."
+                        : null}
+                </span>
+                {feedback && !feedback.reachable && (
+                  <button
+                    type="button"
+                    className="destination-url-retry"
+                    aria-label="Retry reachability check"
+                    onClick={() => {
+                      urlInput.current?.focus();
+                      setProbe(undefined);
+                      setProbeAttempt((attempt) => attempt + 1);
+                    }}
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           {atomicContractAvailable && (
             <label className="workspace-full destination-delivery-option">

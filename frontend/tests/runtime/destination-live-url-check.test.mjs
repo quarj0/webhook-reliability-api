@@ -42,7 +42,7 @@ function find(node, match) {
 }
 const wait = () => new Promise(resolve => setImmediate(resolve));
 const reply = (ok, data) => ({ ok, json: async () => data });
-function harness(required) {
+function harness(required, available = true) {
   const timers = new Map(), memory = [], effects = [], probes = [], creates = [], created = [];
   let cursor = 0, timerID = 0;
   const hooks = {
@@ -92,7 +92,7 @@ function harness(required) {
   function render() {
     cursor = 0;
     const tree = DestinationCreateForm({
-      projectId: "fixture", reachabilityAvailable: true, reachabilityRequired: required,
+      projectId: "fixture", reachabilityAvailable: available, reachabilityRequired: required,
       onCreated: (...args) => created.push(args),
     });
     for (const effect of effects.splice(0)) effect();
@@ -159,4 +159,17 @@ test("a required check blocks Save, ignores stale success, and unlocks after Ret
   assert.equal(form.disabled(), false);
   await form.submit();
   assert.equal(JSON.parse(form.creates[0].options.body).url, "https://second.example.test/hook");
+});
+
+test("no live-check capability shows no notice and leaves a valid Save available", async () => {
+  const form = harness(false, false);
+  form.url("not-a-url");
+  assert.match(form.notice(), /Enter the full public HTTPS URL/);
+  form.url("https://receiver.example.test/webhook");
+  assert.equal(form.notice(), undefined);
+  assert.equal(form.disabled(), false);
+  form.runTimer();
+  assert.equal(form.probes.length, 0);
+  await form.submit();
+  assert.equal(form.created.length, 1);
 });
