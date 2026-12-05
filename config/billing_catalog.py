@@ -3,7 +3,6 @@
 from django.core.exceptions import ImproperlyConfigured
 
 STAGING_API_HOST = "api-dev.hookstride.com"
-PRODUCTION_API_HOST = "api.hookstride.com"
 STAGING_FRONTEND_ORIGIN = "https://hookstride-dev.quarjoba.workers.dev"
 
 
@@ -41,11 +40,39 @@ def verify_dev_sandbox_key(secret):
         )
 
 def is_isolated_staging_catalog_host(allowed_hosts):
-    hosts = {host.strip().lower().rstrip(".") for host in allowed_hosts}
+    # Staging healthchecks dial loopback but send the canonical Host header.
+    # Even a non-wildcard extra host may route production traffic.
+    hosts = {host.strip().lower().removesuffix(".") for host in allowed_hosts}
+    return hosts == {STAGING_API_HOST}
+
+
+def valid_staging_catalog_scope(*, allowed_hosts, frontend_origin, override):
     return (
-        STAGING_API_HOST in hosts
-        and PRODUCTION_API_HOST not in hosts
-        and not any(host == "*" or host.startswith(".") for host in hosts)
+        is_isolated_staging_catalog_host(allowed_hosts)
+        and frontend_origin == STAGING_FRONTEND_ORIGIN
+        and not override
+    )
+
+
+def verify_revised_staging_catalog(*, allowed_hosts, frontend_origin, paystack_key, override):
+    verify_dev_sandbox_key(paystack_key)
+    if not valid_staging_catalog_scope(
+        allowed_hosts=allowed_hosts, frontend_origin=frontend_origin, override=override,
+    ):
+        raise ImproperlyConfigured(
+            "The revised billing catalog requires isolated canonical staging with no override."
+        )
+
+
+def preserves_staging_legacy_settlement(*, allowed_hosts, frontend_origin, paystack_key, override):
+    """Keep the prior default resolver for old references; never authorize a payment."""
+    key = paystack_key.strip()
+    return (
+        valid_staging_catalog_scope(
+            allowed_hosts=allowed_hosts, frontend_origin=frontend_origin, override=override,
+        )
+        and key.startswith("sk_test_")
+        and key != "sk_test_"
     )
 
 

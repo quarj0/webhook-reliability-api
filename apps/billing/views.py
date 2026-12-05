@@ -46,14 +46,18 @@ from apps.controlplane.models import (
 from apps.security.mfa import has_mfa
 from apps.security.passwordless import require_secure_transport
 from apps.webhooks.models import Project
+from config.billing_catalog import catalog_defaults, preserves_staging_legacy_settlement
 
 logger = logging.getLogger(__name__)
 
 
-def _plan_catalog():
+def _plan_catalog(*, legacy_defaults=False):
     try:
         override = os.getenv("BILLING_PLANS_JSON", "").strip()
-        plans = json.loads(override) if override else settings.HOOKSTRIDE_DIRECT_PLANS
+        if legacy_defaults and override:
+            raise ValueError("Legacy default settlement is unavailable with a catalog override.")
+        defaults = catalog_defaults()[1] if legacy_defaults else settings.HOOKSTRIDE_DIRECT_PLANS
+        plans = json.loads(override) if override else defaults
     except json.JSONDecodeError:
         raise ValueError("Invalid billing plan configuration.") from None
     if not isinstance(plans, dict):
@@ -298,6 +302,25 @@ def paystack_checkout(request, project_id):
     return redirect(url)
 
 
+def _settlement_plan(record):
+    plan = record_plan(record, _plan_catalog)
+    if (
+        plan is not None
+        or record.reserved_plan is not None
+        or not settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG
+        or not preserves_staging_legacy_settlement(
+            allowed_hosts=settings.ALLOWED_HOSTS,
+            frontend_origin=settings.HOOKSTRIDE_FRONTEND_ORIGIN,
+            paystack_key=settings.PAYSTACK_SECRET_KEY,
+            override=bool(os.getenv("BILLING_PLANS_JSON", "").strip()),
+        )
+    ):
+        return plan
+    # Only the settlement path can use this fallback, after a matching provider
+    # success. Never reinterpret a snapshot or feed these terms to new offers.
+    return _plan_catalog(legacy_defaults=True).get(record.plan_code)
+
+
 def _reconcile_verified_payment(reference):
     """Verify a Paystack reference and settle it at most once per charge.
 
@@ -409,7 +432,7 @@ def _reconcile_verified_payment(reference):
         if record.plan_code == PLAN_CODE:
             lock_workspace(record.subscription.project.account_id)
             return settle_credit_pack(record)
-        plan = record_plan(record, _plan_catalog)
+        plan = _settlement_plan(record)
         if not plan or (
             record.amount_minor != plan["amount_minor"]
             or record.currency != plan["currency"]
