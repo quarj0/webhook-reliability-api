@@ -262,11 +262,37 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  classify-staging-push:
+    name: Determine whether backend-dev needs a runtime deploy
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/backend-dev' &&
+      github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      kind: ${{ steps.classify.outputs.kind }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify the trusted push tree diff
+        id: classify
+        run: python3 scripts/ci/classify-staging-deploy.py
+
   deploy-staging:
     name: Deploy verified backend-dev commit to Coolify
-    needs: [api, docker]
+    needs: [api, docker, classify-staging-push]
     # An operator can fence ordinary staging deployments during the API-slot rehearsal.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/backend-dev' && github.repository == 'quarj0/webhook-reliability-api' && vars.HOOKSTRIDE_STAGING_CUTOVER_REHEARSAL != 'true'
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/backend-dev' &&
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      vars.HOOKSTRIDE_STAGING_CUTOVER_REHEARSAL != 'true' &&
+      needs.classify-staging-push.outputs.kind == 'runtime'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     environment: staging
     concurrency:
