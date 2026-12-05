@@ -25,11 +25,13 @@ from apps.billing.purchase_terms import (
 )
 from apps.billing.renewal import (
     cancel_renewal,
+    cancel_workspace_team_renewal,
     checkout_integration_identity,
     note_unissued_checkout,
     pending_renewal,
     renewal_available,
     reserve_checkout,
+    workspace_team_change,
 )
 from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
 from apps.billing.workspace_entitlements import (
@@ -169,6 +171,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                 ],
                 "workspace_allowance": usage_snapshot(project),
                 "workspace_plan_features": _workspace_plan_access(project, notification_credits),
+                "workspace_team_change": workspace_team_change(project.account_id),
                 "notification_credits": notification_credits,
                 "subscription": {
                     "plan_code": subscription.plan_code,
@@ -409,6 +412,13 @@ class BillingRenewalView(ControlPlaneAuthenticatedView):
         return Response({
             "auto_renew": False, "renewal_pending": pending_renewal(project.subscription),
         })
+
+
+class WorkspaceTeamRenewalView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=None, responses={200: dict})
+    def delete(self, request, project_id):
+        project = _owner(request.user, project_id)
+        return Response(cancel_workspace_team_renewal(project.account_id))
 
 
 class BillingVerifyView(ControlPlaneAuthenticatedView):
