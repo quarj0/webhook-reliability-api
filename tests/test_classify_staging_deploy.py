@@ -18,6 +18,9 @@ SPEC.loader.exec_module(classifier)
          b"scripts/ci/deploy-coolify-staging.sh", b"tests/test_coolify_staging_pin.py"],
         [b"scripts/staging_traefik_release.py", b"tests/test_staging_traefik_release.py"],
         [b"scripts/staging_tcp_drain_evidence.py", b"tests/test_staging_tcp_drain_evidence.py"],
+        [b"scripts/staging_coolify_readiness_evidence.py",
+         b"tests/test_staging_coolify_readiness_evidence.py"],
+        [b"docs/STAGING_API_IMAGE_ROLLING_PILOT.md", b"tests/test_staging_api_image_contract.py"],
     ],
 )
 def test_guard_and_both_tooling_prs_skip_deploy(paths):
@@ -30,6 +33,9 @@ def test_runtime_and_mixed_changes_still_deploy():
         b"A\0scripts/staging_traefik_release.py\0D\0docker-compose.coolify.staging.yml\0"
     ) == "runtime"
     assert classifier.classify(b"M\0scripts/staging_traefik_release.py\n\xff\0") == "runtime"
+    neighbor = b"A\0scripts/staging_coolify_readiness_evidence_v2.py\0"
+    assert classifier.classify(neighbor) == "runtime"
+    assert classifier.classify(b"A\0tests/test_staging_api_image_contract_extra.py\0") == "runtime"
 
 
 @pytest.mark.parametrize("invalid", [
@@ -111,6 +117,8 @@ def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, m
     reverted = git("rev-parse", "HEAD")
     c = commit("runtime.py", "new runtime C")
     d = commit("tests/test_staging_traefik_release.py", "tooling D")
+    e = commit("scripts/staging_coolify_readiness_evidence.py", "readonly evidence E")
+    f = commit("docs/STAGING_API_IMAGE_ROLLING_PILOT.md", "rolling image guide F")
     git("checkout", "--detach", a)
     assert classifier.deployment_candidate(a, a) == "current"
     assert classifier.deployment_candidate(a, b) == "current"
@@ -122,6 +130,7 @@ def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, m
     git("checkout", "--detach", a)
     assert classifier.deployment_candidate(a, c) == "superseded"
     assert classifier.deployment_candidate(a, d) == "superseded"
+    assert classifier.deployment_candidate(a, f) == "superseded"
     with pytest.raises(ValueError, match="Checked out revision"):
         classifier.deployment_candidate(b, b)
     with pytest.raises(subprocess.CalledProcessError):
@@ -130,3 +139,5 @@ def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, m
         classifier.deployment_candidate(a, "0" * 40)
     git("checkout", "--detach", c)
     assert classifier.deployment_candidate(c, d) == "current"
+    assert classifier.deployment_candidate(c, e) == "current"
+    assert classifier.deployment_candidate(c, f) == "current"
