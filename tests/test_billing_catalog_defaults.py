@@ -56,12 +56,19 @@ class BillingCatalogDefaultsTests(SimpleTestCase):
         }
         verify_revised_staging_catalog(**staging)
         verify_revised_staging_catalog(**{**staging, "paystack_key": ""})
+        verify_revised_staging_catalog(**{
+            **staging, "allowed_hosts": [
+                "api-dev.hookstride.com", "hookstride-dev.quarjoba.workers.dev",
+            ],
+        })
         for change in (
             {"allowed_hosts": ["api-dev.hookstride.com", "api.hookstride.com"]},
             {"allowed_hosts": ["api-dev.hookstride.com", "*"]},
             {"allowed_hosts": ["api-dev.hookstride.com", "api.hookstride.voteeasy.net"]},
             {"allowed_hosts": ["api-dev.hookstride.com", "arbitrary.example.test"]},
             {"allowed_hosts": ["api-dev.hookstride.com", "localhost"]},
+            {"allowed_hosts": ["api-dev.hookstride.com", "other.quarjoba.workers.dev"]},
+            {"allowed_hosts": ["hookstride-dev.quarjoba.workers.dev"]},
             {"frontend_origin": "https://hookstride.com"},
             {"paystack_key": "sk_live_fixture"},
             {"override": True},
@@ -78,7 +85,7 @@ class BillingCatalogDefaultsTests(SimpleTestCase):
             self.assertEqual(record_plan(record, lambda: legacy), legacy["flex"])
 
 @override_settings(
-    ALLOWED_HOSTS=["api-dev.hookstride.com"],
+    ALLOWED_HOSTS=["api-dev.hookstride.com", "hookstride-dev.quarjoba.workers.dev"],
     HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride-dev.quarjoba.workers.dev",
     HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG=True,
     HOOKSTRIDE_DIRECT_PLANS=catalog_defaults(revised=True)[1],
@@ -137,6 +144,8 @@ class RevisedStagingLegacySettlementTests(TestCase):
             {"ALLOWED_HOSTS": ["api.hookstride.com", "api-dev.hookstride.com"]},
             {"ALLOWED_HOSTS": ["api-dev.hookstride.com", "api.hookstride.voteeasy.net"]},
             {"ALLOWED_HOSTS": ["api-dev.hookstride.com", "arbitrary.example.test"]},
+            {"ALLOWED_HOSTS": ["api-dev.hookstride.com", "other.quarjoba.workers.dev"]},
+            {"ALLOWED_HOSTS": ["hookstride-dev.quarjoba.workers.dev"]},
             {"HOOKSTRIDE_FRONTEND_ORIGIN": "https://hookstride.com"},
         ):
             with self.subTest(override=override), override_settings(**override):

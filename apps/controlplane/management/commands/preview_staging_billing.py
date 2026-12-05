@@ -66,7 +66,10 @@ def _legacy_settled_refund_counts():
 
 def _preview():
     if not is_isolated_staging_catalog_host(settings.ALLOWED_HOSTS):
-        raise CommandError("This read-only billing preview requires the exact staging API host.")
+        raise CommandError(
+            "The staging billing preflight requires api-dev.hookstride.com as the API host; "
+            "only the canonical staging Worker may also be allowed."
+        )
 
     key_mode = _key_mode(settings.PAYSTACK_SECRET_KEY)
     override = bool(os.getenv("BILLING_PLANS_JSON", "").strip())

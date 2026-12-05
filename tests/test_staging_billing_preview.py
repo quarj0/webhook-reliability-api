@@ -15,7 +15,7 @@ TEST_KEY = "sk_test_fixture_never_print"
 
 
 @override_settings(
-    ALLOWED_HOSTS=["api-dev.hookstride.com"],
+    ALLOWED_HOSTS=["api-dev.hookstride.com", "hookstride-dev.quarjoba.workers.dev"],
     HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride-dev.quarjoba.workers.dev",
     CONTROL_DEFAULT_EVENT_QUOTA=1_000,
     HOOKSTRIDE_FREE_PLAN={"monthly_event_quota": 1_000},
@@ -91,12 +91,14 @@ class StagingBillingPreviewTests(SimpleTestCase):
             ["api-dev.hookstride.com", "*"],
             ["api-dev.hookstride.com", "api.hookstride.voteeasy.net"],
             ["api-dev.hookstride.com", "arbitrary.example.test"],
+            ["api-dev.hookstride.com", "other.quarjoba.workers.dev"],
+            ["hookstride-dev.quarjoba.workers.dev"],
         ):
             with (
                 self.subTest(hosts=hosts),
                 override_settings(ALLOWED_HOSTS=hosts),
                 patch(COMMAND + "._unsettled_legacy_count") as records,
-                self.assertRaisesMessage(CommandError, "requires the exact staging API host"),
+                self.assertRaisesMessage(CommandError, "only the canonical staging Worker"),
             ):
                 call_command("preview_staging_billing")
             records.assert_not_called()
@@ -115,11 +117,19 @@ class StagingOfferPreviewTests(SimpleTestCase):
             self.assertEqual(preview["mode"], "preview_only")
             self.assertEqual(preview["offers"]["team"]["amount_minor"], 19_900)
             self.assertNotIn(TEST_KEY, json.dumps(preview))
+        preview = staging_catalog_preview(**{
+            **configured, "allowed_hosts": [
+                "api-dev.hookstride.com", "hookstride-dev.quarjoba.workers.dev",
+            ],
+        })
+        self.assertEqual(preview["mode"], "preview_only")
         for change in (
             {"allowed_hosts": ["api-dev.hookstride.com", "api.hookstride.com"]},
             {"allowed_hosts": ["api-dev.hookstride.com", ".hookstride.com"]},
             {"allowed_hosts": ["api-dev.hookstride.com", "api.hookstride.voteeasy.net"]},
             {"allowed_hosts": ["api-dev.hookstride.com", "arbitrary.example.test"]},
+            {"allowed_hosts": ["api-dev.hookstride.com", "other.quarjoba.workers.dev"]},
+            {"allowed_hosts": ["hookstride-dev.quarjoba.workers.dev"]},
             {"frontend_origin": "https://hookstride.com"},
             {"paystack_key": "sk_live_fixture"},
             {"paystack_key": "invalid_fixture"},
