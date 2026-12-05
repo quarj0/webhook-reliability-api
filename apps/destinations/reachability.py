@@ -1,24 +1,29 @@
-"""Authorize dashboard probes and delegate the network request to Go."""
+"""Authorize dashboard probes and dispatch through filtered egress."""
 
 import re
 from hashlib import sha256
 
 import httpx
+from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.models import AccountMembership
+from apps.events.go_history import go_api_url
+from celery.exceptions import CeleryError
 from django.conf import settings
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.http import Http404
 from drf_spectacular.utils import extend_schema
+from kombu.exceptions import OperationalError
+from redis.exceptions import RedisError
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
-from apps.controlplane.access import get_project_membership, require_role
-from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.go_history_key import history_key_digest
-from apps.controlplane.models import AccountMembership
-from apps.events.go_history import go_api_url
-from apps.webhooks.security import validate_public_webhook_url
+
+from .filtered_probe import probe_destination_url, seal_probe_url, validate_probe_url
 
 _client = httpx.Client(timeout=4.5, follow_redirects=False, trust_env=False)
 _SERVICE_TOKEN = re.compile(r"whprobe_[0-9a-f]{64}\Z")
@@ -29,7 +34,7 @@ class ProbeUnavailable(APIException):
     default_detail = "Destination checks are temporarily unavailable. Try again shortly."
 
 
-def _pilot_probe_enabled(project):
+def probe_required(project):
     # The private Go probe authorizes its delivery project, not the history pilot.
     if (
         not settings.GO_DESTINATION_PROBE_ORIGIN
@@ -44,7 +49,13 @@ def _pilot_probe_enabled(project):
 
 
 def probe_enabled(project):
-    return bool(_delegated_probe_token()) or _pilot_probe_enabled(project)
+    return (
+        bool(settings.WEBHOOK_EGRESS_PROXY) or legacy_probe_enabled(project)
+    )
+
+
+def legacy_probe_enabled(project):
+    return bool(_delegated_probe_token()) or probe_required(project)
 
 
 def _delegated_probe_token():
@@ -54,13 +65,31 @@ def _delegated_probe_token():
     return None
 
 
+def _check_through_filtered_worker(url):
+    try:
+        result = probe_destination_url.apply_async(
+            args=[seal_probe_url(url)], argsrepr="(<receiver URL>,)", expires=6, retry=False,
+        ).get(timeout=6, propagate=False)
+    except (CeleryError, OperationalError, RedisError, OSError):
+        raise ProbeUnavailable from None
+    if not isinstance(result, dict) or result.get("available") is not True:
+        raise ProbeUnavailable
+    reachable = result.get("reachable")
+    if type(reachable) is not bool:
+        raise ProbeUnavailable
+    status = result.get("status")
+    return {"reachable": reachable, "status": status if type(status) is int else None}
+
+
 def check_destination(project, url, *, force=False):
     cache_key = f"destination-check:{project.pk}:{sha256(url.encode()).hexdigest()}"
     if not force and cache.get(cache_key) is True:
         return {"reachable": True}
     # Only explicit dashboard checks can use the delegated service. Keep
     # existing synchronous save validation scoped to the pilot.
-    pilot = _pilot_probe_enabled(project)
+    pilot = probe_required(project)
+    if force and not pilot and settings.WEBHOOK_EGRESS_PROXY:
+        return _check_through_filtered_worker(url)
     delegated = _delegated_probe_token() if force and not pilot else None
     token = delegated or settings.GO_DASHBOARD_READ_TOKEN
     try:
@@ -80,7 +109,7 @@ def check_destination(project, url, *, force=False):
         result = response.json()
         reachable = result["reachable"]
         if not isinstance(reachable, bool):
-            raise ValueError("Invalid probe response")
+            raise TypeError("Invalid probe response")
     except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, TypeError):
         raise ProbeUnavailable from None
     if reachable:
@@ -95,7 +124,7 @@ def check_destination(project, url, *, force=False):
 
 
 def require_reachable_destination(project, url):
-    if _pilot_probe_enabled(project) and not check_destination(project, url)["reachable"]:
+    if probe_required(project) and not check_destination(project, url)["reachable"]:
         raise serializers.ValidationError({"url": "Hookstride could not reach this receiver."})
 
 
@@ -103,7 +132,10 @@ class DestinationProbeInput(serializers.Serializer):
     url = serializers.URLField(max_length=500)
 
     def validate_url(self, value):
-        return validate_public_webhook_url(value, resolve_dns=False)
+        try:
+            return validate_probe_url(value)
+        except ValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from None
 
 
 class DestinationProbeThrottle(UserRateThrottle):
@@ -112,7 +144,7 @@ class DestinationProbeThrottle(UserRateThrottle):
 
 
 class DestinationProbeView(ControlPlaneAuthenticatedView):
-    throttle_classes = [DestinationProbeThrottle]
+    throttle_classes = (DestinationProbeThrottle,)
 
     @extend_schema(request=DestinationProbeInput, responses={200: dict})
     def post(self, request, project_id):
