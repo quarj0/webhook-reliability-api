@@ -1,0 +1,168 @@
+"""One reservation and independent, revision-bound alerts per enabled channel."""
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.alerts.models import (
+    AlertChannelDelivery,
+    FailureAlertOutbox,
+    FailureAlertPreference,
+    FailureAlertRateWindow,
+    ProjectAlertChannel,
+    ProjectAlertChannelMode,
+)
+from apps.alerts.tasks import deliver_failure_alerts, queue_failure
+from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.webhooks.models import Account, Endpoint, Event, Project
+
+DISCORD_URL = "https://discord.com/api/webhooks/123456789012345678/" + "test" * 8
+SLACK_URL = "https://hooks.slack.com/services/T123/B456/Secret123"
+
+
+@override_settings(
+    HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=False,
+    HOOKSTRIDE_SLACK_ALERT_PLANS=("free",), HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("free",),
+    WEBHOOK_EGRESS_PROXY="http://proxy:3128",
+    WEBHOOK_INGRESS_ENCRYPTION_KEY="a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
+)
+class AlertChannelFanoutTests(TestCase):
+    def setUp(self):
+        self.owner = get_user_model().objects.create_user(
+            username="alert-owner@example.net", email="alert-owner@example.net",
+        )
+        account = Account.objects.create(name="Alert fanout", slug="alert-fanout")
+        self.project = Project.objects.create(account=account, name="Alerts", slug="alerts")
+        AccountMembership.objects.create(
+            account=account, user=self.owner, role=AccountMembership.Role.OWNER,
+        )
+        UserMFA.objects.create(
+            user=self.owner, encrypted_secret="test-only", confirmed_at=timezone.now(),
+        )
+        self.endpoint = Endpoint.objects.create(
+            project=self.project, name="User destination", url="https://receiver.example.net",
+        )
+        FailureAlertPreference.objects.create(project=self.project, owner=self.owner, enabled=True)
+        _, raw = ControlToken.issue(
+            user=self.owner, name="Tests", expires_at=timezone.now() + timedelta(hours=1),
+            mfa_verified=True,
+        )
+        self.client = APIClient()
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + raw)
+        self.base = f"/control/v1/projects/{self.project.pk}/alerts/"
+
+    def failed_event(self):
+        return Event.objects.create(
+            endpoint=self.endpoint, event_type="test.failure", payload={"secret": "never deliver"},
+            status=Event.Status.FAILED,
+        )
+
+    def channels(self, response):
+        self.assertEqual(response.status_code, 200, response.data)
+        return {row["kind"]: row for row in response.data["channels"]}
+
+    def configure_discord(self):
+        with patch("apps.alerts.fanout_settings.validate_public_webhook_url"):
+            result = self.client.put(
+                self.base + "channels/discord/", {"url": DISCORD_URL}, format="json",
+            )
+        self.assertNotIn(DISCORD_URL, str(result.data))
+        return self.channels(result)
+
+    def set_enabled(self, kind, enabled):
+        return self.channels(self.client.patch(
+            self.base + f"channels/{kind}/", {"enabled": enabled}, format="json",
+        ))
+
+    def test_transition_preserves_existing_selection_and_rejects_stale_writers(self):
+        with patch("apps.alerts.channels.validate_public_webhook_url"):
+            response = self.client.put(
+                self.base + "channel/", {"kind": "slack", "url": SLACK_URL}, format="json",
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(ProjectAlertChannelMode.objects.filter(project=self.project).exists())
+        before = self.channels(self.client.get(self.base + "channels/"))
+        self.assertEqual({kind for kind, row in before.items() if row["enabled"]}, {"slack"})
+
+        transitioned = self.configure_discord()
+        self.assertEqual(
+            set(transitioned), {"email", "webhook", "slack", "discord", "teams", "pagerduty"},
+        )
+        self.assertEqual({kind for kind, row in transitioned.items() if row["enabled"]}, {"slack"})
+        self.assertTrue(transitioned["discord"]["configured"])
+        self.assertNotIn("Secret123", ProjectAlertChannel.objects.get(
+            project=self.project, kind="slack",
+        ).ciphertext)
+        response = self.client.put(self.base + "channel/", {"kind": "email"}, format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_cap_and_retry_apply_once_per_logical_alert(self):
+        self.configure_discord()
+        self.set_enabled("discord", True)
+        event = self.failed_event()
+        self.assertTrue(queue_failure(event.pk))
+        self.assertFalse(queue_failure(event.pk))
+        outbox = FailureAlertOutbox.objects.get(event=event)
+        self.assertEqual(outbox.channel_kind, "multi")
+        self.assertEqual(set(AlertChannelDelivery.objects.filter(failure=outbox)
+                             .values_list("channel_kind", flat=True)), {"email", "discord"})
+        self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1)
+
+        with (
+            patch("apps.alerts.fanout_worker.send_configured_external", side_effect=RuntimeError)
+            as discord,
+            patch("apps.alerts.tasks._send_email") as email,
+        ):
+            deliver_failure_alerts()
+            self.assertEqual(email.call_count, 1)
+            self.assertEqual(discord.call_count, 1)
+        redispatch = AlertChannelDelivery.objects.get(failure=outbox, channel_kind="discord")
+        self.assertEqual(redispatch.status, "pending")
+        redispatch.next_attempt_at = timezone.now() - timedelta(seconds=1)
+        redispatch.save(update_fields=["next_attempt_at"])
+        with (
+            patch("apps.alerts.fanout_worker.send_configured_external") as discord,
+            patch("apps.alerts.tasks._send_email") as email,
+        ):
+            deliver_failure_alerts()
+            discord.assert_called_once()
+            email.assert_not_called()
+        outbox.refresh_from_db()
+        self.assertEqual(outbox.status, "sent")
+        self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1)
+
+    def test_paid_admission_invoked_once_and_never_again_on_retry(self):
+        self.configure_discord()
+        self.set_enabled("discord", True)
+        self.assertTrue(queue_failure(self.failed_event().pk))
+        event = self.failed_event()
+
+        def allow_paid(counter, parent):
+            parent.status = FailureAlertOutbox.Status.PENDING
+            parent.save(update_fields=["status"])
+            return True
+
+        with patch(
+            "apps.alerts.fanout_worker.reserve_paid_notification", side_effect=allow_paid,
+        ) as paid:
+            self.assertTrue(queue_failure(event.pk))
+            self.assertFalse(queue_failure(event.pk))
+            paid.assert_called_once()
+        self.assertEqual(AlertChannelDelivery.objects.filter(failure__event=event).count(), 2)
+
+    def test_switching_off_and_back_on_does_not_reactivate_queued_work(self):
+        self.configure_discord()
+        self.set_enabled("discord", True)
+        self.set_enabled("email", False)
+        event = self.failed_event()
+        self.assertTrue(queue_failure(event.pk))
+        self.set_enabled("discord", False)
+        self.set_enabled("discord", True)
+        with patch("apps.alerts.fanout_worker.send_configured_external") as post:
+            deliver_failure_alerts()
+            post.assert_not_called()
+        delivery = AlertChannelDelivery.objects.get(failure__event=event)
+        self.assertEqual(delivery.status, "suppressed")

@@ -13,7 +13,7 @@ from apps.controlplane.models import AccountMembership
 from apps.webhooks.models import Project
 
 from .channels import KINDS, available_channels, seal_channel, validate_target
-from .models import ProjectNotificationChannel
+from .models import ProjectAlertChannelMode, ProjectNotificationChannel
 
 
 def snapshot(project, owner):
@@ -52,6 +52,8 @@ class ProjectNotificationChannelView(ControlPlaneAuthenticatedView):
                 raise ValidationError({"detail": "Email does not require credentials."})
             with transaction.atomic():
                 Project.objects.select_for_update(no_key=True).get(pk=project.pk)
+                if ProjectAlertChannelMode.objects.filter(project=project).exists():
+                    raise ValidationError({"detail": "Use the independent channel settings."})
                 ProjectNotificationChannel.objects.filter(project=project).delete()
         elif kind in KINDS:
             expected = {"kind", "url"} if kind == "slack" else {"kind", "url", "secret"}
@@ -75,6 +77,8 @@ class ProjectNotificationChannelView(ControlPlaneAuthenticatedView):
                 }) from None
             with transaction.atomic():
                 Project.objects.select_for_update(no_key=True).get(pk=project.pk)
+                if ProjectAlertChannelMode.objects.filter(project=project).exists():
+                    raise ValidationError({"detail": "Use the independent channel settings."})
                 if kind not in available_channels(project):
                     raise ValidationError({
                         "detail": "Notification channel is no longer available.",

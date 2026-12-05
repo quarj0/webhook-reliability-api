@@ -1,0 +1,199 @@
+"""Owner-only independent notification channel settings."""
+import uuid
+
+from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
+from drf_spectacular.utils import extend_schema
+from rest_framework.exceptions import ValidationError
+from rest_framework.response import Response
+
+from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.models import AccountMembership
+from apps.ingress.secrets import decrypt_secret, encrypt_secret
+from apps.webhooks.models import Project
+from apps.webhooks.security import validate_public_webhook_url
+
+from .channels import aad, available_channels, seal_channel, validate_target
+from .models import (
+    FailureAlertOutbox,
+    ProjectAlertChannel,
+    ProjectAlertChannelMode,
+    ProjectNotificationChannel,
+    RecoveryAlertOutbox,
+)
+from .providers import PROVIDERS, provider_target
+
+CHANNELS = ("email", "webhook", "slack", *PROVIDERS)
+PLAN_CHANNEL = {"discord": "slack", "teams": "slack", "pagerduty": "webhook"}
+
+
+def eligible_channels(project):
+    legacy = available_channels(project)
+    providers = {kind for kind, plan_channel in PLAN_CHANNEL.items() if plan_channel in legacy}
+    return {"email", *legacy, *providers}
+
+
+def multi_mode(project_id):
+    return ProjectAlertChannelMode.objects.filter(project_id=project_id).exists()
+
+
+def _upgrade(project, owner):
+    """Copy the previous selection unchanged; serialize with legacy writers."""
+    _, created = ProjectAlertChannelMode.objects.get_or_create(project=project)
+    if not created:
+        return
+    prior = ProjectNotificationChannel.objects.filter(project=project).first()
+    if prior:
+        ProjectAlertChannel.objects.create(
+            project=project, owner_id=prior.owner_id, kind=prior.kind, enabled=True,
+            revision=prior.revision, ciphertext=prior.ciphertext,
+        )
+    else:
+        ProjectAlertChannel.objects.create(project=project, owner=owner, kind="email", enabled=True)
+
+
+def _snapshot(project, owner):
+    eligible = eligible_channels(project)
+    if multi_mode(project.pk):
+        rows = {
+            row.kind: (row.enabled, row.kind == "email" or bool(row.ciphertext))
+            for row in ProjectAlertChannel.objects.filter(project=project, owner=owner)
+            .only("kind", "enabled", "ciphertext")
+        }
+    else:
+        legacy = ProjectNotificationChannel.objects.filter(project=project).first()
+        rows = {} if legacy else {"email": (True, True)}
+        if legacy and legacy.owner_id == owner.pk:
+            rows[legacy.kind] = (True, True)
+    return {"channels": [{
+        "kind": kind, "eligible": kind in eligible,
+        "configured": kind == "email" or rows.get(kind, (False, False))[1],
+        "enabled": rows.get(kind, (False, False))[0],
+    } for kind in CHANNELS]}
+
+
+def _credentials(kind, data):
+    try:
+        if kind in PROVIDERS:
+            target = provider_target(kind, data)
+            validate_public_webhook_url(target["url"], resolve_dns=True)
+            return target["url"], target["secret"]
+        if kind == "slack" and set(data) == {"url"}:
+            return validate_target(kind, data["url"], resolve_dns=True), ""
+        if kind == "webhook" and set(data) == {"url", "secret"}:
+            secret = data["secret"]
+            if (isinstance(secret, str) and 32 <= len(secret) <= 256
+                    and all(33 <= ord(char) <= 126 for char in secret)):
+                return validate_target(kind, data["url"], resolve_dns=True), secret
+    except (ValueError, DjangoValidationError):
+        pass
+    raise ValidationError({"detail": "Enter valid credentials for this notification channel."})
+
+
+def _suppress_legacy_email(project_id, owner_id):
+    # Legacy email rows had no generation; turning it back on cannot revive them.
+    status = FailureAlertOutbox.Status
+    for model in (FailureAlertOutbox, RecoveryAlertOutbox):
+        model.objects.filter(
+            project_id=project_id, owner_id=owner_id, channel_kind="email",
+            channel_revision__isnull=True, status__in=(status.PENDING, status.SENDING),
+        ).update(status=status.SUPPRESSED, lease_id=None, lease_until=None, next_attempt_at=None)
+
+
+def _response(project, owner):
+    return Response(_snapshot(project, owner), headers={"Cache-Control": "private, no-store"})
+
+
+class ProjectAlertChannelsView(ControlPlaneAuthenticatedView):
+    def _project(self, request, project_id):
+        project, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.OWNER)
+        return project
+
+    @extend_schema(responses={200: dict})
+    def get(self, request, project_id):
+        return _response(self._project(request, project_id), request.user)
+
+
+class ProjectAlertChannelKindView(ProjectAlertChannelsView):
+    def _require_kind(self, kind):
+        if kind not in CHANNELS:
+            raise ValidationError({"detail": "Unknown notification channel."})
+
+    @extend_schema(responses={200: dict})
+    def get(self, request, project_id, kind):
+        project = self._project(request, project_id)
+        self._require_kind(kind)
+        return _response(project, request.user)
+
+    @extend_schema(request={"application/json": dict}, responses={200: dict})
+    def put(self, request, project_id, kind):
+        project = self._project(request, project_id)
+        self._require_kind(kind)
+        if kind == "email" or not isinstance(request.data, dict):
+            raise ValidationError({"detail": "Provide credentials for this notification channel."})
+        if kind not in eligible_channels(project):
+            raise ValidationError({"detail": "This notification channel is unavailable."})
+        url, secret = _credentials(kind, request.data)
+        revision = uuid.uuid4()
+        try:
+            encrypted = seal_channel(project.pk, revision, url, secret)
+        except (ValueError, ImproperlyConfigured):
+            raise ValidationError({"detail": "Notification encryption is unavailable."}) from None
+        with transaction.atomic():
+            Project.objects.select_for_update(no_key=True).get(pk=project.pk)
+            if kind not in eligible_channels(project):
+                raise ValidationError({"detail": "This notification channel is unavailable."})
+            _upgrade(project, request.user)
+            ProjectAlertChannel.objects.update_or_create(
+                project=project, owner=request.user, kind=kind,
+                defaults={"revision": revision, "ciphertext": encrypted},
+            )
+        return _response(project, request.user)
+
+    @extend_schema(request={"application/json": dict}, responses={200: dict})
+    def patch(self, request, project_id, kind):
+        project = self._project(request, project_id)
+        self._require_kind(kind)
+        if (not isinstance(request.data, dict) or set(request.data) != {"enabled"}
+                or type(request.data["enabled"]) is not bool):
+            raise ValidationError({"detail": "Provide a true or false enabled value."})
+        enabled = request.data["enabled"]
+        with transaction.atomic():
+            Project.objects.select_for_update(no_key=True).get(pk=project.pk)
+            if enabled and kind not in eligible_channels(project):
+                raise ValidationError({"detail": "This notification channel is unavailable."})
+            _upgrade(project, request.user)
+            if kind == "email":
+                row, _ = ProjectAlertChannel.objects.get_or_create(
+                    project=project, owner=request.user, kind=kind,
+                )
+            else:
+                row = ProjectAlertChannel.objects.filter(
+                    project=project, owner=request.user, kind=kind,
+                ).first()
+                if row is None or not row.ciphertext:
+                    if enabled:
+                        raise ValidationError({
+                            "detail": "Save channel credentials before enabling it.",
+                        })
+                    return _response(project, request.user)
+            if enabled != row.enabled:
+                revision = uuid.uuid4()
+                if enabled and row.ciphertext:
+                    try:
+                        plaintext = decrypt_secret(row.ciphertext, aad(project.pk, row.revision))
+                        row.ciphertext = encrypt_secret(plaintext, aad(project.pk, revision))
+                    except (ValueError, ImproperlyConfigured):
+                        raise ValidationError({
+                            "detail": "Save channel credentials again.",
+                        }) from None
+                if enabled or not row.ciphertext:
+                    row.revision = revision
+                row.enabled = enabled
+                row.save(update_fields=["enabled", "revision", "ciphertext"])
+                if kind == "email" and not enabled:
+                    _suppress_legacy_email(project.pk, request.user.pk)
+        return _response(project, request.user)
