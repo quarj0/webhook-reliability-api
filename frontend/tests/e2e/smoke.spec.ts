@@ -298,7 +298,11 @@ for (const [group, policies] of [
           "/subprocessors",
         ].includes(route);
         await expect(
-          page.getByText(`Last updated ${revised ? "8" : "3"} November 2026`),
+          page.getByText(
+            route === "/cookies"
+              ? "Last updated 3 December 2026"
+              : `Last updated ${revised ? "8" : "3"} November 2026`,
+          ),
         ).toBeVisible();
         await expect(
           page
