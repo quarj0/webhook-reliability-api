@@ -711,7 +711,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await currency.locator(".currency-option", { hasText: "USD" }).click();
   const offers = page.getByRole("region", { name: "Upgrade", exact: true });
   const settlementNotice = offers.getByText(
-    "USD and EUR amounts are estimates. All payments are charged in GHS.",
+    "All payments are charged in GHS.",
     { exact: true },
   );
   await expect(offers.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
