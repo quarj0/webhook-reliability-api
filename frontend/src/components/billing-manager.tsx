@@ -7,7 +7,7 @@ import {
   DisplayPrice,
   useDisplayCurrency,
 } from "@/components/display-currency";
-import { displayPrice, formatMoney } from "@/lib/display-currency";
+import { displayPrice, formatMoney, paymentHistoryDisplay } from "@/lib/display-currency";
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { parseNotificationCredits } from "@/lib/notification-credits";
@@ -82,6 +82,11 @@ function BillingManagerContent({
   projectLabel,
 }: BillingManagerProps) {
   const { currency, rates } = useDisplayCurrency();
+  const paymentHistory = initial.records.map((record) => ({
+    record,
+    display: paymentHistoryDisplay(record.amount_minor, record.currency, currency, rates),
+  }));
+  const hasConvertedPayments = paymentHistory.some(({ display }) => display.estimated);
   const [busy, setBusy] = useState(false);
   const [quoteStale, setQuoteStale] = useState(false);
   const quoteVerified = initial.plan_quote_verification === true;
@@ -703,6 +708,9 @@ function BillingManagerContent({
               Payment attempts for{" "}
               <strong>{projectLabel || "this project"}</strong>.
             </p>
+            {hasConvertedPayments && (
+              <p>Converted amounts use current rates. Select GHS to see the original amounts.</p>
+            )}
           </div>
         </div>
         {initial.records.length ? (
@@ -718,7 +726,7 @@ function BillingManagerContent({
                 </tr>
               </thead>
               <tbody>
-                {initial.records.map((item) => (
+                {paymentHistory.map(({ record: item, display }) => (
                   <tr key={item.reference}>
                     <td data-label="Date">
                       {new Date(item.created_at).toLocaleDateString("en-GB", {
@@ -732,7 +740,7 @@ function BillingManagerContent({
                     </td>
                     <td data-label="Plan">{title(item.plan_code)}</td>
                     <td data-label="Amount">
-                      {money(item.currency, item.amount_minor)}
+                      {display.label}
                     </td>
                     <td data-label="Status">
                       <span

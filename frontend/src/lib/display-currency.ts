@@ -45,6 +45,22 @@ export function displayPrice(
     ? { amount: major * rate, currency: selected, estimated: true }
     : { amount: major, currency: settlementCurrency, estimated: false };
 }
+/** Payment history shows a presentation estimate, never a new settlement amount. */
+export function paymentHistoryDisplay(
+  amountMinor: number,
+  settlementCurrency: string,
+  selected: DisplayCurrency,
+  rates: DisplayRates | null,
+): { label: string; estimated: boolean } {
+  const major = amountMinor / 100;
+  // A recorded zero still belongs to the actual settlement currency.
+  const shown = major === 0
+    ? { amount: major, currency: settlementCurrency, estimated: false }
+    : displayPrice(major, settlementCurrency, selected, rates);
+  const amount = formatMoney(shown.currency, shown.amount).replace(/\u00a0/g, " ");
+  return { label: (shown.estimated ? "≈ " : "") + amount, estimated: shown.estimated };
+}
+
 export function parseDisplayRates(
   value: unknown,
   now = Date.now(),
