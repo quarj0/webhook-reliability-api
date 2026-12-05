@@ -155,40 +155,35 @@ export function FailureAlertSettings({
 
   return (
     <>
-      <div className="delivery-alerts-overview">
-        <section className="integration-card delivery-alerts-summary" aria-labelledby="failure-alert-heading">
-          <div className="delivery-alerts-summary-head">
+      <section className="integration-card delivery-alerts-rules" aria-labelledby="alert-rules-heading">
+        <div className="delivery-alerts-summary-head">
+          <div>
+            <h2 id="alert-rules-heading">Alert rules</h2>
+            <p className="muted">Each switch controls only its own alert type.</p>
+          </div>
+        </div>
+        <section className="delivery-alerts-rule" aria-labelledby="failure-alert-heading">
+          <div className="delivery-alerts-summary-head delivery-alerts-rule-head">
             <div>
-              <h2 id="failure-alert-heading">Failure alerts</h2>
-              <p className="muted">After all delivery retries fail.</p>
+              <h3 id="failure-alert-heading">Failure alerts</h3>
+              {state.enabled && <p className="muted">After all delivery retries fail.</p>}
             </div>
             <button type="button" role="switch" aria-label="Failure alerts" aria-checked={state.enabled}
               className="delivery-alerts-switch" disabled={busy} onClick={() => void update(!state.enabled)}>
               <span className="delivery-alerts-switch-track" aria-hidden="true" />
-              <span aria-hidden="true">{state.enabled ? "On" : "Off"}</span>
             </button>
           </div>
-          {state.enabled && <button type="button" className="workspace-button workspace-button-alt"
-            disabled={busy} onClick={() => void sendTest()}>Send test email</button>}
+          {state.enabled && <div className="delivery-alerts-rule-setting">
+            <span className="muted">Test your failure alert by email.</span>
+            <button type="button" className="workspace-button workspace-button-alt"
+              disabled={busy} onClick={() => void sendTest()}>Send test email</button>
+          </div>}
         </section>
         {recoverySettings}
-      </div>
-      {channelSettings}
-      <section className="integration-card delivery-alerts-limits" aria-labelledby="notification-limits-heading">
-        <div className="delivery-alerts-summary-head">
-          <div>
-            <h2 id="notification-limits-heading">Limits and usage</h2>
-            <p className="muted">Manage included notifications for this project.</p>
-          </div>
-          <span className="pill">{currentLimit === null ? "Up to " + state.max_alerts_per_hour : currentLimit} / hour</span>
-        </div>
-        <dl className="delivery-alerts-metrics" aria-label="Project notifications in the last 24 hours">
-          <div><dt>Queued · 24h</dt><dd>{state.pending_last_24h.toLocaleString()}</dd></div>
-          <div><dt>Suppressed · 24h</dt><dd>{state.suppressed_last_24h.toLocaleString()}</dd></div>
-        </dl>
       {currentLimit !== null && (
         <fieldset className="delivery-alerts-limit-options" disabled={busy || limitUnknown}>
-          <legend className="text-sm font-medium">Hourly notification limit</legend>
+          <legend className="delivery-alerts-rule-cap-legend">Included alerts per hour</legend>
+          <p id="included-alert-limit-help" className="muted text-sm">Shared cap · resets hourly in UTC</p>
           <div className="delivery-alerts-limit-choices">
             {[1, 2, 3, 4, 5].map(value => (
               <label key={value} className="delivery-alerts-limit-choice">
@@ -198,25 +193,30 @@ export function FailureAlertSettings({
                   name={"included-alert-limit-" + projectId}
                   value={value}
                   checked={draftLimit === value}
+                  aria-label={value + " per hour"}
                   aria-describedby="included-alert-limit-help"
                   onChange={() => setDraftLimit(value)}
                 />
-                {value} per hour
+                {value}
               </label>
             ))}
           </div>
-          <p id="included-alert-limit-help" className="muted text-sm">
-            Failure alerts, recovery alerts and the test email share this limit. It resets each UTC hour.
-          </p>
-          <button type="button" className="workspace-button workspace-button-alt"
-            disabled={busy || limitUnknown || draftLimit === currentLimit}
-            onClick={() => void saveLimit()}>Save limit</button>
+          {draftLimit !== currentLimit && !limitUnknown && <button type="button" className="workspace-button workspace-button-alt"
+            disabled={busy} onClick={() => void saveLimit()}>Save limit</button>}
           {limitUnknown && <p role="status" className="muted">Limit unconfirmed. Refresh to check the saved setting.</p>}
         </fieldset>
       )}
-        <details className="delivery-alerts-details">
-          <summary>More settings</summary>
-          <p className="muted">Email recipient: <strong className="delivery-alerts-wrap">{state.recipient_email}</strong></p>
+        {currentLimit === null && <p className="delivery-alerts-rule-setting muted">
+          Included alerts: up to {state.max_alerts_per_hour} per UTC hour.
+        </p>}
+      </section>
+      {channelSettings}
+      <details className="integration-card delivery-alerts-more">
+        <summary>Usage and more settings</summary>
+        <dl className="delivery-alerts-metrics" aria-label="Project notifications in the last 24 hours">
+          <div><dt>Queued · 24h</dt><dd>{state.pending_last_24h.toLocaleString()}</dd></div>
+          <div><dt>Suppressed · 24h</dt><dd>{state.suppressed_last_24h.toLocaleString()}</dd></div>
+        </dl>
       {budget && <section aria-label="Workspace notification budget" className="delivery-setup-widget my-3">
         <h3>Shared workspace notification budget</h3>
         <p className="muted text-sm">Applies to included notification reservations across all projects, independent of event credits.</p>
@@ -252,8 +252,7 @@ export function FailureAlertSettings({
           <p role="status" className="muted">{paidUnknown || budgetUnknown ? "Snapshot or preference unconfirmed. Refresh to reconcile." : state.paid_alerts_enabled ? "Paid overflow opted in." : "Paid overflow off."}</p>
         </section>
       )}
-        </details>
-      </section>
+      </details>
     </>
   );
 }

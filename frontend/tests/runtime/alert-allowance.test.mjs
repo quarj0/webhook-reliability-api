@@ -73,18 +73,21 @@ test("the saved hourly limit is rendered as one accessible radio group", () => {
     },
   }));
   const html = render({ alerts_per_hour: 3 });
-  const group = html.match(/<fieldset[^>]*><legend[^>]*>Hourly notification limit<\/legend>(.*?)<\/fieldset>/)?.[1];
+  const group = html.match(/<fieldset[^>]*><legend[^>]*>Included alerts per hour<\/legend>(.*?)<\/fieldset>/)?.[1];
   assert.ok(group);
-  const options = [...group.matchAll(/<label[^>]*>(<input[^>]*\/>)([1-5]) per hour<\/label>/g)];
+  const options = [...group.matchAll(/<label[^>]*>(<input[^>]*\/>)([1-5])<\/label>/g)];
   assert.deepEqual(options.map(option => option[2]), ["1", "2", "3", "4", "5"]);
   for (const [, input, value] of options) {
     assert.match(input, /type="radio"/);
     assert.match(input, /name="included-alert-limit-fixture"/);
     assert.match(input, /aria-describedby="included-alert-limit-help"/);
+    assert.ok(input.includes('aria-label="' + value + ' per hour"'));
     assert.ok(input.includes('value="' + value + '"'));
     assert.equal(input.includes('checked=""'), value === "3");
   }
-  assert.match(group, /<button[^>]*disabled=""[^>]*>Save limit<\/button>/);
+  assert.doesNotMatch(group, />Save limit<\/button>/);
+  assert.doesNotMatch(render({ enabled: false, alerts_per_hour: 3 }), /Send test email/);
+  assert.match(render({ enabled: true, alerts_per_hour: 3 }), /Send test email/);
   assert.doesNotMatch(html, /<select\b/);
   assert.doesNotMatch(render({ alerts_per_hour: undefined }), /type="radio"/);
 });

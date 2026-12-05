@@ -37,25 +37,24 @@ export function RecoveryAlertSettings({ projectId, initial }: {
   }
 
   return (
-    <section className="integration-card delivery-alerts-summary" aria-labelledby="recovery-alert-heading">
-      <div className="delivery-alerts-summary-head">
+    <section className="delivery-alerts-rule" aria-labelledby="recovery-alert-heading">
+      <div className="delivery-alerts-summary-head delivery-alerts-rule-head">
         <div>
-          <h2 id="recovery-alert-heading">Recovery alerts</h2>
-          <p className="muted">When a destination goes down or starts delivering again.</p>
+          <h3 id="recovery-alert-heading">Recovery alerts</h3>
+          {state?.enabled && <p className="muted">When a destination goes down or starts delivering again.</p>}
         </div>
         {state ? <button type="button" role="switch" aria-label="Recovery alerts" aria-checked={state.enabled}
             className="delivery-alerts-switch" disabled={busy} onClick={() => void update(!state.enabled)}>
           <span className="delivery-alerts-switch-track" aria-hidden="true" />
-          <span aria-hidden="true">{state.enabled ? "On" : "Off"}</span>
-        </button> : <span className="pill">Unavailable</span>}
+         </button> : <span className="pill">Unavailable</span>}
       </div>
-      {state && <details className="delivery-alerts-details">
+      {state?.enabled && <details className="delivery-alerts-details delivery-alerts-recovery-setting">
         <summary>About recovery alerts</summary>
         <p className="muted">Recovery means a delivery succeeded. Other deliveries may still be queued.</p>
         <p className="muted delivery-alerts-wrap">Email recipient: {state.recipient_email}</p>
       </details>}
       {!state && <p role="status" className="muted">Refresh to check your recovery alert preference.</p>}
-      {state?.history_gap && <p role="status" className="muted">
+      {state?.enabled && state.history_gap && <p role="status" className="muted">
         Some earlier observations are unavailable. Check delivery logs for retained history.
       </p>}
     </section>
