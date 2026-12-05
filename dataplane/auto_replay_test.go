@@ -13,9 +13,11 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 	for _, scenario := range []struct {
 		name string
 		status int
-		enabled, manual, changed, replayFails bool
+		enabled, manual, changed, replayFails, reseal, changedInFlight bool
 	}{
 		{name: "recover", status: 503, enabled: true},
+		{name: "unchanged configuration resealed in flight", status: 503, enabled: true, reseal: true},
+		{name: "policy changes during successful request", status: 503, enabled: true, changedInFlight: true},
 		{name: "off by default", status: 503},
 		{name: "permanent failure", status: 403, enabled: true},
 		{name: "prior manual replay", status: 503, enabled: true, manual: true},
@@ -28,20 +30,26 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 			tenant := seedTenant(t, ctx, pool, 4)
 			dest := tenant.endpoints[0]
 			config := []byte("fixture only")
+			var policy []byte
+			if scenario.enabled {
+				policy = bytes.Repeat([]byte{1}, 32)
+			}
+			changedPolicy := bytes.Repeat([]byte{2}, 32)
 			if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects SET
 				config_expires_at=clock_timestamp()+interval '5 minutes' WHERE id=$1::uuid`,
 				tenant.project); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.destination_delivery
-				(project_id,destination_id,config,expires_at)
-				VALUES ($1::uuid,$2::uuid,$3,clock_timestamp()+interval '5 minutes')`,
-				tenant.project, dest, config); err != nil {
+				(project_id,destination_id,config,auto_replay_policy,expires_at)
+				VALUES ($1::uuid,$2::uuid,$3,$4,clock_timestamp()+interval '5 minutes')`,
+				tenant.project, dest, config, policy); err != nil {
 				t.Fatal(err)
 			}
 			source := seedDelivery(t, ctx, store, tenant)
 			var online atomic.Bool
 			var sourceCalls atomic.Int32
+			var refreshed atomic.Bool
 			r := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				id := r.Header.Get("X-Webhook-Id")
 				verifyReceiverSignature(t, r, "test secret", id, dest)
@@ -51,14 +59,22 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 				if !online.Load() || id == source && scenario.replayFails {
 					w.WriteHeader(scenario.status)
 				} else {
+					if (scenario.reseal || scenario.changedInFlight) && refreshed.CompareAndSwap(false, true) {
+						next := policy
+						if scenario.changedInFlight {
+							next = changedPolicy
+						}
+						if _, err := pool.Exec(ctx, `UPDATE hookstride_data.destination_delivery
+							SET config=$3, auto_replay_policy=$4
+							WHERE project_id=$1::uuid AND destination_id=$2::uuid`,
+							tenant.project, dest, []byte("second ciphertext with new nonce"), next); err != nil {
+							t.Error(err)
+						}
+					}
 					w.WriteHeader(204)
 				}
 			}))
 			defer r.Close()
-			var policy []byte
-			if scenario.enabled {
-				policy = bytes.Repeat([]byte{1}, 32)
-			}
 			w := deliveryWorker{store: store, client: r.Client(), terminalNotices: true}
 			w.target.scope.project = tenant.project
 			w.resolveTarget = func(deliveryJob) (deliveryTarget, error) {
@@ -76,7 +92,12 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 			checkAttempt(t, ctx, pool, source, attempts, scenario.status, "failed", "failed")
 			runClaim(t, ctx, w, false)
 			if scenario.changed {
-				policy = bytes.Repeat([]byte{2}, 32)
+				policy = changedPolicy
+				if _, err := pool.Exec(ctx, `UPDATE hookstride_data.destination_delivery
+					SET auto_replay_policy=$3 WHERE project_id=$1::uuid AND destination_id=$2::uuid`,
+					tenant.project, dest, policy); err != nil {
+					t.Fatal(err)
+				}
 			}
 			online.Store(true)
 			digest := sha256.Sum256([]byte(tenant.key))
@@ -89,7 +110,7 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 			}
 			seedDelivery(t, ctx, store, tenant)
 			runClaim(t, ctx, w, true)
-			verify := scenario.enabled && !scenario.manual && !scenario.changed && scenario.status == 503
+			verify := scenario.enabled && !scenario.manual && !scenario.changed && !scenario.changedInFlight && scenario.status == 503
 			if verify {
 				waitForStatus(t, ctx, pool, source, "pending")
 				if _, _, err := store.accept(ctx, digest, manual); err != errNotReplayable {

@@ -25,9 +25,10 @@ def delivery_config_key(value: str) -> bytes:
 
 def seal_destinations(
     project_id: UUID, destinations, key: bytes, *, contracts=None, auto_replay=None,
-) -> tuple[tuple[UUID, bytes], ...]:
+) -> tuple[tuple[tuple[UUID, bytes], ...], dict[UUID, bytes]]:
     cipher = AESGCM(key)
     sealed = []
+    replay_policies = {}
     for destination_id, url, signing_ciphertext in destinations:
         try:
             validate_public_webhook_url(url, resolve_dns=False)
@@ -82,27 +83,34 @@ def seal_destinations(
             # Resealing unchanged configuration does not change its identity.
             identity = json.dumps(config, sort_keys=True, separators=(",", ":"))
             message = f"hookstride:auto-replay:v1:{project_id}:{destination_id}:{epoch}:{identity}"
-            config["auto_replay_policy"] = hmac.digest(key, message.encode(), "sha256").hex()
+            policy = hmac.digest(key, message.encode(), "sha256")
+            replay_policies[destination_id] = policy
+            config["auto_replay_policy"] = policy.hex()
         payload = json.dumps(config).encode()
         sealed.append((destination_id, nonce + cipher.encrypt(nonce, payload, aad)))
-    return tuple(sealed)
+    return tuple(sealed), replay_policies
 
 
-def sync_destination_delivery(cursor, project_id, configs):
+def sync_destination_delivery(cursor, project_id, configs, replay_policies):
     if configs:
         cursor.executemany(
             """INSERT INTO hookstride_data.destination_delivery
-                   (project_id, destination_id, config, expires_at)
-               VALUES (%s, %s, %s, statement_timestamp() + interval '5 minutes')
+                   (project_id, destination_id, config, auto_replay_policy, expires_at)
+               VALUES (%s, %s, %s, %s, statement_timestamp() + interval '5 minutes')
                ON CONFLICT (project_id, destination_id) DO UPDATE
-               SET config = EXCLUDED.config, expires_at = EXCLUDED.expires_at""",
-            [(project_id, destination_id, blob) for destination_id, blob in configs],
+               SET config = EXCLUDED.config, auto_replay_policy = EXCLUDED.auto_replay_policy,
+                   expires_at = EXCLUDED.expires_at""",
+            [
+                (project_id, destination_id, blob, replay_policies.get(destination_id))
+                for destination_id, blob in configs
+            ],
         )
     # Keep the destination assigned to the project worker after opt-out.
     # A running synthetic worker must never pick up the managed backlog.
     cursor.execute(
         """UPDATE hookstride_data.destination_delivery
-           SET config = ''::bytea, expires_at = LEAST(expires_at, statement_timestamp())
+           SET config = ''::bytea, auto_replay_policy = NULL,
+               expires_at = LEAST(expires_at, statement_timestamp())
            WHERE project_id = %s AND NOT (destination_id = ANY(%s::uuid[]))
              AND octet_length(config) > 0""",
         (project_id, [destination_id for destination_id, _ in configs]),

@@ -164,6 +164,10 @@ ALTER TABLE hookstride_data.events
     ADD COLUMN IF NOT EXISTS recovery_replayed_at timestamptz;
 ALTER TABLE hookstride_data.delivery_outbox
     ADD COLUMN IF NOT EXISTS auto_replay_policy bytea;
+-- Configuration sync atomically projects the same opaque policy identity it
+-- authenticates inside the encrypted delivery configuration.
+ALTER TABLE hookstride_data.destination_delivery
+    ADD COLUMN IF NOT EXISTS auto_replay_policy bytea;
 CREATE INDEX IF NOT EXISTS events_auto_replay_candidate_idx
     ON hookstride_data.events(project_id,destination_id,recovery_policy,recovery_failed_at,id)
     WHERE recovery_replayed_at IS NULL AND recovery_failed_at IS NOT NULL AND status='failed';

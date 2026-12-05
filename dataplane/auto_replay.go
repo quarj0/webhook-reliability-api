@@ -46,17 +46,17 @@ func advanceAutoReplay(ctx context.Context, tx pgx.Tx, job deliveryJob, result d
 			return err
 		}
 	}
-	// Serialize replay per destination and require the exact current sealed
-	// configuration. A stale result can't authorize new dispatch.
+	// Use the policy authenticated by the dispatched configuration, not its
+	// nonce-randomized ciphertext. A stale policy cannot authorize dispatch.
 	var current bool
 	err := tx.QueryRow(ctx, `
 		SELECT true FROM hookstride_data.destination_delivery m
 		JOIN hookstride_data.projects p ON p.id=m.project_id
 		JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(m.project_id,m.destination_id)
 		WHERE m.project_id=$1::uuid AND m.destination_id=$2::uuid
-		  AND m.config=$3 AND m.expires_at>clock_timestamp() AND d.active AND p.active
+		  AND m.auto_replay_policy=$3 AND m.expires_at>clock_timestamp() AND d.active AND p.active
 		  AND p.config_expires_at>clock_timestamp()
-		FOR UPDATE OF m`, project, destination, job.config).Scan(&current)
+		FOR UPDATE OF m`, project, destination, result.autoReplayPolicy).Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
