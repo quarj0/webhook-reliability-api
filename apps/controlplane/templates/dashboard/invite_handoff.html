@@ -1,0 +1,6 @@
+{% if invite_handoff_url %}
+<section class="panel" aria-label="Invitation accepted">
+  <p role="status"><strong>Invitation accepted.</strong> To use the web dashboard, sign in with the email that received the invitation.</p>
+  <a class="button" href="{{ invite_handoff_url }}">Open Hookstride</a>
+</section>
+{% endif %}

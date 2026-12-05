@@ -107,6 +107,7 @@ class AuthenticationIntentTests(TestCase):
         self.assertEqual(verified.status_code, 202, verified.content)
         self.assertEqual(get_user_model().objects.count(), 1)
 
+    @override_settings(HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride-dev.example.test")
     @patch("apps.security.passwordless._mail")
     def test_invited_new_member_verifies_and_joins_only_invited_workspace(self, mail):
         from apps.controlplane.models import AccountMembership, WorkspaceInvitation
@@ -154,6 +155,12 @@ class AuthenticationIntentTests(TestCase):
         )
         invite = WorkspaceInvitation.objects.get(email="invitee@example.com")
         self.assertIsNotNone(invite.accepted_at)
+        dashboard = self.client.get(verified["Location"], secure=True)
+        self.assertContains(dashboard, "Invitation accepted.")
+        self.assertContains(dashboard, 'href="https://hookstride-dev.example.test/login"')
+        self.assertNotContains(dashboard, token)
+        refreshed = self.client.get(verified["Location"], secure=True)
+        self.assertNotContains(refreshed, "Invitation accepted.")
 
     @patch("apps.security.passwordless._mail")
     def test_invite_email_mismatch_does_not_send_or_provision(self, mail):
