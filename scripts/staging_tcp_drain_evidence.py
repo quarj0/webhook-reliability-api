@@ -7,7 +7,6 @@ import re
 import stat
 import time
 from contextlib import contextmanager
-from pathlib import Path
 
 from scripts import staging_api_release as slots
 from scripts import staging_traefik_release as route
