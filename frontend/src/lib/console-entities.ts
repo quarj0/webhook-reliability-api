@@ -53,6 +53,7 @@ export type WorkspaceTeamChange = {
   next_plan: "free" | "flex";
 };
 export type BillingResponse = {
+  staging_catalog_preview?: unknown;
   workspace_team_change?: WorkspaceTeamChange;
   resource_limits?: unknown;
   workspace_plan_features?: import("@/lib/types").WorkspacePlanFeatures | null;
