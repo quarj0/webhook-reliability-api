@@ -1,5 +1,6 @@
 import type { Plan } from "@/lib/console-entities";
 import { standardBillingOffers as offers } from "@/lib/standard-billing-offers";
+import { PlanComparisonDisclosure } from "./plan-comparison-disclosure";
 
 type Feature = { text: string; included: boolean | null };
 
@@ -66,7 +67,7 @@ const comparison = [
 
 export function PlanComparison() {
   return (
-    <details className="pricing-comparison">
+    <PlanComparisonDisclosure>
       <summary>Compare plan limits and features</summary>
       <p>
         These are the standard plan limits and feature inclusions, not a guarantee of
@@ -85,7 +86,7 @@ export function PlanComparison() {
           </tbody>
         </table>
       </div>
-    </details>
+    </PlanComparisonDisclosure>
   );
 }
 

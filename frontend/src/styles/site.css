@@ -738,6 +738,7 @@ a:focus-visible {
 .pricing-catalog-note { margin-bottom: 18px; }
 .policy-offer-amounts .display-price { display: inline; }
 .pricing-comparison {
+  scroll-margin-block-start: 90px;
   margin-top: 20px;
   padding: 12px 16px;
   border: 1px solid var(--line);

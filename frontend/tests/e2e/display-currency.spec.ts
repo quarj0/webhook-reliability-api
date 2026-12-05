@@ -139,3 +139,10 @@ test("billing policy uses the saved display currency or USD by default without c
   await expect(offers.getByText("GHS 199.00", { exact: true })).toBeVisible();
   await expect(offers.getByText("GHS 30.00", { exact: true })).toBeVisible();
 });
+
+test("the plan comparison deep link opens the actual benefits table", async ({ page }) => {
+  await page.goto("/#plan-comparison");
+  const comparison = page.locator("details#plan-comparison");
+  await expect(comparison).toHaveAttribute("open", "");
+  await expect(comparison.getByRole("table", { name: "Standard plan limits and feature inclusions" })).toBeVisible();
+});
