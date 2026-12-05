@@ -14,7 +14,8 @@ SPEC.loader.exec_module(classifier)
     "paths",
     [
         [b".github/workflows/backend-dev-ci.yml", b"scripts/ci/classify-staging-deploy.py",
-         b"tests/test_classify_staging_deploy.py"],
+         b"tests/test_classify_staging_deploy.py", b".github/workflows/ci.yml",
+         b"scripts/ci/deploy-coolify-staging.sh", b"tests/test_coolify_staging_pin.py"],
         [b"scripts/staging_traefik_release.py", b"tests/test_staging_traefik_release.py"],
         [b"scripts/staging_tcp_drain_evidence.py", b"tests/test_staging_tcp_drain_evidence.py"],
     ],
@@ -83,3 +84,41 @@ def test_real_git_diff_uses_tree_not_commits_array_or_merge_shape(tmp_path, monk
     with pytest.raises(ValueError):
         renamed_event = {**event, "before": after, "after": rename}
         classifier.classify_push(renamed_event, rename, classifier.REF)
+
+
+def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        result = subprocess.run(("git", *args), check=True, capture_output=True)
+        return result.stdout.strip().decode()
+
+    def commit(filename, text):
+        path = Path(filename)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        git("add", ".")
+        git("commit", "-m", text)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-b", "backend-dev")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    before = commit("runtime.py", "prior runtime")
+    a = commit("runtime.py", "verified runtime A")
+    b = commit("scripts/staging_tcp_drain_evidence.py", "tooling B")
+    c = commit("runtime.py", "new runtime C")
+    d = commit("tests/test_staging_traefik_release.py", "tooling D")
+    git("checkout", "--detach", a)
+    assert classifier.deployment_candidate(a, a) == "current"
+    assert classifier.deployment_candidate(a, b) == "current"
+    assert classifier.deployment_candidate(a, c) == "superseded"
+    assert classifier.deployment_candidate(a, d) == "superseded"
+    with pytest.raises(ValueError, match="Checked out revision"):
+        classifier.deployment_candidate(b, b)
+    with pytest.raises(subprocess.CalledProcessError):
+        classifier.deployment_candidate(a, before)
+    with pytest.raises(ValueError, match="Invalid"):
+        classifier.deployment_candidate(a, "0" * 40)
+    git("checkout", "--detach", c)
+    assert classifier.deployment_candidate(c, d) == "current"
