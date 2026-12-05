@@ -69,7 +69,7 @@ export default async function AlertsPage({
     boundedBackendRead(signal => djangoFetch(root + "alerts/channel/", {signal}, token), r => r.json(), 4000),
   ]);
   return (
-    <div className="workspace-main">
+    <div className="workspace-main delivery-alerts-page">
       <header className="workspace-heading">
         <div>
           <Link
@@ -78,20 +78,25 @@ export default async function AlertsPage({
           >
             ← Overview
           </Link>
-          <p className="kicker">PROJECT NOTIFICATIONS</p>
+          <p className="kicker">PROJECT SETTINGS</p>
           <h1>Delivery alerts</h1>
           <p>
-            Configure notifications for permanent delivery failures and eligible destination recovery events.
+            Choose when to get notified and where alerts go.
           </p>
         </div>
       </header>
       <div className="workspace-panels">
-        <FailureAlertSettings projectId={projectId} initial={alerts} />
-        {channel?.status !== 404 && <NotificationChannelSettings projectId={projectId} initial={parseChannelState(channel?.data)} />}
+        <FailureAlertSettings
+          projectId={projectId}
+          initial={alerts}
+          recoverySettings={recovery.kind !== "unsupported" && (
+            <RecoveryAlertSettings projectId={projectId} initial={recovery.kind === "ready" ? recovery.state : null} />
+          )}
+          channelSettings={channel?.status !== 404 && (
+            <NotificationChannelSettings projectId={projectId} initial={parseChannelState(channel?.data)} />
+          )}
+        />
         {activity?.status !== 404 && <NotificationActivityCard projectId={projectId} initial={parseNotificationActivity(activity?.data)} />}
-        {recovery.kind !== "unsupported" && (
-          <RecoveryAlertSettings projectId={projectId} initial={recovery.kind === "ready" ? recovery.state : null} />
-        )}
       </div>
     </div>
   );
