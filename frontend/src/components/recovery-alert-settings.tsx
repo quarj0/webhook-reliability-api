@@ -50,8 +50,9 @@ export function RecoveryAlertSettings({ projectId, initial }: {
         </button> : <span className="pill">Unavailable</span>}
       </div>
       {state && <details className="delivery-alerts-details">
-        <summary>Email recipient</summary>
-        <p className="muted delivery-alerts-wrap">{state.recipient_email}</p>
+        <summary>About recovery alerts</summary>
+        <p className="muted">Recovery means a delivery succeeded. Other deliveries may still be queued.</p>
+        <p className="muted delivery-alerts-wrap">Email recipient: {state.recipient_email}</p>
       </details>}
       {!state && <p role="status" className="muted">Refresh to check your recovery alert preference.</p>}
       {state?.history_gap && <p role="status" className="muted">
