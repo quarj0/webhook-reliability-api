@@ -59,6 +59,17 @@ assert postgres["networks"]["erasure-db"]["aliases"] == ["hookstride-go-erasure-
 assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress"}
 assert set(sync["networks"]) == {"control-db", "source-uplink"}
 assert sync["build"]["dockerfile"] == "deploy/go-staging/Dockerfile.sync"
+# The Python projection applies the eligibility gate while sealing typed routes.
+# Go reads the sealed routes and does not consume this Django flag directly.
+routing_flag = "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED"
+for manifest in (source, source.with_name("docker-compose.go-staging.registry.yml")):
+    rendered_setting = yaml.safe_load(manifest.read_text())["services"]["config-sync"][
+        "environment"
+    ][routing_flag]
+    assert rendered_setting == "${" + routing_flag + ":-0}", (
+        f"{manifest.name}: map the advanced routing switch to config-sync, default off."
+    )
+assert routing_flag in sync["environment"], "Rendered config-sync must receive the routing switch."
 assert networks["dashboard"]["external"]
 assert dashboard_members == {"go-api", "go-destination-probe"}
 assert set(probe["networks"]) == {"dashboard", "delivery-egress"}
