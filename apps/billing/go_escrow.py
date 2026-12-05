@@ -229,6 +229,64 @@ def provision(target, *, workspace_id, allocation_id):
         )
 
 
+def prepare_managed_inbound_project(target, *, workspace_id, allocation_id, project_id):
+    """Prepare one Go project under a provisioned paid grant without opening intake."""
+    target_id = _target_identity(target)
+    with target.transaction(), target.cursor() as cursor:
+        _lock_target_workspace(cursor, workspace_id)
+        # Use the same target -> workspace lock order as provisioning. Preparing
+        # only writes a dormant marker, never granting Go or fencing Django.
+        with transaction.atomic(durable=True):
+            lock_workspace(workspace_id)
+            allocation = _read_allocation(workspace_id, allocation_id)
+            now = timezone.now().astimezone(UTC)
+            if (
+                allocation.target_id != target_id
+                or allocation.consumed is not None
+                or allocation.refund_seal_requested_at is not None
+                or allocation.month != now.date().replace(day=1)
+                or allocation.expires_at <= now
+                or str(project_id) not in allocation.project_ids
+                or not Project.objects.filter(
+                    pk=project_id, account_id=workspace_id,
+                    is_active=True, account__is_active=True,
+                ).exists()
+                or not active_paid_subscriptions(workspace_id, now=now).filter(
+                    pk=allocation.subscription_id, plan_code=allocation.source,
+                ).exists()
+            ):
+                raise GoEscrowConflict("The project has no matching current paid reservation.")
+
+            cursor.execute(
+                """SELECT g.allocation_id, g.allocation_epoch, g.allocated, g.expires_at
+                   FROM hookstride_data.projects p
+                   JOIN hookstride_data.workspace_intake_projects b ON b.project_id = p.id
+                   JOIN hookstride_data.workspace_intake_grants g
+                     ON g.workspace_id = b.workspace_id AND g.month = %s
+                   JOIN hookstride_data.workspace_intake_grant_projects gp
+                     ON gp.allocation_id = g.allocation_id AND gp.project_id = p.id
+                   WHERE p.id = %s AND b.workspace_id = %s AND NOT p.active
+                     AND p.config_expires_at > clock_timestamp()
+                     AND g.sealed_at IS NULL AND g.expires_at > clock_timestamp()
+                     AND g.consumed < g.allocated
+                   FOR UPDATE OF p, g""",
+                (allocation.month, project_id, workspace_id),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise GoEscrowConflict("Go needs an inactive project and a live metering grant.")
+            _validate_grant_identity(allocation, row)
+
+            cursor.execute(
+                """INSERT INTO hookstride_data.managed_inbound_authority
+                   (project_id, expires_at, prepared_allocation_id)
+                   VALUES (%s, %s, %s) ON CONFLICT (project_id) DO NOTHING""",
+                (project_id, allocation.expires_at, allocation.pk),
+            )
+            if cursor.rowcount != 1:
+                raise GoEscrowConflict("The Go project is already prepared or commissioned.")
+
+
 def seal_and_reconcile(target, *, workspace_id, allocation_id):
     """Fence Go intake first, then settle its final counter once in Django."""
     allocation = _read_allocation(workspace_id, allocation_id)

@@ -76,9 +76,10 @@ func TestCommissionedManagedInboundIsolation(t *testing.T) {
 	if _, ok, err := legacy.get(ctx, b.ID); ok || err != nil {
 		t.Fatalf("legacy scope changed: %v %v", ok, err)
 	}
-	for _, s := range []inboundSource{a, b} {
-		exec("INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at) VALUES($1,clock_timestamp()+interval '5 min')", s.Project)
-	}
+	exec("INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at,prepared_allocation_id) VALUES($1,clock_timestamp()+interval '5 min',gen_random_uuid())", a.Project)
+	check(a, a.Secret, 1, http.StatusNotFound)
+	exec("UPDATE hookstride_data.managed_inbound_authority SET prepared_allocation_id=NULL WHERE project_id=$1", a.Project)
+	exec("INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at) VALUES($1,clock_timestamp()+interval '5 min')", b.Project)
 	check(b, a.Secret, 1, http.StatusUnauthorized)
 	for _, s := range []inboundSource{a, b} {
 		check(s, s.Secret, 1, http.StatusOK)
@@ -100,7 +101,11 @@ func TestCommissionedManagedInboundIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec("UPDATE hookstride_data.managed_inbound_authority SET activation_id=gen_random_uuid() WHERE project_id=$1", b.Project)
+	exec("UPDATE hookstride_data.managed_inbound_authority SET prepared_allocation_id=gen_random_uuid() WHERE project_id=$1", b.Project)
+	if _, err := acceptor.acceptInbound(ctx, loaded, msg); !errors.Is(err, errDestination) {
+		t.Fatalf("prepared authority accepted a request: %v", err)
+	}
+	exec("UPDATE hookstride_data.managed_inbound_authority SET prepared_allocation_id=NULL, activation_id=gen_random_uuid() WHERE project_id=$1", b.Project)
 	if _, err := acceptor.acceptInbound(ctx, loaded, msg); !errors.Is(err, errDestination) {
 		t.Fatalf("stale authority: %v", err)
 	}

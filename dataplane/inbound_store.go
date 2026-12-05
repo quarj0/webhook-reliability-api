@@ -41,7 +41,8 @@ func (s postgresStore) acceptInbound(ctx context.Context, source inboundSource, 
 		var current bool
 		err := tx.QueryRow(ctx, `
 			SELECT true FROM hookstride_data.managed_inbound_authority
-			WHERE project_id = $1 AND activation_id = $2 AND expires_at > clock_timestamp()
+			WHERE project_id = $1 AND activation_id = $2
+			  AND prepared_allocation_id IS NULL AND expires_at > clock_timestamp()
 			FOR SHARE`, source.Project, source.activation).Scan(&current)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return result, errDestination

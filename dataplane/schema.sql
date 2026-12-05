@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS hookstride_data.managed_inbound_authority (
     expires_at timestamptz NOT NULL CHECK (isfinite(expires_at))
 );
 
+-- Non-null identifies a staged escrow reservation, not active ownership.
+-- No reader or writer may treat one of these rows as commissioned inbound.
+ALTER TABLE hookstride_data.managed_inbound_authority
+    ADD COLUMN IF NOT EXISTS prepared_allocation_id uuid;
+
 CREATE TABLE IF NOT EXISTS hookstride_data.api_keys (
     digest bytea PRIMARY KEY CHECK (octet_length(digest) = 32),
     project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),

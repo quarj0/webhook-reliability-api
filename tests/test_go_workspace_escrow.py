@@ -20,6 +20,7 @@ from rest_framework.test import APIClient
 from apps.billing import go_escrow
 from apps.billing.go_escrow import (
     GoEscrowConflict,
+    prepare_managed_inbound_project,
     provision,
     reconcile_open_usage,
     reserve,
@@ -194,6 +195,76 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                     (digest, endpoint, receipt_key, hashlib.sha256(receipt_key.encode()).digest()),
                 ).fetchone()[0]
                 self.assertIsNotNone(result)
+
+    def test_prepares_paid_project_without_activating_or_spending(self):
+        grant = self.reserve()
+        scope = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        args = {**scope, "project_id": self.project.pk}
+        with self.assertRaises(GoEscrowConflict):
+            prepare_managed_inbound_project(self.target, **args)
+        provision(self.target, **scope)
+        with self.assertRaises(GoEscrowConflict):
+            prepare_managed_inbound_project(self.target, **{**args, "project_id": self.foreign.pk})
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.projects SET active = true WHERE id = %s",
+                (self.project.pk,),
+            )
+        with self.assertRaises(GoEscrowConflict):
+            prepare_managed_inbound_project(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.projects SET active = false WHERE id = %s",
+                (self.project.pk,),
+            )
+            self.target.execute(
+                """UPDATE hookstride_data.workspace_intake_grants
+                   SET allocation_epoch = allocation_epoch + 1 WHERE allocation_id = %s""",
+                (grant.pk,),
+            )
+        with self.assertRaises(GoEscrowConflict):
+            prepare_managed_inbound_project(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                """UPDATE hookstride_data.workspace_intake_grants
+                   SET allocation_epoch = %s, expires_at = clock_timestamp() - interval '1 second'
+                   WHERE allocation_id = %s""",
+                (grant.epoch, grant.pk),
+            )
+        with self.assertRaises(GoEscrowConflict):
+            prepare_managed_inbound_project(self.target, **args)
+        with self.target.transaction():
+            failed, = self.target.execute(
+                """SELECT count(*) FROM hookstride_data.managed_inbound_authority
+                   WHERE project_id = %s""",
+                (self.project.pk,),
+            ).fetchone()
+            self.assertEqual(failed, 0)
+            self.target.execute(
+                """UPDATE hookstride_data.workspace_intake_grants SET expires_at = %s
+                   WHERE allocation_id = %s""",
+                (grant.expires_at, grant.pk),
+            )
+        prepare_managed_inbound_project(self.target, **args)
+        with self.assertRaises(GoEscrowConflict):
+            prepare_managed_inbound_project(self.target, **args)
+        with self.target.transaction():
+            prepared, expiry, active, consumed = self.target.execute(
+                """SELECT a.prepared_allocation_id, a.expires_at, p.active, g.consumed
+                   FROM hookstride_data.managed_inbound_authority a
+                   JOIN hookstride_data.projects p ON p.id = a.project_id
+                   JOIN hookstride_data.workspace_intake_grants g
+                     ON g.allocation_id = a.prepared_allocation_id
+                   WHERE a.project_id = %s""",
+                (self.project.pk,),
+            ).fetchone()
+        self.assertEqual(prepared, grant.pk)
+        self.assertEqual(expiry, grant.expires_at)
+        self.assertFalse(active)
+        self.assertEqual(consumed, 0)
+        grant.refresh_from_db()
+        self.assertIsNone(grant.consumed)
+        self.assertIsNone(grant.observed_consumed)
 
     def test_crash_between_databases_and_duplicate_reconciliation(self):
         grant = self.reserve()
