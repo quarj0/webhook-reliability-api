@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
@@ -25,6 +25,7 @@ class IntakeConfiguration:
     keys: tuple[tuple[bytes, datetime | None], ...] = ()
     destinations: tuple[tuple[UUID, str], ...] = ()
     delivery: tuple[tuple[UUID, bytes], ...] = ()
+    delivery_replay_policies: dict[UUID, bytes] = field(default_factory=dict)
     inbound: tuple[tuple[UUID, bytes], ...] = ()
 
 
@@ -109,11 +110,14 @@ def read_configuration(
                 destinations.values_list("id", flat=True),
             )
         try:
-            delivery = seal_destinations(
+            delivery, replay_policies = seal_destinations(
                 project_id,
                 destinations.values_list("id", "url", "signing_secret_ciphertext"),
                 delivery_key,
                 contracts=contracts,
+                auto_replay=dict(destinations.exclude(auto_replay_epoch=None).values_list(
+                    "id", "auto_replay_epoch",
+                )),
             )
         except ValidationError as exc:
             return IntakeConfiguration(disabled_reason=exc.messages[0])
@@ -122,6 +126,7 @@ def read_configuration(
             keys=active_keys,
             destinations=destination_names,
             delivery=delivery,
+            delivery_replay_policies=replay_policies,
             inbound=seal_managed_sources(project_id, inbound_key) if inbound_key else (),
         )
 
@@ -168,7 +173,9 @@ def sync_project(
 
         sync_api_keys(cursor, project_id, config.keys)
         sync_destinations(cursor, project_id, config.destinations)
-        sync_destination_delivery(cursor, project_id, config.delivery)
+        sync_destination_delivery(
+            cursor, project_id, config.delivery, config.delivery_replay_policies,
+        )
         sync_history_key(cursor, project_id, history_key)
         if not sync_inbound_sources(cursor, project_id, config.inbound):
             raise ProjectSyncConflict("An inbound source belongs to a different Go project.")

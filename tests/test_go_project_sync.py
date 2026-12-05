@@ -425,6 +425,31 @@ def test_payload_rollout_seals_v2_only_for_explicit_destination_contracts(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_auto_replay_policy_is_stable_across_reseals_but_bound_to_receiver(staging_project):
+    project = staging_project()
+    endpoint = Endpoint.objects.create(project=project, name="Replay", url="https://example.com")
+    endpoint.auto_replay_enabled = True
+    endpoint.save(update_fields=["auto_replay_epoch"])
+    key = bytes(range(32))
+
+    first = read_configuration(project.id, key)
+    refreshed = read_configuration(project.id, key)
+    assert dict(first.delivery)[endpoint.id] != dict(refreshed.delivery)[endpoint.id]
+    assert first.delivery_replay_policies == refreshed.delivery_replay_policies
+    assert len(first.delivery_replay_policies[endpoint.id]) == 32
+
+    Endpoint.objects.filter(pk=endpoint.pk).update(url="https://example.com/new-receiver")
+    changed = read_configuration(project.id, key)
+    assert changed.delivery_replay_policies[endpoint.id] != refreshed.delivery_replay_policies[
+        endpoint.id
+    ]
+
+    Endpoint.objects.filter(pk=endpoint.pk).update(auto_replay_epoch=None)
+    disabled = read_configuration(project.id, key)
+    assert endpoint.id not in disabled.delivery_replay_policies
+
+
+@pytest.mark.django_db(transaction=True)
 def test_delivery_projection_encrypts_configuration_and_applies_opt_out(
     staging_project, go_intake, monkeypatch
 ):

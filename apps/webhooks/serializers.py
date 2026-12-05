@@ -118,6 +118,8 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
 
 
 class EndpointSerializer(serializers.ModelSerializer):
+    auto_replay_enabled = serializers.BooleanField(required=False)
+    auto_replay_available = serializers.SerializerMethodField()
     class Meta:
         model = Endpoint
         fields = [
@@ -125,10 +127,27 @@ class EndpointSerializer(serializers.ModelSerializer):
             "name",
             "url",
             "is_active",
+            "auto_replay_enabled",
+            "auto_replay_available",
             "created_at",
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
+    def get_auto_replay_available(self, obj: Endpoint) -> bool:
+        return self._auto_replay_available(obj.project)
+
+    @staticmethod
+    def _auto_replay_available(project):
+        from apps.events.go_history import uses_go_history
+
+        return uses_go_history(project)
+
+    def _validate_auto_replay(self, project, validated_data):
+        if validated_data.get("auto_replay_enabled") and not self._auto_replay_available(project):
+            raise serializers.ValidationError({
+                "auto_replay_enabled": "Automatic replay requires managed Go delivery.",
+            })
 
     def validate_url(self, value: str) -> str:
         validate_public_webhook_url(value)
@@ -138,6 +157,7 @@ class EndpointSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def create(self, validated_data):
         project = validated_data["project"]
+        self._validate_auto_replay(project, validated_data)
         if lock_destination_capacity(project) and validated_data.get("is_active", True):
             require_destination_slot(project)
         return super().create(validated_data)
@@ -150,6 +170,10 @@ class EndpointSerializer(serializers.ModelSerializer):
         current = get_object_or_404(
             Endpoint.objects.select_for_update(), pk=instance.pk, project_id=instance.project_id
         )
+        self._validate_auto_replay(current.project, validated_data)
+        if current.auto_replay_enabled and validated_data.get("url", current.url) != current.url:
+            current.auto_replay_enabled = False
+            current.auto_replay_enabled = validated_data.get("auto_replay_enabled", True)
         if capacity_enabled and not current.is_active and validated_data.get("is_active", False):
             require_destination_slot(current.project)
         return super().update(current, validated_data)
