@@ -2,15 +2,17 @@
 
 from django.db.models import Q
 
-from apps.billing.plan_policy import FEATURE_PLANS
 from apps.billing.workspace_entitlements import effective_resource_plan, workspace_entitlement
 from apps.events.go_history import uses_go_history
+
+
+AUTO_REPLAY_PLANS = frozenset({"flex", "team"})
 
 
 def eligible_for_auto_replay(project, *, pilot_allowed=None):
     if (
         not project.is_active or not uses_go_history(project)
-        or effective_resource_plan(project.account_id) not in FEATURE_PLANS["advanced_recovery"]
+        or effective_resource_plan(project.account_id) not in AUTO_REPLAY_PLANS
     ):
         return False
     if pilot_allowed is None:

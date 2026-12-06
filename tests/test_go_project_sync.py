@@ -455,7 +455,10 @@ def test_auto_replay_policy_is_stable_across_reseals_but_bound_to_receiver(stagi
 
 
 @pytest.mark.django_db(transaction=True)
-def test_auto_replay_default_and_explicit_off_require_real_commissioning(staging_project, settings):
+@pytest.mark.parametrize("paid_plan", ["team", "flex"])
+def test_auto_replay_default_and_explicit_off_require_real_commissioning(
+    staging_project, settings, paid_plan,
+):
     project = staging_project()
     settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
     settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = False
@@ -481,8 +484,9 @@ def test_auto_replay_default_and_explicit_off_require_real_commissioning(staging
     assert result.disabled_reason is None
     assert not result.delivery_replay_policies
     ProjectSubscription.objects.create(
-        project=project, provider="direct", plan_code="team",
+        project=project, provider="direct", plan_code=paid_plan,
         status=ProjectSubscription.Status.ACTIVE,
+        metadata={"flex_credits": 100} if paid_plan == "flex" else {},
     )
     assert eligible_for_auto_replay(project, pilot_allowed=True) is True
     assert eligible_for_auto_replay(project) is False

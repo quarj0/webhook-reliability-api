@@ -1,8 +1,8 @@
 # Automatic webhook replay
 
-The intended default for **eligible Team destinations** is on, without a developer feature flag. An explicit customer Off always wins. The destination response distinguishes `auto_replay_available` (plan plus commissioned runtime) from `auto_replay_enabled` (effective setting). Use the normal destination PATCH to opt out or turn it back on where available.
+The intended default for **eligible Flex and Team destinations** is on, without a developer feature flag. An explicit customer Off always wins. The destination response distinguishes `auto_replay_available` (plan plus commissioned runtime) from `auto_replay_enabled` (effective setting). Use the normal destination PATCH to opt out or turn it back on where available.
 
-The currently supported Go sync pilot rejects paid workspaces. Team recovery is therefore not currently available through that pilot; these preference semantics do not commission paid Go intake. Do not advertise a live Team rollout until the paid, scoped worker and admission handoff is complete. Pre-change destinations that lacked an enrollment epoch stay off: old data cannot distinguish an explicit customer Off from an untouched destination.
+The currently supported Go sync pilot rejects paid workspaces. Automatic replay for Flex and Team is therefore not currently available through that pilot; these preference semantics do not commission paid Go intake. Do not advertise a live paid-plan rollout until the paid, scoped worker and admission handoff is complete. Pre-change destinations that lacked an enrollment epoch stay off: old data cannot distinguish an explicit customer Off from an untouched destination.
 
 - Normal retries handle temporary errors first. Only an exhausted receiver HTTP 5xx can qualify. Authentication and configuration errors, other receiver statuses and ambiguous transport failures do not qualify.
 - A new or changed eligibility policy does not replay historical deliveries. Only events originally admitted from the time the policy goes live can enter automatic recovery, even if an older event fails later.
@@ -29,7 +29,7 @@ The currently supported Go sync pilot rejects paid workspaces. Team recovery is 
    a restricted worker role, check its existing permissions on
    `hookstride_data.delivery_outbox`: auto-replay also inserts a row there.
 3. Wait for successful configuration sync and verify no ineligible project
-   has an active replay policy. Hosted Team acceptance remains blocked on
+   has an active replay policy. Hosted Flex and Team acceptance remains blocked on
    the paid, commissioned Go worker and admission rollout. The standard staging release deploys the Django app first,
    then the Go app; the worker starts after the Go schema provisioner and
    config sync succeed. For a manual or split rollout, preserve that order.
