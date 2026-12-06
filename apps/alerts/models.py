@@ -111,7 +111,10 @@ class RecoveryAlertOutbox(models.Model):
     recipient_email = models.EmailField(max_length=254)
     channel_kind = models.CharField(max_length=16, default="email", db_default="email")
     channel_revision = models.UUIDField(null=True, blank=True)
-    sequence = models.PositiveBigIntegerField()
+    sequence = models.PositiveBigIntegerField(null=True)
+    django_notice = models.OneToOneField(
+        "DjangoDestinationRecoveryNotice", on_delete=models.CASCADE, null=True,
+    )
     destination_id = models.UUIDField()
     kind = models.CharField(max_length=24)
     observed_at = models.DateTimeField()
@@ -134,6 +137,13 @@ class RecoveryAlertOutbox(models.Model):
             models.CheckConstraint(
                 condition=models.Q(kind__in=["circuit_opened", "delivery_recovered"]),
                 name="alert_recovery_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(sequence__isnull=False, django_notice__isnull=True)
+                    | models.Q(sequence__isnull=True, django_notice__isnull=False)
+                ),
+                name="alert_recovery_source_exactly_one",
             ),
         ]
         indexes = [

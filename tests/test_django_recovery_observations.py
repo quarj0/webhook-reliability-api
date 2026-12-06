@@ -8,16 +8,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Queue
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection, transaction
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
 from apps.alerts import django_recovery_observations
+from apps.alerts.django_recovery_reservations import reserve_django_recovery
+from apps.alerts.recovery_tasks import deliver_recovery_alerts
 from apps.alerts.models import (
     DjangoDestinationRecoveryNotice,
     DjangoDestinationRecoveryState,
     DjangoRecoveryAuthority,
+    FailureAlertRateWindow,
+    RecoveryAlertOutbox,
+    RecoveryAlertPreference,
 )
+from apps.controlplane.models import AccountMembership, ProjectSubscription, UserMFA
 from apps.webhooks.models import Account, Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
 
@@ -117,6 +124,88 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         state = DjangoDestinationRecoveryState.objects.get()
         self.assertEqual(state.authority_generation, next_generation)
         self.assertFalse(state.outage_open)
+
+    def make_private_recovery(self):
+        project = self.endpoint.project
+        owner = get_user_model().objects.create_user(
+            username="owner@example.net", email="owner@example.net",
+        )
+        AccountMembership.objects.create(
+            account=project.account, user=owner, role=AccountMembership.Role.OWNER,
+        )
+        UserMFA.objects.create(
+            user=owner, encrypted_secret="fixture", confirmed_at=timezone.now(),
+        )
+        ProjectSubscription.objects.update_or_create(
+            project=project, defaults={"provider": "direct", "plan_code": "team"},
+        )
+        preference = RecoveryAlertPreference.objects.create(
+            project=project, owner=owner, enabled=True, enabled_at=timezone.now(),
+        )
+        self.enroll()
+        for _ in range(2):
+            self.deliver(self.make_event().pk)
+        self.server.test_status = 204
+        self.deliver(self.make_event().pk)
+        return preference, DjangoDestinationRecoveryNotice.objects.get(kind="delivery_recovered")
+
+    @staticmethod
+    def reserve_from_worker(notice_id):
+        close_old_connections()
+        try:
+            return reserve_django_recovery(notice_id)
+        finally:
+            close_old_connections()
+
+    def test_concurrent_recovery_reserves_once_without_entering_the_go_sender(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires PostgreSQL reservation row locking.")
+        preference, notice = self.make_private_recovery()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            ids = list(pool.map(self.reserve_from_worker, (notice.pk, notice.pk)))
+        self.assertIsNotNone(ids[0])
+        self.assertEqual(ids[0], ids[1])
+        outbox = RecoveryAlertOutbox.objects.get()
+        self.assertIsNone(outbox.sequence)
+        self.assertEqual(outbox.django_notice_id, notice.pk)
+        self.assertEqual(FailureAlertRateWindow.objects.get().reserved_count, 1)
+        preference.refresh_from_db()
+        self.assertEqual(preference.last_sequence, 0)
+        with (
+            self.settings(GO_RECOVERY_ALERTS_ENABLED=True,
+                          GO_DASHBOARD_PROJECT_ID=str(preference.project_id)),
+            patch("apps.alerts.recovery_tasks.send_recovery_email") as send,
+        ):
+            deliver_recovery_alerts()
+        send.assert_not_called()
+        outbox.refresh_from_db()
+        self.assertEqual(outbox.status, "pending")
+
+    def test_reservation_rejects_ineligible_owner_preference_and_stale_runtime(self):
+        preference, notice = self.make_private_recovery()
+        member = AccountMembership.objects.get(user=preference.owner)
+        member.role = AccountMembership.Role.VIEWER
+        member.save(update_fields=["role"])
+        self.assertIsNone(reserve_django_recovery(notice.pk))
+        member.role = AccountMembership.Role.OWNER
+        member.save(update_fields=["role"])
+        with self.settings(GO_DASHBOARD_PROJECT_ID=str(preference.project_id)):
+            self.assertIsNone(reserve_django_recovery(notice.pk))
+        sub = ProjectSubscription.objects.get(project=preference.project)
+        sub.plan_code = "free"
+        sub.save(update_fields=["plan_code"])
+        self.assertIsNone(reserve_django_recovery(notice.pk))
+        sub.plan_code = "team"
+        sub.save(update_fields=["plan_code"])
+        preference.enabled = False
+        preference.save(update_fields=["enabled"])
+        self.assertIsNone(reserve_django_recovery(notice.pk))
+        preference.enabled = True
+        preference.enabled_at = timezone.now()
+        preference.save(update_fields=["enabled", "enabled_at"])
+        self.assertIsNone(reserve_django_recovery(notice.pk))
+        self.assertFalse(RecoveryAlertOutbox.objects.exists())
+        self.assertFalse(FailureAlertRateWindow.objects.exists())
 
     def make_event(self):
         return Event.objects.create(
