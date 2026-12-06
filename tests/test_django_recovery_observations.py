@@ -11,6 +11,7 @@ from django.db import close_old_connections, connection, transaction
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
+from apps.alerts import django_recovery_observations
 from apps.alerts.models import DjangoDestinationRecoveryNotice, DjangoDestinationRecoveryState
 from apps.webhooks.models import Account, Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
@@ -132,17 +133,21 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         recovery = self.make_event()
         worker_pids = Queue()
 
-        def deliver_in_worker():
-            close_old_connections()
-            try:
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT pg_backend_pid()")
-                    worker_pids.put(cursor.fetchone()[0])
-                deliver_event.run(str(recovery.pk))
-            finally:
-                close_old_connections()
+        fold = django_recovery_observations.record_receiver_outcome
 
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        def record_result_connection(**kwargs):
+            # The worker intentionally closes its pre-network database
+            # connection; capture the new PID inside the result transaction.
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                worker_pids.put(cursor.fetchone()[0])
+            return fold(**kwargs)
+
+        with (
+            patch.object(django_recovery_observations, "record_receiver_outcome",
+                         side_effect=record_result_connection),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
             with transaction.atomic():
                 Endpoint.objects.select_for_update().get(pk=self.endpoint.pk)
                 # Cover both orders: the old writer waits here after its
@@ -150,7 +155,7 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
                 DjangoDestinationRecoveryState.objects.select_for_update().get(
                     destination=self.endpoint,
                 )
-                future = pool.submit(deliver_in_worker)
+                future = pool.submit(self.deliver, recovery.pk)
                 waiter_pid = worker_pids.get(timeout=5)
                 deadline = time.monotonic() + 5
                 with connection.cursor() as cursor:
