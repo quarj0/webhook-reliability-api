@@ -2,6 +2,7 @@ from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
+from apps.billing.catalog_api import public_billing_catalog
 from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
@@ -172,6 +173,9 @@ urlpatterns = [
         "ingest/v1/register-reference/",
         RegisterReferenceView.as_view(),
         name="reference-register",
+    ),
+    path(
+        "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
     ),
     path("api/v1/", include("apps.webhooks.urls")),
     path("control/v1/", include("apps.controlplane.urls")),
