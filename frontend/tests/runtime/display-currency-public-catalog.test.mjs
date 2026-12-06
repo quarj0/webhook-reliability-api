@@ -50,6 +50,73 @@ test("public pricing relay is fixed, uncached, and separate from signed-in quote
   assert.match(relay, /"Cache-Control": "no-store"/);
   assert.match(relay, /status: 503/);
   assert.match(backend, /new URL\("\/api\/v1\/billing\/catalog\/", origin\(\)\)/);
-  assert.match(backend, /redirect: "error"/);
+  assert.match(backend, /redirect: "manual"/);
   assert.doesNotMatch(billing, /(?:parse|fetch)PublicBillingCatalog|\/api\/public-billing-catalog/);
+});
+
+test("catalog route works with the deployed Workers redirect support and never follows Location", async () => {
+  const readModule = (file, imports, globals = {}) => {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    const js = ts.transpileModule(source, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    }).outputText;
+    const exports = {};
+    const load = (name) => {
+      if (!(name in imports)) throw new Error("Unexpected import: " + name);
+      return imports[name];
+    };
+    new Function("require", "exports", ...Object.keys(globals), js)(load, exports, ...Object.values(globals));
+    return exports;
+  };
+  const calls = [];
+  const logs = [];
+  const cases = [
+    [200, "application/json; charset=utf-8", JSON.stringify({ ...revised, privateField: "never expose" }), true],
+    [301, "application/json", JSON.stringify(revised), false],
+    [307, "application/json", JSON.stringify(revised), false],
+    [403, "text/html", "edge block with private metadata", false],
+    [200, "text/html", JSON.stringify(revised), false],
+    [200, "application/json", "malformed or truncated upstream body", false],
+    [200, "application/json", JSON.stringify({ ...revised, currency: "USD" }), false],
+  ];
+  const built = readModule("../../src/lib/backend.ts", { "server-only": {} }, {
+    process: { env: { NODE_ENV: "production", HOOKSTRIDE_BACKEND_ORIGIN: "https://backend.example" } },
+    fetch: async (url, options) => {
+      // Mirrors a Worker with compatibility before 2026-12-22 and no feature flag.
+      if (options.redirect !== "manual" && options.redirect !== "follow") {
+        throw new TypeError("Unsupported redirect mode");
+      }
+      calls.push({ url: String(url), options });
+      const [status, contentType, body] = cases[calls.length - 1];
+      const headers = { "Content-Type": contentType };
+      if (status >= 300 && status < 400) {
+        headers.Location = "https://must-not-follow.example/catalog";
+        if (options.redirect === "follow") return Response.json(revised);
+      }
+      return new Response(body, { status, headers });
+    },
+  });
+  const route = readModule("../../src/app/api/public-billing-catalog/route.ts", {
+    "@/lib/backend": built,
+    "@/lib/public-billing-catalog": { parsePublicBillingCatalog },
+  }, { console: { warn: (...args) => logs.push(args) } });
+  for (const [index, [, , , ok]] of cases.entries()) {
+    const response = await route.GET();
+    assert.equal(response.status, ok ? 200 : 503);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    assert.equal(response.headers.get("Location"), null);
+    assert.deepEqual(await response.json(), ok ? revised : { detail: "Public pricing is unavailable." });
+    assert.equal(calls.length, index + 1, "exactly one fixed-origin fetch");
+    const { url, options } = calls[index];
+    assert.equal(url, "https://backend.example/api/v1/billing/catalog/");
+    assert.equal(options.method, "GET");
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.redirect, "manual");
+    assert.deepEqual(options.headers, { Accept: "application/json" });
+    assert.ok(options.signal instanceof AbortSignal);
+  }
+  assert.deepEqual(logs.map(([, reason]) => reason), [
+    "upstream_status", "upstream_status", "upstream_status", "upstream_content_type",
+    "upstream_fetch_or_decode", "upstream_schema",
+  ]);
 });
