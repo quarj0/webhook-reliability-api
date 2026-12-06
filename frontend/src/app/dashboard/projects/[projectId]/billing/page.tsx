@@ -101,7 +101,7 @@ export default async function BillingPage({
             Checkout still uses the active offers below. Existing purchases are unchanged.
           </p>
           <p className="workspace-muted">
-            <Link href={PLAN_COMPARISON_HREF} className="underline">Compare all plan benefits</Link>
+            <Link href={PLAN_COMPARISON_HREF} className="underline">View plan benefits and limits</Link>
             {" · "}
             <Link href="/billing-policy" className="underline">Read the Billing and Refund Policy</Link>
           </p>
