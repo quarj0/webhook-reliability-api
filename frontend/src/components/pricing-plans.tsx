@@ -92,13 +92,14 @@ export function PricingPlans() {
                   <><DisplayPrice amount={catalog.team.amount_minor / 100} /> <small>/ {catalog.team.period_days} days</small></>
                 ) : <small>See price in Billing</small>}
               </p>
-              <PlanFeatures code="team" eventQuantity={catalog?.team.monthly_event_quota} />
+              <PlanFeatures code="team" eventQuantity={catalog?.team.monthly_event_quota} periodDays={catalog?.team.period_days} />
               <a className="text-link" href="/login">
                 Get started with Team →
               </a>
             </article>
           </section>
           <p className="pricing-footnote">
+            Project limits apply per workspace; other resource limits apply per project.{" "}
             <UsageMeteringNote />{" "}
             See our <a href="/billing-policy">billing policy</a> for details.
           </p>

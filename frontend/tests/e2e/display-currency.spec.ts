@@ -54,14 +54,14 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   const flex = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Flex", exact: true }) });
   await expect(free).toContainText("50,000 event units / calendar month");
   await expect(free.getByRole("list", { name: "Included features" })).toContainText("Signed webhook delivery");
-  await expect(free).toContainText("manual replay of retained failures");
+  await expect(free).toContainText("Dead-letter handling (DLQ): inspect and manually replay retained failures");
   await expect(free).toContainText("Email alerts for permanent failures");
   await expect(free).toContainText("7 days of terminal delivery history");
   await expect(team).toContainText("250,000 event units / 30-day period");
   await expect(team).toContainText("90 days of terminal delivery history");
   await expect(team).toContainText("Unused units expire at period end");
   await expect(team).toContainText("Optional automatic renewal (eligible cards)");
-  await expect(team).toContainText("Everything in Flex except event credit terms");
+  await expect(team).toContainText("Includes Flex features, with a prepaid Team allowance");
   await expect(team).toContainText("Custom webhook delivery alerts");
   await expect(flex).toContainText("25,000 prepaid event credits");
   await expect(flex).toContainText("30 days of terminal delivery history");
@@ -85,6 +85,7 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   }
   await expect(pricing.getByText("Compare plan features", { exact: true })).toHaveCount(0);
   await expect(pricing.locator("article h3")).toHaveText(["Free", "Flex", "Team"]);
+  await expect(pricing.getByText(/Project limits apply per workspace; other resource limits apply per project/)).toBeVisible();
   for (const card of [free, flex, team]) await expect(card.getByRole("link")).toHaveAttribute("href", "/login");
   const option = (code: string) =>
     page.locator(".currency-option", { hasText: code });
@@ -253,5 +254,5 @@ test("a missing or invalid active catalog cannot leave a stale public price visi
   await page.reload();
   await expect(pricing.getByText(note, { exact: false })).toBeVisible();
   await expect(pricing.getByText(/GHS (?:99|199|30)\.00/)).toHaveCount(0);
-  await expect(pricing.getByRole("region", { name: "Plan benefits and limits" }).getByText(/manual replay of retained failures/)).toBeVisible();
+  await expect(pricing.getByRole("region", { name: "Plan benefits and limits" }).getByText(/manually replay retained failures/)).toBeVisible();
 });

@@ -5,7 +5,8 @@ const planContent = {
     features: [
       "Signed webhook delivery, secret rotation and scoped API keys",
       "Idempotent event submission, automatic retries and configurable fan-out",
-      "Delivery logs, attempt details and manual replay of retained failures",
+      "Delivery logs and individual attempts",
+      "Dead-letter handling (DLQ): inspect and manually replay retained failures",
       "Delivery totals and performance in the project dashboard",
       "Email alerts for permanent failures (verified workspace owners)",
       "Incoming signature verification, event routing and reference routing where available",
@@ -28,7 +29,7 @@ const planContent = {
     terms: "Unused active credits carry forward. No automatic renewal.",
   },
   team: {
-    inherits: "Everything in Flex except event credit terms, plus",
+    inherits: "Includes Flex features, with a prepaid Team allowance",
     features: [
       "Custom webhook delivery alerts, where supported",
       "Optional automatic renewal (eligible cards)",
@@ -53,14 +54,16 @@ const limitNames = [
 export function PlanFeatures({
   code,
   eventQuantity,
+  periodDays,
 }: {
   code: PlanCode;
   eventQuantity?: number;
+  periodDays?: number;
 }) {
   const plan = planContent[code];
-  const primary = eventQuantity === undefined ? undefined
+  const primary = eventQuantity === undefined || (code === "team" && periodDays === undefined) ? undefined
     : code === "flex" ? `${eventQuantity.toLocaleString("en-US")} prepaid event credits`
-    : `${eventQuantity.toLocaleString("en-US")} event units / ${code === "team" ? "30-day period" : "calendar month"}`;
+    : `${eventQuantity.toLocaleString("en-US")} event units / ${code === "team" ? `${periodDays}-day period` : "calendar month"}`;
 
   return (
     <>
