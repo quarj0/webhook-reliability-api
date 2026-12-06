@@ -13,6 +13,7 @@ from apps.destinations.api_views import (
     DestinationListView,
     DestinationRotateSecretView,
 )
+from apps.destinations.payload_preview import DeliveryPayloadPreviewView
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectDeliveryWindowMetricsView,
@@ -23,6 +24,7 @@ from apps.events.api_views import (
 )
 from apps.ingress.control_api import (
     IncomingBindingsView,
+    IncomingConditionRoutesView,
     IncomingRegistrationKeysView,
     IncomingRegistrationRevokeView,
     IncomingRoutesView,
@@ -176,6 +178,11 @@ urlpatterns = [
         name="control-incoming-source-secret",
     ),
     path(
+        "projects/<uuid:project_id>/incoming/condition-routes/",
+        IncomingConditionRoutesView.as_view(),
+        name="control-incoming-condition-routes",
+    ),
+    path(
         "projects/<uuid:project_id>/incoming/routes/",
         IncomingRoutesView.as_view(),
         name="control-incoming-routes",
@@ -254,6 +261,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/rotate-secret/",
         DestinationRotateSecretView.as_view(),
         name="control-destination-rotate",
+    ),
+    path(
+        "projects/<uuid:project_id>/delivery-preview/",
+        DeliveryPayloadPreviewView.as_view(),
+        name="control-delivery-payload-preview",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/delivery/",
