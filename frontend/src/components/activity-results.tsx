@@ -337,22 +337,22 @@ export function ActivityResults({
           inspect={(id, attempt) => setInspection({ id, attempt })}
         />
       ) : events.results.length ? (
-        <div className="inspector-table-scroll">
-          <table className="inspector-table inspector-delivery-table">
-            <thead>
-              <tr>
-                <th scope="col">Time (UTC)</th>
-                <th scope="col">Destination</th>
-                <th scope="col">Event</th>
-                <th scope="col">Status</th>
-                <th scope="col">Delivery time</th>
-                <th scope="col">Attempts</th>
+        <div className="inspector-table-scroll inspector-records-scroll">
+          <table className="inspector-table inspector-record-table inspector-delivery-table" role="table" aria-label="Delivery records">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Time (UTC)</th>
+                <th scope="col" role="columnheader">Destination</th>
+                <th scope="col" role="columnheader">Event</th>
+                <th scope="col" role="columnheader">Status</th>
+                <th scope="col" role="columnheader">Delivery time</th>
+                <th scope="col" role="columnheader">Attempts</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {events.results.map((event) => (
                 <tr
-                  key={event.id}
+                  role="row" key={event.id}
                   onClick={(click) => {
                     if (
                       !(click.target instanceof Element) ||
@@ -365,9 +365,9 @@ export function ActivityResults({
                     link?.click();
                   }}
                 >
-                  <td>{inspectorTime(event.created_at)}</td>
-                  <td>{event.destination_name}</td>
-                  <td>
+                  <td role="cell" data-field="time"><span className="inspector-cell-label" aria-hidden="true">Time (UTC)</span>{inspectorTime(event.created_at)}</td>
+                  <td role="cell" data-field="destination"><span className="inspector-cell-label" aria-hidden="true">Destination</span>{event.destination_name}</td>
+                  <td role="cell" data-field="event">
                     <Link
                       className="inspector-row-link"
                       href={baseLink + "/" + event.id}
@@ -395,15 +395,17 @@ export function ActivityResults({
                       {event.event_type}
                     </Link>
                   </td>
-                  <td>
+                  <td role="cell" data-field="status">
+                    <span className="inspector-cell-label" aria-hidden="true">Status</span>
                     <span className={"activity-status status-" + event.status}>
                       {event.status}
                     </span>
                   </td>
-                  <td>
+                  <td role="cell" data-field="duration">
+                    <span className="inspector-cell-label" aria-hidden="true">Delivery time</span>
                     {deliveryTimeLabel(event.created_at, event.delivered_at)}
                   </td>
-                  <td>{event.attempt_count}</td>
+                  <td role="cell" data-field="attempts"><span className="inspector-cell-label" aria-hidden="true">Attempts</span>{event.attempt_count}</td>
                 </tr>
               ))}
             </tbody>
