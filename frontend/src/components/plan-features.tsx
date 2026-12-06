@@ -1,5 +1,4 @@
 import type { Plan } from "@/lib/console-entities";
-import { standardBillingOffers as offers } from "@/lib/standard-billing-offers";
 import { PlanComparisonDisclosure } from "./plan-comparison-disclosure";
 
 type Feature = { text: string; included: boolean };
@@ -26,23 +25,26 @@ export function SharedPlanBenefits() {
 export function PlanFeatures({
   code,
   plan,
+  eventQuantity,
 }: {
   code: "free" | "team" | "flex";
   plan?: Plan;
+  eventQuantity?: number;
 }) {
   const paid = code !== "free";
   const credits = code === "flex";
-  const quota = plan ? plan.monthly_event_quota : code === "team" ? offers.team.eventUnits : offers.free.eventUnits;
-  const creditCount = plan?.credits_per_purchase ?? offers.flex.eventCredits;
+  const quantity = plan
+    ? credits ? plan.credits_per_purchase : plan.monthly_event_quota
+    : eventQuantity;
+  const primary = quantity === undefined
+    ? undefined
+    : credits && quantity !== null
+      ? `${quantity.toLocaleString("en-US")} prepaid event credits`
+      : quantity === null
+        ? "No event cap"
+        : `${quantity.toLocaleString("en-US")} event units / ${code === "team" ? "30-day period" : "calendar month"}`;
   const features: Feature[] = [
-    {
-      text: credits
-        ? `${creditCount.toLocaleString("en-US")} prepaid event credits`
-        : quota === null
-          ? "No event cap"
-          : `${quota.toLocaleString("en-US")} event units / ${code === "team" ? "30-day period" : "calendar month"}`,
-      included: true,
-    },
+    ...(primary ? [{ text: primary, included: true }] : []),
     { text: paid ? "Additional projects" : "One active project", included: true },
     { text: paid ? "Team invitations" : "No team invitations", included: paid },
     {
