@@ -5,12 +5,7 @@ import {
   DisplayCurrencyProvider,
   DisplayPrice,
 } from "./display-currency";
-import {
-  PlanComparison,
-  PlanFeatures,
-  SharedPlanBenefits,
-  UsageMeteringNote,
-} from "./plan-features";
+import { PlanFeatures, UsageMeteringNote } from "./plan-features";
 
 export function PricingPlans() {
   return (
@@ -31,30 +26,16 @@ export function PricingPlans() {
             Standard offers shown. Your workspace’s verified checkout confirms the
             available price and allowance. Existing purchases keep their terms.
           </p>
-          <SharedPlanBenefits />
-          <div className="feature-grid pricing-grid" aria-label="Plan-specific benefits">
+          <section id="plan-comparison" className="feature-grid pricing-grid" aria-label="Plan benefits and limits">
             <article className="feature">
               <span className="eyebrow">FOR DEVELOPERS</span>
               <h3>Free</h3>
               <p className="pricing-price">
                 <DisplayPrice amount={0} compact />
               </p>
-              <p className="pricing-plan-summary">A monthly allowance for one project.</p>
               <PlanFeatures code="free" />
               <a className="text-link" href="/login">
                 Start for free →
-              </a>
-            </article>
-            <article className="feature featured-price">
-              <span className="eyebrow">FOR TEAMS</span>
-              <h3>Team</h3>
-              <p className="pricing-price">
-                <DisplayPrice amount={99} compact /> <small>/ 30 days</small>
-              </p>
-              <p className="pricing-plan-summary">A fixed allowance for each prepaid period.</p>
-              <PlanFeatures code="team" />
-              <a className="text-link" href="/login">
-                Get started with Team →
               </a>
             </article>
             <article className="feature">
@@ -63,14 +44,23 @@ export function PricingPlans() {
               <p className="pricing-price">
                 <DisplayPrice amount={30} compact /> <small>/ bundle</small>
               </p>
-              <p className="pricing-plan-summary">Buy event credits as you need them.</p>
               <PlanFeatures code="flex" />
               <a className="text-link" href="/login">
                 Buy credits in your workspace →
               </a>
             </article>
-          </div>
-          <PlanComparison />
+            <article className="feature featured-price">
+              <span className="eyebrow">FOR TEAMS</span>
+              <h3>Team</h3>
+              <p className="pricing-price">
+                <DisplayPrice amount={99} compact /> <small>/ 30 days</small>
+              </p>
+              <PlanFeatures code="team" />
+              <a className="text-link" href="/login">
+                Get started with Team →
+              </a>
+            </article>
+          </section>
           <p className="pricing-footnote">
             <UsageMeteringNote />{" "}
             See our <a href="/billing-policy">billing policy</a> for details.
