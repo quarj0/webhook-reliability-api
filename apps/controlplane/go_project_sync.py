@@ -33,6 +33,31 @@ class ProjectSyncConflict(Exception):
     pass
 
 
+def go_pilot_disabled_reason(project):
+    project_id = project.pk
+    if (
+        ProjectSubscription.objects.filter(project_id=project_id)
+        .exclude(plan_code="free")
+        .exists()
+    ):
+        return "The Go pilot project has a paid plan."
+    siblings = Project.objects.filter(account_id=project.account_id).exclude(id=project_id)
+    if siblings.filter(is_active=True).exists():
+        return "The Go pilot workspace has another active Django project."
+    # Deactivation preserves metering and paid entitlements. An unused
+    # archived project with only a Free record has neither.
+    if UsageMonthly.objects.filter(project__in=siblings, events_ingested__gt=0).exists():
+        return "An archived project in the Go pilot workspace has intake usage."
+    if ProjectSubscription.objects.filter(
+        project__in=siblings,
+    ).exclude(plan_code="free").exists():
+        return "An archived project in the Go pilot workspace has a paid plan."
+    if UsageMonthly.objects.filter(project_id=project_id, events_ingested__gt=0).exists():
+        return "This project has Django intake usage. Use a new staging project."
+
+    return None
+
+
 def read_configuration(
     project_id: UUID, delivery_key: bytes | None = None, inbound_key: bytes | None = None,
 ) -> IntakeConfiguration:
@@ -50,33 +75,9 @@ def read_configuration(
         if not project:
             return IntakeConfiguration(disabled_reason=PROJECT_UNAVAILABLE)
 
-        if (
-            ProjectSubscription.objects.filter(project_id=project_id)
-            .exclude(plan_code="free")
-            .exists()
-        ):
-            return IntakeConfiguration(disabled_reason="The Go pilot project has a paid plan.")
-        siblings = Project.objects.filter(account_id=project.account_id).exclude(id=project_id)
-        if siblings.filter(is_active=True).exists():
-            return IntakeConfiguration(
-                disabled_reason="The Go pilot workspace has another active Django project."
-            )
-        # Deactivation preserves metering and paid entitlements. An unused
-        # archived project with only a Free record has neither.
-        if UsageMonthly.objects.filter(project__in=siblings, events_ingested__gt=0).exists():
-            return IntakeConfiguration(
-                disabled_reason="An archived project in the Go pilot workspace has intake usage."
-            )
-        if ProjectSubscription.objects.filter(
-            project__in=siblings,
-        ).exclude(plan_code="free").exists():
-            return IntakeConfiguration(
-                disabled_reason="An archived project in the Go pilot workspace has a paid plan."
-            )
-        if UsageMonthly.objects.filter(project_id=project_id, events_ingested__gt=0).exists():
-            return IntakeConfiguration(
-                disabled_reason="This project has Django intake usage. Use a new staging project."
-            )
+        disabled_reason = go_pilot_disabled_reason(project)
+        if disabled_reason is not None:
+            return IntakeConfiguration(disabled_reason=disabled_reason)
 
         limit = workspace_entitlement(project).monthly_limit
         if limit is None:
@@ -109,15 +110,18 @@ def read_configuration(
             contracts = EndpointDeliveryContract.objects.in_bulk(
                 destinations.values_list("id", flat=True),
             )
+        from apps.destinations.auto_replay import eligible_for_auto_replay, replay_epochs
+
+        selected = replay_epochs(
+            destinations, available=eligible_for_auto_replay(project, pilot_allowed=True),
+        )
         try:
             delivery, replay_policies = seal_destinations(
                 project_id,
                 destinations.values_list("id", "url", "signing_secret_ciphertext"),
                 delivery_key,
                 contracts=contracts,
-                auto_replay=dict(destinations.exclude(auto_replay_epoch=None).values_list(
-                    "id", "auto_replay_epoch",
-                )),
+                auto_replay=selected,
             )
         except ValidationError as exc:
             return IntakeConfiguration(disabled_reason=exc.messages[0])

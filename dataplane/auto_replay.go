@@ -49,16 +49,17 @@ func advanceAutoReplay(ctx context.Context, tx pgx.Tx, job deliveryJob, result d
 	// Use the policy authenticated by the dispatched configuration, not its
 	// nonce-randomized ciphertext. The digest rejects a projection left behind
 	// by a pre-upgrade writer that replaced only the ciphertext.
-	var current bool
+	var activatedAt time.Time
 	err := tx.QueryRow(ctx, `
-		SELECT true FROM hookstride_data.destination_delivery m
+		SELECT m.auto_replay_activated_at FROM hookstride_data.destination_delivery m
 		JOIN hookstride_data.projects p ON p.id=m.project_id
 		JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(m.project_id,m.destination_id)
 		WHERE m.project_id=$1::uuid AND m.destination_id=$2::uuid
 		  AND m.auto_replay_policy=$3 AND m.auto_replay_config_digest=sha256(m.config)
+		  AND m.auto_replay_activated_at IS NOT NULL
 		  AND m.expires_at>clock_timestamp() AND d.active AND p.active
 		  AND p.config_expires_at>clock_timestamp()
-		FOR UPDATE OF m`, project, destination, result.autoReplayPolicy).Scan(&current)
+		FOR UPDATE OF m`, project, destination, result.autoReplayPolicy).Scan(&activatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -66,6 +67,9 @@ func advanceAutoReplay(ctx context.Context, tx pgx.Tx, job deliveryJob, result d
 		return err
 	}
 	if outage {
+		if job.createdAt.Before(activatedAt) {
+			return nil // A policy change must not enroll deliveries from its predecessor.
+		}
 		_, err := tx.Exec(ctx, `
 			UPDATE hookstride_data.events e
 			SET recovery_policy=$2, recovery_failed_at=clock_timestamp(),
@@ -81,12 +85,13 @@ func advanceAutoReplay(ctx context.Context, tx pgx.Tx, job deliveryJob, result d
 	err = tx.QueryRow(ctx, `
 		SELECT e.id::text FROM hookstride_data.events e
 		WHERE e.project_id=$1::uuid AND e.destination_id=$2::uuid AND `+eligible+`
+		  AND e.created_at >= $7::timestamptz
 		  AND NOT EXISTS (SELECT FROM hookstride_data.delivery_outbox o
 		    WHERE o.scope_project=e.project_id AND o.scope_destination=e.destination_id
 		      AND o.auto_replay_policy IS NOT NULL AND o.event_id<>$5::uuid)
 		  AND NOT EXISTS (SELECT FROM hookstride_data.events manual
 		    WHERE manual.project_id=e.project_id AND manual.replayed_from=e.id)
-		ORDER BY e.recovery_failed_at, e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED`, args...).Scan(&source)
+		ORDER BY e.recovery_failed_at, e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED`, append(args, activatedAt)...).Scan(&source)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

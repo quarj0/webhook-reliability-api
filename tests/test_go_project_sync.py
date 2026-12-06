@@ -26,10 +26,12 @@ from django.core.management.base import CommandError
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.controlplane.go_delivery_sync import seal_destinations
 from apps.controlplane.go_history_key import history_key_digest
 from apps.controlplane.go_project_sync import read_configuration
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.controlplane.serializers import ControlProjectSerializer
+from apps.destinations.auto_replay import eligible_for_auto_replay, replay_epochs
 from apps.ingress import control_api
 from apps.ingress.models import EndpointDeliveryContract
 from apps.projects.creation import create_project
@@ -428,25 +430,82 @@ def test_payload_rollout_seals_v2_only_for_explicit_destination_contracts(
 def test_auto_replay_policy_is_stable_across_reseals_but_bound_to_receiver(staging_project):
     project = staging_project()
     endpoint = Endpoint.objects.create(project=project, name="Replay", url="https://example.com")
-    endpoint.auto_replay_enabled = True
-    endpoint.save(update_fields=["auto_replay_epoch"])
+    destinations = Endpoint.objects.filter(project_id=project.id)
     key = bytes(range(32))
 
-    first = read_configuration(project.id, key)
-    refreshed = read_configuration(project.id, key)
-    assert dict(first.delivery)[endpoint.id] != dict(refreshed.delivery)[endpoint.id]
-    assert first.delivery_replay_policies == refreshed.delivery_replay_policies
-    assert len(first.delivery_replay_policies[endpoint.id]) == 32
+    def seal():
+        return seal_destinations(
+            project.id, destinations.values_list("id", "url", "signing_secret_ciphertext"), key,
+            auto_replay=replay_epochs(destinations, available=True),
+        )
+
+    first_blob, first_policy = seal()
+    refreshed_blob, refreshed_policy = seal()
+    assert dict(first_blob)[endpoint.id] != dict(refreshed_blob)[endpoint.id]
+    assert first_policy == refreshed_policy
+    assert len(first_policy[endpoint.id]) == 32
 
     Endpoint.objects.filter(pk=endpoint.pk).update(url="https://example.com/new-receiver")
-    changed = read_configuration(project.id, key)
-    assert changed.delivery_replay_policies[endpoint.id] != refreshed.delivery_replay_policies[
-        endpoint.id
-    ]
+    _, changed = seal()
+    assert changed[endpoint.id] != refreshed_policy[endpoint.id]
 
-    Endpoint.objects.filter(pk=endpoint.pk).update(auto_replay_epoch=None)
-    disabled = read_configuration(project.id, key)
-    assert endpoint.id not in disabled.delivery_replay_policies
+    Endpoint.objects.filter(pk=endpoint.pk).update(auto_replay_preference=False)
+    _, disabled = seal()
+    assert endpoint.id not in disabled
+
+
+@pytest.mark.django_db(transaction=True)
+def test_auto_replay_default_and_explicit_off_require_real_commissioning(staging_project, settings):
+    project = staging_project()
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
+    settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = False
+    fresh = Endpoint.objects.create(project=project, name="Fresh", url="https://example.com/")
+    opted_out = Endpoint.objects.create(
+        project=project, name="Off", url="https://example.com/off", auto_replay_enabled=False,
+    )
+    # An old writer after the migration could still omit the new preference
+    # and explicitly send a null epoch; it must not become enrolled.
+    legacy = Endpoint.objects.create(
+        project=project, name="Legacy", url="https://example.com/legacy", auto_replay_epoch=None,
+    )
+    assert fresh.auto_replay_preference is None
+    assert opted_out.auto_replay_preference is False
+    assert opted_out.auto_replay_epoch is None
+    assert legacy.auto_replay_preference is None
+    destinations = Endpoint.objects.filter(project_id=project.pk)
+    assert replay_epochs(destinations, available=True) == {fresh.pk: fresh.auto_replay_epoch}
+    assert replay_epochs(destinations, available=False) == {}
+
+    assert eligible_for_auto_replay(project, pilot_allowed=True) is False
+    result = read_configuration(project.id, bytes(range(32)))
+    assert result.disabled_reason is None
+    assert not result.delivery_replay_policies
+    ProjectSubscription.objects.create(
+        project=project, provider="direct", plan_code="team",
+        status=ProjectSubscription.Status.ACTIVE,
+    )
+    assert eligible_for_auto_replay(project, pilot_allowed=True) is True
+    assert eligible_for_auto_replay(project) is False
+    assert read_configuration(project.id, bytes(range(32))).disabled_reason == (
+        "The Go pilot project has a paid plan."
+    )
+    user = get_user_model().objects.create_user(username="uncommissioned-recovery")
+    AccountMembership.objects.create(account=project.account, user=user, role="developer")
+    _, token = ControlToken.issue(
+        user=user, name="Fixture", expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    control = APIClient()
+    control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    path = f"/control/v1/projects/{project.id}/destinations/{fresh.id}/"
+    destination = control.get(path)
+    assert destination.status_code == 200
+    assert destination.json()["auto_replay_available"] is False
+    assert destination.json()["auto_replay_enabled"] is False
+    assert control.patch(path, {"auto_replay_enabled": True}, format="json").status_code == 400
+    assert control.patch(path, {"auto_replay_enabled": False}, format="json").status_code == 200
+    fresh.refresh_from_db()
+    assert fresh.auto_replay_preference is False
+    assert fresh.auto_replay_epoch is None
 
 
 @pytest.mark.django_db(transaction=True)

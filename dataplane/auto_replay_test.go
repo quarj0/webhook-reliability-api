@@ -13,9 +13,10 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 	for _, scenario := range []struct {
 		name string
 		status int
-		enabled, manual, changed, replayFails, reseal, changedInFlight, legacyWriter bool
+		enabled, manual, changed, replayFails, reseal, changedInFlight, legacyWriter, preActivation bool
 	}{
 		{name: "recover", status: 503, enabled: true},
+		{name: "pre-activation backlog stays failed", status: 503, enabled: true, preActivation: true},
 		{name: "unchanged configuration resealed in flight", status: 503, enabled: true, reseal: true},
 		{name: "policy changes during successful request", status: 503, enabled: true, changedInFlight: true},
 		{name: "old writer leaves stale policy while changing ciphertext", status: 503, enabled: true, legacyWriter: true},
@@ -42,12 +43,20 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.destination_delivery
-				(project_id,destination_id,config,auto_replay_policy,auto_replay_config_digest,expires_at)
-				VALUES ($1::uuid,$2::uuid,$3,$4,sha256($3),clock_timestamp()+interval '5 minutes')`,
+				(project_id,destination_id,config, auto_replay_policy,
+				 auto_replay_config_digest,auto_replay_activated_at,expires_at)
+				VALUES ($1::uuid,$2::uuid,$3,$4,sha256($3),clock_timestamp(),
+				        clock_timestamp()+interval '5 minutes')`,
 				tenant.project, dest, config, policy); err != nil {
 				t.Fatal(err)
 			}
 			source := seedDelivery(t, ctx, store, tenant)
+			if scenario.preActivation {
+				if _, err := pool.Exec(ctx, `UPDATE hookstride_data.events
+					SET created_at=clock_timestamp()-interval '1 minute' WHERE id=$1::uuid`, source); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var online atomic.Bool
 			var sourceCalls atomic.Int32
 			var refreshed atomic.Bool
@@ -99,6 +108,20 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 			}
 			checkAttempt(t, ctx, pool, source, attempts, scenario.status, "failed", "failed")
 			runClaim(t, ctx, w, false)
+			if scenario.preActivation {
+				var eligible bool
+				if err := pool.QueryRow(ctx, `SELECT recovery_policy IS NOT NULL
+					FROM hookstride_data.events WHERE id=$1::uuid`, source).Scan(&eligible); err != nil || eligible {
+					t.Fatalf("pre-activation failure enrolled: %v, %v", eligible, err)
+				}
+				// Simulate stale metadata written by an older worker before this
+				// deployment. The post-recovery check must reject that backlog too.
+				if _, err := pool.Exec(ctx, `UPDATE hookstride_data.events
+					SET recovery_policy=$2, recovery_failed_at=clock_timestamp(),
+					    recovery_due_at=clock_timestamp() WHERE id=$1::uuid`, source, policy); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if scenario.changed {
 				policy = changedPolicy
 				if _, err := pool.Exec(ctx, `UPDATE hookstride_data.destination_delivery
@@ -118,7 +141,7 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 			}
 			seedDelivery(t, ctx, store, tenant)
 			runClaim(t, ctx, w, true)
-			verify := scenario.enabled && !scenario.manual && !scenario.changed && !scenario.changedInFlight && !scenario.legacyWriter && scenario.status == 503
+			verify := scenario.enabled && !scenario.manual && !scenario.changed && !scenario.changedInFlight && !scenario.legacyWriter && !scenario.preActivation && scenario.status == 503
 			if verify {
 				waitForStatus(t, ctx, pool, source, "pending")
 				if _, _, err := store.accept(ctx, digest, manual); err != errNotReplayable {
