@@ -7,6 +7,7 @@ from apps.billing.go_escrow_balances import calendar_team_escrow, outstanding_fl
 from apps.billing.team_periods import charge_team_periods, period_balances, period_bounds
 from apps.billing.workspace_entitlements import flex_credits, lock_workspace, workspace_entitlement
 from apps.events.delivery_plane import require_django_delivery
+from apps.events.django_admission import require_unfrozen_django_admission
 
 from .models import Project, UsageMonthly
 
@@ -55,6 +56,7 @@ def workspace_monthly_used(account_id, period_start):
 def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
     require_django_delivery(project.pk)
     lock_workspace(project.account_id)
+    require_unfrozen_django_admission(project.pk)
     entitlement = workspace_entitlement(project)
     if entitlement.flex_suspended:
         raise EventCreditsExhausted()

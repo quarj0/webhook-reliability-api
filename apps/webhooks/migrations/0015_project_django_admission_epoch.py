@@ -1,0 +1,66 @@
+"""Drain/fence Django quota writes at the database, including older runtimes."""
+
+from django.db import migrations, models
+
+
+INSTALL = """
+CREATE FUNCTION hookstride_django_admission_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    frozen_epoch uuid;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.events_ingested <= 0 THEN
+            RETURN NEW;
+        END IF;
+    ELSIF NEW.events_ingested <= OLD.events_ingested AND NEW.project_id = OLD.project_id THEN
+        RETURN NEW;
+    END IF;
+
+    -- Serialize positive metering with the freeze through the outer transaction.
+    SELECT django_admission_epoch INTO frozen_epoch
+      FROM webhooks_project WHERE id = NEW.project_id FOR SHARE;
+    IF frozen_epoch IS NOT NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSF01', MESSAGE = 'project admission is frozen';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER hookstride_django_admission_guard
+BEFORE INSERT OR UPDATE OF events_ingested, project_id ON webhooks_usagemonthly
+FOR EACH ROW EXECUTE FUNCTION hookstride_django_admission_guard();
+"""
+
+
+def install_guard(apps, schema_editor):
+    if schema_editor.connection.vendor == "postgresql":
+        schema_editor.execute(INSTALL)
+
+
+def remove_guard(apps, schema_editor):
+    if schema_editor.connection.vendor == "postgresql":
+        # Serialize the rollback check with a concurrent freeze.
+        schema_editor.execute("LOCK TABLE webhooks_project IN SHARE ROW EXCLUSIVE MODE")
+    Project = apps.get_model("webhooks", "Project")
+    if Project.objects.using(schema_editor.connection.alias).filter(
+        django_admission_epoch__isnull=False,
+    ).exists():
+        raise RuntimeError("Cannot remove the Django admission fence while a project is frozen.")
+    if schema_editor.connection.vendor == "postgresql":
+        schema_editor.execute(
+            "DROP TRIGGER hookstride_django_admission_guard ON webhooks_usagemonthly"
+        )
+        schema_editor.execute("DROP FUNCTION hookstride_django_admission_guard()")
+
+
+class Migration(migrations.Migration):
+    dependencies = [("webhooks", "0014_endpoint_auto_replay_epoch")]
+    operations = [
+        migrations.AddField(
+            model_name="project",
+            name="django_admission_epoch",
+            field=models.UUIDField(editable=False, null=True),
+        ),
+        migrations.RunPython(install_guard, remove_guard),
+    ]
