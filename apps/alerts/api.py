@@ -194,15 +194,31 @@ class ProjectFailureAlertTestView(ControlPlaneAuthenticatedView):
             if current is None or not owner_is_verified(current):
                 raise ValidationError({"detail": "Enable alerts for your verified email first."})
             counter, limit = locked_window(project.pk)
-            if counter.test_reserved or counter.reserved_count >= limit:
-                return Response({"detail": "Hourly notification allowance reached."}, status=429)
+            paid = paid_alert_plan(project.account_id)
+            test_limit = 5 if paid else 1
+            used = max(counter.test_email_count, int(counter.test_reserved))
+            if used >= test_limit:
+                return Response(
+                    {"detail": f"Test email limit reached ({test_limit} per hour). Try again next UTC hour."},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+            if not paid and counter.reserved_count >= limit:
+                return Response(
+                    {"detail": "Your project or workspace notification allowance has been reached."},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+            ordinal = used + 1
             counter.test_reserved = True
-            counter.reserved_count += 1
-            counter.save(update_fields=["test_reserved", "reserved_count"])
+            counter.test_email_count = ordinal
+            fields = ["test_reserved", "test_email_count"]
+            if not paid:
+                counter.reserved_count += 1
+                fields.append("reserved_count")
+            counter.save(update_fields=fields)
+            args = (str(project.id), str(request.user.id), counter.pk)
+            if ordinal != 1:
+                args += (ordinal,)
             transaction.on_commit(
-                lambda: send_test_failure_alert.delay(
-                    str(project.id), str(request.user.id), counter.pk,
-                ),
-                robust=True,
+                lambda: send_test_failure_alert.delay(*args), robust=True,
             )
         return Response({"queued": True}, status=status.HTTP_202_ACCEPTED)

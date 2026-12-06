@@ -76,9 +76,9 @@ class FailureAlertTests(TestCase):
         )
         self.client.credentials(HTTP_AUTHORIZATION="Bearer " + raw)
 
-    def paid_plan(self):
+    def paid_plan(self, plan="team"):
         return ProjectSubscription.objects.update_or_create(
-            project=self.project, defaults={"provider": "direct", "plan_code": "team"},
+            project=self.project, defaults={"provider": "direct", "plan_code": plan},
         )[0]
 
     def url(self, project=None):
@@ -612,9 +612,9 @@ class FailureAlertTests(TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 first = self.client.post(self.url() + "test/", {}, format="json")
             self.assertEqual(first.status_code, 202, first.data)
-            self.assertEqual(self.client.post(
-                self.url() + "test/", {}, format="json",
-            ).status_code, 429)
+            repeat = self.client.post(self.url() + "test/", {}, format="json")
+            self.assertEqual(repeat.status_code, 429)
+            self.assertIn("1 per hour", repeat.data["detail"])
         enqueue.assert_called_once()
 
 
@@ -653,24 +653,36 @@ class FailureAlertTests(TestCase):
         ).status_code, 403)
 
     @patch("apps.alerts.api.send_test_failure_alert.delay")
-    def test_test_email_consumes_shared_budget(self, enqueue):
-        self.paid_plan()
+    def test_paid_test_email_does_not_consume_real_alert_allowance(self, enqueue):
         self.preference.enabled = True
         self.preference.save(update_fields=["enabled"])
-        queue_failure(self.failed_event().pk)
+        now = datetime(2026, 12, 6, 9, tzinfo=UTC)
         with self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"):
-            self.assertEqual(self.client.post(
-                self.url() + "test/", {}, format="json",
-            ).status_code, 429)
-            self.client.patch(self.url(), {"alerts_per_hour": 2}, format="json")
-            with self.captureOnCommitCallbacks(execute=True):
-                self.assertEqual(self.client.post(
-                    self.url() + "test/", {}, format="json",
-                ).status_code, 202)
-        enqueue.assert_called_once()
-        counter = FailureAlertRateWindow.objects.get(project=self.project)
-        self.assertEqual(counter.reserved_count, 2)
-        self.assertTrue(counter.test_reserved)
+            for offset, plan in enumerate(("team", "flex")):
+                with (
+                    self.subTest(plan=plan),
+                    patch("django.utils.timezone.now", return_value=now + timedelta(hours=offset)),
+                ):
+                    self.paid_plan(plan)
+                    self.authenticate(self.owner)
+                    enqueue.reset_mock()
+                    queue_failure(self.failed_event(suffix=f".{plan}").pk)
+                    for _ in range(5):
+                        with self.captureOnCommitCallbacks(execute=True):
+                            response = self.client.post(self.url() + "test/", {}, format="json")
+                        self.assertEqual(response.status_code, 202, response.data)
+                    rejected = self.client.post(self.url() + "test/", {}, format="json")
+                    self.assertEqual(rejected.status_code, 429)
+                    self.assertIn("5 per hour", rejected.data["detail"])
+                    counter = FailureAlertRateWindow.objects.get(
+                        project=self.project, window_start=now + timedelta(hours=offset),
+                    )
+                    self.assertEqual(counter.reserved_count, 1)
+                    self.assertEqual(counter.test_email_count, 5)
+                    self.assertEqual(
+                        [call.args[3:] for call in enqueue.call_args_list],
+                        [(), (2,), (3,), (4,), (5,)],
+                    )
 
     @override_settings(
         HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR=1,
