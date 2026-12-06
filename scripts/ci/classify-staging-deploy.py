@@ -10,7 +10,9 @@ from pathlib import Path
 TOOLING = frozenset({
     b".github/workflows/backend-dev-ci.yml",
     b".github/workflows/ci.yml",
+    b"deploy/staging-pilot/redis-network.compose.yml",
     b"docs/STAGING_API_IMAGE_ROLLING_PILOT.md",
+    b"docs/STAGING_API_PILOT_NETWORK.md",
     b"docs/STAGING_API_RELEASE.md",
     b"scripts/ci/classify-staging-deploy.py",
     b"scripts/ci/deploy-coolify-staging.sh",
@@ -23,6 +25,7 @@ TOOLING = frozenset({
     b"tests/test_staging_api_image_contract.py",
     b"tests/test_staging_api_release.py",
     b"tests/test_staging_coolify_readiness_evidence.py",
+    b"tests/test_staging_pilot_network_contract.py",
     b"tests/test_staging_tcp_drain_evidence.py",
     b"tests/test_staging_traefik_release.py",
 })
