@@ -14,6 +14,7 @@ const guides: DocsSection[] = [
   ["/docs#event-use-cases", "Use cases"],
   ["/docs#quickstart", "Quickstart"],
   ["/docs#cli-console", "CLI & console"],
+  ["/docs#language-sdks", "Language SDKs"],
   ["/docs#send-events", "Send events"],
   ["/docs#receive-webhooks", "Receive webhooks"],
   ["/docs#provider-credentials", "Optional provider connections"],
