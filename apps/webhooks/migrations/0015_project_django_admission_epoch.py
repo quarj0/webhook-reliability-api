@@ -40,7 +40,8 @@ def install_guard(apps, schema_editor):
 
 def remove_guard(apps, schema_editor):
     if schema_editor.connection.vendor == "postgresql":
-        # Serialize the rollback check with a concurrent freeze.
+        # Match the freeze's usage-table then project-table lock order.
+        schema_editor.execute("LOCK TABLE webhooks_usagemonthly IN SHARE ROW EXCLUSIVE MODE")
         schema_editor.execute("LOCK TABLE webhooks_project IN SHARE ROW EXCLUSIVE MODE")
     Project = apps.get_model("webhooks", "Project")
     if Project.objects.using(schema_editor.connection.alias).filter(
