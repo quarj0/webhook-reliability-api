@@ -335,6 +335,7 @@ class BillingRecord(models.Model):
     # Snapshot of the actual Flex credits granted at verified settlement.
     # Historical charges without a snapshot must be reviewed before refunds.
     credits_granted = models.PositiveIntegerField(null=True, blank=True)
+    purchase_terms = models.JSONField(null=True, blank=True, editable=False)
     status = models.CharField(max_length=20, choices=Status.choices)
     occurred_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)

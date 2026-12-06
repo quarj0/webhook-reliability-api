@@ -24,6 +24,11 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
+from apps.billing.purchase_terms import (
+    TEAM_PERIOD_DAYS,
+    get_snapshot_terms,
+    snapshot_purchase_terms,
+)
 from apps.billing.signatures import verify_paystack_signature
 from apps.controlplane.models import (
     AccountMembership,
@@ -229,6 +234,7 @@ def paystack_checkout(request, project_id):
         plan_code=plan_code,
         amount_minor=plan["amount_minor"],
         currency=plan["currency"],
+        purchase_terms=snapshot_purchase_terms(plan),
         status=BillingRecord.Status.PENDING,
         occurred_at=timezone.now(),
     )
@@ -325,7 +331,10 @@ def _reconcile_verified_payment(reference):
         if provider_status != "success":
             # pending, ongoing and processing are not final payment outcomes.
             return "unpaid"
-        plan = _plan_catalog().get(record.plan_code)
+        if record.purchase_terms is None:
+            plan = _plan_catalog().get(record.plan_code)
+        else:
+            plan = get_snapshot_terms(record)
         if not plan or (
             record.amount_minor != plan["amount_minor"]
             or record.currency != plan["currency"]
@@ -376,7 +385,7 @@ def _reconcile_verified_payment(reference):
         else:
             now = timezone.now()
             start = max(now, subscription.current_period_end or now)
-            subscription.current_period_end = start + timedelta(days=30)
+            subscription.current_period_end = start + timedelta(days=plan.get("period_days", TEAM_PERIOD_DAYS))
             subscription.save(
                 update_fields=["provider", "plan_code", "status", "current_period_end"]
             )

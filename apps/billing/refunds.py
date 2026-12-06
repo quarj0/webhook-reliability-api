@@ -37,6 +37,7 @@ def _as_minor(value):
 
 def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, currency):
     """Fetch provider-confirmed refund state; record once, adjust only unused full grants."""
+    from apps.billing.purchase_terms import get_snapshot_terms
     from apps.billing.views import _paystack, _plan_catalog
 
     charge = BillingRecord.objects.filter(
@@ -204,15 +205,30 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 endpoint__project_id=subscription.project_id,
                 created_at__gte=record.occurred_at,
             ).exists()
-            catalog = _plan_catalog().get(record.plan_code)
+            if record.purchase_terms is not None:
+                terms = get_snapshot_terms(record)
+                proven = bool(terms) and (
+                    record.plan_code == "team" and terms["billing_kind"] == "period"
+                    or record.plan_code == "flex"
+                    and terms["billing_kind"] == "credits"
+                    and terms["credits_per_purchase"] == record.credits_granted
+                )
+            elif record.plan_code == "flex":
+                # A settled grant proves the quantity, not the current catalog.
+                proven = bool(record.credits_granted)
+            else:
+                # Do not infer historic Team terms when its old amount differs.
+                offer = _plan_catalog().get(record.plan_code)
+                proven = bool(offer) and (
+                    record.amount_minor == offer["amount_minor"]
+                    and record.currency == offer["currency"]
+                )
             if (
                 subscription.provider != ProjectSubscription.Provider.DIRECT
                 or subscription.plan_code != record.plan_code
                 or later_purchase
                 or activity_after_purchase
-                or not catalog
-                or record.amount_minor != catalog["amount_minor"]
-                or record.currency != catalog["currency"]
+                or not proven
             ):
                 refund.requires_review = True
             elif record.plan_code == "flex":

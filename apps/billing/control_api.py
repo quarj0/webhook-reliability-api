@@ -11,6 +11,7 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.billing.purchase_terms import snapshot_purchase_terms
 from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
@@ -150,6 +151,7 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             plan_code=code,
             amount_minor=plan["amount_minor"],
             currency=plan["currency"],
+            purchase_terms=snapshot_purchase_terms(plan),
             status=BillingRecord.Status.PENDING,
             occurred_at=timezone.now(),
         )
