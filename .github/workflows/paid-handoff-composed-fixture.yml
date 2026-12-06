@@ -1,0 +1,82 @@
+name: Disposable composed paid handoff PostgreSQL proof
+on:
+  push:
+    branches: [coder/test-composed-paid-handoff]
+permissions:
+  contents: read
+jobs:
+  paid-handoff-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-fixture-only
+          POSTGRES_DB: hookstride_django_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_django_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Compose only pinned app dependencies in this disposable checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --full-index dbaa3c5eac03528e663639e09465a9b48e6c396f \
+            685dad4c8741066e8908203a140fae5b0b623e93 -- \
+            dataplane/inbound_config.go dataplane/inbound_group.go dataplane/inbound_managed.go \
+            dataplane/inbound_managed_test.go dataplane/inbound_store.go dataplane/schema.sql \
+            | git apply --index --3way
+          git diff --full-index 685dad4c8741066e8908203a140fae5b0b623e93 \
+            dba6f1eb91eb4f0ba6aaf597a76bc99ebc015bba -- \
+            apps/billing/go_escrow.py dataplane/inbound_managed.go \
+            dataplane/inbound_managed_test.go dataplane/inbound_store.go dataplane/schema.sql \
+            tests/test_go_workspace_escrow.py | git apply --index --3way
+          git diff --full-index dba6f1eb91eb4f0ba6aaf597a76bc99ebc015bba \
+            07382dd7754c63abaac72bd95b969c6cd28f5787 -- \
+            apps/controlplane/go_paid_pending_publisher.py dataplane/paid_pending_publisher_draft.sql \
+            tests/test_go_workspace_escrow.py | git apply --index --3way
+          git show 92b22c3be20e6cb68053a6cae96209ff6fb8af41:dataplane/delivery_claim_authority_draft.sql \
+            > dataplane/delivery_claim_authority_draft.sql
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      - run: uv sync --frozen --all-groups
+      - name: Create and initialize the separate Go database
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_django_fixture?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
+          uv run python - <<'PY'
+          import os
+          import psycopg
+          with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as connection:
+              connection.execute("CREATE DATABASE hookstride_data_plane_test")
+          PY
+          (cd dataplane && go run . init-schema)
+      - name: Run the composed two-DB interruption and Django concurrency checks
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+          DJANGO_DEBUG: "1"
+        run: |
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_django_fixture?sslmode=disable"
+          export HOOKSTRIDE_ESCROW_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/paid-handoff.xml" \
+            tests/paid_handoff_composition.py::ComposedPaidHandoff::test_committed_freeze_and_pending_go_fail_closed_between_databases \
+            tests/test_django_admission_freeze.py::DjangoAdmissionFreezeTests::test_freeze_waits_for_old_metering_and_fences_a_stale_transaction
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "paid-handoff.xml").findall(".//testcase")
+          assert len(cases) == 2 and all(len(case) == 0 for case in cases), "fixture did not pass"
+          PY
