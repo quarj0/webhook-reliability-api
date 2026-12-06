@@ -779,9 +779,29 @@ a:focus-visible {
 }
 .pricing-comparison summary { cursor: pointer; font-weight: 700; }
 .pricing-comparison p { margin: 10px 0; color: var(--muted); }
-.pricing-comparison-scroll { overflow-x: auto; }
-.pricing-comparison table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.pricing-comparison :is(th, td) { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+.pricing-feature-group { margin-top: 18px; }
+.pricing-feature-group h4 { margin: 0 0 6px; font-size: 15px; }
+.pricing-feature-group dl { margin: 0; }
+.pricing-feature-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 4px 18px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.pricing-feature-row dt { font-weight: 700; }
+.pricing-feature-row dd {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.pricing-feature-scope { font-weight: 700; }
+@media (max-width: 620px) {
+  .pricing-feature-row { grid-template-columns: minmax(0, 1fr); }
+}
 .pricing-footnote {
   font-size: 12px;
   color: #5e6f79;

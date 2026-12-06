@@ -70,35 +70,69 @@ export function PlanFeatures({
   );
 }
 
-const comparison = [
-  ["Billing model", "Monthly allowance", "Prepaid event credits", "Prepaid 30-day access"],
-  ["Active projects", "One project", "Additional projects", "Additional projects"],
-  ["Team invitations", "Not included", "Included", "Included"],
-  ["Terminal delivery history", "7 days", "30 days", "90 days"],
-  ["Unused allowance", "Resets monthly", "Eligible credits carry forward", "Expires at the end of the allowance window"],
-  ["Automatic renewal", "Not needed", "No", "Optional with an eligible card"],
+const featureGroups = [
+  {
+    title: "Sending and delivery",
+    items: [
+      ["Outbound events", "All plans", "Queue accepted events for delivery to a registered destination."],
+      ["Signatures and secret rotation", "All plans", "Sign outbound requests and rotate a destination’s signing secret."],
+      ["Idempotent submissions", "All plans", "Reuse a valid idempotency key to avoid duplicate acceptance."],
+      ["Automatic retries", "All plans", "Retry eligible delivery failures with backoff."],
+      ["Outbound fan-out", "Where enabled", "Send to multiple destinations. Each destination uses a separate event unit."],
+    ],
+  },
+  {
+    title: "Monitoring and recovery",
+    items: [
+      ["Delivery logs and attempts", "All plans", "Inspect delivery status, individual attempts and failures."],
+      ["Dead-letter handling (DLQ)", "All plans", "Inspect and manually replay retained failures one at a time. This is not a separate queue."],
+      ["Delivery analytics", "Project dashboard", "Review project delivery totals and performance for the available reporting windows."],
+      ["Delivery alerts", "Verified workspace owners", "Get email alerts for permanent delivery failures when email delivery is configured."],
+    ],
+  },
+  {
+    title: "Incoming connections and payloads",
+    items: [
+      ["Incoming signature verification", "Where incoming connections are enabled", "Verify supported Stripe, GitHub, Paystack and custom HMAC senders before routing."],
+      ["Incoming routing", "Where incoming connections are enabled", "Route by event type, supported JSON field matches or trusted references."],
+      ["Reference bindings and registration keys", "Where incoming connections are enabled", "Let an authorized sender register a reference for a destination."],
+      ["Payload transformations", "Where supported by the destination", "Use the standard envelope, original JSON or a field map. Check the destination for available options."],
+      ["Destination authentication", "Where supported by the destination", "Add a bearer token or API key alongside the outbound signature."],
+    ],
+  },
+  {
+    title: "Workspace access",
+    items: [
+      ["Project-scoped API keys", "All plans", "Use revocable API keys scoped to one project."],
+      ["Team invitations", "Flex and Team", "Invite teammates to a paid workspace and assign roles."],
+    ],
+  },
 ] as const;
 
 export function PlanComparison() {
   return (
     <PlanComparisonDisclosure>
-      <summary>Compare plan limits and features</summary>
+      <summary>Compare plan features</summary>
       <p>
-        Check your workspace’s Billing page for your active allowance, project limits
-        and available features. Existing purchases keep their terms.
+        Shared features are marked All plans. Some tools depend on your project’s
+        setup or runtime; check your workspace before relying on them.
       </p>
-      <div className="pricing-comparison-scroll" role="region" aria-label="Plan comparison table" tabIndex={0}>
-        <table aria-label="Plan terms and benefits">
-          <thead>
-            <tr><th scope="col">Benefit</th><th scope="col">Free</th><th scope="col">Flex</th><th scope="col">Team</th></tr>
-          </thead>
-          <tbody>
-            {comparison.map(([label, free, flex, team]) => (
-              <tr key={label}><th scope="row">{label}</th><td>{free}</td><td>{flex}</td><td>{team}</td></tr>
+      {featureGroups.map(({ title, items }) => (
+        <section className="pricing-feature-group" key={title} aria-label={title}>
+          <h4>{title}</h4>
+          <dl aria-label={title + " features"}>
+            {items.map(([feature, scope, description]) => (
+              <div className="pricing-feature-row" key={feature}>
+                <dt>{feature}</dt>
+                <dd>
+                  <span className="pricing-feature-scope">{scope}</span>
+                  <span>{description}</span>
+                </dd>
+              </div>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </dl>
+        </section>
+      ))}
     </PlanComparisonDisclosure>
   );
 }
