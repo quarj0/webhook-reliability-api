@@ -43,7 +43,7 @@ test("checkout receives only the active catalog, not the preview projection", ()
   assert.ok(billingPage.includes("initial={activeBilling}"));
   const panel = billingPage.slice(billingPage.indexOf("{preview &&"), billingPage.indexOf("<BillingManager"));
   assert.ok(panel.includes("Dev preview only. These offers are not available at checkout."));
-  assert.match(panel, /href=\{PLAN_COMPARISON_HREF\}[^>]*>Compare all plan benefits<\/Link>/);
+  assert.match(panel, /href=\{PLAN_COMPARISON_HREF\}[^>]*>View plan benefits and limits<\/Link>/);
   assert.ok(panel.includes("Checkout still uses the active offers below. Existing purchases are unchanged."));
   assert.doesNotMatch(panel, /<button|<form|onClick|onSubmit/);
   const shared = readFileSync(new URL("../../src/lib/standard-billing-offers.ts", import.meta.url), "utf8");
