@@ -72,7 +72,7 @@ test("production-compatible typed routing and payload preview use real Next.js a
   expect(preview.status()).toBe(200);
   expect(preview.request().postDataJSON()).not.toHaveProperty("credential");
   expect(JSON.parse((await preview.json()).body)).toEqual({ state: "paid" });
-  await expect(page.locator("pre").filter({ hasText: '"state":"paid"' })).toBeVisible();
+  await expect(page.locator("pre").filter({ hasText: /"state"\s*:\s*"paid"/ })).toBeVisible();
   expect(saves).toBe(0);
   await page.reload();
   await expect(page.getByLabel("Payload format")).toHaveValue("envelope");

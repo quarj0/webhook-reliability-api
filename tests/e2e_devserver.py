@@ -96,7 +96,7 @@ def create_route_preview_fixture():
         mfa_verified=True,
     )
     path = Path(os.environ["HOOKSTRIDE_E2E_CODE_FILE"] + ".routing-proof")
-    with path.open("w", opener=lambda p, f: os.open(p, f, 0o600)) as handle:
+    with open(path, "w", opener=lambda p, f: os.open(p, f, 0o600)) as handle:
         json.dump({
             "project": str(project.pk), "source": str(source.pk), "destination": str(endpoint.pk),
             "token": raw, "expires": token.expires_at.isoformat(),
