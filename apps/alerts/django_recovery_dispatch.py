@@ -86,7 +86,9 @@ def prune_django_recovery_notice_batch(*, now=None):
         now = timezone.now()
     live = {"status": FailureAlertOutbox.Status.SENDING, "lease_until__gt": now}
     parents = RecoveryAlertOutbox.objects.filter(django_notice_id=OuterRef("pk"), **live)
-    children = AlertChannelDelivery.objects.filter(recovery__django_notice_id=OuterRef("pk"), **live)
+    children = AlertChannelDelivery.objects.filter(
+        recovery__django_notice_id=OuterRef("pk"), **live,
+    )
     with transaction.atomic():
         ids = list(DjangoDestinationRecoveryNotice.objects.filter(
             ~Exists(parents), ~Exists(children), observed_at__lt=now - NOTICE_RETENTION,

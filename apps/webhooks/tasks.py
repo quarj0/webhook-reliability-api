@@ -4,6 +4,7 @@ import logging
 import math
 import time
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 
@@ -285,11 +286,9 @@ def deliver_event(self, event_id: str) -> None:
 
     recovery_generation = None
     if retry_countdown is None:
-        try:
+        # Advisory observation lookup must not prevent signed delivery.
+        with suppress(DatabaseError):
             recovery_generation = django_recovery_observations.collection_generation(project_id)
-        except DatabaseError:
-            # Advisory observation lookup must not prevent signed delivery.
-            pass
 
     # A greenlet can now spend seconds waiting on a remote server. Avoid
     # retaining a Neon connection during that wait. The result-write below

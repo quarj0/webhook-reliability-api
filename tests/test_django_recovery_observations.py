@@ -21,7 +21,6 @@ from apps.alerts.django_recovery_dispatch import (
     run_django_recovery_batch,
 )
 from apps.alerts.django_recovery_reservations import reserve_django_recovery
-from apps.alerts.recovery_tasks import deliver_recovery_alerts
 from apps.alerts.models import (
     AlertChannelDelivery,
     DjangoDestinationRecoveryNotice,
@@ -33,6 +32,7 @@ from apps.alerts.models import (
     RecoveryAlertOutbox,
     RecoveryAlertPreference,
 )
+from apps.alerts.recovery_tasks import deliver_recovery_alerts
 from apps.controlplane.models import AccountMembership, ProjectSubscription, UserMFA
 from apps.webhooks.models import Account, Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
