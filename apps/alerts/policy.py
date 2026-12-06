@@ -38,8 +38,10 @@ def workspace_limits(*, paid):
     # Deployment files no longer inject workspace alert limits. Internal fixtures
     # can still exercise explicit ceilings without changing the deployed policy.
     hourly = getattr(settings, "HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR", None)
-    if not paid:
-        hourly = min(hourly, FREE_HOURLY_LIMIT) if hourly is not None else FREE_HOURLY_LIMIT
+    if paid:
+        # Included paid alerts do not have a workspace calendar-month cutoff.
+        return hourly, None
+    hourly = min(hourly, FREE_HOURLY_LIMIT) if hourly is not None else FREE_HOURLY_LIMIT
     return hourly, getattr(settings, "HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH", None)
 
 
