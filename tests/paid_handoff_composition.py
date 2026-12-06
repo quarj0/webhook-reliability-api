@@ -94,9 +94,9 @@ class ComposedPaidHandoff(WorkspaceEscrowCase):
                 with target.transaction():
                     result = target.execute(
                         """SELECT accepted_event FROM hookstride_data.accept_single_event(
-                            %s,%s,%s,%s,'fixture.handoff','{}'::jsonb
+                            %s,%s::text,%s,%s,'fixture.handoff','{}'::jsonb
                         )""",
-                        (key_hash, endpoint, receipt, hashlib.sha256(receipt.encode()).digest()),
+                        (key_hash, str(endpoint), receipt, hashlib.sha256(receipt.encode()).digest()),
                     ).fetchone()
                     self.assertTrue(result is None or result[0] is None)
             except psycopg.DatabaseError as exc:
