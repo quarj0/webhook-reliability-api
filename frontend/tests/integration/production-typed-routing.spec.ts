@@ -20,10 +20,13 @@ test("production-compatible typed routing and payload preview use real Next.js a
     name: "hookstride_web_session", value: Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString("base64url"),
     url: origin, secure: true, httpOnly: true, sameSite: "Lax",
   }]);
+  const authenticated = await page.request.get("/api/support/projects");
+  expect(authenticated.status(), "disposable owner cookie must authenticate").toBe(200);
   const root = "/dashboard/projects/" + project;
   const incoming = "/api/control/projects/" + project + "/incoming";
   await page.goto(root + "/incoming");
   const routing = page.locator("#incoming-routing");
+  await expect(routing).toBeVisible();
   await routing.getByLabel("Source", { exact: true }).selectOption(source);
   await routing.getByLabel("Destination", { exact: true }).selectOption(destination);
   await routing.getByLabel("Event pattern").fill("order.*");

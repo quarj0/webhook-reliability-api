@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -34,7 +35,7 @@ from django.utils import timezone  # noqa: E402
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription  # noqa: E402
 from apps.controlplane.serializers import ControlProjectSerializer  # noqa: E402
 from apps.ingress.models import IncomingSource  # noqa: E402
-from apps.security import passwordless  # noqa: E402
+from apps.security import mfa, passwordless  # noqa: E402
 from apps.webhooks import serializers as webhook_serializers  # noqa: E402
 from apps.webhooks.models import Account, Endpoint, Project  # noqa: E402
 
@@ -91,6 +92,10 @@ def create_route_preview_fixture():
         project=project, name="CI payload receiver",
         defaults={"url": "https://receiver.example.test/webhook"},
     )
+    # Privileged control requests require a confirmed device as well as a verified token.
+    if not mfa.has_mfa(user):
+        _, secret = mfa.start_enrollment(user)
+        mfa.check_code(user, mfa._totp(secret, int(time.time()) // 30), enrolling=True)
     token, raw = ControlToken.issue(
         user=user, name="Disposable routing test", expires_at=timezone.now() + timedelta(minutes=15),
         mfa_verified=True,
