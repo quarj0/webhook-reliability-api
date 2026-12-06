@@ -194,8 +194,16 @@ class ProjectFailureAlertTestView(ControlPlaneAuthenticatedView):
             if current is None or not owner_is_verified(current):
                 raise ValidationError({"detail": "Enable alerts for your verified email first."})
             counter, limit = locked_window(project.pk)
-            if counter.test_reserved or counter.reserved_count >= limit:
-                return Response({"detail": "Hourly notification allowance reached."}, status=429)
+            if counter.test_reserved:
+                return Response(
+                    {"detail": "A test email was already queued this hour. Try again after the next UTC hour begins."},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+            if counter.reserved_count >= limit:
+                return Response(
+                    {"detail": "Your project's or workspace's notification allowance has been reached."},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
             counter.test_reserved = True
             counter.reserved_count += 1
             counter.save(update_fields=["test_reserved", "reserved_count"])
