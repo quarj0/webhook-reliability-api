@@ -39,5 +39,5 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "recovery.xml").findall(".//testcase")
-          assert len(cases) == 3 and all(len(case) == 0 for case in cases), "fixture did not pass"
+          assert len(cases) == 4 and all(len(case) == 0 for case in cases), "fixture did not pass"
           PY

@@ -122,7 +122,16 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         self.assertFalse(DjangoDestinationRecoveryState.objects.get().outage_open)
 
     @patch("apps.alerts.django_recovery_observations.collection_active", return_value=True)
-    def test_endpoint_edit_and_pause_during_result_lock_do_not_emit_stale_recovery(self, _enabled):
+    def test_endpoint_edit_during_result_lock_does_not_emit_stale_recovery(self, _enabled):
+        self.assert_result_ignored_after_endpoint_update(
+            url=self.endpoint.url + "-changed", updated_at=timezone.now(),
+        )
+
+    @patch("apps.alerts.django_recovery_observations.collection_active", return_value=True)
+    def test_endpoint_pause_during_result_lock_does_not_emit_stale_recovery(self, _enabled):
+        self.assert_result_ignored_after_endpoint_update(is_active=False)
+
+    def assert_result_ignored_after_endpoint_update(self, **updates):
         if connection.vendor != "postgresql":
             self.skipTest("Requires PostgreSQL row-lock visibility.")
         for _ in range(2):
@@ -169,9 +178,7 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
                         if time.monotonic() >= deadline:
                             self.fail("Writer never reached the competing result lock.")
                         time.sleep(0.01)
-                Endpoint.objects.filter(pk=self.endpoint.pk).update(
-                    url=self.endpoint.url + "-changed", is_active=False, updated_at=timezone.now(),
-                )
+                Endpoint.objects.filter(pk=self.endpoint.pk).update(**updates)
             future.result(timeout=10)
 
         recovery.refresh_from_db()
