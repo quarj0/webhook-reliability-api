@@ -724,23 +724,9 @@ a:focus-visible {
 #pricing {
   scroll-margin-block-start: 100px;
 }
-.pricing-shared-benefits {
-  margin-bottom: 20px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-.pricing-shared-benefits h3 { font-size: 16px; margin: 0 0 9px; }
-.pricing-shared-benefits ul {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
-  gap: 6px 24px;
-  margin: 0;
-  padding-inline-start: 18px;
-  list-style-type: disc;
-  color: var(--muted);
-}
-.pricing-grid .pricing-plan-summary { margin: 0; color: var(--muted); }
+#pricing .pricing-grid { scroll-margin-block-start: 100px; }
+#pricing .pricing-grid .pricing-plan-allowance { margin: 0 0 6px; font-weight: 700; }
+#pricing .pricing-grid .pricing-plan-inherits { margin: 12px 0 0; }
 #pricing .pricing-grid .pricing-price {
   flex-wrap: nowrap;
   align-items: center;
@@ -752,7 +738,7 @@ a:focus-visible {
   white-space: nowrap;
 }
 @media (max-width: 750px) {
-  #pricing, #pricing .pricing-comparison { scroll-margin-block-start: 16px; }
+  #pricing, #pricing .pricing-grid { scroll-margin-block-start: 16px; }
 }
 .pricing-grid .pricing-price {
   font:
@@ -780,38 +766,15 @@ a:focus-visible {
   margin-bottom: 8px;
 }
 .pricing-catalog-note { margin-bottom: 18px; }
-.pricing-comparison {
-  scroll-margin-block-start: 90px;
-  margin-top: 20px;
-  padding: 12px 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-.pricing-comparison summary { cursor: pointer; font-weight: 700; }
-.pricing-comparison p { margin: 10px 0; color: var(--muted); }
-.pricing-feature-group { margin-top: 18px; }
-.pricing-feature-group h4 { margin: 0 0 6px; font-size: 15px; }
-.pricing-feature-group dl { margin: 0; }
-.pricing-feature-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  gap: 4px 18px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
+.pricing-plan-limits {
+  margin: auto 0 4px;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--line);
   font-size: 13px;
 }
-.pricing-feature-row dt { font-weight: 700; }
-.pricing-feature-row dd {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.pricing-feature-scope { font-weight: 700; }
-@media (max-width: 620px) {
-  .pricing-feature-row { grid-template-columns: minmax(0, 1fr); }
-}
+.pricing-plan-limits div { display: flex; justify-content: space-between; gap: 8px; }
+.pricing-plan-limits dt { color: var(--muted); }
+.pricing-plan-limits dd { margin: 0; font-weight: 700; white-space: nowrap; }
 .pricing-footnote {
   font-size: 12px;
   color: #5e6f79;

@@ -4,6 +4,18 @@ const feed = {
   rates: { USD: 0.08, EUR: 0.07, updatedAt: "2026-11-11T00:00:00Z" },
 };
 
+const legacyCatalog = {
+  schema_version: 1,
+  currency: "GHS",
+  free: { monthly_event_quota: 1_000 },
+  team: { amount_minor: 9_900, monthly_event_quota: 100_000, period_days: 30 },
+  flex: { amount_minor: 3_000, credits_per_purchase: 10_000 },
+};
+
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/public-billing-catalog", (route) => route.fulfill({ json: legacyCatalog }));
+});
+
 test("pricing defaults to USD estimates and loads rates without location lookup", async ({
   page,
 }) => {
@@ -33,18 +45,16 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   const free = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Free", exact: true }) });
   const team = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Team", exact: true }) });
   const flex = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Flex", exact: true }) });
-  await expect(free.getByRole("list", { name: "Included features" })).toContainText("1,000 event units / calendar month");
-  await expect(free).toContainText("No team invitations");
-  await expect(free).toContainText("7 days of terminal delivery history");
+  await expect(free).toContainText("1,000 event units / calendar month");
+  await expect(free.getByRole("definition")).toHaveText("7 days");
   await expect(team).toContainText("100,000 event units / 30-day period");
-  await expect(team).toContainText("90 days of terminal delivery history");
+  await expect(team.getByRole("definition")).toHaveText("90 days");
   await expect(team).toContainText("Unused units expire at period end");
   await expect(team).toContainText("Optional automatic renewal (eligible cards)");
   await expect(flex).toContainText("10,000 prepaid event credits");
-  await expect(flex).toContainText("30 days of terminal delivery history");
+  await expect(flex.getByRole("definition")).toHaveText("30 days");
   await expect(flex).toContainText("Unused active credits carry forward");
-  await expect(pricing.getByRole("list", { name: "Shared plan benefits" })).toContainText("Signed outbound webhooks");
-  await expect(pricing.getByRole("list", { name: "Shared plan benefits" })).toContainText("Delivery attempts and manual replay");
+  await expect(free.getByRole("list", { name: "Included features" })).toContainText("Signed outbound webhooks");
   await expect(free).toContainText("One active project");
   await expect(flex).toContainText("Additional projects");
   await expect(team).toContainText("Additional projects");
@@ -59,20 +69,10 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await option("USD").click();
   await expect(team.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
   await expect(flex.getByText("≈ USD 2.40", { exact: true })).toBeVisible();
-  await pricing.getByText("Compare plan features", { exact: true }).click();
-  const comparison = pricing.locator("details#plan-comparison");
-  await expect(comparison.getByRole("region", { name: "Monitoring and recovery" })).toBeVisible();
-  const benefit = (name: string) => comparison.locator(".pricing-feature-row").filter({
-    has: page.getByText(name, { exact: true }),
-  });
-  await expect(benefit("Dead-letter handling (DLQ)")).toContainText("manually replay retained failures one at a time");
-  await expect(benefit("Dead-letter handling (DLQ)")).toContainText("not a separate queue");
-  await expect(benefit("Incoming routing")).toContainText("Where incoming connections are enabled");
-  await expect(benefit("Delivery alerts")).toContainText("Verified workspace owners");
-  await expect(benefit("Payload transformations")).toContainText("Where supported by the destination");
-  await expect(benefit("Team invitations")).toContainText("Flex and Team");
-  await expect(comparison.getByText(/event units \/|accepted event units|prepaid event credits|GHS 99|GHS 30/)).toHaveCount(0);
-  await expect(comparison.getByText(/typed advanced routing|Slack alerts|custom webhook alerts|30-day analytics/i)).toHaveCount(0);
+  await expect(pricing.locator("details#plan-comparison")).toHaveCount(0);
+  await expect(free).toContainText("Delivery attempts, analytics and manual replay");
+  await expect(team).toContainText("Core delivery features from Free");
+  await expect(pricing.getByText(/typed advanced routing|Slack alerts|custom webhook alerts|30-day analytics/i)).toHaveCount(0);
   await page.getByText("About currency conversion", { exact: true }).click();
   await expect(
     page.getByText(/Reference rates dated 2026-11-11/),
@@ -138,19 +138,16 @@ test("saved GHS preference shows exact prices without a rates request", async ({
   expect(lookups).toBe(1);
 });
 
-test("the plan comparison deep link opens the grouped capability matrix without phone overflow", async ({ page }) => {
+test("the old comparison deep link reaches the three plan cards without phone overflow", async ({ page }) => {
   await page.goto("/#plan-comparison");
-  const comparison = page.locator("details#plan-comparison");
-  await expect(comparison).toHaveAttribute("open", "");
-  for (const title of ["Sending and delivery", "Monitoring and recovery", "Incoming connections and payloads", "Workspace access"]) {
-    await expect(comparison.getByRole("region", { name: title, exact: true })).toBeVisible();
-  }
+  const cards = page.getByRole("region", { name: "Plan benefits and limits" });
+  await expect(cards).toHaveAttribute("id", "plan-comparison");
+  await expect(cards.getByRole("heading")).toHaveText(["Free", "Flex", "Team"]);
   for (const width of [320, 390, 768, 1366]) {
     await page.setViewportSize({ width, height: 768 });
-    expect(await comparison.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(3);
+    expect(await cards.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(3);
   }
 });
-
 
 test("pricing anchor clears the header and price units stay adjacent in each currency", async ({ page }) => {
   test.setTimeout(60_000);
@@ -195,4 +192,51 @@ test("pricing anchor clears the header and price units stay adjacent in each cur
       }
     }
   }
+});
+
+test("public prices and allowances change together only when the backend supplies a valid catalog", async ({ page }) => {
+  let current = legacyCatalog;
+  await page.route("**/api/public-billing-catalog", (route) => route.fulfill({ json: current }));
+  await page.addInitScript(() => localStorage.setItem("hookstride:display-currency:v1", "GHS"));
+  await page.goto("/#pricing");
+  const pricing = page.locator("#pricing");
+  await expect(pricing.getByText("GHS 99.00", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("100,000 event units / 30-day period", { exact: true })).toBeVisible();
+  current = {
+    ...legacyCatalog,
+    free: { monthly_event_quota: 50_000 },
+    team: { amount_minor: 19_900, monthly_event_quota: 250_000, period_days: 30 },
+    flex: { amount_minor: 3_000, credits_per_purchase: 25_000 },
+  };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(pricing.getByText("GHS 199.00", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("50,000 event units / calendar month", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("250,000 event units / 30-day period", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("25,000 prepaid event credits", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("GHS 30.00", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("GHS 99.00", { exact: true })).toHaveCount(0);
+  await expect(pricing.getByText("10,000 prepaid event credits", { exact: true })).toHaveCount(0);
+});
+
+test("a missing or invalid active catalog cannot leave a stale public price visible", async ({ page }) => {
+  const note = "See Billing for verified prices and allowances.";
+  await page.addInitScript(() => localStorage.setItem("hookstride:display-currency:v1", "GHS"));
+  await page.goto("/#pricing");
+  const pricing = page.locator("#pricing");
+  await expect(pricing.getByText("GHS 99.00", { exact: true })).toBeVisible();
+  await page.route("**/api/public-billing-catalog", (route) => route.fulfill({
+    status: 503,
+    json: { detail: "Public pricing is unavailable." },
+  }));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(pricing.getByText(note, { exact: false })).toBeVisible();
+  await expect(pricing.getByText(/GHS (?:99|199|30)\.00/)).toHaveCount(0);
+  await expect(pricing.getByText(/\d,\d{3} (?:event units|prepaid event credits)/)).toHaveCount(0);
+  await page.route("**/api/public-billing-catalog", (route) => route.fulfill({
+    json: { ...legacyCatalog, currency: "USD" },
+  }));
+  await page.reload();
+  await expect(pricing.getByText(note, { exact: false })).toBeVisible();
+  await expect(pricing.getByText(/GHS (?:99|199|30)\.00/)).toHaveCount(0);
+  await expect(pricing.getByText("Signed outbound webhooks and signing secret rotation")).toBeVisible();
 });

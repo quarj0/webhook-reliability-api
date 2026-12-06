@@ -1,0 +1,40 @@
+// Public display only. An authenticated project checkout still supplies its own quote.
+export type PublicBillingCatalog = {
+  schema_version: 1;
+  currency: "GHS";
+  free: { monthly_event_quota: number };
+  team: { amount_minor: number; monthly_event_quota: number; period_days: 30 };
+  flex: { amount_minor: number; credits_per_purchase: number };
+};
+
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function positive(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+export function parsePublicBillingCatalog(input: unknown): PublicBillingCatalog | null {
+  const value = record(input);
+  const free = record(value?.free);
+  const team = record(value?.team);
+  const flex = record(value?.flex);
+  if (
+    value?.schema_version !== 1 || value.currency !== "GHS" ||
+    !positive(free?.monthly_event_quota) ||
+    !positive(team?.amount_minor) || !positive(team?.monthly_event_quota) || team.period_days !== 30 ||
+    !positive(flex?.amount_minor) || !positive(flex?.credits_per_purchase)
+  ) {
+    return null;
+  }
+  return {
+    schema_version: 1,
+    currency: "GHS",
+    free: { monthly_event_quota: free.monthly_event_quota },
+    team: { amount_minor: team.amount_minor, monthly_event_quota: team.monthly_event_quota, period_days: 30 },
+    flex: { amount_minor: flex.amount_minor, credits_per_purchase: flex.credits_per_purchase },
+  };
+}
