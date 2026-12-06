@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 
+
 @pytest.mark.parametrize(
     "manifest",
     [
@@ -24,11 +25,7 @@ def test_development_support_inbox_is_default_on(manifest):
         "docker-compose.coolify.staging.registry.yml",
     ],
 )
-def test_development_notification_channels_follow_plan_defaults(manifest):
+def test_development_does_not_override_notification_channel_eligibility(manifest):
     source = (Path(__file__).resolve().parents[1] / manifest).read_text()
-    assert source.count(
-        'HOOKSTRIDE_SLACK_ALERT_PLANS: "${HOOKSTRIDE_SLACK_ALERT_PLANS:-flex,team}"'
-    ) == 1
-    assert source.count(
-        'HOOKSTRIDE_WEBHOOK_ALERT_PLANS: "${HOOKSTRIDE_WEBHOOK_ALERT_PLANS:-team}"'
-    ) == 1
+    assert "HOOKSTRIDE_SLACK_ALERT_PLANS:" not in source
+    assert "HOOKSTRIDE_WEBHOOK_ALERT_PLANS:" not in source
