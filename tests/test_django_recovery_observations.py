@@ -268,6 +268,33 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         self.assertEqual(calls, 2)
         self.assertEqual(RecoveryAlertOutbox.objects.get().status, "suppressed")
 
+    def test_private_dispatch_revalidates_recovery_plan_after_claim(self):
+        from apps.alerts import fanout_worker
+
+        preference, _ = self.make_private_recovery()
+        self.enable_fixture_fanout(preference)
+        authorize = fanout_worker._authorize
+        calls = 0
+
+        def downgrade_before_send(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                ProjectSubscription.objects.filter(project_id=preference.project_id).update(
+                    plan_code="free",
+                )
+            return authorize(*args, **kwargs)
+
+        with (
+            patch("apps.alerts.fanout_worker._authorize", side_effect=downgrade_before_send),
+            patch("apps.alerts.recovery_tasks.send_recovery_email") as send,
+        ):
+            run_django_recovery_batch(preference.project_id)
+        send.assert_not_called()
+        self.assertEqual(calls, 2)
+        self.assertEqual(RecoveryAlertOutbox.objects.get().status, "suppressed")
+        self.assertEqual(AlertChannelDelivery.objects.get().status, "suppressed")
+
     def test_retention_holds_live_claim_and_removes_expired_pending_source(self):
         preference, notice = self.make_private_recovery()
         self.enable_fixture_fanout(preference)

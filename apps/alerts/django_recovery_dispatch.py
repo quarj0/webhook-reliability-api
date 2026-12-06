@@ -26,8 +26,9 @@ NOTICE_RETENTION = timedelta(days=7)
 
 
 def binding_is_current(outbox, preference):
-    """Recheck the source generation and receiver revision immediately before send."""
+    """Recheck plan, source generation and receiver revision before send."""
     if (uses_go_history(preference.project)
+            or not plan_allows_recovery(preference.project)
             or not ProjectAlertChannelMode.objects.filter(project_id=outbox.project_id).exists()):
         return False
     notice = DjangoDestinationRecoveryNotice.objects.select_related("destination").filter(
