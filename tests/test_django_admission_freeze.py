@@ -40,6 +40,24 @@ class DjangoAdmissionFreezeTests(TransactionTestCase):
             epoch=epoch or self.epoch,
         )
 
+    def test_missing_active_trigger_cannot_publish_a_freeze_epoch(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "ALTER TABLE webhooks_usagemonthly "
+                "DISABLE TRIGGER hookstride_django_admission_guard"
+            )
+        try:
+            with self.assertRaises(AdmissionFreezeConflict):
+                self.freeze()
+            self.project.refresh_from_db()
+            self.assertIsNone(self.project.django_admission_epoch)
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "ALTER TABLE webhooks_usagemonthly "
+                    "ENABLE TRIGGER hookstride_django_admission_guard"
+                )
+
     def test_scope_idempotency_and_go_usage_are_independent(self):
         with self.assertRaises(AdmissionFreezeConflict):
             self.freeze(workspace_id=uuid4())

@@ -44,6 +44,20 @@ def freeze_django_admission(*, workspace_id, project_id, epoch: UUID):
     require_django_delivery(project_id)
     with connection.cursor() as cursor:
         cursor.execute("SET LOCAL synchronous_commit = on")
+        # Keep ordinary metering compatible, but don't claim a safe handoff
+        # if an operator removed or disabled the deployed database guard.
+        cursor.execute("LOCK TABLE webhooks_usagemonthly IN ROW EXCLUSIVE MODE")
+        cursor.execute(
+            """SELECT EXISTS (
+                   SELECT 1 FROM pg_trigger
+                   WHERE tgrelid = 'webhooks_usagemonthly'::regclass
+                     AND tgname = 'hookstride_django_admission_guard'
+                     AND tgfoid = to_regprocedure('hookstride_django_admission_guard()')
+                     AND tgenabled IN ('O', 'A')
+               )"""
+        )
+        if not cursor.fetchone()[0]:
+            raise AdmissionFreezeConflict("The PostgreSQL admission guard is not enabled.")
     # Do not take a workspace lock here: old intake can hold it while waiting
     # for the project row. Its transaction retains the project lock until commit.
     project = (
