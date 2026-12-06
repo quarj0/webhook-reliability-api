@@ -42,6 +42,8 @@ def freeze_django_admission(*, workspace_id, project_id, epoch: UUID):
     if not isinstance(epoch, UUID) or not epoch.int:
         raise AdmissionFreezeConflict("A nonzero handoff epoch is required.")
     require_django_delivery(project_id)
+    with connection.cursor() as cursor:
+        cursor.execute("SET LOCAL synchronous_commit = on")
     # Do not take a workspace lock here: old intake can hold it while waiting
     # for the project row. Its transaction retains the project lock until commit.
     project = (
