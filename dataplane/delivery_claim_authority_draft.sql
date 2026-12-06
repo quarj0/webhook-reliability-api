@@ -181,11 +181,11 @@ REVOKE ALL ON FUNCTION hookstride_data.commission_delivery_claim_login_internal(
 
 CREATE FUNCTION hookstride_data.commission_delivery_claim_login(
     target_project uuid, compatible_login name, legacy_login name
-) RETURNS void LANGUAGE sql SET search_path = pg_catalog AS $
+) RETURNS void LANGUAGE sql SET search_path = pg_catalog AS $$
     SELECT hookstride_data.commission_delivery_claim_login_internal(
         target_project, compatible_login, legacy_login, NULL, NULL, NULL, NULL
     );
-$;
+$$;
 REVOKE ALL ON FUNCTION hookstride_data.commission_delivery_claim_login(uuid, name, name) FROM PUBLIC;
 
 -- This records which handoff the worker fence is intended for. It cannot attest
@@ -193,7 +193,7 @@ REVOKE ALL ON FUNCTION hookstride_data.commission_delivery_claim_login(uuid, nam
 CREATE FUNCTION hookstride_data.prepare_paid_delivery_claim_login(
     target_project uuid, compatible_login name, legacy_login name,
     target_workspace uuid, target_allocation uuid, target_grant_epoch bigint, target_handoff_epoch uuid
-) RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $
+) RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
     IF target_workspace IS NULL OR target_allocation IS NULL OR target_grant_epoch IS NULL
        OR target_handoff_epoch IS NULL THEN
@@ -204,7 +204,7 @@ BEGIN
         target_grant_epoch, target_handoff_epoch
     );
 END;
-$;
+$$;
 REVOKE ALL ON FUNCTION hookstride_data.prepare_paid_delivery_claim_login(
     uuid, name, name, uuid, uuid, bigint, uuid
 ) FROM PUBLIC;
