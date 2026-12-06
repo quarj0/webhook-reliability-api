@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import django
@@ -25,11 +26,17 @@ os.environ.setdefault(
 )
 django.setup()
 
+from django.contrib.auth import get_user_model  # noqa: E402
 from django.core.exceptions import ValidationError  # noqa: E402
+from django.db import connection  # noqa: E402
+from django.utils import timezone  # noqa: E402
 
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription  # noqa: E402
 from apps.controlplane.serializers import ControlProjectSerializer  # noqa: E402
+from apps.ingress.models import IncomingSource  # noqa: E402
 from apps.security import passwordless  # noqa: E402
 from apps.webhooks import serializers as webhook_serializers  # noqa: E402
+from apps.webhooks.models import Account, Endpoint, Project  # noqa: E402
 
 
 def capture_test_code(email, subject, body, *, html=None):
@@ -64,7 +71,42 @@ passwordless._mail = capture_test_code
 webhook_serializers.validate_public_webhook_url = test_receiver_only
 ControlProjectSerializer.to_representation = project_with_fixture_probe
 
+def create_route_preview_fixture():
+    if connection.vendor != "sqlite":
+        raise RuntimeError("Routing proof only supports the disposable SQLite integration database.")
+    workspace, _ = Account.objects.get_or_create(slug="routing-preview-proof", defaults={"name": "Routing proof"})
+    project, _ = Project.objects.get_or_create(account=workspace, slug="proof", defaults={"name": "Routing preview proof"})
+    user, _ = get_user_model().objects.get_or_create(
+        username="routing-preview-proof", defaults={"email": "routing-preview-proof@example.test"},
+    )
+    AccountMembership.objects.get_or_create(account=workspace, user=user, defaults={"role": "owner"})
+    ProjectSubscription.objects.update_or_create(
+        project=project, defaults={"provider": "direct", "plan_code": "team", "status": "active"},
+    )
+    source, _ = IncomingSource.objects.get_or_create(
+        project=project, name="Typed CI source",
+        defaults={"provider": "custom", "routing": "rules", "signing_secret": "synthetic-ci-inbound-secret"},
+    )
+    endpoint, _ = Endpoint.objects.get_or_create(
+        project=project, name="CI payload receiver",
+        defaults={"url": "https://receiver.example.test/webhook"},
+    )
+    token, raw = ControlToken.issue(
+        user=user, name="Disposable routing test", expires_at=timezone.now() + timedelta(minutes=15),
+        mfa_verified=True,
+    )
+    path = Path(os.environ["HOOKSTRIDE_E2E_CODE_FILE"] + ".routing-proof")
+    with path.open("w", opener=lambda p, f: os.open(p, f, 0o600)) as handle:
+        json.dump({
+            "project": str(project.pk), "source": str(source.pk), "destination": str(endpoint.pk),
+            "token": raw, "expires": token.expires_at.isoformat(),
+            "signing_secret": source.get_signing_secret(),
+        }, handle)
+
+
 if __name__ == "__main__":
+    create_route_preview_fixture()
+
     from django.core.management import execute_from_command_line
 
     execute_from_command_line(["manage.py", "runserver", "127.0.0.1:8765", "--noreload"])

@@ -23,7 +23,7 @@ const allowed = [
   new RegExp(
     "^projects/" +
       uuid +
-      "/incoming/(sources|routes|bindings|registration-keys)/$",
+      "/incoming/(sources|routes|condition-routes|bindings|registration-keys)/$",
     "i",
   ),
   new RegExp(
