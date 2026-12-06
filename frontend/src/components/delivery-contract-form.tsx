@@ -1,6 +1,7 @@
 "use client";
 
 import toast from "react-hot-toast";
+import { DeliveryPayloadPreview } from "@/components/delivery-payload-preview";
 
 import { FormEvent, useState } from "react";
 
@@ -129,6 +130,7 @@ export function DeliveryContractForm({
               />
             </label>
           )}
+          <DeliveryPayloadPreview projectId={projectId} format={format} mapping={mapping} />
           {mode !== "signed" && (
             <label className="workspace-field workspace-full">
               <span>Receiver credential</span>
