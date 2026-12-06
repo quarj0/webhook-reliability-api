@@ -1,0 +1,72 @@
+"""Dormant Django-only receiver outcome producer, not a consumer or public capability."""
+
+from datetime import timedelta
+
+from django.db import transaction
+
+from apps.webhooks.models import Endpoint
+
+from .models import DjangoDestinationRecoveryNotice, DjangoDestinationRecoveryState
+
+RECENT_UNAVAILABLE_WINDOW = timedelta(minutes=5)
+UNAVAILABLE_THRESHOLD = 2
+
+
+def collection_active(_project_id):
+    """No project is commissioned until delivery ownership and retention are wired."""
+    return False
+
+
+def record_receiver_outcome(
+    *, attempt, destination_id, destination_version, observed_at, unavailable,
+):
+    """Fold completed wire results under one destination state lock.
+
+    Called only inside the lease-fenced Event result transaction. An unrelated,
+    late result from the previous destination configuration must not signal
+    recovery for a replacement URL.
+    """
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError("Receiver recovery observations require an atomic result write.")
+    if not Endpoint.objects.filter(
+        pk=destination_id, updated_at=destination_version, is_active=True,
+        project__is_active=True, project__account__is_active=True,
+    ).exists():
+        return
+    state, _ = DjangoDestinationRecoveryState.objects.select_for_update().get_or_create(
+        destination_id=destination_id,
+        defaults={"destination_version": destination_version},
+    )
+    if state.destination_version > destination_version or (
+        state.latest_result_at is not None and state.latest_result_at >= observed_at
+    ):
+        return
+    if state.destination_version != destination_version:
+        # Do not carry an outage across destination edits.
+        state.destination_version = destination_version
+        state.outage_open = False
+        state.recent_unavailable = 0
+    kind = None
+    if unavailable:
+        if not state.outage_open:
+            if (state.latest_result_at is None
+                    or observed_at - state.latest_result_at > RECENT_UNAVAILABLE_WINDOW):
+                state.recent_unavailable = 0
+            state.recent_unavailable += 1
+            if state.recent_unavailable >= UNAVAILABLE_THRESHOLD:
+                state.outage_open = True
+                kind = DjangoDestinationRecoveryNotice.Kind.DESTINATION_UNAVAILABLE
+    else:
+        if state.outage_open:
+            kind = DjangoDestinationRecoveryNotice.Kind.DELIVERY_RECOVERED
+        state.outage_open = False
+        state.recent_unavailable = 0
+    state.latest_result_at = observed_at
+    state.save(update_fields=[
+        "destination_version", "latest_result_at", "outage_open", "recent_unavailable",
+    ])
+    if kind is not None:
+        DjangoDestinationRecoveryNotice.objects.create(
+            destination_id=destination_id, destination_version=destination_version,
+            observed_at=observed_at, attempt=attempt, kind=kind,
+        )
