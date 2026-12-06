@@ -35,7 +35,8 @@ from apps.ingress.models import EndpointDeliveryContract
 from apps.projects.creation import create_project
 from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthly
 from apps.webhooks.serializers import EventSerializer
-from ops.reliability.receiver import PROBE_EVENT
+from ops.reliability.receiver import PROBE_EVENT, verify
+from tests import go_delivery_fixture
 from tests.go_delivery_fixture import RECEIVER_HOST, signed_receiver_proxy
 
 
@@ -538,6 +539,172 @@ def test_delivery_projection_encrypts_configuration_and_applies_opt_out(
     endpoint.save(update_fields=["url"])
     with pytest.raises(CommandError, match="needs HTTPS"):
         call_command("sync_go_project", project=project.id, enable_delivery=True)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_django_opt_in_recovers_exhausted_go_delivery(
+    staging_project, go_intake, settings, monkeypatch, tmp_path,
+):
+    client, dsn = go_intake
+    project = staging_project()
+    project.monthly_event_quota = 10
+    project.save(update_fields=["monthly_event_quota"])
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    endpoint = Endpoint.objects.create(
+        project=project, name="Replay fixture", url=f"https://{RECEIVER_HOST}/hookstride",
+    )
+    _, delivery_key = APIKey.issue(project=project, name="Fixture")
+    user = get_user_model().objects.create_user(username="go-recovery-developer")
+    AccountMembership.objects.create(account=project.account, user=user, role="developer")
+    _, token = ControlToken.issue(
+        user=user, name="Replay fixture", expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    control = APIClient()
+    control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    target = f"/control/v1/projects/{project.id}/destinations/{endpoint.id}/"
+    initial = control.get(target)
+    assert initial.status_code == 200
+    assert initial.json()["auto_replay_available"] is True
+    assert initial.json()["auto_replay_enabled"] is False
+    enabled = control.patch(target, {"auto_replay_enabled": True}, format="json")
+    assert enabled.status_code == 200, enabled.content
+    assert enabled.json()["auto_replay_enabled"] is True
+    endpoint.refresh_from_db()
+    assert endpoint.auto_replay_epoch is not None
+
+    monkeypatch.setenv(
+        "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", base64.b64encode(bytes(range(32))).decode(),
+    )
+    call_command("sync_go_project", project=project.id, enable_delivery=True)
+    auth = {"Authorization": f"Bearer {delivery_key}"}
+    observed = SimpleQueue()
+    healthy = threading.Event()
+    signed_factory = go_delivery_fixture.handler_factory
+
+    def outage_fixture(signing_secret, read_token, receipt_db):
+        receiver = signed_factory(signing_secret, read_token, receipt_db)
+
+        class ControlledReceiver(receiver):
+            def do_POST(self):
+                assert self.path == "/hookstride"
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                receipt = verify(signing_secret, self.headers, body)
+                if receipt is None:
+                    return self.send_json(401, {"error": "invalid_signature"})
+                status = 200 if healthy.is_set() else 503
+                observed.put((*receipt, status, hashlib.sha256(body).digest()))
+                return self.send_json(status, {"fixture": True})
+
+        return ControlledReceiver
+
+    monkeypatch.setattr(go_delivery_fixture, "handler_factory", outage_fixture)
+
+    def submit(probe):
+        response = client.post(
+            "/api/v1/events/",
+            headers={**auth, "Idempotency-Key": "auto-replay-" + probe},
+            json={"endpoint": str(endpoint.id), "event_type": PROBE_EVENT,
+                  "payload": {"probe_id": probe}},
+        )
+        assert response.status_code == 201, response.content
+        return response.json()["id"]
+
+    original_probe, recovery_probe = uuid4().hex, uuid4().hex
+    original = submit(original_probe)
+
+    with (
+        psycopg.connect(dsn, autocommit=True) as fixture_db,
+        signed_receiver_proxy(tmp_path, endpoint.signing_secret) as (proxy, cert, _receipts),
+        subprocess.Popen(
+            [os.environ["HOOKSTRIDE_DATA_PLANE_TEST_BINARY"], "deliver-project"],
+            env={
+                **os.environ,
+                "HOOKSTRIDE_DATA_PLANE_DATABASE_URL": dsn,
+                "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID": str(project.id),
+                "HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS": "",
+                "HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY": proxy,
+                "HOOKSTRIDE_GO_EXTENDED_RECOVERY": "0",
+                "HOOKSTRIDE_GO_CIRCUIT_BREAKER": "0",
+                "HOOKSTRIDE_GO_ADAPTIVE_DESTINATION": "0",
+                "HOOKSTRIDE_GO_DESTINATION_CONCURRENCY": "0",
+                "HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER": "0",
+                "SSL_CERT_FILE": str(cert),
+            },
+        ) as worker,
+    ):
+        def expedite(event_id):
+            # Only this disposable loopback database and this fixture's outbox.
+            result = fixture_db.execute(
+                """UPDATE hookstride_data.delivery_outbox SET available_at=clock_timestamp()
+                   WHERE event_id=%s AND scope_project=%s AND scope_destination=%s
+                     AND lease_token IS NULL""",
+                (event_id, project.id, endpoint.id),
+            )
+            assert result.rowcount == 1
+
+        def wait_for_attempt(event_id, number, code, outcome, event_state):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and worker.poll() is None:
+                recorded = fixture_db.execute(
+                    """SELECT a.http_status, a.outcome, e.status
+                       FROM hookstride_data.delivery_attempts a
+                       JOIN hookstride_data.events e ON e.id=a.event_id
+                       WHERE e.project_id=%s AND e.id=%s AND a.attempt_number=%s""",
+                    (project.id, event_id, number),
+                ).fetchone()
+                if recorded == (code, outcome, event_state):
+                    return
+                time.sleep(0.025)
+            pytest.fail(f"Fixture attempt {number} did not reach the expected state.")
+
+        try:
+            for attempt in range(1, 7):
+                if attempt > 1:
+                    expedite(original)
+                terminal = attempt == 6
+                wait_for_attempt(
+                    original, attempt, 503, "failed" if terminal else "retry",
+                    "failed" if terminal else "pending",
+                )
+            failed = client.get(f"/api/v1/events/{original}/", headers=auth)
+            assert failed.status_code == 200
+            assert failed.json()["status"] == "failed"
+            assert failed.json().get("auto_replayed_at") is None
+
+            # A real re-sync reseals the receiver config with a new nonce, but
+            # the unchanged destination opt-in/receiver policy must still match.
+            call_command("sync_go_project", project=project.id, enable_delivery=True)
+            healthy.set()
+            recovery = submit(recovery_probe)
+            wait_for_attempt(recovery, 1, 200, "delivered", "delivered")
+            expedite(original)
+            wait_for_attempt(original, 7, 200, "delivered", "delivered")
+            details = client.get(f"/api/v1/events/{original}/", headers=auth).json()
+            assert details["id"] == original and details["status"] == "delivered"
+            assert details["auto_replayed_at"]
+            assert fixture_db.execute(
+                "SELECT count(*) FROM hookstride_data.events WHERE project_id=%s",
+                (project.id,),
+            ).fetchone() == (2,)
+            assert fixture_db.execute(
+                "SELECT accepted FROM hookstride_data.monthly_usage WHERE project_id=%s",
+                (project.id,),
+            ).fetchone() == (2,)
+            assert fixture_db.execute(
+                "SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project=%s",
+                (project.id,),
+            ).fetchone() == (0,)
+            wire = [observed.get(timeout=2) for _ in range(8)]
+            assert [item[:3] for item in wire] == [
+                *([(original_probe, original, 503)] * 6),
+                (recovery_probe, recovery, 200),
+                (original_probe, original, 200),
+            ]
+            assert wire[0][3] == wire[-1][3]
+            assert observed.empty()
+        finally:
+            worker.terminate()
+            worker.wait(timeout=12)
 
 
 def test_prefixed_shopify_origin_requires_managed_edge(settings, monkeypatch):
