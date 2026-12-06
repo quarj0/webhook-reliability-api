@@ -67,6 +67,7 @@ jobs:
         env:
           FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
           DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
         run: |
           export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_django_fixture?sslmode=disable"
           export HOOKSTRIDE_ESCROW_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
