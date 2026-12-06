@@ -36,8 +36,12 @@ def locked_policy(project_id):
 
 def workspace_limits(*, paid):
     hourly = settings.HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR
-    if not paid:
-        hourly = min(hourly, FREE_HOURLY_LIMIT) if hourly is not None else FREE_HOURLY_LIMIT
+    if paid:
+        # Paid projects keep their hourly setting without a calendar-month
+        # cutoff for included alerts. An explicit hourly operational ceiling
+        # still applies if one is configured on this deployment.
+        return hourly, None
+    hourly = min(hourly, FREE_HOURLY_LIMIT) if hourly is not None else FREE_HOURLY_LIMIT
     return hourly, settings.HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH
 
 
