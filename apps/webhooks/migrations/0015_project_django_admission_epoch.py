@@ -2,7 +2,6 @@
 
 from django.db import migrations, models
 
-
 INSTALL = """
 CREATE FUNCTION hookstride_django_admission_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
