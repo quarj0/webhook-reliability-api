@@ -151,6 +151,53 @@ class FailureAlertTests(TestCase):
             self.url(), {"enabled": True}, format="json",
         ).status_code, 403)
 
+    def test_owner_get_returns_only_recent_project_email_alert_metadata(self):
+        now = timezone.now()
+        foreign_endpoint = Endpoint.objects.create(
+            project=self.foreign, name="separate", url="https://receiver.example.net/foreign",
+        )
+        for offset in range(12):
+            alert = FailureAlertOutbox.objects.create(
+                event=self.failed_event(suffix=f".{offset}"), owner=self.owner,
+                project=self.project, recipient_email="not-for-activity@example.net",
+                status=FailureAlertOutbox.Status.SENT,
+            )
+            FailureAlertOutbox.objects.filter(pk=alert.pk).update(
+                created_at=now - timedelta(minutes=offset),
+            )
+        old = FailureAlertOutbox.objects.create(
+            event=self.failed_event(suffix=".old"), owner=self.owner,
+            project=self.project, recipient_email=self.owner.email,
+            status=FailureAlertOutbox.Status.EXHAUSTED,
+        )
+        FailureAlertOutbox.objects.filter(pk=old.pk).update(
+            created_at=now - timedelta(hours=25),
+        )
+        FailureAlertOutbox.objects.create(
+            event=Event.objects.create(endpoint=foreign_endpoint, event_type="foreign", payload={}),
+            owner=self.other, project=self.foreign, recipient_email=self.other.email,
+            status=FailureAlertOutbox.Status.SUPPRESSED,
+        )
+
+        response = self.client.get(self.url())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        activity = response.data["notification_activity"]
+        self.assertEqual(activity["window_end"] - activity["window_start"], timedelta(hours=24))
+        self.assertEqual(activity["counts"], {
+            "pending": 0, "sending": 0, "sent": 12, "suppressed": 0, "exhausted": 0,
+        })
+        self.assertEqual(len(activity["recent"]), 10)
+        self.assertEqual(activity["recent"][0]["created_at"], now)
+        self.assertTrue(all(set(row) == {"created_at", "status"} for row in activity["recent"]))
+        self.assertNotIn(b"not-for-activity@example.net", response.content)
+        self.assertNotIn("notification_activity", self.client.put(
+            self.url(), {"enabled": False}, format="json",
+        ).data)
+        self.assertEqual(self.client.get(self.url(self.foreign.id)).status_code, 404)
+        self.authenticate(self.viewer)
+        self.assertEqual(self.client.get(self.url()).status_code, 403)
+
     def test_rejects_arbitrary_recipient_and_invalid_enabled(self):
         for body in (
             {"enabled": True, "recipient_email": "attacker@example.net"},

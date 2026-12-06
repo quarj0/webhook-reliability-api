@@ -1,9 +1,10 @@
 """Owner-managed, verified-recipient, per-project failure alert controls."""
 
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Count
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -28,9 +29,36 @@ class ProjectFailureAlertsView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project = self._owner(request, project_id)
         preference = FailureAlertPreference.objects.filter(project=project).first()
-        response = Response(self._snapshot(project, preference, request.user))
+        response = Response({
+            **self._snapshot(project, preference, request.user),
+            "notification_activity": self._activity(project),
+        })
         response["Cache-Control"] = "private, no-store"
         return response
+
+    @staticmethod
+    def _activity(project):
+        end = timezone.now().astimezone(UTC)
+        start = end - timedelta(hours=24)
+        rows = FailureAlertOutbox.objects.filter(
+            project=project, created_at__gte=start, created_at__lt=end,
+        )
+        counts = dict(
+            rows.order_by().values("status").annotate(count=Count("pk"))
+            .values_list("status", "count")
+        )
+        recent = list(rows.order_by("-created_at", "-pk").values(
+            "created_at", "status",
+        )[:10])
+        return {
+            "window_start": start,
+            "window_end": end,
+            "counts": {
+                status_key: counts.get(status_key, 0)
+                for status_key in FailureAlertOutbox.Status.values
+            },
+            "recent": recent,
+        }
 
     @staticmethod
     def _snapshot(project, preference, user):

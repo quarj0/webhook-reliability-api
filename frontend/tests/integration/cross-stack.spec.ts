@@ -252,6 +252,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await menu.click();
   await expect(projectNavigation).toBeHidden();
   await page.setViewportSize({ width: 1440, height: 1000 });
+  await projectNavigation.getByRole("link", { name: "Failure alerts", exact: true }).click();
+  const notificationActivity = page.getByRole("region", { name: "Notification activity" });
+  await expect(notificationActivity).toBeVisible();
+  await expect(notificationActivity).toContainText("Failure alert emails recorded in the last 24 hours (UTC).");
+  await expect(notificationActivity).toContainText("No failure alert emails were recorded in this window.");
+  await page.goto("/dashboard/projects/" + projectId);
   const overviewRoute = "**/api/projects/" + projectId + "/overview";
   await page.route(overviewRoute, (route) => route.abort());
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
