@@ -64,19 +64,6 @@ export function PublicShell({ children }: { children: ReactNode }) {
                 flexShrink: 0,
               }}
             />
-            <a
-              className="mt-4 inline-flex"
-              href="https://saasearch.io/product/hookstride?utm_source=badge&utm_medium=referral&utm_campaign=featured_badge&ref=saasearch"
-              target="_blank"
-              rel="noopener"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="https://saasearch.io/api/badge/hookstride?theme=light"
-                alt="Featured on SaaSearch"
-                style={{ height: 48, width: "auto" }}
-              />
-            </a>
           </div>
           <nav aria-label="Resources">
             <Link href="/how-it-works">How it works</Link>
@@ -85,6 +72,9 @@ export function PublicShell({ children }: { children: ReactNode }) {
             <Link href="/docs/reference">API reference</Link>
             <a href="https://status.hookstride.com/">Service status</a>
             <Link href="/support">Support</Link>
+            <a href="https://discord.gg/G9TPsSbcrf" target="_blank" rel="noopener noreferrer">
+              Discord community
+            </a>
           </nav>
           <nav aria-label="Legal and policies">
             <Link href="/terms">Terms</Link>
