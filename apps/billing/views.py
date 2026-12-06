@@ -385,7 +385,8 @@ def _reconcile_verified_payment(reference):
         else:
             now = timezone.now()
             start = max(now, subscription.current_period_end or now)
-            subscription.current_period_end = start + timedelta(days=plan.get("period_days", TEAM_PERIOD_DAYS))
+            period_days = plan.get("period_days", TEAM_PERIOD_DAYS)
+            subscription.current_period_end = start + timedelta(days=period_days)
             subscription.save(
                 update_fields=["provider", "plan_code", "status", "current_period_end"]
             )
