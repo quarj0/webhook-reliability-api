@@ -5,9 +5,11 @@ test("the six alert channels fit one phone column and two tablet or desktop colu
   await page.waitForLoadState("networkidle");
   await page.evaluate(() => {
     const names = ["Email", "Webhook", "Slack", "Discord", "Microsoft Teams", "PagerDuty"];
+    const kinds = ["email", "webhook", "slack", "discord", "teams", "pagerduty"];
     const rows = names.map((name, index) => `<li class="delivery-alerts-channel delivery-alerts-channel-tile">
       <div class="delivery-alerts-channel-head">
-        <div class="delivery-alerts-channel-identity"><span class="delivery-alerts-channel-icon" data-kind="${name.toLowerCase()}" aria-hidden="true">${name === "Discord" ? '<img src="/alert-channel-icons/discord-clyde-white.svg" width="20" height="15" alt="">' : '<svg width="17" height="17" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor"/></svg>'}</span><div class="delivery-alerts-channel-label"><h3>${name}</h3><p>Not connected · Off</p></div></div>
+        <div class="delivery-alerts-channel-identity">${name === "PagerDuty" ? "" : `<span class="delivery-alerts-channel-icon" data-kind="${kinds[index]}" aria-hidden="true">${name === "Slack" ? '<img src="/alert-channel-icons/slack-mark.png" width="24" height="24" alt="">' : name === "Discord" ? '<img src="/alert-channel-icons/discord-clyde-white.svg" width="20" height="15" alt="">' : '<svg width="17" height="17" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor"/></svg>'}</span>`}
+          <div class="delivery-alerts-channel-label"><h3>${name === "PagerDuty" ? '<img class="delivery-alerts-pagerduty-wordmark" src="/alert-channel-icons/pagerduty-green.svg" width="98" height="20" alt="PagerDuty">' : name}</h3><p>Not connected · Off</p></div></div>
         <button type="button" role="switch" aria-label="${name} notifications" aria-checked="${index === 0}" class="delivery-alerts-switch"><span class="delivery-alerts-switch-track" aria-hidden="true"></span></button>
       </div>
     </li>`).join("");
@@ -39,6 +41,14 @@ test("the six alert channels fit one phone column and two tablet or desktop colu
         };
       });
       expect(art).toEqual({ decoded: true, width: 20, height: 15, surface: "rgb(35, 36, 40)" });
+      await expect(page.getByRole("switch", { name: "PagerDuty notifications" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "PagerDuty", exact: true })).toBeVisible();
+      for (const brand of [page.locator('[data-kind="slack"] img'), page.locator(".delivery-alerts-pagerduty-wordmark")]) {
+        await expect.poll(() => brand.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+        await expect(brand).toBeVisible();
+      }
+      await expect(page.locator('[data-kind="teams"]')).toHaveCSS("color",
+        theme === "dark" ? "rgb(169, 194, 255)" : "rgb(36, 88, 194)");
       if (width !== 360) await testInfo.attach(theme + "-" + width, {
         body: await page.screenshot({ fullPage: true }), contentType: "image/png",
       });

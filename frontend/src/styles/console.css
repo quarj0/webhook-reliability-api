@@ -2097,6 +2097,17 @@ code {
 }
 .delivery-alerts-channel-icon[data-kind="webhook"] { color: var(--ink2); }
 .delivery-alerts-channel-icon[data-kind="discord"] { background: #232428; }
+.delivery-alerts-channel-icon[data-kind="slack"] { background: #fff; }
+.delivery-alerts-channel-icon[data-kind="teams"] { background: #eaf1ff; color: #2458c2; }
+html[data-theme="dark"] .delivery-alerts-channel-icon[data-kind="teams"] { background: #24345a; color: #a9c2ff; }
+.delivery-alerts-pagerduty-wordmark {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: #fff;
+}
 .delivery-alerts-channel-tile .delivery-alerts-channel-head { gap: 4px 9px; }
 .delivery-alerts-channel-tile .delivery-alerts-switch {
   min-width: 48px;
