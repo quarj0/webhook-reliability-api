@@ -7,7 +7,7 @@ from hookstride import Hookstride, HookstrideError, verify_delivery, verify_sign
 STAMP = "1796515200"
 # Same canonical envelope, raw, and mapped contract fixtures as sdk/node.
 BODY = ('{"created_at":"2026-12-06T00:00:00+00:00","data":{"message":"café"},'
-        '"id":"test-event","type":"payment.completed"}').encode("utf-8")
+        '"id":"test-event","type":"payment.completed"}').encode()
 SIGNATURE = "v1=eccca03c19670a02b243902d25c6fc84f43048d33aa7586ce4ea5d68ab84d864"
 FIXTURE = dict(body=BODY, timestamp=STAMP, signature=SIGNATURE,
                signing_secret="test-secret", now_seconds=int(STAMP))

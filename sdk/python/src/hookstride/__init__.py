@@ -15,7 +15,8 @@ from urllib.parse import urlsplit
 __all__ = ["DeliveryEnvelope", "Hookstride", "HookstrideError", "Json",
            "SendResult", "verify_delivery", "verify_signature"]
 
-Json: TypeAlias = "None | bool | int | float | str | list[Json] | dict[str, Json]"
+# Keep the SDK importable on Python 3.11, which has no `type` statement.
+Json: TypeAlias = "None | bool | int | float | str | list[Json] | dict[str, Json]"  # noqa: UP040
 
 
 class DeliveryEnvelope(TypedDict):
