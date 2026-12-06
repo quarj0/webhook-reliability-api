@@ -24,6 +24,7 @@ from apps.events.api_views import (
 )
 from apps.ingress.control_api import (
     IncomingBindingsView,
+    IncomingConditionRouteEditView,
     IncomingConditionRoutesView,
     IncomingRegistrationKeysView,
     IncomingRegistrationRevokeView,
@@ -176,6 +177,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",
         IncomingSourceSecretView.as_view(),
         name="control-incoming-source-secret",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/condition-routes/<uuid:route_id>/",
+        IncomingConditionRouteEditView.as_view(),
+        name="control-incoming-condition-route-edit",
     ),
     path(
         "projects/<uuid:project_id>/incoming/condition-routes/",
