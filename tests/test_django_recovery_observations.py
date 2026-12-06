@@ -14,6 +14,11 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
 from apps.alerts import django_recovery_observations
+from apps.alerts.django_recovery_dispatch import (
+    NOTICE_RETENTION,
+    prune_django_recovery_notice_batch,
+    run_django_recovery_batch,
+)
 from apps.alerts.django_recovery_reservations import reserve_django_recovery
 from apps.alerts.recovery_tasks import deliver_recovery_alerts
 from apps.alerts.models import (
@@ -21,6 +26,8 @@ from apps.alerts.models import (
     DjangoDestinationRecoveryState,
     DjangoRecoveryAuthority,
     FailureAlertRateWindow,
+    ProjectAlertChannel,
+    ProjectAlertChannelMode,
     RecoveryAlertOutbox,
     RecoveryAlertPreference,
 )
@@ -206,6 +213,58 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         self.assertIsNone(reserve_django_recovery(notice.pk))
         self.assertFalse(RecoveryAlertOutbox.objects.exists())
         self.assertFalse(FailureAlertRateWindow.objects.exists())
+
+    def enable_fixture_fanout(self, preference):
+        ProjectAlertChannelMode.objects.create(project=preference.project)
+        return ProjectAlertChannel.objects.create(
+            project=preference.project, owner=preference.owner, kind="email", enabled=True,
+        )
+
+    def test_private_batch_sends_exactly_one_recovery_email_and_prunes_settled(self):
+        preference, notice = self.make_private_recovery()
+        self.enable_fixture_fanout(preference)
+        with patch("apps.alerts.recovery_tasks.send_recovery_email") as send:
+            cursor = run_django_recovery_batch(preference.project_id)
+            self.assertEqual(cursor, notice.pk)
+            run_django_recovery_batch(preference.project_id)
+            send.assert_called_once()
+        outgoing = send.call_args.args[0]
+        self.assertEqual(outgoing.kind, "delivery_recovered")
+        self.assertEqual(outgoing.destination_id, self.endpoint.pk)
+        self.assertEqual(RecoveryAlertOutbox.objects.get().status, "sent")
+        self.assertEqual(FailureAlertRateWindow.objects.get().reserved_count, 1)
+        self.assertEqual(prune_django_recovery_notice_batch(), 0)
+        self.assertEqual(
+            prune_django_recovery_notice_batch(
+                now=timezone.now() + NOTICE_RETENTION + NOTICE_RETENTION,
+            ),
+            2,
+        )
+        self.assertFalse(RecoveryAlertOutbox.objects.exists())
+
+    def test_private_dispatch_revalidates_channel_revision_after_claim(self):
+        from apps.alerts import fanout_worker
+
+        preference, _ = self.make_private_recovery()
+        channel = self.enable_fixture_fanout(preference)
+        authorize = fanout_worker._authorize
+        calls = 0
+
+        def rotate_before_send(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                ProjectAlertChannel.objects.filter(pk=channel.pk).update(revision=uuid.uuid4())
+            return authorize(*args, **kwargs)
+
+        with (
+            patch("apps.alerts.fanout_worker._authorize", side_effect=rotate_before_send),
+            patch("apps.alerts.recovery_tasks.send_recovery_email") as send,
+        ):
+            run_django_recovery_batch(preference.project_id)
+        send.assert_not_called()
+        self.assertEqual(calls, 2)
+        self.assertEqual(RecoveryAlertOutbox.objects.get().status, "suppressed")
 
     def make_event(self):
         return Event.objects.create(
