@@ -9,7 +9,7 @@ import { djangoDocsExamples } from "@/data/django-docs-examples";
 
 export const metadata: Metadata = publicMetadata(
   "Webhook Documentation and Quickstart",
-  "Send your first webhook, verify HMAC signatures, handle retries safely, and configure incoming connections with Hookstride.",
+  "Send your first webhook, verify HMAC signatures, and configure destination payload formats and incoming connections with Hookstride.",
   "/docs",
 );
 
@@ -902,6 +902,28 @@ export default async function DocsPage() {
               <a className="guide-link" href="#ingress">
                 Register an application reference →
               </a>
+            </div>
+          </section>
+          <section className="doc-section" id="destination-payload-format">
+            <SectionHead kicker="DELIVERY FORMATS" title="Choose a destination payload format">
+              Where supported, open your project’s Destinations, select a
+              destination, then open Delivery settings.
+            </SectionHead>
+            <div className="info-card">
+              <ul>
+                <li><strong>Standard envelope:</strong> event metadata with the JSON payload in <code>data</code>.</li>
+                <li><strong>Original JSON:</strong> the event payload without the envelope, encoded again as JSON. It is not a copy of the upstream request bytes.</li>
+                <li><strong>Field map:</strong> build a JSON object from supported event fields, payload paths, and scalar constants. Mapping does not run scripts.</li>
+              </ul>
+              <p>
+                Verify the Hookstride signature against the exact bytes your
+                receiver gets, using that destination’s signing secret. Do not
+                verify an outgoing delivery with the upstream provider’s secret.
+              </p>
+              <p>
+                If Delivery settings does not offer a format, use the standard
+                envelope or check your project’s availability.
+              </p>
             </div>
           </section>
           <section className="doc-section" id="webhook-security">
