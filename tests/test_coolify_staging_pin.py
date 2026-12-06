@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -5,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/deploy-coolify-staging.sh"
 
@@ -112,3 +114,83 @@ def test_go_staging_pin_with_unconfirmed_patch(tmp_path, mode, status, expected,
     requests = trace.read_text().splitlines()
     assert requests.count("PATCH") == 1
     assert requests.count("POST") == deploys
+
+
+MANIFEST_STEP = "Verify and publish exact staging image digests to the job summary"
+
+
+def backend_dev_workflow():
+    path = SCRIPT.parents[2] / ".github/workflows/backend-dev-ci.yml"
+    return yaml.safe_load(path.read_text())["jobs"]
+
+
+@pytest.mark.parametrize("fault", [
+    None, "missing", "bad_json", "duplicate", "wrong_sha", "wrong_run", "wrong_attempt",
+    "extra_role", "wrong_repo", "short_digest", "string_images",
+])
+def test_staging_image_summary_requires_exact_manifest(tmp_path, fault):
+    step = next(item for item in backend_dev_workflow()["docker"]["steps"]
+                if item.get("name") == MANIFEST_STEP)
+    summary = tmp_path / "summary.md"
+    manifest = tmp_path / "hookstride-staging-images.json"
+    roles = ("django", "django-egress", "go", "go-sync", "go-egress")
+    data = {
+        "commit": "a" * 40, "run_id": "123", "run_attempt": "2",
+        "images": {
+            role: f"ghcr.io/quarj0/hookstride-staging-{role}@sha256:{'b' * 64}"
+            for role in roles
+        },
+    }
+    match fault:
+        case "wrong_sha":
+            data["commit"] = "c" * 40
+        case "wrong_run":
+            data["run_id"] = "999"
+        case "wrong_attempt":
+            data["run_attempt"] = "1"
+        case "extra_role":
+            data["images"]["other"] = data["images"]["go"]
+        case "wrong_repo":
+            data["images"]["go"] = data["images"]["go-sync"]
+        case "short_digest":
+            data["images"]["go"] = data["images"]["go"][:-1]
+        case "string_images":
+            data["images"] = "go"
+    payload = json.dumps(data)
+    if fault == "bad_json":
+        payload = "{"
+    if fault == "duplicate":
+        payload = '{"run_id": "untrusted", ' + payload[1:]
+    if fault != "missing":
+        manifest.write_text(payload)
+    result = subprocess.run(
+        ("bash", "-ec", step["run"]), capture_output=True, text=True,
+        env={
+            **os.environ, "RUNNER_TEMP": str(tmp_path), "GITHUB_STEP_SUMMARY": str(summary),
+            "GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2",
+        },
+    )
+    if fault is None:
+        assert result.returncode == 0, result.stderr
+        content = summary.read_text()
+        assert "not deployment or rollout evidence" in content
+        _, rendered, _ = content.split("```")
+        assert json.loads(rendered.removeprefix("json\n")) == data
+    else:
+        assert result.returncode != 0
+        assert not summary.exists()
+
+
+def test_staging_image_only_zip_upload_is_optional():
+    jobs = backend_dev_workflow()
+    steps = jobs["docker"]["steps"]
+    build = next(i for i, step in enumerate(steps) if step.get("name", "").startswith(
+        "Build and verify isolated dev image"
+    ))
+    report = next(i for i, step in enumerate(steps) if step.get("name") == MANIFEST_STEP)
+    upload = next(i for i, step in enumerate(steps) if step.get("id") ==
+                  "staging_image_manifest_upload")
+    assert build < report < upload
+    assert steps[report]["if"] == steps[upload]["if"]
+    assert [i for i, step in enumerate(steps) if step.get("continue-on-error")] == [upload]
+    assert "docker" in jobs["deploy-staging"]["needs"]
