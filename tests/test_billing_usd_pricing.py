@@ -28,7 +28,10 @@ def test_quote_rejects_invalid_or_float_rates(rate):
         quote_settlement("team", ghs_per_usd=rate)
 
 
-@pytest.mark.parametrize(("plan", "bundles"), [("free", 1), ("team", 2), ("flex", 21), ("flex", True)])
+@pytest.mark.parametrize(
+    ("plan", "bundles"),
+    [("free", 1), ("team", 2), ("flex", 21), ("flex", True)],
+)
 def test_quote_rejects_bad_plan_or_bundle_quantity(plan, bundles):
     with pytest.raises(ValueError):
         quote_settlement(plan, ghs_per_usd=Decimal("12"), bundles=bundles)
