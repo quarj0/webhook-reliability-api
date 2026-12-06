@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import toast from "react-hot-toast";
 import Image from "next/image";
-import { Mail, MessageSquare, Siren, UsersRound, Webhook } from "lucide-react";
+import { Mail, UsersRound, Webhook } from "lucide-react";
 
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import {
@@ -16,10 +16,9 @@ const labels: Record<ChannelKind, string> = {
 const badges = {
   email: <Mail size={17} />,
   webhook: <Webhook size={17} />,
-  slack: <MessageSquare size={17} />,
+  slack: <Image src="/alert-channel-icons/slack-mark.png" alt="" width={24} height={24} unoptimized />,
   discord: <Image src="/alert-channel-icons/discord-clyde-white.svg" alt="" width={20} height={15} unoptimized />,
   teams: <UsersRound size={17} />,
-  pagerduty: <Siren size={17} />,
 };
 const instructions: Record<Exclude<ChannelKind, "email">, { label: string; help?: string }> = {
   webhook: { label: "HTTPS notification URL" },
@@ -223,9 +222,11 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
           return <li key={kind} className="delivery-alerts-channel delivery-alerts-channel-tile" data-editing={editing === kind}>
             <div className="delivery-alerts-channel-head">
               <div className="delivery-alerts-channel-identity">
-                <span aria-hidden="true" className="delivery-alerts-channel-icon" data-kind={kind}>{badges[kind]}</span>
+                {kind !== "pagerduty" && <span aria-hidden="true" className="delivery-alerts-channel-icon" data-kind={kind}>{badges[kind]}</span>}
                 <div className="delivery-alerts-channel-label">
-                  <h3>{label}</h3>
+                  <h3>{kind === "pagerduty"
+                    ? <Image className="delivery-alerts-pagerduty-wordmark" src="/alert-channel-icons/pagerduty-green.svg" alt={label} width={98} height={20} unoptimized />
+                    : label}</h3>
                   <p className="muted">{connection}{uncertain ? " · Unconfirmed" : row.eligible && " · " + (row.enabled ? "On" : "Off")}</p>
                 </div>
               </div>
