@@ -1,7 +1,7 @@
 name: Disposable Django recovery observations
 on:
   push:
-    branches: [coder/dormant-django-recovery-observations, coder/django-recovery-authority-fence, coder/dormant-django-recovery-reservation]
+    branches: [coder/dormant-django-recovery-observations, coder/django-recovery-authority-fence, coder/dormant-django-recovery-reservation, coder/dormant-django-recovery-dispatch]
 permissions:
   contents: read
 jobs:
@@ -42,6 +42,7 @@ jobs:
           required = {
               "coder/django-recovery-authority-fence": 6,
               "coder/dormant-django-recovery-reservation": 8,
+              "coder/dormant-django-recovery-dispatch": 11,
           }.get(os.environ["GITHUB_REF_NAME"], 4)
           assert len(cases) == required and all(len(case) == 0 for case in cases), "fixture did not pass"
           PY

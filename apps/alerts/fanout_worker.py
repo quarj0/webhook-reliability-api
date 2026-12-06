@@ -60,7 +60,7 @@ def reserve_alert(counter, outbox, *, suppressed):
         ])
 
 
-def _authorize(delivery, parent):
+def _authorize(delivery, parent, *, django_recovery=False):
     from .recovery_tasks import MAX_NOTICE_AGE, available
     from .tasks import go_terminal_alerts_enabled, owner_is_verified
 
@@ -76,10 +76,13 @@ def _authorize(delivery, parent):
         return None
 
     if recovery:
-        # The existing Go sender never processes Django reservations.
         if parent.django_notice_id is not None:
-            return None
-        if (not available(pref.project) or pref.enabled_at is None
+            from .django_recovery_dispatch import binding_is_current
+
+            source_available = django_recovery and binding_is_current(parent, pref)
+        else:
+            source_available = not django_recovery and available(pref.project)
+        if (not source_available or pref.enabled_at is None
                 or parent.observed_at < pref.enabled_at
                 or parent.observed_at < timezone.now() - MAX_NOTICE_AGE
                 or not Endpoint.objects.filter(
@@ -134,8 +137,13 @@ def _finish(delivery, parent, *, status, delay=None):
     _aggregate(parent)
 
 
-def dispatch_due(*, recovery_project_id=None):
-    """Reuse the existing beat workers, with independent leases per channel."""
+def dispatch_due(*, recovery_project_id=None, django_recovery_project_id=None):
+    """Reuse independent channel leases; existing beat calls remain Go-only."""
+    if recovery_project_id is not None and django_recovery_project_id is not None:
+        raise ValueError("Dispatch one recovery source at a time.")
+    django_recovery = django_recovery_project_id is not None
+    if django_recovery:
+        recovery_project_id = django_recovery_project_id
     from .recovery_tasks import safe_recovery_message, send_recovery_email
     from .tasks import MAX_BATCH, MAX_SEND_ATTEMPTS, SEND_LEASE_SECONDS, _safe_message, _send_email
 
@@ -143,7 +151,10 @@ def dispatch_due(*, recovery_project_id=None):
     due = Q(status=Status.PENDING) & (Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
     stale = Q(status=Status.SENDING) & (Q(lease_until__isnull=True) | Q(lease_until__lte=now))
     selection = (
-        {"recovery__project_id": recovery_project_id, "recovery__django_notice__isnull": True}
+        {
+            "recovery__project_id": recovery_project_id,
+            "recovery__django_notice__isnull": not django_recovery,
+        }
         if recovery_project_id else {"failure__isnull": False}
     )
     ids = list(AlertChannelDelivery.objects.filter(due | stale, **selection)
@@ -173,7 +184,11 @@ def dispatch_due(*, recovery_project_id=None):
                 or delivery.next_attempt_at and delivery.next_attempt_at > now
             ):
                 continue
-            if _authorize(delivery, parent) is None:
+            authorization = (
+                _authorize(delivery, parent, django_recovery=True)
+                if django_recovery else _authorize(delivery, parent)
+            )
+            if authorization is None:
                 _finish(delivery, parent, status=Status.SUPPRESSED)
                 continue
             if delivery.attempts >= MAX_SEND_ATTEMPTS:
@@ -191,7 +206,15 @@ def dispatch_due(*, recovery_project_id=None):
             parent.refresh_from_db()
         except type(parent).DoesNotExist:
             continue
-        config = _authorize(delivery, parent)
+        config = (
+            _authorize(delivery, parent, django_recovery=True)
+            if django_recovery else _authorize(delivery, parent)
+        )
+        if django_recovery and not AlertChannelDelivery.objects.filter(
+            pk=delivery_id, status=Status.SENDING, lease_id=claim,
+            lease_until__gt=timezone.now(),
+        ).exists():
+            continue
         status, delay = Status.SUPPRESSED, None
         if config is not None:
             try:

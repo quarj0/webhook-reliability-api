@@ -35,8 +35,11 @@ def reserve_django_recovery(notice_id):
         preference = RecoveryAlertPreference.objects.select_for_update(of=("self",)).select_related(
             "owner", "project__account",
         ).filter(project_id=source_project, enabled=True, enabled_at__isnull=False).first()
-        if (preference is None or uses_go_history(preference.project)
-                or not plan_allows_recovery(preference.project) or not owner_is_verified(preference)):
+        if (
+            preference is None or uses_go_history(preference.project)
+            or not plan_allows_recovery(preference.project)
+            or not owner_is_verified(preference)
+        ):
             return None
         authority = DjangoRecoveryAuthority.objects.select_for_update().filter(
             project_id=source_project, enabled=True,
@@ -51,14 +54,19 @@ def reserve_django_recovery(notice_id):
             observed_at__gte=max(preference.enabled_at, now - MAX_NOTICE_AGE),
             observed_at__lte=now,
         ).first()
-        if notice is None or not Endpoint.objects.select_for_update(of=("self",), no_key=True).filter(
+        if notice is None:
+            return None
+        current_endpoint = Endpoint.objects.select_for_update(of=("self",), no_key=True).filter(
             pk=notice.destination_id, project_id=source_project,
             updated_at=notice.destination_version, is_active=True,
-        ).exists():
+        )
+        if not current_endpoint.exists():
             return None
         # The route is protected against edits and the notice might cascade if
         # its source attempt was pruned. Acquire the row before inserting its FK.
-        notice = DjangoDestinationRecoveryNotice.objects.select_for_update().filter(pk=notice_id).first()
+        notice = DjangoDestinationRecoveryNotice.objects.select_for_update().filter(
+            pk=notice_id,
+        ).first()
         if notice is None:
             return None
         current = RecoveryAlertOutbox.objects.filter(django_notice=notice).first()
@@ -70,7 +78,10 @@ def reserve_django_recovery(notice_id):
             django_notice=notice, project_id=source_project, owner=preference.owner,
             recipient_email=preference.owner.email.strip(), destination_id=notice.destination_id,
             kind="delivery_recovered", observed_at=notice.observed_at,
-            status=FailureAlertOutbox.Status.SUPPRESSED if suppressed else FailureAlertOutbox.Status.PENDING,
+            status=(
+                FailureAlertOutbox.Status.SUPPRESSED
+                if suppressed else FailureAlertOutbox.Status.PENDING
+            ),
             **channel_defaults(source_project, preference.owner_id),
         )
         # Do not spend prepaid notification credits until this source has a
