@@ -77,8 +77,14 @@ class VerifyTest(unittest.TestCase):
 
     def test_authenticates_raw_and_mapped_without_assuming_envelope(self):
         for payload, digest in [
-            ('{"message":"café"}', "af5455b06b2e10bc07ac12c300f8027ab1f8608df54aa15f7c474ff6d84a3915"),
-            ('{"v":"test-event"}', "49be88f6e8ed025b56290fe5fcc0495c9aa3ed8dcd656f3d48d4cd427820985b"),
+            (
+                '{"message":"café"}',
+                "af5455b06b2e10bc07ac12c300f8027ab1f8608df54aa15f7c474ff6d84a3915",
+            ),
+            (
+                '{"v":"test-event"}',
+                "49be88f6e8ed025b56290fe5fcc0495c9aa3ed8dcd656f3d48d4cd427820985b",
+            ),
         ]:
             args = FIXTURE | {"body": payload.encode("utf-8"), "signature": "v1=" + digest}
             self.assertTrue(verify_signature(**args))

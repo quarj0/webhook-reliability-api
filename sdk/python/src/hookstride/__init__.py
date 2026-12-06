@@ -65,13 +65,19 @@ class Hookstride:
         """Send one event; reuse the same key and data after an uncertain request."""
         if (not isinstance(idempotency_key, str)
                 or not re.fullmatch(r"[\x21-\x7e]{1,255}", idempotency_key)):
-            raise ValueError("Idempotency key must be 1–255 printable ASCII characters without spaces.")
+            raise ValueError(
+                "Idempotency key must be 1–255 printable ASCII characters without spaces."
+            )
         if (not isinstance(endpoint, str) or not endpoint
                 or not isinstance(event_type, str)
                 or not re.fullmatch(r"[\x20-\x7e]{1,160}", event_type)):
             raise ValueError("A destination ID and printable event type are required.")
-        body = json.dumps({"endpoint": endpoint, "event_type": event_type, "payload": payload},
-                          allow_nan=False, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        body = json.dumps(
+            {"endpoint": endpoint, "event_type": event_type, "payload": payload},
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
         connection = HTTPSConnection(self._host, port=self._port, timeout=self._timeout)
         try:
             connection.request("POST", "/api/v1/events/", body, {
