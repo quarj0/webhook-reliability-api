@@ -971,6 +971,65 @@
         "credential_configured": true
       },
       "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/destinations/",
+      "title": "List project destinations",
+      "description": "List destinations in a project the signed-in account belongs to. The response is paginated, up to 50 destinations per page. Signing secrets are not returned.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "count": 1,
+        "next": null,
+        "previous": null,
+        "results": [
+          {
+            "id": "DESTINATION_UUID",
+            "name": "Production receiver",
+            "url": "https://example.com/webhooks",
+            "is_active": true
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/destinations/{destination_id}/",
+      "title": "Read a project destination",
+      "description": "Read one destination in a project the signed-in account belongs to. Use the destination UUID from the list, not its signing secret.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "id": "DESTINATION_UUID",
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/delivery-stats/",
+      "title": "Read project delivery totals",
+      "description": "Read the project’s accepted, delivered, failed, and in-flight delivery counts. Pending includes both queued and delivering events. Success rate is delivered divided by total, expressed as a percentage.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "project": "PROJECT_UUID",
+        "events": {
+          "total": 20,
+          "delivered": 17,
+          "failed": 2,
+          "pending": 1,
+          "success_rate": 85
+        }
+      },
+      "status": 200
     }
   ]
 }
