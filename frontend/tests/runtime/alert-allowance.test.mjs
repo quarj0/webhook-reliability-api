@@ -67,7 +67,9 @@ function loadFailureSettings(hooks, fetchImpl) {
       if (name === "react" && hooks) return hooks;
       if (name === "@/lib/alert-allowance") return m.exports;
       if (name === "@/lib/alert-rule-policy") return policyModule.exports;
-      if (name === "@/components/recovery-alert-settings") return { RecoveryAlertSettings: () => null };
+      if (name === "@/components/recovery-alert-settings") {
+        return { RecoveryAlertSettings: () => null, RecoveryAlertUnavailable: () => null };
+      }
       if (name === "@/lib/notification-credits") return { parseNotificationCredits: () => null };
       if (name === "@/lib/bounded-backend-read") return {};
       if (name === "react-hot-toast") return { __esModule: true, default: { success() {}, error() {} } };
