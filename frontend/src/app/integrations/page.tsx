@@ -157,6 +157,17 @@ export default function IntegrationsPage() {
                 </p>
               </div>
               <div>
+                <h3>Atomic outbound fan-out</h3>
+                <p>
+                  When fan-out is available for your project, submit one event
+                  for several destinations, or set a different event type and
+                  payload for each. Hookstride tracks each delivery separately.
+                </p>
+                <Link href="/docs/reference#endpoint-post-api-v1-events-fanout">
+                  Fan-out API →
+                </Link>
+              </div>
+              <div>
                 <h3 id="payload-formats">Payload formats and transformations</h3>
                 <p>
                   Where delivery formats are enabled, choose a standard envelope,
@@ -169,6 +180,17 @@ export default function IntegrationsPage() {
                   request bytes. Hookstride signs each delivered body with the
                   destination’s own signing secret.
                 </p>
+              </div>
+              <div>
+                <h3>Destination authentication</h3>
+                <p>
+                  Supported destinations can include a bearer token or API key
+                  when the receiver requires it. Hookstride still signs
+                  each outgoing delivery.
+                </p>
+                <Link href="/docs/reference#endpoint-get-api-v1-destinations-id-delivery">
+                  Inspect delivery settings →
+                </Link>
               </div>
             </div>
             <p>
