@@ -8,6 +8,8 @@ from pathlib import Path
 
 
 class Fixture(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(length))
@@ -27,15 +29,18 @@ class Fixture(BaseHTTPRequestHandler):
         if key == "redirect":
             self.send_response(307)
             self.send_header("Location", "/must-not-follow")
+            self.send_header("Content-Length", "0")
             self.end_headers()
             return
         if key != "order-42":
             self.send_error(400)
             return
+        body = b'{"id":"event-42","status":"PENDING"}'
         self.send_response(201)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(b'{"id":"event-42","status":"PENDING"}')
+        self.wfile.write(body)
 
 
 with HTTPServer(("127.0.0.1", 0), Fixture) as server:
