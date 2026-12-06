@@ -1,12 +1,15 @@
 import hashlib
 import hmac
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from queue import Queue
 from unittest.mock import patch
 
-from django.db import close_old_connections, connection
+from django.db import close_old_connections, connection, transaction
 from django.test import TransactionTestCase, override_settings
+from django.utils import timezone
 
 from apps.alerts.models import DjangoDestinationRecoveryNotice, DjangoDestinationRecoveryState
 from apps.webhooks.models import Account, Endpoint, Event, Project
@@ -116,3 +119,58 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
             .values_list("kind", "attempt__status_code")
         ), [("destination_unavailable", 503), ("delivery_recovered", 204)])
         self.assertFalse(DjangoDestinationRecoveryState.objects.get().outage_open)
+
+    @patch("apps.alerts.django_recovery_observations.collection_active", return_value=True)
+    def test_endpoint_edit_and_pause_during_result_lock_do_not_emit_stale_recovery(self, _enabled):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires PostgreSQL row-lock visibility.")
+        for _ in range(2):
+            self.deliver(self.make_event().pk)
+        notice = DjangoDestinationRecoveryNotice.objects.get()
+        self.assertEqual(notice.kind, "destination_unavailable")
+        self.server.test_status = 204
+        recovery = self.make_event()
+        worker_pids = Queue()
+
+        def deliver_in_worker():
+            close_old_connections()
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_backend_pid()")
+                    worker_pids.put(cursor.fetchone()[0])
+                deliver_event.run(str(recovery.pk))
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                Endpoint.objects.select_for_update().get(pk=self.endpoint.pk)
+                # Cover both orders: the old writer waits here after its
+                # unlocked check, while the fixed writer waits on the Endpoint.
+                DjangoDestinationRecoveryState.objects.select_for_update().get(
+                    destination=self.endpoint,
+                )
+                future = pool.submit(deliver_in_worker)
+                waiter_pid = worker_pids.get(timeout=5)
+                deadline = time.monotonic() + 5
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_backend_pid()")
+                    editor_pid = cursor.fetchone()[0]
+                    while True:
+                        cursor.execute("SELECT pg_blocking_pids(%s)", [waiter_pid])
+                        if editor_pid in cursor.fetchone()[0]:
+                            break
+                        self.assertFalse(future.done(), "Writer did not wait for the edit lock.")
+                        if time.monotonic() >= deadline:
+                            self.fail("Writer never reached the competing result lock.")
+                        time.sleep(0.01)
+                Endpoint.objects.filter(pk=self.endpoint.pk).update(
+                    url=self.endpoint.url + "-changed", is_active=False, updated_at=timezone.now(),
+                )
+            future.result(timeout=10)
+
+        recovery.refresh_from_db()
+        self.assertEqual(recovery.status, Event.Status.DELIVERED)
+        self.assertEqual(recovery.attempts.get().status_code, 204)
+        self.assertEqual(DjangoDestinationRecoveryNotice.objects.count(), 1)
+        self.assertTrue(DjangoDestinationRecoveryState.objects.get().outage_open)

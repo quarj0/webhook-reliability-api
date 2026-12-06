@@ -28,10 +28,20 @@ def record_receiver_outcome(
     """
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError("Receiver recovery observations require an atomic result write.")
-    if not Endpoint.objects.filter(
-        pk=destination_id, updated_at=destination_version, is_active=True,
-        project__is_active=True, project__account__is_active=True,
-    ).exists():
+    # The delivery worker already holds its Event lease lock. Take only the
+    # Endpoint row lock before touching recovery state, so destination editors
+    # and the fold cannot pass each other. READ COMMITTED rechecks the
+    # generation and active predicates after waiting for a concurrent editor.
+    endpoint = (
+        Endpoint.objects.select_for_update(of=("self",), no_key=True)
+        .filter(
+            pk=destination_id, updated_at=destination_version, is_active=True,
+            project__is_active=True, project__account__is_active=True,
+        )
+        .only("pk")
+        .first()
+    )
+    if endpoint is None:
         return
     state, _ = DjangoDestinationRecoveryState.objects.select_for_update().get_or_create(
         destination_id=destination_id,
