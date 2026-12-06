@@ -5,6 +5,7 @@ const publicPaths = [
   "/",
   "/docs",
   "/docs/reference",
+  "/docs/performance",
   "/how-it-works",
   "/support",
   "/integrations",
