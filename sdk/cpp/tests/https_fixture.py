@@ -3,12 +3,12 @@
 import http.server
 import json
 import os
-from pathlib import Path
 import ssl
 import subprocess
 import sys
 import tempfile
 import threading
+from pathlib import Path
 
 
 def main() -> None:
@@ -21,8 +21,15 @@ def main() -> None:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
             records.append((self.path, self.headers.get("Authorization"), key,
                             self.headers.get("Content-Type"), body))
-            code = 409 if key == "conflict" else 302 if key == "redirect" else 201 if len(records) == 1 else 200
-            response = b'{"id":"event","status":"PENDING"}' if code in (200, 201) else b"private response"
+            if key == "conflict":
+                code = 409
+            elif key == "redirect":
+                code = 302
+            else:
+                code = 201 if len(records) == 1 else 200
+            response = (
+                b'{"id":"event","status":"PENDING"}' if code in (200, 201) else b"private response"
+            )
             self.send_response(code)
             if code == 302:
                 self.send_header("Location", "/must-not-follow")
@@ -38,7 +45,10 @@ def main() -> None:
         def log_message(self, *_args):
             pass
 
-    with tempfile.TemporaryDirectory() as folder, http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as server:
+    with (
+        tempfile.TemporaryDirectory() as folder,
+        http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as server,
+    ):
         cert, key = Path(folder) / "certificate.pem", Path(folder) / "key.pem"
         subprocess.run(
             [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
