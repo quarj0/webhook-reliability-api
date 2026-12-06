@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from apps.events.go_history import uses_go_history
@@ -10,10 +11,12 @@ from apps.events.go_history import uses_go_history
 from .django_recovery_reservations import reserve_django_recovery
 from .fanout_worker import dispatch_due
 from .models import (
+    AlertChannelDelivery,
     DjangoDestinationRecoveryNotice,
     DjangoRecoveryAuthority,
     FailureAlertOutbox,
     ProjectAlertChannelMode,
+    RecoveryAlertOutbox,
     RecoveryAlertPreference,
 )
 from .recovery_tasks import MAX_NOTICE_AGE, plan_allows_recovery
@@ -24,7 +27,8 @@ NOTICE_RETENTION = timedelta(days=7)
 
 def binding_is_current(outbox, preference):
     """Recheck the source generation and receiver revision immediately before send."""
-    if uses_go_history(preference.project):
+    if (uses_go_history(preference.project)
+            or not ProjectAlertChannelMode.objects.filter(project_id=outbox.project_id).exists()):
         return False
     notice = DjangoDestinationRecoveryNotice.objects.select_related("destination").filter(
         pk=outbox.django_notice_id, destination_id=outbox.destination_id,
@@ -73,23 +77,19 @@ def run_django_recovery_batch(project_id, *, after=0):
 
 
 def prune_django_recovery_notice_batch(*, now=None):
-    """Remove one bounded batch of old unreserved or settled notices.
+    """Remove one bounded batch past retention, except work with a live send lease.
 
-    Retain all rows still pending or leased. A future scheduler must reconcile
-    expired sends before retrying historical cleanup.
+    Notices over the retention horizon cannot pass the much shorter send-age
+    gate, even if dispatch races this cleanup.
     """
     if now is None:
         now = timezone.now()
-    statuses = (
-        FailureAlertOutbox.Status.SENT, FailureAlertOutbox.Status.SUPPRESSED,
-        FailureAlertOutbox.Status.EXHAUSTED,
-    )
-    from django.db.models import Q
-
+    live = {"status": FailureAlertOutbox.Status.SENDING, "lease_until__gt": now}
+    parents = RecoveryAlertOutbox.objects.filter(django_notice_id=OuterRef("pk"), **live)
+    children = AlertChannelDelivery.objects.filter(recovery__django_notice_id=OuterRef("pk"), **live)
     with transaction.atomic():
         ids = list(DjangoDestinationRecoveryNotice.objects.filter(
-            Q(recoveryalertoutbox__isnull=True) | Q(recoveryalertoutbox__status__in=statuses),
-            observed_at__lt=now - NOTICE_RETENTION,
+            ~Exists(parents), ~Exists(children), observed_at__lt=now - NOTICE_RETENTION,
         ).order_by("observed_at", "pk").select_for_update(
             of=("self",), skip_locked=True,
         ).values_list("pk", flat=True)[:MAX_BATCH])

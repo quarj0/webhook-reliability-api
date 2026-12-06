@@ -4,6 +4,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Queue
 from unittest.mock import patch
@@ -22,6 +23,7 @@ from apps.alerts.django_recovery_dispatch import (
 from apps.alerts.django_recovery_reservations import reserve_django_recovery
 from apps.alerts.recovery_tasks import deliver_recovery_alerts
 from apps.alerts.models import (
+    AlertChannelDelivery,
     DjangoDestinationRecoveryNotice,
     DjangoDestinationRecoveryState,
     DjangoRecoveryAuthority,
@@ -265,6 +267,22 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         send.assert_not_called()
         self.assertEqual(calls, 2)
         self.assertEqual(RecoveryAlertOutbox.objects.get().status, "suppressed")
+
+    def test_retention_holds_live_claim_and_removes_expired_pending_source(self):
+        preference, notice = self.make_private_recovery()
+        self.enable_fixture_fanout(preference)
+        self.assertIsNotNone(reserve_django_recovery(notice.pk))
+        child = AlertChannelDelivery.objects.get()
+        future = timezone.now() + NOTICE_RETENTION + timedelta(days=1)
+        child.status = "sending"
+        child.lease_until = future + timedelta(seconds=30)
+        child.save(update_fields=["status", "lease_until"])
+        self.assertEqual(prune_django_recovery_notice_batch(now=future), 1)
+        self.assertTrue(DjangoDestinationRecoveryNotice.objects.filter(pk=notice.pk).exists())
+        self.assertEqual(
+            prune_django_recovery_notice_batch(now=future + timedelta(minutes=1)), 1,
+        )
+        self.assertFalse(RecoveryAlertOutbox.objects.exists())
 
     def make_event(self):
         return Event.objects.create(
