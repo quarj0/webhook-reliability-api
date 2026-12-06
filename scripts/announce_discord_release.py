@@ -33,7 +33,8 @@ def notice(env, send=request):
     webhook = env.get("DISCORD_RELEASE_WEBHOOK_URL", "")
     if not webhook:
         return "skipped: Discord webhook secret is not configured"
-    if not re.fullmatch(r"https://discord\.com/api/(?:v[0-9]+/)?webhooks/[0-9]+/[A-Za-z0-9_-]+", webhook):
+    pattern = r"https://discord\.com/api/(?:v[0-9]+/)?webhooks/[0-9]+/[A-Za-z0-9_-]+"
+    if not re.fullmatch(pattern, webhook):
         raise ValueError("invalid Discord webhook URL")
     name, version, registry, tag, install, link = (
         env[k] for k in ("PACKAGE_NAME", "PACKAGE_VERSION", "PACKAGE_REGISTRY",
@@ -56,7 +57,8 @@ def notice(env, send=request):
 
     api = f"{env['GITHUB_API_URL']}/repos/{env['GITHUB_REPOSITORY']}"
     auth = {"Authorization": f"Bearer {env['GH_TOKEN']}", "Accept": "application/vnd.github+json"}
-    status, release = send("GET", f"{api}/releases/tags/{quote(tag, safe='')}", auth, read_json=True)
+    release_url = f"{api}/releases/tags/{quote(tag, safe='')}"
+    status, release = send("GET", release_url, auth, read_json=True)
     if (status != 200 or release.get("tag_name") != tag or release.get("draft")
             or not release.get("published_at")):
         raise RuntimeError("published GitHub release metadata unavailable")
