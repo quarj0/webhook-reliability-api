@@ -125,6 +125,9 @@ test("dashboard billing shows purchase controls without promotional plan offers"
   expect(billing).not.toContain("plan.description");
   expect(billing).toContain('code !== "free"');
   expect(billing).toContain("Buy credits");
+  expect(billing).toContain('!(activeTeam && code === "flex")');
+  expect(billing).toContain('if (activeTeam && (plan === "team" || plan === "flex")) return;');
+  expect(billing).toContain("Flex event credits are a separate plan, not a Team top-up.");
   expect(billing).toContain("Renew Team");
   expect(billing).toContain('? "Current plan"');
   expect(billing).toContain('(code === "team" && activeTeam)');

@@ -130,7 +130,10 @@ function BillingManagerContent({
     : null;
   const nextWorkspacePlan = workspaceTeam?.next_plan === "flex" ? "Flex" : "Free";
   const workspaceRenewalPanel = workspaceTeam?.active || workspaceTeam?.renewal_configured;
-  const offers = Object.entries(initial.plans).filter(([code]) => code !== "free");
+  // Flex event credits currently use a Flex plan checkout, not a Team add-on.
+  const offers = Object.entries(initial.plans).filter(([code]) =>
+    code !== "free" && !(activeTeam && code === "flex"),
+  );
   const renewalPending = subscription.renewal_pending === true;
   const renewalEnabled = subscription.auto_renew === true;
   const consentPending = subscription.renewal_consent_pending === true;
@@ -183,7 +186,7 @@ function BillingManagerContent({
   }
   async function checkout(plan: string) {
     if (busy || checkoutPending.current || renewalPending || quoteStale || !quoteVerified) return;
-    if (plan === "team" && activeTeam) return;
+    if (activeTeam && (plan === "team" || plan === "flex")) return;
     const offer = initial.plans[plan];
     if (!offer) return;
     const renew = plan === "team" && canOptIn && optIn;
@@ -542,7 +545,10 @@ function BillingManagerContent({
       )}
       <section className="workspace-card" aria-labelledby="plan-heading">
         <div className="workspace-card-head">
-          <h2 id="plan-heading">Upgrade</h2>
+          <h2 id="plan-heading">{activeTeam ? "Your plan" : "Upgrade"}</h2>
+          {activeTeam && initial.plans.flex && (
+            <p>Flex event credits are a separate plan, not a Team top-up.</p>
+          )}
         </div>
         <div className="billing-display-settings">
           <CurrencyControls />
