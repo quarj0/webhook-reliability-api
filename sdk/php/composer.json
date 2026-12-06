@@ -2,7 +2,7 @@
   "name": "hookstride/php",
   "description": "Send events to Hookstride and verify signed webhook deliveries from PHP.",
   "type": "library",
-  "license": "proprietary",
+  "license": "MIT",
   "require": {
     "php": ">=8.2",
     "ext-curl": "*"

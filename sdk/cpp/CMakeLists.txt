@@ -30,6 +30,7 @@ endif()
 set(config_dir "${CMAKE_INSTALL_LIBDIR}/cmake/hookstride")
 install(TARGETS hookstride EXPORT hookstride-targets)
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(EXPORT hookstride-targets NAMESPACE hookstride:: DESTINATION "${config_dir}")
 configure_package_config_file(cmake/hookstride-config.cmake.in
   "${CMAKE_CURRENT_BINARY_DIR}/hookstride-config.cmake" INSTALL_DESTINATION "${config_dir}")

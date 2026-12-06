@@ -7,9 +7,9 @@ Gem::Specification.new do |spec|
   spec.description = "Server-side Ruby client and webhook signature verifier for Hookstride."
   spec.authors = ["Hookstride"]
   spec.homepage = "https://hookstride.com"
-  spec.license = "Nonstandard"
+  spec.license = "MIT"
   spec.required_ruby_version = ">= 3.2"
-  spec.files = %w[README.md lib/hookstride.rb lib/hookstride/client.rb lib/hookstride/verifier.rb]
+  spec.files = %w[LICENSE README.md lib/hookstride.rb lib/hookstride/client.rb lib/hookstride/verifier.rb]
   spec.require_paths = ["lib"]
   spec.metadata["allowed_push_host"] = "https://unpublished.invalid"
 end

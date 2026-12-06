@@ -5,7 +5,8 @@ edition = "2021"
 publish = false
 description = "Submit Hookstride events and verify signed webhook deliveries"
 readme = "README.md"
-include = ["src/**", "tests/**", "README.md"]
+license = "MIT"
+include = ["src/**", "tests/**", "README.md", "LICENSE"]
 
 [dependencies]
 hmac = "0.12"
