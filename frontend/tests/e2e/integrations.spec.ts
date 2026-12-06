@@ -137,3 +137,18 @@ test("public Shopify setup points to project availability and its generated URL"
     );
   }
 });
+
+test("production integration cards point to the documented API operations", async ({ page }) => {
+  await page.goto("/integrations");
+  const routing = page.getByRole("region", { name: "Routing and delivery formats" });
+  for (const [heading, link, operation] of [
+    ["Atomic outbound fan-out", /Fan-out API/, "endpoint-post-api-v1-events-fanout"],
+    ["Destination authentication", /Inspect delivery settings/, "endpoint-get-api-v1-destinations-id-delivery"],
+  ] as const) {
+    await expect(routing.getByRole("heading", { name: heading })).toBeVisible();
+    await expect(routing.getByRole("link", { name: link })).toHaveAttribute("href", "/docs/reference#" + operation);
+  }
+  await page.goto("/docs/reference");
+  await expect(page.locator("#endpoint-post-api-v1-events-fanout")).toHaveCount(1);
+  await expect(page.locator("#endpoint-get-api-v1-destinations-id-delivery")).toHaveCount(1);
+});
