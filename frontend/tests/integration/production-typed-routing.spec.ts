@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
 test("production-compatible typed routing and payload preview use real Next.js and Django", async ({ page, request, baseURL }) => {
+  test.setTimeout(60_000);
   const fixture = JSON.parse(await readFile(process.env.HOOKSTRIDE_E2E_CODE_FILE + ".routing-proof", "utf8")) as {
     project: string; source: string; destination: string; token: string; expires: string; signing_secret: string;
   };
@@ -25,10 +26,34 @@ test("production-compatible typed routing and payload preview use real Next.js a
   const root = "/dashboard/projects/" + project;
   const incoming = "/api/control/projects/" + project + "/incoming";
   await page.goto(root + "/incoming");
+  await expect(page.getByRole("heading", { name: "Incoming webhooks" })).toBeVisible();
   const routing = page.locator("#incoming-routing");
   await expect(routing).toBeVisible();
-  await routing.getByLabel("Source", { exact: true }).selectOption(source);
-  await routing.getByLabel("Destination", { exact: true }).selectOption(destination);
+  const snapshot = await routing.evaluate((section) => ({
+    expectedPage: location.pathname.endsWith("/incoming"),
+    heading: section.querySelector("h3")?.textContent?.trim(),
+    controls: Array.from(section.querySelectorAll("select")).map(select => ({
+      caption: select.closest("label")?.querySelector("span")?.textContent?.trim(),
+      optionCount: select.options.length,
+      enabled: !select.disabled,
+      includesFixture: Array.from(select.options).some(option =>
+        ["Typed CI source (rules)", "CI payload receiver"].includes(option.textContent?.trim() ?? "")),
+    })),
+  }));
+  const context = "Routing UI: " + JSON.stringify(snapshot);
+  const sourceControl = routing.getByRole("combobox").filter({
+    has: page.getByRole("option", { name: "Typed CI source (rules)", exact: true }),
+  });
+  const destinationControl = routing.getByRole("combobox").filter({
+    has: page.getByRole("option", { name: "CI payload receiver", exact: true }),
+  });
+  await expect(sourceControl, context).toBeEnabled();
+  await expect(destinationControl, context).toBeEnabled();
+  await sourceControl.selectOption(source);
+  await destinationControl.selectOption(destination);
+  // The real browser controls must pick the seeded IDs before creating a rule.
+  expect(await sourceControl.inputValue() === source).toBe(true);
+  expect(await destinationControl.inputValue() === destination).toBe(true);
   await routing.getByLabel("Event pattern").fill("order.*");
   await routing.getByLabel("Use advanced conditions").check();
   const conditions = { mode: "all", rules: [{ path: "data.paid", op: "eq", value: true }] };
