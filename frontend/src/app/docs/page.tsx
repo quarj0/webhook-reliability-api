@@ -240,7 +240,7 @@ export default async function DocsPage() {
             </p>
           </section>
           <section className="doc-section" id="quickstart">
-            <SectionHead kicker="GET STARTED" title="Integrate in three steps">
+            <SectionHead kicker="GET STARTED" title="Send your first signed webhook">
               The core flow for sending your first signed webhook. You own the
               receiver and its business logic.
             </SectionHead>
@@ -259,8 +259,8 @@ export default async function DocsPage() {
                 <div className="step-icon">↗</div>
                 <h3>Add a destination</h3>
                 <p>
-                  Create or choose a POST receiver (not your homepage), then
-                  enter its public URL.
+                  Add a public HTTPS POST receiver you control in Destinations.
+                  Copy its destination ID and save its signing secret on the receiver.
                 </p>
                 <Link href="/dashboard">
                   Add your URL <span aria-hidden="true">→</span>
@@ -271,13 +271,40 @@ export default async function DocsPage() {
                 <div className="step-icon">⌘</div>
                 <h3>Generate a key &amp; send</h3>
                 <p>
-                  Copy your API key, then send your first event with one
-                  request.
+                  Create a delivery API key for the same project. Set
+                  <code> HOOKSTRIDE_API_KEY</code> in your terminal from your
+                  secret store; don’t paste its value into the command below.
                 </p>
                 <Link href="/dashboard">
                   Get your key <span aria-hidden="true">→</span>
                 </Link>
               </article>
+            </div>
+            <div className="info-card">
+              <h3>Send a test event with cURL</h3>
+              <p>
+                Replace <code>DESTINATION_UUID</code> with the ID you copied.
+                Use a <strong>project delivery API key</strong> to send, not a
+                Control API token. The <strong>destination signing secret</strong> stays
+                with your receiver; use it to{" "}
+                <a href="#receive-webhooks">verify the signature</a> on the raw request body.
+              </p>
+              <CodeBlock id="guide-quickstart-curl">
+                {productionExample("guide-send-curl", baseUrl)}
+              </CodeBlock>
+              <h3>Confirm delivery</h3>
+              <p>
+                An event ID in the API response means Hookstride accepted the
+                event. In <Link href="/dashboard">Delivery Logs</Link>, open that
+                event. A successful receipt shows <strong>Delivered</strong>{" "}
+                and an HTTP 2xx attempt (for example, HTTP 200).
+              </p>
+              <p>
+                If it’s pending, give it time; don’t send it again just to check.
+                If it fails, open the attempt for the receiver’s HTTP status.
+                Check that your URL accepts POST requests and that the receiver
+                uses this destination’s signing secret.
+              </p>
             </div>
           </section>
           <section className="doc-section" id="cli-console">

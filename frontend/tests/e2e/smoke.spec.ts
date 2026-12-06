@@ -540,12 +540,12 @@ test("Frontend: passwordless screen reproduces content and registration flow", a
   ).toBeVisible();
 });
 
-test("Frontend: full documentation and original quickstart appear on one page", async ({
+test("Frontend: full documentation and signed webhook quickstart appear on one page", async ({
   page,
 }) => {
   await page.goto("/docs");
   await expect(
-    page.getByRole("heading", { name: "Integrate in three steps" }),
+    page.getByRole("heading", { name: "Send your first signed webhook" }),
   ).toBeVisible();
   await expect(page.locator("#quickstart .step")).toHaveCount(3);
   await expect(page.locator("#quickstart .step").first()).toContainText(
