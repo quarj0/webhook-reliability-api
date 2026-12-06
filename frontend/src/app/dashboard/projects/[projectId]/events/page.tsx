@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { destinationReachabilityCapabilities } from "@/lib/destination-reachability";
 import { Suspense } from "react";
 
 import { ActivityResults } from "@/components/activity-results";
@@ -181,7 +182,7 @@ export default async function EventsPage({
       {canExport && (
         <ActivityDestinationSetup
           projectId={projectId}
-          reachabilityRequired={project.destination_reachability}
+          {...destinationReachabilityCapabilities(project)}
         />
       )}
     </div>
