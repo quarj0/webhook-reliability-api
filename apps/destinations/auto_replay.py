@@ -5,7 +5,6 @@ from django.db.models import Q
 from apps.billing.workspace_entitlements import effective_resource_plan, workspace_entitlement
 from apps.events.go_history import uses_go_history
 
-
 AUTO_REPLAY_PLANS = frozenset({"flex", "team"})
 
 
