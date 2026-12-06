@@ -40,7 +40,9 @@ def available_channels(project):
         return []
     return [
         kind for kind in KINDS
-        if plan in getattr(settings, f"HOOKSTRIDE_{kind.upper()}_ALERT_PLANS", ())
+        if plan in getattr(
+            settings, f"HOOKSTRIDE_{kind.upper()}_ALERT_PLANS", FEATURE_PLANS[PLAN_FEATURES[kind]],
+        )
         and (
             not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED
             or plan in FEATURE_PLANS[PLAN_FEATURES[kind]]

@@ -48,15 +48,18 @@ FEATURE_PLANS = {
 
 
 def plan_resource_limits(resource, setting_suffix):
-    limits = {
-        plan: getattr(settings, f"HOOKSTRIDE_{plan.upper()}_{setting_suffix}", None)
-        for plan in RESOURCE_LIMITS
-    }
-    if not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
-        return limits
-    for plan, configured in limits.items():
-        approved = RESOURCE_LIMITS[plan][resource]
-        limits[plan] = approved if configured is None else min(approved, configured)
+    # Product defaults are not deployment variables. Explicit Django settings
+    # remain usable by isolated policy regression fixtures.
+    limits = {}
+    for plan, resources in RESOURCE_LIMITS.items():
+        approved = resources[resource]
+        configured = getattr(settings, f"HOOKSTRIDE_{plan.upper()}_{setting_suffix}", None)
+        if configured is None:
+            limits[plan] = approved
+        elif settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
+            limits[plan] = min(approved, configured)
+        else:
+            limits[plan] = configured
     return limits
 
 

@@ -8,6 +8,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.billing.plan_policy import RESOURCE_LIMITS
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import Account, Endpoint, Event, Project
@@ -218,14 +219,14 @@ class DestinationManagementAPITests(TestCase):
         other_url = f"/control/v1/projects/{self.staging.pk}/destinations/"
         self.assertEqual(self.client.post(other_url, payload, format="json").status_code, 201)
 
-    @override_settings(HOOKSTRIDE_FREE_ACTIVE_DESTINATION_LIMIT=None,
-                       HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=None,
-                       HOOKSTRIDE_FLEX_ACTIVE_DESTINATION_LIMIT=None)
-    def test_unconfigured_capacity_preserves_legacy_list_contract(self):
+    def test_destination_list_reports_plan_capacity_without_deployment_override(self):
         response = self.client.get(f"/control/v1/projects/{self.project.pk}/destinations/")
         self.assertEqual(response.status_code, 200)
-        self.assertNotIn("X-Hookstride-Active-Destination-Limit", response)
-        self.assertNotIn("X-Hookstride-Active-Destination-Count", response)
+        self.assertEqual(
+            response["X-Hookstride-Active-Destination-Limit"],
+            str(RESOURCE_LIMITS["free"]["active_destinations"]),
+        )
+        self.assertEqual(response["X-Hookstride-Active-Destination-Count"], "1")
 
     @override_settings(
         HOOKSTRIDE_FREE_ACTIVE_DESTINATION_LIMIT=None,
