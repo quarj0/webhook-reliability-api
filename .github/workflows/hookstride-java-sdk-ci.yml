@@ -1,0 +1,44 @@
+name: Hookstride Java SDK checks
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - "sdk/java/**"
+      - ".github/workflows/hookstride-java-sdk-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ["17", "21"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Run offline contract fixtures and package SDK
+        working-directory: sdk/java
+        run: mvn --batch-mode --no-transfer-progress verify
+      - name: Compile and run an external consumer of the packaged jar
+        working-directory: sdk/java
+        run: |
+          set -euo pipefail
+          mvn --batch-mode --no-transfer-progress org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath -DincludeScope=runtime -Dmdep.outputFile=target/runtime-classpath
+          classpath="target/hookstride-java-0.1.0-SNAPSHOT.jar:$(cat target/runtime-classpath)"
+          javac --release 17 -encoding UTF-8 -cp "$classpath" -d target consumer/ConsumerSmoke.java
+          java -cp "$classpath:target" ConsumerSmoke
