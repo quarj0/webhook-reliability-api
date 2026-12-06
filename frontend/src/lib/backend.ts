@@ -37,7 +37,9 @@ export function fetchPublicBillingCatalog(): Promise<Response> {
     method: "GET",
     headers: { Accept: "application/json" },
     cache: "no-store",
-    redirect: "error",
+    // Older Workers compatibility dates reject "error" before sending.
+    // The relay rejects every non-200 response and never follows Location.
+    redirect: "manual",
     signal: AbortSignal.timeout(4_000),
   });
 }
