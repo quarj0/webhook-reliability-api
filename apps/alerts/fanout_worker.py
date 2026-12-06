@@ -76,6 +76,9 @@ def _authorize(delivery, parent):
         return None
 
     if recovery:
+        # The existing Go sender never processes Django reservations.
+        if parent.django_notice_id is not None:
+            return None
         if (not available(pref.project) or pref.enabled_at is None
                 or parent.observed_at < pref.enabled_at
                 or parent.observed_at < timezone.now() - MAX_NOTICE_AGE
@@ -139,8 +142,10 @@ def dispatch_due(*, recovery_project_id=None):
     now = timezone.now()
     due = Q(status=Status.PENDING) & (Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
     stale = Q(status=Status.SENDING) & (Q(lease_until__isnull=True) | Q(lease_until__lte=now))
-    selection = ({"recovery__project_id": recovery_project_id} if recovery_project_id
-                 else {"failure__isnull": False})
+    selection = (
+        {"recovery__project_id": recovery_project_id, "recovery__django_notice__isnull": True}
+        if recovery_project_id else {"failure__isnull": False}
+    )
     ids = list(AlertChannelDelivery.objects.filter(due | stale, **selection)
                .order_by("created_at", "id").values_list("id", flat=True)[:MAX_BATCH])
     parent_model = RecoveryAlertOutbox if recovery_project_id else FailureAlertOutbox
