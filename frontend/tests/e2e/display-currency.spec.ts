@@ -4,6 +4,25 @@ const feed = {
   rates: { USD: 0.08, EUR: 0.07, updatedAt: "2026-11-11T00:00:00Z" },
 };
 
+const legacyCatalog = {
+  schema_version: 1,
+  currency: "GHS",
+  free: { monthly_event_quota: 1_000 },
+  team: { amount_minor: 9_900, monthly_event_quota: 100_000, period_days: 30 },
+  flex: { amount_minor: 3_000, credits_per_purchase: 10_000 },
+};
+
+const revisedCatalog = {
+  ...legacyCatalog,
+  free: { monthly_event_quota: 50_000 },
+  team: { amount_minor: 19_900, monthly_event_quota: 250_000, period_days: 30 },
+  flex: { amount_minor: 3_000, credits_per_purchase: 25_000 },
+};
+
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/public-billing-catalog", (route) => route.fulfill({ json: revisedCatalog }));
+});
+
 test("pricing defaults to USD estimates and loads rates without location lookup", async ({
   page,
 }) => {
@@ -192,4 +211,48 @@ test("pricing anchor clears the header and price units stay adjacent in each cur
       }
     }
   }
+});
+
+test("public prices and allowances change together only when the backend supplies a valid catalog", async ({ page }) => {
+  let current = legacyCatalog;
+  await page.route("**/api/public-billing-catalog", (route) => route.fulfill({ json: current }));
+  await page.addInitScript(() => localStorage.setItem("hookstride:display-currency:v1", "GHS"));
+  await page.goto("/#pricing");
+  const pricing = page.locator("#pricing");
+  await expect(pricing.getByText("GHS 99.00", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("100,000 event units / 30-day period", { exact: true })).toBeVisible();
+  current = revisedCatalog;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(pricing.getByText("GHS 199.00", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("50,000 event units / calendar month", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("250,000 event units / 30-day period", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("25,000 prepaid event credits", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("GHS 30.00", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("GHS 99.00", { exact: true })).toHaveCount(0);
+  await expect(pricing.getByText("10,000 prepaid event credits", { exact: true })).toHaveCount(0);
+});
+
+test("a missing or invalid active catalog cannot leave a stale public price visible", async ({ page }) => {
+  const note = "See Billing for verified prices and allowances.";
+  await page.addInitScript(() => localStorage.setItem("hookstride:display-currency:v1", "GHS"));
+  await page.goto("/#pricing");
+  const pricing = page.locator("#pricing");
+  await expect(pricing.getByText("GHS 199.00", { exact: true })).toBeVisible();
+  await page.route("**/api/public-billing-catalog", (route) => route.fulfill({
+    status: 503,
+    json: { detail: "Public pricing is unavailable." },
+  }));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(pricing.getByText(note, { exact: false })).toBeVisible();
+  await expect(pricing.getByText(/GHS (?:99|199|30)\.00/)).toHaveCount(0);
+  await expect(pricing.getByText(/\d,\d{3} (?:event units|prepaid event credits)/)).toHaveCount(0);
+  await page.route("**/api/public-billing-catalog", (route) => route.fulfill({
+    json: { ...legacyCatalog, currency: "USD" },
+  }));
+  await page.reload();
+  await expect(pricing.getByText(note, { exact: false })).toBeVisible();
+  await expect(pricing.getByText(/GHS (?:99|199|30)\.00/)).toHaveCount(0);
+  await expect(pricing.getByRole("region", { name: "Monitoring and recovery" })).toBeHidden();
+  await pricing.getByText("Compare plan features", { exact: true }).click();
+  await expect(pricing.getByRole("region", { name: "Monitoring and recovery" })).toBeVisible();
 });
