@@ -110,23 +110,23 @@ export function ActivityAttempts({
       {result.rows.length === 0 ? (
         <p className="workspace-empty">{result.unavailable ? "Attempt history unavailable for this batch." : "No attempts in this delivery batch."}</p>
       ) : (
-        <div className="inspector-table-scroll">
-          <table className="inspector-table">
-            <thead>
-              <tr>
-                <th scope="col">Time (UTC)</th>
-                <th scope="col">Event</th>
-                <th scope="col">Attempt</th>
-                <th scope="col">HTTP</th>
-                <th scope="col">Timing</th>
-                <th scope="col">Outcome</th>
+        <div className="inspector-table-scroll inspector-records-scroll">
+          <table className="inspector-table inspector-record-table" role="table" aria-label="Attempt records">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Time (UTC)</th>
+                <th scope="col" role="columnheader">Event</th>
+                <th scope="col" role="columnheader">Attempt</th>
+                <th scope="col" role="columnheader">HTTP</th>
+                <th scope="col" role="columnheader">Timing</th>
+                <th scope="col" role="columnheader">Outcome</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {result.rows.map((attempt) => (
-                <tr key={attempt.eventId + ":" + attempt.attempt_number}>
-                  <td>{inspectorTime(attempt.created_at)}</td>
-                  <td>
+                <tr role="row" key={attempt.eventId + ":" + attempt.attempt_number}>
+                  <td role="cell" data-field="time"><span className="inspector-cell-label" aria-hidden="true">Time (UTC)</span>{inspectorTime(attempt.created_at)}</td>
+                  <td role="cell" data-field="event">
                     <button
                       type="button"
                       className="inspector-row-link"
@@ -137,10 +137,11 @@ export function ActivityAttempts({
                       {attempt.eventType}
                     </button>
                   </td>
-                  <td>{attempt.attempt_number}</td>
-                  <td>{attempt.status_code ?? "—"}</td>
-                  <td title={attempt.timingLabel}>{attempt.duration} <small>{attempt.timingLabel}</small></td>
-                  <td>
+                  <td role="cell" data-field="attempts"><span className="inspector-cell-label" aria-hidden="true">Attempt</span>{attempt.attempt_number}</td>
+                  <td role="cell" data-field="status"><span className="inspector-cell-label" aria-hidden="true">HTTP</span>{attempt.status_code ?? "—"}</td>
+                  <td role="cell" data-field="duration" title={attempt.timingLabel}><span className="inspector-cell-label" aria-hidden="true">Timing</span>{attempt.duration} <small>{attempt.timingLabel}</small></td>
+                  <td role="cell" data-field="outcome">
+                    <span className="inspector-cell-label" aria-hidden="true">Outcome</span>
                     {attempt.error ||
                       (attempt.status_code
                         ? "HTTP " + attempt.status_code

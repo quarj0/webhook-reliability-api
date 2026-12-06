@@ -929,6 +929,35 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const detail = page
     .getByRole("link", { name: /View delivery details for/ })
     .first();
+  const firstDeliveryRow = page.getByRole("table", { name: "Delivery records" }).getByRole("row").nth(1);
+  const eventCell = firstDeliveryRow.locator('[data-field="event"]');
+  const statusText = firstDeliveryRow.locator(".activity-status");
+  const originalLogTheme = await page.locator("html").getAttribute("data-theme");
+  const originalEventName = await detail.textContent();
+  const longEventName = "routing.typed.qa." + "unbroken".repeat(13);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(statusText).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      if (width > 390) continue;
+      // Keep the real Django/Next row and link; stress its layout with a worst-case unbroken name.
+      await detail.evaluate((link, name) => { link.textContent = name; }, longEventName);
+      await expect(detail).toHaveText(longEventName);
+      await expect(eventCell).toHaveCSS("grid-column-start", "1");
+      await expect(eventCell).toHaveCSS("grid-column-end", "-1");
+      await expect(firstDeliveryRow.locator('[data-field="destination"]')).toBeVisible();
+      expect(await firstDeliveryRow.evaluate((row) => {
+        const href = row.querySelector("a")!;
+        return href.scrollWidth <= href.clientWidth + 1 &&
+          row.scrollWidth <= row.clientWidth + 1 &&
+          document.documentElement.scrollWidth <= innerWidth + 3;
+      })).toBe(true);
+    }
+  }
+  await detail.evaluate((link, text) => { link.textContent = text; }, originalEventName);
+  await page.evaluate((value) => { document.documentElement.dataset.theme = value ?? "light"; }, originalLogTheme);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await detail.click();
   const inspector = page.getByRole("dialog");
   await inspector
