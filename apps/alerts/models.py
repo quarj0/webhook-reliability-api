@@ -3,7 +3,7 @@ import uuid
 from django.conf import settings
 from django.db import models
 
-from apps.webhooks.models import Account, Event, Project
+from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 
 
 class FailureAlertPreference(models.Model):
@@ -301,3 +301,35 @@ class AlertChannelDelivery(models.Model):
         indexes = [models.Index(
             fields=["status", "next_attempt_at"], name="alert_channel_delivery_due",
         )]
+
+class DjangoDestinationRecoveryState(models.Model):
+    """Private outcome fold for deliveries owned by the Django worker."""
+
+    destination = models.OneToOneField(
+        Endpoint, primary_key=True, on_delete=models.CASCADE,
+    )
+    destination_version = models.DateTimeField()
+    latest_result_at = models.DateTimeField(null=True, blank=True)
+    recent_unavailable = models.PositiveSmallIntegerField(default=0)
+    outage_open = models.BooleanField(default=False)
+
+
+class DjangoDestinationRecoveryNotice(models.Model):
+    """An observation, not a circuit transition or a notification."""
+
+    class Kind(models.TextChoices):
+        DESTINATION_UNAVAILABLE = "destination_unavailable"
+        DELIVERY_RECOVERED = "delivery_recovered"
+
+    attempt = models.OneToOneField(DeliveryAttempt, on_delete=models.CASCADE)
+    destination = models.ForeignKey(Endpoint, on_delete=models.CASCADE)
+    destination_version = models.DateTimeField()
+    observed_at = models.DateTimeField()
+    kind = models.CharField(max_length=24, choices=Kind.choices)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["destination", "observed_at"], name="alert_django_recovery_dest_at",
+            ),
+        ]

@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import math
 import time
 import uuid
@@ -10,10 +11,11 @@ import httpx
 from celery import shared_task
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.alerts import django_recovery_observations
 from apps.ingress.delivery_contracts import InvalidDeliveryContract, render_body
 from apps.ingress.models import EndpointDeliveryContract, EventDeliverySnapshot
 
@@ -22,6 +24,8 @@ from .models import DeliveryAttempt, Event
 from .payloads import validate_event_type
 from .security import validate_public_webhook_url
 from .usage import record_delivery_attempt, record_terminal_event
+
+logger = logging.getLogger(__name__)
 
 RETRYABLE_STATUS_CODES = {408, 409, 425, 429}
 MAX_RETRY_AFTER_SECONDS = 24 * 60 * 60
@@ -144,6 +148,7 @@ def deliver_event(self, event_id: str) -> None:
     retry_countdown = None
     attempt_number = None
     endpoint_url = None
+    destination_version = None
     project_id = None
     body = None
     headers = None
@@ -263,6 +268,7 @@ def deliver_event(self, event_id: str) -> None:
                 elif snapshot is not None and snapshot.auth_mode == "api_key":
                     headers["X-Api-Key"] = credential
                 endpoint_url = event.endpoint.url
+                destination_version = event.endpoint.updated_at
                 project_id = event.endpoint.project_id
                 event.status = Event.Status.DELIVERING
                 event.next_attempt_at = None
@@ -294,6 +300,8 @@ def deliver_event(self, event_id: str) -> None:
     error = ""
     retryable = True
     retry_after = None
+    collect_recovery = django_recovery_observations.collection_active(project_id)
+    trusted_response = False
 
     try:
         # The isolated worker may not have external DNS. The hardened Squid
@@ -315,6 +323,9 @@ def deliver_event(self, event_id: str) -> None:
         ) as response:
             receiver_response_ms = max(0, round((time.monotonic() - receiver_started) * 1000))
             status_code = response.status_code
+            trusted_response = collect_recovery and not any(
+                name in response.headers for name in ("x-squid-error", "proxy-status")
+            )
             response_headers = safe_headers(response.headers, response=True)
             if not 200 <= response.status_code < 300:
                 error = f"Destination returned HTTP {response.status_code}."
@@ -335,6 +346,9 @@ def deliver_event(self, event_id: str) -> None:
 
     duration_ms = max(0, int((time.monotonic() - started) * 1000))
     succeeded = status_code is not None and 200 <= status_code < 300 and not error
+    observed_at = (
+        timezone.now() if trusted_response and (succeeded or status_code == 503) else None
+    )
     countdown = None
 
     with transaction.atomic():
@@ -345,7 +359,7 @@ def deliver_event(self, event_id: str) -> None:
         if event.delivery_lease_id != lease_id:
             return
 
-        DeliveryAttempt.objects.create(
+        attempt = DeliveryAttempt.objects.create(
             event=event,
             attempt_number=attempt_number,
             status_code=status_code,
@@ -360,6 +374,17 @@ def deliver_event(self, event_id: str) -> None:
             response_body=safe_body(response_body),
             error=safe_text(error),
         )
+        if observed_at is not None:
+            try:
+                with transaction.atomic():
+                    django_recovery_observations.record_receiver_outcome(
+                        attempt=attempt, destination_id=event.endpoint_id,
+                        destination_version=destination_version, observed_at=observed_at,
+                        unavailable=not succeeded,
+                    )
+            except DatabaseError:
+                # Advisory notices must never undo a successful delivery write.
+                logger.warning("Django recovery observation deferred")
         record_delivery_attempt(project_id)
         event.attempt_count = attempt_number
         event.delivery_lease_id = None
