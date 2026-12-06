@@ -112,6 +112,9 @@ export default function HomePage() {
                 <p>
                   Bring your existing HTTPS receivers and manage where your
                   events go. Each destination receives verifiable requests.
+                  Where enabled, choose a{" "}
+                  <a href="/integrations#payload-formats">destination payload format</a>:
+                  an envelope, original JSON, or selected fields.
                 </p>
                 <a className="text-link" href="/docs#receive-webhooks">
                   Build your receiver →
