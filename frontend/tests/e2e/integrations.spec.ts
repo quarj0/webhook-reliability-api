@@ -42,7 +42,9 @@ test("public integration guide accurately presents available providers and limit
   await expect(
     page.getByRole("heading", { name: /Incoming signature verification/ }),
   ).toBeVisible();
-  await expect(page.getByText(/not supported/i)).toBeVisible();
+  const routing = page.getByRole("region", { name: "Routing and delivery formats" });
+  await expect(routing.getByText(/Field maps use JSON fields and fixed values rather than scripts/i)).toBeVisible();
+  await expect(routing.getByText(/outgoing signature is separate from the upstream provider['’]s signature/i)).toBeVisible();
   await expect(page.getByText(/Multiple matching rules/)).toBeVisible();
   const features = page.locator(".integration-feature-list > div");
   await expect(features).toHaveCount(7);

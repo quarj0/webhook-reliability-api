@@ -76,6 +76,12 @@ export default function HowPage() {
               logic.{" "}
               <a href="/integrations">Explore integrations and routing →</a>
             </p>
+            <p>
+              When a destination supports delivery formats, choose the standard
+              envelope, original JSON, or a field map. Hookstride signs the
+              resulting body for that destination.{" "}
+              <Link href="/docs#payload-transformation">See how payload formats work →</Link>
+            </p>
             <div
               className="explainer-flow"
               role="img"

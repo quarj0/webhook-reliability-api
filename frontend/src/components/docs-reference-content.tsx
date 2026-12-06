@@ -56,6 +56,14 @@ export async function ReferenceContent({
             <p className="muted">The count represents documented HTTP method and path combinations, not internal service routes.</p>
           </div>
         </div>
+        {!embedded && (
+          <p>
+            Destination payload formats are project-dependent.{" "}
+            <Link href="/docs#payload-transformation">
+              Compare the standard envelope, original JSON and field mapping.
+            </Link>
+          </p>
+        )}
         <div className="reference-toolbar">
           <label className="search-box">
             <span aria-hidden="true">⌕</span>

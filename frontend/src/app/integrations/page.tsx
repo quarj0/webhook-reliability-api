@@ -184,11 +184,17 @@ export default function IntegrationsPage() {
                 </Link>
               </div>
               <div>
-                <h3>Destination-specific payload format</h3>
+                <h3 id="payload-formats">Payload formats and transformations</h3>
                 <p>
-                  Where delivery contracts are supported, choose a standard
-                  envelope, original JSON or bounded field mapping from event
-                  fields, payload fields and scalar constants. Where supported, preview a synthetic sample before saving without sending a webhook.
+                  Where delivery formats are enabled, choose a standard envelope,
+                  original JSON, or a field map for each destination. A field map
+                  lets you select and rename JSON fields or add fixed values.{" "}
+                  <Link href="/docs#payload-transformation">See the supported formats and setup.</Link>
+                </p>
+                <p>
+                  Original JSON preserves the event data, not the original request bytes.
+                  Hookstride signs each delivered body with the destination’s own signing secret.
+                  Where supported, preview a synthetic sample before saving without sending a webhook.
                 </p>
                 <Link href="/docs#endpoint-put-api-v1-destinations-id-delivery">
                   Delivery formats →
@@ -207,12 +213,11 @@ export default function IntegrationsPage() {
               </div>
             </div>
             <p>
-              Current limits: arbitrary scripts, transformations that run user
-              code and reproducing an upstream provider&apos;s native signature
-              are not supported. The optional outbound fan-out endpoint can
+              Field maps use JSON fields and fixed values rather than scripts.
+              Hookstride&apos;s outgoing signature is separate from the upstream
+              provider&apos;s signature. The optional outbound fan-out endpoint can
               notify multiple project destinations in one atomic submission;
-              each destination consumes one event allowance unit. Incoming
-              routing rules and field mapping remain deliberately constrained.
+              each destination consumes one event allowance unit.
               Your project determines which features and destination limits
               apply. If Shopify is available, it uses event subscriptions.
               JSON conditions are available on supported Custom connections.
