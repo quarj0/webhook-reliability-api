@@ -71,13 +71,20 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await option("USD").click();
   await expect(team.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
   await expect(flex.getByText("≈ USD 2.40", { exact: true })).toBeVisible();
-  await pricing.getByText("Compare plan limits and features", { exact: true }).click();
-  await expect(pricing.getByText(/for your active allowance, project limits/)).toBeVisible();
-  const comparison = pricing.getByRole("table", { name: "Plan terms and benefits" });
-  await expect(comparison.getByRole("row", { name: /Active projects/ }).getByRole("cell")).toHaveText(["One project", "Additional projects", "Additional projects"]);
-  await expect(comparison.getByRole("row", { name: /Billing model/ }).getByRole("cell")).toHaveText(["Monthly allowance", "Prepaid event credits", "Prepaid 30-day access"]);
-  await expect(comparison.getByRole("row", { name: /Terminal delivery history/ }).getByRole("cell")).toHaveText(["7 days", "30 days", "90 days"]);
-  await expect(comparison.getByText(/Advanced routing|advanced recovery|Slack alerts/i)).toHaveCount(0);
+  await pricing.getByText("Compare plan features", { exact: true }).click();
+  const comparison = pricing.locator("details#plan-comparison");
+  await expect(comparison.getByRole("region", { name: "Monitoring and recovery" })).toBeVisible();
+  const benefit = (name: string) => comparison.locator(".pricing-feature-row").filter({
+    has: page.getByText(name, { exact: true }),
+  });
+  await expect(benefit("Dead-letter handling (DLQ)")).toContainText("manually replay retained failures one at a time");
+  await expect(benefit("Dead-letter handling (DLQ)")).toContainText("not a separate queue");
+  await expect(benefit("Incoming routing")).toContainText("Where incoming connections are enabled");
+  await expect(benefit("Delivery alerts")).toContainText("Verified workspace owners");
+  await expect(benefit("Payload transformations")).toContainText("Where supported by the destination");
+  await expect(benefit("Team invitations")).toContainText("Flex and Team");
+  await expect(comparison.getByText(/event units \/|accepted event units|prepaid event credits|GHS 99|GHS 30/)).toHaveCount(0);
+  await expect(comparison.getByText(/typed advanced routing|Slack alerts|custom webhook alerts|30-day analytics/i)).toHaveCount(0);
   await page.getByText("About currency conversion", { exact: true }).click();
   await expect(
     page.getByText(/Reference rates dated 2026-11-11/),
@@ -143,11 +150,17 @@ test("saved GHS preference shows exact prices without a rates request", async ({
   expect(lookups).toBe(1);
 });
 
-test("the plan comparison deep link opens the actual benefits table", async ({ page }) => {
+test("the plan comparison deep link opens the grouped capability matrix without phone overflow", async ({ page }) => {
   await page.goto("/#plan-comparison");
   const comparison = page.locator("details#plan-comparison");
   await expect(comparison).toHaveAttribute("open", "");
-  await expect(comparison.getByRole("table", { name: "Plan terms and benefits" })).toBeVisible();
+  for (const title of ["Sending and delivery", "Monitoring and recovery", "Incoming connections and payloads", "Workspace access"]) {
+    await expect(comparison.getByRole("region", { name: title, exact: true })).toBeVisible();
+  }
+  for (const width of [320, 390, 768, 1366]) {
+    await page.setViewportSize({ width, height: 768 });
+    expect(await comparison.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(3);
+  }
 });
 
 
@@ -240,7 +253,7 @@ test("a missing or invalid active catalog cannot leave a stale public price visi
   await page.reload();
   await expect(pricing.getByText(note, { exact: false })).toBeVisible();
   await expect(pricing.getByText(/GHS (?:99|199|30)\.00/)).toHaveCount(0);
-  await expect(pricing.getByRole("table", { name: "Plan terms and benefits" })).toBeHidden();
-  await pricing.getByText("Compare plan limits and features", { exact: true }).click();
-  await expect(pricing.getByRole("table", { name: "Plan terms and benefits" })).toBeVisible();
+  await expect(pricing.getByRole("region", { name: "Monitoring and recovery" })).toBeHidden();
+  await pricing.getByText("Compare plan features", { exact: true }).click();
+  await expect(pricing.getByRole("region", { name: "Monitoring and recovery" })).toBeVisible();
 });
