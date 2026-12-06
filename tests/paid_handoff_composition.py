@@ -12,7 +12,6 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.go_escrow import prepare_managed_inbound_project, provision
-from apps.controlplane.go_paid_pending_publisher import publish_inactive_paid_project_shells
 from apps.events.django_admission import (
     AdmissionFreezeConflict,
     DjangoAdmissionFrozen,
@@ -20,7 +19,6 @@ from apps.events.django_admission import (
 )
 from apps.webhooks.models import UsageMonthly
 from apps.webhooks.usage import consume_event_quota
-
 from tests.test_go_workspace_escrow import WorkspaceEscrowCase
 
 
@@ -31,6 +29,8 @@ class SimulatedInterruption(Exception):
 @override_settings(GO_DELIVERY_PROJECT_ID="", GO_DASHBOARD_PROJECT_ID="")
 class ComposedPaidHandoff(WorkspaceEscrowCase):
     def test_committed_freeze_and_pending_go_fail_closed_between_databases(self):
+        from apps.controlplane.go_paid_pending_publisher import publish_inactive_paid_project_shells
+
         self.assertEqual(connection.vendor, "postgresql")
         self.assertNotEqual(connection.settings_dict["NAME"], "hookstride_data_plane_test")
         dsn = os.environ["HOOKSTRIDE_ESCROW_TEST_DATABASE_URL"]
@@ -90,13 +90,14 @@ class ComposedPaidHandoff(WorkspaceEscrowCase):
                     (self.project.pk, allocation.pk),
                 ).fetchone(), (False, worker_proof, 0))
             receipt = uuid4().hex
+            receipt_digest = hashlib.sha256(receipt.encode()).digest()
             try:
                 with target.transaction():
                     result = target.execute(
                         """SELECT accepted_event FROM hookstride_data.accept_single_event(
                             %s,%s::text,%s,%s,'fixture.handoff','{}'::jsonb
                         )""",
-                        (key_hash, str(endpoint), receipt, hashlib.sha256(receipt.encode()).digest()),
+                        (key_hash, str(endpoint), receipt, receipt_digest),
                     ).fetchone()
                     self.assertTrue(result is None or result[0] is None)
             except psycopg.DatabaseError as exc:
