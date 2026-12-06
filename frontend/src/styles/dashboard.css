@@ -307,6 +307,7 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
 .hs-usage-grid dt svg { flex-shrink: 0; color: var(--console-accent); }
 .hs-usage-grid dd { color: var(--console-text); font-size: clamp(19px, 2.3vw, 29px); font-weight: 700; line-height: 1.15; letter-spacing: -.045em; margin: 5px 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .hs-usage-grid small { display: block; font-size: 11px; margin-top: 4px; }
+.hs-usage-grid .hs-usage-count-note { color: var(--console-muted); font-weight: 400; letter-spacing: normal; line-height: 1.4; }
 .hs-usage-details { margin-top: 5px; color: var(--console-muted); }
 .hs-usage-details summary { cursor: pointer; width: fit-content; padding: 6px 0; color: var(--console-accent); font-size: 12px; font-weight: 650; }
 .hs-usage-details > div { padding: 10px 13px; border: 1px solid var(--console-border); border-radius: 8px; background: var(--console-panel); }
