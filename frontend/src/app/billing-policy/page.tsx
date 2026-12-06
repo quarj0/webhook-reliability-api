@@ -28,19 +28,19 @@ export default function BillingPolicyPage() {
       <LegalSection title="1. Available plans">
         <ul>
           <li>
-            <strong>Free:</strong> a no-charge monthly allowance, currently
-            1,000 accepted events per workspace each calendar month. One active
+            <strong>Free:</strong> a no-charge allowance of accepted events per
+            workspace, resetting each calendar month. One active
             project, 7 days of terminal delivery logs, and no team invitations.
           </li>
           <li>
             <strong>Team:</strong> a prepaid 30-day access period with a
-            fixed event allowance, currently 100,000 accepted event units
-            per workspace per paid period. Includes additional
+            fixed allowance of accepted event units per workspace per paid
+            period. Includes additional
             projects, team invitations, and 90 days of terminal delivery logs.
           </li>
           <li>
-            <strong>Flex:</strong> prepaid blocks of event credits, currently
-            10,000 credits per bundle. Unused credits carry forward while your
+            <strong>Flex:</strong> prepaid bundles of event credits. Unused
+            credits carry forward while your
             eligible Flex account remains active and are consumed when a new
             event is accepted or a replay is chargeable. The workspace shares
             its credits across projects and includes team invitations and 30
@@ -48,9 +48,9 @@ export default function BillingPolicyPage() {
           </li>
         </ul>
         <p>
-          The published default prices are GHS 99 per Team period and GHS 30 per
-          Flex bundle. These are the standard catalog settings, not a substitute
-          for checking the actual amount shown by your project at checkout. Any
+          See <Link href="/#pricing" className="underline">current pricing and allowances</Link> for
+          standard offers. Your project’s verified checkout is authoritative for
+          the amount, currency and allowance before you pay. Any
           applicable taxes, processor charges or price changes will be displayed
           before payment where required.
         </p>
