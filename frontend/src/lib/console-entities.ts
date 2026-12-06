@@ -64,6 +64,7 @@ export type BillingResponse = {
 
 export type IncomingSource = {
   advanced_conditions?: boolean;
+  edit_advanced_conditions?: boolean;
   runtime?: "go";
   ingest_origin?: string;
   id: string;

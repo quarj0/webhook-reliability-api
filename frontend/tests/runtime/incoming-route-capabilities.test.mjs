@@ -9,7 +9,7 @@ const source = readFileSync(new URL("../../src/lib/incoming-route-capabilities.t
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 const m = { exports: {} };
 vm.runInNewContext(compiled, { exports: m.exports, module: m, require });
-const { advancedRouteAvailable, parseRouteConditions, routeConditionsMatch, routeSubmission } = m.exports;
+const { advancedRouteAvailable, parseRouteConditions, routeConditionsMatch, routeSubmission, canEditRouteConditions, editRouteSubmission } = m.exports;
 
 test("typed conditions require explicit capability on a supported Django rule source", () => {
   const base = { provider: "custom", routing: "rules" };
@@ -40,4 +40,23 @@ test("a typed create must confirm the same conditions; malformed or widened resp
   assert.equal(routeConditionsMatch(expected, {}), false);
   assert.equal(routeConditionsMatch(expected, undefined), false);
   assert.equal(parseRouteConditions('{"mode":"all","rules":[{"path":"__proto__.x","op":"exists"}]}'), null);
+});
+
+test("editing requires explicit production capability and a currently typed active route", () => {
+  const conditions = { mode: "all", rules: [{ path: "status", op: "eq", value: "paid" }] };
+  const source = { id: "source", provider: "custom", routing: "rules", advanced_conditions: true, edit_advanced_conditions: true };
+  const route = { id: "route", source: source.id, is_active: true, conditions };
+  assert.equal(canEditRouteConditions(true, source, route), true);
+  assert.equal(canEditRouteConditions(false, source, route), false);
+  assert.equal(canEditRouteConditions(true, { ...source, edit_advanced_conditions: undefined }, route), false);
+  assert.equal(canEditRouteConditions(true, { ...source, advanced_conditions: false }, route), false);
+  assert.equal(canEditRouteConditions(true, { ...source, runtime: "go" }, route), false);
+  assert.equal(canEditRouteConditions(true, { ...source, id: "other" }, route), false);
+  assert.equal(canEditRouteConditions(true, source, { ...route, conditions: {} }), false);
+  assert.equal(canEditRouteConditions(true, source, { ...route, is_active: false }), false);
+  assert.equal(editRouteSubmission(true, source, route, "{}"), null);
+  assert.equal(editRouteSubmission(true, source, route, '{"mode":"any","rules":[]}'), null);
+  const request = editRouteSubmission(true, source, route, JSON.stringify(conditions));
+  assert.equal(request.path, "condition-routes/route");
+  assert.equal(JSON.stringify(request.conditions), JSON.stringify(conditions));
 });
