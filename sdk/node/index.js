@@ -17,7 +17,7 @@ export class Hookstride {
   #fetch;
 
   constructor({ apiKey, baseUrl = origin, fetch = globalThis.fetch }) {
-    if (typeof apiKey !== "string" || !/^[\x21-\x7e]+$/.test(apiKey)) {
+    if (typeof apiKey !== "string" || !/^[\x21-\x7e]+(?![\s\S])/.test(apiKey)) {
       throw new TypeError("A project delivery API key is required.");
     }
     const url = new URL(baseUrl);
@@ -32,11 +32,11 @@ export class Hookstride {
   }
 
   async sendEvent({ endpoint, eventType, payload, idempotencyKey, signal }) {
-    if (typeof idempotencyKey !== "string" || !/^[\x21-\x7e]{1,255}$/.test(idempotencyKey)) {
+    if (typeof idempotencyKey !== "string" || !/^[\x21-\x7e]{1,255}(?![\s\S])/.test(idempotencyKey)) {
       throw new TypeError("Idempotency key must be 1–255 printable ASCII characters without spaces.");
     }
     if (typeof endpoint !== "string" || !endpoint ||
-        typeof eventType !== "string" || !/^[\x20-\x7e]{1,160}$/.test(eventType) ||
+        typeof eventType !== "string" || !/^[\x20-\x7e]{1,160}(?![\s\S])/.test(eventType) ||
         payload === undefined) {
       throw new TypeError("A destination ID, event type and JSON payload are required.");
     }
@@ -74,9 +74,8 @@ export class Hookstride {
 export function verifySignature({ body, timestamp, signature, signingSecret,
   toleranceSeconds = 300, nowSeconds = epoch() }) {
   if (!(body instanceof Uint8Array) ||
-      typeof timestamp !== "string" || !/^(?:0|[1-9]\d{0,15})$/.test(timestamp) ||
-      typeof signature !== "string" || !/^v1=[0-9a-f]{64}$/i.test(signature) ||
-      !signature.startsWith("v1=") ||
+      typeof timestamp !== "string" || !/^(?:0|[1-9]\d{0,15})(?![\s\S])/.test(timestamp) ||
+      typeof signature !== "string" || !/^v1=[0-9a-fA-F]{64}(?![\s\S])/.test(signature) ||
       typeof signingSecret !== "string" || signingSecret.length === 0 ||
       !Number.isSafeInteger(nowSeconds) || nowSeconds < 0 ||
       !Number.isSafeInteger(toleranceSeconds) || toleranceSeconds < 0) return false;

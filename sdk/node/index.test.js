@@ -68,7 +68,7 @@ test("rejects staleness, future timestamps, malformed headers and altered bytes 
   for (const options of [
     { nowSeconds: Number(timestamp) + 301 }, { nowSeconds: Number(timestamp) - 301 },
     { timestamp: timestamp + "," + timestamp }, { timestamp: " " + timestamp },
-    { signature: signature + "," + signature }, { signature: signature.slice(0, -1) },
+    { signature: signature + "\n" }, { signature: signature + "," + signature }, { signature: signature.slice(0, -1) },
     { signature: "v2=" + signature.slice(3) }, { signature: "v1=" + "z".repeat(64) },
     { body: bytes(JSON.stringify(JSON.parse(body), null, 2)) }, { signingSecret: "other" },
   ]) assert.equal(verifySignature({ ...fixture, ...options }), false);
