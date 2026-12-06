@@ -165,6 +165,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toBeVisible();
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
   const allowance = page.getByRole("region", { name: "Delivery usage" });
+  await expect(allowance.getByText("Accepted events", { exact: true })).toBeVisible();
+  await expect(allowance.getByText("Delivered webhooks", { exact: true })).toBeVisible();
+  await expect(allowance.getByText("Failed deliveries", { exact: true })).toBeVisible();
+  await expect(allowance.getByText(
+    "Includes API events and verified incoming webhooks, even when no route matches.",
+  )).toBeVisible();
   await expect(allowance).toContainText("Workspace events left");
   const accounting = allowance.getByText("How usage is counted", { exact: true });
   await expect(allowance.getByText(/Automatic retries do not consume additional units/)).toBeHidden();
