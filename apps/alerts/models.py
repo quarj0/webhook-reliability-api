@@ -302,6 +302,14 @@ class AlertChannelDelivery(models.Model):
             fields=["status", "next_attempt_at"], name="alert_channel_delivery_due",
         )]
 
+class DjangoRecoveryAuthority(models.Model):
+    """Private enrollment for recording Django observations, not permission to send."""
+
+    project = models.OneToOneField(Project, primary_key=True, on_delete=models.CASCADE)
+    generation = models.UUIDField(default=uuid.uuid4, editable=False)
+    enabled = models.BooleanField(default=False)
+
+
 class DjangoDestinationRecoveryState(models.Model):
     """Private outcome fold for deliveries owned by the Django worker."""
 
@@ -309,6 +317,7 @@ class DjangoDestinationRecoveryState(models.Model):
         Endpoint, primary_key=True, on_delete=models.CASCADE,
     )
     destination_version = models.DateTimeField()
+    authority_generation = models.UUIDField(null=True)
     latest_result_at = models.DateTimeField(null=True, blank=True)
     recent_unavailable = models.PositiveSmallIntegerField(default=0)
     outage_open = models.BooleanField(default=False)
@@ -324,6 +333,7 @@ class DjangoDestinationRecoveryNotice(models.Model):
     attempt = models.OneToOneField(DeliveryAttempt, on_delete=models.CASCADE)
     destination = models.ForeignKey(Endpoint, on_delete=models.CASCADE)
     destination_version = models.DateTimeField()
+    authority_generation = models.UUIDField(null=True)
     observed_at = models.DateTimeField()
     kind = models.CharField(max_length=24, choices=Kind.choices)
 

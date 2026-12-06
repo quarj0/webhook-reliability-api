@@ -283,6 +283,14 @@ def deliver_event(self, event_id: str) -> None:
                     ]
                 )
 
+    recovery_generation = None
+    if retry_countdown is None:
+        try:
+            recovery_generation = django_recovery_observations.collection_generation(project_id)
+        except DatabaseError:
+            # Advisory observation lookup must not prevent signed delivery.
+            pass
+
     # A greenlet can now spend seconds waiting on a remote server. Avoid
     # retaining a Neon connection during that wait. The result-write below
     # obtains a fresh connection.
@@ -300,7 +308,6 @@ def deliver_event(self, event_id: str) -> None:
     error = ""
     retryable = True
     retry_after = None
-    collect_recovery = django_recovery_observations.collection_active(project_id)
     trusted_response = False
 
     try:
@@ -323,7 +330,7 @@ def deliver_event(self, event_id: str) -> None:
         ) as response:
             receiver_response_ms = max(0, round((time.monotonic() - receiver_started) * 1000))
             status_code = response.status_code
-            trusted_response = collect_recovery and not any(
+            trusted_response = recovery_generation is not None and not any(
                 name in response.headers for name in ("x-squid-error", "proxy-status")
             )
             response_headers = safe_headers(response.headers, response=True)
@@ -378,7 +385,9 @@ def deliver_event(self, event_id: str) -> None:
             try:
                 with transaction.atomic():
                     django_recovery_observations.record_receiver_outcome(
-                        attempt=attempt, destination_id=event.endpoint_id,
+                        attempt=attempt, project_id=project_id,
+                        authority_generation=recovery_generation,
+                        destination_id=event.endpoint_id,
                         destination_version=destination_version, observed_at=observed_at,
                         unavailable=not succeeded,
                     )

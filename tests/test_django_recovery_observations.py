@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Queue
@@ -12,7 +13,11 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
 from apps.alerts import django_recovery_observations
-from apps.alerts.models import DjangoDestinationRecoveryNotice, DjangoDestinationRecoveryState
+from apps.alerts.models import (
+    DjangoDestinationRecoveryNotice,
+    DjangoDestinationRecoveryState,
+    DjangoRecoveryAuthority,
+)
 from apps.webhooks.models import Account, Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
 
@@ -72,6 +77,47 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         publish.start()
         self.addCleanup(publish.stop)
 
+    def enroll(self):
+        return DjangoRecoveryAuthority.objects.create(project=self.endpoint.project, enabled=True)
+
+    def test_go_history_project_never_collects_django_results(self):
+        self.enroll()
+        with self.settings(GO_DASHBOARD_PROJECT_ID=str(self.endpoint.project_id)):
+            for _ in range(2):
+                self.deliver(self.make_event().pk)
+        self.assertFalse(DjangoDestinationRecoveryState.objects.exists())
+        self.assertFalse(DjangoDestinationRecoveryNotice.objects.exists())
+
+    def test_generation_change_discards_late_result_and_resets_outage(self):
+        authority = self.enroll()
+        for _ in range(2):
+            self.deliver(self.make_event().pk)
+        self.assertEqual(DjangoDestinationRecoveryNotice.objects.count(), 1)
+        self.server.test_status = 204
+        original_fold = django_recovery_observations.record_receiver_outcome
+        next_generation = uuid.uuid4()
+
+        def rotate_before_result(**kwargs):
+            self.assertEqual(kwargs["authority_generation"], authority.generation)
+            with transaction.atomic():
+                row = DjangoRecoveryAuthority.objects.select_for_update().get(pk=authority.pk)
+                row.generation = next_generation
+                row.save(update_fields=["generation"])
+            return original_fold(**kwargs)
+
+        late_result = self.make_event()
+        with patch.object(django_recovery_observations, "record_receiver_outcome",
+                          side_effect=rotate_before_result):
+            self.deliver(late_result.pk)
+        late_result.refresh_from_db()
+        self.assertEqual(late_result.status, Event.Status.DELIVERED)
+        self.assertEqual(DjangoDestinationRecoveryNotice.objects.count(), 1)
+        self.deliver(self.make_event().pk)
+        self.assertEqual(DjangoDestinationRecoveryNotice.objects.count(), 1)
+        state = DjangoDestinationRecoveryState.objects.get()
+        self.assertEqual(state.authority_generation, next_generation)
+        self.assertFalse(state.outage_open)
+
     def make_event(self):
         return Event.objects.create(
             endpoint=self.endpoint, event_type="fixture.recovery", payload={"test": True},
@@ -94,8 +140,8 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         self.assertFalse(DjangoDestinationRecoveryState.objects.exists())
         self.assertFalse(DjangoDestinationRecoveryNotice.objects.exists())
 
-    @patch("apps.alerts.django_recovery_observations.collection_active", return_value=True)
-    def test_signed_receiver_outage_and_concurrent_recovery_are_recorded_once(self, _enabled):
+    def test_signed_receiver_outage_and_concurrent_recovery_are_recorded_once(self):
+        self.enroll()
         if connection.vendor != "postgresql":
             self.skipTest("Requires PostgreSQL destination row locking.")
         for _ in range(3):
@@ -121,14 +167,14 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         ), [("destination_unavailable", 503), ("delivery_recovered", 204)])
         self.assertFalse(DjangoDestinationRecoveryState.objects.get().outage_open)
 
-    @patch("apps.alerts.django_recovery_observations.collection_active", return_value=True)
-    def test_endpoint_edit_during_result_lock_does_not_emit_stale_recovery(self, _enabled):
+    def test_endpoint_edit_during_result_lock_does_not_emit_stale_recovery(self):
+        self.enroll()
         self.assert_result_ignored_after_endpoint_update(
             url=self.endpoint.url + "-changed", updated_at=timezone.now(),
         )
 
-    @patch("apps.alerts.django_recovery_observations.collection_active", return_value=True)
-    def test_endpoint_pause_during_result_lock_does_not_emit_stale_recovery(self, _enabled):
+    def test_endpoint_pause_during_result_lock_does_not_emit_stale_recovery(self):
+        self.enroll()
         self.assert_result_ignored_after_endpoint_update(is_active=False)
 
     def assert_result_ignored_after_endpoint_update(self, **updates):
