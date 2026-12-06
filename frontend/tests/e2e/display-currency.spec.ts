@@ -36,7 +36,7 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(free.getByRole("list", { name: "Included features" })).toContainText("1,000 event units / calendar month");
   await expect(free).toContainText("No team invitations");
   await expect(free).toContainText("7 days of terminal delivery history");
-  await expect(team).toContainText("21,000 event units / 30-day period");
+  await expect(team).toContainText("100,000 event units / 30-day period");
   await expect(team).toContainText("90 days of terminal delivery history");
   await expect(team).toContainText("Unused units expire at period end");
   await expect(team).toContainText("Optional automatic renewal (eligible cards)");
@@ -54,9 +54,11 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   const option = (code: string) =>
     page.locator(".currency-option", { hasText: code });
   await option("EUR").click();
-  await expect(page.getByText("≈ EUR 6.93", { exact: true })).toBeVisible();
+  await expect(team.getByText("≈ EUR 6.93", { exact: true })).toBeVisible();
+  await expect(flex.getByText("≈ EUR 2.10", { exact: true })).toBeVisible();
   await option("USD").click();
-  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+  await expect(team.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+  await expect(flex.getByText("≈ USD 2.40", { exact: true })).toBeVisible();
   await pricing.getByText("Compare plan limits and features", { exact: true }).click();
   await expect(pricing.getByText(/for your active allowance, project limits/)).toBeVisible();
   const comparison = pricing.getByRole("table", { name: "Plan terms and benefits" });
@@ -84,6 +86,7 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(
     page.locator("#pricing").getByText("GHS 99.00", { exact: true }),
   ).toBeVisible();
+  await expect(flex.getByText("GHS 30.00", { exact: true })).toBeVisible();
   await expect(page.locator("#pricing").getByText(/≈/)).toHaveCount(0);
 });
 
