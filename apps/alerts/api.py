@@ -199,12 +199,17 @@ class ProjectFailureAlertTestView(ControlPlaneAuthenticatedView):
             used = max(counter.test_email_count, int(counter.test_reserved))
             if used >= test_limit:
                 return Response(
-                    {"detail": f"Test email limit reached ({test_limit} per hour). Try again next UTC hour."},
+                    {"detail": (
+                        f"Test email limit reached ({test_limit} per hour). "
+                        "Try again next UTC hour."
+                    )},
                     status=status.HTTP_429_TOO_MANY_REQUESTS,
                 )
             if not paid and counter.reserved_count >= limit:
                 return Response(
-                    {"detail": "Your project or workspace notification allowance has been reached."},
+                    {"detail": (
+                        "Your project or workspace notification allowance has been reached."
+                    )},
                     status=status.HTTP_429_TOO_MANY_REQUESTS,
                 )
             ordinal = used + 1
