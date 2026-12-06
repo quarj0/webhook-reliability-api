@@ -1,138 +1,53 @@
-import type { Plan } from "@/lib/console-entities";
-import { PlanComparisonDisclosure } from "./plan-comparison-disclosure";
+type PlanCode = "free" | "flex" | "team";
 
-type Feature = { text: string; included: boolean };
-
-const sharedBenefits = [
-  "Signed outbound webhooks",
-  "Automatic retries for eligible delivery failures",
-  "Delivery attempts and manual replay",
-  "Project-scoped API keys and idempotent event submission",
-  "A shared workspace allowance for eligible usage",
+// Keep production offers and capability wording independent of the dev catalog.
+const freeFeatures = [
+  "Signed outbound webhooks, destination secret rotation and project-scoped API keys",
+  "Idempotent event submission and automatic retries for eligible failures",
+  "Outbound fan-out where enabled",
+  "Delivery logs, individual attempts and project delivery analytics",
+  "Dead-letter handling (DLQ): inspect and manually replay retained failures one at a time. This is not a separate queue.",
+  "Email alerts for permanent failures for verified workspace owners when email delivery is configured",
+  "Incoming signature verification and event or reference routing where incoming connections are enabled",
+  "Destination authentication and payload transformations where supported by the destination",
 ] as const;
 
-export function SharedPlanBenefits() {
+const planContent = {
+  free: {
+    allowance: "1,000 event units / calendar month",
+    terms: "Monthly allowance resets. No payment required.",
+    features: ["One active project", ...freeFeatures, "7 days of terminal delivery history"],
+  },
+  flex: {
+    allowance: "10,000 prepaid event credits",
+    terms: "Unused active credits carry forward. No automatic payment renewal.",
+    inherits: "Free capabilities, plus",
+    features: ["Additional projects", "Team invitations and workspace roles", "30 days of terminal delivery history"],
+  },
+  team: {
+    allowance: "100,000 event units / 30-day period",
+    terms: "Unused units expire at period end.",
+    inherits: "Flex capabilities, with a prepaid Team allowance",
+    features: ["90 days of terminal delivery history", "Optional automatic renewal (eligible cards)"],
+  },
+} as const;
+
+export function PlanFeatures({ code }: { code: PlanCode }) {
+  const plan = planContent[code];
   return (
-    <div className="pricing-shared-benefits" aria-labelledby="pricing-shared-heading">
-      <h3 id="pricing-shared-heading">Included with every plan</h3>
-      <ul aria-label="Shared plan benefits">
-        {sharedBenefits.map((benefit) => <li key={benefit}>{benefit}</li>)}
+    <>
+      <p className="pricing-plan-allowance"><strong>{plan.allowance}</strong></p>
+      <p className="pricing-plan-terms">{plan.terms}</p>
+      {"inherits" in plan ? <p className="pricing-plan-inherits"><strong>{plan.inherits}</strong></p> : null}
+      <ul className="plan-feature-list" aria-label="Included features">
+        {plan.features.map((feature) => (
+          <li key={feature}>
+            <span className="plan-feature-mark" aria-hidden="true">✓</span>
+            <span>{feature}</span>
+          </li>
+        ))}
       </ul>
-    </div>
-  );
-}
-
-export function PlanFeatures({
-  code,
-  plan,
-}: {
-  code: "free" | "team" | "flex";
-  plan?: Plan;
-}) {
-  const paid = code !== "free";
-  const credits = code === "flex";
-  const quota = plan ? plan.monthly_event_quota : code === "team" ? 100000 : 1000;
-  const creditCount = plan?.credits_per_purchase ?? 10000;
-  const features: Feature[] = [
-    {
-      text: credits
-        ? `${creditCount.toLocaleString("en-US")} prepaid event credits`
-        : quota === null
-          ? "No event cap"
-          : `${quota.toLocaleString("en-US")} event units / ${code === "team" ? "30-day period" : "calendar month"}`,
-      included: true,
-    },
-    { text: paid ? "Additional projects" : "One active project", included: true },
-    { text: paid ? "Team invitations" : "No team invitations", included: paid },
-    {
-      text: `${code === "team" ? 90 : credits ? 30 : 7} days of terminal delivery history`,
-      included: true,
-    },
-    {
-      text: credits ? "Unused active credits carry forward" : code === "team" ? "Unused units expire at period end" : "Monthly allowance resets",
-      included: true,
-    },
-    { text: code === "team" ? "Optional automatic renewal (eligible cards)" : paid ? "No automatic payment renewal" : "No payment required", included: true },
-  ];
-
-  return (
-    <ul className="plan-feature-list" aria-label="Included features">
-      {features.map(({ text, included }) => (
-        <li key={text} className={included === false ? "plan-feature-excluded" : undefined}>
-          <span className="plan-feature-mark" aria-hidden="true">
-            {included === false ? "−" : "✓"}
-          </span>
-          <span>{text}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-const featureGroups = [
-  {
-    title: "Sending and delivery",
-    items: [
-      ["Outbound events", "All plans", "Queue accepted events for delivery to a registered destination."],
-      ["Signatures and secret rotation", "All plans", "Sign outbound requests and rotate a destination’s signing secret."],
-      ["Idempotent submissions", "All plans", "Reuse a valid idempotency key to avoid duplicate acceptance."],
-      ["Automatic retries", "All plans", "Retry eligible delivery failures with backoff."],
-      ["Outbound fan-out", "Where enabled", "Send to multiple destinations. Each destination uses a separate event unit."],
-    ],
-  },
-  {
-    title: "Monitoring and recovery",
-    items: [
-      ["Delivery logs and attempts", "All plans", "Inspect delivery status, individual attempts and failures."],
-      ["Dead-letter handling (DLQ)", "All plans", "Inspect and manually replay retained failures one at a time. This is not a separate queue."],
-      ["Delivery analytics", "Project dashboard", "Review project delivery totals and performance for the available reporting windows."],
-      ["Delivery alerts", "Verified workspace owners", "Get email alerts for permanent delivery failures when email delivery is configured."],
-    ],
-  },
-  {
-    title: "Incoming connections and payloads",
-    items: [
-      ["Incoming signature verification", "Where incoming connections are enabled", "Verify supported Stripe, GitHub, Paystack and custom HMAC senders before routing."],
-      ["Incoming routing", "Where incoming connections are enabled", "Route by event type, supported JSON field matches or trusted references."],
-      ["Reference bindings and registration keys", "Where incoming connections are enabled", "Let an authorized sender register a reference for a destination."],
-      ["Payload transformations", "Where supported by the destination", "Use the standard envelope, original JSON or a field map. Check the destination for available options."],
-      ["Destination authentication", "Where supported by the destination", "Add a bearer token or API key alongside the outbound signature."],
-    ],
-  },
-  {
-    title: "Workspace access",
-    items: [
-      ["Project-scoped API keys", "All plans", "Use revocable API keys scoped to one project."],
-      ["Team invitations", "Flex and Team", "Invite teammates to a paid workspace and assign roles."],
-    ],
-  },
-] as const;
-
-export function PlanComparison() {
-  return (
-    <PlanComparisonDisclosure>
-      <summary>Compare plan features</summary>
-      <p>
-        Shared features are marked All plans. Some tools depend on your project’s
-        setup or runtime; check your workspace before relying on them.
-      </p>
-      {featureGroups.map(({ title, items }) => (
-        <section className="pricing-feature-group" key={title} aria-label={title}>
-          <h4>{title}</h4>
-          <dl aria-label={title + " features"}>
-            {items.map(([feature, scope, description]) => (
-              <div className="pricing-feature-row" key={feature}>
-                <dt>{feature}</dt>
-                <dd>
-                  <span className="pricing-feature-scope">{scope}</span>
-                  <span>{description}</span>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      ))}
-    </PlanComparisonDisclosure>
+    </>
   );
 }
 
