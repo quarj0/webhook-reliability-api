@@ -21,6 +21,8 @@ SPEC.loader.exec_module(classifier)
         [b"scripts/staging_coolify_readiness_evidence.py",
          b"tests/test_staging_coolify_readiness_evidence.py"],
         [b"docs/STAGING_API_IMAGE_ROLLING_PILOT.md", b"tests/test_staging_api_image_contract.py"],
+        [b"deploy/staging-pilot/redis-network.compose.yml", b"docs/STAGING_API_PILOT_NETWORK.md",
+         b"tests/test_staging_pilot_network_contract.py"],
     ],
 )
 def test_guard_and_both_tooling_prs_skip_deploy(paths):
@@ -36,6 +38,19 @@ def test_runtime_and_mixed_changes_still_deploy():
     neighbor = b"A\0scripts/staging_coolify_readiness_evidence_v2.py\0"
     assert classifier.classify(neighbor) == "runtime"
     assert classifier.classify(b"A\0tests/test_staging_api_image_contract_extra.py\0") == "runtime"
+
+
+@pytest.mark.parametrize("runtime", [
+    b"deploy/staging-pilot/redis-network-v2.compose.yml",
+    b"docker-compose.coolify.staging.registry.yml",
+    b"docker-compose.coolify.staging.yml",
+    b"docker-compose.go-staging.registry.yml",
+    b"docker-compose.coolify.yml",
+    b"apps/destinations/models.py",
+])
+def test_pilot_overlay_does_not_hide_runtime_or_neighbor_changes(runtime):
+    actual_overlay = b"A\0deploy/staging-pilot/redis-network.compose.yml\0"
+    assert classifier.classify(actual_overlay + b"M\0" + runtime + b"\0") == "runtime"
 
 
 @pytest.mark.parametrize("invalid", [
@@ -119,6 +134,7 @@ def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, m
     d = commit("tests/test_staging_traefik_release.py", "tooling D")
     e = commit("scripts/staging_coolify_readiness_evidence.py", "readonly evidence E")
     f = commit("docs/STAGING_API_IMAGE_ROLLING_PILOT.md", "rolling image guide F")
+    g = commit("deploy/staging-pilot/redis-network.compose.yml", "optional pilot Redis overlay G")
     git("checkout", "--detach", a)
     assert classifier.deployment_candidate(a, a) == "current"
     assert classifier.deployment_candidate(a, b) == "current"
@@ -131,6 +147,7 @@ def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, m
     assert classifier.deployment_candidate(a, c) == "superseded"
     assert classifier.deployment_candidate(a, d) == "superseded"
     assert classifier.deployment_candidate(a, f) == "superseded"
+    assert classifier.deployment_candidate(a, g) == "superseded"
     with pytest.raises(ValueError, match="Checked out revision"):
         classifier.deployment_candidate(b, b)
     with pytest.raises(subprocess.CalledProcessError):
@@ -141,3 +158,4 @@ def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, m
     assert classifier.deployment_candidate(c, d) == "current"
     assert classifier.deployment_candidate(c, e) == "current"
     assert classifier.deployment_candidate(c, f) == "current"
+    assert classifier.deployment_candidate(c, g) == "current"
