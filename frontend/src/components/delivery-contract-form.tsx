@@ -130,7 +130,6 @@ export function DeliveryContractForm({
               />
             </label>
           )}
-          <DeliveryPayloadPreview projectId={projectId} format={format} mapping={mapping} />
           {mode !== "signed" && (
             <label className="workspace-field workspace-full">
               <span>Receiver credential</span>
@@ -163,6 +162,7 @@ export function DeliveryContractForm({
           </button>
         </div>
       </form>
+      <DeliveryPayloadPreview projectId={projectId} format={format} mapping={mapping} />
     </section>
   );
 }

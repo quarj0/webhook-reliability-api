@@ -47,15 +47,15 @@ function PreviewEditor({projectId,format,mapping}:Props) {
       setResult({request:raw,data:parsed});
     } finally {pending.current=false;setBusy(false);}
   }
-  return <div className="workspace-full delivery-setup-widget space-y-3">
+  return <form className="workspace-full delivery-setup-widget space-y-3" onSubmit={event => { event.preventDefault(); void preview(); }}>
     <h3>Preview delivery payload</h3>
     <p className="workspace-muted text-sm">Use synthetic data only. Preview the rendered JSON with example event metadata. This does not send a webhook, save settings, create an event or consume your event allowance.</p>
     <label className="workspace-field"><span>Sample event type</span><input value={eventType} maxLength={160} onChange={e=>{setEventType(e.target.value);setError("");}} /></label>
     <label className="workspace-field"><span>Sample JSON payload</span><textarea className="workspace-contract-json" rows={6} spellCheck={false} maxLength={16384} value={sample} onChange={e=>{setSample(e.target.value);setError("");}} /></label>
-    <button type="button" className="workspace-button workspace-button-alt" disabled={busy||!raw} onClick={()=>void preview()}>{busy?"Rendering…":"Preview JSON"}</button>
+    <button type="submit" className="workspace-button workspace-button-alt" disabled={busy||!raw}>{busy?"Rendering…":"Preview JSON"}</button>
     {!raw&&<p role="status" className="workspace-muted">Provide valid JSON and event type within the preview size limit.</p>}
     {error&&<p role="alert">{error}</p>}
     {result&&!current&&<p role="status" className="workspace-muted">Inputs changed. Generate a new preview.</p>}
     {current&&<div><p className="workspace-muted text-sm">{current.bytes.toLocaleString()} UTF-8 bytes · exact rendered body</p><pre className="whitespace-pre-wrap break-all max-h-96 overflow-auto">{current.body}</pre></div>}
-  </div>;
+  </form>;
 }
