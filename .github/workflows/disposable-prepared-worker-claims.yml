@@ -1,0 +1,38 @@
+name: Disposable prepared paid worker claims
+on:
+  push:
+    branches: [coder/prepared-paid-worker-authority]
+permissions:
+  contents: read
+jobs:
+  prepared-paid-claims:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-fixture-only
+          POSTGRES_DB: hookstride_data_plane_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_data_plane_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Run both exact Go PostgreSQL tests and reject skips
+        working-directory: dataplane
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
+          go test -count=1 -timeout=120s -v -run '^Test(DeliveryClaimAuthorityFencesLegacyWorkerBeforeV2|PaidClaimAuthorityBindsInactivePreparedGrant)$' . | tee "$RUNNER_TEMP/prepared-workers.log"
+          grep -q '^--- PASS: TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2 ' "$RUNNER_TEMP/prepared-workers.log"
+          grep -q '^--- PASS: TestPaidClaimAuthorityBindsInactivePreparedGrant ' "$RUNNER_TEMP/prepared-workers.log"
