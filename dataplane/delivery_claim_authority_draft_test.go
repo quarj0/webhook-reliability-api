@@ -83,7 +83,11 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 			DROP FUNCTION hookstride_data.check_delivery_claim_login();
 			DROP FUNCTION hookstride_data.check_delivery_authority_change();
 			DROP FUNCTION hookstride_data.commission_delivery_claim_login(uuid, name, name);
-			ALTER TABLE hookstride_data.projects DROP COLUMN delivery_authority_login;`,
+			DROP FUNCTION hookstride_data.prepare_paid_delivery_claim_login(uuid, name, name, uuid, uuid, bigint, uuid);
+			DROP FUNCTION hookstride_data.commission_delivery_claim_login_internal(uuid, name, name, uuid, uuid, bigint, uuid);
+			ALTER TABLE hookstride_data.projects DROP CONSTRAINT projects_delivery_authority_scope,
+			    DROP COLUMN delivery_authority_login, DROP COLUMN delivery_authority_allocation_id,
+			    DROP COLUMN delivery_authority_grant_epoch, DROP COLUMN delivery_authority_handoff_epoch;`,
 			pgx.QueryExecModeSimpleProtocol)
 		if err != nil {
 			t.Error(err)
@@ -193,5 +197,114 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		destinationScope{project: spare.project, destination: spare.endpoints[0]}, deliveryLease)
 	if err != nil || got == nil || got.id != other {
 		t.Fatalf("uncommissioned project changed behavior: %v", err)
+	}
+}
+
+func TestPaidClaimAuthorityBindsInactivePreparedGrant(t *testing.T) {
+	ctx, admin := deliveryTestDatabase(t)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := admin.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Compatibility projection of the separate publisher drafts #592/#617.
+	// Synthetic rows here test the worker contract only, not the Django publisher.
+	exec(`
+		ALTER TABLE hookstride_data.projects
+		    ADD COLUMN paid_pending_allocation_id uuid,
+		    ADD COLUMN paid_pending_allocation_epoch bigint;
+		CREATE TABLE hookstride_data.managed_inbound_authority (
+		    project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id),
+		    prepared_allocation_id uuid NOT NULL, expires_at timestamptz NOT NULL
+		);`, pgx.QueryExecModeSimpleProtocol)
+	exec(deliveryClaimAuthorityDraftSQL, pgx.QueryExecModeSimpleProtocol)
+	t.Cleanup(func() {
+		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := admin.Exec(end, `
+			DROP TRIGGER outbox_delivery_claim_login ON hookstride_data.delivery_outbox;
+			DROP TRIGGER projects_delivery_authority_guard ON hookstride_data.projects;
+			DROP FUNCTION hookstride_data.check_delivery_claim_login();
+			DROP FUNCTION hookstride_data.check_delivery_authority_change();
+			DROP FUNCTION hookstride_data.commission_delivery_claim_login(uuid, name, name);
+			DROP FUNCTION hookstride_data.prepare_paid_delivery_claim_login(uuid, name, name, uuid, uuid, bigint, uuid);
+			DROP FUNCTION hookstride_data.commission_delivery_claim_login_internal(uuid, name, name, uuid, uuid, bigint, uuid);
+			ALTER TABLE hookstride_data.projects DROP CONSTRAINT projects_delivery_authority_scope,
+			    DROP COLUMN delivery_authority_login, DROP COLUMN delivery_authority_allocation_id,
+			    DROP COLUMN delivery_authority_grant_epoch, DROP COLUMN delivery_authority_handoff_epoch;
+			ALTER TABLE hookstride_data.projects DROP COLUMN paid_pending_allocation_id,
+			    DROP COLUMN paid_pending_allocation_epoch;
+			DROP TABLE hookstride_data.managed_inbound_authority;`, pgx.QueryExecModeSimpleProtocol)
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	tenant := seedTenant(t, ctx, admin, 10)
+	sibling := seedTenant(t, ctx, admin, 10)
+	event := seedDelivery(t, ctx, postgresStore{admin}, tenant)
+	suffix := strings.ReplaceAll(tenant.project, "-", "")
+	oldName, newName := "paid_legacy_"+suffix, "paid_v2_"+suffix
+	legacy := claimFixtureRole(t, ctx, admin, oldName)
+	compatible := claimFixtureRole(t, ctx, admin, newName)
+	var workspace, allocation, handoff string
+	var expiry time.Time
+	if err := admin.QueryRow(ctx, `SELECT gen_random_uuid()::text, gen_random_uuid()::text,
+	    gen_random_uuid()::text, clock_timestamp() + interval '5 minutes'`).Scan(
+	    &workspace, &allocation, &handoff, &expiry,
+	); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE hookstride_data.projects SET active=false, monthly_limit=0,
+	    config_expires_at=$2, paid_pending_allocation_id=$3, paid_pending_allocation_epoch=7
+	    WHERE id=$1`, tenant.project, expiry, allocation)
+	exec(`INSERT INTO hookstride_data.workspace_intake_projects (project_id, workspace_id)
+	    VALUES ($1,$2)`, tenant.project, workspace)
+	exec(`INSERT INTO hookstride_data.workspace_intake_grants
+	    (workspace_id,month,allocated,expires_at,allocation_id,allocation_epoch)
+	    VALUES ($1,date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date,10,$2,$3,7)`,
+	    workspace, expiry, allocation)
+	exec(`INSERT INTO hookstride_data.workspace_intake_grant_projects (allocation_id,project_id)
+	    VALUES ($1,$2)`, allocation, tenant.project)
+	exec(`INSERT INTO hookstride_data.managed_inbound_authority
+	    (project_id,prepared_allocation_id,expires_at) VALUES ($1,$2,$3)`,
+	    tenant.project, allocation, expiry)
+
+	reject := func(project, scope, grant string, epoch int, barrier string) {
+		t.Helper()
+		_, err := admin.Exec(ctx, `SELECT hookstride_data.prepare_paid_delivery_claim_login(
+		    $1::uuid,$2::name,$3::name,$4::uuid,$5::uuid,$6::bigint,$7::uuid)`,
+		    project, newName, oldName, scope, grant, epoch, barrier)
+		if !claimAuthoritySQLState(err, "23514") {
+			t.Fatalf("worker authority accepted invalid scope or state: %v", err)
+		}
+	}
+	reject(tenant.project, sibling.project, allocation, 7, handoff)
+	reject(tenant.project, workspace, sibling.project, 7, handoff)
+	reject(tenant.project, workspace, allocation, 8, handoff)
+	reject(sibling.project, workspace, allocation, 7, handoff)
+	exec("UPDATE hookstride_data.workspace_intake_grants SET sealed_at=clock_timestamp() WHERE allocation_id=$1", allocation)
+	reject(tenant.project, workspace, allocation, 7, handoff)
+	exec("UPDATE hookstride_data.workspace_intake_grants SET sealed_at=NULL WHERE allocation_id=$1", allocation)
+	exec(`SELECT hookstride_data.prepare_paid_delivery_claim_login(
+	    $1::uuid,$2::name,$3::name,$4::uuid,$5::uuid,7,$6::uuid)`,
+	    tenant.project, newName, oldName, workspace, allocation, handoff)
+	reject(tenant.project, workspace, allocation, 7, handoff)
+
+	var stillInactive bool
+	var persisted, boundLogin string
+	if err := admin.QueryRow(ctx, `SELECT NOT active, delivery_authority_handoff_epoch::text,
+	    pg_catalog.pg_get_userbyid(delivery_authority_login)
+	    FROM hookstride_data.projects WHERE id=$1`, tenant.project).Scan(
+	    &stillInactive, &persisted, &boundLogin,
+	); err != nil || !stillInactive || persisted != handoff || boundLogin != newName {
+		t.Fatalf("consumer proof changed admission or lost its handoff scope: %v", err)
+	}
+	const lease = "UPDATE hookstride_data.delivery_outbox SET lease_token=gen_random_uuid() WHERE event_id=$1"
+	if _, err := legacy.Exec(ctx, lease, event); !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("inactive project was not fenced from the old login: %v", err)
+	}
+	if _, err := compatible.Exec(ctx, lease, event); !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("dormant authority opened a claim even for the future worker: %v", err)
 	}
 }
