@@ -1,6 +1,14 @@
 import { expect, test } from "@playwright/test";
 
 test("public performance report shows measured intake and its limits", async ({ page }) => {
+  // Keep this fixture browser test isolated from live services and assets.
+  await page.route("**/*", async (route) => {
+    if (new URL(route.request().url()).origin === "http://127.0.0.1:3211") {
+      await route.continue();
+    } else {
+      await route.abort();
+    }
+  });
   const response = await page.goto("/docs/performance");
   expect(response?.status()).toBe(200);
   const main = page.getByRole("main");
