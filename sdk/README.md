@@ -4,9 +4,9 @@ Use a server-side SDK to submit an event from your application or verify a signe
 
 ## Language support
 
-Python, Go, PHP, Java, Rust and C++ have independent package and release checks. The Node.js SDK supports both plain JavaScript and TypeScript. For browser JavaScript, use the [same-origin example](examples/browser-js/README.md) and keep the delivery key on your backend.
+Python, Go, PHP, Java, Rust, C++ and Ruby have independent package and release checks. The Node.js SDK supports both plain JavaScript and TypeScript. For browser JavaScript, use the [same-origin example](examples/browser-js/README.md) and keep the delivery key on your backend.
 
-Each SDK must pass its own package/import and protocol checks before it is listed as released. This directory is not an npm, PyPI, Packagist, Maven Central, Go module, crates.io, or C++ registry release announcement.
+Each SDK must pass its own package/import and protocol checks before it is listed as released. This directory is not an npm, PyPI, Packagist, Maven Central, Go module, crates.io, RubyGems, or C++ registry release announcement.
 
 ## Delivery contract
 
