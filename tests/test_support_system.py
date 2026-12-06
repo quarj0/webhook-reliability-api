@@ -1130,13 +1130,13 @@ class SupportAPITests(TestCase):
         self.assertIn("**2 destinations**", output)
         self.assertIn("**1 active**", output)
         self.assertIn("**Demo**", output)
-        self.assertIn('"kind": "project_actions"', output)
+        self.assertNotIn('"kind": "project_actions"', output)
         self.assertNotIn("Receiver A", output)
         self.assertNotIn("https://example.org", output)
         model.assert_not_called()
 
     @patch("apps.support.api.stream_answer")
-    def test_destination_followup_opens_form_without_mutation(self, model):
+    def test_destination_followup_provides_guidance_without_mutation(self, model):
         first = self.client.post(
             "/control/v1/support/ai/",
             {"message": "I want to add a destination.",
@@ -1155,8 +1155,8 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(followup.status_code, 200)
         output = b"".join(followup.streaming_content).decode()
-        self.assertIn('"kind": "destination"', output)
-        self.assertIn("confirm creation", output)
+        self.assertNotIn('"kind": "destination"', output)
+        self.assertIn("cannot make account changes from a chat instruction", output)
         self.assertEqual(Endpoint.objects.filter(project=self.project).count(), 0)
         model.assert_not_called()
 
@@ -1218,7 +1218,8 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(action.status_code, 200)
         body = b"".join(action.streaming_content).decode()
-        self.assertIn('"kind": "destination"', body)
+        self.assertNotIn('"kind": "destination"', body)
+        self.assertIn("Destinations", body)
 
         help_response = self.client.post(
             "/control/v1/support/ai/",
@@ -1881,7 +1882,8 @@ class SupportAPITests(TestCase):
                 )
                 self.assertEqual(response.status_code, 200)
                 output = b"".join(response.streaming_content).decode()
-                self.assertIn('"kind": "destination_edit"', output)
+                self.assertNotIn('"kind": "destination_edit"', output)
+                self.assertIn("Destinations", output)
                 self.assertNotIn("private operation", output)
         model.assert_not_called()
 

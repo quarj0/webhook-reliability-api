@@ -743,50 +743,21 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(supportPanel).toContainText("Source ID:", { timeout: 15_000 });
   await expect(supportPanel).toContainText(createdSource.id!);
 
-  // Exact allowance facts and confirmed Support actions use the real backend.
+  // Exact allowance facts and read-only guidance use the real backend.
   await supportQuestion.fill("How many event units remain?");
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(supportPanel).toContainText("999 event units remaining", {
     timeout: 15_000,
   });
-  await page
-    .getByRole("button", { name: "Project assistance", exact: true })
-    .click();
-  const userActions = page.getByRole("region", {
-    name: "More confirmed actions",
-  });
-  await expect(userActions).toBeVisible();
-  await userActions
-    .getByLabel("Action", { exact: true })
-    .selectOption("event.test");
-  await userActions
-    .getByLabel("Destination", { exact: true })
-    .selectOption(createdDestination.destination!.id!);
-  await userActions.getByRole("button", { name: "Review this action" }).click();
-  await expect(
-    userActions.getByRole("button", { name: "Confirm this action" }),
-  ).toBeVisible();
+  await supportQuestion.fill("Send a test event for me");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(supportPanel).toContainText("cannot make account changes from a chat instruction");
+  await expect(supportPanel.getByRole("button", { name: "Project assistance", exact: true })).toHaveCount(0);
+  await expect(supportPanel.getByRole("button", { name: /Request human support/ })).toBeVisible();
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth - innerWidth,
-      ),
-    ).toBeLessThanOrEqual(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
   }
-  await userActions
-    .getByRole("button", { name: "Confirm this action" })
-    .click();
-  await expect(
-    userActions.getByText(
-      "Event accepted for delivery. Check Activity for the result.",
-      { exact: true },
-    ),
-  ).toBeVisible();
-  await expect(supportPanel).toContainText("998 of 1000 event units remaining");
-  await page
-    .getByRole("button", { name: "Back to chat", exact: false })
-    .click();
   await page.setViewportSize({ width: 1440, height: 1000 });
 
   // Inspect the accepted event without losing the delivery-list route.
