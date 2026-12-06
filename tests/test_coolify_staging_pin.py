@@ -164,7 +164,7 @@ def test_staging_image_summary_requires_exact_manifest(tmp_path, fault):
     if fault != "missing":
         manifest.write_text(payload)
     result = subprocess.run(
-        ("bash", "-ec", step["run"]), capture_output=True, text=True,
+        ("bash", "-ec", step["run"]), check=False, capture_output=True, text=True,
         env={
             **os.environ, "RUNNER_TEMP": str(tmp_path), "GITHUB_STEP_SUMMARY": str(summary),
             "GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2",
