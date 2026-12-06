@@ -141,19 +141,25 @@ export function DeliveryOverview({
         <dl className="hs-usage-grid">
           <div>
             <dt>
-              <Activity size={15} aria-hidden="true" /> Project events
+              <Activity size={15} aria-hidden="true" /> Accepted events
             </dt>
-            <dd>{total.toLocaleString()}</dd>
+            <dd>
+              {total.toLocaleString()}
+              <small className="hs-usage-count-note">
+                Includes API events and verified incoming webhooks, even when no
+                route matches.
+              </small>
+            </dd>
           </div>
           <div>
             <dt>
-              <CircleCheck size={15} aria-hidden="true" /> Delivered
+              <CircleCheck size={15} aria-hidden="true" /> Delivered webhooks
             </dt>
             <dd>{delivered.toLocaleString()}</dd>
           </div>
           <div>
             <dt>
-              <CircleAlert size={15} aria-hidden="true" /> Failed
+              <CircleAlert size={15} aria-hidden="true" /> Failed deliveries
             </dt>
             <dd>{failed.toLocaleString()}</dd>
           </div>
@@ -186,6 +192,7 @@ export function DeliveryOverview({
             <p className="workspace-muted dashboard-usage-note">
               Project activity is shown separately from the shared workspace
               allowance. Automatic retries do not consume additional units.
+              An accepted event may produce zero, one, or several deliveries.
               Delivery outcomes may include events accepted in an earlier month.
               {prepaid &&
                 (allowance?.team_periods ?? []).map((period, index) => (
