@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { RecoveryAlertSettings } from "@/components/recovery-alert-settings";
+import { RecoveryAlertSettings, RecoveryAlertUnavailable } from "@/components/recovery-alert-settings";
 import type { RecoveryAlertState } from "@/lib/recovery-alerts";
 import { alertSettingsAccess, parseAlertEntitlements, type RuleState } from "@/lib/alert-rule-policy";
 import { parseNotificationCredits } from "@/lib/notification-credits";
@@ -229,12 +229,7 @@ export function FailureAlertSettings({
         {paid && policy?.recovery && (policy.recovery_available && recoveryKind === "ready" ?
           <RecoveryAlertSettings projectId={projectId} initial={initialRecovery} locked={rulePending || busy}
             onChanging={() => setRulePending(true)} onChanged={syncRules} /> :
-          <section className="delivery-alerts-rule" aria-labelledby="recovery-alert-heading">
-            <div className="delivery-alerts-summary-head delivery-alerts-rule-head">
-              <h3 id="recovery-alert-heading">Recovery alerts</h3>
-              <span className="pill">{policy?.recovery_available && recoveryKind === "unavailable" ? "Unconfirmed" : "Unavailable"}</span>
-            </div>
-          </section>)}
+          <RecoveryAlertUnavailable unconfirmed={policy.recovery_available && recoveryKind === "unavailable"} />)}
         {rulePending ? <p className="muted" role="status">Checking alert settings…</p> :
           settings === "off" ? <p className="muted">Turn on an alert rule to change the limit or channels.</p> :
           settings === "unconfirmed" && <div className="delivery-alerts-rule-setting">

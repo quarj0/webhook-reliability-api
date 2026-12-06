@@ -15,7 +15,7 @@ function load(path, overrides = {}) {
   return m.exports;
 }
 const lib = load("../../src/lib/recovery-alerts.ts");
-const { RecoveryAlertSettings } = load("../../src/components/recovery-alert-settings.tsx", {
+const { RecoveryAlertSettings, RecoveryAlertUnavailable } = load("../../src/components/recovery-alert-settings.tsx", {
   "@/lib/recovery-alerts": lib,
   "react-hot-toast": { __esModule: true, default: {} },
 });
@@ -66,4 +66,21 @@ test("optional recovery deadline covers stalled headers and body consumption", a
   assert.equal(loaded.kind, "ready");
   const missing = await lib.loadRecoveryAlerts(async () => new Response(null, { status: 404 }), 1000);
   assert.equal(missing.kind, "unsupported");
+});
+
+test("the alerts page distinguishes an unavailable project from an unconfirmed setting", () => {
+  const renderUnavailable = unconfirmed => renderToStaticMarkup(
+    React.createElement(RecoveryAlertUnavailable, { unconfirmed }),
+  );
+  const unavailable = renderUnavailable(false);
+  assert.match(unavailable, /Unavailable/);
+  assert.match(unavailable, /doesn’t report destination outages and recovery/);
+  assert.match(unavailable, /You can still use failure alerts/);
+  const unconfirmed = renderUnavailable(true);
+  assert.match(unconfirmed, /Unconfirmed/);
+  assert.match(unconfirmed, /Refresh to try again/);
+  assert.doesNotMatch(unconfirmed, /doesn’t report destination outages/);
+  for (const state of [unavailable, unconfirmed]) {
+    assert.doesNotMatch(state, /<button|role="switch"/);
+  }
 });

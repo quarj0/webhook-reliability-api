@@ -67,3 +67,19 @@ export function RecoveryAlertSettings({ projectId, initial, locked, onChanging, 
     </section>
   );
 }
+
+export function RecoveryAlertUnavailable({ unconfirmed }: { unconfirmed: boolean }) {
+  return (
+    <section className="delivery-alerts-rule" aria-labelledby="recovery-alert-heading">
+      <div className="delivery-alerts-summary-head delivery-alerts-rule-head">
+        <h3 id="recovery-alert-heading">Recovery alerts</h3>
+        <span className="pill">{unconfirmed ? "Unconfirmed" : "Unavailable"}</span>
+      </div>
+      <p className="muted" role={unconfirmed ? "status" : undefined}>
+        {unconfirmed
+          ? "Recovery alert settings could not be loaded. Refresh to try again."
+          : "This project’s delivery service doesn’t report destination outages and recovery to alerts yet. You can still use failure alerts."}
+      </p>
+    </section>
+  );
+}
