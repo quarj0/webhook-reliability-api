@@ -574,6 +574,35 @@ class FailureAlertTests(TestCase):
         self.assertGreater(row.next_attempt_at, timezone.now())
         self.assertNotIn("SECRET_DIAGNOSTIC", str(row.__dict__))
 
+    @patch("apps.alerts.tasks.httpx.post")
+    def test_email_worker_keeps_legacy_key_and_distinguishes_durable_paid_slots(self, sender):
+        from apps.alerts.tasks import send_test_failure_alert
+
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        now = datetime(2026, 12, 6, 9, 10, tzinfo=UTC)
+        window = FailureAlertRateWindow.objects.create(
+            project=self.project, window_start=now.replace(minute=0),
+            test_reserved=True, test_email_count=2,
+        )
+        args = (str(self.project.pk), str(self.owner.pk), window.pk)
+        with (
+            patch("apps.alerts.tasks.timezone.now", return_value=now),
+            self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"),
+        ):
+            send_test_failure_alert(*args)
+            send_test_failure_alert(*args, 2)
+            send_test_failure_alert(*args, 2)
+            send_test_failure_alert(*args, 3)
+            self.preference.enabled = False
+            self.preference.save(update_fields=["enabled"])
+            send_test_failure_alert(*args, 2)
+        legacy = f"hookstride-alert-test-{self.project.pk}-2026120609"
+        self.assertEqual(
+            [call.kwargs["headers"]["Idempotency-Key"] for call in sender.call_args_list],
+            [legacy, f"{legacy}-2", f"{legacy}-2"],
+        )
+
     @patch("apps.alerts.api.send_test_failure_alert.delay")
     def test_test_email_requires_opt_in_and_is_rate_limited(self, enqueue):
         self.assertEqual(self.client.post(self.url() + "test/", {}, format="json").status_code, 400)
@@ -588,6 +617,36 @@ class FailureAlertTests(TestCase):
             ).status_code, 429)
         enqueue.assert_called_once()
 
+
+    @override_settings(
+        HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR=None,
+        HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH=1,
+    )
+    def test_paid_plans_do_not_inherit_the_free_monthly_alert_ceiling(self):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        plan = self.paid_plan()
+        now = datetime(2026, 12, 6, 9, tzinfo=UTC)
+        for offset, code in enumerate(("team", "flex")):
+            with (
+                self.subTest(plan=code),
+                patch("django.utils.timezone.now", return_value=now + timedelta(hours=offset)),
+            ):
+                plan.plan_code = code
+                plan.save(update_fields=["plan_code"])
+                self.authenticate(self.owner)
+                self.assertEqual(self.client.patch(
+                    self.url(), {"alerts_per_hour": 3}, format="json",
+                ).status_code, 200)
+                self.assertIsNone(workspace_budget_snapshot(self.account.pk))
+                for event in range(4):
+                    queue_failure(self.failed_event(suffix=f".{code}.{event}").pk)
+                self.assertEqual(FailureAlertRateWindow.objects.get(
+                    project=self.project, window_start=now + timedelta(hours=offset),
+                ).reserved_count, 3)
+        self.assertEqual(FailureAlertOutbox.objects.filter(
+            status=FailureAlertOutbox.Status.PENDING,
+        ).count(), 6)
 
     def test_configurable_limit_is_shared_and_never_resets_current_hour(self):
         self.paid_plan()
