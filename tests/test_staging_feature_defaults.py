@@ -11,10 +11,11 @@ import pytest
         "docker-compose.coolify.staging.registry.yml",
     ],
 )
-def test_development_support_inbox_is_default_on(manifest):
-    source = (Path(__file__).resolve().parents[1] / manifest).read_text()
-    # Empty or absent settings must not opt these stacks out.
-    assert source.count('SUPPORT_HUMAN_INBOX_ENABLED: "${SUPPORT_HUMAN_INBOX_ENABLED:-1}"') == 1
+def test_development_has_no_support_inbox_switch(manifest):
+    root = Path(__file__).resolve().parents[1]
+    assert "SUPPORT_HUMAN_INBOX_ENABLED" not in (root / manifest).read_text()
+    assert "SUPPORT_HUMAN_INBOX_ENABLED" not in (root / "config/settings.py").read_text()
+
 
 @pytest.mark.parametrize(
     "manifest",

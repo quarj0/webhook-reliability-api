@@ -635,8 +635,7 @@ class SupportTicketView(APIView):
         data = form.validated_data
         bucket(request, purpose="tickets", limit=8 if request.user.is_authenticated else 2)
         use_inbox = (
-            request.user.is_authenticated and settings.SUPPORT_HUMAN_INBOX_ENABLED
-            and data.get("inbox_version") == HUMAN_INBOX_VERSION
+            request.user.is_authenticated and data.get("inbox_version") == HUMAN_INBOX_VERSION
         )
         # Honeypot responses never create tickets or send mail.
         if data.get("website"):
