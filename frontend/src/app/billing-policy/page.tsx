@@ -49,14 +49,12 @@ export default function BillingPolicyPage() {
           </li>
         </ul>
         <p>
-          The standard revised offers are 50,000 event units per calendar
-          month on Free, GHS 199 for 250,000 event units per Team paid
-          30-day period, and GHS 30 for a bundle of 25,000 Flex credits.
-          Current prices, event allowances, project and integration limits,
-          and available notification offers are determined by the applicable
-          plan catalog and workspace entitlement. See the plan offer and
-          verified checkout for current amounts and quantities. Changes to
-          future offers do not alter the terms of a completed purchase.
+          See <Link href="/#pricing" className="underline">current pricing and allowances</Link> for
+          standard offers. The applicable plan catalog and workspace entitlement
+          determine current prices, event allowances, project and integration
+          limits, and available notification offers. Check the verified checkout for
+          the amount, currency and allowance before you pay. Changes to future
+          offers do not alter the terms of a completed purchase.
         </p>
       </LegalSection>
       <LegalSection title="2. Prepaid access and renewal">
