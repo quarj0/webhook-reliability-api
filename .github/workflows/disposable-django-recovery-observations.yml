@@ -1,7 +1,19 @@
 name: Disposable Django recovery observations
 on:
   push:
-    branches: [coder/dormant-django-recovery-observations, coder/django-recovery-authority-fence, coder/dormant-django-recovery-reservation, coder/dormant-django-recovery-dispatch]
+    branches: [backend-dev]
+    paths:
+      - .github/workflows/disposable-django-recovery-observations.yml
+      - apps/alerts/**
+      - apps/webhooks/tasks.py
+      - tests/test_django_recovery_observations.py
+  pull_request:
+    branches: [backend-dev]
+    paths:
+      - .github/workflows/disposable-django-recovery-observations.yml
+      - apps/alerts/**
+      - apps/webhooks/tasks.py
+      - tests/test_django_recovery_observations.py
 permissions:
   contents: read
 jobs:
@@ -39,10 +51,5 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "recovery.xml").findall(".//testcase")
-          required = {
-              "coder/django-recovery-authority-fence": 6,
-              "coder/dormant-django-recovery-reservation": 8,
-              "coder/dormant-django-recovery-dispatch": 11,
-          }.get(os.environ["GITHUB_REF_NAME"], 4)
-          assert len(cases) == required and all(len(case) == 0 for case in cases), "fixture did not pass"
+          assert len(cases) == 12 and all(len(case) == 0 for case in cases), "fixture did not pass"
           PY
