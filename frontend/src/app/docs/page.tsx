@@ -6,6 +6,7 @@ import { DocsFooter } from "@/components/docs-footer";
 import { ReferenceContent } from "@/components/docs-reference-content";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoDocsExamples } from "@/data/django-docs-examples";
+import { languageSdkExamples } from "@/data/language-sdk-examples";
 
 export const metadata: Metadata = publicMetadata(
   "Webhook Documentation and Quickstart",
@@ -379,6 +380,43 @@ export default async function DocsPage() {
                 the command above.
               </p>
             </div>
+          </section>
+          <section className="doc-section" id="language-sdks" aria-labelledby="language-sdks-heading">
+            <div className="section-heading">
+              <div>
+                <span className="section-overline">DEVELOPER TOOLS</span>
+                <h2 id="language-sdks-heading">Language SDKs</h2>
+                <p>
+                  Submit events from your backend and verify signed deliveries at your receiver.
+                </p>
+              </div>
+            </div>
+            <div className="info-card">
+              <h3>Source previews</h3>
+              <p>
+                These SDKs are not published to package registries. To integrate
+                today without an SDK, use the{" "}
+                <Link className="guide-link" href="/docs#quickstart">HTTP quickstart</Link>.
+                The Hookstride CLI is a separate terminal tool.
+              </p>
+              <p>
+                Keep the project delivery API key on your server and the destination
+                signing secret on your receiver. Browser JavaScript should call your
+                own backend, never Hookstride with a project key.
+              </p>
+            </div>
+            {languageSdkExamples.map(({ id, name, runtime, code }) => (
+              <details className="guide-framework" key={id}>
+                <summary>{name}</summary>
+                <p>{runtime}. Submit an event from your server:</p>
+                <CodeBlock id={`sdk-example-${id}`}>{code}</CodeBlock>
+              </details>
+            ))}
+            <p>
+              An accepted event is queued, not delivered. Check Delivery Logs for
+              a successful HTTP attempt. For receivers, see{" "}
+              <Link className="guide-link" href="/docs#receive-webhooks">signature verification</Link>.
+            </p>
           </section>
           <section className="doc-section" id="send-events">
             <SectionHead
