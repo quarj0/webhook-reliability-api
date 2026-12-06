@@ -25,6 +25,7 @@ class FailureAlertRateWindow(models.Model):
     window_start = models.DateTimeField()
     reserved_count = models.PositiveSmallIntegerField(default=0)
     test_reserved = models.BooleanField(default=False)
+    test_email_count = models.PositiveSmallIntegerField(default=0, db_default=0)
     paid_reserved_count = models.PositiveIntegerField(default=0)
 
     class Meta:

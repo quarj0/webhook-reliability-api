@@ -574,6 +574,35 @@ class FailureAlertTests(TestCase):
         self.assertGreater(row.next_attempt_at, timezone.now())
         self.assertNotIn("SECRET_DIAGNOSTIC", str(row.__dict__))
 
+    @patch("apps.alerts.tasks.httpx.post")
+    def test_email_worker_keeps_legacy_key_and_distinguishes_durable_paid_slots(self, sender):
+        from apps.alerts.tasks import send_test_failure_alert
+
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        now = datetime(2026, 12, 6, 9, 10, tzinfo=UTC)
+        window = FailureAlertRateWindow.objects.create(
+            project=self.project, window_start=now.replace(minute=0),
+            test_reserved=True, test_email_count=2,
+        )
+        args = (str(self.project.pk), str(self.owner.pk), window.pk)
+        with (
+            patch("apps.alerts.tasks.timezone.now", return_value=now),
+            self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"),
+        ):
+            send_test_failure_alert(*args)
+            send_test_failure_alert(*args, 2)
+            send_test_failure_alert(*args, 2)
+            send_test_failure_alert(*args, 3)
+            self.preference.enabled = False
+            self.preference.save(update_fields=["enabled"])
+            send_test_failure_alert(*args, 2)
+        legacy = f"hookstride-alert-test-{self.project.pk}-2026120609"
+        self.assertEqual(
+            [call.kwargs["headers"]["Idempotency-Key"] for call in sender.call_args_list],
+            [legacy, f"{legacy}-2", f"{legacy}-2"],
+        )
+
     @patch("apps.alerts.api.send_test_failure_alert.delay")
     def test_test_email_requires_opt_in_and_is_rate_limited(self, enqueue):
         self.assertEqual(self.client.post(self.url() + "test/", {}, format="json").status_code, 400)
