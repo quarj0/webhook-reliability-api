@@ -293,15 +293,17 @@ class ActiveProjectLimitTests(TestCase):
         project_for(other, "independent")
         self.assertEqual(workspace_project_allowance(other.pk).active, 1)
 
-    @override_settings(HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT=None)
-    def test_unconfigured_paid_limit_preserves_existing_behavior(self):
+    def test_paid_project_allowance_uses_builtin_plan_limit(self):
         grant_test_team(self.account, self.first)
         for i in range(5):
             project_for(self.account, f"extra-{i}")
         allowance = workspace_project_allowance(self.account.pk)
-        self.assertIsNone(allowance.limit)
-        self.assertIsNone(allowance.remaining)
+        self.assertEqual(allowance.limit, 10)
+        self.assertEqual(allowance.remaining, 4)
         self.assertTrue(allowance.can_create)
+        for i in range(5, 9):
+            project_for(self.account, f"extra-{i}")
+        self.assertFalse(can_add_project(self.account.pk))
 
     def test_membership_reports_same_allowance_without_granting_viewer_creation(self):
         from apps.controlplane.models import AccountMembership
