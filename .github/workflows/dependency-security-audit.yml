@@ -1,7 +1,7 @@
 name: Dependency security audit
 on:
   push:
-    branches: [main, backend-dev, frontend-dev, security/dependency-audit-and-fixes, security/audit-backend-dev, security/audit-frontend-dev]
+    branches: [main, fix/python-advisory-network-retry, backend-dev, frontend-dev, security/dependency-audit-and-fixes, security/audit-backend-dev, security/audit-frontend-dev]
     paths:
       - 'frontend/package.json'
       - 'frontend/pnpm-lock.yaml'
@@ -32,7 +32,7 @@ jobs:
     if: >-
       github.repository == 'quarj0/webhook-reliability-api' &&
       (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/frontend-dev' || github.ref == 'refs/heads/security/dependency-audit-and-fixes' || github.ref == 'refs/heads/security/audit-backend-dev' || github.ref == 'refs/heads/security/audit-frontend-dev' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience')
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/frontend-dev' || github.ref == 'refs/heads/security/dependency-audit-and-fixes' || github.ref == 'refs/heads/security/audit-backend-dev' || github.ref == 'refs/heads/security/audit-frontend-dev' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/fix/python-advisory-network-retry')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 15
     defaults:
@@ -102,7 +102,7 @@ jobs:
     if: >-
       github.repository == 'quarj0/webhook-reliability-api' &&
       (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/frontend-dev' || github.ref == 'refs/heads/security/dependency-audit-and-fixes' || github.ref == 'refs/heads/security/audit-backend-dev' || github.ref == 'refs/heads/security/audit-frontend-dev' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience')
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/frontend-dev' || github.ref == 'refs/heads/security/dependency-audit-and-fixes' || github.ref == 'refs/heads/security/audit-backend-dev' || github.ref == 'refs/heads/security/audit-frontend-dev' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/fix/python-advisory-network-retry')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 15
     steps:
@@ -130,10 +130,26 @@ jobs:
         run: |
           set -euo pipefail
           reports="$RUNNER_TEMP/hookstride-security-python-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          audit_lock() {
+            local name="$1" attempt code
+            local output="$reports/$name.json"
+            for attempt in 1 2 3; do
+              rm -f "$output"
+              code=0
+              uvx --python 3.14.6 pip-audit --no-deps --disable-pip --strict --format json -r "$reports/$name-requirements.txt" -o "$output" || code=$?
+              # A completed report (including vulnerabilities) is never retried.
+              # Retry only a failed invocation that produced no report.
+              if [ "$code" -eq 0 ] || [ -s "$output" ] || [ "$attempt" -eq 3 ]; then
+                return "$code"
+              fi
+              echo "::warning::Python advisory query for $name produced no report; retry $attempt/2"
+              sleep "$((attempt * 5))"
+            done
+          }
           backend_code=0
           cli_code=0
-          uvx --python 3.14.6 pip-audit --no-deps --disable-pip --strict --format json -r "$reports/backend-requirements.txt" -o "$reports/backend.json" || backend_code=$?
-          uvx --python 3.14.6 pip-audit --no-deps --disable-pip --strict --format json -r "$reports/cli-requirements.txt" -o "$reports/cli.json" || cli_code=$?
+          audit_lock backend || backend_code=$?
+          audit_lock cli || cli_code=$?
           python3 - "$reports" "$backend_code" "$cli_code" <<'PY'
           import json
           import pathlib
