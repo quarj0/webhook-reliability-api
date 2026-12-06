@@ -43,6 +43,8 @@ const obsoletePhrases = [
   /Two different paths:/i,
   /Other webhook gateways also offer/i,
   /incoming provider routing is not enabled for public use/i,
+  /(?:payload transformations|payload mapping) (?:is|are) not supported/i,
+  /transformations that run user code and reproducing an upstream provider[\s\S]{0,80}are not supported/i,
   /Everything after <code>POST<\/code>, handled/i,
   /lorem ipsum/i,
   /under construction/i,
@@ -66,6 +68,8 @@ expectIncludes("src/app/how-it-works/page.tsx", "at least once");
 expectIncludes("src/app/how-it-works/page.tsx", "not exactly once");
 expectIncludes("src/app/how-it-works/page.tsx", "What can Hookstride do?");
 expectIncludes("src/app/integrations/page.tsx", "incoming connections for Stripe");
+expectIncludes("src/app/integrations/page.tsx", "not the original request bytes");
+expectIncludes("src/app/docs/page.tsx", 'id="payload-transformation"');
 expectIncludes("src/components/plan-features.tsx", "incoming gateway");
 expectIncludes("src/app/docs/page.tsx", "Receivers must handle duplicates");
 expectIncludes("src/components/destination-manager.tsx", "task.updated");

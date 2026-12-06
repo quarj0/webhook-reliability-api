@@ -914,8 +914,14 @@ export default async function DocsPage() {
               <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-incoming-routes">Routing API example →</a>
             </div>
             <div className="info-card" id="payload-transformation">
-              <h3>Payload transformation and preview</h3>
-              <p>Supported destination delivery contracts offer a standard envelope, original JSON or mapped JSON. Map one to 24 nonoverlapping output fields to payload paths, event metadata or scalar constants. Missing source fields become null.</p>
+              <h3>Choose a destination payload format</h3>
+              <p>Where supported, open your project’s Destinations, select a destination, then open Delivery settings.</p>
+              <ul>
+                <li><strong>Standard envelope:</strong> event metadata with the JSON payload in <code>data</code>.</li>
+                <li><strong>Original JSON:</strong> the event payload without the envelope, encoded again as JSON. It is not a copy of the upstream request bytes.</li>
+                <li><strong>Field map:</strong> use up to 24 nonoverlapping output fields from supported event fields, payload paths, and scalar constants. Missing source fields become null. Mapping does not run scripts.</li>
+              </ul>
+              <p>Verify the Hookstride signature against the exact bytes your receiver gets, using that destination’s signing secret rather than the upstream provider’s secret.</p>
               <pre className="json-preview"><code>{JSON.stringify({"payload_format":"mapped","field_map":{"order_id":"payload.data.id","event":"event.type"},"event_type":"order.completed","payload":{"data":{"id":"example-123","status":"paid"}}}, null, 2)}</code></pre>
               <p>Where Preview delivery payload is available, use a synthetic sample and select Preview JSON before saving delivery settings. API integrations must first check preview availability. The preview returns the rendered body and byte count with fixed example event metadata. It never sends a webhook, creates an event, saves configuration or consumes event allowance.</p>
               <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-delivery-preview">Preview API example →</a>
