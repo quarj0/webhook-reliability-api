@@ -109,7 +109,7 @@ test("billing upgrade rows remain unboxed and readable on phones", async ({
 test("dashboard billing shows purchase controls without promotional plan offers", () => {
   const billing = readFileSync(new URL("../../src/components/billing-manager.tsx", import.meta.url), "utf8");
   const pricing = readFileSync(new URL("../../src/components/pricing-plans.tsx", import.meta.url), "utf8");
-  expect(billing).toContain('id="plan-heading">Upgrade</h2>');
+  expect(billing).toContain('id="plan-heading">{activeTeam ? "Your plan" : "Upgrade"}</h2>');
   expect(billing).not.toContain("<PlanFeatures");
   expect(billing).not.toContain("UsageMeteringNote");
   expect(billing).not.toContain("Checkout is charged in the plan’s settlement currency");
