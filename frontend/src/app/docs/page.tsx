@@ -974,7 +974,7 @@ export default async function DocsPage() {
               Where supported, open your project’s Destinations, select a
               destination, then open Delivery settings.
             </SectionHead>
-            <div className="info-card">
+            <div className="info-card" id="payload-transformation">
               <ul>
                 <li><strong>Standard envelope:</strong> event metadata with the JSON payload in <code>data</code>.</li>
                 <li><strong>Original JSON:</strong> the event payload without the envelope, encoded again as JSON. It is not a copy of the upstream request bytes.</li>
@@ -988,6 +988,16 @@ export default async function DocsPage() {
               <p>
                 If Delivery settings does not offer a format, use the standard
                 envelope or check your project’s availability.
+              </p>
+              <p>
+                For API setup, see how to{" "}
+                <Link className="guide-link" href="/docs/reference#endpoint-get-api-v1-destinations-id-delivery">
+                  read delivery settings
+                </Link>{" "}
+                and{" "}
+                <Link className="guide-link" href="/docs/reference#endpoint-put-api-v1-destinations-id-delivery">
+                  update the payload format
+                </Link>.
               </p>
             </div>
           </section>
