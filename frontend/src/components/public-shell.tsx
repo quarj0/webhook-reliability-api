@@ -45,7 +45,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
             <Link href="/" className="footer-brand">
               Hookstride<span>.</span>
             </Link>
-            <p>Signed webhook delivery, retries, and routing for your applications.</p>
+            <p>Reliable webhook infrastructure for event-driven applications.</p>
             {/* The footer stays dark in both site themes. Match its background. */}
             <iframe
               src="https://status.hookstride.com/badge?theme=dark"
@@ -75,7 +75,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
                 <Link href="/integrations">Integrations &amp; routing</Link>
               </li>
               <li>
-                <Link href="/docs">Webhook documentation</Link>
+                <Link href="/docs">Developer docs</Link>
               </li>
               <li>
                 <Link href="/docs/reference">API reference</Link>

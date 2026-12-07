@@ -49,9 +49,10 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(free).toContainText("routing where incoming connections are enabled");
   await expect(free).toContainText("for verified workspace owners when email delivery is configured");
   await expect(free).toContainText("payload transformations where supported by the destination");
-  await expect(flex).toContainText("Free capabilities, plus");
+  await expect(flex).toContainText("Everything in Free, plus");
   await expect(flex).toContainText("Team invitations");
-  await expect(team).toContainText("Flex capabilities, with a prepaid Team allowance");
+  await expect(team).toContainText("Includes Flex features, with a prepaid Team allowance");
+  await expect(pricing.getByText(/Start free, buy credits as you go, or choose Team for a prepaid period/)).toBeVisible();
   await expect(pricing.getByRole("heading", { level: 3 })).toHaveText(["Free", "Flex", "Team"]);
   await expect(pricing.getByText(/Up to (3|10) active projects/)).toHaveCount(0);
   await expect(flex).not.toContainText("calendar month");

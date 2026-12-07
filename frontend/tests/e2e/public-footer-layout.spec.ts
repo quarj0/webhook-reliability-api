@@ -11,6 +11,8 @@ test("public footer keeps resources and policies together without overflowing", 
   await expect(product.getByRole("heading", { name: "Product & docs" })).toBeVisible();
   await expect(community.getByRole("heading", { name: "Support & community" })).toBeVisible();
   await expect(policies.getByRole("heading", { name: "Policies" })).toBeVisible();
+  await expect(footer.getByText("Reliable webhook infrastructure for event-driven applications.")).toBeVisible();
+  await expect(product.getByRole("link", { name: "Developer docs", exact: true })).toHaveAttribute("href", "/docs");
   await expect(product.getByRole("link", { name: "API reference" })).toHaveAttribute("href", "/docs/reference");
   await expect(community.getByRole("link", { name: "Discord community" })).toHaveAttribute("href", "https://discord.gg/G9TPsSbcrf");
   await expect(policies.getByRole("link")).toHaveCount(8);
