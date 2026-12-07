@@ -23,9 +23,9 @@ API = "apps.billing.usd_checkout_api"
 class FxParserTests(SimpleTestCase):
     def test_validates_pair_and_preserves_decimal(self):
         payload = (
-            '{"result":"success","base_code":"USD","time_last_update_unix":1700000000,'
-            '"rates":{"GHS":11.901}}'
-        ).encode()
+            b'{"result":"success","base_code":"USD","time_last_update_unix":1700000000,'
+            b'"rates":{"GHS":11.901}}'
+        )
         self.assertEqual(_parse(payload).ghs_per_usd, Decimal("11.901"))
         for invalid in (
             payload.replace(b"USD", b"EUR"),
@@ -136,6 +136,20 @@ class UsdCheckoutTests(TestCase):
         self.assertEqual(self.quote(plan_code="team").status_code, 503)
         self.assertFalse(BillingRecord.objects.exists())
         provider.assert_not_called()
+
+    @patch(f"{API}._paystack")
+    def test_quote_cannot_be_used_by_a_different_project(self, provider):
+        quote = self.quote(plan_code="team").json()
+        other_owner = verified_user(email="other-usd@example.com", workspace_name="Other")
+        other_project = create_test_project(other_owner)
+        self.client.force_authenticate(other_owner)
+        response = self.client.post(
+            f"/control/v1/projects/{other_project.pk}/billing/usd-checkout/",
+            {"quote_id": quote["quote_id"]}, format="json", secure=True,
+        )
+        self.assertEqual(response.status_code, 404)
+        provider.assert_not_called()
+        self.assertFalse(BillingRecord.objects.exists())
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_live_fixture_never_used")
     def test_live_key_cannot_issue_a_quote(self):

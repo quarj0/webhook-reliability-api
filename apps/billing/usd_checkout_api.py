@@ -177,8 +177,11 @@ class UsdCheckoutView(SandboxBillingView):
                 if quote.integration_identity != identity:
                     return _pending()
                 record = BillingRecord.objects.get(pk=quote.record_id)
-                if record.status not in (
-                    BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING,
+                if (
+                    record.status not in (BillingRecord.Status.UNVERIFIED,
+                                          BillingRecord.Status.PENDING)
+                    or record.provider_status in ("success", "failed", "abandoned")
+                    or record.checkout_absent_at is not None
                 ):
                     return _changed()
                 if quote.authorization_url:
