@@ -3,6 +3,9 @@ import { publicMetadata, siteDescription } from "@/lib/public-metadata";
 import { PricingPlans } from "@/components/pricing-plans";
 import { PublicShell } from "@/components/public-shell";
 import { ProductStructuredData } from "@/components/product-structured-data";
+import { AcquisitionCode } from "@/components/acquisition-code";
+import { AcquisitionHome } from "@/components/acquisition-home";
+import { sendExample } from "@/lib/acquisition";
 
 export const metadata: Metadata = publicMetadata(
   "Reliable Webhook Infrastructure",
@@ -29,9 +32,8 @@ export default function HomePage() {
               </h1>
               <p>
                 Connect your applications without building and maintaining your own
-                webhook infrastructure. Hookstride manages event delivery,
-                incoming verification and routing, while your services stay
-                focused on what they do best.
+                webhook infrastructure. Hookstride manages signed event delivery, automatic retries and
+                replay, while your services stay focused on what they do best.
               </p>
               <div className="hero-buttons">
                 <a className="button button-dark" href="/login">
@@ -47,51 +49,7 @@ export default function HomePage() {
                 <span>✓ Multi-destination routing</span>
               </div>
             </div>
-            <div
-              className="delivery-preview"
-              role="img"
-              aria-label="Example delivery flow: event accepted, queued, and successfully delivered"
-            >
-              <div className="preview-top">
-                <span className="preview-kicker">DELIVERY FLOW</span>
-                <span className="preview-live">
-                  <i></i> Sample event
-                </span>
-              </div>
-              <div className="preview-event">
-                <div className="event-icon">↗</div>
-                <div>
-                  <small>EVENT</small>
-                  <strong>task.updated</strong>
-                  <span>event_01 / accepted</span>
-                </div>
-                <span className="step-check">✓</span>
-              </div>
-              <div className="preview-connector" aria-hidden="true"></div>
-              <div className="preview-event">
-                <div className="event-icon">⟳</div>
-                <div>
-                  <small>QUEUE</small>
-                  <strong>Ready for delivery</strong>
-                  <span>Reliable, asynchronous processing</span>
-                </div>
-                <span className="step-check">✓</span>
-              </div>
-              <div className="preview-connector" aria-hidden="true"></div>
-              <div className="preview-event success">
-                <div className="event-icon">✓</div>
-                <div>
-                  <small>DESTINATION</small>
-                  <strong>Webhook delivered</strong>
-                  <span>200 OK / signed request</span>
-                </div>
-                <span className="status-pill">Delivered</span>
-              </div>
-              <p className="preview-caption">
-                Illustrative delivery sequence. Actual attempts and timings
-                vary.
-              </p>
-            </div>
+            <AcquisitionCode label="Send your first event · cURL" code={sendExample("order.paid", {order_id:"1042",status:"paid"}, "order-1042-paid")} />
           </div>
         </section>
         <section className="section" id="getting-started">
@@ -100,7 +58,7 @@ export default function HomePage() {
               <span className="eyebrow">FROM EVENT TO DELIVERY</span>
               <h2>Connect your applications with confidence.</h2>
               <p>
-                Send events from your backend or connect an incoming provider.
+                Send events from your backend or explore incoming providers (Early access).
                 Manage how events reach your services from one delivery layer,
                 without coupling your application to downstream availability.
               </p>
@@ -112,7 +70,7 @@ export default function HomePage() {
                 <p>
                   Bring your existing HTTPS receivers and manage where your
                   events go. Each destination receives verifiable requests.
-                  Where enabled, choose a{" "}
+                  Early access: where enabled, choose a{" "}
                   <a href="/integrations#payload-formats">destination payload format</a>:
                   an envelope, original JSON, or selected fields.
                 </p>
@@ -133,7 +91,7 @@ export default function HomePage() {
               </article>
             </div>
             <p className="intro-more">
-              <strong>Incoming integrations.</strong> Hookstride verifies
+              <strong>Incoming integrations (Early access).</strong> Hookstride verifies
               incoming webhooks from Stripe, Paystack, GitHub and custom HMAC
               senders, then routes matching events to one or more destinations.
               Check Connections in your project for Shopify availability.{" "}
@@ -302,7 +260,7 @@ export default function HomePage() {
                 <span className="feature-symbol">03 /</span>
                 <h3>Secure communication</h3>
                 <p>
-                  Verify supported incoming signatures and deliver authenticated
+                  Verify supported incoming signatures (Early access) and deliver authenticated
                   webhook requests to your receivers.
                 </p>
               </article>
@@ -318,7 +276,7 @@ export default function HomePage() {
                 <span className="feature-symbol">05 /</span>
                 <h3>Event routing and distribution</h3>
                 <p>
-                  Route verified incoming events by configured rules or send
+                  Route verified incoming events (Early access) by configured rules or send
                   application events to multiple destinations with fan-out.
                 </p>
               </article>
@@ -366,6 +324,7 @@ export default function HomePage() {
             </div>
           </div>
         </section>
+        <AcquisitionHome />
         <PricingPlans />
         <section className="cta-section">
           <div className="container cta-inner">

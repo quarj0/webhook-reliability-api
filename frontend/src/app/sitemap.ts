@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { acquisitionPaths } from "@/lib/acquisition";
 
 const siteOrigin = "https://hookstride.com";
 const publicPaths = [
@@ -17,6 +18,7 @@ const publicPaths = [
   "/data-processing",
   "/security-policy",
   "/subprocessors",
+  ...acquisitionPaths,
 ];
 
 export default function sitemap(): MetadataRoute.Sitemap {

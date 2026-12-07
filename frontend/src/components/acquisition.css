@@ -1,0 +1,20 @@
+.public-site .acq-body {max-width: 980px; padding-bottom: 48px;}
+.public-site .acq-section {padding-block: 28px; border-bottom: 1px solid var(--line);}
+.public-site .acq-section h2 {margin-bottom: 12px;}
+.public-site .acq-section p {max-width: 75ch; margin-block: 12px; line-height: 1.7;}
+.public-site .acq-code {min-width: 0; width: 100%; max-width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; color: var(--ink);}
+.public-site .acq-code-heading {display:flex; gap: 12px; align-items:center; justify-content:space-between; flex-wrap:wrap;}
+.public-site .acq-code-heading button {min-height:44px; padding: 6px 12px; font-size: .85rem; cursor: pointer;}
+.public-site .acq-code pre {white-space:pre-wrap; overflow-wrap:anywhere; margin:16px 0 0; font-size: .85rem; line-height: 1.6; max-width:100%; overflow:auto;}
+.public-site .acq-copy-status {display:block; min-height: 1.4em; font-size:.8rem; color:var(--muted);}
+.public-site .acq-table-wrap {max-width:100%; overflow-x:auto;}
+.public-site .acq-table {width:100%; min-width: 530px; border-collapse:collapse; font-size:.94rem;}
+.public-site .acq-table :is(th,td) {padding:12px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; overflow-wrap:anywhere;}
+.public-site .acq-table thead th {background:var(--surface);}
+.public-site .acq-links {display:grid; gap:12px; padding-left:20px;}
+.public-site .acq-section a:not(.button), .public-site .acq-links a {text-decoration:underline; text-underline-offset:3px;}
+.public-site .acq-section details {border-bottom:1px solid var(--line); padding-block:12px;}
+.public-site .acq-section summary {cursor:pointer; font-weight:600; min-height:44px; align-content:center;}
+.public-site .acq-early {display:inline-block; border:1px solid var(--line); border-radius:4px; padding:3px 8px; font-size:.8rem; font-weight:600;}
+.public-site .acq-page .section-intro {max-width: 850px;}
+@media (prefers-reduced-motion: no-preference) { .public-site .acq-code-heading button {transition: background-color 120ms ease, color 120ms ease;} }
