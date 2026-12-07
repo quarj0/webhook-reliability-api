@@ -21,13 +21,13 @@ const planContent = {
   flex: {
     allowance: "10,000 prepaid event credits",
     terms: "Unused active credits carry forward. No automatic payment renewal.",
-    inherits: "Free capabilities, plus",
+    inherits: "Everything in Free, plus",
     features: ["Additional projects", "Team invitations and workspace roles", "30 days of terminal delivery history"],
   },
   team: {
     allowance: "100,000 event units / 30-day period",
     terms: "Unused units expire at period end.",
-    inherits: "Flex capabilities, with a prepaid Team allowance",
+    inherits: "Includes Flex features, with a prepaid Team allowance",
     features: ["90 days of terminal delivery history", "Optional automatic renewal (eligible cards)"],
   },
 } as const;
