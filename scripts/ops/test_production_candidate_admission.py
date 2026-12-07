@@ -3,6 +3,7 @@ import io
 import json
 import unittest
 import zipfile
+from urllib.error import HTTPError
 
 from production_candidate_admission import (
     RECEIPT_NAME,
@@ -11,6 +12,7 @@ from production_candidate_admission import (
     WORKFLOW_ID,
     admit_candidate,
 )
+from verify_production_candidate import GitHub, verified_candidate
 
 REVISION = "a" * 40
 IMAGE = "ghcr.io/quarj0/hookstride-production-django@sha256:" + "b" * 64
@@ -126,3 +128,71 @@ class CandidateAdmissionTests(unittest.TestCase):
             with self.subTest(image=image), self.assertRaises(ValueError):
                 self.receipt["image"] = image
                 self.admit(self.archive())
+
+    def test_host_adapter_uses_exact_attempt_and_rechecks_main(self):
+        class Client:
+            def __init__(self, suite):
+                self.suite = suite
+                self.paths = []
+                self.revision = REVISION
+
+            def metadata(self, path):
+                self.paths.append(path)
+                if path == "/git/ref/heads/main":
+                    return {"ref": "refs/heads/main", "object": {
+                        "type": "commit", "sha": self.revision,
+                    }}
+                if path == "/actions/runs/123":
+                    return self.suite.run
+                if path == "/actions/runs/123/attempts/2/jobs?per_page=100":
+                    return {"total_count": 1, "jobs": self.suite.jobs}
+                if path == (
+                    "/actions/runs/123/artifacts?"
+                    "name=hookstride-production-candidate-123-2&per_page=100"
+                ):
+                    return {"total_count": 1, "artifacts": [{**self.suite.artifact, "id": 42}]}
+                raise AssertionError(path)
+
+            def archive(self, artifact_id):
+                self.suite.assertEqual(artifact_id, 42)
+                return archive
+
+        archive = self.archive()
+        client = Client(self)
+        self.assertEqual(verified_candidate(client, 123)["image"], IMAGE)
+        self.assertEqual(client.paths.count("/git/ref/heads/main"), 2)
+        original = client.archive
+
+        def main_moved(artifact_id):
+            client.revision = "c" * 40
+            return original(artifact_id)
+
+        client.archive = main_moved
+        with self.assertRaisesRegex(ValueError, "Main moved"):
+            verified_candidate(client, 123)
+
+    def test_artifact_download_never_forwards_bearer_credentials(self):
+        client = GitHub("test-token")
+
+        class Download:
+            def __init__(self, location):
+                self.location = location
+                self.requests = []
+
+            def open(self, request, timeout):
+                self.requests.append(request)
+                if len(self.requests) == 1:
+                    raise HTTPError(
+                        request.full_url, 302, "Found", {"Location": self.location}, io.BytesIO(),
+                    )
+                return io.BytesIO(b"archive")
+
+        client.opener = Download("https://test.blob.core.windows.net/path?signature=example")
+        self.assertEqual(client.archive(42), b"archive")
+        first, second = client.opener.requests
+        self.assertEqual(first.get_header("Authorization"), "Bearer test-token")
+        self.assertIsNone(second.get_header("Authorization"))
+        client.opener = Download("https://outside.example/archive")
+        with self.assertRaises(ValueError):
+            client.archive(42)
+        self.assertEqual(len(client.opener.requests), 1)

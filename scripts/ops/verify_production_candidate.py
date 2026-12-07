@@ -1,0 +1,136 @@
+"""Fetch and verify an exact production candidate without touching the host runtime."""
+
+import argparse
+import json
+import os
+import re
+import sys
+from urllib.error import HTTPError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from production_candidate_admission import MAX_ARCHIVE_BYTES, REPOSITORY, admit_candidate
+
+API = f"https://api.github.com/repos/{REPOSITORY}"
+MAX_METADATA_BYTES = 4 * 1024 * 1024
+ID = re.compile(r"[1-9][0-9]{0,19}")
+
+
+class NoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _positive(value):
+    if type(value) is not int or not ID.fullmatch(str(value)):
+        raise ValueError("Invalid GitHub run, attempt, or artifact ID.")
+    return value
+
+
+def _read(response, limit):
+    data = response.read(limit + 1)
+    if not data or len(data) > limit:
+        raise ValueError("GitHub returned empty or oversized evidence.")
+    return data
+
+
+class GitHub:
+    def __init__(self, token):
+        if not token or any(ch.isspace() for ch in token):
+            raise ValueError("A scoped GitHub read token is required.")
+        self.token = token
+        self.opener = build_opener(NoRedirects())
+
+    def _api_request(self, path):
+        return Request(API + path, headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {self.token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "hookstride-candidate-verifier",
+        })
+
+    def metadata(self, path):
+        with self.opener.open(self._api_request(path), timeout=15) as response:
+            value = json.loads(_read(response, MAX_METADATA_BYTES))
+        if not isinstance(value, dict):
+            raise ValueError("GitHub returned malformed evidence.")
+        return value
+
+    def archive(self, artifact_id):
+        request = self._api_request(f"/actions/artifacts/{_positive(artifact_id)}/zip")
+        try:
+            with self.opener.open(request, timeout=15):
+                raise ValueError("GitHub did not redirect the artifact download.")
+        except HTTPError as exc:
+            with exc:
+                url = exc.headers.get("Location")
+                if exc.code != 302 or not url:
+                    raise ValueError("GitHub did not authorize the artifact download.") from None
+        target = urlsplit(url)
+        host = target.hostname or ""
+        if (
+            target.scheme != "https" or target.username is not None or target.password is not None
+            or target.port not in (None, 443) or target.fragment
+            or not host.endswith((".blob.core.windows.net", ".actions.githubusercontent.com"))
+        ):
+            raise ValueError("GitHub returned an unsupported artifact download host.")
+        # New uncredentialed request; neither hop may follow another redirect.
+        with self.opener.open(Request(url), timeout=15) as response:
+            return _read(response, MAX_ARCHIVE_BYTES)
+
+
+def _single_page(data, name):
+    entries = data.get(name)
+    if not isinstance(entries, list) or len(entries) != data.get("total_count"):
+        raise ValueError("Incomplete GitHub evidence.")
+    return entries
+
+
+def verified_candidate(client, run_id):
+    run_id = _positive(run_id)
+    run = client.metadata(f"/actions/runs/{run_id}")
+    if run.get("id") != run_id:
+        raise ValueError("GitHub returned the wrong run.")
+    attempt = _positive(run.get("run_attempt"))
+    ref = client.metadata("/git/ref/heads/main")
+    if ref.get("ref") != "refs/heads/main" or ref.get("object", {}).get("type") != "commit":
+        raise ValueError("GitHub returned the wrong main reference.")
+    revision = ref["object"].get("sha")
+    if run.get("head_sha") != revision or run.get("conclusion") != "success":
+        raise ValueError("The run was not successful at the current main revision.")
+    jobs = _single_page(client.metadata(
+        f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+    ), "jobs")
+    name = f"hookstride-production-candidate-{run_id}-{attempt}"
+    query = urlencode({"name": name, "per_page": 100})
+    artifacts = _single_page(client.metadata(
+        f"/actions/runs/{run_id}/artifacts?{query}"
+    ), "artifacts")
+    if len(artifacts) != 1 or artifacts[0].get("name") != name:
+        raise ValueError("Expected exactly one candidate artifact for this attempt.")
+    artifact = artifacts[0]
+    archive = client.archive(_positive(artifact.get("id")))
+    image = admit_candidate(
+        main_revision=revision, run=run, jobs=jobs, artifact=artifact, archive=archive,
+    )
+    if client.metadata("/git/ref/heads/main") != ref:
+        raise ValueError("Main moved while verifying the candidate.")
+    return {"revision": revision, "run_id": run_id, "run_attempt": attempt, "image": image}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run_id", type=int)
+    args = parser.parse_args()
+    try:
+        client = GitHub(os.environ.get("HOOKSTRIDE_GITHUB_READ_TOKEN"))
+        result = verified_candidate(client, args.run_id)
+    except (ValueError, OSError, TypeError, KeyError, AttributeError):
+        print("Candidate verification refused; no host changes were made.", file=sys.stderr)
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

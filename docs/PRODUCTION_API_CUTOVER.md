@@ -44,7 +44,15 @@ checks the exact main revision, workflow, run, Docker rehearsal, and artifact
 digest. The host integration must retrieve metadata from the authenticated
 GitHub API itself, including jobs from the exact attempt endpoint and archive
 metadata from the same run. It must not trust uploaded copies of that
-metadata. This validator does not hold host credentials or change routes.
+metadata. For read-only commissioning, invoke
+`python3 scripts/ops/verify_production_candidate.py RUN_ID` from a trusted
+checkout with `HOOKSTRIDE_GITHUB_READ_TOKEN` supplied by a private host
+credential mechanism. Scope the token to this repository with Actions and
+Contents read. The verifier fetches and checks the artifact itself, never
+forwards the GitHub token to artifact storage, and prints only the verified
+revision and digest. It does not read application secrets or change routes.
+Check main again immediately before a future traffic switch; this read-only
+result proves only what main and CI showed at the verification time.
 
 ## Commissioning and rollback
 
