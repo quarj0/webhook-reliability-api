@@ -6,7 +6,7 @@ const freeFeatures = [
   "Idempotent event submission and automatic retries for eligible failures",
   "Outbound fan-out where enabled",
   "Delivery logs, individual attempts and project delivery analytics",
-  "Dead-letter handling: inspect and manually replay retained failures one at a time",
+  "Dead-letter handling (DLQ): inspect and manually replay retained failures one at a time. This is not a separate queue.",
   "Permanent-failure email alerts for verified workspace owners, where email is configured",
   "Incoming signature verification and event or reference routing where incoming connections are enabled",
   "Destination authentication and payload transformations where supported by the destination",
