@@ -1356,7 +1356,7 @@ test("support discards a saved project when membership is no longer available", 
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await expect(
     page.getByRole("button", { name: "Choose a project", exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
 });
 
 test("support remains open until an in-flight destination secret is acknowledged", async ({
@@ -1587,7 +1587,7 @@ test("pending delivery credential survives client-side project navigation", asyn
   ).toHaveCount(0);
 });
 
-test("saved-project validation blocks premature project selection", async ({
+test("human support opens without waiting for saved project validation", async ({
   page,
 }) => {
   const id = "11111111-1111-4111-8111-111111111111";
@@ -1610,14 +1610,16 @@ test("saved-project validation blocks premature project selection", async ({
   await page.goto("/support");
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await expect.poll(() => Boolean(release)).toBe(true);
-  await expect(
-    page.getByRole("button", { name: "Choose a project", exact: true }),
-  ).toBeDisabled();
+  const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
+  await expect(dialog.getByRole("button", { name: "Choose a project", exact: true })).toHaveCount(0);
+  await dialog.getByRole("button", { name: /Request human support/ }).click();
+  await expect(dialog.getByRole("heading", { name: "Contact a person" })).toBeVisible();
   release?.();
   await expect(
     page.getByRole("button", { name: "Choose a project", exact: true }),
   ).toHaveCount(0);
   await expect(page.locator(".hs-support")).toHaveAttribute("data-scope", id);
+  await expect(dialog.getByRole("heading", { name: "Contact a person" })).toBeVisible();
 });
 
 test("a late project-action lookup cannot reopen a prior project's controls", async ({
@@ -1656,7 +1658,7 @@ test("a late project-action lookup cannot reopen a prior project's controls", as
   ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Choose a project", exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
 });
 
 test("a stale project lookup cannot discard a pending destination credential", async ({
@@ -1754,7 +1756,10 @@ test("human support thread keeps ticket reference, replies, reopening and email 
     json: {conversation: "attached-chat", messages: [{id:"original", role:"user", content:"My delivery failed."}]},
   }));
   await page.route("**/api/support/tickets", async route => {
-    expect(route.request().postDataJSON().conversation).toBe("attached-chat");
+    const input = route.request().postDataJSON();
+    expect(input.conversation).toBe("attached-chat");
+    expect(input).not.toHaveProperty("project_id");
+    expect(input).not.toHaveProperty("email");
     await route.fulfill({status:201, json:{ticket_id:id, reference, in_app:true, status:"open"}});
   });
   await page.route("**/api/support/human?**", async route => {
@@ -1790,7 +1795,9 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await widget.getByRole("button",{name:/Need a person.*Request human support/}).click();
   await expect(widget.getByRole("checkbox",{name:/Attach this conversation/})).toBeChecked();
   await widget.getByRole("textbox",{name:"Subject"}).fill("Delivery assistance");
-  await widget.getByRole("button",{name:"Create ticket"}).click();
+  await expect(widget.getByRole("button",{name:"Start conversation"})).toBeVisible();
+  await expect(widget.getByRole("textbox",{name:/Reply email/})).toHaveCount(0);
+  await widget.getByRole("button",{name:"Start conversation"}).click();
   await expect(widget.getByText(reference,{exact:true})).toBeVisible();
   await expect(widget.getByText("We are investigating your issue.")).toBeVisible();
   await expect.poll(() => unread).toBe(false);
