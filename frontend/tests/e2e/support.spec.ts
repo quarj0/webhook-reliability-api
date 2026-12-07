@@ -1189,6 +1189,7 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   let version = "2026-11-30T04:00:00Z";
   let unread = true;
   let unreadStatus = 200;
+  let authLossResponses = 0;
   let posted = 0;
   let presenceVersion: number | undefined;
   let heartbeatCount = 0;
@@ -1239,12 +1240,14 @@ test("human support thread keeps ticket reference, replies, reopening and email 
       }
       await route.fulfill({json:ticket()});
     } else if (url.searchParams.has("unread")) {
+      const responseStatus = unreadStatus;
       await route.fulfill({
-        status: unreadStatus,
-        json: unreadStatus === 200 ? {
+        status: responseStatus,
+        json: responseStatus === 200 ? {
           unread_count: unread ? 1 : 0, inbox_version: 1, accepts_inbox_tickets: true,
         } : {},
       });
+      if (responseStatus === 401) authLossResponses++;
     } else if (url.searchParams.has("ticket")) {
       await route.fulfill({json:{...ticket(),presence_version:presenceVersion,description:"Please investigate my delivery.",
         transcript:[{id:"original",role:"user",content:"My delivery failed.",created_at:"2026-11-30T03:59:00Z"}],
@@ -1348,11 +1351,12 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   expect(heartbeatCount).toBe(emailHeartbeats);
 
   unreadStatus = 401;
-  const authLoss = page.waitForResponse(
-    (response) => response.url().endsWith("/api/support/human?unread=1") && response.status() === 401,
-  );
-  await page.clock.runFor(31000);
-  await authLoss;
+  // Polling schedules the next timer only after the previous network request
+  // completes. A single fake-clock advance may precede that scheduling.
+  await expect.poll(async () => {
+    await page.clock.runFor(31000);
+    return authLossResponses;
+  }, { timeout: 10000, intervals: [100, 250, 500] }).toBeGreaterThan(0);
   await expect(widget.getByRole("link", { name: "support@hookstride.com" })).toHaveCount(0);
   await expect(widget.getByRole("button", { name: /My support tickets/ })).toHaveCount(0);
   await expect(widget.getByRole("button", { name: "Talk to a human" })).toBeVisible();

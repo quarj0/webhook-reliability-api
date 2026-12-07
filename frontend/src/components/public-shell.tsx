@@ -80,6 +80,11 @@ export function PublicShell({ children }: { children: ReactNode }) {
               <li>
                 <Link href="/docs/reference">API reference</Link>
               </li>
+              <li><Link href="/security">Security model</Link></li>
+              <li><Link href="/compare">Compare</Link></li>
+              <li><Link href="/tools">Developer tools</Link></li>
+              <li><Link href="/use-cases">Use cases</Link></li>
+              <li><Link href="/guides/at-least-once-delivery-and-idempotency">Delivery and idempotency guide</Link></li>
             </ul>
           </nav>
           <nav className="footer-group footer-community" aria-label="Support and community">
