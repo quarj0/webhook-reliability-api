@@ -427,16 +427,19 @@ def verified_reply(question, previous_user_question, project, user=None):
             "keys and billing remain read-only.", "project_actions",
         )
 
+    if re.fullmatch(
+        r"\s*(?:(?:i )?(?:don\x27t|do not) (?:want|need) (?:a )?|no )"
+        r"(?:human(?: support| help| agent)?|real person)[.!? ]*", text,
+    ):
+        return ("No problem. We can keep troubleshooting here.", None)
     if re.search(
         r"\b(?:human(?:\s+(?:help|support|agent))?|real person|"
         r"talk to (?:a |an )?(?:person|human|agent)|"
-        r"someone from support|live agent)\b", text,
+        r"someone from support|live agent|"
+        r"(?:can|could|would) someone (?:look into|check|investigate) (?:this|it)|"
+        r"(?:this|that) (?:isn\x27t|is not) helping)\b", text,
     ):
-        return (
-            "Of course. I can help you send this conversation to our support "
-            "team. Review the issue summary and submit the ticket when you're ready.",
-            "ticket",
-        )
+        return ("Choose Contact a person to send a message to the support team.", "ticket")
 
     if re.search(
         r"\b(?:refund|chargeback|payment\s+dispute|disputed\s+charge)\b", text,

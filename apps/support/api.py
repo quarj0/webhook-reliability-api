@@ -44,6 +44,7 @@ from .diagnostics import (
     diagnostic_summary,
     is_diagnostics_question,
 )
+from .followups import contextual_answer, followup_kind
 from .intents import canned_answer, usage_policy_answer
 from .knowledge import retrieve
 from .lifecycle import conflicting_handover, lock_staff_ticket
@@ -431,6 +432,7 @@ class SupportChatView(APIView):
         question = data["message"]
         blocked = is_private_question(question)
         summary_mode = not blocked and is_summary_request(question)
+        followup = None if blocked or summary_mode else followup_kind(question)
         earlier_user = (
             conv.messages.filter(role=SupportMessage.Role.USER)
             .order_by("-created_at").values_list("content", flat=True).first() or ""
@@ -446,18 +448,18 @@ class SupportChatView(APIView):
         from apps.support.billing_context import verified_read_reply
         billing_read = (
             verified_read_reply(question, project, request.user)
-            if not blocked and not summary_mode and request.user.is_authenticated else None
+            if not blocked and not summary_mode and not followup and request.user.is_authenticated else None
         )
         intent = billing_read or (
             verified_identifier_reply(
                 question, earlier_user, project, request.user, earlier_answer, conv
             )
             or verified_reply(question, earlier_user, project, user=request.user)
-            if not blocked and not policy_answer and not summary_mode else None
+            if not blocked and not policy_answer and not summary_mode and not followup else None
         )
         friendly = (
             None if blocked or intent or summary_mode
-            else policy_answer or canned_answer(question)
+            else policy_answer or (None if followup else canned_answer(question))
         )
         safe_diagnostics = (
             not blocked and not intent and not summary_mode
@@ -467,7 +469,7 @@ class SupportChatView(APIView):
             [{"title": "Billing and Refund Policy",
               "url": "/billing-policy", "excerpt": ""}]
             if policy_answer else
-            [] if blocked or friendly or safe_diagnostics or intent or summary_mode
+            [] if blocked or friendly or safe_diagnostics or intent or summary_mode or followup
             else retrieve(question)
         )
         diagnostics = bool(re.search(
@@ -497,6 +499,8 @@ class SupportChatView(APIView):
                 and not is_private_question(item["content"])
             )
         ]
+        if followup and not intent and not friendly and not safe_diagnostics:
+            friendly, source_list = contextual_answer(followup, previous)
         SupportMessage.objects.create(
             conversation=conv, role=SupportMessage.Role.USER, content=question
         )
