@@ -1095,6 +1095,48 @@
         ]
       },
       "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/incoming/sources/",
+      "title": "List project incoming sources",
+      "description": "List the incoming sources for an accessible project and get the path template for accepting provider events. The response does not include signing secrets.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "sources": [
+          {
+            "id": "SOURCE_UUID",
+            "name": "Order updates",
+            "provider": "custom",
+            "routing": "rules",
+            "reference_path": "",
+            "is_active": true,
+            "created_at": "2026-11-29T10:00:00Z"
+          }
+        ],
+        "ingest_path": "/ingest/v1/<source_id>/"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/alerts/",
+      "title": "Read failure alert preferences",
+      "description": "Workspace owner only. Read whether failure emails are enabled, the recipient policy, the project’s hourly ceiling, and the number of pending and suppressed notices from the last 24 hours. The ceiling is not the number of notifications remaining.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "enabled": true,
+        "recipient_email": "owner@example.com",
+        "recipient_policy": "verified_workspace_owner_only",
+        "max_alerts_per_hour": 5,
+        "suppressed_last_24h": 0,
+        "pending_last_24h": 0
+      },
+      "status": 200
     }
   ]
 }
