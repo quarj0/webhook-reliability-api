@@ -21,8 +21,8 @@ slots = []
 errors = []
 
 
-def request(path, *, host=routed_host, method="GET", headers=None, data=None):
-    client = http.client.HTTPConnection(address, timeout=4)
+def request(path, *, host=routed_host, method="GET", headers=None, data=None, timeout=4):
+    client = http.client.HTTPConnection(address, timeout=timeout)
     try:
         client.request(method, path, body=data, headers={"Host": host, **(headers or {})})
         response = client.getresponse()
@@ -52,7 +52,8 @@ def routes(active):
     # JSON flow syntax is valid YAML; Traefik only loads YAML/TOML extensions.
     # A temporary file outside the watched directory prevents intermediate reads.
     tmp = base / "next.json"
-    tmp.write_text(json.dumps({"http": {"routers": routers, "services": services, "middlewares": middlewares}}))
+    config = {"http": {"routers": routers, "services": services, "middlewares": middlewares}}
+    tmp.write_text(json.dumps(config))
     os.replace(tmp, base / "traefik" / "routes.yaml")
 
 
@@ -69,14 +70,14 @@ def wait_ready(slot, host=routed_host):
     raise AssertionError(f"{slot} did not become ready through Traefik: {last}")
 
 
-def signed_event(event_type, count, slot):
+def signed_event(event_type, count, slot, *, timeout=4):
     body = json.dumps({"type": event_type, "id": str(uuid4()), "data": {"paid": True}},
                       separators=(",", ":")).encode()
     ts = str(int(time.time()))
     key = fixture["signing_secret"].encode()
     digest = hmac.new(key, ts.encode() + b"." + body, hashlib.sha256).hexdigest()
     code, served, doc = request(
-        f"/ingest/v1/{fixture['source']}/", method="POST", data=body,
+        f"/ingest/v1/{fixture['source']}/", method="POST", data=body, timeout=timeout,
         headers={"Content-Type": "application/json", "X-Webhook-Timestamp": ts,
                  "X-Webhook-Signature": "sha256=" + digest},
     )
@@ -103,7 +104,14 @@ def container(*args):
 
 routes("blue")
 wait_ready("blue")
-signed_event("legacy.created", 1, "blue")
+# Only warmup before the measurement may wait for cold workers/imports. The
+# signed write is attempted once, so an ambiguous response never resends it.
+for _ in range(3):
+    status, served, _ = request("/control/v1/me/", headers=auth, timeout=12)
+    assert (status, served) == (200, "blue"), (status, served)
+started = time.monotonic()
+signed_event("legacy.created", 1, "blue", timeout=12)
+print(f"Cold baseline signed ingest passed ({time.monotonic() - started:.2f}s).")
 stop = threading.Event()
 thread = threading.Thread(target=probe, args=(stop,), daemon=True)
 thread.start()
@@ -116,9 +124,12 @@ try:
     wait_ready("green", "green.rehearsal.test")
     routes("green")
     wait_ready("green")
-    body = {"source": fixture["source"], "endpoint": fixture["endpoint"],
-            "event_pattern": "order.*",
-            "conditions": {"mode": "all", "rules": [{"path": "data.paid", "op": "eq", "value": True}]}}
+    body = {
+        "source": fixture["source"],
+        "endpoint": fixture["endpoint"],
+        "event_pattern": "order.*",
+        "conditions": {"mode": "all", "rules": [{"path": "data.paid", "op": "eq", "value": True}]},
+    }
     post_headers = {"Content-Type": "application/json", **auth}
     code, served, out = request(prefix + "/incoming/condition-routes/", method="POST",
                                 headers=post_headers, data=json.dumps(body))
@@ -148,6 +159,8 @@ finally:
 assert not errors, errors[:10]
 sequence = [slot for index, slot in enumerate(slots) if index == 0 or slots[index - 1] != slot]
 assert sequence == ["blue", "green", "blue"], sequence
-print(f"Cutover verified: {len(slots)} successful readiness/profile requests, zero errors; {sequence}")
-print("Signed routing and preview passed; old app restored with the upgraded schema and typed rule retained.")
+print(f"Cutover verified: {len(slots)} successful readiness/profile requests, "
+      f"zero errors; {sequence}")
+print("Signed routing and preview passed; old app restored with the upgraded schema "
+      "and typed rule retained.")
 print("No receiver, real credentials, public route or delivery worker was used.")
