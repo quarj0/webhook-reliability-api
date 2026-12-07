@@ -1,0 +1,34 @@
+name: Private traffic cutover rehearsal
+on:
+  push:
+    branches: [qa/private-traffic-cutover-6258ed2]
+permissions:
+  contents: read
+concurrency:
+  group: hookstride-private-cutover
+  cancel-in-progress: false
+jobs:
+  private-cutover:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: c4e4e415c177ca58e8790008b7e9a301b40537b5
+          path: baseline
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 6258ed25ec00a5c470e02b0c1ca890d6b9e31239
+          path: candidate
+      - name: Verify both revisions
+        run: |
+          test "$(git -C baseline rev-parse HEAD)" = "c4e4e415c177ca58e8790008b7e9a301b40537b5"
+          test "$(git -C candidate rev-parse HEAD)" = "6258ed25ec00a5c470e02b0c1ca890d6b9e31239"
+      - name: Rehearse through private Traefik and disposable services
+        run: bash scripts/ci/rootless-docker.sh private-cutover

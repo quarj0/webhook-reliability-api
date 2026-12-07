@@ -4,8 +4,8 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev|production-isolation|ops-postgres) ;;
-  *) echo "Usage: $0 main|backend-dev|production-isolation|ops-postgres" >&2; exit 2 ;;
+  main|backend-dev|production-isolation|ops-postgres|private-cutover) ;;
+  *) echo "Usage: $0 main|backend-dev|production-isolation|ops-postgres|private-cutover" >&2; exit 2 ;;
 esac
 
 # The builder is only invoked after a trusted branch push. Never build PR code
@@ -34,6 +34,10 @@ fi
 if [[ "$mode" == ops-postgres && "$GITHUB_REF" != refs/heads/feature/ops-console-resilience &&
       "$GITHUB_REF" != refs/heads/main ]]; then
   echo "Refusing PostgreSQL stress tests from an unexpected branch." >&2
+  exit 1
+fi
+if [[ "$mode" == private-cutover && "$GITHUB_REF" != refs/heads/qa/private-traffic-cutover-6258ed2 ]]; then
+  echo "Refusing the private cutover rehearsal on another branch." >&2
   exit 1
 fi
 expected_user=gha-hookstride
@@ -134,6 +138,9 @@ cleanup() {
   if (( status != 0 )); then
     echo "Rootless builder diagnostics:" >&2
     tail -n 70 "$base/dockerd.log" >&2 2>/dev/null || true
+  fi
+  if [[ "$mode" == private-cutover && -n "${cutover_started:-}" ]]; then
+    docker -H "$DOCKER_HOST" rm -f qa-traefik qa-blue qa-green qa-postgres qa-redis >/dev/null 2>&1 || true
   fi
   # Delete images, cache and layers THROUGH the verified rootless daemon,
   # before its user namespace disappears (some layers have subordinate UIDs).
@@ -247,6 +254,10 @@ case "$mode" in
     uv run python -c 'import django,os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","config.settings"); django.setup(); from django.db import connection; assert connection.vendor == "postgresql" and connection.settings_dict["HOST"] == "127.0.0.1" and connection.settings_dict["NAME"] == "ops_ci"'
     uv run pytest -q tests/test_operator_dashboard.py tests/test_support_scope_stress.py \
       tests/test_support_system.py -k 'concurrent or human_queue_stress or human_unread or unscoped_human or staff_paths_reject or ops_transfer or support_report_counts or go_delivery_bridge or announcement_publish or recovery_triage or authorization_randomized or reply_channel_matrix or historical_credentials_redacted or ops_desk_rate_limit_outage or ops_desk_key_service_unavailable'
+    ;;
+  private-cutover)
+    cutover_started=1
+    bash scripts/ci/private-cutover.sh "$base" "$1"
     ;;
   backend-dev)
     export COMPOSE_PROJECT_NAME="hookstride-ci-$GITHUB_RUN_ID"
