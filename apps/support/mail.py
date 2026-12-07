@@ -23,15 +23,15 @@ def support_mail_payload(notice):
     if not sender:
         raise ImproperlyConfigured("A support email sender must be configured.")
     body = notice.body
-    if notice.kind == "guest_access":
+    if getattr(notice, "kind", "") == "guest_access":
         from .guest_credentials import guest_code_for_notice
 
         code = guest_code_for_notice(notice)
         if code is None:
             raise StaleGuestNotice
         body = "Your Hookstride support verification code is " + code
-        body += "\\nIt expires after 15 minutes. Do not share this code."
-    paragraphs = escape(body).replace("\\n", "<br>")
+        body += "\nIt expires after 15 minutes. Do not share this code."
+    paragraphs = escape(body).replace("\n", "<br>")
     link = ""
     if getattr(notice, "kind", "") == "escalation":
         origin = (settings.HOOKSTRIDE_FRONTEND_ORIGIN or "https://hookstride.com").rstrip("/")
