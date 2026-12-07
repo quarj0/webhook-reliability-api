@@ -42,7 +42,9 @@ test("public integration guide accurately presents available providers and limit
   await expect(
     page.getByRole("heading", { name: /Incoming signature verification/ }),
   ).toBeVisible();
-  await expect(page.getByText(/not supported/i)).toBeVisible();
+  const routing = page.getByRole("region", { name: "Routing and delivery formats" });
+  await expect(routing.getByText(/Field maps use JSON fields and fixed values rather than scripts/i)).toBeVisible();
+  await expect(routing.getByText(/outgoing signature is separate from the upstream provider['’]s signature/i)).toBeVisible();
   await expect(page.getByText(/Multiple matching rules/)).toBeVisible();
   await expect(
     page.getByRole("link", { name: /Request an integration/ }),
@@ -118,4 +120,35 @@ test("multi-destination API is documented with truthful event metering", async (
   await expect(
     page.getByText(/optional outbound fan-out endpoint/),
   ).toBeVisible();
+});
+
+test("public Shopify setup points to project availability and its generated URL", async ({ page }) => {
+  const guidance = [
+    ["/", "Check Connections in your project for Shopify availability."],
+    ["/integrations", "register the webhook URL Hookstride gives you in Shopify."],
+    ["/docs", "Hookstride provides the webhook URL to register with Shopify."],
+    ["/how-it-works", "Connections in your project to see whether Shopify is available."],
+  ];
+  for (const [url, copy] of guidance) {
+    await page.goto(url);
+    await expect(page.locator("main")).toContainText(copy);
+    await expect(page.locator("main")).not.toContainText(
+      /Shopify ingress is enabled|Shopify requires enabled ingress|public HTTPS ingress URL for Go staging/i,
+    );
+  }
+});
+
+test("production integration cards point to the documented API operations", async ({ page }) => {
+  await page.goto("/integrations");
+  const routing = page.getByRole("region", { name: "Routing and delivery formats" });
+  for (const [heading, link, operation] of [
+    ["Atomic outbound fan-out", /Fan-out API/, "endpoint-post-api-v1-events-fanout"],
+    ["Destination authentication", /Inspect delivery settings/, "endpoint-get-api-v1-destinations-id-delivery"],
+  ] as const) {
+    await expect(routing.getByRole("heading", { name: heading })).toBeVisible();
+    await expect(routing.getByRole("link", { name: link })).toHaveAttribute("href", "/docs/reference#" + operation);
+  }
+  await page.goto("/docs/reference");
+  await expect(page.locator("#endpoint-post-api-v1-events-fanout")).toHaveCount(1);
+  await expect(page.locator("#endpoint-get-api-v1-destinations-id-delivery")).toHaveCount(1);
 });

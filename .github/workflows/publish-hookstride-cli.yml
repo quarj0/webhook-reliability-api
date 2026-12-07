@@ -16,6 +16,7 @@ jobs:
     name: Validate and package CLI
     outputs:
       release_sha: ${{ steps.verify_release.outputs.release_sha }}
+      package_version: ${{ steps.verify_release.outputs.package_version }}
       package_digest: ${{ steps.package_digest.outputs.digest }}
     # Explicit owner dispatch only. Creating a GitHub release does not upload.
     if: github.ref == 'refs/heads/main' && github.actor == 'quarj0'
@@ -81,6 +82,7 @@ jobs:
           print("Verified stable release", tag, "at", head)
           PY
           echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "package_version=${RELEASE_TAG#cli-v}" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -184,3 +186,20 @@ jobs:
           paths: dist/*
       - name: Publish to PyPI via GitHub OIDC (no Docker daemon)
         run: uv publish --trusted-publishing always dist/*
+
+  announce:
+    name: Announce published Hookstride CLI
+    needs: [build, publish]
+    if: needs.publish.result == 'success'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/announce-package-release.yml
+    with:
+      package_name: hookstride-cli
+      package_version: ${{ needs.build.outputs.package_version }}
+      registry: pypi
+      release_tag: ${{ inputs.release_tag }}
+      install_command: pip install hookstride-cli==${{ needs.build.outputs.package_version }}
+      release_url: https://pypi.org/project/hookstride-cli/${{ needs.build.outputs.package_version }}/
+    secrets:
+      DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}

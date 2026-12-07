@@ -73,8 +73,9 @@ export default async function SupportPage({ searchParams }: SupportPageProps) {
               <span className="contact-topic-icon">01</span>
               <h3>API &amp; integrations</h3>
               <p>
-                Destinations, event delivery, signing, retries and API
-                integration questions.
+                Destinations,{" "}
+                <Link href="/docs#destination-payload-format">payload formats</Link>,
+                signing, retries and API integration questions.
               </p>
               <Link href="/docs#quickstart">Read integration docs →</Link>
             </article>

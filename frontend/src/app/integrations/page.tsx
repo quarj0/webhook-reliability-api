@@ -7,7 +7,7 @@ import "./integrations.css";
 
 export const metadata: Metadata = publicMetadata(
   "Webhook Integrations and Event Routing",
-  "Verify incoming webhooks from supported providers or send your own events. Route matching events to destinations and inspect each delivery independently.",
+  "Verify incoming webhooks, route matching events, and choose signed destination payload formats such as original JSON or field mapping where available.",
   "/integrations",
 );
 
@@ -34,7 +34,7 @@ const providers = [
     name: "Shopify",
     verification: "App signing secret · HMAC-SHA256 (Base64)",
     guidance:
-      "Create a Shopify connection with an active destination, use your Shopify app signing secret, and register the source URL shown in the dashboard. Available where Shopify ingress is enabled.",
+      "Check for Shopify in your project’s Connections. If available, choose an active destination, enter your Shopify app signing secret, and register the webhook URL Hookstride gives you in Shopify.",
   },
   {
     name: "Custom HMAC",
@@ -57,11 +57,11 @@ export default function IntegrationsPage() {
           </p>
           <p className="integration-lead">
             Hookstride also supports incoming connections for Stripe, Paystack,
-            GitHub, Shopify and custom HMAC senders. Configure a connection to route
+            GitHub and custom HMAC senders. Configure a connection to route
             verified events to one or more destinations using the routing options
             supported by that source. The outgoing API works independently of incoming
-            connections. Shopify uses event subscription routing where its ingress
-            is enabled.
+            connections. Check your project’s Connections page for Shopify
+            availability.
           </p>
           <div
             className="integration-choices"
@@ -148,6 +148,15 @@ export default function IntegrationsPage() {
                 </p>
               </div>
               <div>
+                <h3>Advanced routing conditions</h3>
+                <p>
+                  Flex and Team can combine typed JSON equality and field-presence
+                  checks for eligible sources. Route paid orders to fulfillment
+                  while keeping other events on a separate path.
+                </p>
+                <Link href="/docs#advanced-routing">Advanced routing guide →</Link>
+              </div>
+              <div>
                 <h3>Trusted reference routing</h3>
                 <p>
                   When applications share a sender account, use restricted
@@ -157,21 +166,48 @@ export default function IntegrationsPage() {
                 </p>
               </div>
               <div>
-                <h3>Destination-specific payload format</h3>
+                <h3>Atomic outbound fan-out</h3>
                 <p>
-                  Choose a standard envelope, a JSON representation of the
-                  original payload, or bounded field mapping. Every destination
-                  gets an independent Hookstride signature for the body it receives.
+                  When fan-out is available for your project, submit one event
+                  for several destinations, or set a different event type and
+                  payload for each. Hookstride tracks each delivery separately.
                 </p>
+                <Link href="/docs/reference#endpoint-post-api-v1-events-fanout">
+                  Fan-out API →
+                </Link>
+              </div>
+              <div>
+                <h3 id="payload-formats">Payload formats and transformations</h3>
+                <p>
+                  Where delivery formats are enabled, choose a standard envelope,
+                  original JSON, or a field map for each destination. A field map
+                  lets you select and rename JSON fields or add fixed values.{" "}
+                  <Link href="/docs#destination-payload-format">See the supported formats and setup.</Link>
+                </p>
+                <p>
+                  Original JSON preserves the event data, not the original
+                  request bytes. Hookstride signs each delivered body with the
+                  destination’s own signing secret.
+                </p>
+              </div>
+              <div>
+                <h3>Destination authentication</h3>
+                <p>
+                  Supported destinations can include a bearer token or API key
+                  when the receiver requires it. Hookstride still signs
+                  each outgoing delivery.
+                </p>
+                <Link href="/docs/reference#endpoint-get-api-v1-destinations-id-delivery">
+                  Inspect delivery settings →
+                </Link>
               </div>
             </div>
             <p>
-              Current limits: arbitrary scripts, transformations that run user
-              code and reproducing an upstream provider&apos;s native signature
-              are not supported. The optional outbound fan-out endpoint can
+              Field maps use JSON fields and fixed values rather than scripts.
+              Hookstride&apos;s outgoing signature is separate from the upstream
+              provider&apos;s signature. The optional outbound fan-out endpoint can
               notify multiple project destinations in one atomic submission;
-              each destination consumes one event allowance unit. Incoming
-              routing rules and field mapping remain deliberately constrained.
+              each destination consumes one event allowance unit.
             </p>
           </section>
 

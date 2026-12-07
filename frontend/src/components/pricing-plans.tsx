@@ -16,46 +16,51 @@ export function PricingPlans() {
             <span className="eyebrow">PRICING</span>
             <h2>Choose the plan that fits your workspace.</h2>
             <p>
-              Start free or purchase prepaid access or credits. Team supports
-              optional automatic renewal. No postpaid overage charges.
+              Start free, buy credits as you go, or choose Team for a prepaid period.
+              No postpaid overage charges.
             </p>
           </div>
-          <CurrencyControls />
-          <div className="feature-grid pricing-grid">
+          <CurrencyControls compact />
+          <p className="pricing-currency-note">All payments are charged in GHS.</p>
+          <p className="pricing-catalog-note">
+            Standard offers shown. Your workspace’s verified checkout confirms the
+            available price and allowance. Existing purchases keep their terms.
+          </p>
+          <section id="plan-comparison" className="feature-grid pricing-grid" aria-label="Plan benefits and limits">
             <article className="feature">
               <span className="eyebrow">FOR DEVELOPERS</span>
               <h3>Free</h3>
               <p className="pricing-price">
-                <DisplayPrice amount={0} />
+                <DisplayPrice amount={0} compact />
               </p>
               <PlanFeatures code="free" />
-              <a className="text-link" href="/login">
+              <a className="text-link pricing-plan-action" href="/login">
                 Start for free →
-              </a>
-            </article>
-            <article className="feature featured-price">
-              <span className="eyebrow">FOR TEAMS</span>
-              <h3>Team</h3>
-              <p className="pricing-price">
-                <DisplayPrice amount={99} /> <small>/ 30 days</small>
-              </p>
-              <PlanFeatures code="team" />
-              <a className="text-link" href="/login">
-                Get started with Team →
               </a>
             </article>
             <article className="feature">
               <span className="eyebrow">PREPAID USAGE-BASED</span>
               <h3>Flex</h3>
               <p className="pricing-price">
-                <DisplayPrice amount={30} /> <small>/ bundle</small>
+                <DisplayPrice amount={30} compact /> <small>/ bundle</small>
               </p>
               <PlanFeatures code="flex" />
-              <a className="text-link" href="/login">
+              <a className="text-link pricing-plan-action" href="/login">
                 Buy credits in your workspace →
               </a>
             </article>
-          </div>
+            <article className="feature featured-price">
+              <span className="eyebrow">FOR TEAMS</span>
+              <h3>Team</h3>
+              <p className="pricing-price">
+                <DisplayPrice amount={99} compact /> <small>/ 30 days</small>
+              </p>
+              <PlanFeatures code="team" />
+              <a className="text-link pricing-plan-action" href="/login">
+                Get started with Team →
+              </a>
+            </article>
+          </section>
           <p className="pricing-footnote">
             <UsageMeteringNote />{" "}
             See our <a href="/billing-policy">billing policy</a> for details.

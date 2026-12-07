@@ -104,7 +104,7 @@ function useDisplayCurrency() {
   if (!value) throw new Error("Display currency provider missing");
   return value;
 }
-export function CurrencyControls() {
+export function CurrencyControls({ compact = false }: { compact?: boolean } = {}) {
   const { currency, choose, rates, loaded } = useDisplayCurrency();
   const name = useId();
   const labelId = useId();
@@ -149,13 +149,15 @@ export function CurrencyControls() {
       <details className="currency-info">
         <summary>About currency conversion</summary>
         <p>
-          Converted USD and EUR prices are estimates. GHS plans are charged in
-          Ghanaian cedis. Your bank converts the charge into your card’s
-          currency; its exchange rate and fees may differ.
+          {compact ? (
+            <>Your bank converts the charge into your card’s currency. Its exchange rate and fees may differ.</>
+          ) : (
+            <>Converted USD and EUR prices are estimates. GHS plans are charged in Ghanaian cedis. Your bank converts the charge into your card’s currency; its exchange rate and fees may differ.</>
+          )}
         </p>
         {currency === SETTLEMENT_CURRENCY ? (
           <p>
-            Prices are shown in Ghanaian cedis, the currency you are charged in.
+            {!compact && <>Prices are shown in Ghanaian cedis, the currency you are charged in.{" "}</>}
             Choose USD or EUR to see estimated equivalents.
           </p>
         ) : rates ? (
@@ -184,9 +186,11 @@ export function CurrencyControls() {
 export function DisplayPrice({
   amount,
   settlementCurrency = SETTLEMENT_CURRENCY,
+  compact = false,
 }: {
   amount: number;
   settlementCurrency?: string;
+  compact?: boolean;
 }) {
   const { currency, rates } = useDisplayCurrency();
   const display = displayPrice(amount, settlementCurrency, currency, rates);
@@ -196,7 +200,7 @@ export function DisplayPrice({
         {display.estimated ? "≈ " : ""}
         {formatMoney(display.currency, display.amount)}
       </span>
-      {display.estimated && (
+      {display.estimated && !compact && (
         <small>
           Estimated · charged {formatMoney(settlementCurrency, amount)}
         </small>

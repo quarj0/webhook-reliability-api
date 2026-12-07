@@ -17,7 +17,8 @@ test("pricing defaults to USD estimates and loads rates without location lookup"
     page.locator("#pricing").getByText("≈ USD 7.92", { exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("radio", { name: /^USD/ })).toBeChecked();
-  await expect(page.getByText("Estimated · charged GHS 99.00", { exact: true })).toBeVisible();
+  await expect(page.locator("#pricing").getByText("All payments are charged in GHS.", { exact: true })).toHaveCount(1);
+  await expect(page.locator("#pricing").getByText(/Estimated · charged/)).toHaveCount(0);
   expect(lookups, "USD default loads the shared exchange-rate feed once").toBe(1);
 });
 
@@ -32,8 +33,8 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   const free = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Free", exact: true }) });
   const team = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Team", exact: true }) });
   const flex = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Flex", exact: true }) });
-  await expect(free.getByRole("list", { name: "Included features" })).toContainText("1,000 event units / calendar month");
-  await expect(free).toContainText("No team invitations");
+  await expect(free).toContainText("1,000 event units / calendar month");
+  await expect(free).toContainText("One active project");
   await expect(free).toContainText("7 days of terminal delivery history");
   await expect(team).toContainText("100,000 event units / 30-day period");
   await expect(team).toContainText("90 days of terminal delivery history");
@@ -42,15 +43,30 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(flex).toContainText("10,000 prepaid event credits");
   await expect(flex).toContainText("30 days of terminal delivery history");
   await expect(flex).toContainText("Unused active credits carry forward");
-  for (const card of [free, team, flex]) {
-    await expect(card.getByRole("list", { name: "Included features" }).getByRole("listitem")).toHaveCount(7);
-  }
+  await expect(free.getByRole("list", { name: "Included features" })).toContainText("Signed outbound webhooks");
+  await expect(free).toContainText("manually replay retained failures one at a time");
+  await expect(free).toContainText("not a separate queue");
+  await expect(free).toContainText("routing where incoming connections are enabled");
+  await expect(free).toContainText("for verified workspace owners when email delivery is configured");
+  await expect(free).toContainText("payload transformations where supported by the destination");
+  await expect(flex).toContainText("Everything in Free, plus");
+  await expect(flex).toContainText("Team invitations");
+  await expect(team).toContainText("Includes Flex features, with a prepaid Team allowance");
+  await expect(pricing.getByText(/Start free, buy credits as you go, or choose Team for a prepaid period/)).toBeVisible();
+  await expect(pricing.getByRole("heading", { level: 3 })).toHaveText(["Free", "Flex", "Team"]);
+  await expect(pricing.getByText(/Up to (3|10) active projects/)).toHaveCount(0);
+  await expect(flex).not.toContainText("calendar month");
+  await expect(team).not.toContainText("prepaid event credits");
+  await expect(pricing.getByText(/typed advanced routing|Slack alerts|custom webhook alerts|30-day analytics/i)).toHaveCount(0);
+  await expect(pricing.getByText("Compare plan features", { exact: true })).toHaveCount(0);
   const option = (code: string) =>
     page.locator(".currency-option", { hasText: code });
   await option("EUR").click();
-  await expect(page.getByText("≈ EUR 6.93", { exact: true })).toBeVisible();
+  await expect(team.getByText("≈ EUR 6.93", { exact: true })).toBeVisible();
+  await expect(flex.getByText("≈ EUR 2.10", { exact: true })).toBeVisible();
   await option("USD").click();
-  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+  await expect(team.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+  await expect(flex.getByText("≈ USD 2.40", { exact: true })).toBeVisible();
   await page.getByText("About currency conversion", { exact: true }).click();
   await expect(
     page.getByText(/Reference rates dated 2026-11-11/),
@@ -71,6 +87,7 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(
     page.locator("#pricing").getByText("GHS 99.00", { exact: true }),
   ).toBeVisible();
+  await expect(flex.getByText("GHS 30.00", { exact: true })).toBeVisible();
   await expect(page.locator("#pricing").getByText(/≈/)).toHaveCount(0);
 });
 
@@ -113,4 +130,61 @@ test("saved GHS preference shows exact prices without a rates request", async ({
   await page.locator(".currency-option", { hasText: "USD" }).click();
   await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
   expect(lookups).toBe(1);
+});
+
+test("the existing plan comparison deep link leads to the pricing cards without phone overflow", async ({ page }) => {
+  await page.goto("/#plan-comparison");
+  const comparison = page.getByRole("region", { name: "Plan benefits and limits" });
+  await expect(comparison).toHaveAttribute("id", "plan-comparison");
+  await expect(comparison.getByRole("heading")).toHaveText(["Free", "Flex", "Team"]);
+  for (const width of [320, 390, 768, 1366]) {
+    await page.setViewportSize({ width, height: 768 });
+    expect(await comparison.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(3);
+  }
+});
+
+
+test("pricing anchor clears the header and price units stay adjacent in each currency", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.route("**/api/display-currency", (route) => route.fulfill({ json: feed }));
+  for (const width of [320, 390, 768, 1024, 1366]) {
+    await page.setViewportSize({ width, height: 768 });
+    await page.goto("/");
+    await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Pricing", exact: true }).click();
+    await expect(page).toHaveURL(/#pricing$/);
+    const pricing = page.locator("#pricing");
+    const heading = pricing.getByRole("heading", { name: "Choose the plan that fits your workspace." });
+    await expect(heading).toBeInViewport();
+    await expect.poll(() => page.evaluate(() => {
+      const header = document.querySelector(".site-header");
+      const target = document.querySelector("#pricing .section-intro h2");
+      if (!header || !target) return false;
+      const rect = target.getBoundingClientRect();
+      return rect.top >= Math.max(0, header.getBoundingClientRect().bottom) - 1
+        && rect.bottom <= innerHeight;
+    })).toBe(true);
+    for (const currency of ["USD", "EUR", "GHS"]) {
+      await pricing.locator(".currency-option", { hasText: currency }).click();
+      await expect(pricing.locator(".featured-price .pricing-price")).toContainText(
+        currency === "GHS" ? "GHS 99.00" : new RegExp("≈ " + currency),
+      );
+      const pairs = await pricing.locator(".pricing-price").evaluateAll((prices) => prices.flatMap((price) => {
+        const amount = price.querySelector(".display-price")?.getBoundingClientRect();
+        const unit = price.querySelector("small")?.getBoundingClientRect();
+        if (!amount || !unit) return [];
+        return [{
+          gap: unit.left - amount.right,
+          centerDelta: Math.abs((unit.top + unit.bottom - amount.top - amount.bottom) / 2),
+          fits: unit.right <= price.getBoundingClientRect().right + 2,
+        }];
+      }));
+      expect(pairs).toHaveLength(2);
+      for (const pair of pairs) {
+        expect(pair.gap, width + "px " + currency).toBeGreaterThanOrEqual(0);
+        expect(pair.gap, width + "px " + currency).toBeLessThanOrEqual(8);
+        expect(pair.centerDelta, "price-unit alignment at " + width + "px " + currency).toBeLessThanOrEqual(2);
+        expect(pair.fits, width + "px " + currency).toBe(true);
+      }
+    }
+  }
 });

@@ -168,6 +168,9 @@ export function SupportWidget() {
   const [open, setOpen] = useState(false);
   const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
+  const [ticketError, setTicketError] = useState("");
+  const [ticketContext, setTicketContext] = useState<{ conversation: string; projectId?: string } | null>(null);
+  const [inboxAvailable, setInboxAvailable] = useState(false);
   const [humanTicket, setHumanTicket] = useState<string | null>(null);
   const [unreadSupport, setUnreadSupport] = useState(0);
   const dashboardPage = Boolean(pathname?.startsWith("/dashboard"));
@@ -184,8 +187,17 @@ export function SupportWidget() {
           if (!cancelled) {
             if (response.ok) {
               const data = (await response.json()) as {unread_count?: number};
-              if (!cancelled) setUnreadSupport(Math.max(0, data.unread_count ?? 0));
-            } else if ([401,403].includes(response.status)) setUnreadSupport(0);
+              if (!cancelled) {
+                const count = data.unread_count;
+                const valid = typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
+                setInboxAvailable(valid);
+                setUnreadSupport(valid ? count : 0);
+              }
+            } else if ([401, 403, 404, 410].includes(response.status)) {
+              setInboxAvailable(false);
+              setUnreadSupport(0);
+              setHumanTicket(null);
+            }
           }
         } catch { /* Keep the last known count on a temporary network failure. */ }
       }
@@ -290,12 +302,11 @@ export function SupportWidget() {
     setHumanTicket(null);
     setConversation(saved);
     setMessages([]);
-    setShowTicket(false);
+    // Human support remains available while AI project context changes.
     setShowDestination(false);
     setShowActions(false);
     setActiveActionProject(undefined);
     setShowProjectPicker(false);
-    setTicketReference("");
     const query = new URLSearchParams();
     if (saved) query.set("conversation", saved);
     else if (projectId) query.set("project_id", projectId);
@@ -420,6 +431,9 @@ export function SupportWidget() {
   function openHumanTicket() {
     cancelActionLookup();
     setTicketReference("");
+    setTicketError("");
+    setTicketContext(conversation && savedProjectStatus === "ready" ? { conversation, projectId } : null);
+    setShowHistory(false);
     setShowProjectPicker(false);
     setShowActions(false);
     setShowDestination(false);
@@ -805,10 +819,11 @@ export function SupportWidget() {
   async function createTicket(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (ticketBusy) return;
+    setTicketError("");
     setTicketBusy(true);
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
-    const attachConversation = fields.attach === "on";
+    const attachment = fields.attach === "on" ? ticketContext : null;
     delete fields.attach;
     // Authenticated members use their verified email when this field is blank.
     const replyEmail = String(fields.email || "").trim();
@@ -821,8 +836,8 @@ export function SupportWidget() {
         body: JSON.stringify({
           ...fields,
           category,
-          ...(conversation && attachConversation ? { conversation } : {}),
-          ...(projectId ? { project_id: projectId } : {}),
+          ...(attachment ? { conversation: attachment.conversation } : {}),
+          ...(attachment?.projectId ? { project_id: attachment.projectId } : {}),
         }),
       });
       const data = (await response.json()) as {
@@ -838,9 +853,7 @@ export function SupportWidget() {
       if (data.in_app && data.ticket_id) { setShowTicket(false); setHumanTicket(data.ticket_id); }
       toast.success("Support ticket created");
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Could not create the ticket.",
-      );
+      setTicketError(error instanceof Error ? error.message : "Could not create the ticket.");
     } finally {
       setTicketBusy(false);
     }
@@ -1077,11 +1090,12 @@ export function SupportWidget() {
                   onSubmit={createTicket}
                 >
                   <h3>Contact a person</h3>
+                  {inboxAvailable && <p>Start a conversation here. Our team will reply in your support inbox.</p>}
                   <p>
                     Describe the issue without including credentials, recovery
                     codes or event payloads.
                   </p>
-                  {conversation && (
+                  {ticketContext && (
                     <label><input type="checkbox" name="attach" defaultChecked /> Attach this conversation for the support agent to review.</label>
                   )}
                   <label>
@@ -1107,11 +1121,11 @@ export function SupportWidget() {
                       minLength={5}
                       maxLength={160}
                       required
-                      defaultValue="Follow-up to my support conversation"
+                      defaultValue={ticketContext ? "Follow-up to my support conversation" : undefined}
                       placeholder="What can we help with?"
                     />
                   </label>
-                  <label>
+                  {!inboxAvailable && <label>
                     Reply email (required for visitors)
                     <input
                       name="email"
@@ -1119,7 +1133,7 @@ export function SupportWidget() {
                       maxLength={254}
                       placeholder="you@example.com"
                     />
-                  </label>
+                  </label>}
                   <label>
                     Details
                     <textarea
@@ -1128,16 +1142,17 @@ export function SupportWidget() {
                       maxLength={4000}
                       rows={5}
                       required
-                      defaultValue="Please review the linked support conversation. I would like help resolving the issue discussed there."
+                      defaultValue={ticketContext ? "Please review the linked support conversation. I would like help resolving the issue discussed there." : undefined}
                       placeholder="Tell us what happened."
                     />
                   </label>
+                  {ticketError && <p className="hs-support-form-error" role="alert">{ticketError}</p>}
                   <button
                     type="submit"
                     className="hs-support-primary"
                     disabled={ticketBusy}
                   >
-                    {ticketBusy ? "Submitting…" : "Create ticket"}
+                    {ticketBusy ? "Submitting…" : inboxAvailable ? "Start conversation" : "Create ticket"}
                   </button>
                 </form>
               )}
@@ -1311,15 +1326,6 @@ export function SupportWidget() {
               </form>
               <div className="hs-support-quick-actions">
                 <button type="button" disabled={busy || ticketBusy} onClick={() => setHumanTicket("")}>My support tickets{unreadSupport > 0 ? " (" + unreadSupport + " new)" : ""}</button>
-                {!projectId && (
-                  <button
-                    type="button"
-                    disabled={savedProjectStatus !== "ready"}
-                    onClick={() => setShowProjectPicker(true)}
-                  >
-                    Choose a project
-                  </button>
-                )}
                 {projectId && (
                   <button
                     type="button"

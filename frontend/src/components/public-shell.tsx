@@ -41,11 +41,11 @@ export function PublicShell({ children }: { children: ReactNode }) {
       {children}
       <footer className="site-footer">
         <div className="container footer-inner">
-          <div>
+          <div className="footer-intro">
             <Link href="/" className="footer-brand">
               Hookstride<span>.</span>
             </Link>
-            <p>Signed webhook delivery, retries, and routing for your applications.</p>
+            <p>Reliable webhook infrastructure for event-driven applications.</p>
             {/* The footer stays dark in both site themes. Match its background. */}
             <iframe
               src="https://status.hookstride.com/badge?theme=dark"
@@ -64,37 +64,71 @@ export function PublicShell({ children }: { children: ReactNode }) {
                 flexShrink: 0,
               }}
             />
-            <a
-              className="mt-4 inline-flex"
-              href="https://saasearch.io/product/hookstride?utm_source=badge&utm_medium=referral&utm_campaign=featured_badge&ref=saasearch"
-              target="_blank"
-              rel="noopener"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="https://saasearch.io/api/badge/hookstride?theme=light"
-                alt="Featured on SaaSearch"
-                style={{ height: 48, width: "auto" }}
-              />
-            </a>
           </div>
-          <nav aria-label="Resources">
-            <Link href="/how-it-works">How it works</Link>
-            <Link href="/integrations">Integrations &amp; routing</Link>
-            <Link href="/docs">Webhook documentation</Link>
-            <Link href="/docs/reference">API reference</Link>
-            <a href="https://status.hookstride.com/">Service status</a>
-            <Link href="/support">Support</Link>
+          <nav className="footer-group footer-product" aria-label="Product and docs">
+            <h2>Product &amp; docs</h2>
+            <ul>
+              <li>
+                <Link href="/how-it-works">How it works</Link>
+              </li>
+              <li>
+                <Link href="/integrations">Integrations &amp; routing</Link>
+              </li>
+              <li>
+                <Link href="/docs">Developer docs</Link>
+              </li>
+              <li>
+                <Link href="/docs/reference">API reference</Link>
+              </li>
+              <li>
+                <Link href="/compare">Compare</Link>
+              </li>
+            </ul>
           </nav>
-          <nav aria-label="Legal and policies">
-            <Link href="/terms">Terms</Link>
-            <Link href="/privacy">Privacy</Link>
-            <Link href="/billing-policy">Billing &amp; refunds</Link>
-            <Link href="/acceptable-use">Acceptable use</Link>
-            <Link href="/cookies">Cookies</Link>
-            <Link href="/data-processing">Data processing</Link>
-            <Link href="/subprocessors">Service providers</Link>
-            <Link href="/security-policy">Security</Link>
+          <nav className="footer-group footer-community" aria-label="Support and community">
+            <h2>Support &amp; community</h2>
+            <ul>
+              <li>
+                <a href="https://status.hookstride.com/">Service status</a>
+              </li>
+              <li>
+                <Link href="/support">Support</Link>
+              </li>
+              <li>
+                <a href="https://discord.gg/G9TPsSbcrf" target="_blank" rel="noopener noreferrer">
+                  Discord community
+                </a>
+              </li>
+            </ul>
+          </nav>
+          <nav className="footer-group footer-policies" aria-label="Policies">
+            <h2>Policies</h2>
+            <ul>
+              <li>
+                <Link href="/terms">Terms</Link>
+              </li>
+              <li>
+                <Link href="/privacy">Privacy</Link>
+              </li>
+              <li>
+                <Link href="/billing-policy">Billing &amp; refunds</Link>
+              </li>
+              <li>
+                <Link href="/acceptable-use">Acceptable use</Link>
+              </li>
+              <li>
+                <Link href="/cookies">Cookies</Link>
+              </li>
+              <li>
+                <Link href="/data-processing">Data processing</Link>
+              </li>
+              <li>
+                <Link href="/subprocessors">Service providers</Link>
+              </li>
+              <li>
+                <Link href="/security-policy">Security</Link>
+              </li>
+            </ul>
           </nav>
         </div>
       </footer>
