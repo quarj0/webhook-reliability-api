@@ -92,7 +92,7 @@ function setView(newView) {
   resetDetail();
   $("ticket-filter").hidden = view !== "tickets";
   $("customer-filter").hidden = view !== "customers";
-  $("desk-title").textContent = {tickets:"Support tickets",customers:"Customers & workspaces",audit:"Operator activity","support-reports":"Support performance",announcements:"Customer announcements"}[view];
+  $("desk-title").textContent = {tickets:"Support tickets",customers:"Customers & workspaces",audit:"Operator activity","support-reports":"Support performance",announcements:"Customer announcements","commercial-settings":"Plans & commercial settings"}[view];
   for (const button of document.querySelectorAll("[data-view]")) button.setAttribute("aria-pressed", String(button.dataset.view === view));
   $("ticket-filter").reset(); $("customer-filter").reset();
   loadList();
@@ -108,11 +108,12 @@ async function loadList() {
   try {
     const query = new URLSearchParams(filters);
     query.set("page", String(page));
-    const data = await api(view + "?" + query, {signal:current.signal});
+    const data = await api(view === "commercial-settings" ? view : view + "?" + query, {signal:current.signal});
     if (current.signal.aborted || denied) return;
     list.replaceChildren();
     if (view === "support-reports") { renderReport(data); return; }
     if (view === "announcements") { renderAnnouncements(data); return; }
+    if (view === "commercial-settings") { renderCommercial(data); return; }
     const items = view === "tickets" ? data.tickets : view === "customers" ? data.customers : data.entries;
     for (const item of items) {
       if (view === "tickets") list.append(ticketEntry(item));
@@ -295,6 +296,67 @@ async function saveAnnouncement(body) {
   } catch(error) {if (!denied) notice(error.message + " Refresh before retrying.",true);}
   finally {saving=false;}
 }
+function renderCommercial(data) {
+  list.append(el("h2","Commercial settings"),el("p","Draft revision " + data.revision),el("p","Saved settings are proposals only. They do not change checkout, customer limits, retention or active subscriptions.","muted"),action("Reload settings",loadList));
+  detail.replaceChildren(el("h2","Plan configuration"));
+  const form = el("form",undefined,"desk-update");
+  const fields = [];
+  const names = {
+    event_units:"Event allowance / credits",price_minor:"Price (pesewas, GHS)",
+    active_projects:"Active projects / workspace",active_api_keys:"API keys / project",
+    active_destinations:"Destinations / project",active_sources:"Incoming sources / project",
+    active_routes:"Routing rules / project",reference_bindings:"Reference bindings / project",
+    registration_keys:"Registration keys / project",retention_days:"Terminal retention (days)",
+    advanced_routing:"Advanced routing",payload_transformations:"Payload transformations",
+    slack_alerts:"Slack notifications",paid_notification_credits:"Paid notification credits",
+    custom_webhook_alerts:"Custom webhook notifications",advanced_recovery:"Advanced recovery notifications",
+    advanced_analytics:"Advanced analytics",quantity:"Pack quantity",amount_minor:"Pack price (pesewas, GHS)",
+    project_hour_limit:"Paid alerts / project / hour",workspace_hour_limit:"Paid alerts / workspace / hour",
+  };
+  function addField(parent, group, name, value, optional = false) {
+    const input = el("input");
+    input.name = group + "." + name;
+    input.disabled = !data.can_edit;
+    if (typeof value === "boolean") {input.type="checkbox"; input.checked=value;}
+    else {input.type="number"; input.step="1"; input.min="0"; input.required=!optional; input.value=value ?? "";}
+    const caption = el("label",names[name] || label(name));
+    caption.append(input); parent.append(caption);
+    fields.push({group,name,input,boolean:typeof value === "boolean",optional});
+  }
+  for (const code of ["free","flex","team"]) {
+    const section = el("fieldset");
+    section.append(el("legend",code[0].toUpperCase()+code.slice(1)));
+    for (const [name,value] of Object.entries(data.configuration.plans[code])) addField(section,code,name,value);
+    form.append(section);
+  }
+  const pack = el("fieldset"); pack.append(el("legend","Optional notification credit pack"));
+  for (const [name,value] of Object.entries(data.configuration.notification_pack)) addField(pack,"notification_pack",name,value,true);
+  form.append(pack);
+  if (data.can_edit) {
+    const submit = el("button","Save draft","primary"); submit.type="submit"; form.append(submit);
+    form.addEventListener("submit",async event => {
+      event.preventDefault();
+      if (saving || denied || view !== "commercial-settings") return;
+      const configuration={plans:{free:{},flex:{},team:{}},notification_pack:{}};
+      for (const {group,name,input,boolean,optional} of fields) {
+        const raw=String(input.value).trim();
+        const value=boolean?input.checked:optional&&!raw?null:Number(raw);
+        if (!boolean && value!==null && (!raw || !Number.isSafeInteger(value))) {notice("Enter whole numbers or leave the optional pack blank.",true); return;}
+        (group==="notification_pack"?configuration.notification_pack:configuration.plans[group])[name]=value;
+      }
+      if (!window.confirm("Save a new commercial policy draft? Live billing will not change.")) return;
+      saving=true; submit.disabled=true;
+      try {
+        const saved=await api("commercial-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expected_revision:data.revision,configuration})});
+        if (!denied) {list.replaceChildren(); renderCommercial(saved); notice("Draft saved. Not active in billing.");}
+      } catch(error) {if(!denied) notice(error.message+" Reload settings before retrying.",true);}
+      finally {saving=false; submit.disabled=false;}
+    });
+  } else empty(form,"Supervisor access is required to edit these settings.");
+  detail.append(form);
+  $( "page-number").textContent="Revision "+data.revision;
+}
+
 function renderReport(data) {
   const controls = el("div",undefined,"desk-actions");
   for (const days of [1,7,30]) {

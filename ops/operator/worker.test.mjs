@@ -176,3 +176,25 @@ test("desk preserves retryable cache outages without replaying writes or exposin
   assert.equal((await worker.fetch(authenticated("/api/tickets"),{})).status,200);
   assert.equal(upstream.mock.callCount(),5);
 });
+
+test("commercial settings proxy requires Access and same-origin JSON writes", async t => {
+  const upstream=t.mock.method(globalThis,"fetch",async (url,options)=>{
+    assert.equal(url,"https://api.hookstride.com/internal/operator/commercial-settings/");
+    assert.equal(options.headers["X-Hookstride-Operator-Assertion"],"test-assertion");
+    assert.equal(options.redirect,"manual");
+    return Response.json({state:"draft",live_activation_available:false});
+  });
+  const path="/api/commercial-settings";
+  assert.equal((await worker.fetch(new Request(origin+path),{})).status,403);
+  assert.equal((await worker.fetch(authenticated(path),{})).status,200);
+  for (const badOrigin of [null,"https://untrusted.example"]) {
+    const headers={"Cf-Access-Jwt-Assertion":"test-assertion","Content-Type":"application/json"};
+    if(badOrigin) headers.Origin=badOrigin;
+    assert.equal((await worker.fetch(new Request(origin+path,{method:"POST",headers,body:"{}"}),{})).status,403);
+  }
+  const headers={"Cf-Access-Jwt-Assertion":"test-assertion","Content-Type":"application/json",Origin:origin};
+  const result=await worker.fetch(new Request(origin+path,{method:"POST",headers,body:"{}"}),{});
+  assert.equal(result.status,200);
+  assert.equal((await result.json()).live_activation_available,false);
+  assert.equal(upstream.mock.callCount(),2);
+});

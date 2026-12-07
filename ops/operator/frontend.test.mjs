@@ -110,7 +110,7 @@ const field = (node, name) => flatten(node).find(item => item.name === name);
 function startDesk({ supervisor = false } = {}) {
   const nodes = Object.fromEntries([...deskHtml.matchAll(/\bid="([^"]+)"/g)]
     .map(match => [match[1],new DeskNode("div")]));
-  const tabs = ["tickets","customers","announcements","support-reports","audit"]
+  const tabs = ["tickets","customers","announcements","support-reports","audit","commercial-settings"]
     .map(view => Object.assign(new DeskNode("button"),{dataset:{view}}));
   const calls = [];
   let denied = false, unavailable = false;
@@ -136,6 +136,9 @@ function startDesk({ supervisor = false } = {}) {
       calls.push({path,body});
       if (denied) return new Response(null,{status:403});
       if (unavailable) return new Response(null,{status:503});
+      if (path === "/api/commercial-settings") {
+        return Response.json({revision:body?2:1,can_edit:supervisor,state:"draft",live_activation_available:false,configuration:body?.configuration ?? {"plans":{"free":{"event_units":50000,"price_minor":0,"active_projects":1,"active_api_keys":3,"active_destinations":3,"active_sources":2,"active_routes":5,"reference_bindings":100,"registration_keys":1,"retention_days":7,"advanced_routing":false,"payload_transformations":false,"slack_alerts":false,"paid_notification_credits":false,"custom_webhook_alerts":false,"advanced_recovery":false,"advanced_analytics":false},"flex":{"event_units":25000,"price_minor":3000,"active_projects":3,"active_api_keys":10,"active_destinations":10,"active_sources":5,"active_routes":25,"reference_bindings":1000,"registration_keys":3,"retention_days":30,"advanced_routing":true,"payload_transformations":true,"slack_alerts":true,"paid_notification_credits":true,"custom_webhook_alerts":false,"advanced_recovery":false,"advanced_analytics":false},"team":{"event_units":250000,"price_minor":19900,"active_projects":10,"active_api_keys":25,"active_destinations":25,"active_sources":15,"active_routes":100,"reference_bindings":10000,"registration_keys":10,"retention_days":90,"advanced_routing":true,"payload_transformations":true,"slack_alerts":true,"paid_notification_credits":true,"custom_webhook_alerts":true,"advanced_recovery":true,"advanced_analytics":true}},"notification_pack":{"quantity":null,"amount_minor":null,"project_hour_limit":null,"workspace_hour_limit":null}}});
+      }
       if (path.startsWith("/api/support-reports?")) {
         const days = Number(new URL(path,"https://ops.example.test").searchParams.get("days") || 7);
         return Response.json({...reportData,days});
@@ -249,4 +252,22 @@ test("desk distinguishes an API outage from denied access and retries without si
   assert.ok(findText(app.nodes["desk-list"],"No announcements."));
   assert.equal(app.nodes["desk-message"].textContent,"");
   assert.equal(app.calls.filter(call=>call.body).length,0);
+});
+
+test("commercial editor saves only an exact-version draft and staff cannot edit", async () => {
+  const app=startDesk({supervisor:true});
+  await settle(); await app.tab("commercial-settings");
+  const detail=app.nodes["desk-detail"];
+  assert.ok(findText(app.nodes["desk-list"],"Draft revision 1"));
+  field(detail,"team.price_minor").value="20900";
+  const form=detail.querySelector("form");
+  await form.listeners.submit({preventDefault(){}});
+  const saved=app.calls.find(call=>call.path==="/api/commercial-settings"&&call.body);
+  assert.equal(saved.body.expected_revision,1);
+  assert.equal(saved.body.configuration.plans.team.price_minor,20900);
+  assert.ok(findText(app.nodes["desk-list"],"Draft revision 2"));
+  const staff=startDesk();
+  await settle(); await staff.tab("commercial-settings");
+  assert.equal(field(staff.nodes["desk-detail"],"team.price_minor").disabled,true);
+  assert.equal(findText(staff.nodes["desk-detail"],"Save draft"),undefined);
 });
