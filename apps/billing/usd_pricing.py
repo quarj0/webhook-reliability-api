@@ -1,11 +1,13 @@
 """USD list prices; GHS is the only payment settlement currency."""
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from .purchase_terms import FLEX_MAX_BUNDLES_PER_CHECKOUT
 
-FLEX_BUNDLE_USD_CENTS = 299
+FLEX_FIRST_BUNDLE_USD_CENTS = 299
+FLEX_ADDITIONAL_BUNDLE_USD_CENTS = 300
 TEAM_PERIOD_USD_CENTS = 1699
 
 # Keep the same signed integer ceiling as the payment and grant ledgers.
@@ -21,20 +23,19 @@ class SettlementQuote:
     currency: str = "GHS"
 
 
-def quote_settlement(plan_code: str, *, ghs_per_usd: Decimal, bundles: int = 1) -> SettlementQuote:
-    """Compute a charge in pesewas, rounding the aggregate USD price only once.
-
-    The caller must supply a fresh, authoritative USD/GHS rate. Never use a
-    browser display estimate or accept a rate supplied by the purchaser.
-    """
+def _list_price(plan_code: str, bundles: int) -> int:
     if type(bundles) is not int or not 1 <= bundles <= FLEX_MAX_BUNDLES_PER_CHECKOUT:
         raise ValueError("Invalid bundle quantity.")
     if plan_code == "flex":
-        list_amount_minor = FLEX_BUNDLE_USD_CENTS * bundles
-    elif plan_code == "team" and bundles == 1:
-        list_amount_minor = TEAM_PERIOD_USD_CENTS
-    else:
-        raise ValueError("Unsupported USD-priced checkout.")
+        return FLEX_FIRST_BUNDLE_USD_CENTS + FLEX_ADDITIONAL_BUNDLE_USD_CENTS * (bundles - 1)
+    if plan_code == "team" and bundles == 1:
+        return TEAM_PERIOD_USD_CENTS
+    raise ValueError("Unsupported USD-priced checkout.")
+
+
+def quote_settlement(plan_code: str, *, ghs_per_usd: Decimal, bundles: int = 1) -> SettlementQuote:
+    """Round one aggregate USD order to pesewas using a trusted server rate."""
+    list_amount_minor = _list_price(plan_code, bundles)
     if (
         not isinstance(ghs_per_usd, Decimal) or not ghs_per_usd.is_finite()
         or not Decimal("0.01") <= ghs_per_usd <= Decimal("1000")
@@ -49,3 +50,61 @@ def quote_settlement(plan_code: str, *, ghs_per_usd: Decimal, bundles: int = 1) 
     if not 0 < rounded <= MAX_GATEWAY_AMOUNT_MINOR:
         raise ValueError("Amount outside settlement bounds.")
     return SettlementQuote(list_amount_minor, int(rounded), ghs_per_usd)
+
+
+@dataclass(frozen=True)
+class UsdOffer:
+    plan_code: str
+    bundles: int
+    list_amount_minor: int
+    credits_per_purchase: int
+    monthly_event_quota: int | None
+    list_currency: str = "USD"
+
+
+def usd_offers(flex_plan: dict, team_plan: dict) -> tuple[UsdOffer, ...]:
+    """List all supported bundle sizes without changing existing credit grants."""
+    credits = flex_plan.get("credits_per_purchase")
+    quota = team_plan.get("monthly_event_quota")
+    if (
+        flex_plan.get("billing_kind") != "credits"
+        or flex_plan.get("monthly_event_quota") is not None
+        or type(credits) is not int
+        or not 1 <= credits <= MAX_GATEWAY_AMOUNT_MINOR
+        or team_plan.get("billing_kind") != "period"
+        or type(quota) is not int
+        or quota < 1
+    ):
+        raise ValueError("Invalid Flex or Team entitlements.")
+    max_bundles = min(FLEX_MAX_BUNDLES_PER_CHECKOUT, MAX_GATEWAY_AMOUNT_MINOR // credits)
+    return (
+        *(UsdOffer("flex", count, _list_price("flex", count), credits * count, None)
+          for count in range(1, max_bundles + 1)),
+        UsdOffer("team", 1, _list_price("team", 1), 0, quota),
+    )
+
+
+@dataclass(frozen=True)
+class RateObservation:
+    """Trusted server observation; never construct it from customer input."""
+
+    ghs_per_usd: Decimal
+    observed_at: datetime
+
+
+def quote_offer(offer: UsdOffer, observation: RateObservation, *, now: datetime) -> SettlementQuote:
+    """Reject stale rates before computing the actual GHS checkout amount."""
+    if now.utcoffset() is None or observation.observed_at.utcoffset() is None:
+        raise ValueError("FX timestamps must include a time zone.")
+    age = now - observation.observed_at
+    if age < timedelta(0) or age > timedelta(hours=36):
+        raise ValueError("FX observation is stale or in the future.")
+    result = quote_settlement(
+        offer.plan_code, ghs_per_usd=observation.ghs_per_usd, bundles=offer.bundles,
+    )
+    if (
+        offer.list_currency != result.list_currency
+        or offer.list_amount_minor != result.list_amount_minor
+    ):
+        raise ValueError("USD offer changed. Refresh before payment.")
+    return result
