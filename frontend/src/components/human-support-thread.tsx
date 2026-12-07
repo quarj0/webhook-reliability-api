@@ -21,7 +21,7 @@ async function load<T>(query: string, signal?: AbortSignal, body?: object): Prom
   return data as T;
 }
 
-export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: string; onBack: () => void }) {
+export function HumanSupportThread({ initialTicket, initialDraft = "", onBack }: { initialTicket: string; initialDraft?: string; onBack: () => void }) {
   const [selected, setSelected] = useState(initialTicket);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loadedTicketPage, setLoadedTicketPage] = useState<number | null>(null);
@@ -30,7 +30,8 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
   const [next, setNext] = useState<number | null>(null);
   const [older, setOlder] = useState<Message[]>([]);
   const [olderPage, setOlderPage] = useState<number | null | undefined>(undefined);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(initialDraft);
+  const [recoveredDraft, setRecoveredDraft] = useState(Boolean(initialDraft));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -103,7 +104,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
     generation.current++;
     readMessage.current = null;
     latestPageKey.current = null;
-    setSelected(id); setThread(null); setOlder([]); setOlderPage(undefined); setDraft(""); setError("");
+    setSelected(id); setThread(null); setOlder([]); setOlderPage(undefined); setDraft(""); setRecoveredDraft(false); setError("");
   }
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -114,7 +115,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
     setBusy(true); setError("");
     try {
       await load<Ticket>("ticket=" + encodeURIComponent(thread.id), undefined, { message: draft.trim(), version: thread.updated_at });
-      if (version === generation.current) { setDraft(""); setRefresh(x => x + 1); }
+      if (version === generation.current) { setDraft(""); setRecoveredDraft(false); setRefresh(x => x + 1); }
     } catch (e) {
       if (version === generation.current) { setError((e instanceof Error ? e.message : "Could not send message.") + " Refresh before trying again."); }
     } finally { sending.current = false; setBusy(false); }
@@ -199,6 +200,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
           </div>}
           {thread.email_required ? <p>Continue by email at <a href={"mailto:support@hookstride.com?subject=" + encodeURIComponent(thread.reference)}>support@hookstride.com</a>. Include reference <strong>{thread.reference}</strong>. Do not send credentials or verification codes.</p> :
             active(thread.status) && <form className="hs-support-ticket-form hs-support-ticket-reply" onSubmit={send} aria-busy={busy}>
+              {recoveredDraft && <p role="status">This conversation is already open. Your message is below and hasn’t been sent yet.</p>}
               <label>Message to your support agent<textarea rows={3} maxLength={4000} value={draft} onChange={e => setDraft(e.target.value)} disabled={busy} /></label>
               <button className="hs-support-primary" disabled={busy || !draft.trim()}>{busy ? "Sending…" : "Send message"}</button>
             </form>}
