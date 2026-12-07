@@ -68,8 +68,14 @@ _DIAGNOSTICS = re.compile(
 )
 
 
+def diagnostic_intent_text(question):
+    """Treat a trailing explicit project label as data, not a request."""
+    match = _PROJECT_LABEL.search(question)
+    return question[:match.start()].rstrip() if match else question
+
+
 def is_diagnostics_question(question):
-    return bool(_DIAGNOSTICS.search(question))
+    return bool(_DIAGNOSTICS.search(diagnostic_intent_text(question)))
 
 
 def diagnostic_summary(status):
