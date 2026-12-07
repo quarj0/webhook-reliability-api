@@ -6,7 +6,9 @@ project/workspace tickets are not backfilled or accessible via the guest API.
 
 1. Anonymous POST `/control/v1/support/tickets/` with the usual issue details,
    email and `guest_portal: true` returns a public reference and
-   `guest_ticket_id`. The ID is a locator, not an authentication credential.
+   `guest_ticket_id`. The confirmation email includes the same locator in
+   `/support/ticket?guest_ticket={id}`, which requires verification. The ID
+   is not an authentication credential.
 2. POST `/control/v1/support/guest/{id}/start/` with the original email.
    Return the same 202 response for an unknown, throttled-per-ticket or
    mismatched ticket. Only a matched request queues an eight-digit code via
@@ -23,6 +25,8 @@ project/workspace tickets are not backfilled or accessible via the guest API.
 A same-origin frontend relay must keep the session in a Secure, HttpOnly,
 SameSite cookie scoped to the guest portal and never expose it as browser
 JavaScript data, in URLs or logs. Validate request origin on writes. Existing
-support email replies are unchanged. The frontend relay and user-visible
-cross-device ticket restoration are not implemented here; do not claim live
-availability until a full dev browser and Ops test passes.
+support email replies are unchanged. The frontend relay is not implemented
+here. Release the portal only after the API and support email worker run the
+same revision; then verify browser restoration and staff messaging in dev.
+Retain the schema on an app rollback: once guest replies exist, a schema
+rollback would require addressing authorless messages without losing data.
