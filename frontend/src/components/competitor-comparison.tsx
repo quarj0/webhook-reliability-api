@@ -53,10 +53,16 @@ export function CompetitorComparisonPage({ comparison }: { comparison: Competito
   );
 }
 
-export function CompetitorComparisonIndex() {
+export function CompetitorComparisonIndex({ includeBuildGuide = false }: { includeBuildGuide?: boolean }) {
   return (
     <ComparisonLayout title="Compare webhook infrastructure" intro="See how Hookstride compares for sending, routing and monitoring webhooks.">
       <div className="comparison-index">
+        {includeBuildGuide && (
+          <article>
+            <h2><Link href="/compare/build-vs-buy">Build vs. buy webhook infrastructure</Link></h2>
+            <p>Compare operating your own delivery system with using Hookstride.</p>
+          </article>
+        )}
         {competitorComparisons.map((comparison) => (
           <article key={comparison.slug}>
             <h2><Link href={`/compare/${comparison.slug}`}>{comparison.title}</Link></h2>

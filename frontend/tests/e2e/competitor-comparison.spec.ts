@@ -37,3 +37,12 @@ for (const [slug, title, competitor] of [
     }
   });
 }
+
+test("comparison index links to both competitors without overflow", async ({ page }) => {
+  await page.route("https://status.hookstride.com/**", (route) => route.abort());
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto("/compare");
+  await expect(page.locator("main").getByRole("link", { name: "Hookstride vs Hookdeck" })).toHaveAttribute("href", "/compare/hookdeck");
+  await expect(page.locator("main").getByRole("link", { name: "Hookstride vs Svix" })).toHaveAttribute("href", "/compare/svix");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+});
