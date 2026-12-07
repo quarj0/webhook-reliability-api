@@ -1,0 +1,41 @@
+name: Hookstride C++ SDK checks
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - "sdk/cpp/**"
+      - ".github/workflows/hookstride-cpp-sdk-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  consumer:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y g++ cmake libcurl4-openssl-dev libssl-dev nlohmann-json3-dev
+      - name: Build and run offline HTTPS and signature contracts
+        run: |
+          cmake -S sdk/cpp -B "$RUNNER_TEMP/hookstride-cpp" -DCMAKE_BUILD_TYPE=Release -DCMAKE_IGNORE_PREFIX_PATH=/usr/local
+          cmake --build "$RUNNER_TEMP/hookstride-cpp" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/hookstride-cpp" --output-on-failure
+      - name: Install and build an independent consumer
+        run: |
+          cmake --install "$RUNNER_TEMP/hookstride-cpp" --prefix "$RUNNER_TEMP/hookstride-installed"
+          cmake -S sdk/cpp/tests/installed -B "$RUNNER_TEMP/hookstride-consumer" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/hookstride-installed" -DCMAKE_IGNORE_PREFIX_PATH=/usr/local
+          cmake --build "$RUNNER_TEMP/hookstride-consumer" --parallel 2
+          "$RUNNER_TEMP/hookstride-consumer/consumer"

@@ -1,6 +1,7 @@
 """Deterministic routing for verified incoming webhook events."""
 
 from .models import EventRoute, IncomingSource, ReferenceBinding
+from .route_conditions import advanced_route_available
 from .verification import matches_route
 
 
@@ -21,12 +22,15 @@ def resolve_destinations(
         )
 
     matches = set()
+    advanced_available = None
     for rule in EventRoute.objects.select_related("endpoint").filter(
         source=source,
         is_active=True,
         endpoint__is_active=True,
         endpoint__project=source.project,
     ):
-        if matches_route(rule, payload, event_type):
+        if rule.condition_pattern and advanced_available is None:
+            advanced_available = advanced_route_available(source)
+        if matches_route(rule, payload, event_type, advanced_available=advanced_available):
             matches.add(rule.endpoint_id)
     return matches

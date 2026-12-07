@@ -76,6 +76,12 @@ export default function HowPage() {
               logic.{" "}
               <a href="/integrations">Explore integrations and routing →</a>
             </p>
+            <p>
+              When a destination supports delivery formats, choose the standard
+              envelope, original JSON, or a field map. Hookstride signs the
+              resulting body for that destination.{" "}
+              <Link href="/docs#destination-payload-format">See how payload formats work →</Link>
+            </p>
             <div
               className="explainer-flow"
               role="img"
@@ -482,9 +488,9 @@ export default function HowPage() {
                   Hookstride sends and receives webhooks. It delivers your
                   application events with HMAC signatures, automatic retries,
                   searchable logs, replay and idempotency. Incoming connections
-                  verify Stripe, Paystack, GitHub, Shopify and custom HMAC senders
-                  and route matching events to configured destinations.
-                  Shopify requires enabled ingress and event subscription routing.
+                  verify Stripe, Paystack, GitHub and custom HMAC senders and
+                  route matching events to configured destinations. Check
+                  Connections in your project to see whether Shopify is available.
                   Manage destinations, routing and delivery activity through the
                   dashboard, API and CLI, with free and prepaid plans.
                 </p>

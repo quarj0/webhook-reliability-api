@@ -1,104 +1,53 @@
-import type { Plan } from "@/lib/console-entities";
-import { PlanComparisonDisclosure } from "./plan-comparison-disclosure";
+type PlanCode = "free" | "flex" | "team";
 
-type Feature = { text: string; included: boolean };
-
-const sharedBenefits = [
-  "Signed outbound webhooks",
-  "Automatic retries for eligible delivery failures",
-  "Delivery attempts and manual replay",
-  "Project-scoped API keys and idempotent event submission",
-  "A shared workspace allowance for eligible usage",
+// Keep production offers and capability wording independent of the dev catalog.
+const freeFeatures = [
+  "Signed outbound webhooks, destination secret rotation and project-scoped API keys",
+  "Idempotent event submission and automatic retries for eligible failures",
+  "Outbound fan-out where enabled",
+  "Delivery logs, individual attempts and project delivery analytics",
+  "Dead-letter handling (DLQ): inspect and manually replay retained failures one at a time. This is not a separate queue.",
+  "Email alerts for permanent failures for verified workspace owners when email delivery is configured",
+  "Incoming signature verification and event or reference routing where incoming connections are enabled",
+  "Destination authentication and payload transformations where supported by the destination",
 ] as const;
 
-export function SharedPlanBenefits() {
+const planContent = {
+  free: {
+    allowance: "1,000 event units / calendar month",
+    terms: "Monthly allowance resets. No payment required.",
+    features: ["One active project", ...freeFeatures, "7 days of terminal delivery history"],
+  },
+  flex: {
+    allowance: "10,000 prepaid event credits",
+    terms: "Unused active credits carry forward. No automatic payment renewal.",
+    inherits: "Everything in Free, plus",
+    features: ["Additional projects", "Team invitations and workspace roles", "30 days of terminal delivery history"],
+  },
+  team: {
+    allowance: "100,000 event units / 30-day period",
+    terms: "Unused units expire at period end.",
+    inherits: "Includes Flex features, with a prepaid Team allowance",
+    features: ["90 days of terminal delivery history", "Optional automatic renewal (eligible cards)"],
+  },
+} as const;
+
+export function PlanFeatures({ code }: { code: PlanCode }) {
+  const plan = planContent[code];
   return (
-    <div className="pricing-shared-benefits" aria-labelledby="pricing-shared-heading">
-      <h3 id="pricing-shared-heading">Included with every plan</h3>
-      <ul aria-label="Shared plan benefits">
-        {sharedBenefits.map((benefit) => <li key={benefit}>{benefit}</li>)}
+    <>
+      <p className="pricing-plan-allowance"><strong>{plan.allowance}</strong></p>
+      <p className="pricing-plan-terms">{plan.terms}</p>
+      {"inherits" in plan ? <p className="pricing-plan-inherits"><strong>{plan.inherits}</strong></p> : null}
+      <ul className="plan-feature-list" aria-label="Included features">
+        {plan.features.map((feature) => (
+          <li key={feature}>
+            <span className="plan-feature-mark" aria-hidden="true">✓</span>
+            <span>{feature}</span>
+          </li>
+        ))}
       </ul>
-    </div>
-  );
-}
-
-export function PlanFeatures({
-  code,
-  plan,
-}: {
-  code: "free" | "team" | "flex";
-  plan?: Plan;
-}) {
-  const paid = code !== "free";
-  const credits = code === "flex";
-  const quota = plan ? plan.monthly_event_quota : code === "team" ? 100000 : 1000;
-  const creditCount = plan?.credits_per_purchase ?? 10000;
-  const features: Feature[] = [
-    {
-      text: credits
-        ? `${creditCount.toLocaleString("en-US")} prepaid event credits`
-        : quota === null
-          ? "No event cap"
-          : `${quota.toLocaleString("en-US")} event units / ${code === "team" ? "30-day period" : "calendar month"}`,
-      included: true,
-    },
-    { text: paid ? "Additional projects" : "One active project", included: true },
-    { text: paid ? "Team invitations" : "No team invitations", included: paid },
-    {
-      text: `${code === "team" ? 90 : credits ? 30 : 7} days of terminal delivery history`,
-      included: true,
-    },
-    {
-      text: credits ? "Unused active credits carry forward" : code === "team" ? "Unused units expire at period end" : "Monthly allowance resets",
-      included: true,
-    },
-    { text: code === "team" ? "Optional automatic renewal (eligible cards)" : paid ? "No automatic payment renewal" : "No payment required", included: true },
-  ];
-
-  return (
-    <ul className="plan-feature-list" aria-label="Included features">
-      {features.map(({ text, included }) => (
-        <li key={text} className={included === false ? "plan-feature-excluded" : undefined}>
-          <span className="plan-feature-mark" aria-hidden="true">
-            {included === false ? "−" : "✓"}
-          </span>
-          <span>{text}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-const comparison = [
-  ["Billing model", "Monthly allowance", "Prepaid event credits", "Prepaid 30-day access"],
-  ["Active projects", "One project", "Additional projects", "Additional projects"],
-  ["Team invitations", "Not included", "Included", "Included"],
-  ["Terminal delivery history", "7 days", "30 days", "90 days"],
-  ["Unused allowance", "Resets monthly", "Eligible credits carry forward", "Expires at the end of the allowance window"],
-  ["Automatic renewal", "Not needed", "No", "Optional with an eligible card"],
-] as const;
-
-export function PlanComparison() {
-  return (
-    <PlanComparisonDisclosure>
-      <summary>Compare plan limits and features</summary>
-      <p>
-        Check your workspace’s Billing page for your active allowance, project limits
-        and available features. Existing purchases keep their terms.
-      </p>
-      <div className="pricing-comparison-scroll" role="region" aria-label="Plan comparison table" tabIndex={0}>
-        <table aria-label="Plan terms and benefits">
-          <thead>
-            <tr><th scope="col">Benefit</th><th scope="col">Free</th><th scope="col">Flex</th><th scope="col">Team</th></tr>
-          </thead>
-          <tbody>
-            {comparison.map(([label, free, flex, team]) => (
-              <tr key={label}><th scope="row">{label}</th><td>{free}</td><td>{flex}</td><td>{team}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </PlanComparisonDisclosure>
+    </>
   );
 }
 

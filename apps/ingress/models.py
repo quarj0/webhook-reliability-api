@@ -6,7 +6,7 @@ import secrets
 import uuid
 
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 from apps.webhooks.models import Endpoint, Event, Project
@@ -92,6 +92,9 @@ class EventRoute(models.Model):
     event_pattern = models.CharField(max_length=160, default="*")
     match_path = models.CharField(max_length=160, blank=True)
     match_value = models.CharField(max_length=255, blank=True)
+    conditions = models.JSONField(blank=True, default=dict, db_default={})
+    condition_signature = models.CharField(blank=True, default="", db_default="", max_length=64)
+    condition_pattern = models.CharField(blank=True, default="", db_default="", max_length=160)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -105,9 +108,23 @@ class EventRoute(models.Model):
                     "event_pattern",
                     "match_path",
                     "match_value",
+                    "condition_pattern",
+                    "condition_signature",
                 ],
                 name="uniq_ing_route_selector",
-            )
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(condition_pattern="", condition_signature="", conditions={})
+                    | (
+                        models.Q(event_pattern="", match_path="", match_value="")
+                        & ~models.Q(condition_pattern="")
+                        & ~models.Q(condition_signature="")
+                        & ~models.Q(conditions={})
+                    )
+                ),
+                name="ing_condition_legacy_safe",
+            ),
         ]
 
     def clean(self):
@@ -119,6 +136,39 @@ class EventRoute(models.Model):
             raise ValidationError(
                 "Route source and endpoint must belong to the same project."
             )
+
+    @property
+    def effective_event_pattern(self):
+        return self.condition_pattern or self.event_pattern
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        from .route_conditions import (
+            advanced_route_available,
+            condition_signature,
+            validate_conditions,
+        )
+        from .verification import valid_event_pattern
+
+        if self.conditions or self.condition_pattern or self.condition_signature:
+            try:
+                self.conditions = validate_conditions(self.conditions)
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
+            self.source = IncomingSource.objects.select_for_update().get(pk=self.source_id)
+            if (
+                not self.conditions
+                or not valid_event_pattern(self.condition_pattern)
+                or self.event_pattern or self.match_path or self.match_value
+                or self.source.project_id != self.endpoint.project_id
+                or (self.is_active and not advanced_route_available(self.source))
+            ):
+                raise ValidationError("Typed conditions require a paid event subscription source.")
+            self.condition_signature = condition_signature(self.conditions)
+            fields = kwargs.get("update_fields")
+            if fields is not None and "conditions" in fields:
+                kwargs["update_fields"] = set(fields) | {"condition_signature"}
+        return super().save(*args, **kwargs)
 
 
 class ReferenceBinding(models.Model):

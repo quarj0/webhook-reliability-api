@@ -112,6 +112,9 @@ export default function HomePage() {
                 <p>
                   Bring your existing HTTPS receivers and manage where your
                   events go. Each destination receives verifiable requests.
+                  Where enabled, choose a{" "}
+                  <a href="/integrations#payload-formats">destination payload format</a>:
+                  an envelope, original JSON, or selected fields.
                 </p>
                 <a className="text-link" href="/docs#receive-webhooks">
                   Build your receiver →
@@ -131,9 +134,9 @@ export default function HomePage() {
             </div>
             <p className="intro-more">
               <strong>Incoming integrations.</strong> Hookstride verifies
-              incoming webhooks from Stripe, Paystack, GitHub, Shopify and custom
-              HMAC senders, then routes matching events to one or more destinations.
-              Shopify is available where its ingress is enabled.{" "}
+              incoming webhooks from Stripe, Paystack, GitHub and custom HMAC
+              senders, then routes matching events to one or more destinations.
+              Check Connections in your project for Shopify availability.{" "}
               <a className="text-link" href="/integrations">
                 Explore incoming connections and routing →
               </a>
@@ -317,6 +320,7 @@ export default function HomePage() {
                 <p>
                   Route verified incoming events by configured rules or send
                   application events to multiple destinations with fan-out.
+                  Flex and Team can combine conditions on eligible sources.
                 </p>
               </article>
               <article className="feature">

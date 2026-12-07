@@ -6,10 +6,11 @@ import { DocsFooter } from "@/components/docs-footer";
 import { ReferenceContent } from "@/components/docs-reference-content";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoDocsExamples } from "@/data/django-docs-examples";
+import { languageSdkExamples } from "@/data/language-sdk-examples";
 
 export const metadata: Metadata = publicMetadata(
   "Webhook Documentation and Quickstart",
-  "Send your first webhook, verify HMAC signatures, handle retries safely, and configure incoming connections with Hookstride.",
+  "Send your first webhook, verify HMAC signatures, and configure destination payload formats and incoming connections with Hookstride.",
   "/docs",
 );
 
@@ -238,7 +239,7 @@ export default async function DocsPage() {
             </p>
           </section>
           <section className="doc-section" id="quickstart">
-            <SectionHead kicker="GET STARTED" title="Integrate in three steps">
+            <SectionHead kicker="GET STARTED" title="Send your first signed webhook">
               The core flow for sending your first signed webhook. You own the
               receiver and its business logic.
             </SectionHead>
@@ -257,8 +258,8 @@ export default async function DocsPage() {
                 <div className="step-icon">↗</div>
                 <h3>Add a destination</h3>
                 <p>
-                  Create or choose a POST receiver (not your homepage), then
-                  enter its public URL.
+                  Add a public HTTPS POST receiver you control in Destinations.
+                  Copy its destination ID and save its signing secret on the receiver.
                 </p>
                 <Link href="/dashboard">
                   Add your URL <span aria-hidden="true">→</span>
@@ -269,13 +270,40 @@ export default async function DocsPage() {
                 <div className="step-icon">⌘</div>
                 <h3>Generate a key &amp; send</h3>
                 <p>
-                  Copy your API key, then send your first event with one
-                  request.
+                  Create a delivery API key for the same project. Set
+                  <code> HOOKSTRIDE_API_KEY</code> in your terminal from your
+                  secret store; don’t paste its value into the command below.
                 </p>
                 <Link href="/dashboard">
                   Get your key <span aria-hidden="true">→</span>
                 </Link>
               </article>
+            </div>
+            <div className="info-card">
+              <h3>Send a test event with cURL</h3>
+              <p>
+                Replace <code>DESTINATION_UUID</code> with the ID you copied.
+                Use a <strong>project delivery API key</strong> to send, not a
+                Control API token. The <strong>destination signing secret</strong> stays
+                with your receiver; use it to{" "}
+                <a href="#receive-webhooks">verify the signature</a> on the raw request body.
+              </p>
+              <CodeBlock id="guide-quickstart-curl">
+                {productionExample("guide-send-curl", baseUrl)}
+              </CodeBlock>
+              <h3>Confirm delivery</h3>
+              <p>
+                An event ID in the API response means Hookstride accepted the
+                event. In <Link href="/dashboard">Delivery Logs</Link>, open that
+                event. A successful receipt shows <strong>Delivered</strong>{" "}
+                and an HTTP 2xx attempt (for example, HTTP 200).
+              </p>
+              <p>
+                If it’s pending, give it time; don’t send it again just to check.
+                If it fails, open the attempt for the receiver’s HTTP status.
+                Check that your URL accepts POST requests and that the receiver
+                uses this destination’s signing secret.
+              </p>
             </div>
           </section>
           <section className="doc-section" id="cli-console">
@@ -352,6 +380,43 @@ export default async function DocsPage() {
                 the command above.
               </p>
             </div>
+          </section>
+          <section className="doc-section" id="language-sdks" aria-labelledby="language-sdks-heading">
+            <div className="section-heading">
+              <div>
+                <span className="section-overline">DEVELOPER TOOLS</span>
+                <h2 id="language-sdks-heading">Language SDKs</h2>
+                <p>
+                  Submit events from your backend and verify signed deliveries at your receiver.
+                </p>
+              </div>
+            </div>
+            <div className="info-card">
+              <h3>Source previews</h3>
+              <p>
+                These SDKs are not published to package registries. To integrate
+                today without an SDK, use the{" "}
+                <Link className="guide-link" href="/docs#quickstart">HTTP quickstart</Link>.
+                The Hookstride CLI is a separate terminal tool.
+              </p>
+              <p>
+                Keep the project delivery API key on your server and the destination
+                signing secret on your receiver. Browser JavaScript should call your
+                own backend, never Hookstride with a project key.
+              </p>
+            </div>
+            {languageSdkExamples.map(({ id, name, runtime, code }) => (
+              <details className="guide-framework" key={id}>
+                <summary>{name}</summary>
+                <p>{runtime}. Submit an event from your server:</p>
+                <CodeBlock id={`sdk-example-${id}`}>{code}</CodeBlock>
+              </details>
+            ))}
+            <p>
+              An accepted event is queued, not delivered. Check Delivery Logs for
+              a successful HTTP attempt. For receivers, see{" "}
+              <Link className="guide-link" href="/docs#receive-webhooks">signature verification</Link>.
+            </p>
           </section>
           <section className="doc-section" id="send-events">
             <SectionHead
@@ -777,11 +842,11 @@ export default async function DocsPage() {
                 <span className="kicker">SHOPIFY</span>
                 <h3>Verify Shopify store events</h3>
                 <p>
-                  Where Shopify ingress is enabled, create a Shopify connection
-                  with an active default destination and your Shopify app
-                  signing secret. Register the source URL displayed in the
-                  dashboard with Shopify. Allow the connection to sync before
-                  sending a test webhook.
+                  Check your project’s Connections page for Shopify. If setup
+                  is available, choose an active default destination and enter
+                  your Shopify app signing secret. Hookstride provides the webhook
+                  URL to register with Shopify. Send a test from Shopify and
+                  confirm it reaches the destination.
                 </p>
                 <p>
                   Verification uses <code>X-Shopify-Hmac-Sha256</code>, a
@@ -879,10 +944,10 @@ export default async function DocsPage() {
                 {baseUrl}/ingest/v1/SOURCE_UUID/
               </div>
               <p className="muted-caption">
-                Use the exact URL displayed for your source; Shopify ingress may
-                have a different origin from the outgoing API. The gateway
-                accepts its documented signed incoming formats. Other senders can connect through a trusted verifying adapter or
-                your backend and the outgoing API.
+                Use the webhook URL shown in Connections, not the outgoing API
+                URL. For other senders, use a trusted adapter that verifies
+                their signatures, or send events from your backend with the
+                outgoing API.
               </p>
             </div>
             <div className="info-card">
@@ -902,6 +967,63 @@ export default async function DocsPage() {
               <a className="guide-link" href="#ingress">
                 Register an application reference →
               </a>
+            </div>
+            <div className="info-card" id="advanced-routing">
+              <h3>Advanced routing conditions</h3>
+              <p>
+                Flex and Team can combine up to five typed conditions on eligible
+                rule-based sources. The event type must match the rule&apos;s event
+                pattern. Choose <code>all</code> to require every condition or{" "}
+                <code>any</code> to require at least one.
+              </p>
+              <p>
+                Use <code>eq</code> for exact scalar equality and <code>exists</code>{" "}
+                to check whether a field is present, even when its value is null.
+                Use dotted object paths. The number <code>42</code> and the string{" "}
+                <code>&quot;42&quot;</code> are different values.
+              </p>
+              <p>
+                Open Connections and create a route on an eligible source. If
+                advanced conditions aren&apos;t offered, use the routing options
+                shown for that source.
+              </p>
+            </div>
+          </section>
+          <section className="doc-section" id="destination-payload-format">
+            <SectionHead kicker="DELIVERY FORMATS" title="Choose a destination payload format">
+              Where supported, open your project’s Destinations, select a
+              destination, then open Delivery settings.
+            </SectionHead>
+            <div className="info-card" id="payload-transformation">
+              <ul>
+                <li><strong>Standard envelope:</strong> event metadata with the JSON payload in <code>data</code>.</li>
+                <li><strong>Original JSON:</strong> the event payload without the envelope, encoded again as JSON. It is not a copy of the upstream request bytes.</li>
+                <li><strong>Field map:</strong> build a JSON object from supported event fields, payload paths, and scalar constants. Mapping does not run scripts.</li>
+              </ul>
+              <p>
+                Verify the Hookstride signature against the exact bytes your
+                receiver gets, using that destination’s signing secret. Do not
+                verify an outgoing delivery with the upstream provider’s secret.
+              </p>
+              <p>
+                Where Preview payload is available in Delivery settings, enter
+                sample JSON to inspect the output without saving your settings
+                or sending a webhook.
+              </p>
+              <p>
+                If Delivery settings does not offer a format, use the standard
+                envelope or check your project’s availability.
+              </p>
+              <p>
+                For API setup, see how to{" "}
+                <Link className="guide-link" href="/docs/reference#endpoint-get-api-v1-destinations-id-delivery">
+                  read delivery settings
+                </Link>{" "}
+                and{" "}
+                <Link className="guide-link" href="/docs/reference#endpoint-put-api-v1-destinations-id-delivery">
+                  update the payload format
+                </Link>.
+              </p>
             </div>
           </section>
           <section className="doc-section" id="webhook-security">

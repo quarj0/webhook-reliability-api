@@ -33,8 +33,8 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   const free = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Free", exact: true }) });
   const team = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Team", exact: true }) });
   const flex = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Flex", exact: true }) });
-  await expect(free.getByRole("list", { name: "Included features" })).toContainText("1,000 event units / calendar month");
-  await expect(free).toContainText("No team invitations");
+  await expect(free).toContainText("1,000 event units / calendar month");
+  await expect(free).toContainText("One active project");
   await expect(free).toContainText("7 days of terminal delivery history");
   await expect(team).toContainText("100,000 event units / 30-day period");
   await expect(team).toContainText("90 days of terminal delivery history");
@@ -43,14 +43,22 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(flex).toContainText("10,000 prepaid event credits");
   await expect(flex).toContainText("30 days of terminal delivery history");
   await expect(flex).toContainText("Unused active credits carry forward");
-  await expect(pricing.getByRole("list", { name: "Shared plan benefits" })).toContainText("Signed outbound webhooks");
-  await expect(pricing.getByRole("list", { name: "Shared plan benefits" })).toContainText("Delivery attempts and manual replay");
-  await expect(free).toContainText("One active project");
-  await expect(flex).toContainText("Additional projects");
-  await expect(team).toContainText("Additional projects");
+  await expect(free.getByRole("list", { name: "Included features" })).toContainText("Signed outbound webhooks");
+  await expect(free).toContainText("manually replay retained failures one at a time");
+  await expect(free).toContainText("not a separate queue");
+  await expect(free).toContainText("routing where incoming connections are enabled");
+  await expect(free).toContainText("for verified workspace owners when email delivery is configured");
+  await expect(free).toContainText("payload transformations where supported by the destination");
+  await expect(flex).toContainText("Everything in Free, plus");
+  await expect(flex).toContainText("Team invitations");
+  await expect(team).toContainText("Includes Flex features, with a prepaid Team allowance");
+  await expect(pricing.getByText(/Start free, buy credits as you go, or choose Team for a prepaid period/)).toBeVisible();
+  await expect(pricing.getByRole("heading", { level: 3 })).toHaveText(["Free", "Flex", "Team"]);
   await expect(pricing.getByText(/Up to (3|10) active projects/)).toHaveCount(0);
   await expect(flex).not.toContainText("calendar month");
   await expect(team).not.toContainText("prepaid event credits");
+  await expect(pricing.getByText(/typed advanced routing|Slack alerts|custom webhook alerts|30-day analytics/i)).toHaveCount(0);
+  await expect(pricing.getByText("Compare plan features", { exact: true })).toHaveCount(0);
   const option = (code: string) =>
     page.locator(".currency-option", { hasText: code });
   await option("EUR").click();
@@ -59,13 +67,6 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await option("USD").click();
   await expect(team.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
   await expect(flex.getByText("≈ USD 2.40", { exact: true })).toBeVisible();
-  await pricing.getByText("Compare plan limits and features", { exact: true }).click();
-  await expect(pricing.getByText(/for your active allowance, project limits/)).toBeVisible();
-  const comparison = pricing.getByRole("table", { name: "Plan terms and benefits" });
-  await expect(comparison.getByRole("row", { name: /Active projects/ }).getByRole("cell")).toHaveText(["One project", "Additional projects", "Additional projects"]);
-  await expect(comparison.getByRole("row", { name: /Billing model/ }).getByRole("cell")).toHaveText(["Monthly allowance", "Prepaid event credits", "Prepaid 30-day access"]);
-  await expect(comparison.getByRole("row", { name: /Terminal delivery history/ }).getByRole("cell")).toHaveText(["7 days", "30 days", "90 days"]);
-  await expect(comparison.getByText(/Advanced routing|advanced recovery|Slack alerts/i)).toHaveCount(0);
   await page.getByText("About currency conversion", { exact: true }).click();
   await expect(
     page.getByText(/Reference rates dated 2026-11-11/),
@@ -131,11 +132,15 @@ test("saved GHS preference shows exact prices without a rates request", async ({
   expect(lookups).toBe(1);
 });
 
-test("the plan comparison deep link opens the actual benefits table", async ({ page }) => {
+test("the existing plan comparison deep link leads to the pricing cards without phone overflow", async ({ page }) => {
   await page.goto("/#plan-comparison");
-  const comparison = page.locator("details#plan-comparison");
-  await expect(comparison).toHaveAttribute("open", "");
-  await expect(comparison.getByRole("table", { name: "Plan terms and benefits" })).toBeVisible();
+  const comparison = page.getByRole("region", { name: "Plan benefits and limits" });
+  await expect(comparison).toHaveAttribute("id", "plan-comparison");
+  await expect(comparison.getByRole("heading")).toHaveText(["Free", "Flex", "Team"]);
+  for (const width of [320, 390, 768, 1366]) {
+    await page.setViewportSize({ width, height: 768 });
+    expect(await comparison.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(3);
+  }
 });
 
 

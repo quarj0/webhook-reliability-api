@@ -3,12 +3,13 @@
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, require_role
@@ -21,6 +22,7 @@ from apps.ingress.models import (
     ReferenceRegistrationKey,
     new_source_secret,
 )
+from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint
 
@@ -86,6 +88,28 @@ class RouteInput(serializers.Serializer):
         return attrs
 
 
+class ConditionRouteInput(serializers.Serializer):
+    source = serializers.UUIDField()
+    endpoint = serializers.UUIDField()
+    event_pattern = serializers.CharField(max_length=160, default="*")
+    conditions = serializers.JSONField()
+
+    def validate(self, attrs):
+        if not isinstance(self.initial_data, dict) or set(self.initial_data) - {
+            "source", "endpoint", "event_pattern", "conditions",
+        }:
+            raise ValidationError("Provide source, endpoint, event pattern and conditions only.")
+        if not valid_event_pattern(attrs["event_pattern"]):
+            raise ValidationError({"event_pattern": "Use an exact event type or trailing *."})
+        try:
+            conditions = validate_conditions(attrs["conditions"])
+        except ValueError as exc:
+            raise ValidationError({"conditions": str(exc)}) from None
+        if not conditions:
+            raise ValidationError({"conditions": "Provide at least one typed condition."})
+        return {**attrs, "conditions": conditions}
+
+
 class BindingInput(serializers.Serializer):
     source = serializers.UUIDField()
     endpoint = serializers.UUIDField()
@@ -112,6 +136,7 @@ def _project(request, project_id, *, write=False):
 
 def _source_dict(source):
     return {
+        "advanced_conditions": advanced_route_available(source),
         "id": str(source.pk),
         "name": source.name,
         "provider": source.provider,
@@ -219,7 +244,8 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                         "id": str(route.pk),
                         "source": str(route.source_id),
                         "endpoint": str(route.endpoint_id),
-                        "event_pattern": route.event_pattern,
+                        "event_pattern": route.effective_event_pattern,
+                        "conditions": route.conditions,
                         "match_path": route.match_path,
                         "match_value": route.match_value,
                         "is_active": route.is_active,
@@ -232,6 +258,8 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
     @extend_schema(request=RouteInput, responses={201: dict})
     def post(self, request, project_id):
         project = _project(request, project_id, write=True)
+        if isinstance(request.data, dict) and "conditions" in request.data:
+            raise ValidationError({"conditions": "Use the typed condition route endpoint."})
         serializer = RouteInput(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -259,6 +287,43 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
         return Response({"id": str(route.pk)}, status=status.HTTP_201_CREATED)
+
+
+class IncomingConditionRoutesView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=ConditionRouteInput, responses={201: dict})
+    def post(self, request, project_id):
+        project = _project(request, project_id, write=True)
+        serializer = ConditionRouteInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        source = get_object_or_404(
+            IncomingSource,
+            pk=data["source"],
+            project=project,
+            is_active=True,
+            routing="rules",
+        )
+        endpoint = get_object_or_404(
+            Endpoint, pk=data["endpoint"], project=project, is_active=True,
+        )
+        if not advanced_route_available(source):
+            raise PermissionDenied({"conditions": "Advanced routing requires Flex or Team."})
+        try:
+            with transaction.atomic():
+                # No valid signed event has an empty type. Older Django
+                # revisions cannot match a typed row as a plain event route.
+                route = EventRoute.objects.create(
+                    source=source, endpoint=endpoint, event_pattern="",
+                    condition_pattern=data["event_pattern"], conditions=data["conditions"],
+                )
+        except IntegrityError:
+            raise ValidationError("This route already exists.") from None
+        except DjangoValidationError as exc:
+            raise ValidationError({"conditions": exc.messages}) from None
+        return Response(
+            {"id": str(route.pk), "conditions": route.conditions},
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class IncomingBindingsView(ControlPlaneAuthenticatedView):

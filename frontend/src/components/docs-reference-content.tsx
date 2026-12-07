@@ -55,6 +55,14 @@ export async function ReferenceContent({
             </p>
           </div>
         </div>
+        {!embedded && (
+          <p>
+            Destination payload formats are project-dependent.{" "}
+            <Link href="/docs#destination-payload-format">
+              Compare the standard envelope, original JSON and field mapping.
+            </Link>
+          </p>
+        )}
         <div className="reference-toolbar">
           <label className="search-box">
             <span aria-hidden="true">⌕</span>

@@ -125,6 +125,14 @@ class RouteSerializer(serializers.ModelSerializer):
         )
 
     def validate(self, attrs):
+        if isinstance(self.initial_data, dict) and "conditions" in self.initial_data:
+            raise serializers.ValidationError({
+                "conditions": "Use the dashboard's typed condition route endpoint.",
+            })
+        if self.instance and self.instance.condition_pattern:
+            raise serializers.ValidationError({
+                "conditions": "This typed route cannot be changed through the legacy API.",
+            })
         source = attrs.get("source") or getattr(self.instance, "source", None)
         endpoint = attrs.get("endpoint") or getattr(self.instance, "endpoint", None)
         if source and endpoint and source.project_id != endpoint.project_id:

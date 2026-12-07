@@ -971,6 +971,172 @@
         "credential_configured": true
       },
       "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/destinations/",
+      "title": "List project destinations",
+      "description": "List destinations in a project the signed-in account belongs to. The response is paginated, up to 50 destinations per page. Signing secrets are not returned.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "count": 1,
+        "next": null,
+        "previous": null,
+        "results": [
+          {
+            "id": "DESTINATION_UUID",
+            "name": "Production receiver",
+            "url": "https://example.com/webhooks",
+            "is_active": true
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/destinations/{destination_id}/",
+      "title": "Read a project destination",
+      "description": "Read one destination in a project the signed-in account belongs to. Use the destination UUID from the list, not its signing secret.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "id": "DESTINATION_UUID",
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/delivery-stats/",
+      "title": "Read project delivery totals",
+      "description": "Read the project’s accepted, delivered, failed, and in-flight delivery counts. Pending includes both queued and delivering events. Success rate is delivered divided by total, expressed as a percentage.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "project": "PROJECT_UUID",
+        "events": {
+          "total": 20,
+          "delivered": 17,
+          "failed": 2,
+          "pending": 1,
+          "success_rate": 85
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/routes/{id}/",
+      "title": "Read an event routing rule",
+      "description": "Read an existing routing rule in the API key’s project. This returns the event pattern, current destination, and the rule’s basic match fields. Incoming connections must be available in the environment.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "RULE_UUID",
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "event_pattern": "order.*",
+        "match_path": "",
+        "match_value": "",
+        "is_active": true,
+        "created_at": "2026-11-29T10:00:00Z"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/reference-bindings/{id}/",
+      "title": "Read a trusted reference binding",
+      "description": "Read an existing reference binding in the API key’s project. The binding identifies the incoming source, the registered reference, and the destination.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "BINDING_UUID",
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "reference": "ORDER-123",
+        "created_at": "2026-11-29T10:00:00Z"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/inbound-events/{id}/",
+      "title": "Read an incoming event",
+      "description": "Inspect a retained incoming event in the API key’s project and see the status of each related delivery. The original provider payload is not returned.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "MESSAGE_UUID",
+        "source": "SOURCE_UUID",
+        "external_id": "provider-event-123",
+        "event_type": "order.created",
+        "reference": "ORDER-123",
+        "route_count": 1,
+        "created_at": "2026-11-29T10:00:00Z",
+        "deliveries": [
+          {
+            "event_id": "EVENT_UUID",
+            "endpoint_id": "DESTINATION_UUID",
+            "status": "delivered",
+            "attempt_count": 1,
+            "next_attempt_at": null
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/incoming/sources/",
+      "title": "List project incoming sources",
+      "description": "List the incoming sources for an accessible project and get the path template for accepting provider events. The response does not include signing secrets.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "sources": [
+          {
+            "id": "SOURCE_UUID",
+            "name": "Order updates",
+            "provider": "custom",
+            "routing": "rules",
+            "reference_path": "",
+            "is_active": true,
+            "created_at": "2026-11-29T10:00:00Z"
+          }
+        ],
+        "ingest_path": "/ingest/v1/<source_id>/"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/alerts/",
+      "title": "Read failure alert preferences",
+      "description": "Workspace owner only. Read whether failure emails are enabled, the recipient policy, the project’s hourly ceiling, and the number of pending and suppressed notices from the last 24 hours. The ceiling is not the number of notifications remaining.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "enabled": true,
+        "recipient_email": "owner@example.com",
+        "recipient_policy": "verified_workspace_owner_only",
+        "max_alerts_per_hour": 5,
+        "suppressed_last_24h": 0,
+        "pending_last_24h": 0
+      },
+      "status": 200
     }
   ]
 }

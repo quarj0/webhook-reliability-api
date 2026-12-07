@@ -10,6 +10,7 @@ on:
       - 'uv.lock'
       - 'pyproject.toml'
       - 'cli/uv.lock'
+      - 'scripts/ci/retry_python_dependency_audit.py'
       - 'cli/pyproject.toml'
       - '.github/workflows/dependency-security-audit.yml'
   schedule:
@@ -132,8 +133,8 @@ jobs:
           reports="$RUNNER_TEMP/hookstride-security-python-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           backend_code=0
           cli_code=0
-          uvx --python 3.14.6 pip-audit --no-deps --disable-pip --strict --format json -r "$reports/backend-requirements.txt" -o "$reports/backend.json" || backend_code=$?
-          uvx --python 3.14.6 pip-audit --no-deps --disable-pip --strict --format json -r "$reports/cli-requirements.txt" -o "$reports/cli.json" || cli_code=$?
+          python3 scripts/ci/retry_python_dependency_audit.py "$reports" backend || backend_code=$?
+          python3 scripts/ci/retry_python_dependency_audit.py "$reports" cli || cli_code=$?
           python3 - "$reports" "$backend_code" "$cli_code" <<'PY'
           import json
           import pathlib
