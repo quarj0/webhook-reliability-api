@@ -1,0 +1,70 @@
+"""Resolve conversational turns without granting a new project or action scope."""
+
+import re
+
+from .knowledge import retrieve
+
+_THANKS = re.compile(r"(?:thank(?:s| you)(?: so much| very much| a lot)?|cheers|much appreciated)")
+_ACK = re.compile(r"(?:ok(?:ay)?|got it|understood|noted|makes sense|all right|alright|cool)")
+_YES = re.compile(r"(?:y|yes|yeah|yep|yup|sure|please do|yes please|yes,? please do)")
+_NO = re.compile(r"(?:no|nope|nah|no thanks|no,? thank you|not now|no,? not now)")
+_DEPENDENT = re.compile(
+    r"(?:it|that|this) (?:still )?(?:doesn\x27t|does not|didn\x27t|did not|won\x27t) work"
+    r"|(?:same|still the same)(?: error| issue| problem)?"
+    r"|still (?:failing|not working)"
+    r"|(?:what|and what) (?:next|now)"
+    r"|(?:why|how) (?:is|was|did|does) (?:that|this|it)"
+    r"|(?:and |but )?(?:why|how|then what|go on|tell me more)"
+)
+
+
+def followup_kind(question):
+    """Match whole, short conversational signals, not compound requests."""
+    text = " ".join(question.casefold().replace("’", "'").split()).rstrip(".!?")
+    if len(text) > 80:
+        return None
+    for pattern, kind in (
+        (_THANKS, "thanks"), (_ACK, "ack"), (_YES, "yes"), (_NO, "no"),
+        (_DEPENDENT, "dependent"),
+    ):
+        if pattern.fullmatch(text):
+            return kind
+    return None
+
+
+def contextual_answer(kind, previous):
+    """Return a brief reply or reviewed references for the existing answer engine."""
+    if kind == "thanks":
+        return "You're welcome. Let me know if anything else comes up.", []
+    if kind == "no":
+        return "No problem. We can leave that for now.", []
+    if kind == "ack":
+        return "Got it. Let me know if you'd like to keep going.", []
+
+    # Only an immediately preceding assistant question can give an affirmative
+    # reply meaning. A plain “yes” never approves a ticket or other action.
+    if kind == "yes" and not (
+        previous
+        and previous[-1]["role"] == "assistant"
+        and previous[-1]["content"].rstrip().endswith("?")
+    ):
+        return "Got it. What would you like help with next?", []
+
+    # Use the most recent substantive customer message from this authorized
+    # transcript. Never use an assistant-generated topic or stale unrelated turn
+    # as an authority for retrieval, and don't reauthorize diagnostics here.
+    topic = next(
+        (message["content"] for message in reversed(previous)
+         if message["role"] == "user" and not followup_kind(message["content"])),
+        "",
+    )
+    references = retrieve(topic) if topic else []
+    if references:
+        return None, references
+    if kind == "dependent":
+        return (
+            "What are you trying to fix, and what happens now? If there’s an error, "
+            "share the status code or a short description without credentials.",
+            [],
+        )
+    return "Which part should we pick up from?", []

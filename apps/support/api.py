@@ -50,6 +50,7 @@ from .diagnostics import (
     infer_diagnostic_project,
     is_diagnostics_question,
 )
+from .followups import contextual_answer, followup_kind
 from .intents import canned_answer, usage_policy_answer
 from .knowledge import retrieve
 from .lifecycle import conflicting_handover, lock_staff_ticket
@@ -440,6 +441,7 @@ class SupportChatView(APIView):
         question = data["message"]
         blocked = is_private_question(question)
         summary_mode = not blocked and is_summary_request(question)
+        followup = None if blocked or summary_mode else followup_kind(question)
         earlier_user = (
             conv.messages.filter(role=SupportMessage.Role.USER)
             .order_by("-created_at").values_list("content", flat=True).first() or ""
@@ -468,11 +470,11 @@ class SupportChatView(APIView):
             or verified_reply(
                 diagnostic_intent_text(question), earlier_user, project, user=request.user
             )
-            if not blocked and not policy_answer and not summary_mode else None
+            if not blocked and not policy_answer and not summary_mode and not followup else None
         )
         friendly = (
             None if blocked or intent or summary_mode
-            else policy_answer or canned_answer(question)
+            else policy_answer or (None if followup else canned_answer(question))
         )
         safe_diagnostics = (
             not blocked and not intent and not summary_mode
@@ -483,7 +485,7 @@ class SupportChatView(APIView):
               "url": "/billing-policy", "excerpt": ""}]
             if policy_answer else
             [] if blocked or friendly or safe_diagnostics or intent or summary_mode
-            else retrieve(question)
+            else [] if followup else retrieve(question)
         )
         diagnostic_project, diagnostic_reply = project, None
         diagnostic_used = False
@@ -518,6 +520,8 @@ class SupportChatView(APIView):
                 and not is_private_question(item["content"])
             )
         ]
+        if followup and not intent and not friendly and not safe_diagnostics:
+            friendly, source_list = contextual_answer(followup, previous)
         SupportMessage.objects.create(
             conversation=conv, role=SupportMessage.Role.USER, content=question
         )

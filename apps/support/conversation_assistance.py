@@ -405,10 +405,17 @@ def verified_identifier_reply(
 def verified_handoff_reply(question, conversation=None):
     """Human and ticket requests take priority over other assistance."""
     text = _normalize_product_words(question)
+    if re.fullmatch(
+        r"\s*(?:(?:i )?(?:don\x27t|do not) (?:want|need) (?:a )?|no )"
+        r"(?:human(?: support| help| agent)?|real person)[.!? ]*", text,
+    ):
+        return ("No problem. We can keep troubleshooting here.", None)
     if re.search(
         r"\b(?:human(?:\s+(?:help|support|agent))?|real person|"
         r"talk to (?:a |an )?(?:person|human|agent)|"
         r"someone from support|live agent|"
+        r"(?:can|could|would) someone (?:look into|check|investigate) (?:this|it)|"
+        r"(?:this|that) (?:isn\x27t|is not) helping|"
         r"(?:create|open|submit|raise|file)\s+(?:a\s+)?(?:support\s+)?ticket)\b",
         text,
     ):
