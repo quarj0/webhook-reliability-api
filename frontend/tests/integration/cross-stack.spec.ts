@@ -995,7 +995,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await supportQuestion.fill("Send a test event for me");
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(supportPanel.getByRole("button", { name: "Project assistance", exact: true })).toHaveCount(0);
-  await expect(supportPanel.getByRole("button", { name: /Request human support/ })).toBeVisible();
+  const humanSupport = supportPanel.getByRole("button", { name: "Talk to a human", exact: true });
+  await expect(humanSupport).toBeVisible();
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
