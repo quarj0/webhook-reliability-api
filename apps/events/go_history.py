@@ -227,6 +227,54 @@ def event_detail(project, event_id):
     return _event_detail(event, endpoint)
 
 
+def support_delivery_evidence(project, event_id=None):
+    """Return only allowlisted evidence to Support; do not relay the Go response."""
+    from apps.support.diagnostics import classify_delivery_attempt
+
+    if event_id is None:
+        page = _read(project, "events/", {"limit": 1, "offset": 0})
+        events = page.get("results")
+        if not isinstance(events, list) or len(events) > 1:
+            raise GoHistoryUnavailable
+        if not events:
+            return {"recent_event": None}
+        try:
+            event_id = UUID(events[0]["id"])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise GoHistoryUnavailable from None
+
+    try:
+        event = _read(project, f"events/{event_id}/", event=True)
+    except NotFound:
+        return {"recent_event": None}
+    if event.get("id") != str(event_id):
+        raise GoHistoryUnavailable
+    status = event.get("status")
+    count = event.get("attempt_count")
+    attempts = event.get("attempts")
+    if (
+        status not in ("pending", "delivering", "delivered", "failed")
+        or type(count) is not int or not 0 <= count <= 100000
+        or not isinstance(attempts, list)
+        or any(
+            not isinstance(item, dict) or type(item.get("attempt_number")) is not int
+            for item in attempts
+        )
+    ):
+        raise GoHistoryUnavailable
+    evidence = {"recent_event": {"status": status, "attempts": count}}
+    if attempts:
+        last = max(attempts, key=lambda item: item["attempt_number"])
+        code = last.get("status_code")
+        code = code if type(code) is int and 100 <= code <= 599 else None
+        err = last.get("error")
+        evidence["last_attempt"] = {
+            "http_status": code,
+            "reason": classify_delivery_attempt(code, err if isinstance(err, str) else ""),
+        }
+    return evidence
+
+
 def _event_detail(event, endpoint):
     if not isinstance(event.get("attempts"), list):
         raise GoHistoryUnavailable

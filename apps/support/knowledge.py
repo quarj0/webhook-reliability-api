@@ -15,6 +15,8 @@ PUBLIC_DOC_LINKS = {
     "Current service status and incident reporting": "/status",
     "Supported native providers and delivery formatting": "/integrations",
     "Getting started": "/docs",
+    "SDK releases and browser JavaScript": "/docs#language-sdks",
+    "Dead-letter handling and automatic replay availability": "/docs",
     "Command-line interface (CLI)": "/docs",
     "CLI authentication and console": "/docs",
     "Dashboard and developer API": "/docs",
