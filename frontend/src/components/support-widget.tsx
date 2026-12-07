@@ -155,6 +155,10 @@ export function SupportWidget() {
   const [open, setOpen] = useState(false);
   const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
+  const ticketTitleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (showTicket) ticketTitleRef.current?.focus();
+  }, [showTicket]);
   const [ticketError, setTicketError] = useState("");
   const [ticketContext, setTicketContext] = useState<{ conversation: string; projectId?: string } | null>(null);
   const [inboxProbeComplete, setInboxProbeComplete] = useState(false);
@@ -773,6 +777,29 @@ export function SupportWidget() {
     }
   }
 
+
+  const supportActions = (
+    <div className="hs-support-quick-actions" role="group" aria-label="More support options">
+      <button
+        type="button"
+        className="hs-support-escalate"
+        disabled={ticketBusy || historyDeleting}
+        onClick={openHumanTicket}
+      >
+        Talk to a human
+      </button>
+      {humanSupportAvailable && (
+        <button
+          type="button"
+          disabled={busy || ticketBusy || historyDeleting}
+          onClick={() => setHumanTicket("")}
+        >
+          My support tickets{unreadSupport > 0 ? " (" + unreadSupport + " new)" : ""}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className="hs-support" data-scope={scope} ref={widgetRef}>
       {!open && showNudge && (
@@ -978,7 +1005,7 @@ export function SupportWidget() {
                   <p>
                     Reference: <strong>{ticketReference}</strong>
                   </p>
-                  <p>Keep your reference number for follow-up.</p>
+                  <p>Keep your reference number for follow-up. No agent has joined this chat.</p>
                 </div>
               ) : (
                 <form
@@ -986,9 +1013,11 @@ export function SupportWidget() {
                   onSubmit={createTicket}
                   aria-busy={ticketBusy}
                 >
-                  <h3>Contact a person</h3>
-                  {acceptsInboxTickets && humanSupportAvailable && (
-                    <p>Start a conversation here. Our team will reply in your support inbox.</p>
+                  <h3 ref={ticketTitleRef} tabIndex={-1}>Contact a person</h3>
+                  {inboxProbeComplete && (
+                    acceptsInboxTickets && humanSupportAvailable
+                      ? <p>Send your request to our team. Replies will appear in your support inbox.</p>
+                      : <p>This sends a support request rather than starting a live chat. Provide an email address so our team can reply.</p>
                   )}
                   <p>
                     Tell our team what happened and what you expected. Leave out
@@ -1086,7 +1115,7 @@ export function SupportWidget() {
                     className={"hs-support-message hs-support-" + message.role}
                   >
                     <span>
-                      {message.role === "assistant" ? "Support" : "You"}
+                      {message.role === "assistant" ? "Automated support" : "You"}
                     </span>
                     {message.role === "assistant" ? (
                       <div className="hs-support-bubble">
@@ -1218,26 +1247,12 @@ export function SupportWidget() {
                     <ArrowUp size={19} />
                   </button>
                 </form>
-                <div className="hs-support-quick-actions" role="group" aria-label="More support options">
-                  {humanSupportAvailable && (
-                    <button
-                      type="button"
-                      disabled={busy || ticketBusy}
-                      onClick={() => setHumanTicket("")}
-                    >
-                      My support tickets{unreadSupport > 0 ? " (" + unreadSupport + " new)" : ""}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="hs-support-escalate"
-                    onClick={openHumanTicket}
-                  >
-                    Need a person? Request human support →
-                  </button>
-                </div>
+                {supportActions}
               </div>
             </>
+          )}
+          {humanTicket === null && !showTicket && (showHistory || showProjectPicker) && (
+            <div className="hs-support-footer hs-support-footer-actions">{supportActions}</div>
           )}
         </section>
       )}
