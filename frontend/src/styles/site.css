@@ -775,6 +775,11 @@ a:focus-visible {
 #pricing .pricing-grid .pricing-plan-allowance { margin: 0 0 6px; }
 #pricing .pricing-grid .pricing-plan-terms { margin: 0; color: var(--muted); }
 #pricing .pricing-grid .pricing-plan-inherits { margin: 16px 0 0; }
+#pricing .pricing-grid .pricing-plan-action {
+  display: block;
+  border-block-start: 1px solid var(--line);
+  padding-block: 14px 0;
+}
 #pricing .pricing-grid .pricing-price {
   flex-wrap: nowrap;
   align-items: center;

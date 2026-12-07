@@ -14,10 +14,10 @@ export function PricingPlans() {
         <div className="container">
           <div className="section-intro">
             <span className="eyebrow">PRICING</span>
-            <h2>Choose the plan that fits your workspace.</h2>
+            <h2>Webhook delivery plans</h2>
             <p>
-              Start free, buy credits as you go, or choose Team for a prepaid period.
-              No postpaid overage charges.
+              Start free, top up as you go with Flex, or choose a prepaid
+              Team plan. No postpaid overage charges.
             </p>
           </div>
           <CurrencyControls compact />
@@ -34,7 +34,7 @@ export function PricingPlans() {
                 <DisplayPrice amount={0} compact />
               </p>
               <PlanFeatures code="free" />
-              <a className="text-link" href="/login">
+              <a className="text-link pricing-plan-action" href="/login">
                 Start for free →
               </a>
             </article>
@@ -45,7 +45,7 @@ export function PricingPlans() {
                 <DisplayPrice amount={30} compact /> <small>/ bundle</small>
               </p>
               <PlanFeatures code="flex" />
-              <a className="text-link" href="/login">
+              <a className="text-link pricing-plan-action" href="/login">
                 Buy credits in your workspace →
               </a>
             </article>
@@ -56,7 +56,7 @@ export function PricingPlans() {
                 <DisplayPrice amount={99} compact /> <small>/ 30 days</small>
               </p>
               <PlanFeatures code="team" />
-              <a className="text-link" href="/login">
+              <a className="text-link pricing-plan-action" href="/login">
                 Get started with Team →
               </a>
             </article>

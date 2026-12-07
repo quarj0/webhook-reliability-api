@@ -135,3 +135,38 @@ test("billing countdown respects UTC month boundaries and viewer time zones", ()
     expect(formatAllowanceCountdown(now + minutes * 60_000, now)).toBe(label);
   }
 });
+
+test("public pricing cards show plan benefits and align their action dividers", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto("/#pricing");
+  const cards = page.locator("#pricing .pricing-grid article");
+  await expect(cards).toHaveCount(3);
+  for (const [index, [name, allowance, term]] of [
+    ["Free", "1,000 event units", "7 days of terminal delivery history"],
+    ["Flex", "10,000 prepaid event credits", "30 days of terminal delivery history"],
+    ["Team", "100,000 event units", "90 days of terminal delivery history"],
+  ].entries()) {
+    const card = cards.nth(index);
+    await expect(card.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(card.getByText(allowance, { exact: false })).toBeVisible();
+    await expect(card.getByText(term, { exact: true })).toBeVisible();
+  }
+  const dividerPositions = await cards.locator(".pricing-plan-action").evaluateAll(
+    (links) => links.map((link) => ({
+      top: link.getBoundingClientRect().top,
+      border: getComputedStyle(link).borderBlockStartWidth,
+    })),
+  );
+  expect(dividerPositions).toHaveLength(3);
+  expect(dividerPositions.map(({ border }) => border)).toEqual(["1px", "1px", "1px"]);
+  expect(Math.max(...dividerPositions.map(({ top }) => top)) -
+    Math.min(...dividerPositions.map(({ top }) => top))).toBeLessThanOrEqual(1);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const boxes = await cards.evaluateAll((items) =>
+    items.map((item) => item.getBoundingClientRect().toJSON()),
+  );
+  expect(boxes[1].top).toBeGreaterThan(boxes[0].bottom);
+  expect(boxes[2].top).toBeGreaterThan(boxes[1].bottom);
+  expect(boxes.every(({ left, right }) => left >= 0 && right <= 390)).toBe(true);
+});
