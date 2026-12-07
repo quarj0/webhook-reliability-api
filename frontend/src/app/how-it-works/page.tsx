@@ -20,7 +20,7 @@ export default function HowPage() {
             <p>
               Connect your services through a managed delivery layer. Explore
               how events move from your application to their destinations,
-              and how incoming integrations (Early access) fit into the same workflow.
+              and how incoming integrations fit into the same workflow.
             </p>
             <div className="hero-buttons">
               <a className="button button-dark" href="/docs#quickstart">
@@ -69,7 +69,7 @@ export default function HowPage() {
               It tracks attempts and retries transient failures.
             </p>
             <p>
-              Where Early access is enabled, Hookstride can verify incoming webhooks from supported
+              Hookstride can also verify incoming webhooks from supported
               providers and route matching events to your applications. Event
               filters, trusted references and bounded fan-out let teams share
               integrations without giving Hookstride control of their business
@@ -579,7 +579,7 @@ export default function HowPage() {
                   Does Hookstride receive external provider webhooks too?
                 </summary>
                 <p>
-                  Early access: where enabled, Hookstride supports incoming webhook verification and
+                  Yes. Hookstride supports incoming webhook verification and
                   routing. Configure an incoming source, the provider's signing
                   secret, and a route to an active destination. The core events
                   API remains available without incoming connections. The

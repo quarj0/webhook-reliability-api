@@ -39,7 +39,7 @@ export default function SecurityPolicyPage() {
             timestamp.
           </li>
           <li>
-            Incoming signature verification (Early access) for Stripe, Paystack, GitHub and
+            Incoming signature verification for Stripe, Paystack, GitHub and
             custom HMAC senders.
           </li>
           <li>

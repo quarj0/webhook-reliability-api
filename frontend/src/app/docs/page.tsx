@@ -395,7 +395,6 @@ export default async function DocsPage() {
             </div>
             <div className="info-card">
               <h3>Source previews</h3>
-              <p>Early access: check whether local source previews are enabled in your project.</p>
               <p>
                 These SDKs are not published to package registries. To integrate
                 today without an SDK, use the{" "}
@@ -898,7 +897,6 @@ export default async function DocsPage() {
             </div>
           </section>
           <section className="doc-section" id="inbound-routing">
-            <p>Early access: check source and project availability before configuring incoming routing.</p>
             <SectionHead
               kicker="INBOUND GATEWAY"
               title="One URL. Multiple destinations."
@@ -974,7 +972,6 @@ export default async function DocsPage() {
             </div>
             <div className="info-card" id="advanced-routing">
               <h3>Advanced routing conditions</h3>
-              <p>Early access: available only on supported connections.</p>
               <p>For eligible rule-based incoming sources, select Use advanced conditions when creating a route. Combine one to five conditions with <code>all</code> (every rule) or <code>any</code> (at least one rule). The event pattern must also match.</p>
               <pre className="json-preview"><code>{JSON.stringify({"mode":"all","rules":[{"path":"data.status","op":"eq","value":"paid"},{"path":"data.id","op":"exists"}]}, null, 2)}</code></pre>
               <p>Use <code>eq</code> for typed scalar equality and <code>exists</code> to check field presence, including explicit null. Missing fields do not match equality. Numbers, strings and booleans are distinct. Use dotted object paths, not arrays or scripts. Do not combine advanced conditions with the legacy field selector.</p>
@@ -982,7 +979,6 @@ export default async function DocsPage() {
               <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-incoming-routes">Routing API example →</a>
             </div>
             <div className="info-card" id="payload-transformation">
-              <p>Early access: verify destination capabilities before using payload transformations.</p>
               <h3>Choose a destination payload format</h3>
               <p>Where supported, open your project’s Destinations, select a destination, then open Delivery settings.</p>
               <ul>

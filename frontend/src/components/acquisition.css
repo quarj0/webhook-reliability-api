@@ -15,7 +15,6 @@
 .public-site .acq-section a:not(.button), .public-site .acq-links a {text-decoration:underline; text-underline-offset:3px;}
 .public-site .acq-section details {border-bottom:1px solid var(--line); padding-block:12px;}
 .public-site .acq-section summary {cursor:pointer; font-weight:600; min-height:44px; align-content:center;}
-.public-site .acq-early {display:inline-block; border:1px solid var(--line); border-radius:4px; padding:3px 8px; font-size:.8rem; font-weight:600;}
 .public-site .acq-page .section-intro {max-width: 850px;}
 @media (prefers-reduced-motion: no-preference) { .public-site .acq-code-heading button {transition: background-color 120ms ease, color 120ms ease;} }
 

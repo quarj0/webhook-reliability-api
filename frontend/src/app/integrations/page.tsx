@@ -57,7 +57,7 @@ export default function IntegrationsPage() {
             so your application can keep its integrations independent.
           </p>
           <p className="integration-lead">
-            Incoming connections are Early access. Where available, Hookstride supports Stripe, Paystack,
+            Hookstride also supports incoming connections for Stripe, Paystack,
             GitHub and custom HMAC senders. Configure a connection to route
             verified events by type, exact match or trusted reference to one or
             more destinations. The outgoing API works independently of incoming
@@ -80,7 +80,7 @@ export default function IntegrationsPage() {
               <Link href="/docs#quickstart">Send your first event →</Link>
             </article>
             <article>
-              <span className="eyebrow">INCOMING WEBHOOK ROUTING · EARLY ACCESS</span>
+              <span className="eyebrow">INCOMING WEBHOOK ROUTING</span>
               <h2>Route a provider&apos;s webhooks</h2>
               <p>
                 Configure a supported sender to verify and route its events by
@@ -99,7 +99,7 @@ export default function IntegrationsPage() {
           >
             <h2 id="providers-title">Incoming signature verification</h2>
             <p>
-              Early access: these are the incoming signature formats Hookstride can verify
+              These are the incoming signature formats Hookstride can verify
               directly through its incoming gateway. Applications using other
               providers can still send verified events through the outgoing API.
             </p>
@@ -160,7 +160,7 @@ export default function IntegrationsPage() {
               </div>
               <div>
                 <h3>Advanced routing conditions</h3>
-                <p>Early access: eligible rule-based sources can combine typed JSON equality and field-presence checks. Availability depends on the source; unsupported connections retain their existing routing options.</p>
+                <p>Eligible rule-based sources can combine typed JSON equality and field-presence checks. Availability depends on the source; unsupported connections retain their existing routing options.</p>
                 <Link href="/docs#advanced-routing">Advanced routing guide →</Link>
               </div>
               <div>
@@ -186,7 +186,7 @@ export default function IntegrationsPage() {
               <div>
                 <h3 id="payload-formats">Payload formats and transformations</h3>
                 <p>
-                  Early access: where delivery formats are enabled, choose a standard envelope,
+                  Where delivery formats are enabled, choose a standard envelope,
                   original JSON, or a field map for each destination. A field map
                   lets you select and rename JSON fields or add fixed values.{" "}
                   <Link href="/docs#payload-transformation">See the supported formats and setup.</Link>

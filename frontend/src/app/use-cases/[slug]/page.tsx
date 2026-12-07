@@ -9,7 +9,6 @@ export async function generateMetadata({params}:Props){const {slug}=await params
 export default async function Page({params}:Props){
  const {slug}=await params; const item=useCases.find(x=>x.slug===slug);if(!item)notFound();
  return <AcquisitionPage title={item.title} description={item.description} eyebrow="WEBHOOK USE CASE">
- {item.incoming&&<p className="acq-early">Early access · Check availability in your project</p>}
  <section className="acq-section"><h2>The problem</h2><p>{item.problem}</p><h2>How Hookstride helps</h2><p>{item.solution}</p></section>
  <section className="acq-section"><h2>Example: <code>{item.event}</code></h2>
  <AcquisitionCode label={item.incoming?"Synthetic provider payload (JSON)":"Send from your backend (cURL)"} code={item.incoming?JSON.stringify(item.payload,null,2):sendExample(item.event,item.payload,item.key)} />

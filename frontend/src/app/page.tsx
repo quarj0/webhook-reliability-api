@@ -58,7 +58,7 @@ export default function HomePage() {
               <span className="eyebrow">FROM EVENT TO DELIVERY</span>
               <h2>Connect your applications with confidence.</h2>
               <p>
-                Send events from your backend or explore incoming providers (Early access).
+                Send events from your backend or connect an incoming provider.
                 Manage how events reach your services from one delivery layer,
                 without coupling your application to downstream availability.
               </p>
@@ -70,7 +70,7 @@ export default function HomePage() {
                 <p>
                   Bring your existing HTTPS receivers and manage where your
                   events go. Each destination receives verifiable requests.
-                  Early access: where enabled, choose a{" "}
+                  Where enabled, choose a{" "}
                   <a href="/integrations#payload-formats">destination payload format</a>:
                   an envelope, original JSON, or selected fields.
                 </p>
@@ -91,7 +91,7 @@ export default function HomePage() {
               </article>
             </div>
             <p className="intro-more">
-              <strong>Incoming integrations (Early access).</strong> Hookstride verifies
+              <strong>Incoming integrations.</strong> Hookstride verifies
               incoming webhooks from Stripe, Paystack, GitHub and custom HMAC
               senders, then routes matching events to one or more destinations.
               Check Connections in your project for Shopify availability.{" "}
@@ -260,7 +260,7 @@ export default function HomePage() {
                 <span className="feature-symbol">03 /</span>
                 <h3>Secure communication</h3>
                 <p>
-                  Verify supported incoming signatures (Early access) and deliver authenticated
+                  Verify supported incoming signatures and deliver authenticated
                   webhook requests to your receivers.
                 </p>
               </article>
@@ -276,7 +276,7 @@ export default function HomePage() {
                 <span className="feature-symbol">05 /</span>
                 <h3>Event routing and distribution</h3>
                 <p>
-                  Route verified incoming events (Early access) by configured rules or send
+                  Route verified incoming events by configured rules or send
                   application events to multiple destinations with fan-out.
                 </p>
               </article>

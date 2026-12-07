@@ -33,8 +33,8 @@ const product = {
       },
       featureList: [
         "HMAC-signed webhook delivery",
-        "Incoming signature verification (Early access) for supported providers",
-        "Incoming routing (Early access)",
+        "Incoming signature verification for supported providers",
+        "Incoming routing",
         "Multi-destination fan-out",
         "Durable ingestion",
         "Automatic retries",
