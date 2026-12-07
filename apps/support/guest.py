@@ -5,6 +5,7 @@ import secrets
 import uuid
 from datetime import timedelta
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
@@ -14,10 +15,10 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .api import bucket, redact_stored_text
+from .api import bucket, redact_stored_text, safe_text
 from .guest_credentials import eligible, email_binding, session_digest, verification_code
-from .human import summary
-from .models import SupportGuestAccess
+from .human import ACTIVE, summary
+from .models import SupportGuestAccess, SupportTicket, SupportTicketNote
 from .tasks import enqueue_notifications, new_notification
 
 CODE_LIFETIME = timedelta(minutes=15)
@@ -117,18 +118,27 @@ class GuestSupportVerifyView(GuestSupportView):
         return Response({"detail": "The verification code is invalid or expired."}, status=400)
 
 
+class GuestReplyInput(serializers.Serializer):
+    message = serializers.CharField(min_length=1, max_length=4000)
+    version = serializers.DateTimeField()
+
+
+def authorized_guest(request, ticket_id, *, lock=False):
+    header = request.headers.get("Authorization", "")
+    credential = SESSION_PATTERN.fullmatch(header) if len(header) < 100 else None
+    guest = access_for(ticket_id, lock=lock) if credential else None
+    if (
+        not guest or not guest.session_expires_at or guest.session_expires_at <= timezone.now()
+        or not constant_time_compare(guest.session_digest, session_digest(credential.group(1)))
+    ):
+        raise NotFound("Ticket unavailable.")
+    return guest
+
+
 class GuestSupportThreadView(GuestSupportView):
     def get(self, request, ticket_id):
         bucket(request, purpose="guest-thread-read", limit=180, window=60)
-        header = request.headers.get("Authorization", "")
-        credential = SESSION_PATTERN.fullmatch(header) if len(header) < 100 else None
-        guest = access_for(ticket_id) if credential else None
-        if (
-            not guest or not guest.session_expires_at or guest.session_expires_at <= timezone.now()
-            or not constant_time_compare(guest.session_digest, session_digest(credential.group(1)))
-        ):
-            raise NotFound("Ticket unavailable.")
-        ticket = guest.ticket
+        ticket = authorized_guest(request, ticket_id).ticket
         page = serializers.IntegerField(min_value=1, max_value=1000).run_validation(
             request.query_params.get("page", "1"),
         )
@@ -139,7 +149,7 @@ class GuestSupportThreadView(GuestSupportView):
         return Response({
             **summary(ticket),
             "description": redact_stored_text(ticket.description),
-            "reply_by_email": True,
+            "can_reply": ticket.status in ACTIVE and not ticket.email_required,
             "messages": [
                 {"id": str(note.pk), "role": "customer" if note.is_customer else "human",
                  "content": redact_stored_text(note.content), "created_at": note.created_at}
@@ -147,3 +157,37 @@ class GuestSupportThreadView(GuestSupportView):
             ],
             "next_page": page + 1 if len(notes) > 50 else None,
         })
+
+    def post(self, request, ticket_id):
+        bucket(request, purpose="guest-thread-reply", limit=30)
+        form = GuestReplyInput(data=request.data)
+        form.is_valid(raise_exception=True)
+        # Check before acquiring the shared ticket lock; then repeat while acquiring it.
+        authorized_guest(request, ticket_id)
+        with transaction.atomic():
+            ticket = SupportTicket.objects.select_for_update().filter(pk=ticket_id).first()
+            guest = authorized_guest(request, ticket_id, lock=True)
+            if ticket is None:
+                raise NotFound("Ticket unavailable.")
+            guest.ticket = ticket
+            if not eligible(guest):
+                raise NotFound("Ticket unavailable.")
+            if ticket.updated_at != form.validated_data["version"]:
+                return Response({"detail": "Conversation changed. Refresh before sending."},
+                                status=409)
+            if ticket.status not in ACTIVE or ticket.email_required:
+                return Response({"detail": "This ticket is not accepting chat messages."},
+                                status=409)
+            SupportTicketNote.objects.create(
+                ticket=ticket, author=None, guest_author=True, is_customer=True, is_public=True,
+                content=safe_text(form.validated_data["message"]),
+            )
+            ticket.save(update_fields=["updated_at"])
+            if settings.SUPPORT_NOTIFICATION_EMAIL:
+                new_notification(
+                    ticket, "escalation", settings.SUPPORT_NOTIFICATION_EMAIL,
+                    "Hookstride guest support follow-up " + ticket.reference,
+                    "A verified guest sent a message. Open Ops and review " + ticket.reference + ".",
+                )
+                transaction.on_commit(enqueue_notifications)
+        return Response(summary(ticket), status=201)
