@@ -1,12 +1,17 @@
 import { notFound } from "next/navigation";
 import { publicMetadata } from "@/lib/public-metadata";
 import { comparisons, comparisonRows } from "@/lib/acquisition";
+import { CompetitorComparisonPage } from "@/components/competitor-comparison";
+import { competitorComparisons } from "@/lib/competitor-comparisons";
 import { AcquisitionPage, AcquisitionFaq } from "@/components/acquisition-page";
 type Props={params:Promise<{slug:string}>};
 export function generateStaticParams(){return comparisons.map(({slug})=>({slug}));}
-export async function generateMetadata({params}:Props){const {slug}=await params;const item=comparisons.find(x=>x.slug===slug);if(!item)notFound();return publicMetadata(item.title,item.description,"/compare/"+slug);}
+export async function generateMetadata({params}:Props){const {slug}=await params;const item=competitorComparisons.find(x=>x.slug===slug) ?? comparisons.find(x=>x.slug===slug);if(!item)notFound();return publicMetadata(item.title,item.description,"/compare/"+slug);}
 export default async function Page({params}:Props){
- const {slug}=await params; const item=comparisons.find(x=>x.slug===slug);if(!item)notFound();
+ const {slug}=await params;
+ const competitor=competitorComparisons.find(x=>x.slug===slug);
+ if(competitor)return <CompetitorComparisonPage comparison={competitor} />;
+ const item=comparisons.find(x=>x.slug===slug);if(!item)notFound();
  return <AcquisitionPage title={item.title} description={item.intro} eyebrow="WEBHOOK INFRASTRUCTURE COMPARISON">
   <section className="acq-section"><h2>Compare capabilities</h2><p>Event units, messages and events are not interchangeable. Retention, plan limits and retry eligibility differ between services.</p>
   <div className="acq-table-wrap" tabIndex={0} role="region" aria-label={"Hookstride and "+item.name+" comparison"}><table className="acq-table"><thead><tr><th scope="col">Capability</th><th scope="col">Hookstride</th><th scope="col">{item.name}</th></tr></thead><tbody>{comparisonRows.map(([label,value],i)=><tr key={label}><th scope="row">{label}</th><td>{value}</td><td>{item.rows[i]}</td></tr>)}</tbody></table></div>
