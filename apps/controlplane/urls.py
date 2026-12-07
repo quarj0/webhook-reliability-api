@@ -62,7 +62,6 @@ from apps.security.account_security_api import (
     RecoveryCodeRotationView,
 )
 from apps.security.google_api import GoogleTokenView
-from apps.support.guest import GuestSupportStartView, GuestSupportThreadView, GuestSupportVerifyView
 from apps.security.mfa_api import (
     MFACompleteView,
     MFAEnrollmentDeferView,
@@ -85,6 +84,7 @@ from apps.support.assisted_actions import (
     SupportProjectActionView,
     SupportWorkspacesView,
 )
+from apps.support.guest import GuestSupportStartView, GuestSupportThreadView, GuestSupportVerifyView
 from apps.support.human import CustomerHumanView
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
