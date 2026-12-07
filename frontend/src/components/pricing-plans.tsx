@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { parsePublicBillingCatalog, type PublicBillingCatalog } from "@/lib/public-billing-catalog";
+import { DEV_USD_LIST_CENTS, parsePublicBillingCatalog, requestsDevUsdList, type PublicBillingCatalog } from "@/lib/public-billing-catalog";
 import { PLAN_COMPARISON_ID } from "@/lib/standard-billing-offers";
 
 import {
@@ -13,7 +13,14 @@ import {
 import { PlanFeatures, UsageMeteringNote } from "./plan-features";
 
 export function PricingPlans() {
-  const [catalog, setCatalog] = useState<PublicBillingCatalog | null>(null);
+  const [catalog, setCatalog] = useState<{
+    offers: PublicBillingCatalog;
+    devUsd: boolean;
+  } | null>(null);
+  const offers = catalog?.offers;
+  const devUsd = catalog?.devUsd ?? false;
+  const displayAmount = (plan: "flex" | "team") =>
+    (devUsd ? DEV_USD_LIST_CENTS[plan] : offers?.[plan].amount_minor ?? 0) / 100;
 
   useEffect(() => {
     let controller: AbortController | undefined;
@@ -23,7 +30,12 @@ export function PricingPlans() {
       const { signal } = controller;
       setCatalog(null);
       void fetch("/api/public-billing-catalog", { cache: "no-store", credentials: "omit", signal })
-        .then(async (response) => response.ok ? parsePublicBillingCatalog(await response.json()) : null)
+        .then(async (response) => {
+          if (!response.ok) return null;
+          const raw: unknown = await response.json();
+          const offers = parsePublicBillingCatalog(raw);
+          return offers ? { offers, devUsd: requestsDevUsdList(raw) } : null;
+        })
         .then((value) => { if (!signal.aborted) setCatalog(value); })
         .catch(() => {});
     }
@@ -41,7 +53,7 @@ export function PricingPlans() {
   }, []);
 
   return (
-    <DisplayCurrencyProvider>
+    <DisplayCurrencyProvider usdList={devUsd}>
       <section className="section" id="pricing">
         <div className="container">
           <div className="section-intro">
@@ -52,12 +64,14 @@ export function PricingPlans() {
               No postpaid overage charges.
             </p>
           </div>
-          <CurrencyControls />
+          <CurrencyControls usdList={devUsd} />
           <CurrencySettlementNote className="pricing-currency-note" />
           <p className="pricing-catalog-note">
-            {catalog
-              ? "Standard offers shown. Your workspace’s verified checkout confirms the available price and allowance. Existing purchases keep their terms."
-              : "See Billing for verified prices and allowances. Existing purchases keep their terms."}
+            {devUsd
+              ? "Sandbox list prices. Billing confirms the exact amount in GHS for a test payment."
+              : catalog
+                ? "Standard offers shown. Your workspace’s verified checkout confirms the available price and allowance. Existing purchases keep their terms."
+                : "See Billing for verified prices and allowances. Existing purchases keep their terms."}
           </p>
           <section id={PLAN_COMPARISON_ID} className="feature-grid pricing-grid" aria-label="Plan benefits and limits">
             <article className="feature">
@@ -66,7 +80,7 @@ export function PricingPlans() {
               <p className="pricing-price">
                 <DisplayPrice amount={0} />
               </p>
-              <PlanFeatures code="free" eventQuantity={catalog?.free.monthly_event_quota} />
+              <PlanFeatures code="free" eventQuantity={offers?.free.monthly_event_quota} />
               <a className="text-link" href="/login">
                 Start for free →
               </a>
@@ -76,10 +90,10 @@ export function PricingPlans() {
               <h3>Flex</h3>
               <p className="pricing-price">
                 {catalog ? (
-                  <><DisplayPrice amount={catalog.flex.amount_minor / 100} /> <small>/ bundle</small></>
+                  <><DisplayPrice amount={displayAmount("flex")} usdList={devUsd} /> <small>/ bundle</small></>
                 ) : <small>See price in Billing</small>}
               </p>
-              <PlanFeatures code="flex" eventQuantity={catalog?.flex.credits_per_purchase} />
+              <PlanFeatures code="flex" eventQuantity={offers?.flex.credits_per_purchase} />
               <a className="text-link" href="/login">
                 Buy credits in your workspace →
               </a>
@@ -89,10 +103,10 @@ export function PricingPlans() {
               <h3>Team</h3>
               <p className="pricing-price">
                 {catalog ? (
-                  <><DisplayPrice amount={catalog.team.amount_minor / 100} /> <small>/ {catalog.team.period_days} days</small></>
+                  <><DisplayPrice amount={displayAmount("team")} usdList={devUsd} /> <small>/ {catalog.offers.team.period_days} days</small></>
                 ) : <small>See price in Billing</small>}
               </p>
-              <PlanFeatures code="team" eventQuantity={catalog?.team.monthly_event_quota} periodDays={catalog?.team.period_days} />
+              <PlanFeatures code="team" eventQuantity={offers?.team.monthly_event_quota} periodDays={offers?.team.period_days} />
               <a className="text-link" href="/login">
                 Get started with Team →
               </a>

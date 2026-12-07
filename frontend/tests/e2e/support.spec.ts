@@ -197,7 +197,7 @@ test("visitors can create a human escalation without sharing a bearer token", as
       category: string;
       email: string;
     };
-    expect(input.category).toBe("billing");
+    expect(input.category).toBe("other");
     expect(input.email).toBe("visitor@example.com");
     await route.fulfill({
       status: 201,
@@ -210,19 +210,15 @@ test("visitors can create a human escalation without sharing a bearer token", as
   await page
     .getByRole("button", { name: "Talk to a human" })
     .click();
-  await page
-    .getByRole("combobox", { name: "Category" })
-    .selectOption("billing");
-  await page
-    .getByRole("textbox", { name: "Subject" })
-    .fill("Billing status mismatch");
+  await expect(page.getByRole("combobox", { name: "Category" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Subject" })).toHaveCount(0);
   await page
     .getByRole("textbox", { name: /Reply email/ })
     .fill("visitor@example.com");
   await page
-    .getByRole("textbox", { name: "Details" })
+    .getByRole("textbox", { name: "Your message" })
     .fill("The payment was completed but my status did not update.");
-  await page.getByRole("button", { name: "Create ticket" }).click();
+  await page.getByRole("button", { name: "Send to support" }).click();
   await expect(page.getByText("HS-123456789ABC")).toBeVisible();
   await expect(page.getByText("No agent has joined this chat.", { exact: false })).toBeVisible();
   const overflow = await page.evaluate(
@@ -541,9 +537,7 @@ test("human escalation from chat opens a reviewable ticket linked to conversatio
   await page.getByRole("button", { name: "Send question" }).click();
   await page.getByRole("button", { name: "Contact a person" }).click();
   await expect(page.getByRole("checkbox", {name: /Attach this conversation/})).toBeChecked();
-  await expect(page.getByRole("textbox", { name: "Details" })).toContainText(
-    "linked support conversation",
-  );
+  await expect(page.getByRole("textbox", { name: "Your message" })).toHaveValue("");
   expect(writes).toBe(0);
 });
 
@@ -627,7 +621,7 @@ test("support opens with keyboard focus, keeps narrow controls in view and resto
   await expect(handoff).toBeInViewport();
   await handoff.press("Enter");
   await expect(dialog.getByRole("heading", { name: "Contact a person" })).toBeFocused();
-  await expect(dialog.getByText("This sends a support request rather than starting a live chat.", { exact: false })).toBeVisible();
+  await expect(dialog.getByText("Our team can reply by email.", { exact: false })).toBeVisible();
   const bounds = await dialog.boundingBox();
   expect(bounds).not.toBeNull();
   expect(bounds!.x).toBeGreaterThanOrEqual(0);
@@ -647,14 +641,11 @@ test("human support request starts blank and retains guest details after a faile
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
   await dialog.getByRole("button", { name: "Talk to a human" }).click();
-  const subject = dialog.getByRole("textbox", { name: "Subject" });
-  const details = dialog.getByRole("textbox", { name: "Details" });
-  await expect(subject).toHaveValue("");
+  const details = dialog.getByRole("textbox", { name: "Your message" });
   await expect(details).toHaveValue("");
-  await subject.fill("Need help with delivery");
   await details.fill("I expected my webhook to be delivered.");
   await dialog.getByRole("textbox", { name: /Reply email/ }).fill("guest@example.com");
-  const submit = dialog.getByRole("button", { name: "Create ticket" });
+  const submit = dialog.getByRole("button", { name: "Send to support" });
   await submit.click();
   await expect(dialog.getByRole("alert")).toContainText("Please check your request");
   await expect(details).toHaveValue("I expected my webhook to be delivered.");
@@ -683,10 +674,9 @@ test("human support respects clearing the conversation attachment option", async
   const attach = dialog.getByRole("checkbox", { name: /Attach this conversation/ });
   await expect(attach).toBeChecked();
   await attach.uncheck();
-  await dialog.getByRole("textbox", { name: "Subject" }).fill("Webhook timeout");
-  await dialog.getByRole("textbox", { name: "Details" }).fill("My webhook timed out with a response of 504.");
+  await dialog.getByRole("textbox", { name: "Your message" }).fill("My webhook timed out with a response of 504.");
   await dialog.getByRole("textbox", { name: /Reply email/ }).fill("guest@example.com");
-  await dialog.getByRole("button", { name: "Create ticket" }).click();
+  await dialog.getByRole("button", { name: "Send to support" }).click();
   await expect(dialog.getByRole("status")).toContainText("HS-DETACHED");
   expect(submitted).toBe(true);
 });
@@ -1173,8 +1163,8 @@ for (const unreadStatus of [404, 200]) {
     await expect(widget.getByText("A delivery failed.")).toBeVisible();
     await expect(widget.getByRole("button", { name: /My support tickets/ })).toHaveCount(0);
     await widget.getByRole("button", { name: "Talk to a human" }).click();
-    await widget.getByRole("textbox", { name: "Subject" }).fill("Delivery assistance");
-    await widget.getByRole("button", { name: "Create ticket" }).click();
+    await widget.getByRole("textbox", { name: "Your message" }).fill("Please investigate my delivery.");
+    await widget.getByRole("button", { name: "Send to support" }).click();
     await expect(widget.getByText(reference, { exact: true })).toBeVisible();
     expect(inboxRequests).toBe(0);
   });
@@ -1189,6 +1179,7 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   let version = "2026-11-30T04:00:00Z";
   let unread = true;
   let unreadStatus = 200;
+  let authLossResponses = 0;
   let posted = 0;
   let presenceVersion: number | undefined;
   let heartbeatCount = 0;
@@ -1208,6 +1199,8 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await page.route("**/api/support/tickets", async route => {
     const input = route.request().postDataJSON();
     expect(input.conversation).toBe("attached-chat");
+    expect(input.description).toBe("Please investigate my delivery.");
+    expect(input.subject).toBe("Support conversation");
     expect(input.inbox_version).toBe(1);
     expect(input).not.toHaveProperty("project_id");
     expect(input).not.toHaveProperty("email");
@@ -1239,12 +1232,14 @@ test("human support thread keeps ticket reference, replies, reopening and email 
       }
       await route.fulfill({json:ticket()});
     } else if (url.searchParams.has("unread")) {
+      const responseStatus = unreadStatus;
       await route.fulfill({
-        status: unreadStatus,
-        json: unreadStatus === 200 ? {
+        status: responseStatus,
+        json: responseStatus === 200 ? {
           unread_count: unread ? 1 : 0, inbox_version: 1, accepts_inbox_tickets: true,
         } : {},
       });
+      if (responseStatus === 401) authLossResponses++;
     } else if (url.searchParams.has("ticket")) {
       await route.fulfill({json:{...ticket(),presence_version:presenceVersion,description:"Please investigate my delivery.",
         transcript:[{id:"original",role:"user",content:"My delivery failed.",created_at:"2026-11-30T03:59:00Z"}],
@@ -1281,10 +1276,11 @@ test("human support thread keeps ticket reference, replies, reopening and email 
     }
   }
   if (originalViewport) await page.setViewportSize(originalViewport);
-  await widget.getByRole("textbox",{name:"Subject"}).fill("Delivery assistance");
-  await widget.getByRole("button",{name:"Start conversation"}).click();
+  await widget.getByRole("textbox", { name: "Your message" }).fill("Please investigate my delivery.");
+  await widget.getByRole("button",{name:"Send to support"}).click();
   await expect(widget.getByText(reference,{exact:true})).toBeVisible();
   await expect(widget.getByText("We are investigating your issue.")).toBeVisible();
+  await expect(widget.getByText("Please investigate my delivery.", { exact: true })).toBeVisible();
   await expect.poll(() => unread).toBe(false);
   const refreshThread = widget.getByRole("button",{name:"Refresh",exact:true});
   const activityHelp = widget.getByText("Support can see when you’re active in this ticket.");
@@ -1348,11 +1344,12 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   expect(heartbeatCount).toBe(emailHeartbeats);
 
   unreadStatus = 401;
-  const authLoss = page.waitForResponse(
-    (response) => response.url().endsWith("/api/support/human?unread=1") && response.status() === 401,
-  );
-  await page.clock.runFor(31000);
-  await authLoss;
+  // Polling schedules the next timer only after the previous network request
+  // completes. A single fake-clock advance may precede that scheduling.
+  await expect.poll(async () => {
+    await page.clock.runFor(31000);
+    return authLossResponses;
+  }, { timeout: 10000, intervals: [100, 250, 500] }).toBeGreaterThan(0);
   await expect(widget.getByRole("link", { name: "support@hookstride.com" })).toHaveCount(0);
   await expect(widget.getByRole("button", { name: /My support tickets/ })).toHaveCount(0);
   await expect(widget.getByRole("button", { name: "Talk to a human" })).toBeVisible();
@@ -1385,6 +1382,6 @@ test("support ignores legacy management suggestions and offers human help", asyn
   await expect(panel).toContainText("Open Destinations in your project dashboard.");
   await expect(panel.getByRole("button", {name: /Project assistance|Add destination|Review destination setup/})).toHaveCount(0);
   await panel.getByRole("button", {name: "Talk to a human"}).click();
-  await expect(panel.getByRole("button", {name: "Create ticket"})).toBeVisible();
+  await expect(panel.getByRole("button", {name: "Send to support"})).toBeVisible();
   expect(writes).toBe(0);
 });

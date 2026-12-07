@@ -71,3 +71,27 @@ test("server relay rejects cross-origin writes and anonymous private reads", asy
   expect(cookie).toContain("SameSite=strict");
   expect(cookie).toContain("Path=" + endpoint);
 });
+
+test("message-first guest composer links only a returned guest conversation", async ({ page }) => {
+  let payload: Record<string, unknown> | undefined;
+  await page.route("**/api/support/human?unread=1", (route) =>
+    route.fulfill({ status: 401, json: { detail: "Sign in to see your inbox" } }),
+  );
+  await page.route("**/api/support/tickets", async (route) => {
+    payload = route.request().postDataJSON();
+    await route.fulfill({ status: 201, json: { reference: "HS-TEST", guest_ticket_id: ticket } });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Talk to a human" }).click();
+  await page.getByRole("textbox", { name: /Reply email/ }).fill("guest@example.com");
+  await page.getByRole("textbox", { name: "Your message" }).fill("Delivery stopped in the test workspace.");
+  await page.getByRole("button", { name: "Send to support" }).click();
+  await expect(page.getByRole("link", { name: "Verify your email to follow the conversation" }))
+    .toHaveAttribute("href", portal);
+  expect(payload).toMatchObject({
+    email: "guest@example.com", guest_portal: true, category: "other",
+    subject: "Support conversation", description: "Delivery stopped in the test workspace.",
+  });
+  expect(payload).not.toHaveProperty("inbox_version");
+});

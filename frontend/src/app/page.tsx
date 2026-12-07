@@ -3,6 +3,9 @@ import { publicMetadata, siteDescription } from "@/lib/public-metadata";
 import { PricingPlans } from "@/components/pricing-plans";
 import { PublicShell } from "@/components/public-shell";
 import { ProductStructuredData } from "@/components/product-structured-data";
+import { AcquisitionCode } from "@/components/acquisition-code";
+import { AcquisitionHome } from "@/components/acquisition-home";
+import { sendExample } from "@/lib/acquisition";
 
 export const metadata: Metadata = publicMetadata(
   "Reliable Webhook Infrastructure",
@@ -29,9 +32,8 @@ export default function HomePage() {
               </h1>
               <p>
                 Connect your applications without building and maintaining your own
-                webhook infrastructure. Hookstride manages event delivery,
-                incoming verification and routing, while your services stay
-                focused on what they do best.
+                webhook infrastructure. Hookstride manages signed event delivery, automatic retries and
+                replay, while your services stay focused on what they do best.
               </p>
               <div className="hero-buttons">
                 <a className="button button-dark" href="/login">
@@ -46,6 +48,17 @@ export default function HomePage() {
                 <span>✓ Durable event intake</span>
                 <span>✓ Multi-destination routing</span>
               </div>
+            </div>
+            <AcquisitionCode label="Send your first event · cURL" code={sendExample("order.paid", {order_id:"1042",status:"paid"}, "order-1042-paid")} />
+          </div>
+        </section>
+        <section className="section acq-delivery-section" aria-labelledby="delivery-flow-heading">
+          <div className="container acq-delivery-grid">
+            <div className="section-intro">
+              <span className="eyebrow">EVENT DELIVERY</span>
+              <h2 id="delivery-flow-heading">From accepted event to signed delivery.</h2>
+              <p>Hookstride persists accepted events, processes delivery asynchronously, and records the outcome of each attempt.</p>
+              <a className="text-link" href="/how-it-works">Explore the delivery lifecycle →</a>
             </div>
             <div
               className="delivery-preview"
@@ -366,6 +379,7 @@ export default function HomePage() {
             </div>
           </div>
         </section>
+        <AcquisitionHome />
         <PricingPlans />
         <section className="cta-section">
           <div className="container cta-inner">

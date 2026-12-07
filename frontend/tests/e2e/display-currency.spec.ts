@@ -290,3 +290,21 @@ test("pricing limit dividers align on desktop and cards stack on mobile", async 
     expect(stacked[index].top).toBeGreaterThan(stacked[index - 1].bottom);
   }
 });
+
+test("dev sandbox pricing starts in USD and displays GHS and EUR from those prices", async ({ page }) => {
+  await page.route("**/api/public-billing-catalog", (route) => route.fulfill({
+    json: { ...revisedCatalog, display_basis: "dev-usd-sandbox" },
+  }));
+  await page.route("**/api/display-currency", (route) => route.fulfill({ json: feed }));
+  await page.goto("/#pricing");
+  const pricing = page.locator("#pricing");
+  await expect(pricing.getByText("USD 2.99", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("USD 16.99", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("≈ USD 15.92", { exact: true })).toHaveCount(0);
+  await expect(pricing.getByText(/Sandbox list prices/)).toBeVisible();
+  await pricing.locator(".currency-option", { hasText: "GHS" }).click();
+  await expect(pricing.getByText("≈ GHS 37.38", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("≈ GHS 212.38", { exact: true })).toBeVisible();
+  await pricing.locator(".currency-option", { hasText: "EUR" }).click();
+  await expect(pricing.getByText("≈ EUR 14.87", { exact: true })).toBeVisible();
+});

@@ -7,7 +7,7 @@ const source = readFileSync(new URL("../../src/lib/public-billing-catalog.ts", i
 const js = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
 }).outputText;
-const { parsePublicBillingCatalog } = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
+const { DEV_PRICING_HOST, DEV_USD_LIST_CENTS, parsePublicBillingCatalog, requestsDevUsdList } = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
 
 const legacy = {
   schema_version: 1,
@@ -78,6 +78,9 @@ test("catalog route works with the deployed Workers redirect support and never f
     [200, "text/html", JSON.stringify(revised), false],
     [200, "application/json", "malformed or truncated upstream body", false],
     [200, "application/json", JSON.stringify({ ...revised, currency: "USD" }), false],
+    [200, "application/json", JSON.stringify(revised), true, "https://" + DEV_PRICING_HOST],
+    [200, "application/json", JSON.stringify({ ...revised, display_basis: "dev-usd-sandbox" }), true, "https://hookstride.com"],
+    [200, "application/json", JSON.stringify(revised), true, "https://" + DEV_PRICING_HOST + ".example"],
   ];
   const built = readModule("../../src/lib/backend.ts", { "server-only": {} }, {
     process: { env: { NODE_ENV: "production", HOOKSTRIDE_BACKEND_ORIGIN: "https://backend.example" } },
@@ -98,14 +101,18 @@ test("catalog route works with the deployed Workers redirect support and never f
   });
   const route = readModule("../../src/app/api/public-billing-catalog/route.ts", {
     "@/lib/backend": built,
-    "@/lib/public-billing-catalog": { parsePublicBillingCatalog },
+    "@/lib/public-billing-catalog": { DEV_PRICING_HOST, parsePublicBillingCatalog },
   }, { console: { warn: (...args) => logs.push(args) } });
-  for (const [index, [, , , ok]] of cases.entries()) {
-    const response = await route.GET();
+  for (const [index, [, , , ok, origin]] of cases.entries()) {
+    const response = await route.GET(origin ? new Request(origin + "/api/public-billing-catalog") : undefined);
     assert.equal(response.status, ok ? 200 : 503);
     assert.equal(response.headers.get("Cache-Control"), "no-store");
     assert.equal(response.headers.get("Location"), null);
-    assert.deepEqual(await response.json(), ok ? revised : { detail: "Public pricing is unavailable." });
+    const value = await response.json();
+    const expected = !ok ? { detail: "Public pricing is unavailable." }
+      : origin === "https://" + DEV_PRICING_HOST ? { ...revised, display_basis: "dev-usd-sandbox" } : revised;
+    assert.deepEqual(value, expected);
+    assert.equal(requestsDevUsdList(value), origin === "https://" + DEV_PRICING_HOST);
     assert.equal(calls.length, index + 1, "exactly one fixed-origin fetch");
     const { url, options } = calls[index];
     assert.equal(url, "https://backend.example/api/v1/billing/catalog/");
@@ -119,4 +126,8 @@ test("catalog route works with the deployed Workers redirect support and never f
     "upstream_status", "upstream_status", "upstream_status", "upstream_content_type",
     "upstream_fetch_or_decode", "upstream_schema",
   ]);
+});
+
+test("dev public USD list mirrors the reviewed sandbox starting prices", () => {
+  assert.deepEqual(DEV_USD_LIST_CENTS, { flex: 299, team: 1699 });
 });

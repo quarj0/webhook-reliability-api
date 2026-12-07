@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const siteDescription =
-  "Connect applications, route events and deliver webhooks reliably with Hookstride. Focus on building your product, not managing delivery infrastructure.";
+  "Send signed webhooks with automatic retries, replay and delivery history. Focus on building your product, not managing delivery infrastructure.";
 export const socialImage = {
   url: "/images/hookstride-social.png",
   width: 1200,

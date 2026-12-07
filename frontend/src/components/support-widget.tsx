@@ -39,16 +39,6 @@ type Message = {
 
 const NUDGE_KEY = "hookstride:support:nudge-dismissed";
 
-const CATEGORIES = [
-  ["technical", "Technical issue"],
-  ["billing", "Billing discrepancy"],
-  ["refund", "Refund request"],
-  ["dispute", "Payment dispute"],
-  ["security", "Security incident"],
-  ["account", "Account recovery"],
-  ["other", "Other"],
-] as const;
-
 function parseEvent(
   raw: string,
 ): { event: string; data: Record<string, unknown> } | null {
@@ -235,10 +225,10 @@ export function SupportWidget() {
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [ticketBusy, setTicketBusy] = useState(false);
+  const supportSending = useRef(false);
+  const [unsentHumanMessage, setUnsentHumanMessage] = useState("");
   const [ticketReference, setTicketReference] = useState("");
   const [guestTicket, setGuestTicket] = useState("");
-  const [category, setCategory] =
-    useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
   const widgetRef = useRef<HTMLDivElement | null>(null);
   const supportTitleRef = useRef<HTMLHeadingElement | null>(null);
@@ -369,6 +359,7 @@ export function SupportWidget() {
   function openHumanTicket() {
     setTicketReference("");
     setGuestTicket("");
+    setUnsentHumanMessage("");
     setTicketError("");
     setTicketContext(conversation && savedProjectStatus === "ready" ? { conversation, projectId } : null);
     setShowHistory(false);
@@ -406,7 +397,6 @@ export function SupportWidget() {
     setShowProjectPicker(false);
     setTicketReference("");
     setGuestTicket("");
-    setCategory("technical");
   }
 
   async function deleteHistory(item?: HistoryItem, clearAll = false) {
@@ -735,7 +725,8 @@ export function SupportWidget() {
 
   async function createTicket(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (ticketBusy || !inboxProbeComplete) return;
+    if (supportSending.current || !inboxProbeComplete) return;
+    supportSending.current = true;
     setTicketError("");
     setTicketBusy(true);
     const form = event.currentTarget;
@@ -753,7 +744,9 @@ export function SupportWidget() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...fields,
-          category,
+          subject: "Support conversation",
+          category: "other",
+          description: String(fields.description ?? "").trim(),
           ...(inboxRequested ? { inbox_version: 1 } : {}),
           ...(!inboxRequested && !attachment?.projectId && replyEmail ? { guest_portal: true } : {}),
           ...(attachment ? { conversation: attachment.conversation } : {}),
@@ -768,20 +761,25 @@ export function SupportWidget() {
         in_app?: boolean;
       };
       if (!response.ok || !data.reference) {
-        throw new Error(data.detail || "We couldn’t create your support ticket. Please try again.");
+        throw new Error(data.detail || "We couldn’t send your message. Please try again.");
       }
       setTicketReference(data.reference);
-      if (typeof data.guest_ticket_id === "string" && /^[0-9a-f-]{36}$/.test(data.guest_ticket_id)) {
-        setGuestTicket(data.guest_ticket_id);
-      }
+      const locator = data.guest_ticket_id;
+      setGuestTicket(
+        typeof locator === "string" &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(locator)
+          ? locator : "",
+      );
       if (inboxRequested && data.in_app === true && typeof data.ticket_id === "string") {
+        setUnsentHumanMessage(response.status === 200 ? String(fields.description ?? "").trim() : "");
         setShowTicket(false);
         setHumanTicket(data.ticket_id);
       }
-      toast.success("Support ticket created");
+      if (response.status !== 200) toast.success("Message sent to support");
     } catch (error) {
-      setTicketError(error instanceof Error ? error.message : "Could not create the ticket. Please try again.");
+      setTicketError(error instanceof Error ? error.message : "Could not send your message. Please try again.");
     } finally {
+      supportSending.current = false;
       setTicketBusy(false);
     }
   }
@@ -913,7 +911,12 @@ export function SupportWidget() {
             </div>
           </header>
           {humanTicket !== null ? (
-            <HumanSupportThread key={humanTicket} initialTicket={humanTicket} onBack={() => setHumanTicket(null)} />
+            <HumanSupportThread
+              key={humanTicket}
+              initialTicket={humanTicket}
+              initialDraft={humanTicket ? unsentHumanMessage : ""}
+              onBack={() => { setUnsentHumanMessage(""); setHumanTicket(null); }}
+            />
           ) : showHistory ? (
             <div
               className="hs-support-messages"
@@ -1003,6 +1006,7 @@ export function SupportWidget() {
               <button
                 type="button"
                 className="hs-support-back"
+                disabled={ticketBusy}
                 onClick={() => setShowTicket(false)}
               >
                 ← Back to conversation
@@ -1014,11 +1018,12 @@ export function SupportWidget() {
                   <p>
                     Reference: <strong>{ticketReference}</strong>
                   </p>
-                  <p>Keep your reference number for follow-up. No agent has joined this chat.</p>
-                  {guestTicket && (
+                  {guestTicket ? (
                     <Link className="underline" href={"/support/ticket?guest_ticket=" + encodeURIComponent(guestTicket)}>
                       Verify your email to follow the conversation
                     </Link>
+                  ) : (
+                    <p>Keep your reference number for follow-up. No agent has joined this chat.</p>
                   )}
                 </div>
               ) : (
@@ -1030,8 +1035,8 @@ export function SupportWidget() {
                   <h3 ref={ticketTitleRef} tabIndex={-1}>Contact a person</h3>
                   {inboxProbeComplete && (
                     acceptsInboxTickets && humanSupportAvailable
-                      ? <p>Send your request to our team. Replies will appear in your support inbox.</p>
-                      : <p>This sends a support request rather than starting a live chat. Provide an email address so our team can reply.</p>
+                      ? <p>Our team will reply here when available.</p>
+                      : <p>Our team can reply by email. Enter your email if you’re not signed in.</p>
                   )}
                   <p>
                     Tell our team what happened and what you expected. Leave out
@@ -1043,33 +1048,6 @@ export function SupportWidget() {
                       <span>Attach this conversation for the support agent to review.</span>
                     </label>
                   )}
-                  <label>
-                    Category
-                    <select
-                      name="category"
-                      value={category}
-                      onChange={(e) =>
-                        setCategory(e.target.value as typeof category)
-                      }
-                    >
-                      {CATEGORIES.map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Subject
-                    <input
-                      name="subject"
-                      minLength={5}
-                      maxLength={160}
-                      required
-                      defaultValue={ticketContext ? "Follow-up to my support conversation" : undefined}
-                      placeholder="Summarize the issue"
-                    />
-                  </label>
                   {!(acceptsInboxTickets && humanSupportAvailable) && <label>
                     Reply email
                     <input
@@ -1084,14 +1062,13 @@ export function SupportWidget() {
                       : "Enter your email if you’re not signed in."}</small>
                   </label>}
                   <label>
-                    Details
+                    Your message
                     <textarea
                       name="description"
                       minLength={15}
                       maxLength={4000}
                       rows={5}
                       required
-                      defaultValue={ticketContext ? "Please review the linked support conversation. I would like help resolving the issue discussed there." : undefined}
                       placeholder="Tell us what happened."
                     />
                   </label>
@@ -1102,7 +1079,7 @@ export function SupportWidget() {
                     className="hs-support-primary"
                     disabled={ticketBusy || !inboxProbeComplete}
                   >
-                    {ticketBusy ? "Submitting…" : acceptsInboxTickets && humanSupportAvailable ? "Start conversation" : "Create ticket"}
+                    {ticketBusy ? "Sending…" : "Send to support"}
                   </button>
                 </form>
               )}
