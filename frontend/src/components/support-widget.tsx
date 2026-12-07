@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
 import {
@@ -235,6 +236,7 @@ export function SupportWidget() {
   const [busy, setBusy] = useState(false);
   const [ticketBusy, setTicketBusy] = useState(false);
   const [ticketReference, setTicketReference] = useState("");
+  const [guestTicket, setGuestTicket] = useState("");
   const [category, setCategory] =
     useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
@@ -366,6 +368,7 @@ export function SupportWidget() {
 
   function openHumanTicket() {
     setTicketReference("");
+    setGuestTicket("");
     setTicketError("");
     setTicketContext(conversation && savedProjectStatus === "ready" ? { conversation, projectId } : null);
     setShowHistory(false);
@@ -402,6 +405,7 @@ export function SupportWidget() {
 
     setShowProjectPicker(false);
     setTicketReference("");
+    setGuestTicket("");
     setCategory("technical");
   }
 
@@ -751,6 +755,7 @@ export function SupportWidget() {
           ...fields,
           category,
           ...(inboxRequested ? { inbox_version: 1 } : {}),
+          ...(!inboxRequested && !attachment?.projectId && replyEmail ? { guest_portal: true } : {}),
           ...(attachment ? { conversation: attachment.conversation } : {}),
           ...(attachment?.projectId ? { project_id: attachment.projectId } : {}),
         }),
@@ -759,12 +764,16 @@ export function SupportWidget() {
         detail?: string;
         reference?: string;
         ticket_id?: string;
+        guest_ticket_id?: string;
         in_app?: boolean;
       };
       if (!response.ok || !data.reference) {
         throw new Error(data.detail || "We couldn’t create your support ticket. Please try again.");
       }
       setTicketReference(data.reference);
+      if (typeof data.guest_ticket_id === "string" && /^[0-9a-f-]{36}$/.test(data.guest_ticket_id)) {
+        setGuestTicket(data.guest_ticket_id);
+      }
       if (inboxRequested && data.in_app === true && typeof data.ticket_id === "string") {
         setShowTicket(false);
         setHumanTicket(data.ticket_id);
@@ -1006,6 +1015,11 @@ export function SupportWidget() {
                     Reference: <strong>{ticketReference}</strong>
                   </p>
                   <p>Keep your reference number for follow-up. No agent has joined this chat.</p>
+                  {guestTicket && (
+                    <Link className="underline" href={"/support/ticket?guest_ticket=" + encodeURIComponent(guestTicket)}>
+                      Verify your email to follow the conversation
+                    </Link>
+                  )}
                 </div>
               ) : (
                 <form

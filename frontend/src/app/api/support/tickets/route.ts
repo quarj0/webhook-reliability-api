@@ -45,6 +45,7 @@ export async function POST(request: NextRequest) {
     !categories.has(input.category) ||
     (input.email !== undefined &&
       (typeof input.email !== "string" || input.email.length > 254)) ||
+    (input.guest_portal !== undefined && typeof input.guest_portal !== "boolean") ||
     (input.inbox_version !== undefined && input.inbox_version !== 1) ||
     (input.project_id !== undefined && typeof input.project_id !== "string") ||
     (input.conversation !== undefined &&
@@ -59,6 +60,7 @@ export async function POST(request: NextRequest) {
   try {
     const token = await sessionToken();
     if (!token) delete input.inbox_version;
+    if (token || input.project_id) delete input.guest_portal;
     const response = await djangoFetch(
       "/control/v1/support/tickets/",
       { method: "POST", body: JSON.stringify(input) },
