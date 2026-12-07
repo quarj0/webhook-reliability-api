@@ -465,7 +465,9 @@ class SupportChatView(APIView):
             verified_identifier_reply(
                 question, earlier_user, project, request.user, earlier_answer, conv
             )
-            or verified_reply(question, earlier_user, project, user=request.user)
+            or verified_reply(
+                diagnostic_intent_text(question), earlier_user, project, user=request.user
+            )
             if not blocked and not policy_answer and not summary_mode else None
         )
         friendly = (
