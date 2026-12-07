@@ -156,6 +156,8 @@ export function SupportWidget() {
   const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
   const [ticketError, setTicketError] = useState("");
+  const [ticketContext, setTicketContext] = useState<{ conversation: string; projectId?: string } | null>(null);
+  const [inboxProbeComplete, setInboxProbeComplete] = useState(false);
   const [linkedHumanTicket, setHumanTicket] = useState<string | null>(null);
   // A valid authenticated unread response doubles as a compatibility probe.
   // Older backends can still accept regular support tickets, but have no inbox.
@@ -195,16 +197,17 @@ export function SupportWidget() {
               if (!valid) setHumanTicket(null);
             }
           } else if (!cancelled) {
-            setAcceptsInboxTickets(false);
             if ([401, 403, 404, 410].includes(response.status)) {
+              setAcceptsInboxTickets(false);
               // Authorization or the inbox endpoint was removed; close the thread.
               setUnreadCount(null);
               setHumanTicket(null);
             }
           }
         } catch {
-          // A transient failure disables new opt-ins but preserves a verified thread and draft.
-          if (!cancelled) setAcceptsInboxTickets(false);
+          // A still-verified inbox can retry without silently changing delivery channel.
+        } finally {
+          if (!cancelled) setInboxProbeComplete(true);
         }
       }
       if (!cancelled) timer = setTimeout(refresh, 30000);
@@ -293,10 +296,8 @@ export function SupportWidget() {
     setHumanTicket(null);
     setConversation(saved);
     setMessages([]);
-    setShowTicket(false);
-
+    // A person-to-person request is independent of the project used for AI help.
     setShowProjectPicker(false);
-    setTicketReference("");
     const query = new URLSearchParams();
     if (saved) query.set("conversation", saved);
     else if (projectId) query.set("project_id", projectId);
@@ -360,12 +361,11 @@ export function SupportWidget() {
   }
 
   function openHumanTicket() {
-
     setTicketReference("");
     setTicketError("");
+    setTicketContext(conversation && savedProjectStatus === "ready" ? { conversation, projectId } : null);
+    setShowHistory(false);
     setShowProjectPicker(false);
-
-
     setShowTicket(true);
   }
 
@@ -727,15 +727,14 @@ export function SupportWidget() {
 
   async function createTicket(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (ticketBusy) return;
+    if (ticketBusy || !inboxProbeComplete) return;
     setTicketError("");
     setTicketBusy(true);
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
-    const attachConversation = fields.attach === "on";
-    const inboxRequested = acceptsInboxTickets && fields.inbox === "on";
+    const attachment = fields.attach === "on" ? ticketContext : null;
+    const inboxRequested = acceptsInboxTickets && humanSupportAvailable;
     delete fields.attach;
-    delete fields.inbox;
     // Authenticated members use their verified email when this field is blank.
     const replyEmail = String(fields.email || "").trim();
     if (replyEmail) fields.email = replyEmail;
@@ -748,8 +747,8 @@ export function SupportWidget() {
           ...fields,
           category,
           ...(inboxRequested ? { inbox_version: 1 } : {}),
-          ...(conversation && attachConversation ? { conversation } : {}),
-          ...(projectId ? { project_id: projectId } : {}),
+          ...(attachment ? { conversation: attachment.conversation } : {}),
+          ...(attachment?.projectId ? { project_id: attachment.projectId } : {}),
         }),
       });
       const data = (await response.json()) as {
@@ -762,7 +761,7 @@ export function SupportWidget() {
         throw new Error(data.detail || "We couldn’t create your support ticket. Please try again.");
       }
       setTicketReference(data.reference);
-      if (inboxRequested && humanSupportAvailable && data.in_app && data.ticket_id) {
+      if (inboxRequested && data.in_app === true && typeof data.ticket_id === "string") {
         setShowTicket(false);
         setHumanTicket(data.ticket_id);
       }
@@ -988,11 +987,14 @@ export function SupportWidget() {
                   aria-busy={ticketBusy}
                 >
                   <h3>Contact a person</h3>
+                  {acceptsInboxTickets && humanSupportAvailable && (
+                    <p>Start a conversation here. Our team will reply in your support inbox.</p>
+                  )}
                   <p>
                     Tell our team what happened and what you expected. Leave out
                     credentials, recovery codes and private event payloads.
                   </p>
-                  {conversation && (
+                  {ticketContext && (
                     <label className="hs-support-checkbox">
                       <input type="checkbox" name="attach" defaultChecked />
                       <span>Attach this conversation for the support agent to review.</span>
@@ -1021,12 +1023,12 @@ export function SupportWidget() {
                       minLength={5}
                       maxLength={160}
                       required
-                      defaultValue={conversation ? "Follow-up to my support conversation" : undefined}
+                      defaultValue={ticketContext ? "Follow-up to my support conversation" : undefined}
                       placeholder="Summarize the issue"
                     />
                   </label>
-                  <label>
-                    Reply email{humanSupportAvailable ? " (optional)" : ""}
+                  {!(acceptsInboxTickets && humanSupportAvailable) && <label>
+                    Reply email
                     <input
                       name="email"
                       type="email"
@@ -1037,7 +1039,7 @@ export function SupportWidget() {
                     <small id="hs-support-reply-email-hint">{humanSupportAvailable
                       ? "Leave blank to use your verified email."
                       : "Enter your email if you’re not signed in."}</small>
-                  </label>
+                  </label>}
                   <label>
                     Details
                     <textarea
@@ -1046,23 +1048,18 @@ export function SupportWidget() {
                       maxLength={4000}
                       rows={5}
                       required
-                      defaultValue={conversation ? "Please review the linked support conversation. I would like help resolving the issue discussed there." : undefined}
+                      defaultValue={ticketContext ? "Please review the linked support conversation. I would like help resolving the issue discussed there." : undefined}
                       placeholder="Tell us what happened."
                     />
                   </label>
-                  {acceptsInboxTickets && humanSupportAvailable && (
-                    <label className="hs-support-checkbox">
-                      <input type="checkbox" name="inbox" />
-                      <span>Also show this ticket in my Support inbox</span>
-                    </label>
-                  )}
+                  {!inboxProbeComplete && <p role="status">Connecting to support…</p>}
                   {ticketError && <p className="hs-support-form-error" role="alert">{ticketError}</p>}
                   <button
                     type="submit"
                     className="hs-support-primary"
-                    disabled={ticketBusy}
+                    disabled={ticketBusy || !inboxProbeComplete}
                   >
-                    {ticketBusy ? "Submitting…" : "Create ticket"}
+                    {ticketBusy ? "Submitting…" : acceptsInboxTickets && humanSupportAvailable ? "Start conversation" : "Create ticket"}
                   </button>
                 </form>
               )}
@@ -1229,15 +1226,6 @@ export function SupportWidget() {
                       onClick={() => setHumanTicket("")}
                     >
                       My support tickets{unreadSupport > 0 ? " (" + unreadSupport + " new)" : ""}
-                    </button>
-                  )}
-                  {!projectId && (
-                    <button
-                      type="button"
-                      disabled={savedProjectStatus !== "ready"}
-                      onClick={() => setShowProjectPicker(true)}
-                    >
-                      Choose a project
                     </button>
                   )}
                   <button
