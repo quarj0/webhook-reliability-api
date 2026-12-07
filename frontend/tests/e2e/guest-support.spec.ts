@@ -41,7 +41,7 @@ test("guest reopens a conversation, recovers a rejected code and replies", async
   await page.getByRole("button", { name: "Send verification code" }).click();
   await page.getByLabel("Verification code").fill("11111111");
   await page.getByRole("button", { name: "Open conversation" }).click();
-  await expect(page.getByRole("alert")).toContainText("invalid or expired");
+  await expect(page.getByRole("alert").filter({ hasText: "The code is invalid or expired." })).toContainText("invalid or expired");
   await page.getByLabel("Verification code").fill("01234567");
   await page.getByRole("button", { name: "Open conversation" }).click();
   await expect(page.getByText("Support agent", { exact: true })).toBeVisible();
