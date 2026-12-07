@@ -21,6 +21,24 @@ backup/restore receipt, current PostgreSQL migration plan, and abort owner.
 A frontend-only main merge need not rebuild the candidate API if the backend,
 dependencies, Dockerfile and deployment runtime inputs are byte-identical.
 
+## CI candidate receipt
+
+A successful `main` push can produce a private GHCR candidate and a
+`hookstride-production-candidate-<run>-<attempt>` Actions artifact. The
+registry digest is for the same Django image that passed the disposable
+production topology rehearsal. The receipt is **not** deployment approval
+or proof that any production service was updated. Keep the GHCR package
+private and grant only the release host pull access.
+
+The production host controller must independently verify the same-repository
+`CI` push, successful conclusion, run and attempt, latest or explicitly
+authorized main revision, and complete digest receipt. Compare backend
+runtime inputs against the actual deployed revision, not just the last
+commit. Do not switch traffic for frontend-only changes. The root-owned
+controller, host credentials, database gates, worker drainage, and rollout
+receipt are not provided by the candidate publisher. Do not attach the
+production Docker socket, proxy, or database to the CI runner.
+
 ## Commissioning and rollback
 
 1. Keep normal Compose redeployment fenced. Establish a separate private API

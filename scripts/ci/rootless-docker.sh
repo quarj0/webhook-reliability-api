@@ -3,6 +3,23 @@
 set -Eeuo pipefail
 
 mode="$1"
+# Retain the scoped token only in this shell, not in the test environment.
+production_registry_token="${HOOKSTRIDE_PROD_IMAGE_TOKEN:-}"
+unset HOOKSTRIDE_PROD_IMAGE_TOKEN
+export -n production_registry_token
+if [[ -n "$production_registry_token" ]]; then
+  if [[ "$mode" != production-isolation ||
+        "${GITHUB_REPOSITORY:-}" != quarj0/webhook-reliability-api ||
+        "${GITHUB_REF:-}" != refs/heads/main ||
+        "${GITHUB_EVENT_NAME:-}" != push ||
+        ! "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ ||
+        ! "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,19}$ ||
+        ! "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,19}$ ||
+        "$(git rev-parse --verify HEAD)" != "$GITHUB_SHA" ]]; then
+    echo "Refusing to publish outside an exact production CI run." >&2
+    exit 1
+  fi
+fi
 case "$mode" in
   main|backend-dev|production-isolation|ops-postgres) ;;
   *) echo "Usage: $0 main|backend-dev|production-isolation|ops-postgres" >&2; exit 2 ;;
@@ -214,11 +231,28 @@ case "$mode" in
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
     ;;
   production-isolation)
-    docker -H "$DOCKER_HOST" build -t hookstride-production-isolation:ci .
+    docker -H "$DOCKER_HOST" build \
+      --label "org.opencontainers.image.source=https://github.com/quarj0/webhook-reliability-api" \
+      --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+      -t hookstride-production-isolation:ci .
     docker -H "$DOCKER_HOST" build -f deploy/database/Dockerfile \
       --build-arg APP_IMAGE=hookstride-production-isolation:ci -t hookstride-database-ops:ci .
     python3 scripts/ci/production-isolation-runtime.py \
       --image hookstride-production-isolation:ci --ops-image hookstride-database-ops:ci
+    if [[ -n "$production_registry_token" ]]; then
+      registry=ghcr.io
+      image="$registry/quarj0/hookstride-production-django"
+      tag="ci-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      printf '%s' "$production_registry_token" |
+        docker -H "$DOCKER_HOST" login "$registry" --username "$GITHUB_ACTOR" --password-stdin
+      unset production_registry_token
+      docker -H "$DOCKER_HOST" tag hookstride-production-isolation:ci "$image:$tag"
+      docker -H "$DOCKER_HOST" push "$image:$tag" > "$base/production-push.log"
+      docker -H "$DOCKER_HOST" logout "$registry" >/dev/null
+      python3 scripts/ci/production_candidate.py \
+        "$base/production-push.log" "$RUNNER_TEMP/hookstride-production-candidate.json"
+      echo "Published the runtime-tested Django image by digest; production was not changed."
+    fi
     ;;
   ops-postgres)
     # A fresh local database, isolated by the verified private rootless socket.

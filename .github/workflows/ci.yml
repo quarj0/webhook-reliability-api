@@ -37,6 +37,9 @@ jobs:
       - name: Test change-scope classifier
         run: python3 -m unittest discover -s scripts/ci -p 'test_change_scope.py'
 
+      - name: Test the exact production candidate receipt
+        run: python3 -m unittest discover -s scripts/ci -p test_production_candidate.py
+
       - name: Determine feature-branch validation scope
         id: scope
         run: python3 scripts/ci/change_scope.py
@@ -180,6 +183,9 @@ jobs:
     uses: ./.github/workflows/dependency-security-audit.yml
 
   docker:
+    permissions:
+      contents: read
+      packages: write
     needs: [test, frontend, cross-stack, dependency-audit]
     # The exact candidate topology is rehearsed before main can deploy. Neither
     # fork/PR code nor the production Docker socket is used on this CI account.
@@ -212,4 +218,17 @@ jobs:
         run: bash -n scripts/ci/rootless-docker.sh
 
       - name: Build and rehearse production isolation on disposable rootless engine
-        run: bash scripts/ci/rootless-docker.sh production-isolation
+        env:
+          HOOKSTRIDE_PROD_IMAGE_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
+        run: |
+          rm -f "$RUNNER_TEMP/hookstride-production-candidate.json"
+          bash scripts/ci/rootless-docker.sh production-isolation
+
+      - name: Upload exact tested production candidate digest
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hookstride-production-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hookstride-production-candidate.json
+          if-no-files-found: error
+          retention-days: 14
