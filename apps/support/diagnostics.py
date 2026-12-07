@@ -1,13 +1,62 @@
 """Scoped delivery diagnostics without exposing raw log entries."""
 
 import re
+from uuid import UUID
+
+from apps.webhooks.models import Project
 
 DIAGNOSTICS_SIGN_IN_REPLY = (
     "I can help troubleshoot delivery failures in a project you can access. "
-    "Sign in, open that project's dashboard, and ask me to check its latest delivery. "
+    "Sign in to let me check delivery activity you can access. "
     "I can summarize event status, response codes and retry attempts without "
     "sharing private logs, payloads or secrets."
 )
+
+DIAGNOSTICS_PROJECT_REPLY = (
+    "Which project should I check? Include its exact name or project ID in your request, "
+    "or ask from that project's dashboard."
+)
+DIAGNOSTICS_NO_PROJECT_REPLY = (
+    "I couldn't find an active project you can access to check for deliveries."
+)
+DIAGNOSTICS_UNAVAILABLE_REPLY = (
+    "I couldn't verify delivery history right now. "
+    "Try again shortly or open Delivery Logs in the project dashboard."
+)
+
+# An explicit marker avoids guessing that arbitrary words are a resource name.
+_PROJECT_LABEL = re.compile(
+    r'\b(?:in|for)\s+(?:the\s+)?project\s+'
+    r'(?:"([^"\n]{1,120})"|([^\n]{1,120}))\s*[?.!]?\s*$',
+    re.I,
+)
+
+
+def infer_diagnostic_project(user, question):
+    """Resolve only a unique, currently visible project; no search for guests."""
+    if not getattr(user, "is_authenticated", False):
+        return None, DIAGNOSTICS_SIGN_IN_REPLY
+    projects = Project.objects.filter(
+        is_active=True, account__is_active=True,
+        account__memberships__user=user, account__memberships__is_active=True,
+    ).select_related("account").distinct()
+    label_match = _PROJECT_LABEL.search(question)
+    if label_match:
+        quoted, plain = label_match.groups()
+        label = (quoted if quoted is not None else plain.strip().rstrip("?.!")).strip()
+        try:
+            project_id = UUID(label)
+        except ValueError:
+            projects = projects.filter(name__iexact=label)
+        else:
+            projects = projects.filter(pk=project_id)
+    eligible = list(projects.order_by("pk")[:2])
+    if len(eligible) == 1:
+        return eligible[0], None
+    if label_match or eligible:
+        return None, DIAGNOSTICS_PROJECT_REPLY
+    return None, DIAGNOSTICS_NO_PROJECT_REPLY
+
 
 _DIAGNOSTICS = re.compile(
     r"\b(?:debug|diagnos(?:e|is|tic)|investigate|check|review|inspect|analy[sz]e)\b"
@@ -23,14 +72,13 @@ def is_diagnostics_question(question):
     return bool(_DIAGNOSTICS.search(question))
 
 
-
 def diagnostic_summary(status):
     """Explain a known safe status without returning raw delivery log content."""
     event = status.get("recent_event") if status else None
     if not event:
         return (
             "No matching delivery event was found in this project. "
-            "Check the selected project and whether any events have been received."
+            "Check the event ID and whether any deliveries have been recorded."
         )
 
     event_status = str(event["status"])
@@ -38,7 +86,7 @@ def diagnostic_summary(status):
         event_status = "unknown"
     attempts = max(0, min(int(event.get("attempts", 0)), 100000))
     text = (
-        f"The latest selected event is **{event_status}** "
+        f"The matching delivery is **{event_status}** "
         f"after **{attempts}** delivery attempt(s)."
     )
     attempt = status.get("last_attempt")

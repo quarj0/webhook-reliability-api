@@ -24,6 +24,7 @@ from rest_framework.views import APIView
 
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
+from apps.events import go_history
 from apps.security.passwordless import digest
 from apps.webhooks.log_redaction import CREDENTIAL_PATTERN
 from apps.webhooks.models import DeliveryAttempt, Event
@@ -35,14 +36,17 @@ from .conversation_assistance import (
     normalize_project_scope,
     project_context,
     readable_lookup_scope,
+    readable_project_scope,
+    record_project_scope,
     verified_handoff_reply,
     verified_identifier_reply,
     verified_reply,
 )
 from .diagnostics import (
-    DIAGNOSTICS_SIGN_IN_REPLY,
+    DIAGNOSTICS_UNAVAILABLE_REPLY,
     classify_delivery_attempt,
     diagnostic_summary,
+    infer_diagnostic_project,
     is_diagnostics_question,
 )
 from .intents import canned_answer, usage_policy_answer
@@ -191,6 +195,8 @@ def get_conversation(request, token, *, project=None):
 
 
 def status_for_project(project, event_id=None):
+    if go_history.uses_go_history(project):
+        return go_history.support_delivery_evidence(project, event_id)
     events = Event.objects.filter(endpoint__project=project)
     if event_id:
         events = events.filter(id=event_id)
@@ -476,18 +482,24 @@ class SupportChatView(APIView):
             [] if blocked or friendly or safe_diagnostics or intent or summary_mode
             else retrieve(question)
         )
-        diagnostics = bool(re.search(
-            r"\b(?:event|delivery|webhook|attempt|fail|retry|status)\b",
-            question, re.I,
-        ))
-        project_status = (
-            status_for_project(project, data.get("event_id"))
-            if (
-                project and not summary_mode
-                and (diagnostics or safe_diagnostics or data.get("event_id"))
-            )
-            else None
-        )
+        diagnostic_project, diagnostic_reply = project, None
+        diagnostic_used = False
+        if safe_diagnostics and not friendly:
+            if diagnostic_project is None:
+                diagnostic_project, diagnostic_reply = infer_diagnostic_project(
+                    request.user, question
+                )
+            if diagnostic_project is not None:
+                try:
+                    project_status = status_for_project(diagnostic_project, data.get("event_id"))
+                except go_history.GoHistoryUnavailable:
+                    diagnostic_reply = DIAGNOSTICS_UNAVAILABLE_REPLY
+                else:
+                    diagnostic_used = True
+                    diagnostic_reply = (
+                        f"I checked {project_context(diagnostic_project)}. "
+                        + diagnostic_summary(project_status)
+                    )
         previous = list(
             conv.messages.order_by("-created_at")
             .values("role", "content")[:24 if summary_mode else 8]
@@ -523,11 +535,7 @@ class SupportChatView(APIView):
                 elif friendly:
                     result = friendly
                 elif safe_diagnostics:
-                    result = (
-                        f"I checked {project_context(project)}. "
-                        + diagnostic_summary(project_status)
-                        if project else DIAGNOSTICS_SIGN_IN_REPLY
-                    )
+                    result = diagnostic_reply
                 elif summary_mode and not previous:
                     result = "We've only just started this conversation."
                 elif not source_list and not summary_mode:
@@ -538,7 +546,7 @@ class SupportChatView(APIView):
                     for kind, value in stream_answer(
                         messages=message_list,
                         references=source_list,
-                        project_status=project_status,
+                        project_status=None,
                         mode="summary" if summary_mode else "support",
                     ):
                         if kind == "usage":
@@ -552,12 +560,20 @@ class SupportChatView(APIView):
                 if not is_safe_answer(result):
                     result, ui_action = PRIVATE_REPLY, None
                 with transaction.atomic():
-                    SupportConversation.objects.select_for_update().get(pk=conv.pk)
+                    locked = SupportConversation.objects.select_for_update().get(pk=conv.pk)
                     handed_over = SupportTicket.objects.filter(
                         conversation=conv, in_app=True,
                         status__in=[SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS],
                     ).exists()
                     if not handed_over:
+                        if diagnostic_used:
+                            allowed = readable_project_scope(
+                                request.user, [str(diagnostic_project.pk)]
+                            )
+                            if allowed:
+                                record_project_scope(locked, [diagnostic_project])
+                            else:
+                                result = "I can no longer verify access to that project."
                         message = SupportMessage.objects.create(
                             conversation=conv, role=SupportMessage.Role.ASSISTANT,
                             content=result, references=refs if result != PRIVATE_REPLY else [],
