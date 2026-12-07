@@ -1,0 +1,27 @@
+name: Isolated production ingress rollback rehearsal
+on:
+  push:
+    branches: [qa/production-ingress-rollback-6258ed2]
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check the exact release parent and no application changes
+        run: |
+          test "$(git rev-parse HEAD^)" = "6258ed25ec00a5c470e02b0c1ca890d6b9e31239"
+          git diff --exit-code HEAD^ HEAD -- apps config Dockerfile uv.lock pyproject.toml docker-compose.coolify.yml
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Rehearse only on disposable rootless PostgreSQL
+        run: bash scripts/ci/rootless-docker.sh release-postgres

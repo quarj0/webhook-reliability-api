@@ -4,8 +4,8 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev|production-isolation|ops-postgres) ;;
-  *) echo "Usage: $0 main|backend-dev|production-isolation|ops-postgres" >&2; exit 2 ;;
+  main|backend-dev|production-isolation|ops-postgres|release-postgres) ;;
+  *) echo "Usage: $0 main|backend-dev|production-isolation|ops-postgres|release-postgres" >&2; exit 2 ;;
 esac
 
 # The builder is only invoked after a trusted branch push. Never build PR code
@@ -34,6 +34,10 @@ fi
 if [[ "$mode" == ops-postgres && "$GITHUB_REF" != refs/heads/feature/ops-console-resilience &&
       "$GITHUB_REF" != refs/heads/main ]]; then
   echo "Refusing PostgreSQL stress tests from an unexpected branch." >&2
+  exit 1
+fi
+if [[ "$mode" == release-postgres && "$GITHUB_REF" != refs/heads/qa/production-ingress-rollback-6258ed2 ]]; then
+  echo "Refusing the isolated release rehearsal on another branch." >&2
   exit 1
 fi
 expected_user=gha-hookstride
@@ -220,7 +224,7 @@ case "$mode" in
     python3 scripts/ci/production-isolation-runtime.py \
       --image hookstride-production-isolation:ci --ops-image hookstride-database-ops:ci
     ;;
-  ops-postgres)
+  ops-postgres|release-postgres)
     # A fresh local database, isolated by the verified private rootless socket.
     # No deployment, no production credentials, no host Docker socket.
     password="$(openssl rand -hex 24)"
@@ -245,8 +249,12 @@ case "$mode" in
     export DATABASE_URL="postgresql://ops_ci:$password@127.0.0.1:$port/ops_ci?sslmode=disable"
     export POSTGRES_CONN_MAX_AGE=0
     uv run python -c 'import django,os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","config.settings"); django.setup(); from django.db import connection; assert connection.vendor == "postgresql" and connection.settings_dict["HOST"] == "127.0.0.1" and connection.settings_dict["NAME"] == "ops_ci"'
-    uv run pytest -q tests/test_operator_dashboard.py tests/test_support_scope_stress.py \
-      tests/test_support_system.py -k 'concurrent or human_queue_stress or human_unread or unscoped_human or staff_paths_reject or ops_transfer or support_report_counts or go_delivery_bridge or announcement_publish or recovery_triage or authorization_randomized or reply_channel_matrix or historical_credentials_redacted or ops_desk_rate_limit_outage or ops_desk_key_service_unavailable'
+    if [[ "$mode" == release-postgres ]]; then
+      uv run pytest -q tests/test_main_typed_routes_and_payload_preview.py tests/test_release_ingress_migration.py
+    else
+      uv run pytest -q tests/test_operator_dashboard.py tests/test_support_scope_stress.py \
+        tests/test_support_system.py -k 'concurrent or human_queue_stress or human_unread or unscoped_human or staff_paths_reject or ops_transfer or support_report_counts or go_delivery_bridge or announcement_publish or recovery_triage or authorization_randomized or reply_channel_matrix or historical_credentials_redacted or ops_desk_rate_limit_outage or ops_desk_key_service_unavailable'
+    fi
     ;;
   backend-dev)
     export COMPOSE_PROJECT_NAME="hookstride-ci-$GITHUB_RUN_ID"
