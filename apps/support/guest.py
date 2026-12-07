@@ -111,8 +111,12 @@ class GuestSupportVerifyView(GuestSupportView):
                     guest.session_digest = session_digest(token)
                     guest.session_expires_at = now + SESSION_LIFETIME
                     guest.verified_at = now
-                    guest.save(update_fields=["session_digest", "session_expires_at", "verified_at"])
-                    return Response({"guest_session": token, "expires_at": guest.session_expires_at})
+                    guest.save(update_fields=[
+                        "session_digest", "session_expires_at", "verified_at",
+                    ])
+                    return Response({
+                        "guest_session": token, "expires_at": guest.session_expires_at,
+                    })
                 guest.attempts += 1
                 guest.save(update_fields=["attempts"])
         return Response({"detail": "The verification code is invalid or expired."}, status=400)
@@ -187,7 +191,8 @@ class GuestSupportThreadView(GuestSupportView):
                 new_notification(
                     ticket, "escalation", settings.SUPPORT_NOTIFICATION_EMAIL,
                     "Hookstride guest support follow-up " + ticket.reference,
-                    "A verified guest sent a message. Open Ops and review " + ticket.reference + ".",
+                    "A verified guest sent a message. Open Ops and review "
+                    + ticket.reference + ".",
                 )
                 transaction.on_commit(enqueue_notifications)
         return Response(summary(ticket), status=201)
