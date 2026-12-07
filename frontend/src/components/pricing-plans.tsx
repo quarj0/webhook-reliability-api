@@ -14,7 +14,7 @@ export function PricingPlans() {
         <div className="container">
           <div className="section-intro">
             <span className="eyebrow">PRICING</span>
-            <h2>Webhook delivery plans</h2>
+            <h2>Choose the plan that fits your workspace.</h2>
             <p>
               Start free, top up as you go with Flex, or choose a prepaid
               Team plan. No postpaid overage charges.
