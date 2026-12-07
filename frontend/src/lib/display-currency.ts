@@ -53,9 +53,12 @@ export function displayUsdListPrice(
   if (selected === "USD" || !rates || rates.USD <= 0 || !Number.isFinite(rates.USD)) {
     return { amount: major, currency: "USD", estimated: false };
   }
-  const amount = (major / rates.USD) * (selected === "GHS" ? 1 : rates.EUR);
-  return Number.isFinite(amount) && amount > 0
-    ? { amount, currency: selected, estimated: true }
+  const equivalent = (major / rates.USD) * (selected === "GHS" ? 1 : rates.EUR);
+  // Offer display is in minor units. Avoid falling below an exact half cent
+  // solely through binary floating-point division (e.g. 16.99 / 0.08).
+  const minor = Math.round((equivalent + Number.EPSILON * equivalent) * 100);
+  return Number.isSafeInteger(minor) && minor > 0
+    ? { amount: minor / 100, currency: selected, estimated: true }
     : { amount: major, currency: "USD", estimated: false };
 }
 
