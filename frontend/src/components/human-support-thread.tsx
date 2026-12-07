@@ -180,7 +180,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
         <>
           <h3>{thread.subject}</h3>
           <p><strong>{thread.reference}</strong> · {label(thread.status)}</p>
-          <p>{active(thread.status) ? thread.assigned ? "A support agent is handling your request." : "Waiting for a support agent." : "This support request is closed or resolved."}</p>
+          <p>{active(thread.status) ? thread.assigned ? "Assigned to a support agent." : "Waiting for a support agent." : "This support request is closed or resolved."}</p>
           {allowsPresence(thread) && <p>Support can see when you’re active in this ticket.</p>}
           <p>{thread.description}</p>
           {thread.transcript.length > 0 && <details><summary>Original support conversation</summary>
