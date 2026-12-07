@@ -448,7 +448,8 @@ class SupportChatView(APIView):
         from apps.support.billing_context import verified_read_reply
         billing_read = (
             verified_read_reply(question, project, request.user)
-            if not blocked and not summary_mode and not followup and request.user.is_authenticated else None
+            if not blocked and not summary_mode and not followup and request.user.is_authenticated
+            else None
         )
         intent = billing_read or (
             verified_identifier_reply(
