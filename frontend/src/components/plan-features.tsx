@@ -8,8 +8,8 @@ const planContent = {
       "Delivery logs and individual attempts",
       "Dead-letter handling (DLQ): inspect and manually replay retained failures",
       "Delivery totals and performance in the project dashboard",
-      "Email alerts for permanent failures (verified workspace owners)",
-      "Incoming signature verification, event routing and reference routing where available",
+      "Email alerts for permanent failures (verified workspace owners) (Early access)",
+      "Incoming signature verification, event routing and reference routing where available (Early access)",
       "Destination authentication and JSON field mapping on supported destinations",
     ],
     retention: 7,
@@ -20,9 +20,9 @@ const planContent = {
     inherits: "Everything in Free, plus",
     features: [
       "Invite teammates and assign workspace roles",
-      "Advanced routing conditions on supported incoming connections",
-      "Payload transformation preview on supported destinations",
-      "Slack delivery alerts and optional prepaid notification credits, where supported",
+      "Advanced routing conditions on supported incoming connections (Early access)",
+      "Payload transformation preview on supported destinations (Early access)",
+      "Slack delivery alerts and optional prepaid notification credits, where supported (Early access)",
     ],
     retention: 30,
     limits: [3, 10, 10, 5, 25, 1_000, 3],
@@ -31,7 +31,7 @@ const planContent = {
   team: {
     inherits: "Includes Flex features, with a prepaid Team allowance",
     features: [
-      "Custom webhook delivery alerts, where supported",
+      "Custom webhook delivery alerts, where supported (Early access)",
       "Optional automatic renewal (eligible cards)",
     ],
     retention: 90,

@@ -18,3 +18,10 @@
 .public-site .acq-early {display:inline-block; border:1px solid var(--line); border-radius:4px; padding:3px 8px; font-size:.8rem; font-weight:600;}
 .public-site .acq-page .section-intro {max-width: 850px;}
 @media (prefers-reduced-motion: no-preference) { .public-site .acq-code-heading button {transition: background-color 120ms ease, color 120ms ease;} }
+
+.public-site .acq-tool {display:grid; gap:16px; max-width:740px;}
+.public-site .acq-tool label {display:grid; gap:6px; font-weight:600;}
+.public-site .acq-tool :is(input,textarea) {width:100%; min-width:0; border:1px solid var(--line); background:var(--surface); color:var(--ink); padding:12px; border-radius:6px; font:inherit;}
+.public-site .acq-tool textarea {min-height:140px; resize:vertical; font-family:monospace;}
+.public-site .acq-tool .button {justify-self:start; min-height:44px; cursor:pointer;}
+.public-site .acq-tool-output {white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; border:1px solid var(--line); border-radius:6px;}

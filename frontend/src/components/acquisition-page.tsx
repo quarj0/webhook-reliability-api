@@ -9,7 +9,7 @@ export function AcquisitionPage({ title, description, eyebrow, children }: {titl
     <section className="page-hero section"><div className="container"><div className="section-intro"><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div></div></section>
     <div className="container acq-body">{children}
       <section className="acq-section"><h2>Start building with Hookstride</h2><p>Create a project, connect a destination and send your first event.</p><div className="hero-buttons"><Link href="/login" className="button button-dark">Start free →</Link><Link href="/docs#quickstart" className="button button-outline">Read the quickstart</Link><Link href="/#pricing" className="text-link">View current plans →</Link></div></section>
-      <nav className="acq-section" aria-label="Related resources"><h2>Explore more</h2><ul className="acq-links"><li><Link href="/security">Security model</Link></li><li><Link href="/compare">Compare webhook infrastructure</Link></li><li><Link href="/use-cases">Webhook use cases</Link></li><li><Link href={guidePath}>At-least-once delivery guide</Link></li></ul></nav>
+      <nav className="acq-section" aria-label="Related resources"><h2>Explore more</h2><ul className="acq-links"><li><Link href="/security">Security model</Link></li><li><Link href="/compare">Compare webhook infrastructure</Link></li><li><Link href="/use-cases">Webhook use cases</Link></li><li><Link href="/tools">Free developer tools</Link></li><li><Link href={guidePath}>At-least-once delivery guide</Link></li></ul></nav>
     </div>
   </main></PublicShell>;
 }
