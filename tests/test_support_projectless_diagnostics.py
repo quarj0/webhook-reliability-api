@@ -104,8 +104,11 @@ class ProjectlessDeliveryDiagnosticsTests(TestCase):
     @patch("apps.support.api.status_for_project")
     def test_duplicate_authorized_project_names_do_not_choose_one(self, read):
         self.make_project("Payments", "payments-duplicate")
-        _, body = self.chat('Check delivery logs in project "Payments"')
+        status, body = self.chat('Check delivery logs in project "Payments"')
+        self.assertEqual(status, 200)
         self.assertIn("Which project should I check?", body)
+        self.assertNotIn("select_project", body)
+        self.assertNotIn("allowance and usage", body)
         read.assert_not_called()
 
     @patch("apps.support.api.stream_answer")
