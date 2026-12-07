@@ -35,6 +35,7 @@ from apps.security.passwordless import require_secure_transport
 from apps.webhooks.models import Project
 
 logger = logging.getLogger(__name__)
+TEAM_PERIOD_DAYS = 30
 
 
 def _plan_catalog():
@@ -376,7 +377,7 @@ def _reconcile_verified_payment(reference):
         else:
             now = timezone.now()
             start = max(now, subscription.current_period_end or now)
-            subscription.current_period_end = start + timedelta(days=30)
+            subscription.current_period_end = start + timedelta(days=TEAM_PERIOD_DAYS)
             subscription.save(
                 update_fields=["provider", "plan_code", "status", "current_period_end"]
             )
