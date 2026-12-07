@@ -33,20 +33,40 @@ jobs:
         run: |
           test "$(git -C baseline rev-parse HEAD)" = "c4e4e415c177ca58e8790008b7e9a301b40537b5"
           test "$(git -C candidate rev-parse HEAD)" = "6258ed25ec00a5c470e02b0c1ca890d6b9e31239"
+          test "$(hostname -s)" = "vmi3781106" || {
+            echo 'Runner is not on the expected production VPS; private local handoff unavailable.'
+            exit 1
+          }
           out="$(mktemp -d "$RUNNER_TEMP/hookstride-private-candidate.XXXXXXXX")"
           printf 'path=%s\n' "$out" >> "$GITHUB_OUTPUT"
       - name: Rehearse and round-trip the exact candidate image
         env:
           HOOKSTRIDE_CANDIDATE_OUTPUT: ${{ steps.package.outputs.path }}
         run: bash scripts/ci/rootless-docker.sh private-cutover
-      - name: Export the tested image to the private repository run
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: private-hookstride-api-6258ed2-${{ github.run_attempt }}
-          path: ${{ steps.package.outputs.path }}
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
+      - name: Seal a local operator handoff without using production Docker
+        shell: bash
+        env:
+          EXPORT_DIR: ${{ steps.package.outputs.path }}
+        run: |
+          set -Eeuo pipefail
+          test "$(id -un)" = gha-hookstride-ci
+          test "$(hostname -s)" = vmi3781106
+          umask 077
+          handoff="$(mktemp -d /tmp/hookstride-candidate.XXXXXXXX)"
+          remove_incomplete() {
+            local status=$?
+            if (( status != 0 )); then
+              rm -rf -- "$handoff"
+            fi
+          }
+          trap remove_incomplete EXIT
+          install -m 0600 -- "$EXPORT_DIR"/{candidate.tar.gz,SHA256SUMS,IMAGE_ID,REVISION} "$handoff/"
+          (cd "$handoff" && sha256sum -c --strict SHA256SUMS)
+          test "$(stat -c '%a' "$handoff")" = 700
+          printf 'Private same-host handoff: %s\n' "$handoff"
+          printf 'Private same-host handoff: `%s`\n' "$handoff" >> "$GITHUB_STEP_SUMMARY"
+          echo 'Handoff does not access the production Docker engine. Operator must verify and remove it.' \
+            >> "$GITHUB_STEP_SUMMARY"
       - name: Remove temporary export
         if: always() && steps.package.outputs.path != ''
         shell: bash
