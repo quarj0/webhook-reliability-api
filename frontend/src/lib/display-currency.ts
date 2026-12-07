@@ -45,6 +45,20 @@ export function displayPrice(
     ? { amount: major * rate, currency: selected, estimated: true }
     : { amount: major, currency: settlementCurrency, estimated: false };
 }
+/** Convert a USD list price for display only; checkout does not use this feed. */
+export function displayUsdListPrice(
+  major: number, selected: DisplayCurrency, rates: DisplayRates | null,
+) {
+  if (major === 0) return { amount: 0, currency: selected, estimated: false };
+  if (selected === "USD" || !rates || rates.USD <= 0 || !Number.isFinite(rates.USD)) {
+    return { amount: major, currency: "USD", estimated: false };
+  }
+  const amount = (major / rates.USD) * (selected === "GHS" ? 1 : rates.EUR);
+  return Number.isFinite(amount) && amount > 0
+    ? { amount, currency: selected, estimated: true }
+    : { amount: major, currency: "USD", estimated: false };
+}
+
 /** Payment history shows a presentation estimate, never a new settlement amount. */
 export function paymentHistoryDisplay(
   amountMinor: number,
