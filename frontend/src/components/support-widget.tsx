@@ -51,16 +51,6 @@ type Message = {
 
 const NUDGE_KEY = "hookstride:support:nudge-dismissed";
 
-const CATEGORIES = [
-  ["technical", "Technical issue"],
-  ["billing", "Billing discrepancy"],
-  ["refund", "Refund request"],
-  ["dispute", "Payment dispute"],
-  ["security", "Security incident"],
-  ["account", "Account recovery"],
-  ["other", "Other"],
-] as const;
-
 function parseEvent(
   raw: string,
 ): { event: string; data: Record<string, unknown> } | null {
@@ -231,9 +221,9 @@ export function SupportWidget() {
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [ticketBusy, setTicketBusy] = useState(false);
+  const supportSending = useRef(false);
+  const [unsentHumanMessage, setUnsentHumanMessage] = useState("");
   const [ticketReference, setTicketReference] = useState("");
-  const [category, setCategory] =
-    useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
   const widgetRef = useRef<HTMLDivElement | null>(null);
   // Lock the panel before credential-producing requests start; the modal
@@ -431,6 +421,7 @@ export function SupportWidget() {
   function openHumanTicket() {
     cancelActionLookup();
     setTicketReference("");
+    setUnsentHumanMessage("");
     setTicketError("");
     setTicketContext(conversation && savedProjectStatus === "ready" ? { conversation, projectId } : null);
     setShowHistory(false);
@@ -489,7 +480,6 @@ export function SupportWidget() {
     setShowActions(false);
     setShowProjectPicker(false);
     setTicketReference("");
-    setCategory("technical");
   }
 
   async function deleteHistory(item?: HistoryItem, clearAll = false) {
@@ -818,7 +808,8 @@ export function SupportWidget() {
 
   async function createTicket(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (ticketBusy) return;
+    if (supportSending.current) return;
+    supportSending.current = true;
     setTicketError("");
     setTicketBusy(true);
     const form = event.currentTarget;
@@ -835,7 +826,9 @@ export function SupportWidget() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...fields,
-          category,
+          subject: "Support conversation",
+          category: "other",
+          description: String(fields.description ?? "").trim(),
           ...(attachment ? { conversation: attachment.conversation } : {}),
           ...(attachment?.projectId ? { project_id: attachment.projectId } : {}),
         }),
@@ -847,14 +840,19 @@ export function SupportWidget() {
         in_app?: boolean;
       };
       if (!response.ok || !data.reference) {
-        throw new Error(data.detail || "Could not create the ticket.");
+        throw new Error(data.detail || "Could not send your message.");
       }
       setTicketReference(data.reference);
-      if (data.in_app && data.ticket_id) { setShowTicket(false); setHumanTicket(data.ticket_id); }
-      toast.success("Support ticket created");
+      if (data.in_app && data.ticket_id) {
+        setUnsentHumanMessage(response.status === 200 ? String(fields.description ?? "").trim() : "");
+        setShowTicket(false);
+        setHumanTicket(data.ticket_id);
+      }
+      if (response.status !== 200) toast.success("Message sent to support");
     } catch (error) {
-      setTicketError(error instanceof Error ? error.message : "Could not create the ticket.");
+      setTicketError(error instanceof Error ? error.message : "Could not send your message.");
     } finally {
+      supportSending.current = false;
       setTicketBusy(false);
     }
   }
@@ -963,7 +961,12 @@ export function SupportWidget() {
             </div>
           </header>
           {humanTicket !== null ? (
-            <HumanSupportThread key={humanTicket} initialTicket={humanTicket} onBack={() => setHumanTicket(null)} />
+            <HumanSupportThread
+              key={humanTicket}
+              initialTicket={humanTicket}
+              initialDraft={humanTicket ? unsentHumanMessage : ""}
+              onBack={() => { setUnsentHumanMessage(""); setHumanTicket(null); }}
+            />
           ) : showHistory ? (
             <div
               className="hs-support-messages"
@@ -1071,6 +1074,7 @@ export function SupportWidget() {
               <button
                 type="button"
                 className="hs-support-back"
+                disabled={ticketBusy}
                 onClick={() => setShowTicket(false)}
               >
                 ← Back to conversation
@@ -1088,43 +1092,20 @@ export function SupportWidget() {
                 <form
                   className="hs-support-ticket-form"
                   onSubmit={createTicket}
+                  aria-busy={ticketBusy}
                 >
                   <h3>Contact a person</h3>
-                  {inboxAvailable && <p>Start a conversation here. Our team will reply in your support inbox.</p>}
+                  <p>{inboxAvailable ? "Our team will reply here when available." : "Send us a message and our team can reply by email."}</p>
                   <p>
                     Describe the issue without including credentials, recovery
                     codes or event payloads.
                   </p>
                   {ticketContext && (
-                    <label><input type="checkbox" name="attach" defaultChecked /> Attach this conversation for the support agent to review.</label>
+                    <label className="hs-support-checkbox">
+                      <input type="checkbox" name="attach" defaultChecked />
+                      <span>Attach this conversation for the support agent to review.</span>
+                    </label>
                   )}
-                  <label>
-                    Category
-                    <select
-                      name="category"
-                      value={category}
-                      onChange={(e) =>
-                        setCategory(e.target.value as typeof category)
-                      }
-                    >
-                      {CATEGORIES.map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Subject
-                    <input
-                      name="subject"
-                      minLength={5}
-                      maxLength={160}
-                      required
-                      defaultValue={ticketContext ? "Follow-up to my support conversation" : undefined}
-                      placeholder="What can we help with?"
-                    />
-                  </label>
                   {!inboxAvailable && <label>
                     Reply email (required for visitors)
                     <input
@@ -1135,14 +1116,13 @@ export function SupportWidget() {
                     />
                   </label>}
                   <label>
-                    Details
+                    Your message
                     <textarea
                       name="description"
                       minLength={15}
                       maxLength={4000}
                       rows={5}
                       required
-                      defaultValue={ticketContext ? "Please review the linked support conversation. I would like help resolving the issue discussed there." : undefined}
                       placeholder="Tell us what happened."
                     />
                   </label>
@@ -1152,7 +1132,7 @@ export function SupportWidget() {
                     className="hs-support-primary"
                     disabled={ticketBusy}
                   >
-                    {ticketBusy ? "Submitting…" : inboxAvailable ? "Start conversation" : "Create ticket"}
+                    {ticketBusy ? "Sending…" : "Send to support"}
                   </button>
                 </form>
               )}
@@ -1347,7 +1327,7 @@ export function SupportWidget() {
                   className="hs-support-escalate"
                   onClick={openHumanTicket}
                 >
-                  Need a person? Request human support →
+                  Talk to a human
                 </button>
               </div>
             </>
