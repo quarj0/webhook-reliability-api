@@ -695,17 +695,24 @@ class SupportTicketView(APIView):
                     else SupportTicket.Priority.NORMAL
                 ),
             )
+            confirmation = (
+                "We received your request. Reference: " + ticket.reference
+                + "\nOur team will review it. Please do not share secret credentials."
+            )
             if wants_guest:
                 from .guest_credentials import email_binding
                 from .models import SupportGuestAccess
 
                 SupportGuestAccess.objects.create(ticket=ticket, email_digest=email_binding(email))
+                origin = (settings.HOOKSTRIDE_FRONTEND_ORIGIN or "https://hookstride.com").rstrip("/")
+                confirmation += (
+                    "\n\nTo open your ticket, verify your email at "
+                    f"{origin}/support/ticket?guest_ticket={ticket.pk}"
+                )
             # The DB outbox survives broker or Resend failures.
             new_notification(
-                ticket, "confirmation", email,
-                "Hookstride support " + ticket.reference,
-                "We received your request. Reference: " + ticket.reference
-                + "\nOur team will review it. Please do not share secret credentials.",
+                ticket, "confirmation", email, "Hookstride support " + ticket.reference,
+                confirmation,
             )
             if settings.SUPPORT_NOTIFICATION_EMAIL:
                 new_notification(
