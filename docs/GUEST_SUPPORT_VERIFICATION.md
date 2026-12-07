@@ -23,6 +23,6 @@ project/workspace tickets are not backfilled or accessible via the guest API.
 A same-origin frontend relay must keep the session in a Secure, HttpOnly,
 SameSite cookie scoped to the guest portal and never expose it as browser
 JavaScript data, in URLs or logs. Validate request origin on writes. Existing
-support email replies are unchanged. Guest in-app replies (unregistered
-author attribution), this frontend relay and user-visible ticket restoration
-are not implemented in this slice; do not expose it as a completed live chat.
+support email replies are unchanged. The frontend relay and user-visible
+cross-device ticket restoration are not implemented here; do not claim live
+availability until a full dev browser and Ops test passes.
