@@ -978,7 +978,7 @@ test("support discards a saved project when membership is no longer available", 
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await expect(
     page.getByRole("button", { name: "Choose a project", exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
 });
 
 test("a saved project must be verified before Support can submit a question", async ({
@@ -1094,7 +1094,7 @@ test("a failed saved-project check cannot silently start a public conversation",
   ).toBeNull();
 });
 
-test("saved-project validation blocks premature project selection", async ({
+test("human support entry does not wait for saved project validation", async ({
   page,
 }) => {
   const id = "11111111-1111-4111-8111-111111111111";
@@ -1117,14 +1117,16 @@ test("saved-project validation blocks premature project selection", async ({
   await page.goto("/support");
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await expect.poll(() => Boolean(release)).toBe(true);
-  await expect(
-    page.getByRole("button", { name: "Choose a project", exact: true }),
-  ).toBeDisabled();
+  const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
+  await expect(dialog.getByRole("button", { name: "Choose a project", exact: true })).toHaveCount(0);
+  await dialog.getByRole("button", { name: /Request human support/ }).click();
+  await expect(dialog.getByRole("heading", { name: "Contact a person" })).toBeVisible();
   release?.();
   await expect(
     page.getByRole("button", { name: "Choose a project", exact: true }),
   ).toHaveCount(0);
   await expect(page.locator(".hs-support")).toHaveAttribute("data-scope", id);
+  await expect(dialog.getByRole("heading", { name: "Contact a person" })).toBeVisible();
 });
 
 for (const unreadStatus of [404, 200]) {
@@ -1199,6 +1201,8 @@ test("human support thread keeps ticket reference, replies, reopening and email 
     const input = route.request().postDataJSON();
     expect(input.conversation).toBe("attached-chat");
     expect(input.inbox_version).toBe(1);
+    expect(input).not.toHaveProperty("project_id");
+    expect(input).not.toHaveProperty("email");
     await route.fulfill({status:201, json:{ticket_id:id, reference, in_app:true, status:"open"}});
   });
   await page.route("**/api/support/human?**", async route => {
@@ -1247,12 +1251,12 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await widget.getByRole("button",{name:/Need a person.*Request human support/}).click();
   const attach = widget.getByRole("checkbox", { name: /Attach this conversation/ });
   await expect(attach).toBeChecked();
-  const optIn = widget.getByRole("checkbox", { name: /Also show this ticket/ });
-  await expect(optIn).not.toBeChecked();
+  await expect(widget.getByRole("checkbox", { name: /Also show this ticket/ })).toHaveCount(0);
+  await expect(widget.getByRole("textbox", { name: /Reply email/ })).toHaveCount(0);
   const originalViewport = page.viewportSize();
   for (const width of [1366, 390]) {
     await page.setViewportSize({ width, height: 768 });
-    for (const choice of [attach, optIn]) {
+    for (const choice of [attach]) {
       const layout = await choice.evaluate((control) => {
         const checkbox = control.getBoundingClientRect();
         const label = control.closest("label")!.getBoundingClientRect();
@@ -1269,9 +1273,8 @@ test("human support thread keeps ticket reference, replies, reopening and email 
     }
   }
   if (originalViewport) await page.setViewportSize(originalViewport);
-  await optIn.check();
   await widget.getByRole("textbox",{name:"Subject"}).fill("Delivery assistance");
-  await widget.getByRole("button",{name:"Create ticket"}).click();
+  await widget.getByRole("button",{name:"Start conversation"}).click();
   await expect(widget.getByText(reference,{exact:true})).toBeVisible();
   await expect(widget.getByText("We are investigating your issue.")).toBeVisible();
   await expect.poll(() => unread).toBe(false);
