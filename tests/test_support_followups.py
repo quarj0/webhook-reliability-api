@@ -54,12 +54,16 @@ class SupportFollowupTests(TestCase):
             "Would you like the steps for destination authentication?",
         )
         model.return_value = iter([("delta", "Check your destination authentication method.")])
-        self.assertIn("Check your destination authentication method", self.ask("Yeah.", conversation))
+        self.assertIn(
+            "Check your destination authentication method", self.ask("Yeah.", conversation)
+        )
         call = model.call_args.kwargs
         self.assertTrue(any("destination" in item["title"].lower() for item in call["references"]))
         self.assertEqual(call["messages"][-1]["content"], "Yeah.")
         self.assertIsNone(call["project_status"])
-        model.return_value = iter([("delta", "Compare the receiver and destination configuration.")])
+        model.return_value = iter([
+            ("delta", "Compare the receiver and destination configuration.")
+        ])
         self.assertIn("Compare the receiver", self.ask("It still doesn’t work.", conversation))
         self.assertTrue(model.call_args.kwargs["references"])
         self.assertFalse(SupportTicket.objects.exists())
