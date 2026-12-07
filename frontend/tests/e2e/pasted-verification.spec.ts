@@ -77,9 +77,9 @@ test("complete email code verifies once on typing or paste, and errors allow man
   await pasteCode(input, "07654321");
   expect(attempts).toHaveLength(3);
 
-  // Pending legacy challenges still work through the explicit Verify action.
-  await page.getByRole("button", { name: "My code includes letters" }).click();
-  await expect(input).toHaveAttribute("inputmode", "text");
+  // Pending legacy challenges can still finish without an extra keyboard switch.
+  await expect(page.getByRole("button", { name: "My code includes letters" })).toHaveCount(0);
+  await expect(input).toHaveAttribute("inputmode", "numeric");
   for (const box of await boxes.all()) await box.clear();
   await input.focus();
   await page.keyboard.type("ACDEF234");

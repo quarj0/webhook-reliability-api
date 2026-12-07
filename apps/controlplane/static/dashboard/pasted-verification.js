@@ -53,17 +53,6 @@ for (const input of document.querySelectorAll('[data-paste-verification]')) {
     };
     const fill = code => { cells.forEach((cell, i) => { cell.value = code[i]; }); };
     if (initial) fill(initial);
-    const mode = form.querySelector('[data-email-code-keyboard]');
-    if (mode) {
-      mode.hidden = false;
-      mode.addEventListener('click', () => {
-        const text = mode.getAttribute('aria-pressed') !== 'true';
-        mode.setAttribute('aria-pressed', String(text));
-        cells.forEach(cell => { cell.inputMode = text ? 'text' : 'numeric'; });
-        const next = cells.findIndex(cell => !cell.value);
-        focusCell(next === -1 ? 0 : next);
-      });
-    }
     cells.forEach((cell, index) => {
       cell.addEventListener('focus', () => cell.select());
       cell.addEventListener('input', event => {
