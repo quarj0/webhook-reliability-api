@@ -19,8 +19,12 @@ class ProductionReceiptTest(unittest.TestCase):
 
     def test_receipt_binds_registry_digest_to_revision_and_attempt(self):
         receipt = build_receipt(self.env, self.sha, "layers already exist\n" + self.result)
-        self.assertEqual(receipt["image"], "ghcr.io/quarj0/hookstride-production-django@" + self.digest)
-        self.assertEqual((receipt["revision"], receipt["run_id"], receipt["run_attempt"]), (self.sha, 17, 2))
+        self.assertEqual(
+            receipt["image"], "ghcr.io/quarj0/hookstride-production-django@" + self.digest
+        )
+        self.assertEqual(
+            (receipt["revision"], receipt["run_id"], receipt["run_attempt"]), (self.sha, 17, 2)
+        )
 
     def test_rejects_stale_checkout_forks_and_non_main_events(self):
         for key, value in [
