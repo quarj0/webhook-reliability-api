@@ -35,7 +35,10 @@ class GuestSupportTests(TestCase):
         body = response.json()
         self.assertNotIn("in_app", body)
         self.assertNotIn("guest_session", body)
-        return body["guest_ticket_id"]
+        ticket_id = body["guest_ticket_id"]
+        notice = SupportEmailOutbox.objects.get(ticket_id=ticket_id, kind="confirmation")
+        self.assertIn(f"/support/ticket?guest_ticket={ticket_id}", notice.body)
+        return ticket_id
 
     def endpoint(self, ticket_id):
         return f"/control/v1/support/guest/{ticket_id}/"
