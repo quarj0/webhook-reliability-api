@@ -679,6 +679,10 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 15px;
   }
+  /* Keep the steps and the full-width routing cards visually separate. */
+  #inbound-routing > :is(.steps, .info-card) + .info-card {
+    margin-block-start: clamp(12px, 2vw, 20px);
+  }
   .step {
     background: var(--panel);
     border: 1px solid var(--border);
