@@ -39,6 +39,13 @@ controller, host credentials, database gates, worker drainage, and rollout
 receipt are not provided by the candidate publisher. Do not attach the
 production Docker socket, proxy, or database to the CI runner.
 
+The read-only validator in `scripts/ops/production_candidate_admission.py`
+checks the exact main revision, workflow, run, Docker rehearsal, and artifact
+digest. The host integration must retrieve metadata from the authenticated
+GitHub API itself, including jobs from the exact attempt endpoint and archive
+metadata from the same run. It must not trust uploaded copies of that
+metadata. This validator does not hold host credentials or change routes.
+
 ## Commissioning and rollback
 
 1. Keep normal Compose redeployment fenced. Establish a separate private API
