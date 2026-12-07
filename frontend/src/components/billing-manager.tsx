@@ -1,6 +1,7 @@
 "use client";
 
 import toast from "react-hot-toast";
+import { UsdSandboxCheckout, useUsdCheckout } from "@/components/usd-sandbox-checkout";
 import {
   CurrencyControls,
   CurrencySettlementNote,
@@ -120,6 +121,7 @@ function BillingManagerContent({
     return () => window.removeEventListener("pageshow", refreshAfterCheckout);
   }, [checkoutReturnKey, router]);
   const base = "/api/control/projects/" + projectId + "/billing";
+  const usdCheckout = useUsdCheckout(base);
   const planCode = initial.subscription.plan_code;
   const credits = initial.subscription.flex_credits;
   const subscription = initial.subscription;
@@ -185,7 +187,7 @@ function BillingManagerContent({
     return parsed;
   }
   async function checkout(plan: string) {
-    if (busy || checkoutPending.current || renewalPending || quoteStale || !quoteVerified) return;
+    if (usdCheckout.state !== "legacy" || busy || checkoutPending.current || renewalPending || quoteStale || !quoteVerified) return;
     if (activeTeam && (plan === "team" || plan === "flex")) return;
     const offer = initial.plans[plan];
     if (!offer) return;
@@ -554,6 +556,19 @@ function BillingManagerContent({
           <CurrencyControls />
           <CurrencySettlementNote className="billing-currency-note" />
         </div>
+        {usdCheckout.state === "checking" && <p role="status">Checking checkout availability…</p>}
+        {usdCheckout.state === "unavailable" && <p role="status">Checkout availability could not be verified. Reload billing to retry.</p>}
+        {usdCheckout.state === "sandbox" ? (
+          <UsdSandboxCheckout
+            key={projectId}
+            base={base}
+            offers={usdCheckout.offers}
+            activeTeam={activeTeam}
+            flexCreditsRemain={planCode === "flex" && credits > 0}
+            blocked={busy || renewalPending || paidCheckoutUnknown}
+            checkoutReturnKey={checkoutReturnKey}
+          />
+        ) : <>
         {(!quoteVerified || quoteStale) && <p role="status" className="workspace-muted">Plan checkout is unavailable until the current price can be verified. <button type="button" className="workspace-button workspace-button-alt" onClick={() => window.location.reload()}>Reload billing</button></p>}
         <div
           className="workspace-plan-grid billing-plan-options"
@@ -621,7 +636,7 @@ function BillingManagerContent({
                   <button
                     type="button"
                     className="workspace-button"
-                    disabled={busy || renewalPending || quoteStale || !quoteVerified || (code === "team" && activeTeam)}
+                    disabled={usdCheckout.state !== "legacy" || busy || renewalPending || quoteStale || !quoteVerified || (code === "team" && activeTeam)}
                     onClick={() => void checkout(code)}
                   >
                     {code === "team" && activeTeam
@@ -639,6 +654,7 @@ function BillingManagerContent({
             </article>
           ))}
         </div>
+        </>}
         <p className="workspace-muted">
           By continuing, you agree to the{" "}
           <Link href="/billing-policy" className="underline">Billing and Refund Policy</Link>

@@ -895,6 +895,79 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   }, originalBillingTheme);
   await page.setViewportSize({ width: 1440, height: 1000 });
 
+
+  // Exercise the signed-in USD sandbox UI with browser mocks, never real Paystack.
+  const attribution = "https://www.exchangerate-api.com";
+  const flexOffers = [299, 599, 899, 1199].map((list_amount_minor, index) => ({
+    plan_code: "flex", flex_bundles: index + 1, list_amount_minor,
+    list_currency: "USD", credits_per_purchase: 25_000 * (index + 1),
+    monthly_event_quota: null,
+  }));
+  const teamOffer = {
+    plan_code: "team", flex_bundles: 1, list_amount_minor: 1699,
+    list_currency: "USD", credits_per_purchase: 0, monthly_event_quota: 250_000,
+  };
+  const quoteId = "11111111-1111-4111-8111-111111111111";
+  let quoteBody: unknown;
+  let sandboxConfirmationBody: unknown;
+  let stale = true;
+  await page.route("**/billing/usd-quote", async route => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        json: { offers: [...flexOffers, teamOffer], settlement_currency: "GHS",
+          auto_renew: false, rates_attribution_url: attribution },
+      });
+    } else {
+      quoteBody = route.request().postDataJSON();
+      await route.fulfill({
+        status: 201,
+        json: { ...flexOffers[3], quote_id: quoteId, currency: "GHS", amount_minor: 15742,
+          rates_attribution_url: attribution, expires_at: new Date(Date.now() + 540_000).toISOString() },
+      });
+    }
+  });
+  await page.route("**/billing/usd-checkout", async route => {
+    sandboxConfirmationBody = route.request().postDataJSON();
+    if (stale) {
+      await route.fulfill({ status: 409, json: { detail: "Expired" } });
+    } else {
+      await route.fulfill({ status: 201, json: {
+        authorization_url: "https://checkout.paystack.com/hookstride-fixture", reference: "test-reference",
+      } });
+    }
+  });
+  await page.route("https://checkout.paystack.com/**", route => route.fulfill({
+    contentType: "text/html", body: "<p>Mock Paystack test page</p>",
+  }));
+  const billingPage = page.url();
+  await page.reload();
+  const sandbox = page.getByLabel("USD test checkout");
+  await expect(sandbox).toBeVisible();
+  await expect(sandbox.getByText(/Paystack test mode/)).toBeVisible();
+  await expect(sandbox.getByText(/USD\s*16\.99/)).toBeVisible();
+  await expect(sandbox.getByRole("checkbox")).toHaveCount(0);
+  await sandbox.getByRole("combobox", { name: "Credits to buy" }).selectOption("4");
+  await sandbox.getByRole("button", { name: "Get Flex quote" }).click();
+  const review = page.getByRole("region", { name: "Review checkout quote" });
+  await expect(review).toContainText(/USD\s*11\.99/);
+  await expect(review).toContainText(/GHS\s*157\.42/);
+  await expect(review.getByText(/Quote expires/)).toBeVisible();
+  await expect(review.getByRole("link", { name: "Rates by ExchangeRate-API" })).toHaveAttribute("href", attribution);
+  expect(quoteBody).toEqual({ plan_code: "flex", flex_bundles: 4 });
+  expect(sandboxConfirmationBody).toBeUndefined();
+  await review.getByRole("button", { name: "Confirm and continue to Paystack" }).click();
+  await expect(sandbox.getByText("The quote changed or expired. Request and review a new quote.")).toBeVisible();
+  await expect(review).toHaveCount(0);
+  expect(sandboxConfirmationBody).toEqual({ quote_id: quoteId });
+  stale = false;
+  await sandbox.getByRole("button", { name: "Get Flex quote" }).click();
+  await review.getByRole("button", { name: "Confirm and continue to Paystack" }).click();
+  await expect(page.getByText("Mock Paystack test page")).toBeVisible();
+  await page.unroute("**/billing/usd-quote");
+  await page.unroute("**/billing/usd-checkout");
+  await page.unroute("https://checkout.paystack.com/**");
+  await page.goto(billingPage);
+
   await page.getByRole("link", { name: "Team", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Team & permissions" }),

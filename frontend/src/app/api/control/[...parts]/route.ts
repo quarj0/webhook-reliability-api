@@ -22,7 +22,7 @@ const allowed = [
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/resend/$", "i"),
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/revoke/$", "i"),
   /^workspaces\/invitations\/accept\/$/,
-  new RegExp("^projects/" + uuid + "/billing/(checkout|flex-checkout|verify)/$", "i"),
+  new RegExp("^projects/" + uuid + "/billing/(checkout|flex-checkout|verify|usd-quote|usd-checkout)/$", "i"),
   new RegExp(
     "^projects/" +
       uuid +
@@ -134,6 +134,18 @@ export async function GET(
   const reply = (data: unknown, status: number) => NextResponse.json(data, {
     status, headers: { "Cache-Control": "private, no-store" },
   });
+  if (parts.length === 4 && parts[0] === "projects" && validId(parts[1]) &&
+      parts[2] === "billing" && parts[3] === "usd-quote") {
+    const token = await sessionToken();
+    if (!token) return reply({ detail: "Not authenticated." }, 401);
+    const result = await boundedBackendRead(
+      signal => djangoFetch("/control/v1/" + parts.join("/") + "/", { signal }, token),
+      response => response.json(), 5000,
+    );
+    if (!result?.ok) return reply({ detail: "USD checkout unavailable." },
+      result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
+    return reply(result.data, 200);
+  }
   // Only expose the optional capacity snapshot, not arbitrary upstream list data.
   if (parts.length === 4 && parts[0] === "projects" && validId(parts[1]) &&
       parts[2] === "incoming" && ["sources", "routes", "bindings", "registration-keys"].includes(parts[3])) {
