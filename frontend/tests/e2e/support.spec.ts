@@ -208,7 +208,7 @@ test("visitors can create a human escalation without sharing a bearer token", as
   await page.goto("/support");
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page
-    .getByRole("button", { name: /Need a person.*Request human support/ })
+    .getByRole("button", { name: "Talk to a human" })
     .click();
   await page
     .getByRole("combobox", { name: "Category" })
@@ -224,6 +224,7 @@ test("visitors can create a human escalation without sharing a bearer token", as
     .fill("The payment was completed but my status did not update.");
   await page.getByRole("button", { name: "Create ticket" }).click();
   await expect(page.getByText("HS-123456789ABC")).toBeVisible();
+  await expect(page.getByText("No agent has joined this chat.", { exact: false })).toBeVisible();
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
@@ -619,7 +620,14 @@ test("support opens with keyboard focus, keeps narrow controls in view and resto
   await expect(dialog.getByRole("log", { name: "Support conversation" })).toBeVisible();
   await expect(dialog.getByRole("textbox", { name: "Your support question" })).toBeInViewport();
   const options = dialog.getByRole("group", { name: "More support options" });
-  await expect(options.getByRole("button", { name: /Request human support/ })).toBeInViewport();
+  await expect(options.getByRole("button", { name: "Talk to a human" })).toBeInViewport();
+  await dialog.getByRole("button", { name: "Conversation history" }).press("Enter");
+  await expect(dialog.getByLabel("Conversation history", { exact: true })).toBeVisible();
+  const handoff = options.getByRole("button", { name: "Talk to a human" });
+  await expect(handoff).toBeInViewport();
+  await handoff.press("Enter");
+  await expect(dialog.getByRole("heading", { name: "Contact a person" })).toBeFocused();
+  await expect(dialog.getByText("This sends a support request rather than starting a live chat.", { exact: false })).toBeVisible();
   const bounds = await dialog.boundingBox();
   expect(bounds).not.toBeNull();
   expect(bounds!.x).toBeGreaterThanOrEqual(0);
@@ -638,7 +646,7 @@ test("human support request starts blank and retains guest details after a faile
   await page.goto("/support");
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
-  await dialog.getByRole("button", { name: /Request human support/ }).click();
+  await dialog.getByRole("button", { name: "Talk to a human" }).click();
   const subject = dialog.getByRole("textbox", { name: "Subject" });
   const details = dialog.getByRole("textbox", { name: "Details" });
   await expect(subject).toHaveValue("");
@@ -671,7 +679,7 @@ test("human support respects clearing the conversation attachment option", async
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
   await expect(dialog.getByText("My webhook timed out.")).toBeVisible();
-  await dialog.getByRole("button", { name: /Request human support/ }).click();
+  await dialog.getByRole("button", { name: "Talk to a human" }).click();
   const attach = dialog.getByRole("checkbox", { name: /Attach this conversation/ });
   await expect(attach).toBeChecked();
   await attach.uncheck();
@@ -1119,7 +1127,7 @@ test("human support entry does not wait for saved project validation", async ({
   await expect.poll(() => Boolean(release)).toBe(true);
   const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
   await expect(dialog.getByRole("button", { name: "Choose a project", exact: true })).toHaveCount(0);
-  await dialog.getByRole("button", { name: /Request human support/ }).click();
+  await dialog.getByRole("button", { name: "Talk to a human" }).click();
   await expect(dialog.getByRole("heading", { name: "Contact a person" })).toBeVisible();
   release?.();
   await expect(
@@ -1164,7 +1172,7 @@ for (const unreadStatus of [404, 200]) {
     const widget = page.getByRole("dialog", { name: "Hookstride Support" });
     await expect(widget.getByText("A delivery failed.")).toBeVisible();
     await expect(widget.getByRole("button", { name: /My support tickets/ })).toHaveCount(0);
-    await widget.getByRole("button", { name: /Request human support/ }).click();
+    await widget.getByRole("button", { name: "Talk to a human" }).click();
     await widget.getByRole("textbox", { name: "Subject" }).fill("Delivery assistance");
     await widget.getByRole("button", { name: "Create ticket" }).click();
     await expect(widget.getByText(reference, { exact: true })).toBeVisible();
@@ -1248,7 +1256,7 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   const widget = page.getByRole("dialog", { name: "Hookstride Support" });
   await expect(widget.getByText("My delivery failed.")).toBeVisible();
   await expect(widget.getByRole("button", { name: /My support tickets/ })).toBeVisible();
-  await widget.getByRole("button",{name:/Need a person.*Request human support/}).click();
+  await widget.getByRole("button",{name:"Talk to a human"}).click();
   const attach = widget.getByRole("checkbox", { name: /Attach this conversation/ });
   await expect(attach).toBeChecked();
   await expect(widget.getByRole("checkbox", { name: /Also show this ticket/ })).toHaveCount(0);
@@ -1347,7 +1355,7 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await authLoss;
   await expect(widget.getByRole("link", { name: "support@hookstride.com" })).toHaveCount(0);
   await expect(widget.getByRole("button", { name: /My support tickets/ })).toHaveCount(0);
-  await expect(widget.getByRole("button", { name: /Request human support/ })).toBeVisible();
+  await expect(widget.getByRole("button", { name: "Talk to a human" })).toBeVisible();
 });
 
 test("support ignores legacy management suggestions and offers human help", async ({page}) => {
@@ -1376,7 +1384,7 @@ test("support ignores legacy management suggestions and offers human help", asyn
   await panel.getByRole("button", {name: "Send question"}).click();
   await expect(panel).toContainText("Open Destinations in your project dashboard.");
   await expect(panel.getByRole("button", {name: /Project assistance|Add destination|Review destination setup/})).toHaveCount(0);
-  await panel.getByRole("button", {name: /Request human support/}).click();
+  await panel.getByRole("button", {name: "Talk to a human"}).click();
   await expect(panel.getByRole("button", {name: "Create ticket"})).toBeVisible();
   expect(writes).toBe(0);
 });
