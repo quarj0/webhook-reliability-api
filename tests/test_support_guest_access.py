@@ -7,13 +7,14 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.support.mail import StaleGuestNotice, support_mail_payload
 from apps.support.models import SupportEmailOutbox, SupportGuestAccess, SupportTicketNote
 
 
+@override_settings(SUPPORT_EMAIL_FROM="Hookstride Support <support@example.test>")
 class GuestSupportTests(TestCase):
     def setUp(self):
         cache.clear()
