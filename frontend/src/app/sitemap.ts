@@ -3,6 +3,9 @@ import type { MetadataRoute } from "next";
 const siteOrigin = "https://hookstride.com";
 const publicPaths = [
   "/",
+  "/compare",
+  "/compare/hookdeck",
+  "/compare/svix",
   "/docs",
   "/docs/reference",
   "/how-it-works",
