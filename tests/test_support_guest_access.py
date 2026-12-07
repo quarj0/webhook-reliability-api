@@ -75,11 +75,26 @@ class GuestSupportTests(TestCase):
         auth = {"HTTP_AUTHORIZATION": "SupportGuest " + session}
         thread = self.client.get(url, **auth)
         self.assertEqual(thread.status_code, 200)
-        self.assertTrue(thread.json()["reply_by_email"])
+        self.assertTrue(thread.json()["can_reply"])
         self.assertEqual(
             [row["content"] for row in thread.json()["messages"]], ["Here is the next step."],
         )
-        self.assertEqual(self.client.get(self.endpoint(self.create_guest()), **auth).status_code, 404)
+        reply = self.client.post(url, {
+            "message": "Thanks. Please let me know what happens next.",
+            "version": thread.json()["updated_at"],
+        }, content_type="application/json", **auth)
+        self.assertEqual(reply.status_code, 201)
+        note = ticket.notes.get(guest_author=True)
+        self.assertIsNone(note.author_id)
+        self.assertTrue(note.is_public and note.is_customer)
+        self.assertEqual(self.client.post(url, {
+            "message": "Do not duplicate this reply.", "version": thread.json()["updated_at"],
+        }, content_type="application/json", **auth).status_code, 409)
+        other = self.endpoint(self.create_guest())
+        self.assertEqual(self.client.get(other, **auth).status_code, 404)
+        self.assertEqual(self.client.post(other, {
+            "message": "Wrong ticket.", "version": reply.json()["updated_at"],
+        }, content_type="application/json", **auth).status_code, 404)
         self.assertIn(
             self.client.get("/control/v1/support/human/", **auth).status_code, (401, 403),
         )
