@@ -1,4 +1,9 @@
 // Public display only. An authenticated project checkout still supplies its own quote.
+export const DEV_PRICING_HOST = "hookstride-dev.quarjoba.workers.dev";
+// Mirrors apps/billing/usd_pricing.py for public dev display only.
+// An authenticated sandbox quote is always authoritative at checkout.
+export const DEV_USD_LIST_CENTS = { flex: 299, team: 1699 } as const;
+
 export type PublicBillingCatalog = {
   schema_version: 1;
   currency: "GHS";
@@ -15,6 +20,12 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function positive(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+// Only the first-party relay adds display_basis; the backend parser never
+// serializes it from the upstream response.
+export function requestsDevUsdList(input: unknown): boolean {
+  return record(input)?.display_basis === "dev-usd-sandbox";
 }
 
 export function parsePublicBillingCatalog(input: unknown): PublicBillingCatalog | null {
