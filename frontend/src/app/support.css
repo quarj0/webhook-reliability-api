@@ -216,3 +216,11 @@
 .hs-customer-announcements { display: grid; gap: 8px; margin-block-end: 16px; }
 .hs-customer-announcement { border: 1px solid currentColor; border-radius: 8px; padding: 12px; overflow-wrap: anywhere; }
 .hs-customer-announcement p { margin-block: 4px 0; white-space: pre-wrap; }
+
+.hs-support .hs-support-ticket-form label.hs-support-checkbox {
+  flex-direction: row; align-items: center; gap: 10px; min-height: 44px; cursor: pointer;
+}
+.hs-support .hs-support-ticket-form label.hs-support-checkbox > input[type="checkbox"] {
+  appearance: auto; flex: none; width: 18px; height: 18px; min-height: 0;
+  margin: 0; padding: 0; accent-color: #15784e;
+}
