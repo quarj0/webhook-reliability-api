@@ -49,21 +49,24 @@ def routes(active):
         name: {"rule": f"Host(`{name}.rehearsal.test`)", "service": color, "middlewares": [color]}
         for name, color in (("blue", "blue"), ("green", "green"), ("cutover", active))
     }
+    # JSON flow syntax is valid YAML; Traefik only loads YAML/TOML extensions.
     # A temporary file outside the watched directory prevents intermediate reads.
     tmp = base / "next.json"
     tmp.write_text(json.dumps({"http": {"routers": routers, "services": services, "middlewares": middlewares}}))
-    os.replace(tmp, base / "traefik" / "routes.json")
+    os.replace(tmp, base / "traefik" / "routes.yaml")
 
 
 def wait_ready(slot, host=routed_host):
+    last = None
     for _ in range(100):
         try:
-            if request("/ready/", host=host)[:2] == (200, slot):
+            last = request("/ready/", host=host)[:2]
+            if last == (200, slot):
                 return
-        except OSError:
-            pass
+        except OSError as exc:
+            last = type(exc).__name__
         time.sleep(0.25)
-    raise AssertionError(f"{slot} did not become ready through Traefik")
+    raise AssertionError(f"{slot} did not become ready through Traefik: {last}")
 
 
 def signed_event(event_type, count, slot):
