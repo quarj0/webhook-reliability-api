@@ -8,7 +8,8 @@ docker network create qa-net >/dev/null
 secret="$(openssl rand -hex 32)"
 password="$(openssl rand -hex 24)"
 source_key="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32) + "=")')"
-for item in "$secret" "$password" "$source_key"; do echo "::add-mask::$item"; done
+signing_key="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32) + "=")')"
+for item in "$secret" "$password" "$source_key" "$signing_key"; do echo "::add-mask::$item"; done
 docker run -d --name qa-postgres --network qa-net -e POSTGRES_USER=fixture -e POSTGRES_DB=fixture -e POSTGRES_PASSWORD="$password" postgres:18 >/dev/null
 docker run -d --name qa-redis --network qa-net redis:7-alpine >/dev/null
 for _ in {1..60}; do
@@ -28,6 +29,8 @@ CELERY_BROKER_URL=redis://qa-redis:6379/0
 CELERY_RESULT_BACKEND=redis://qa-redis:6379/1
 WEBHOOK_INGRESS_ENABLED=1
 WEBHOOK_INGRESS_ENCRYPTION_KEY=$source_key
+WEBHOOK_SIGNING_KEYS={"k1":"$signing_key"}
+WEBHOOK_SIGNING_ACTIVE_KEY_ID=k1
 EOF
 docker run --rm --network qa-net --env-file "$base/app-env" hookstride-rehearsal:blue python manage.py migrate --noinput
 docker run -d --name qa-blue --network qa-net --env-file "$base/app-env" hookstride-rehearsal:blue >/dev/null
