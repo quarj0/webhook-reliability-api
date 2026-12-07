@@ -7,7 +7,7 @@ const freeFeatures = [
   "Outbound fan-out where enabled",
   "Delivery logs, individual attempts and project delivery analytics",
   "Dead-letter handling (DLQ): inspect and manually replay retained failures one at a time. This is not a separate queue.",
-  "Permanent-failure email alerts for verified workspace owners, where email is configured",
+  "Email alerts for permanent failures for verified workspace owners when email delivery is configured",
   "Incoming signature verification and event or reference routing where incoming connections are enabled",
   "Destination authentication and payload transformations where supported by the destination",
 ] as const;
@@ -22,7 +22,7 @@ const planContent = {
     allowance: "10,000 prepaid event credits",
     terms: "Unused active credits carry forward. No automatic payment renewal.",
     inherits: "Everything in Free, plus",
-    features: ["Additional projects", "Invite teammates and assign workspace roles", "30 days of terminal delivery history"],
+    features: ["Additional projects", "Team invitations and workspace roles", "30 days of terminal delivery history"],
   },
   team: {
     allowance: "100,000 event units / 30-day period",
