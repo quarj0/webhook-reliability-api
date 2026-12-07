@@ -639,6 +639,7 @@ class TicketInput(serializers.Serializer):
     conversation = serializers.CharField(required=False, max_length=500)
     website = serializers.CharField(required=False, allow_blank=True)
     inbox_version = serializers.ChoiceField(choices=[HUMAN_INBOX_VERSION], required=False)
+    guest_portal = serializers.BooleanField(required=False, default=False)
 
     def validate_subject(self, value):
         return safe_text(value)
@@ -660,6 +661,7 @@ class SupportTicketView(APIView):
         use_inbox = (
             request.user.is_authenticated and data.get("inbox_version") == HUMAN_INBOX_VERSION
         )
+        wants_guest = data["guest_portal"] and not request.user.is_authenticated
         # Honeypot responses never create tickets or send mail.
         if data.get("website"):
             return Response({"detail": "Request received."}, status=202)
@@ -716,12 +718,24 @@ class SupportTicketView(APIView):
                     else SupportTicket.Priority.NORMAL
                 ),
             )
+            confirmation = (
+                "We received your request. Reference: " + ticket.reference
+                + "\nOur team will review it. Please do not share secret credentials."
+            )
+            if wants_guest:
+                from .guest_credentials import email_binding
+                from .models import SupportGuestAccess
+
+                SupportGuestAccess.objects.create(ticket=ticket, email_digest=email_binding(email))
+                origin = (settings.HOOKSTRIDE_FRONTEND_ORIGIN or "https://hookstride.com").rstrip("/")
+                confirmation += (
+                    "\n\nTo open your ticket, verify your email at "
+                    f"{origin}/support/ticket?guest_ticket={ticket.pk}"
+                )
             # The DB outbox survives broker or Resend failures.
             new_notification(
-                ticket, "confirmation", email,
-                "Hookstride support " + ticket.reference,
-                "We received your request. Reference: " + ticket.reference
-                + "\nOur team will review it. Please do not share secret credentials.",
+                ticket, "confirmation", email, "Hookstride support " + ticket.reference,
+                confirmation,
             )
             if settings.SUPPORT_NOTIFICATION_EMAIL:
                 new_notification(
@@ -734,7 +748,8 @@ class SupportTicketView(APIView):
             transaction.on_commit(enqueue_notifications)
         result = Response(
             {"reference": ticket.reference, "status": ticket.status,
-             **({"ticket_id": str(ticket.pk), "in_app": True} if ticket.in_app else {})},
+             **({"ticket_id": str(ticket.pk), "in_app": True} if ticket.in_app else {}),
+             **({"guest_ticket_id": str(ticket.pk)} if wants_guest else {})},
             status=status.HTTP_201_CREATED,
         )
         result["Cache-Control"] = "no-store"
