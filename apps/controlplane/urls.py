@@ -62,6 +62,7 @@ from apps.security.account_security_api import (
     RecoveryCodeRotationView,
 )
 from apps.security.google_api import GoogleTokenView
+from apps.support.guest import GuestSupportStartView, GuestSupportThreadView, GuestSupportVerifyView
 from apps.security.mfa_api import (
     MFACompleteView,
     MFAEnrollmentDeferView,
@@ -199,6 +200,9 @@ urlpatterns = [
     path("support/feedback/", SupportFeedbackView.as_view(), name="support-feedback"),
     path("support/tickets/", SupportTicketView.as_view(), name="support-tickets"),
     path("support/human/", CustomerHumanView.as_view(), name="support-human-list"),
+    path("support/guest/<uuid:ticket_id>/", GuestSupportThreadView.as_view()),
+    path("support/guest/<uuid:ticket_id>/start/", GuestSupportStartView.as_view()),
+    path("support/guest/<uuid:ticket_id>/verify/", GuestSupportVerifyView.as_view()),
     path("support/announcements/", CustomerAnnouncementsView.as_view()),
     path(
         "support/human/<uuid:ticket_id>/", CustomerHumanView.as_view(), name="support-human-detail"
