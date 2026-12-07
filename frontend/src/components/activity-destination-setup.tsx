@@ -10,9 +10,11 @@ import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 export function ActivityDestinationSetup({
   projectId,
   reachabilityRequired,
+  reachabilityAvailable,
 }: {
   projectId: string;
   reachabilityRequired?: boolean;
+  reachabilityAvailable?: boolean;
 }) {
   const [creating, setCreating] = useState(false);
   const [secret, setSecret] = useState("");
@@ -41,6 +43,7 @@ export function ActivityDestinationSetup({
         <DestinationCreateForm
           projectId={projectId}
           reachabilityRequired={reachabilityRequired}
+          reachabilityAvailable={reachabilityAvailable}
           onCancel={close}
           onCreated={(destination, signingSecret) => {
             close();

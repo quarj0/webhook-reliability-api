@@ -30,12 +30,14 @@ export function DestinationManager({
   initial,
   canManage,
   reachabilityRequired,
+  reachabilityAvailable,
   apiOrigin,
 }: {
   projectId: string;
   initial: Destination[];
   canManage: boolean;
   reachabilityRequired?: boolean;
+  reachabilityAvailable?: boolean;
   apiOrigin: string | null;
 }) {
   const [items, setItems] = useState(initial);
@@ -199,6 +201,7 @@ export function DestinationManager({
         <DestinationCreateForm
           projectId={projectId}
           reachabilityRequired={reachabilityRequired}
+          reachabilityAvailable={reachabilityAvailable}
           onCreated={(destination, signingSecret) => {
             setTesting(destination);
             setItems((previous) => [destination, ...previous]);

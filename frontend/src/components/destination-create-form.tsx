@@ -46,12 +46,14 @@ function errorMessage(body: Feedback, fallback: string) {
 
 export function DestinationCreateForm({
   projectId,
-  reachabilityRequired,
+  reachabilityRequired = false,
+  reachabilityAvailable = false,
   onCreated,
   onCancel,
 }: {
   projectId: string;
   reachabilityRequired?: boolean;
+  reachabilityAvailable?: boolean;
   onCreated: (destination: Destination, signingSecret: string) => void;
   onCancel?: () => void;
 }) {
@@ -70,8 +72,10 @@ export function DestinationCreateForm({
   const base = "/api/projects/" + projectId + "/destinations";
   const probeEndpoint = base + "/reachability";
   const receiverURL = url.trim();
+  // Legacy projects explicitly requiring proof still use their existing check.
+  const showLiveCheck = reachabilityAvailable || reachabilityRequired;
   const probeURL =
-    reachabilityRequired && mode === "https" && isHTTPSReceiverURL(receiverURL)
+    showLiveCheck && mode === "https" && isHTTPSReceiverURL(receiverURL)
       ? receiverURL
       : "";
   const feedback =
@@ -299,7 +303,7 @@ export function DestinationCreateForm({
                 maxLength={500}
                 value={url}
                 aria-describedby={
-                  reachabilityRequired ? probeStatusId : undefined
+                  showLiveCheck ? probeStatusId : undefined
                 }
                 onChange={(event) => {
                   const nextURL = event.target.value;
@@ -324,10 +328,14 @@ export function DestinationCreateForm({
                 </span>
               )}
             </span>
-            {reachabilityRequired && (
+            {showLiveCheck && (
               <div className="destination-url-status workspace-muted">
                 <span id={probeStatusId} role="status">
-                  {checking ? "Checking URL…" : feedback?.message}
+                  {checking
+                    ? "Checking URL…"
+                    : feedback && !feedback.reachable && !reachabilityRequired
+                      ? feedback.message + " You can still save and send a signed test."
+                      : feedback?.message}
                 </span>
                 {feedback && !feedback.reachable && (
                   <button
@@ -357,7 +365,6 @@ export function DestinationCreateForm({
               type="submit"
               disabled={
                 busy ||
-                checking ||
                 !hydrated ||
                 (reachabilityRequired && !feedback?.reachable)
               }
