@@ -15,7 +15,7 @@ from apps.billing.usd_pricing import (
 
 @pytest.mark.parametrize(
     ("code", "bundles", "usd_cents", "pesewas"),
-    [("flex", 1, 299, 3558), ("flex", 2, 598, 7117), ("team", 1, 1699, 20220)],
+    [("flex", 1, 299, 3558), ("flex", 2, 599, 7129), ("team", 1, 1699, 20220)],
 )
 def test_quote_uses_fixed_usd_price_and_rounds_the_order_once(code, bundles, usd_cents, pesewas):
     rate = Decimal("11.901")
@@ -57,7 +57,8 @@ def test_usd_offers_preserve_flex_quantity_and_team_entitlements():
     assert len(flex) == 20
     assert all(offer.list_currency == "USD" for offer in (*flex, team))
     assert [offer.bundles for offer in flex] == list(range(1, 21))
-    assert [offer.list_amount_minor for offer in flex] == [299 * n for n in range(1, 21)]
+    assert [offer.list_amount_minor for offer in flex[:4]] == [299, 599, 899, 1199]
+    assert [offer.list_amount_minor for offer in flex] == [300 * n - 1 for n in range(1, 21)]
     assert [offer.credits_per_purchase for offer in flex] == [25_000 * n for n in range(1, 21)]
     assert (team.list_amount_minor, team.monthly_event_quota) == (1699, 250_000)
 
@@ -72,7 +73,7 @@ def test_quote_offer_uses_preserved_list_price_and_rejects_stale_or_changed_term
     pack = configured_offers()[3]
     observation = RateObservation(Decimal("11.901"), now - timedelta(hours=3))
     quote = quote_offer(pack, observation, now=now)
-    assert (quote.list_amount_minor, quote.amount_minor, quote.currency) == (1196, 14234, "GHS")
+    assert (quote.list_amount_minor, quote.amount_minor, quote.currency) == (1199, 14269, "GHS")
     with pytest.raises(ValueError, match="offer changed"):
         quote_offer(replace(pack, list_amount_minor=299), observation, now=now)
     for offset in (timedelta(seconds=1), -timedelta(hours=37)):

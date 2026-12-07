@@ -6,7 +6,8 @@ from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from .purchase_terms import FLEX_MAX_BUNDLES_PER_CHECKOUT
 
-FLEX_BUNDLE_USD_CENTS = 299
+FLEX_FIRST_BUNDLE_USD_CENTS = 299
+FLEX_ADDITIONAL_BUNDLE_USD_CENTS = 300
 TEAM_PERIOD_USD_CENTS = 1699
 
 # Keep the same signed integer ceiling as the payment and grant ledgers.
@@ -26,7 +27,7 @@ def _list_price(plan_code: str, bundles: int) -> int:
     if type(bundles) is not int or not 1 <= bundles <= FLEX_MAX_BUNDLES_PER_CHECKOUT:
         raise ValueError("Invalid bundle quantity.")
     if plan_code == "flex":
-        return FLEX_BUNDLE_USD_CENTS * bundles
+        return FLEX_FIRST_BUNDLE_USD_CENTS + FLEX_ADDITIONAL_BUNDLE_USD_CENTS * (bundles - 1)
     if plan_code == "team" and bundles == 1:
         return TEAM_PERIOD_USD_CENTS
     raise ValueError("Unsupported USD-priced checkout.")
