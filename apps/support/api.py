@@ -45,6 +45,7 @@ from .conversation_assistance import (
 from .diagnostics import (
     DIAGNOSTICS_UNAVAILABLE_REPLY,
     classify_delivery_attempt,
+    diagnostic_intent_text,
     diagnostic_summary,
     infer_diagnostic_project,
     is_diagnostics_question,
@@ -453,7 +454,7 @@ class SupportChatView(APIView):
         )
         from apps.support.billing_context import verified_read_reply
         billing_read = (
-            verified_read_reply(question, project, request.user)
+            verified_read_reply(diagnostic_intent_text(question), project, request.user)
             if not blocked and not summary_mode and request.user.is_authenticated else None
         )
         handoff = (
