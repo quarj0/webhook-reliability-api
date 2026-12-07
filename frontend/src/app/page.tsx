@@ -320,6 +320,7 @@ export default function HomePage() {
                 <p>
                   Route verified incoming events by configured rules or send
                   application events to multiple destinations with fan-out.
+                  Flex and Team can combine conditions on eligible sources.
                 </p>
               </article>
               <article className="feature">

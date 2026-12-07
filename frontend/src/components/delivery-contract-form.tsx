@@ -1,6 +1,7 @@
 "use client";
 
 import toast from "react-hot-toast";
+import { DeliveryPayloadPreview } from "@/components/delivery-payload-preview";
 
 import { FormEvent, useState } from "react";
 
@@ -161,6 +162,7 @@ export function DeliveryContractForm({
           </button>
         </div>
       </form>
+      <DeliveryPayloadPreview projectId={projectId} format={format} mapping={mapping} />
     </section>
   );
 }

@@ -968,6 +968,26 @@ export default async function DocsPage() {
                 Register an application reference →
               </a>
             </div>
+            <div className="info-card" id="advanced-routing">
+              <h3>Advanced routing conditions</h3>
+              <p>
+                Flex and Team can combine up to five typed conditions on eligible
+                rule-based sources. The event type must match the rule&apos;s event
+                pattern. Choose <code>all</code> to require every condition or{" "}
+                <code>any</code> to require at least one.
+              </p>
+              <p>
+                Use <code>eq</code> for exact scalar equality and <code>exists</code>{" "}
+                to check whether a field is present, even when its value is null.
+                Use dotted object paths. The number <code>42</code> and the string{" "}
+                <code>&quot;42&quot;</code> are different values.
+              </p>
+              <p>
+                Open Connections and create a route on an eligible source. If
+                advanced conditions aren&apos;t offered, use the routing options
+                shown for that source.
+              </p>
+            </div>
           </section>
           <section className="doc-section" id="destination-payload-format">
             <SectionHead kicker="DELIVERY FORMATS" title="Choose a destination payload format">
@@ -984,6 +1004,11 @@ export default async function DocsPage() {
                 Verify the Hookstride signature against the exact bytes your
                 receiver gets, using that destination’s signing secret. Do not
                 verify an outgoing delivery with the upstream provider’s secret.
+              </p>
+              <p>
+                Where Preview payload is available in Delivery settings, enter
+                sample JSON to inspect the output without saving your settings
+                or sending a webhook.
               </p>
               <p>
                 If Delivery settings does not offer a format, use the standard

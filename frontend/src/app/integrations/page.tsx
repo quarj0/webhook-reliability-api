@@ -148,6 +148,15 @@ export default function IntegrationsPage() {
                 </p>
               </div>
               <div>
+                <h3>Advanced routing conditions</h3>
+                <p>
+                  Flex and Team can combine typed JSON equality and field-presence
+                  checks for eligible sources. Route paid orders to fulfillment
+                  while keeping other events on a separate path.
+                </p>
+                <Link href="/docs#advanced-routing">Advanced routing guide →</Link>
+              </div>
+              <div>
                 <h3>Trusted reference routing</h3>
                 <p>
                   When applications share a sender account, use restricted
