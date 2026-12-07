@@ -101,6 +101,9 @@ def quote_offer(offer: UsdOffer, observation: RateObservation, *, now: datetime)
     result = quote_settlement(
         offer.plan_code, ghs_per_usd=observation.ghs_per_usd, bundles=offer.bundles,
     )
-    if offer.list_currency != result.list_currency or offer.list_amount_minor != result.list_amount_minor:
+    if (
+        offer.list_currency != result.list_currency
+        or offer.list_amount_minor != result.list_amount_minor
+    ):
         raise ValueError("USD offer changed. Refresh before payment.")
     return result
