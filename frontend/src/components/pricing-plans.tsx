@@ -34,7 +34,7 @@ export function PricingPlans() {
                 <DisplayPrice amount={0} compact />
               </p>
               <PlanFeatures code="free" />
-              <a className="text-link" href="/login">
+              <a className="text-link pricing-plan-action" href="/login">
                 Start for free →
               </a>
             </article>
@@ -45,7 +45,7 @@ export function PricingPlans() {
                 <DisplayPrice amount={30} compact /> <small>/ bundle</small>
               </p>
               <PlanFeatures code="flex" />
-              <a className="text-link" href="/login">
+              <a className="text-link pricing-plan-action" href="/login">
                 Buy credits in your workspace →
               </a>
             </article>
@@ -56,7 +56,7 @@ export function PricingPlans() {
                 <DisplayPrice amount={99} compact /> <small>/ 30 days</small>
               </p>
               <PlanFeatures code="team" />
-              <a className="text-link" href="/login">
+              <a className="text-link pricing-plan-action" href="/login">
                 Get started with Team →
               </a>
             </article>
