@@ -5,7 +5,9 @@ from django.utils.crypto import constant_time_compare, salted_hmac
 
 
 def email_binding(email):
-    return salted_hmac("support-guest-email", email.strip().casefold(), algorithm="sha256").hexdigest()
+    return salted_hmac(
+        "support-guest-email", email.strip().casefold(), algorithm="sha256",
+    ).hexdigest()
 
 
 def session_digest(token):
