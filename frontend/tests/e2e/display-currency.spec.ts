@@ -256,3 +256,37 @@ test("a missing or invalid active catalog cannot leave a stale public price visi
   await expect(pricing.getByText(/GHS (?:99|199|30)\.00/)).toHaveCount(0);
   await expect(pricing.getByRole("region", { name: "Plan benefits and limits" }).getByText(/manually replay retained failures/)).toBeVisible();
 });
+
+test("pricing limit dividers align on desktop and cards stack on mobile", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("hookstride:display-currency:v1", "GHS"));
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/#pricing");
+  const plans = page.getByRole("region", { name: "Plan benefits and limits" });
+  const cards = plans.locator("article");
+  const limits = plans.locator(".pricing-plan-limits");
+  await expect(cards).toHaveCount(3);
+  await expect(limits).toHaveCount(3);
+  await expect(plans.getByText("25,000 prepaid event credits", { exact: true })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  for (const width of [1024, 1366]) {
+    await page.setViewportSize({ width, height: 768 });
+    const boxes = await limits.evaluateAll((items) => items.map((item) => {
+      const rect = item.getBoundingClientRect();
+      return { top: rect.top, left: rect.left };
+    }));
+    expect(boxes[0].left).toBeLessThan(boxes[1].left);
+    expect(boxes[1].left).toBeLessThan(boxes[2].left);
+    for (const box of boxes.slice(1)) expect(Math.abs(box.top - boxes[0].top)).toBeLessThanOrEqual(1);
+  }
+
+  await page.setViewportSize({ width: 390, height: 768 });
+  const stacked = await cards.evaluateAll((items) => items.map((item) => {
+    const rect = item.getBoundingClientRect();
+    return { top: rect.top, bottom: rect.bottom, left: rect.left };
+  }));
+  for (let index = 1; index < stacked.length; index += 1) {
+    expect(stacked[index].left).toBe(stacked[0].left);
+    expect(stacked[index].top).toBeGreaterThan(stacked[index - 1].bottom);
+  }
+});

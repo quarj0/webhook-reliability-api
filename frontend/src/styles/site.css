@@ -823,6 +823,9 @@ a:focus-visible {
   font-size: 13px;
   line-height: 1.45;
 }
+/* Give all spare card height to the space above the limits. A second auto
+   margin on the CTA otherwise shares that space and staggers the dividers. */
+.pricing-grid .feature > .pricing-plan-limits + .text-link { margin-top: 0; }
 .pricing-plan-limits > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
