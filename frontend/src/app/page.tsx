@@ -52,6 +52,61 @@ export default function HomePage() {
             <AcquisitionCode label="Send your first event · cURL" code={sendExample("order.paid", {order_id:"1042",status:"paid"}, "order-1042-paid")} />
           </div>
         </section>
+        <section className="section acq-delivery-section" aria-labelledby="delivery-flow-heading">
+          <div className="container acq-delivery-grid">
+            <div className="section-intro">
+              <span className="eyebrow">EVENT DELIVERY</span>
+              <h2 id="delivery-flow-heading">From accepted event to signed delivery.</h2>
+              <p>Hookstride persists accepted events, processes delivery asynchronously, and records the outcome of each attempt.</p>
+              <a className="text-link" href="/how-it-works">Explore the delivery lifecycle →</a>
+            </div>
+            <div
+              className="delivery-preview"
+              role="img"
+              aria-label="Example delivery flow: event accepted, queued, and successfully delivered"
+            >
+              <div className="preview-top">
+                <span className="preview-kicker">DELIVERY FLOW</span>
+                <span className="preview-live">
+                  <i></i> Sample event
+                </span>
+              </div>
+              <div className="preview-event">
+                <div className="event-icon">↗</div>
+                <div>
+                  <small>EVENT</small>
+                  <strong>task.updated</strong>
+                  <span>event_01 / accepted</span>
+                </div>
+                <span className="step-check">✓</span>
+              </div>
+              <div className="preview-connector" aria-hidden="true"></div>
+              <div className="preview-event">
+                <div className="event-icon">⟳</div>
+                <div>
+                  <small>QUEUE</small>
+                  <strong>Ready for delivery</strong>
+                  <span>Reliable, asynchronous processing</span>
+                </div>
+                <span className="step-check">✓</span>
+              </div>
+              <div className="preview-connector" aria-hidden="true"></div>
+              <div className="preview-event success">
+                <div className="event-icon">✓</div>
+                <div>
+                  <small>DESTINATION</small>
+                  <strong>Webhook delivered</strong>
+                  <span>200 OK / signed request</span>
+                </div>
+                <span className="status-pill">Delivered</span>
+              </div>
+              <p className="preview-caption">
+                Illustrative delivery sequence. Actual attempts and timings
+                vary.
+              </p>
+            </div>
+          </div>
+        </section>
         <section className="section" id="getting-started">
           <div className="container">
             <div className="section-intro">

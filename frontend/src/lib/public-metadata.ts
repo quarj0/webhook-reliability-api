@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const siteDescription =
-  "Send signed webhooks with automatic retries, replay and delivery history. Hookstride manages event transport so you can focus on building your product.";
+  "Send signed webhooks with automatic retries, replay and delivery history. Focus on building your product, not managing delivery infrastructure.";
 export const socialImage = {
   url: "/images/hookstride-social.png",
   width: 1200,

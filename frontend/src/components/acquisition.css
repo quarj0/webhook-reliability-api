@@ -24,3 +24,10 @@
 .public-site .acq-tool textarea {min-height:140px; resize:vertical; font-family:monospace;}
 .public-site .acq-tool .button {justify-self:start; min-height:44px; cursor:pointer;}
 .public-site .acq-tool-output {white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; border:1px solid var(--line); border-radius:6px;}
+
+.public-site .acq-delivery-grid {display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:32px; align-items:center;}
+.public-site .acq-delivery-grid .section-intro {margin:0;}
+.public-site .acq-delivery-grid .delivery-preview {min-width:0; max-width:100%;}
+@media (max-width: 760px) {
+ .public-site .acq-delivery-grid {grid-template-columns:minmax(0,1fr); gap:24px;}
+}
