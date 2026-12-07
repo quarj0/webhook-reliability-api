@@ -1,0 +1,58 @@
+name: Private production API candidate
+on:
+  push:
+    branches: [qa/production-api-image-6258ed2]
+permissions:
+  contents: read
+concurrency:
+  group: hookstride-private-cutover
+  cancel-in-progress: false
+
+jobs:
+  build-and-rehearse:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event.repository.private
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: c4e4e415c177ca58e8790008b7e9a301b40537b5
+          path: baseline
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 6258ed25ec00a5c470e02b0c1ca890d6b9e31239
+          path: candidate
+      - name: Verify both revisions and prepare private export
+        id: package
+        shell: bash
+        run: |
+          test "$(git -C baseline rev-parse HEAD)" = "c4e4e415c177ca58e8790008b7e9a301b40537b5"
+          test "$(git -C candidate rev-parse HEAD)" = "6258ed25ec00a5c470e02b0c1ca890d6b9e31239"
+          out="$(mktemp -d "$RUNNER_TEMP/hookstride-private-candidate.XXXXXXXX")"
+          printf 'path=%s\n' "$out" >> "$GITHUB_OUTPUT"
+      - name: Rehearse and round-trip the exact candidate image
+        env:
+          HOOKSTRIDE_CANDIDATE_OUTPUT: ${{ steps.package.outputs.path }}
+        run: bash scripts/ci/rootless-docker.sh private-cutover
+      - name: Export the tested image to the private repository run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: private-hookstride-api-6258ed2-${{ github.run_attempt }}
+          path: ${{ steps.package.outputs.path }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Remove temporary export
+        if: always() && steps.package.outputs.path != ''
+        shell: bash
+        env:
+          EXPORT_DIR: ${{ steps.package.outputs.path }}
+        run: |
+          [[ "$EXPORT_DIR" == "$RUNNER_TEMP"/hookstride-private-candidate.* ]]
+          [[ -d "$EXPORT_DIR" && ! -L "$EXPORT_DIR" && -O "$EXPORT_DIR" ]]
+          rm -rf -- "$EXPORT_DIR"
