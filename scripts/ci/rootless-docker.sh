@@ -36,7 +36,9 @@ if [[ "$mode" == ops-postgres && "$GITHUB_REF" != refs/heads/feature/ops-console
   echo "Refusing PostgreSQL stress tests from an unexpected branch." >&2
   exit 1
 fi
-if [[ "$mode" == private-cutover && "$GITHUB_REF" != refs/heads/qa/private-traffic-cutover-6258ed2 ]]; then
+if [[ "$mode" == private-cutover &&
+      "$GITHUB_REF" != refs/heads/qa/private-traffic-cutover-6258ed2 &&
+      "$GITHUB_REF" != refs/heads/qa/production-api-image-6258ed2 ]]; then
   echo "Refusing the private cutover rehearsal on another branch." >&2
   exit 1
 fi
