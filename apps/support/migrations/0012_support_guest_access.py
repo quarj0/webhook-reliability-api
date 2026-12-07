@@ -27,7 +27,9 @@ class Migration(migrations.Migration):
             model_name="supportticketnote",
             constraint=models.CheckConstraint(
                 condition=models.Q(author__isnull=False, guest_author=False)
-                | models.Q(author__isnull=True, guest_author=True, is_customer=True, is_public=True),
+                | models.Q(
+                    author__isnull=True, guest_author=True, is_customer=True, is_public=True,
+                ),
                 name="support_note_verified_actor",
             ),
         ),
