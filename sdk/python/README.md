@@ -2,7 +2,7 @@
 
 Send events to Hookstride and verify signed deliveries in a Python application. The SDK supports Python 3.11 and later and has no runtime dependencies. It is separate from the Hookstride CLI.
 
-The SDK is not published to PyPI. To try it from a repository checkout, run `python -m pip install ./sdk/python` from the repository root.
+From a repository checkout, install the Python SDK with `python -m pip install ./sdk/python` from the repository root. For availability and installation instructions for published packages, see the [Hookstride docs](https://hookstride.com/docs).
 
 ## Send an event
 
