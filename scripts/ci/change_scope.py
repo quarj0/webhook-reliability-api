@@ -35,8 +35,7 @@ def classify(changes, ref, event):
         for status, path in changes
     ):
         patterns = [
-            r"(?:^|/)" + re.escape(path.removeprefix("frontend/")) + "$"
-            for _, path in changes
+            r"(?:^|/)" + re.escape(path.removeprefix("frontend/")) + "$" for _, path in changes
         ]
         return False, True, patterns
     return False, False, []
@@ -86,8 +85,7 @@ def validation_scope(changes, ref, event):
         for _, path in code
     ):
         integration = any(
-            not path.startswith("tests/") or path == "tests/e2e_devserver.py"
-            for _, path in code
+            not path.startswith("tests/") or path == "tests/e2e_devserver.py" for _, path in code
         )
         return True, False, integration, False, []
     return full
@@ -133,7 +131,7 @@ def main():
         # Verify each selected spec actually exists at this checkout.
         if e2e_only and not all(Path(p).is_file() for _, p in changes if p.startswith("frontend/")):
             backend, frontend, integration, e2e_only, patterns = True, True, True, False, []
-    except (OSError, ValueError, subprocess.CalledProcessError):
+    except OSError, ValueError, subprocess.CalledProcessError:
         backend, frontend, integration, e2e_only, patterns = True, True, True, False, []
     output = (
         f"backend_required={str(backend).lower()}\n"

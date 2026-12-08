@@ -96,7 +96,8 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf dist
-          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          export SOURCE_DATE_EPOCH
           uv build cli --out-dir dist
       - name: Validate package metadata and artifacts
         shell: bash
@@ -174,7 +175,8 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf dist
-          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          export SOURCE_DATE_EPOCH
           uv build cli --out-dir dist
           uvx --from twine twine check dist/*
           python cli/check_public_package.py dist
