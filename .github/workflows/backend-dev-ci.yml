@@ -360,7 +360,7 @@ jobs:
         run: |
           set -euo pipefail
           headers=(--header "Authorization: Bearer $GH_TOKEN" --header "Accept: application/vnd.github+json")
-          for attempt in $(seq 1 90); do
+          for _ in $(seq 1 90); do
             candidate_status="$(python3 scripts/ci/classify-staging-deploy.py approve-candidate)"
             if [[ "$candidate_status" == superseded ]]; then
               echo "::notice::Skipping stale staging commit."

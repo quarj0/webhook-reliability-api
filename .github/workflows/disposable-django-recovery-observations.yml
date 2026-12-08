@@ -39,7 +39,7 @@ jobs:
       - run: uv sync --frozen --all-groups
       - name: Verify migrated PostgreSQL and real signed receiver recovery
         env:
-          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+          FIXTURE_PORT: ${{ job.services.postgres.ports['5432'] }}
           DJANGO_DEBUG: "1"
           POSTGRES_CONN_MAX_AGE: "0"
         run: |

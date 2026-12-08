@@ -1,17 +1,14 @@
 name: Hookstride Java SDK checks
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - "sdk/java/**"
-      - ".github/workflows/hookstride-java-sdk-ci.yml"
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-package-sdk_java-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
