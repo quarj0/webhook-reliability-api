@@ -1,0 +1,24 @@
+name: Isolated signed webhook verification
+on:
+  push:
+    branches: [coder/resend-inbound-verification]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Check provider signatures and verified delivery intake
+        working-directory: dataplane
+        run: |
+          gofmt -l inbound_signed_webhooks.go inbound_signed_webhooks_test.go | tee "$RUNNER_TEMP/signed-webhooks-format"
+          test ! -s "$RUNNER_TEMP/signed-webhooks-format"
+          go test -race -count=1 -run 'Test(SignedWebhookVerifier|ResendInboundUsesAuthenticatedMessageIDAndType|InboundSignatures|ShopifyInboundUsesSignedBody)$' -v .
