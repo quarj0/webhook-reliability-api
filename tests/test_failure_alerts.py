@@ -606,15 +606,20 @@ class FailureAlertTests(TestCase):
     @patch("apps.alerts.api.send_test_failure_alert.delay")
     def test_test_email_requires_opt_in_and_is_rate_limited(self, enqueue):
         self.assertEqual(self.client.post(self.url() + "test/", {}, format="json").status_code, 400)
+        self.paid_plan()
+        self.client.patch(self.url(), {"alerts_per_hour": 3}, format="json")
         self.preference.enabled = True
         self.preference.save(update_fields=["enabled"])
         with self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"):
             with self.captureOnCommitCallbacks(execute=True):
                 first = self.client.post(self.url() + "test/", {}, format="json")
             self.assertEqual(first.status_code, 202, first.data)
-            self.assertEqual(self.client.post(
-                self.url() + "test/", {}, format="json",
-            ).status_code, 429)
+            duplicate = self.client.post(self.url() + "test/", {}, format="json")
+            self.assertEqual(duplicate.status_code, 429)
+            self.assertIn("already queued this hour", duplicate.data["detail"])
+        self.assertEqual(
+            FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1,
+        )
         enqueue.assert_called_once()
 
 
@@ -689,9 +694,9 @@ class FailureAlertTests(TestCase):
         self.preference.save(update_fields=["enabled"])
         queue_failure(self.failed_event().pk)
         with self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"):
-            self.assertEqual(self.client.post(
-                self.url() + "test/", {}, format="json",
-            ).status_code, 429)
+            exhausted = self.client.post(self.url() + "test/", {}, format="json")
+            self.assertEqual(exhausted.status_code, 429)
+            self.assertIn("notification allowance has been reached", exhausted.data["detail"])
             self.client.patch(self.url(), {"alerts_per_hour": 2}, format="json")
             with self.captureOnCommitCallbacks(execute=True):
                 self.assertEqual(self.client.post(
