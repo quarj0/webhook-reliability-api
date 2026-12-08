@@ -333,7 +333,9 @@ class FailureAlertTests(TestCase):
 
         hour = datetime(2026, 12, 8, 8, 5, tzinfo=UTC)
         with (
-            self.settings(RESEND_API_KEY="disposable-test", SUPPORT_EMAIL_FROM="support@example.net"),
+            self.settings(
+                RESEND_API_KEY="disposable-test", SUPPORT_EMAIL_FROM="support@example.net",
+            ),
             patch("apps.alerts.tasks.timezone.now", return_value=hour),
             httpx.Client(transport=httpx.MockTransport(accept_email)) as isolated_mail,
             patch("apps.alerts.tasks.httpx.post", side_effect=isolated_mail.post),
