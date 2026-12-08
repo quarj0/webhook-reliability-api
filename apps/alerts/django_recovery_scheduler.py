@@ -3,6 +3,7 @@
 from uuid import UUID
 
 from celery import shared_task
+from django.db import transaction
 
 from .django_recovery_dispatch import reserve_django_recovery_poll
 from .django_recovery_observations import owns_django_recovery_feed
@@ -12,8 +13,8 @@ from .django_recovery_observations import owns_django_recovery_feed
 def rehearse(project_id, generation):
     """Run only on an active explicitly enrolled Django generation.
 
-    No Beat binding. Running this manually reserves included quota for one
-    isolated fixture but does not schedule or deliver anything.
+    No Beat binding. The reservation is rolled back so the rehearsal does not
+    advance the real cursor, charge included allowance or create sendable work.
     """
     try:
         project_id, generation = UUID(project_id), UUID(generation)
@@ -21,4 +22,7 @@ def rehearse(project_id, generation):
         return None
     if not owns_django_recovery_feed(project_id):
         return None
-    return reserve_django_recovery_poll(project_id, expected_generation=generation)
+    with transaction.atomic():
+        cursor = reserve_django_recovery_poll(project_id, expected_generation=generation)
+        transaction.set_rollback(True)
+        return cursor

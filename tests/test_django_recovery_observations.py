@@ -275,7 +275,7 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         self.assertEqual(authority.reservation_cursor, recovered.pk)
         self.assertEqual(RecoveryAlertOutbox.objects.get().django_notice_id, recovered.pk)
 
-    def test_registered_rehearsal_reserves_only_matching_active_django_generation(self):
+    def test_registered_rehearsal_only_previews_matching_active_django_generation(self):
         preference, notice = self.make_private_recovery()
         self.enable_fixture_fanout(preference)
         authority = DjangoRecoveryAuthority.objects.get(pk=preference.project_id)
@@ -309,8 +309,12 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
             send.assert_not_called()
             send_external.assert_not_called()
 
-        self.assertEqual(RecoveryAlertOutbox.objects.get().status, "pending")
-        self.assertEqual(FailureAlertRateWindow.objects.get().reserved_count, 1)
+        authority.refresh_from_db()
+        self.assertIsNone(authority.reservation_generation)
+        self.assertEqual(authority.reservation_cursor, 0)
+        self.assertFalse(RecoveryAlertOutbox.objects.exists())
+        self.assertFalse(AlertChannelDelivery.objects.exists())
+        self.assertFalse(FailureAlertRateWindow.objects.exists())
 
     def test_private_batch_sends_exactly_one_recovery_email_and_prunes_settled(self):
         preference, notice = self.make_private_recovery()
