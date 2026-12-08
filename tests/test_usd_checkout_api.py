@@ -228,10 +228,15 @@ class UsdCheckoutTests(TestCase):
                 record = BillingRecord.objects.get(external_id=reference)
                 project.subscription.refresh_from_db()
                 self.assertEqual(record.status, BillingRecord.Status.SUCCEEDED)
-                self.assertEqual(record.credits_granted, credits)
                 self.assertEqual(project.subscription.plan_code, plan_code)
                 self.assertNotIn("renewal_reference", project.subscription.metadata)
                 if plan_code == "team":
+                    # A prepaid Team period reserves an allowance, not Flex credits.
+                    self.assertIsNone(record.credits_granted)
+                    project.refresh_from_db()
+                    self.assertEqual(project.monthly_event_quota, 250_000)
                     remaining = project.subscription.current_period_end - timezone.now()
                     self.assertGreater(remaining, timedelta(days=29, hours=23))
                     self.assertLessEqual(remaining, timedelta(days=30))
+                else:
+                    self.assertEqual(record.credits_granted, credits)
