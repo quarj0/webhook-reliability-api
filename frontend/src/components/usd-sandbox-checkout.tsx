@@ -136,7 +136,6 @@ export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
 
   return (
     <div aria-label="USD test checkout">
-      <p className="workspace-muted">Paystack test mode. No real charge. Automatic renewal is not included.</p>
       <div className="workspace-plan-grid billing-plan-options">
         {available.filter(offer => !activeTeam || offer.plan_code === "team").map(offer => (
           <article className="workspace-plan billing-plan-row" key={offer.plan_code}>
@@ -176,6 +175,10 @@ export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
         <h3>Review checkout quote</h3>
         <p>USD price: <strong>{dollars(quote.offer)}</strong></p>
         <p>Paystack charge: <strong>{formatMoney("GHS", quote.details.amount_minor / 100)}</strong></p>
+        <p className="workspace-muted">Paystack test mode. No real charge.</p>
+        {quote.offer.plan_code === "team" && (
+          <p className="workspace-muted">This checkout does not enable automatic renewal.</p>
+        )}
         <p className="workspace-muted">
           Quote expires {new Date(quote.details.expires_at).toLocaleTimeString()}.{" "}
           <a className="underline" href={FX_ATTRIBUTION} target="_blank" rel="noopener noreferrer">
