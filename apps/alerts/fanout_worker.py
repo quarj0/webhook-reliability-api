@@ -13,7 +13,7 @@ from apps.webhooks.models import Endpoint
 from .channels import FANOUT, active_channel, send_configured_external
 from .credits import reserve_paid_notification
 from .fanout_settings import eligible_channels
-from .issues import is_muted
+from .issues import group_failure_email, is_muted
 from .models import (
     AlertChannelDelivery,
     FailureAlertOutbox,
@@ -30,6 +30,7 @@ Status = FailureAlertOutbox.Status
 def reserve_alert(counter, outbox, *, suppressed):
     """Called inside the producer transaction for a newly created idempotent parent."""
     rows = []
+    groupable = isinstance(outbox, FailureAlertOutbox)
     if outbox.channel_kind == FANOUT:
         valid = eligible_channels(outbox.project)
         if isinstance(outbox, RecoveryAlertOutbox) and outbox.kind == "delivery_recovered":
@@ -38,9 +39,17 @@ def reserve_alert(counter, outbox, *, suppressed):
         rows = list(ProjectAlertChannel.objects.filter(
             project_id=outbox.project_id, owner_id=outbox.owner_id, enabled=True, kind__in=valid,
         ).filter(Q(kind="email") | ~Q(ciphertext="")).values_list("kind", "revision"))
+        if groupable:
+            rows = [
+                (kind, revision) for kind, revision in rows
+                if kind != "email" or not group_failure_email(outbox, revision, fanout=True)
+            ]
         available = bool(rows)
     else:
         available = bool(active_channel(outbox))
+        if (available and groupable and outbox.channel_kind == "email"
+                and group_failure_email(outbox, outbox.channel_revision)):
+            available = False
     if not available:
         if outbox.status != Status.SUPPRESSED:
             outbox.status = Status.SUPPRESSED
