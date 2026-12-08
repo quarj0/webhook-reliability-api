@@ -1,8 +1,10 @@
 """Security and deduplication tests for opt-in terminal failure notifications."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import httpx
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
@@ -305,6 +307,56 @@ class FailureAlertTests(TestCase):
                         [entry.args[2:] for entry in enqueue.call_args_list],
                         [(counter.pk, ordinal) for ordinal in range(1, 6)],
                     )
+
+
+    def test_paid_test_email_reaches_disposable_inbox_and_failure_outbox_still_sends(self):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team",
+            current_period_end=timezone.now() + timedelta(days=1),
+        )
+        inbox = {}
+
+        def accept_email(request):
+            self.assertEqual(str(request.url), "https://api.resend.com/emails")
+            self.assertEqual(request.headers["Authorization"], "Bearer disposable-test")
+            payload = json.loads(request.content)
+            self.assertEqual(payload["to"], [self.owner.email])
+            key = request.headers["Idempotency-Key"]
+            inbox.setdefault(key, payload)
+            return httpx.Response(200, json={"id": "disposable-inbox-receipt"})
+
+        def run_worker(*args):
+            result = send_test_failure_alert.apply(args=args, throw=True)
+            self.assertTrue(result.successful())
+
+        hour = datetime(2026, 12, 8, 8, 5, tzinfo=UTC)
+        with (
+            self.settings(RESEND_API_KEY="disposable-test", SUPPORT_EMAIL_FROM="support@example.net"),
+            patch("apps.alerts.tasks.timezone.now", return_value=hour),
+            httpx.Client(transport=httpx.MockTransport(accept_email)) as isolated_mail,
+            patch("apps.alerts.tasks.httpx.post", side_effect=isolated_mail.post),
+            patch("apps.alerts.api.send_test_failure_alert.delay", side_effect=run_worker),
+        ):
+            self.authenticate(self.owner)
+            event = self.failed_event()
+            self.assertTrue(queue_failure(event.pk))
+            for _ in range(5):
+                with self.captureOnCommitCallbacks(execute=True):
+                    self.assertEqual(self.client.post(self.url() + "test/").status_code, 202)
+            self.assertEqual(self.client.post(self.url() + "test/").status_code, 429)
+            deliver_failure_alerts.apply(throw=True)
+
+        key = f"hookstride-alert-test-{self.project.pk}-2026120808"
+        tests = [inbox[key], *(inbox[f"{key}-{slot}"] for slot in range(2, 6))]
+        for message in tests:
+            self.assertIn("test notification", message["subject"])
+            self.assertNotIn(str(event.pk), message["text"])
+        outbox = FailureAlertOutbox.objects.get(event=event)
+        self.assertEqual(outbox.status, FailureAlertOutbox.Status.SENT)
+        self.assertIn(str(event.pk), inbox[f"hookstride-terminal-failure-{outbox.pk}"]["text"])
+        self.assertEqual(len(inbox), 6)
 
     @patch("apps.alerts.api.send_test_failure_alert.delay")
     def test_expired_team_does_not_use_paid_test_slots(self, enqueue):
