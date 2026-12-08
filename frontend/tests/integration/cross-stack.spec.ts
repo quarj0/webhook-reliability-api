@@ -943,7 +943,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.reload();
   const sandbox = page.getByLabel("USD test checkout");
   await expect(sandbox).toBeVisible();
-  await expect(sandbox.getByText(/Paystack test mode/)).toBeVisible();
+  await expect(sandbox.getByText(/Paystack test mode|no real charge|automatic renewal is not included/i)).toHaveCount(0);
+  await expect(page.getByText("Flex event credits are a separate plan, not a Team top-up.")).toHaveCount(0);
   await expect(sandbox.getByText(/USD\s*16\.99/)).toBeVisible();
   await expect(sandbox.getByRole("checkbox")).toHaveCount(0);
   await sandbox.getByRole("combobox", { name: "Credits to buy" }).selectOption("4");
@@ -951,6 +952,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const review = page.getByRole("region", { name: "Review checkout quote" });
   await expect(review).toContainText(/USD\s*11\.99/);
   await expect(review).toContainText(/GHS\s*157\.42/);
+  await expect(review.getByText("Paystack test mode. No real charge.", { exact: true })).toBeVisible();
+  await expect(review.getByText(/automatic renewal/i)).toHaveCount(0);
   await expect(review.getByText(/Quote expires/)).toBeVisible();
   await expect(review.getByRole("link", { name: "Rates by ExchangeRate-API" })).toHaveAttribute("href", attribution);
   expect(quoteBody).toEqual({ plan_code: "flex", flex_bundles: 4 });

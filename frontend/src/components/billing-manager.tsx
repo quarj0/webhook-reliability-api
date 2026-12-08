@@ -548,9 +548,6 @@ function BillingManagerContent({
       <section className="workspace-card" aria-labelledby="plan-heading">
         <div className="workspace-card-head">
           <h2 id="plan-heading">{activeTeam ? "Your plan" : "Upgrade"}</h2>
-          {activeTeam && initial.plans.flex && (
-            <p>Flex event credits are a separate plan, not a Team top-up.</p>
-          )}
         </div>
         <div className="billing-display-settings">
           <CurrencyControls />
