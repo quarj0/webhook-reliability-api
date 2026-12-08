@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
 test("docs show the published Go SDK and eight language examples", async ({ page }) => {
+  // Exercise all eight install and copy flows on the slower self-hosted browser.
+  test.setTimeout(90_000);
   await page.route("**/*", async (route) => {
     if (new URL(route.request().url()).origin === "http://127.0.0.1:3211") {
       await route.continue();
