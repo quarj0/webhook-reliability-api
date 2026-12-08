@@ -603,13 +603,17 @@ class FailureAlertTests(TestCase):
             [call.kwargs["headers"]["Idempotency-Key"] for call in sender.call_args_list],
             [legacy, f"{legacy}-2", f"{legacy}-2"],
         )
+        self.assertEqual(
+            {call.kwargs["json"]["from"] for call in sender.call_args_list},
+            {"notifications@hookstride.com"},
+        )
 
     @patch("apps.alerts.api.send_test_failure_alert.delay")
     def test_test_email_requires_opt_in_and_is_rate_limited(self, enqueue):
         self.assertEqual(self.client.post(self.url() + "test/", {}, format="json").status_code, 400)
         self.preference.enabled = True
         self.preference.save(update_fields=["enabled"])
-        with self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"):
+        with self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="", AUTH_EMAIL_FROM=""):
             with self.captureOnCommitCallbacks(execute=True):
                 first = self.client.post(self.url() + "test/", {}, format="json")
             self.assertEqual(first.status_code, 202, first.data)
