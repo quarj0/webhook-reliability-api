@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
 import {
@@ -227,6 +228,7 @@ export function SupportWidget() {
   const supportSending = useRef(false);
   const [unsentHumanMessage, setUnsentHumanMessage] = useState("");
   const [ticketReference, setTicketReference] = useState("");
+  const [guestTicket, setGuestTicket] = useState("");
   const bottom = useRef<HTMLDivElement | null>(null);
   const widgetRef = useRef<HTMLDivElement | null>(null);
   const supportTitleRef = useRef<HTMLHeadingElement | null>(null);
@@ -356,6 +358,7 @@ export function SupportWidget() {
 
   function openHumanTicket() {
     setTicketReference("");
+    setGuestTicket("");
     setUnsentHumanMessage("");
     setTicketError("");
     setTicketContext(conversation && savedProjectStatus === "ready" ? { conversation, projectId } : null);
@@ -393,6 +396,7 @@ export function SupportWidget() {
 
     setShowProjectPicker(false);
     setTicketReference("");
+    setGuestTicket("");
   }
 
   async function deleteHistory(item?: HistoryItem, clearAll = false) {
@@ -744,6 +748,7 @@ export function SupportWidget() {
           category: "other",
           description: String(fields.description ?? "").trim(),
           ...(inboxRequested ? { inbox_version: 1 } : {}),
+          ...(!inboxRequested && !attachment?.projectId && replyEmail ? { guest_portal: true } : {}),
           ...(attachment ? { conversation: attachment.conversation } : {}),
           ...(attachment?.projectId ? { project_id: attachment.projectId } : {}),
         }),
@@ -752,12 +757,19 @@ export function SupportWidget() {
         detail?: string;
         reference?: string;
         ticket_id?: string;
+        guest_ticket_id?: string;
         in_app?: boolean;
       };
       if (!response.ok || !data.reference) {
         throw new Error(data.detail || "We couldn’t send your message. Please try again.");
       }
       setTicketReference(data.reference);
+      const locator = data.guest_ticket_id;
+      setGuestTicket(
+        typeof locator === "string" &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(locator)
+          ? locator : "",
+      );
       if (inboxRequested && data.in_app === true && typeof data.ticket_id === "string") {
         setUnsentHumanMessage(response.status === 200 ? String(fields.description ?? "").trim() : "");
         setShowTicket(false);
@@ -1006,7 +1018,13 @@ export function SupportWidget() {
                   <p>
                     Reference: <strong>{ticketReference}</strong>
                   </p>
-                  <p>Keep your reference number for follow-up. No agent has joined this chat.</p>
+                  {guestTicket ? (
+                    <Link className="underline" href={"/support/ticket?guest_ticket=" + encodeURIComponent(guestTicket)}>
+                      Verify your email to follow the conversation
+                    </Link>
+                  ) : (
+                    <p>Keep your reference number for follow-up. No agent has joined this chat.</p>
+                  )}
                 </div>
               ) : (
                 <form
