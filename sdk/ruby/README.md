@@ -1,13 +1,13 @@
 # Hookstride Ruby SDK
 
-Send events from a Ruby server and verify deliveries on a webhook receiver. Ruby 3.2 or later is required. This pre-release gem is not published to RubyGems.
+Send events from a Ruby server and verify deliveries on a webhook receiver. Ruby 3.2 or later is required. See the [Hookstride docs](https://hookstride.com/docs) for package availability.
 
 ## Try from a checkout
 
 ```sh
 cd sdk/ruby
 gem build hookstride.gemspec
-gem install --local ./hookstride-0.1.0.pre.1.gem
+gem install --local ./hookstride-0.1.0.gem
 ruby test/contract.rb
 ```
 
