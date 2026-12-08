@@ -32,6 +32,13 @@ function CodeBlock({ id, children }: { id: string; children: string }) {
     </pre>
   );
 }
+function SdkCopyButton({ target, label }: { target: string; label: string }) {
+  return (
+    <button type="button" className="mini-copy" data-copy-target={target} aria-label={label}>
+      Copy
+    </button>
+  );
+}
 function SectionHead({
   kicker,
   title,
@@ -394,7 +401,10 @@ export default async function DocsPage() {
               </div>
             </div>
             <div className="info-card">
-              <h3>Install the Go SDK</h3>
+              <h3 className="guide-subheading">
+                Install the Go SDK{" "}
+                <SdkCopyButton target="sdk-install-go" label="Copy Go install command" />
+              </h3>
               <p>Run this from a Go module. Requires Go 1.23 or later.</p>
               <CodeBlock id="sdk-install-go">{"go get github.com/quarj0/hookstride-sdks/sdk/go@v0.1.0"}</CodeBlock>
               <p>
@@ -404,7 +414,7 @@ export default async function DocsPage() {
               </p>
             </div>
             <p>
-              Browse the{" "}
+              Choose a language below for a code example and setup guide. Browse all{" "}
               <Link className="guide-link" href="https://github.com/quarj0/hookstride-sdks">
                 SDK source and setup guides
               </Link>
@@ -414,7 +424,16 @@ export default async function DocsPage() {
             {languageSdkExamples.map(({ id, name, runtime, code }) => (
               <details className="guide-framework" key={id}>
                 <summary>{name}</summary>
-                <p>{runtime}. Submit an event from your server:</p>
+                <p>
+                  {runtime}.{" "}
+                  <Link className="guide-link" href={`https://github.com/quarj0/hookstride-sdks/tree/main/sdk/${id}`}>
+                    {name} setup guide
+                  </Link>
+                </p>
+                <h3 className="guide-subheading">
+                  Submit an event{" "}
+                  <SdkCopyButton target={`sdk-example-${id}`} label={`Copy ${name} example`} />
+                </h3>
                 <CodeBlock id={`sdk-example-${id}`}>{code}</CodeBlock>
               </details>
             ))}
