@@ -12,17 +12,26 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import UserRateThrottle
+from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
+from rest_framework.views import APIView
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import BillingRecord, ProjectSubscription, UsdCheckoutQuote
 
 from .checkout_mode import checkout_lane, checkout_mode, paystack_key_fingerprint
 from .control_api import _owner
-from .purchase_terms import snapshot_purchase_terms
+from .purchase_terms import TEAM_PERIOD_DAYS, snapshot_purchase_terms
 from .usd_fx import FX_ATTRIBUTION_URL, FX_NAME, observed_rate
-from .usd_pricing import FLEX_MAX_BUNDLES_PER_CHECKOUT, quote_offer, usd_offers
+from .usd_pricing import (
+    FLEX_ADDITIONAL_BUNDLE_USD_CENTS,
+    FLEX_FIRST_BUNDLE_USD_CENTS,
+    FLEX_MAX_BUNDLES_PER_CHECKOUT,
+    TEAM_PERIOD_USD_CENTS,
+    quote_offer,
+    usd_offers,
+)
 from .views import _paystack, _plan_catalog
 
 QUOTE_VALIDITY = timedelta(minutes=10)
@@ -287,3 +296,41 @@ class UsdCheckoutView(PrivateBillingView):
         return Response({
             "authorization_url": url, "reference": record.external_id,
         }, status=201)
+
+
+class PublicOffersRate(AnonRateThrottle):
+    scope = "public_usd_offers"
+
+    def get_rate(self):
+        return "120/min"
+
+
+class PublicUsdOffersView(APIView):
+    authentication_classes = ()
+    permission_classes = (AllowAny,)
+    throttle_classes = (PublicOffersRate,)
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = "no-store"
+        return response
+
+    @extend_schema(responses={200: dict, 404: dict, 503: dict})
+    def get(self, request):
+        # Marketing can use this only when live purchases use the USD contract.
+        # The test lane and legacy deployments never advertise production USD.
+        if checkout_mode() == "legacy" or checkout_lane() == "test":
+            raise NotFound()
+        if _guard() != "live":
+            raise CheckoutUnavailable()
+        _catalog()
+        return Response({
+            "schema_version": 1,
+            "list_currency": "USD",
+            "settlement_currency": "GHS",
+            "flex": {
+                "first_bundle_minor": FLEX_FIRST_BUNDLE_USD_CENTS,
+                "additional_bundle_minor": FLEX_ADDITIONAL_BUNDLE_USD_CENTS,
+            },
+            "team": {"amount_minor": TEAM_PERIOD_USD_CENTS, "period_days": TEAM_PERIOD_DAYS},
+        })

@@ -43,6 +43,34 @@ class CheckoutFixture:
 
 class UsdCheckoutCandidateTests(CheckoutFixture, TestCase):
     @override_settings(HOOKSTRIDE_CHECKOUT_MODE="legacy")
+    def test_legacy_has_no_public_usd_offers(self):
+        self.assertEqual(self.client.get("/api/v1/billing/usd-offers/").status_code, 404)
+
+    @override_settings(
+        HOOKSTRIDE_CHECKOUT_MODE="usd", HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com",
+        PAYSTACK_SECRET_KEY="sk_live_synthetic_only",
+    )
+    def test_live_public_usd_offers_make_no_provider_calls(self):
+        self.client.force_authenticate(user=None)
+        with (
+            patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}),
+            patch("apps.billing.usd_checkout_api.observed_rate") as rates,
+            patch("apps.billing.usd_checkout_api._paystack") as provider,
+        ):
+            response = self.client.get("/api/v1/billing/usd-offers/")
+            rates.assert_not_called()
+            provider.assert_not_called()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertEqual(response.data, {
+            "schema_version": 1, "list_currency": "USD", "settlement_currency": "GHS",
+            "flex": {"first_bundle_minor": 299, "additional_bundle_minor": 300},
+            "team": {"amount_minor": 1699, "period_days": 30},
+        })
+        self.assertFalse(UsdCheckoutQuote.objects.exists())
+        self.assertFalse(BillingRecord.objects.exists())
+
+    @override_settings(HOOKSTRIDE_CHECKOUT_MODE="legacy")
     def test_default_is_inert(self):
         with patch("apps.billing.usd_checkout_api.observed_rate") as fetch:
             result = self.client.post(
