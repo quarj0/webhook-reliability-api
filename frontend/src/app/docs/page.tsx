@@ -394,19 +394,23 @@ export default async function DocsPage() {
               </div>
             </div>
             <div className="info-card">
-              <h3>Source previews</h3>
+              <h3>Install the Go SDK</h3>
+              <p>Run this from a Go module. Requires Go 1.23 or later.</p>
+              <CodeBlock id="sdk-install-go">{"go get github.com/quarj0/hookstride-sdks/sdk/go@v0.1.0"}</CodeBlock>
               <p>
-                These SDKs are not published to package registries. To integrate
-                today without an SDK, use the{" "}
-                <Link className="guide-link" href="/docs#quickstart">HTTP quickstart</Link>.
-                The Hookstride CLI is a separate terminal tool.
-              </p>
-              <p>
-                Keep the project delivery API key on your server and the destination
-                signing secret on your receiver. Browser JavaScript should call your
-                own backend, never Hookstride with a project key.
+                <Link className="guide-link" href="https://github.com/quarj0/hookstride-sdks/releases/tag/sdk%2Fgo%2Fv0.1.0">
+                  Go release notes
+                </Link>
               </p>
             </div>
+            <p>
+              Browse the{" "}
+              <Link className="guide-link" href="https://github.com/quarj0/hookstride-sdks">
+                SDK source and setup guides
+              </Link>
+              , or start directly with the{" "}
+              <Link className="guide-link" href="/docs#quickstart">HTTP quickstart</Link>.
+            </p>
             {languageSdkExamples.map(({ id, name, runtime, code }) => (
               <details className="guide-framework" key={id}>
                 <summary>{name}</summary>
