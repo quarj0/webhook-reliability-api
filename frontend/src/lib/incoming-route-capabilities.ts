@@ -1,4 +1,4 @@
-import type { IncomingSource } from "@/lib/console-entities";
+import type { IncomingRoute, IncomingSource } from "@/lib/console-entities";
 
 export function advancedRouteAvailable(source: IncomingSource | undefined): boolean {
   return source?.routing === "rules" && source.runtime !== "go" &&
@@ -56,4 +56,27 @@ export function routeSubmission(
   }
   const conditions = parseRouteConditions(conditionText);
   return conditions ? { path: "condition-routes", payload: { ...base, conditions } } : null;
+}
+
+export function canEditRouteConditions(
+  canManage: boolean,
+  source: IncomingSource | undefined,
+  route: IncomingRoute,
+): boolean {
+  if (!canManage || !advancedRouteAvailable(source) ||
+      source?.edit_advanced_conditions !== true || source.id !== route.source ||
+      route.is_active !== true) return false;
+  try { return parseRouteConditions(JSON.stringify(route.conditions)) !== null; }
+  catch { return false; }
+}
+
+export function editRouteSubmission(
+  canManage: boolean,
+  source: IncomingSource | undefined,
+  route: IncomingRoute,
+  raw: string,
+) {
+  if (!canEditRouteConditions(canManage, source, route)) return null;
+  const conditions = parseRouteConditions(raw);
+  return conditions ? { path: "condition-routes/" + encodeURIComponent(route.id), conditions } : null;
 }
