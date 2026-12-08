@@ -6,7 +6,7 @@ test("documentation search does not hide a directly selected endpoint", async ({
   const search = page.locator("#endpoint-search");
   await search.fill("no-matching-operation-xyz");
   await expect(page.locator("#endpoint-count")).toHaveText("0 endpoints");
-  const id = "endpoint-patch-control-v1-projects-project-id-alerts";
+  const id = "endpoint-put-api-v1-destinations-id-delivery";
   await page.locator(".nav-endpoint[href='#" + id + "']").click();
   await expect(page.locator("#" + id)).toBeVisible();
   await expect(page.locator("#" + id)).toHaveJSProperty("open", true);
