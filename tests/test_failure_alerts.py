@@ -1,6 +1,6 @@
 """Security and deduplication tests for opt-in terminal failure notifications."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.alerts.models import FailureAlertOutbox, FailureAlertPreference
+from apps.alerts.models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
 from apps.alerts.tasks import (
     MAX_PER_PROJECT_HOUR,
     _safe_message,
@@ -16,6 +16,7 @@ from apps.alerts.tasks import (
     owner_is_verified,
     queue_failure,
     reconcile_failure_alerts,
+    send_test_failure_alert,
 )
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.webhooks.models import Account, Endpoint, Event, Project
@@ -219,6 +220,39 @@ class FailureAlertTests(TestCase):
         self.assertEqual(row.attempts, 1)
         self.assertGreater(row.next_attempt_at, timezone.now())
         self.assertNotIn("SECRET_DIAGNOSTIC", str(row.__dict__))
+
+    @patch("apps.alerts.tasks.httpx.post")
+    def test_worker_keeps_legacy_test_key_and_requires_scoped_paid_reservation(self, provider):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        hour = datetime(2026, 12, 8, 8, tzinfo=UTC)
+        row = FailureAlertRateWindow.objects.create(
+            project=self.project, window_start=hour, test_email_count=2,
+        )
+        foreign = FailureAlertRateWindow.objects.create(
+            project=self.foreign, window_start=hour, test_email_count=5,
+        )
+        args = [str(self.project.pk), str(self.owner.pk)]
+        with (
+            self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"),
+            patch("apps.alerts.tasks.timezone.now", return_value=hour + timedelta(minutes=1)),
+        ):
+            send_test_failure_alert(*args)
+            send_test_failure_alert(*args, row.pk, 1)
+            send_test_failure_alert(*args, row.pk, 2)
+            send_test_failure_alert(*args, row.pk, 3)
+            send_test_failure_alert(*args, foreign.pk, 2)
+        with (
+            self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"),
+            patch("apps.alerts.tasks.timezone.now", return_value=hour + timedelta(hours=1)),
+        ):
+            send_test_failure_alert(*args, row.pk, 2)
+        ids = [call.kwargs["headers"]["Idempotency-Key"] for call in provider.call_args_list]
+        legacy = f"hookstride-alert-test-{self.project.pk}-2026120808"
+        self.assertEqual(ids, [legacy, legacy, legacy + "-2"])
+        self.assertEqual(
+            provider.call_args.kwargs["json"]["to"], [self.owner.email],
+        )
 
     @patch("apps.alerts.api.send_test_failure_alert.delay")
     def test_test_email_requires_opt_in_and_is_rate_limited(self, enqueue):
