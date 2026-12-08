@@ -23,6 +23,7 @@ jobs:
     outputs:
       frontend_required: ${{ steps.scope.outputs.frontend_required }}
       integration_required: ${{ steps.scope.outputs.integration_required }}
+      cli_required: ${{ steps.extra_scope.outputs.cli_required }}
     steps:
       - name: Verify separate CI runner user
         run: |
@@ -44,6 +45,15 @@ jobs:
       - name: Determine feature-branch validation scope
         id: scope
         run: python3 scripts/ci/change_scope.py
+
+      - name: Validate CI policy and regression tests
+        run: |
+          python3 scripts/ci/check_ci_policy.py
+          python3 -m unittest discover -s scripts/ci -p 'test_ci_policy.py'
+
+      - name: Select affected CLI, SDK and Go validation
+        id: extra_scope
+        run: python3 scripts/ci/ci_extra_scope.py
 
       - name: Install uv
         if: steps.scope.outputs.backend_required == 'true'
@@ -139,6 +149,11 @@ jobs:
     needs: test
     if: needs.test.outputs.integration_required == 'true'
     uses: ./.github/workflows/integration-ci.yml
+
+  validate-cli:
+    needs: test
+    if: needs.test.outputs.cli_required == 'true'
+    uses: ./.github/workflows/hookstride-cli-ci.yml
 
   docker:
     # The exact candidate topology is rehearsed before main can deploy. Neither
