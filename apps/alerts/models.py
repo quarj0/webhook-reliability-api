@@ -22,6 +22,7 @@ class FailureAlertRateWindow(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
     window_start = models.DateTimeField()
     reserved_count = models.PositiveSmallIntegerField(default=0)
+    test_email_count = models.PositiveSmallIntegerField(default=0, db_default=0)
 
     class Meta:
         constraints = [
