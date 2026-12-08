@@ -1,17 +1,14 @@
 name: Hookstride PHP SDK checks
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - "sdk/php/**"
-      - ".github/workflows/hookstride-php-sdk-ci.yml"
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-package-sdk_php-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

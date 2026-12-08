@@ -24,6 +24,15 @@ jobs:
       backend_required: ${{ steps.scope.outputs.backend_required }}
       frontend_required: ${{ steps.scope.outputs.frontend_required }}
       integration_required: ${{ steps.scope.outputs.integration_required }}
+      cli_required: ${{ steps.extra_scope.outputs.cli_required }}
+      sdk_cpp_required: ${{ steps.extra_scope.outputs.sdk_cpp_required }}
+      sdk_go_required: ${{ steps.extra_scope.outputs.sdk_go_required }}
+      sdk_java_required: ${{ steps.extra_scope.outputs.sdk_java_required }}
+      sdk_node_required: ${{ steps.extra_scope.outputs.sdk_node_required }}
+      sdk_php_required: ${{ steps.extra_scope.outputs.sdk_php_required }}
+      sdk_python_required: ${{ steps.extra_scope.outputs.sdk_python_required }}
+      sdk_ruby_required: ${{ steps.extra_scope.outputs.sdk_ruby_required }}
+      sdk_rust_required: ${{ steps.extra_scope.outputs.sdk_rust_required }}
     steps:
       - name: Verify separate CI runner user
         run: |
@@ -45,6 +54,15 @@ jobs:
       - name: Determine feature-branch validation scope
         id: scope
         run: python3 scripts/ci/change_scope.py
+
+      - name: Validate CI policy and regression tests
+        run: |
+          python3 scripts/ci/check_ci_policy.py
+          python3 -m unittest discover -s scripts/ci -p 'test_ci_policy.py'
+
+      - name: Select affected CLI, SDK and Go validation
+        id: extra_scope
+        run: python3 scripts/ci/ci_extra_scope.py
 
       - name: Install uv
         if: steps.scope.outputs.backend_required == 'true'
@@ -185,6 +203,51 @@ jobs:
     # The release branch exercises the same reusable gate without deploying.
     if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience')
     uses: ./.github/workflows/dependency-security-audit.yml
+
+  validate-cli:
+    needs: test
+    if: needs.test.outputs.cli_required == 'true'
+    uses: ./.github/workflows/hookstride-cli-ci.yml
+
+  validate-sdk-cpp:
+    needs: test
+    if: needs.test.outputs.sdk_cpp_required == 'true'
+    uses: ./.github/workflows/hookstride-cpp-sdk-ci.yml
+
+  validate-sdk-go:
+    needs: test
+    if: needs.test.outputs.sdk_go_required == 'true'
+    uses: ./.github/workflows/hookstride-go-sdk-ci.yml
+
+  validate-sdk-java:
+    needs: test
+    if: needs.test.outputs.sdk_java_required == 'true'
+    uses: ./.github/workflows/hookstride-java-sdk-ci.yml
+
+  validate-sdk-node:
+    needs: test
+    if: needs.test.outputs.sdk_node_required == 'true'
+    uses: ./.github/workflows/hookstride-node-sdk-ci.yml
+
+  validate-sdk-php:
+    needs: test
+    if: needs.test.outputs.sdk_php_required == 'true'
+    uses: ./.github/workflows/hookstride-php-sdk-ci.yml
+
+  validate-sdk-python:
+    needs: test
+    if: needs.test.outputs.sdk_python_required == 'true'
+    uses: ./.github/workflows/hookstride-python-sdk-ci.yml
+
+  validate-sdk-ruby:
+    needs: test
+    if: needs.test.outputs.sdk_ruby_required == 'true'
+    uses: ./.github/workflows/hookstride-ruby-sdk-ci.yml
+
+  validate-sdk-rust:
+    needs: test
+    if: needs.test.outputs.sdk_rust_required == 'true'
+    uses: ./.github/workflows/hookstride-rust-sdk-ci.yml
 
   docker:
     needs: [test, frontend, cross-stack, dependency-audit]

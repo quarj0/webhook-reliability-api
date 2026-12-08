@@ -69,6 +69,12 @@ def validation_scope(changes, ref, event):
     ]
     if not code:
         return False, False, False, False, []
+    policy = Path(__file__).with_name("ci_policy.json")
+    if policy.is_file():
+        packages = json.loads(policy.read_text())["packages"]
+        prefixes = tuple(prefix for key, (prefix, _) in packages.items() if key != "go_data_plane")
+        if prefixes and all(path.startswith(prefixes) for _, path in code):
+            return False, False, False, False, []
     if any(path == "apps/webhooks/docs_catalog.json" for _, path in code):
         return full
     if all(path.startswith("frontend/") for _, path in code):
