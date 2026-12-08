@@ -222,6 +222,7 @@ export default function IntegrationsPage() {
             </p>
             <div className="integration-links">
               <Link href="/docs#receive-webhooks">Receiver examples →</Link>
+              <Link href="/use-cases/incoming-webhooks">Incoming webhook guide →</Link>
               <Link href="/docs#delivery-recovery">Delivery troubleshooting →</Link>
               <Link href="/docs#provider-credentials">Credential setup →</Link>
               <a href="https://status.hookstride.com/">
