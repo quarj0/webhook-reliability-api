@@ -67,13 +67,18 @@ def _guard():
     lane = checkout_lane()
     if lane is None:
         raise CheckoutUnavailable()
-    if lane == "live":
-        # The operator must separately prove old writers were drained. Local
-        # abandoned/failed rows are not proof that the provider cannot settle.
-        if os.getenv("BILLING_PLANS_JSON", "").strip() or BillingRecord.objects.filter(
-            provider=BillingRecord.Provider.DIRECT, purchase_terms__isnull=True,
-        ).exclude(status__in=("succeeded", "refunded")).exists():
-            raise CheckoutUnavailable()
+    # Operators must separately prove the old writers were drained; local
+    # abandoned/failed rows do not prove that the provider cannot settle.
+    if lane == "live" and (
+        os.getenv("BILLING_PLANS_JSON", "").strip()
+        or BillingRecord.objects.filter(
+            provider=BillingRecord.Provider.DIRECT,
+            purchase_terms__isnull=True,
+        )
+        .exclude(status__in=("succeeded", "refunded"))
+        .exists()
+    ):
+        raise CheckoutUnavailable()
     return lane
 
 
