@@ -18,9 +18,12 @@ class WorkspaceCreationTests(TestCase):
         self.user = get_user_model().objects.create_user(username="workspace-owner")
         self.original = Account.objects.create(name="Original", slug="original")
         AccountMembership.objects.create(account=self.original, user=self.user, role="owner")
-        self.original_project = create_project(account_id=self.original.pk, name="Original", slug="original")
+        self.original_project = create_project(
+            account_id=self.original.pk, name="Original", slug="original",
+        )
         self.session, _ = ControlToken.issue(
-            user=self.user, name="Dashboard session", expires_at=timezone.now() + timedelta(hours=1),
+            user=self.user, name="Dashboard session",
+            expires_at=timezone.now() + timedelta(hours=1),
         )
         self.client = APIClient()
 
@@ -44,7 +47,9 @@ class WorkspaceCreationTests(TestCase):
         self.assertEqual(retry.data, response.data)
         changed = self.client.post(self.url, {**payload, "name": "Different"}, format="json")
         self.assertEqual(changed.status_code, 400)
-        blocked = self.client.post(self.url, {"name": "Third", "request_id": str(uuid4())}, format="json")
+        blocked = self.client.post(
+            self.url, {"name": "Third", "request_id": str(uuid4())}, format="json",
+        )
         self.assertEqual(blocked.status_code, 403)
         self.assertEqual(blocked.data["code"], "FREE_WORKSPACE_LIMIT")
         self.assertEqual(Account.objects.count(), 2)
@@ -57,7 +62,8 @@ class WorkspaceCreationTests(TestCase):
         data = {"name": "Sandbox", "request_id": str(uuid4())}
         self.assertEqual(self.client.post(self.url, data, format="json").status_code, 401)
         management, _ = ControlToken.issue(
-            user=self.user, name="Management API access", expires_at=timezone.now() + timedelta(hours=1),
+            user=self.user, name="Management API access",
+            expires_at=timezone.now() + timedelta(hours=1),
         )
         self.client.force_authenticate(self.user, token=management)
         self.assertEqual(self.client.post(self.url, data, format="json").status_code, 403)
@@ -74,7 +80,9 @@ class WorkspaceCreationTests(TestCase):
         original.save()
         self.client.force_authenticate(self.user, token=self.session)
         for name in ("First Free", "Second Free"):
-            result = self.client.post(self.url, {"name": name, "request_id": str(uuid4())}, format="json")
+            result = self.client.post(
+                self.url, {"name": name, "request_id": str(uuid4())}, format="json",
+            )
             self.assertEqual(result.status_code, 201)
         self.assertEqual(self.client.post(
             self.url, {"name": "Third Free", "request_id": str(uuid4())}, format="json",

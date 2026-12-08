@@ -73,8 +73,10 @@ class WorkspaceCreateView(ControlPlaneAuthenticatedView):
             ).exists() or not prior.account.projects.filter(
                 pk=prior.metadata.get("project_id"), is_active=True,
             ).exists():
-                return Response({"detail": "That request no longer has an accessible workspace and project."},
-                                status=status.HTTP_409_CONFLICT)
+                return Response(
+                    {"detail": "That request no longer has an accessible workspace and project."},
+                    status=status.HTTP_409_CONFLICT,
+                )
             if prior.metadata.get("name") != name:
                 raise ValidationError({"name": "This request was already used with another name."})
             return _result(prior.account_id, prior.metadata["project_id"], status.HTTP_200_OK)
@@ -93,7 +95,8 @@ class WorkspaceCreateView(ControlPlaneAuthenticatedView):
                 "detail": "You can create up to two active Free workspaces.",
                 "code": "FREE_WORKSPACE_LIMIT",
             })
-        if created.filter(created_at__gte=timezone.now() - timedelta(days=30)).count() >= CREATIONS_PER_30_DAYS:
+        recent = created.filter(created_at__gte=timezone.now() - timedelta(days=30))
+        if recent.count() >= CREATIONS_PER_30_DAYS:
             raise PermissionDenied({
                 "detail": "You’ve reached the workspace creation limit for the past 30 days.",
                 "code": "WORKSPACE_CREATION_LIMIT",
