@@ -18,7 +18,7 @@ from apps.alerts.tasks import (
     reconcile_failure_alerts,
     send_test_failure_alert,
 )
-from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
 from apps.webhooks.models import Account, Endpoint, Event, Project
 
 
@@ -267,6 +267,61 @@ class FailureAlertTests(TestCase):
                 self.url() + "test/", {}, format="json",
             ).status_code, 429)
         enqueue.assert_called_once()
+
+    @patch("apps.alerts.api.send_test_failure_alert.delay")
+    def test_paid_tests_are_bounded_and_independent_of_real_alerts(self, enqueue):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        hour = timezone.now().astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        subscription = ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team",
+            current_period_end=hour + timedelta(days=1),
+        )
+        with self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"):
+            for offset, plan in enumerate(("team", "flex")):
+                subscription.plan_code = plan
+                subscription.save(update_fields=["plan_code"])
+                now = hour + timedelta(hours=offset, minutes=5)
+                with (
+                    self.subTest(plan=plan),
+                    patch("apps.alerts.api.timezone.now", return_value=now),
+                ):
+                    self.authenticate(self.owner)
+                    enqueue.reset_mock()
+                    self.assertTrue(queue_failure(self.failed_event(suffix=f".{plan}").pk))
+                    for _ in range(5):
+                        with self.captureOnCommitCallbacks(execute=True):
+                            result = self.client.post(self.url() + "test/")
+                            self.assertEqual(result.status_code, 202, result.data)
+                    limited = self.client.post(self.url() + "test/")
+                    self.assertEqual(limited.status_code, 429)
+                    self.assertIn("5 per hour", limited.data["detail"])
+                    counter = FailureAlertRateWindow.objects.get(
+                        project=self.project, window_start=now.replace(minute=0),
+                    )
+                    self.assertEqual(counter.reserved_count, 1)
+                    self.assertEqual(counter.test_email_count, 5)
+                    self.assertEqual(
+                        [entry.args[2:] for entry in enqueue.call_args_list],
+                        [(counter.pk, ordinal) for ordinal in range(1, 6)],
+                    )
+
+    @patch("apps.alerts.api.send_test_failure_alert.delay")
+    def test_expired_team_does_not_use_paid_test_slots(self, enqueue):
+        ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team",
+            current_period_end=timezone.now() - timedelta(minutes=1),
+        )
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        with self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.client.post(self.url() + "test/").status_code, 202)
+            limited = self.client.post(self.url() + "test/")
+            self.assertEqual(limited.status_code, 429)
+            self.assertIn("1 per hour", limited.data["detail"])
+        self.assertFalse(FailureAlertRateWindow.objects.filter(project=self.project).exists())
+        enqueue.assert_called_once_with(str(self.project.pk), str(self.owner.pk))
 
 
 if __name__ == "__main__":
