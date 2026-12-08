@@ -24,6 +24,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
+from apps.billing.checkout_mode import checkout_mode, paystack_key_fingerprint
 from apps.billing.purchase_terms import (
     TEAM_PERIOD_DAYS,
     get_snapshot_terms,
@@ -34,6 +35,7 @@ from apps.controlplane.models import (
     AccountMembership,
     BillingRecord,
     ProjectSubscription,
+    UsdCheckoutQuote,
 )
 from apps.security.mfa import has_mfa
 from apps.security.passwordless import require_secure_transport
@@ -175,7 +177,9 @@ def billing_page(request, project_id):
             "plans": _plan_catalog(),
             "records": records,
             "active_page": "billing",
-            "checkout_ready": bool(settings.PAYSTACK_SECRET_KEY.strip()),
+            "checkout_ready": (
+                checkout_mode() == "legacy" and bool(settings.PAYSTACK_SECRET_KEY.strip())
+            ),
             "billing_projects": Project.objects.filter(
                 account=project.account, is_active=True
             ).order_by("name"),
@@ -188,6 +192,8 @@ def billing_page(request, project_id):
 @require_POST
 def paystack_checkout(request, project_id):
     require_secure_transport(request)
+    if checkout_mode() != "legacy":
+        return HttpResponse("Use the Hookstride dashboard for new purchases.", status=503)
     if not has_mfa(request.user):
         return HttpResponseForbidden("Enable MFA before changing billing.")
     project = _project_for_owner(request.user, project_id)
@@ -280,7 +286,7 @@ def _reconcile_verified_payment(reference):
         BillingRecord.objects.filter(
             provider=BillingRecord.Provider.DIRECT, external_id=reference
         )
-        .only("status")
+        .only("pk", "status")
         .first()
     )
     if record is None:
@@ -288,6 +294,13 @@ def _reconcile_verified_payment(reference):
     if record.status == BillingRecord.Status.SUCCEEDED:
         return "already"
     if record.status == BillingRecord.Status.REFUNDED:
+        return "conflict"
+
+    quote_identity = UsdCheckoutQuote.objects.filter(record=record).values_list(
+        "integration_identity", flat=True,
+    ).first()
+    if quote_identity is not None and quote_identity != paystack_key_fingerprint():
+        logger.warning("USD charge requires reconciliation by its original Paystack integration.")
         return "conflict"
 
     payment = _paystack(f"/transaction/verify/{quote(reference, safe='')}")

@@ -1,7 +1,7 @@
 name: Billing settlement PostgreSQL regression
 on:
   push:
-    branches: [main, coder/production-billing-compatibility]
+    branches: [main, coder/production-billing-compatibility, coder/production-usd-checkout-candidate]
     paths:
       - 'apps/controlplane/migrations/**'
       - 'apps/billing/**'
@@ -44,3 +44,4 @@ jobs:
         run: >-
           uv run pytest -q -rs tests/test_production_billing_cutover.py
           tests/test_production_billing_purchase_terms.py tests/test_paystack_refunds.py
+          tests/test_usd_checkout_candidate.py

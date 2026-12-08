@@ -11,6 +11,7 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.billing.checkout_mode import checkout_mode
 from apps.billing.purchase_terms import snapshot_purchase_terms
 from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
 from apps.controlplane.base import ControlPlaneAuthenticatedView
@@ -103,6 +104,8 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
     @extend_schema(request=CheckoutSerializer, responses={201: dict})
     def post(self, request, project_id):
         project = _owner(request.user, project_id)
+        if checkout_mode() != "legacy":
+            return Response({"detail": "New purchases require a USD quote."}, status=503)
         serializer = CheckoutSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         code = serializer.validated_data["plan_code"]

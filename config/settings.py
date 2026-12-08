@@ -450,6 +450,8 @@ if SUPPORT_AI_API_KEY and (
     raise ImproperlyConfigured("SUPPORT_AI_BASE_URL must be a secure HTTPS origin/path.")
 GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
+# Legacy is unchanged by default. Both checkout writers fail closed in pause mode.
+HOOKSTRIDE_CHECKOUT_MODE = os.getenv("HOOKSTRIDE_CHECKOUT_MODE", "legacy").strip()
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
 PAYSTACK_WEBHOOK_SECRET = os.getenv("PAYSTACK_WEBHOOK_SECRET", "")
 
