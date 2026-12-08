@@ -1,3 +1,4 @@
+import ast
 import json
 import unittest
 from pathlib import Path
@@ -11,6 +12,12 @@ class PolicyTests(unittest.TestCase):
     def setUp(self):
         self.config = json.loads(Path(__file__).with_name("ci_policy.json").read_text())
         self.workflows = {p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.yml")}
+
+    def test_helpers_support_system_python(self):
+        for name in ("change_scope.py", "ci_extra_scope.py", "check_ci_policy.py", "test_ci_policy.py"):
+            path = Path(__file__).with_name(name)
+            with self.subTest(file=name):
+                ast.parse(path.read_text(), filename=str(path), feature_version=(3, 10))
 
     def test_real_workflows(self):
         self.assertEqual(validate(self.workflows, self.config), [])

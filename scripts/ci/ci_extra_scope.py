@@ -66,7 +66,7 @@ def main():
             os.environ.get("GITHUB_EVENT_NAME", ""),
             config,
         )
-    except OSError, ValueError, subprocess.CalledProcessError:
+    except (OSError, ValueError, subprocess.CalledProcessError):
         selected = set(config["packages"])
     output = "".join(
         f"{key}_required={str(key in selected).lower()}\n" for key in config["packages"]
