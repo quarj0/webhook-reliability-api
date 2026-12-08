@@ -106,6 +106,68 @@ class ProductionTypedRoutingTests(TestCase):
         self.assertEqual(self.signed_ingress("downgraded", True).data["routed"], 0)
         self.assertEqual(Event.objects.count(), 1)
 
+    @patch("apps.ingress.views.deliver_event.delay")
+    def test_edits_typed_conditions_without_reopening_the_legacy_route(self, delay):
+        plan = ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team", status="active",
+        )
+        source_url = self.control_url("incoming/sources")
+        self.assertTrue(self.control.get(source_url).data["sources"][0]["edit_advanced_conditions"])
+        create_url = self.control_url("incoming/condition-routes")
+        body = self.typed_body()
+        created = self.control.post(create_url, body, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        route = EventRoute.objects.get(pk=created.data["id"])
+        old_signature = route.condition_signature
+        edit_url = self.control_url(f"incoming/condition-routes/{route.pk}")
+        new_conditions = {
+            "mode": "all", "rules": [{"path": "data.paid", "op": "eq", "value": False}],
+        }
+        self.assertEqual(self.signed_ingress("before-edit", True).data["routed"], 1)
+        empty = self.control.patch(edit_url, {"conditions": {}}, format="json")
+        self.assertEqual(empty.status_code, 400)
+        self.assertEqual(self.control.patch(
+            edit_url, {"conditions": new_conditions, "event_pattern": "*"}, format="json",
+        ).status_code, 400)
+        result = self.control.patch(edit_url, {"conditions": new_conditions}, format="json")
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data, {"id": str(route.pk), "conditions": new_conditions})
+        route.refresh_from_db()
+        self.assertEqual(route.event_pattern, "")
+        self.assertEqual(route.condition_pattern, "order.*")
+        self.assertNotEqual(route.condition_signature, old_signature)
+        self.assertFalse(event_pattern_matches(route.event_pattern, "order.created"))
+        self.assertEqual(self.signed_ingress("old-match", True).data["routed"], 0)
+        self.assertEqual(self.signed_ingress("new-match", False).data["routed"], 1)
+        self.assertEqual(self.signed_ingress("wrong-type-after-edit", 0).data["routed"], 0)
+
+        # A collision is rejected, without replacing the active filter.
+        again = self.control.post(create_url, body, format="json")
+        self.assertEqual(again.status_code, 201, again.data)
+        collision = self.control.patch(edit_url, {"conditions": body["conditions"]}, format="json")
+        self.assertEqual(collision.status_code, 400, collision.data)
+        route.refresh_from_db()
+        self.assertEqual(route.conditions, new_conditions)
+
+        ordinary = EventRoute.objects.create(
+            source=self.source, endpoint=self.endpoint, event_pattern="regular.created",
+        )
+        self.assertEqual(self.control.patch(
+            self.control_url(f"incoming/condition-routes/{ordinary.pk}"),
+            {"conditions": new_conditions}, format="json",
+        ).status_code, 404)
+        self.assertEqual(self.control.patch(
+            self.control_url(f"incoming/condition-routes/{route.pk}", self.other),
+            {"conditions": new_conditions}, format="json",
+        ).status_code, 404)
+        plan.status = ProjectSubscription.Status.INACTIVE
+        plan.save(update_fields=["status"])
+        source = self.control.get(source_url).data["sources"][0]
+        self.assertFalse(source["edit_advanced_conditions"])
+        self.assertEqual(self.control.patch(
+            edit_url, {"conditions": new_conditions}, format="json",
+        ).status_code, 403)
+
     def test_old_app_insert_uses_safe_database_defaults(self):
         route_id = uuid4()
         ids = [
