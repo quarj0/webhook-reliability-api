@@ -192,7 +192,7 @@ class RefundReconciliationTests(TestCase):
         plan_catalog.return_value = {
             "flex": {
                 "credits_per_purchase": 20000,
-                "amount_minor": 3000,
+                "amount_minor": 6000,
                 "currency": "GHS",
             },
         }
