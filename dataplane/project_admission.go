@@ -26,6 +26,7 @@ type projectAdmission struct {
 	localWait time.Duration
 	rate func(context.Context, string) (bool, error)
 	rateRetryAfter string
+	observeBusy func(string) // Optional internal fixture instrumentation; never exposed over HTTP.
 }
 
 func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte) (string, error)) *projectAdmission {
@@ -68,6 +69,13 @@ func admissionRejected(w http.ResponseWriter, status int) {
 	writeJSON(w, status, map[string]string{"code": code, "detail": detail})
 }
 
+func (a *projectAdmission) reject(w http.ResponseWriter, status int, stage string) {
+	if status == http.StatusServiceUnavailable && a.observeBusy != nil {
+		a.observeBusy(stage)
+	}
+	admissionRejected(w, status)
+}
+
 func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		digest, ok := keyDigest(r)
@@ -77,7 +85,7 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 		}
 		authRelease := a.acquireAuth(digest)
 		if authRelease == nil {
-			admissionRejected(w, http.StatusServiceUnavailable)
+			a.reject(w, http.StatusServiceUnavailable, "auth_slots")
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
@@ -120,7 +128,7 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		cancel()
 	} else { local,status=a.acquire(project) }
 	if local == nil {
-		admissionRejected(w, status)
+		a.reject(w, status, "project_slots")
 		return nil
 	}
 	var writer func()
@@ -130,7 +138,7 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		cancel()
 		if writer == nil {
 			local()
-			admissionRejected(w, http.StatusServiceUnavailable)
+			a.reject(w, http.StatusServiceUnavailable, "writer_queue")
 			return nil
 		}
 	}

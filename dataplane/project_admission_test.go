@@ -174,3 +174,56 @@ func TestProjectAdmissionBoundedLocalWait(t *testing.T) {
 	q.mu.Lock();defer q.mu.Unlock()
 	if q.active!=0 || len(q.waiting)!=0 || len(q.projects)!=0 {t.Fatal("admission queue leaked state")}
 }
+
+func TestProjectAdmissionReportsBusyStageWithoutChangingResponse(t *testing.T) {
+	for _, stage := range []string{"auth_slots", "project_slots", "writer_queue"} {
+		t.Run(stage, func(t *testing.T) {
+			gate := newProjectAdmission(1, 1, func(context.Context, [32]byte) (string, error) {
+				return "fixture", nil
+			})
+			const key = "whrk_busy_fixture"
+			switch stage {
+			case "auth_slots":
+				gate.authPerKey = 1
+				release := gate.acquireAuth(sha256.Sum256([]byte(key)))
+				if release == nil {
+					t.Fatal("could not occupy the authorization slot")
+				}
+				defer release()
+			case "project_slots":
+				release, _ := gate.acquire("other-fixture")
+				if release == nil {
+					t.Fatal("could not occupy the global project slot")
+				}
+				defer release()
+			case "writer_queue":
+				gate.fair = &fairWriter{capacity: 1}
+				release := gate.fair.acquire(t.Context(), "other-fixture")
+				if release == nil {
+					t.Fatal("could not occupy the writer")
+				}
+				defer release()
+			}
+			stages := make(chan string, 1)
+			gate.observeBusy = func(source string) { stages <- source }
+			request := httptest.NewRequest(http.MethodPost, "/", nil)
+			request.Header.Set("Authorization", "Bearer "+key)
+			record := httptest.NewRecorder()
+			gate.wrap(func(http.ResponseWriter, *http.Request) {
+				t.Fatal("request reached the API despite occupied admission")
+			})(record, request)
+			if record.Code != 503 || record.Header().Get("Retry-After") != "1" ||
+				record.Body.String() != "{\"code\":\"SERVICE_BUSY\",\"detail\":\"intake is temporarily busy\"}\n" {
+				t.Fatalf("unexpected response: %d %q", record.Code, record.Body.String())
+			}
+			select {
+			case actual := <-stages:
+				if stage != actual || len(stages) != 0 {
+					t.Fatalf("expected exactly %s, got %s", stage, actual)
+				}
+			default:
+				t.Fatal("no rejection stage recorded")
+			}
+		})
+	}
+}
