@@ -36,12 +36,8 @@ func verifySignedWebhook(secret string, fields signedWebhookHeaders, headers htt
 	if err != nil || epoch < 0 || ts < epoch-300 || ts > epoch+300 {
 		return "", false
 	}
-	encoded, ok := strings.CutPrefix(secret, "whsec_")
-	if !ok || len(encoded) == 0 || len(encoded) > 256 || strings.ContainsAny(encoded, "\r\n") {
-		return "", false
-	}
-	key, err := base64.StdEncoding.Strict().DecodeString(encoded)
-	if err != nil || len(key) < 16 || len(key) > 64 {
+	key := decodeSignedWebhookKey(secret)
+	if key == nil {
 		return "", false
 	}
 	mac := hmac.New(sha256.New, key)
@@ -63,4 +59,16 @@ func verifySignedWebhook(secret string, fields signedWebhookHeaders, headers htt
 		}
 	}
 	return "", false
+}
+
+func decodeSignedWebhookKey(secret string) []byte {
+	encoded, ok := strings.CutPrefix(secret, "whsec_")
+	if !ok || len(encoded) == 0 || len(encoded) > 256 || strings.ContainsAny(encoded, "\r\n") {
+		return nil
+	}
+	key, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || len(key) < 16 || len(key) > 64 {
+		return nil
+	}
+	return key
 }

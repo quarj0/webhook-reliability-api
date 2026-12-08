@@ -62,8 +62,7 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	aad := []byte("hookstride:go-inbound:v1:" + s.project + ":" + id)
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
-		source.ID != id || source.Project != s.project || len(source.Secret) < 16 ||
-		(source.Provider != "custom" && (source.Provider != "shopify" || len(source.Routes) == 0)) {
+		source.ID != id || source.Project != s.project || !validManagedSourceCredentials(source) {
 		return inboundSource{}, false, invalid
 	}
 	for _, route := range source.Routes {
@@ -76,4 +75,17 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	}
 	source.snapshot = snapshot
 	return source, true, nil
+}
+
+func validManagedSourceCredentials(source inboundSource) bool {
+	switch source.Provider {
+	case "custom":
+		return len(source.Secret) >= 16
+	case "shopify":
+		return len(source.Secret) >= 16 && len(source.Routes) > 0
+	case "resend":
+		return len(source.Routes) > 0 && decodeSignedWebhookKey(source.Secret) != nil
+	default:
+		return false
+	}
 }
