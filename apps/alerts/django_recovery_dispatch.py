@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.events.go_history import uses_go_history
@@ -45,24 +45,21 @@ def binding_is_current(outbox, preference):
     ).exists()
 
 
-def run_django_recovery_batch(project_id, *, after=0):
-    """Reserve and reconcile one project's bounded fan-out batch, if explicitly called.
-
-    No scheduler/Task registration, deployment hook, or opt-in endpoint calls this.
-    The caller owns cursor progression. The old selected-channel mode stays dormant.
-    """
-    if (not isinstance(after, int) or isinstance(after, bool) or after < 0):
-        raise ValueError("An unsigned observation cursor is required.")
+def _reserve_batch(project_id, *, after, generation=None):
+    """Consider one batch without I/O. All reservations recheck locked authority."""
     pref = RecoveryAlertPreference.objects.select_related("owner", "project__account").filter(
         project_id=project_id, enabled=True, enabled_at__isnull=False,
     ).first()
     if (pref is None or uses_go_history(pref.project)
             or not plan_allows_recovery(pref.project) or not owner_is_verified(pref)
             or not ProjectAlertChannelMode.objects.filter(project_id=project_id).exists()):
-        return after
-    authority = DjangoRecoveryAuthority.objects.filter(project_id=project_id, enabled=True).first()
+        return after, False
+    authorities = DjangoRecoveryAuthority.objects.filter(project_id=project_id, enabled=True)
+    if generation is not None:
+        authorities = authorities.filter(generation=generation)
+    authority = authorities.first()
     if authority is None:
-        return after
+        return after, False
     now = timezone.now()
     candidates = list(DjangoDestinationRecoveryNotice.objects.filter(
         pk__gt=after, destination__project_id=project_id,
@@ -73,8 +70,51 @@ def run_django_recovery_batch(project_id, *, after=0):
     ).order_by("pk").values_list("pk", flat=True)[:MAX_BATCH])
     for notice_id in candidates:
         reserve_django_recovery(notice_id)
-    dispatch_due(django_recovery_project_id=project_id)
-    return candidates[-1] if candidates else after
+    return (candidates[-1] if candidates else after), True
+
+
+def run_django_recovery_batch(project_id, *, after=0):
+    """Explicit fixture/manual fan-out helper; no automatic callers."""
+    if not isinstance(after, int) or isinstance(after, bool) or after < 0:
+        raise ValueError("An unsigned observation cursor is required.")
+    cursor, eligible = _reserve_batch(project_id, after=after)
+    if eligible:
+        dispatch_due(django_recovery_project_id=project_id)
+    return cursor
+
+
+def reserve_django_recovery_poll(project_id):
+    """Checkpoint one privately enrolled project, without sending notifications.
+
+    Observation inserts hold the same authority row lock, so visible notice IDs
+    for this project and generation cannot overtake a still-uncommitted insert.
+    Advance only after reservations return; a crash can retraverse the same batch
+    safely because each source notice has a unique logical outbox row.
+    """
+    authority = DjangoRecoveryAuthority.objects.filter(
+        project_id=project_id, enabled=True,
+    ).first()
+    if authority is None:
+        return None
+    generation = authority.generation
+    after = (
+        authority.reservation_cursor
+        if authority.reservation_generation == generation else 0
+    )
+    cursor, eligible = _reserve_batch(project_id, after=after, generation=generation)
+    if not eligible:
+        return None
+    # A stale generation must not overwrite the new owner's progress. A slower
+    # poll of the same generation must not move an already advanced cursor back.
+    DjangoRecoveryAuthority.objects.filter(
+        project_id=project_id, enabled=True, generation=generation,
+    ).filter(
+        ~Q(reservation_generation=generation) | Q(reservation_cursor__lt=cursor),
+    ).update(reservation_generation=generation, reservation_cursor=cursor)
+    return DjangoRecoveryAuthority.objects.filter(
+        project_id=project_id, enabled=True,
+        generation=generation, reservation_generation=generation,
+    ).values_list("reservation_cursor", flat=True).first()
 
 
 def prune_django_recovery_notice_batch(*, now=None):

@@ -18,6 +18,7 @@ from apps.alerts import django_recovery_observations
 from apps.alerts.django_recovery_dispatch import (
     NOTICE_RETENTION,
     prune_django_recovery_notice_batch,
+    reserve_django_recovery_poll,
     run_django_recovery_batch,
 )
 from apps.alerts.django_recovery_reservations import reserve_django_recovery
@@ -221,6 +222,57 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         return ProjectAlertChannel.objects.create(
             project=preference.project, owner=preference.owner, kind="email", enabled=True,
         )
+
+    def test_private_poll_checkpoints_without_sending_or_debiting_twice(self):
+        preference, notice = self.make_private_recovery()
+        self.enable_fixture_fanout(preference)
+        with patch("apps.alerts.recovery_tasks.send_recovery_email") as send:
+            self.assertEqual(reserve_django_recovery_poll(preference.project_id), notice.pk)
+            self.assertEqual(reserve_django_recovery_poll(preference.project_id), notice.pk)
+            send.assert_not_called()
+        authority = DjangoRecoveryAuthority.objects.get(pk=preference.project_id)
+        self.assertEqual(authority.reservation_generation, authority.generation)
+        self.assertEqual(authority.reservation_cursor, notice.pk)
+        self.assertEqual(RecoveryAlertOutbox.objects.get().status, "pending")
+        self.assertEqual(FailureAlertRateWindow.objects.get().reserved_count, 1)
+        preference.refresh_from_db()
+        self.assertEqual(preference.last_sequence, 0)
+
+    def test_private_poll_cannot_checkpoint_across_authority_rotation(self):
+        preference, _ = self.make_private_recovery()
+        self.enable_fixture_fanout(preference)
+        next_generation = uuid.uuid4()
+        project_id = preference.project_id
+
+        def rotate_before_checkpoint(notice_id):
+            DjangoRecoveryAuthority.objects.filter(pk=project_id).update(
+                generation=next_generation,
+            )
+            return reserve_django_recovery(notice_id)
+
+        with patch(
+            "apps.alerts.django_recovery_dispatch.reserve_django_recovery",
+            side_effect=rotate_before_checkpoint,
+        ):
+            self.assertIsNone(reserve_django_recovery_poll(project_id))
+        authority = DjangoRecoveryAuthority.objects.get(pk=project_id)
+        self.assertIsNone(authority.reservation_generation)
+        self.assertEqual(authority.reservation_cursor, 0)
+        self.assertFalse(RecoveryAlertOutbox.objects.exists())
+
+        self.server.test_status = 503
+        for _ in range(2):
+            self.deliver(self.make_event().pk)
+        self.server.test_status = 204
+        self.deliver(self.make_event().pk)
+        recovered = DjangoDestinationRecoveryNotice.objects.get(
+            authority_generation=next_generation, kind="delivery_recovered",
+        )
+        self.assertEqual(reserve_django_recovery_poll(project_id), recovered.pk)
+        authority.refresh_from_db()
+        self.assertEqual(authority.reservation_generation, next_generation)
+        self.assertEqual(authority.reservation_cursor, recovered.pk)
+        self.assertEqual(RecoveryAlertOutbox.objects.get().django_notice_id, recovered.pk)
 
     def test_private_batch_sends_exactly_one_recovery_email_and_prunes_settled(self):
         preference, notice = self.make_private_recovery()
