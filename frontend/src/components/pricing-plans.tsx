@@ -20,11 +20,15 @@ export function PricingPlans() {
               No postpaid overage charges.
             </p>
           </div>
+          <p className="pricing-catalog-note" aria-label="Upcoming USD pricing">
+            <strong>Upcoming USD pricing:</strong> Flex from <strong>$2.99 per bundle</strong>{" "}
+            and Team at <strong>$16.99 per 30 days</strong>. These prices are not yet available at checkout.
+          </p>
           <CurrencyControls compact />
           <p className="pricing-currency-note">All payments are charged in GHS.</p>
           <p className="pricing-catalog-note">
-            Standard offers shown. Your workspace’s verified checkout confirms the
-            available price and allowance. Existing purchases keep their terms.
+            The cards below show current offers. Your workspace’s checkout confirms
+            your price and allowance. Existing purchases keep their terms.
           </p>
           <section id="plan-comparison" className="feature-grid pricing-grid" aria-label="Plan benefits and limits">
             <article className="feature">
