@@ -2,6 +2,11 @@ name: Go reliability checks
 on:
   push:
     branches: [backend-dev, fix/go-staging-idle-projects, feature/go-dead-letter-bulk-replay, feature/go-destination-circuit-breaker, feature/go-conditional-routing, feature/go-payload-transformations, feature/go-durability-gates, feature/go-project-admission, feature/go-shared-fairness, feature/go-reliability-hardening, feature/go-open-loop-validation, feature/go-delivery-hardening-tests, feature/go-delivery-timing-hardening, feature/go-seven-project-capacity, feature/go-adaptive-destination, feature/go-recovery-replay-hardening, feature/go-extended-outage-recovery, feature/go-destination-recovery-health, feature/go-workspace-budget-foundation, feature/go-recovery-notice-feed]
+  pull_request:
+    branches: [backend-dev]
+    paths:
+      - '.github/workflows/go-reliability-ci.yml'
+      - 'scripts/ci/rootless-docker.sh'
 permissions:
   contents: read
 concurrency:
@@ -9,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   reliability:
-    if: github.repository == 'quarj0/webhook-reliability-api'
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 20
     steps:
@@ -36,3 +41,43 @@ jobs:
         run: |
           bash -n scripts/ci/rootless-docker.sh
           bash scripts/ci/rootless-docker.sh go-reliability-test
+
+  open-loop-capacity:
+    # The shared runner was saturating the generator before the API saw the
+    # intended request rate. Use a fresh worker and a private disposable DB.
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-capacity-only
+          POSTGRES_DB: hookstride_data_plane_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_data_plane_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Validate rootless builder script
+        run: bash -n scripts/ci/rootless-docker.sh
+      - name: Run unchanged open-loop isolation and capacity gates
+        working-directory: dataplane
+        env:
+          HOOKSTRIDE_OPEN_LOOP: "1"
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-capacity-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
+          go test -count=1 -timeout=90s -run '^TestOpenLoop(ProjectIsolation|SevenProjectCapacity)$' -v . | tee "${RUNNER_TEMP}/open-loop.log"
+          grep -F -- '--- PASS: TestOpenLoopProjectIsolation' "${RUNNER_TEMP}/open-loop.log"
+          grep -F -- '--- PASS: TestOpenLoopSevenProjectCapacity' "${RUNNER_TEMP}/open-loop.log"
