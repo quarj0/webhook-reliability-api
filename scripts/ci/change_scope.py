@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 FULL_BRANCHES = {
+    "refs/heads/coder/production-tested-image-candidate",
     "refs/heads/main",
     "refs/heads/backend-dev",
     "refs/heads/frontend-dev",

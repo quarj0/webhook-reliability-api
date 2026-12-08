@@ -42,6 +42,12 @@ jobs:
       - name: Test change-scope classifier
         run: python3 -m unittest discover -s scripts/ci -p 'test_change_scope.py'
 
+      - name: Test the exact production candidate receipt
+        run: python3 -m unittest discover -s scripts/ci -p test_production_candidate.py
+
+      - name: Test independent production candidate admission
+        run: python3 -m unittest discover -s scripts/ops -p 'test_production_*.py'
+
       - name: Determine feature-branch validation scope
         id: scope
         run: python3 scripts/ci/change_scope.py
@@ -183,22 +189,24 @@ jobs:
   dependency-audit:
     # Verify the exact commit before the production image can be built.
     # The release branch exercises the same reusable gate without deploying.
-    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience')
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate')
     uses: ./.github/workflows/dependency-security-audit.yml
 
-  docker:
+  docker-branch-rehearsal:
+    permissions:
+      contents: read
     needs: [test, frontend, cross-stack, dependency-audit]
     # The exact candidate topology is rehearsed before main can deploy. Neither
     # fork/PR code nor the production Docker socket is used on this CI account.
     if: >-
       !cancelled() &&
       (needs.test.result == 'success' ||
-       github.ref == 'refs/heads/main' ||
        github.ref == 'refs/heads/release/production-dependency-gate' ||
-       github.ref == 'refs/heads/feature/ops-console-resilience') &&
+       github.ref == 'refs/heads/feature/ops-console-resilience' ||
+       github.ref == 'refs/heads/coder/production-tested-image-candidate') &&
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' ||
+      (github.ref == 'refs/heads/coder/production-tested-image-candidate' ||
        github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' ||
        github.ref == 'refs/heads/ops/ci-optimization' ||
        github.ref == 'refs/heads/fix/production-redis-dns' ||
@@ -225,7 +233,7 @@ jobs:
             exit 1
           fi
           case "$GITHUB_REF" in
-            refs/heads/main|refs/heads/release/production-dependency-gate|refs/heads/feature/ops-console-resilience)
+            refs/heads/main|refs/heads/release/production-dependency-gate|refs/heads/feature/ops-console-resilience|refs/heads/coder/production-tested-image-candidate)
               if [[ "$BACKEND_REQUIRED" != true || "$FRONTEND_REQUIRED" != true || "$INTEGRATION_REQUIRED" != true || "$FRONTEND_RESULT" != success || "$INTEGRATION_RESULT" != success || "$AUDIT_RESULT" != success ]]; then
                 echo '::error::Required production validation was skipped or unsuccessful.'
                 exit 1
@@ -243,3 +251,65 @@ jobs:
 
       - name: Build and rehearse production isolation on disposable rootless engine
         run: bash scripts/ci/rootless-docker.sh production-isolation
+
+  docker:
+    permissions:
+      contents: read
+      packages: write
+    needs: [test, frontend, cross-stack, dependency-audit]
+    # Neither pull request code nor the production Docker socket is used.
+    if: >-
+      !cancelled() &&
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 45
+    steps:
+      - name: Require successful release validation before building
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          BACKEND_REQUIRED: ${{ needs.test.outputs.backend_required }}
+          FRONTEND_REQUIRED: ${{ needs.test.outputs.frontend_required }}
+          INTEGRATION_REQUIRED: ${{ needs.test.outputs.integration_required }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          INTEGRATION_RESULT: ${{ needs.cross-stack.result }}
+          AUDIT_RESULT: ${{ needs.dependency-audit.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$TEST_RESULT" != success ]]; then
+            echo '::error::Required general CI did not succeed.'
+            exit 1
+          fi
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/release/production-dependency-gate|refs/heads/feature/ops-console-resilience|refs/heads/coder/production-tested-image-candidate)
+              if [[ "$BACKEND_REQUIRED" != true || "$FRONTEND_REQUIRED" != true || "$INTEGRATION_REQUIRED" != true || "$FRONTEND_RESULT" != success || "$INTEGRATION_RESULT" != success || "$AUDIT_RESULT" != success ]]; then
+                echo '::error::Required production validation was skipped or unsuccessful.'
+                exit 1
+              fi
+              ;;
+          esac
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Verify rootless builder script syntax
+        run: bash -n scripts/ci/rootless-docker.sh
+
+      - name: Build and rehearse production isolation on disposable rootless engine
+        env:
+          HOOKSTRIDE_PROD_IMAGE_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
+        run: |
+          rm -f "$RUNNER_TEMP/hookstride-production-candidate.json"
+          bash scripts/ci/rootless-docker.sh production-isolation
+
+      - name: Upload exact tested production candidate digest
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hookstride-production-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hookstride-production-candidate.json
+          if-no-files-found: error
+          retention-days: 14
