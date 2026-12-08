@@ -4,6 +4,10 @@ const feed = {
   rates: { USD: 0.08, EUR: 0.07, updatedAt: "2026-11-11T00:00:00Z" },
 };
 
+test.beforeEach(async ({page}) => {
+  await page.route("**/api/public-usd-offers", route => route.fulfill({ status: 404, json: null }));
+});
+
 test("pricing defaults to USD estimates and loads rates without location lookup", async ({
   page,
 }) => {
@@ -187,4 +191,28 @@ test("pricing anchor clears the header and price units stay adjacent in each cur
       }
     }
   }
+});
+
+test("public pricing switches to exact USD only for an active backend catalog", async ({ page }) => {
+  await page.route("**/api/public-usd-offers", route => route.fulfill({ json: {
+    schema_version: 1, list_currency: "USD", settlement_currency: "GHS",
+    flex: { first_bundle_minor: 299, additional_bundle_minor: 300 },
+    team: { amount_minor: 1699, period_days: 30 },
+  }}));
+  await page.goto("/#pricing");
+  const pricing = page.locator("#pricing");
+  await expect(pricing.getByText("$2.99", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("$16.99", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("All payments are charged in GHS.", { exact: true })).toBeVisible();
+  await expect(pricing.getByText(/Review the exact GHS total/)).toBeVisible();
+  await expect(pricing.getByText(/Upcoming|Optional automatic renewal|GHS 99\.00|GHS 30\.00/)).toHaveCount(0);
+});
+
+test("a public pricing outage does not advertise an unverified amount", async ({ page }) => {
+  await page.route("**/api/public-usd-offers", route => route.fulfill({ status: 503, json: null }));
+  await page.goto("/#pricing");
+  const pricing = page.locator("#pricing");
+  await expect(pricing.getByText("See Billing", { exact: true })).toHaveCount(2);
+  await expect(pricing.getByText(/workspace’s Billing page for current prices/)).toBeVisible();
+  await expect(pricing.getByText(/\$16\.99|\$2\.99|GHS 99\.00|GHS 30\.00/)).toHaveCount(0);
 });

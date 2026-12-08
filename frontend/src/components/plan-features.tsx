@@ -32,7 +32,10 @@ const planContent = {
   },
 } as const;
 
-export function PlanFeatures({ code }: { code: PlanCode }) {
+export function PlanFeatures({ code, showTeamRenewal = true }: {
+  code: PlanCode;
+  showTeamRenewal?: boolean;
+}) {
   const plan = planContent[code];
   return (
     <>
@@ -40,7 +43,7 @@ export function PlanFeatures({ code }: { code: PlanCode }) {
       <p className="pricing-plan-terms">{plan.terms}</p>
       {"inherits" in plan ? <p className="pricing-plan-inherits"><strong>{plan.inherits}</strong></p> : null}
       <ul className="plan-feature-list" aria-label="Included features">
-        {plan.features.map((feature) => (
+        {plan.features.filter(feature => showTeamRenewal || feature !== "Optional automatic renewal (eligible cards)").map((feature) => (
           <li key={feature}>
             <span className="plan-feature-mark" aria-hidden="true">✓</span>
             <span>{feature}</span>
