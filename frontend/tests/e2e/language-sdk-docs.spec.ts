@@ -8,20 +8,53 @@ test("docs show the published Go SDK and eight language examples", async ({ page
       await route.abort();
     }
   });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (value: string) => {
+          document.documentElement.dataset.sdkClipboard = value;
+        },
+      },
+    });
+  });
   await page.goto("/docs#language-sdks");
   const section = page.getByRole("region", { name: "Language SDKs" });
-  await expect(section.locator("#sdk-install-go")).toHaveText("go get github.com/quarj0/hookstride-sdks/sdk/go@v0.1.0");
-  await expect(section.getByRole("link", { name: "SDK source and setup guides" })).toHaveAttribute("href", "https://github.com/quarj0/hookstride-sdks");
-  await expect(section.getByRole("link", { name: "Go release notes" })).toHaveAttribute("href", "https://github.com/quarj0/hookstride-sdks/releases/tag/sdk%2Fgo%2Fv0.1.0");
+  const clipboard = page.locator("html");
+  await section.getByRole("button", { name: "Copy SDK source checkout commands" }).click();
+  await expect(clipboard).toHaveAttribute("data-sdk-clipboard", /git clone https:\/\/github\.com\/quarj0\/hookstride-sdks\.git/);
   await expect(section.getByRole("link", { name: "HTTP quickstart" })).toHaveAttribute("href", "/docs#quickstart");
-  const languages = ["Python", "Node.js", "Go", "PHP", "Java", "Rust", "C++", "Ruby"];
+  const languages = [
+    ["python", "Python", "python -m pip install ./sdk/python"],
+    ["node", "Node.js", "npm install /absolute/path/to/hookstride-sdks/sdk/node"],
+    ["go", "Go", "go get github.com/quarj0/hookstride-sdks/sdk/go@v0.1.0"],
+    ["php", "PHP", "composer install"],
+    ["java", "Java", "mvn -f sdk/java/pom.xml install"],
+    ["rust", "Rust", 'hookstride = { path = "/absolute/path/to/hookstride-sdks/sdk/rust" }'],
+    ["cpp", "C++", "cmake --install build/hookstride-cpp"],
+    ["ruby", "Ruby", "gem install --local ./hookstride-0.1.0.pre.1.gem"],
+  ] as const;
   await expect(section.locator("details")).toHaveCount(languages.length);
-  for (const language of languages) {
-    await expect(section.getByText(language, { exact: true })).toBeVisible();
+  for (const [id, name, command] of languages) {
+    const guide = section.locator("#sdk-" + id);
+    const summary = guide.locator("summary").getByText(name, { exact: true });
+    await expect(summary).toBeVisible();
+    await summary.click();
+    const install = guide.locator(id === "go" ? "#sdk-install-go" : "#sdk-install-" + id + "-0");
+    const example = guide.locator("#sdk-example-" + id);
+    await expect(install).toBeVisible();
+    await expect(install).toContainText(command);
+    await expect(example).toBeVisible();
+    await guide.getByRole("button", { name: "Copy " + name + " example", exact: true }).click();
+    await expect(clipboard).toHaveAttribute("data-sdk-clipboard", (await example.textContent())!.trim());
+    if (id === "go") {
+      await guide.getByRole("button", { name: "Copy Go install command", exact: true }).click();
+      await expect(clipboard).toHaveAttribute("data-sdk-clipboard", command);
+      await expect(guide.getByRole("link", { name: "Go release notes" })).toHaveAttribute("href", "https://github.com/quarj0/hookstride-sdks/releases/tag/sdk%2Fgo%2Fv0.1.0");
+      await expect(example).toContainText("github.com/quarj0/hookstride-sdks/sdk/go");
+    }
+    await expect(guide.getByRole("link", { name: name + " source on GitHub" }))
+      .toHaveAttribute("href", "https://github.com/quarj0/hookstride-sdks/tree/main/sdk/" + id);
+    await summary.click();
   }
-  await section.getByText("Go", { exact: true }).click();
-  await expect(section.locator("#sdk-example-go")).toContainText("github.com/quarj0/hookstride-sdks/sdk/go");
-  await section.getByText("Node.js", { exact: true }).click();
-  await expect(section.locator("#sdk-example-node")).toBeVisible();
-  await expect(section.locator("#sdk-example-node")).toContainText("client.sendEvent");
 });
