@@ -6,8 +6,8 @@ from django.utils import timezone
 from apps.webhooks.models import Endpoint
 
 from .channels import channel_defaults
-from .fanout_worker import reserve_alert
 from .django_recovery_observations import owns_django_recovery_feed
+from .fanout_worker import reserve_alert
 from .models import (
     DjangoDestinationRecoveryNotice,
     DjangoRecoveryAuthority,

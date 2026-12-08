@@ -6,10 +6,9 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-
+from .django_recovery_observations import owns_django_recovery_feed
 from .django_recovery_reservations import reserve_django_recovery
 from .fanout_worker import dispatch_due
-from .django_recovery_observations import owns_django_recovery_feed
 from .models import (
     AlertChannelDelivery,
     DjangoDestinationRecoveryNotice,
