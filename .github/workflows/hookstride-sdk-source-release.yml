@@ -1,0 +1,40 @@
+name: Verify isolated Hookstride SDK source archives
+
+on:
+  push:
+    paths: ['sdk/**', '.github/workflows/hookstride-sdk-source-release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check the exact source tree and deterministic output
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          first="$RUNNER_TEMP/first-sdk-source"
+          second="$RUNNER_TEMP/second-sdk-source"
+          python3 sdk/release/source_archives.py --commit "$commit" --out "$first"
+          python3 sdk/release/source_archives.py --commit "$commit" --out "$second"
+          diff -r "$first" "$second"
+          (cd "$first" && sha256sum --check SHA256SUMS)
+          tar -tzf "$first/hookstride-cpp-source.tar.gz" | grep '^hookstride-cpp/CMakeLists.txt$'
+          tar -tzf "$first/hookstride-go-source.tar.gz" | grep '^hookstride-go/go.mod$'
+          tar -tzf "$first/hookstride-php-source.tar.gz" | grep '^hookstride-php/composer.json$'
+      - name: Verify a publish-shaped npm package offline
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          tar -xzf "$RUNNER_TEMP/first-sdk-source/hookstride-node-source.tar.gz" -C "$stage"
+          bash sdk/release/npm-dry-run.sh "$stage/hookstride-node"
