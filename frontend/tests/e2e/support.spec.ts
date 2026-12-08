@@ -197,7 +197,7 @@ test("visitors can create a human escalation without sharing a bearer token", as
       category: string;
       email: string;
     };
-    expect(input.category).toBe("billing");
+    expect(input.category).toBe("other");
     expect(input.email).toBe("visitor@example.com");
     await route.fulfill({
       status: 201,
@@ -208,21 +208,17 @@ test("visitors can create a human escalation without sharing a bearer token", as
   await page.goto("/support");
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page
-    .getByRole("button", { name: /Need a person.*Request human support/ })
+    .getByRole("button", { name: "Talk to a human" })
     .click();
-  await page
-    .getByRole("combobox", { name: "Category" })
-    .selectOption("billing");
-  await page
-    .getByRole("textbox", { name: "Subject" })
-    .fill("Billing status mismatch");
+  await expect(page.getByRole("combobox", { name: "Category" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Subject" })).toHaveCount(0);
   await page
     .getByRole("textbox", { name: /Reply email/ })
     .fill("visitor@example.com");
   await page
-    .getByRole("textbox", { name: "Details" })
+    .getByRole("textbox", { name: "Your message" })
     .fill("The payment was completed but my status did not update.");
-  await page.getByRole("button", { name: "Create ticket" }).click();
+  await page.getByRole("button", { name: "Send to support" }).click();
   await expect(page.getByText("HS-123456789ABC")).toBeVisible();
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
@@ -752,9 +748,7 @@ test("human escalation from chat opens a reviewable ticket linked to conversatio
   await page.getByRole("button", { name: "Send question" }).click();
   await page.getByRole("button", { name: "Contact a person" }).click();
   await expect(page.getByRole("checkbox", {name: /Attach this conversation/})).toBeChecked();
-  await expect(page.getByRole("textbox", { name: "Details" })).toContainText(
-    "linked support conversation",
-  );
+  await expect(page.getByRole("textbox", { name: "Your message" })).toHaveValue("");
   expect(writes).toBe(0);
 });
 
@@ -1612,7 +1606,7 @@ test("human support opens without waiting for saved project validation", async (
   await expect.poll(() => Boolean(release)).toBe(true);
   const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
   await expect(dialog.getByRole("button", { name: "Choose a project", exact: true })).toHaveCount(0);
-  await dialog.getByRole("button", { name: /Request human support/ }).click();
+  await dialog.getByRole("button", { name: "Talk to a human" }).click();
   await expect(dialog.getByRole("heading", { name: "Contact a person" })).toBeVisible();
   release?.();
   await expect(
@@ -1758,6 +1752,8 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await page.route("**/api/support/tickets", async route => {
     const input = route.request().postDataJSON();
     expect(input.conversation).toBe("attached-chat");
+    expect(input.description).toBe("Please investigate my delivery.");
+    expect(input.subject).toBe("Support conversation");
     expect(input).not.toHaveProperty("project_id");
     expect(input).not.toHaveProperty("email");
     await route.fulfill({status:201, json:{ticket_id:id, reference, in_app:true, status:"open"}});
@@ -1792,14 +1788,15 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await page.getByRole("button",{name:"Open Hookstride Support"}).click();
   const widget = page.getByRole("dialog", { name: "Hookstride Support" });
   await expect(widget.getByText("My delivery failed.")).toBeVisible();
-  await widget.getByRole("button",{name:/Need a person.*Request human support/}).click();
+  await widget.getByRole("button",{name:"Talk to a human"}).click();
   await expect(widget.getByRole("checkbox",{name:/Attach this conversation/})).toBeChecked();
-  await widget.getByRole("textbox",{name:"Subject"}).fill("Delivery assistance");
-  await expect(widget.getByRole("button",{name:"Start conversation"})).toBeVisible();
+  await widget.getByRole("textbox", { name: "Your message" }).fill("Please investigate my delivery.");
+  await expect(widget.getByRole("button",{name:"Send to support"})).toBeVisible();
   await expect(widget.getByRole("textbox",{name:/Reply email/})).toHaveCount(0);
-  await widget.getByRole("button",{name:"Start conversation"}).click();
+  await widget.getByRole("button",{name:"Send to support"}).click();
   await expect(widget.getByText(reference,{exact:true})).toBeVisible();
   await expect(widget.getByText("We are investigating your issue.")).toBeVisible();
+  await expect(widget.getByText("Please investigate my delivery.", { exact: true })).toBeVisible();
   await expect.poll(() => unread).toBe(false);
   for (const width of [320, 390, 768, 1366]) {
     await page.setViewportSize({width,height:768});
