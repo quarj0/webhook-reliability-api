@@ -150,8 +150,9 @@ export default function HomePage() {
             </div>
             <p className="intro-more">
               <strong>Incoming integrations.</strong> Verify and route
-              webhooks from Stripe, Paystack, GitHub, compatible custom HMAC
-              senders, and Shopify on projects with Shopify setup available.{" "}
+              webhooks from Stripe, Paystack, GitHub, Shopify, and compatible
+              custom HMAC senders. Check Connections in your project for Shopify
+              availability.{" "}
               <a className="text-link" href="/integrations">
                 Explore incoming connections and routing →
               </a>

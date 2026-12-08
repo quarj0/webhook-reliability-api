@@ -489,8 +489,8 @@ export default function HowPage() {
                   application events with HMAC signatures, automatic retries,
                   searchable logs, replay and idempotency. Incoming connections
                   verify and route webhooks from Stripe, Paystack, GitHub,
-                  compatible custom HMAC senders, and Shopify where setup is
-                  available in your project’s Connections.
+                  Shopify, and compatible custom HMAC senders. Check
+                  Connections in your project to see whether Shopify is available.
                   Manage destinations, routing and delivery activity through the
                   dashboard, API and CLI, with free and prepaid plans.
                 </p>
