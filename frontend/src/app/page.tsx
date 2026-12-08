@@ -3,6 +3,10 @@ import { publicMetadata, siteDescription } from "@/lib/public-metadata";
 import { PricingPlans } from "@/components/pricing-plans";
 import { PublicShell } from "@/components/public-shell";
 import { ProductStructuredData } from "@/components/product-structured-data";
+import { AcquisitionCode } from "@/components/acquisition-code";
+import { AcquisitionHome } from "@/components/acquisition-home";
+import { sendExample } from "@/lib/acquisition";
+import "@/components/acquisition.css";
 
 export const metadata: Metadata = publicMetadata(
   "Webhook Delivery Platform",
@@ -46,6 +50,18 @@ export default function HomePage() {
                 <span>✓ Automatic retries</span>
                 <span>✓ Delivery logs and replay</span>
               </div>
+            </div>
+            <AcquisitionCode label="Send your first event · cURL"
+              code={sendExample("order.paid", { order_id: "1042", status: "paid" }, "order-1042-paid")} />
+          </div>
+        </section>
+        <section className="section acq-delivery-section" aria-labelledby="delivery-flow-heading">
+          <div className="container acq-delivery-grid">
+            <div className="section-intro">
+              <span className="eyebrow">EVENT DELIVERY</span>
+              <h2 id="delivery-flow-heading">From accepted event to signed delivery.</h2>
+              <p>Hookstride persists accepted events, processes delivery asynchronously, and records the outcome of each attempt.</p>
+              <a className="text-link" href="/how-it-works">Explore the delivery lifecycle →</a>
             </div>
             <div
               className="delivery-preview"
@@ -367,6 +383,7 @@ export default function HomePage() {
             </div>
           </div>
         </section>
+        <AcquisitionHome />
         <PricingPlans />
         <section className="cta-section">
           <div className="container cta-inner">
