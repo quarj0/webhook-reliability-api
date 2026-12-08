@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 // Use the shipped workspace styles without a live account or production token.
 // The markup follows the actual overview sidebar, destination table and API key
@@ -73,10 +73,23 @@ const workspace = `
   </div>
 </div>`;
 
+async function mountStyleFixture(page: Page, html: string) {
+  // Keep the production styles from /login, but do not hydrate the login app.
+  // Its React render can otherwise replace the fixture between measurements.
+  await page.route("**/*", (route) =>
+    route.request().resourceType() === "script" ? route.abort() : route.continue(),
+  );
+  await page.goto("/login");
+  await page.evaluate((markup) => {
+    document.body.innerHTML = markup;
+  }, html);
+  await expect(page.locator(".console-shell")).toBeAttached();
+}
+
 test("workspace overview stays readable on phones, tablets, short laptops and desktops", async ({
   page,
 }) => {
-  await page.goto("/login");
+  await mountStyleFixture(page, workspace);
   for (const [width, height] of [
     [320, 700],
     [375, 812],
@@ -93,9 +106,6 @@ test("workspace overview stays readable on phones, tablets, short laptops and de
     [1920, 1080],
   ]) {
     await page.setViewportSize({ width, height });
-    await page.evaluate((html) => {
-      document.body.innerHTML = html;
-    }, workspace);
     const sizes = await page.evaluate(() => {
       const box = (selector: string) =>
         document.querySelector(selector)!.getBoundingClientRect();
@@ -167,16 +177,13 @@ test("workspace overview stays readable on phones, tablets, short laptops and de
 test("destinations panel keeps rounded borders in both themes and at laptop and mobile sizes", async ({
   page,
 }) => {
-  await page.goto("/login");
+  await mountStyleFixture(page, workspace);
   for (const [width, height] of [
     [375, 812],
     [1366, 768],
     [1920, 1080],
   ]) {
     await page.setViewportSize({ width, height });
-    await page.evaluate((html) => {
-      document.body.innerHTML = html;
-    }, workspace);
     for (const theme of ["light", "dark"]) {
       await page.evaluate((value) => {
         document.documentElement.dataset.theme = value;
@@ -244,11 +251,7 @@ test("public routes do not overflow at intermediate laptop widths", async ({
 
 
 test("workspace panel stacks have a single consistent gap in both themes", async ({ page }) => {
-  await page.goto("/login");
-  await page.waitForLoadState("networkidle");
-  await page.evaluate(() => {
-    document.body.innerHTML = '<div class="console-shell"><main class="workspace-main"><div class="workspace-panels"><section class="workspace-card"><h2>Alerts</h2></section><section class="workspace-card"><h2>Recovery</h2></section><section class="workspace-card"><h2>Usage</h2></section></div></main></div>';
-  });
+  await mountStyleFixture(page, '<div class="console-shell"><main class="workspace-main"><div class="workspace-panels"><section class="workspace-card"><h2>Alerts</h2></section><section class="workspace-card"><h2>Recovery</h2></section><section class="workspace-card"><h2>Usage</h2></section></div></main></div>');
   for (const theme of ["light", "dark"]) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     for (const width of [320, 768, 1366]) {
@@ -266,18 +269,14 @@ test("workspace panel stacks have a single consistent gap in both themes", async
 
 
 test("project overview activity, credentials and delete cards do not touch", async ({ page }) => {
-  await page.goto("/login");
-  await page.waitForLoadState("networkidle");
-  await page.evaluate(() => {
-    document.body.innerHTML = `
+  await mountStyleFixture(page, `
       <div class="console-shell"><main class="console-main">
         <div class="project-overview">
           <section class="content-card activity-card" id="activity"><h2>Recent activity</h2></section>
           <section class="content-card hs-project-keys" id="keys"><h2>API keys</h2></section>
           <section class="workspace-card" aria-labelledby="delete-project-heading"><h2 id="delete-project-heading">Delete project</h2></section>
         </div>
-      </main></div>`;
-  });
+      </main></div>`);
   for (const theme of ["light", "dark"]) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     for (const width of [320, 390, 768, 1366]) {
