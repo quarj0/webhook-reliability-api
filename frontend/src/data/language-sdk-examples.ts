@@ -16,7 +16,7 @@ export const languageSdkExamples = [
     "id": "go",
     "name": "Go",
     "runtime": "Go 1.23+",
-    "code": "import (\n    \"context\"\n    \"os\"\n\n    hookstride \"github.com/quarj0/webhook-reliability-api/sdk/go\"\n)\n\nclient, err := hookstride.New(hookstride.Config{\n    APIKey: os.Getenv(\"HOOKSTRIDE_API_KEY\"),\n})\nif err != nil {\n    return err\n}\nresult, err := client.SendEvent(context.Background(), hookstride.EventInput{\n    Endpoint:       os.Getenv(\"HOOKSTRIDE_DESTINATION_ID\"),\n    EventType:      \"order.paid\",\n    Payload:        map[string]string{\"order_id\": \"123\"},\n    IdempotencyKey: \"order-123-paid\",\n})\nif err != nil {\n    return err\n}\n// result.Event.ID identifies the accepted event. Created is false for a replay."
+    "code": "import (\n    \"context\"\n    \"os\"\n\n    hookstride \"github.com/quarj0/hookstride-sdks/sdk/go\"\n)\n\nclient, err := hookstride.New(hookstride.Config{\n    APIKey: os.Getenv(\"HOOKSTRIDE_API_KEY\"),\n})\nif err != nil {\n    return err\n}\nresult, err := client.SendEvent(context.Background(), hookstride.EventInput{\n    Endpoint:       os.Getenv(\"HOOKSTRIDE_DESTINATION_ID\"),\n    EventType:      \"order.paid\",\n    Payload:        map[string]string{\"order_id\": \"123\"},\n    IdempotencyKey: \"order-123-paid\",\n})\nif err != nil {\n    return err\n}\n// result.Event.ID identifies the accepted event. Created is false for a replay."
   },
   {
     "id": "php",
