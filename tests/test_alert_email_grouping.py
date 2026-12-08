@@ -31,6 +31,8 @@ from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Proj
     HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR=None,
     HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR=None,
     HOOKSTRIDE_SLACK_ALERT_PLANS=("team",),
+    WEBHOOK_EGRESS_PROXY="http://proxy.invalid:3128",
+    WEBHOOK_INGRESS_ENCRYPTION_KEY="a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
 )
 class AlertEmailGroupingTests(TransactionTestCase):
     def setUp(self):
