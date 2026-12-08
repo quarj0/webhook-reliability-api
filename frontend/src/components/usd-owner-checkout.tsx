@@ -140,12 +140,6 @@ export function UsdOwnerCheckout({
 
   return (
     <div aria-label={testMode ? "USD test checkout" : "USD checkout"}>
-      <p className="workspace-muted">
-        {testMode
-          ? "Paystack test mode. No real charge."
-          : "Paystack charges in GHS. Review the exact charge before confirming."}
-        {" "}This checkout does not enroll automatic renewal.
-      </p>
       <div className="workspace-plan-grid billing-plan-options">
         {available.filter(offer => !activeTeam || offer.plan_code === "team").map(offer => (
           <article className="workspace-plan billing-plan-row" key={offer.plan_code}>
@@ -185,6 +179,10 @@ export function UsdOwnerCheckout({
         <h3>Review checkout quote</h3>
         <p>USD price: <strong>{dollars(quote.offer)}</strong></p>
         <p>Paystack charge: <strong>{formatMoney("GHS", quote.details.amount_minor / 100)}</strong></p>
+        {testMode && <p className="workspace-muted">Paystack test mode. No real charge.</p>}
+        {quote.offer.plan_code === "team" && (
+          <p className="workspace-muted">This checkout does not enable automatic renewal.</p>
+        )}
         <p className="workspace-muted">
           Quote expires {new Date(quote.details.expires_at).toLocaleTimeString()}.{" "}
           <a className="underline" href={FX_ATTRIBUTION} target="_blank" rel="noopener noreferrer">

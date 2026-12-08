@@ -763,11 +763,13 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   });
   await page.reload();
   const usd = page.getByLabel("USD checkout", { exact: true });
-  await expect(usd.getByText("Paystack charges in GHS.", { exact: false })).toBeVisible();
+  await expect(usd.getByRole("button", { name: "Get Flex quote" })).toBeVisible();
+  await expect(usd.getByText(/Paystack test mode|no real charge|does not enable automatic renewal/i)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Upgrade to Team" })).toHaveCount(0);
   await usd.getByRole("button", { name: "Get Flex quote" }).click();
   const quote = usd.getByRole("region", { name: "Review checkout quote" });
   await expect(quote.getByText(/GHS\s*37\.38/)).toBeVisible();
+  await expect(quote.getByText(/test mode|automatic renewal/i)).toHaveCount(0);
   await expect(quote.getByRole("link", { name: "Rates By Exchange Rate API" })).toBeVisible();
   expect(confirmationBody).toBeUndefined();
   await quote.getByRole("button", { name: "Confirm and continue to Paystack" }).click();
