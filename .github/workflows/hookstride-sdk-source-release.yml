@@ -1,0 +1,84 @@
+name: Verify isolated Hookstride SDK source archives
+
+on:
+  push:
+    paths: ['sdk/**', '.github/workflows/hookstride-sdk-source-release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check the exact source tree and deterministic output
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          first="$RUNNER_TEMP/first-sdk-source"
+          second="$RUNNER_TEMP/second-sdk-source"
+          python3 sdk/release/source_archives.py --commit "$commit" --out "$first"
+          python3 sdk/release/source_archives.py --commit "$commit" --out "$second"
+          diff -r "$first" "$second"
+          (cd "$first" && sha256sum --check SHA256SUMS)
+          tar -tzf "$first/hookstride-cpp-source.tar.gz" | grep '^hookstride-cpp/CMakeLists.txt$'
+          tar -tzf "$first/hookstride-go-source.tar.gz" | grep '^hookstride-go/go.mod$'
+          tar -tzf "$first/hookstride-php-source.tar.gz" | grep '^hookstride-php/composer.json$'
+      - name: Verify a publish-shaped npm package offline
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          tar -xzf "$RUNNER_TEMP/first-sdk-source/hookstride-node-source.tar.gz" -C "$stage"
+          bash sdk/release/npm-dry-run.sh "$stage/hookstride-node"
+
+  public-go-consumer:
+    name: Install and compile a clean public Go consumer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+      GOPRIVATE: ''
+      GONOSUMDB: ''
+      GONOPROXY: ''
+      GOWORK: 'off'
+    steps:
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - name: Fetch the public SDK through the Go proxy and run a consumer test
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          export GOMODCACHE="$PWD/module-cache"
+          go mod init example.com/hookstride-go-consumer
+          go get github.com/quarj0/hookstride-sdks/sdk/go@v0.0.0-20261208092054-b7e02b69e18d
+          go mod verify
+          cat > consumer_test.go <<'EOF'
+          package consumer
+
+          import (
+              "testing"
+
+              hookstride "github.com/quarj0/hookstride-sdks/sdk/go"
+          )
+
+          func TestPublicSDK(t *testing.T) {
+              if _, err := hookstride.New(hookstride.Config{APIKey: "sample-key"}); err != nil {
+                  t.Fatal(err)
+              }
+              if hookstride.VerifySignature(hookstride.Verification{}) {
+                  t.Fatal("invalid signature accepted")
+              }
+          }
+          EOF
+          go test -v ./...
