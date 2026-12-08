@@ -471,6 +471,7 @@ class FailureAlertTests(TestCase):
         event = self.failed_event()
         queue_failure(event.pk)
         notice = FailureAlertOutbox.objects.get(event=event)
+        self.assertEqual(_safe_message(notice)["from"], "notifications@hookstride.com")
         serialized = str(_safe_message(notice))
         for secret in (
             "DO_NOT_EMAIL", "NOT_A_REAL_CARD", self.endpoint.url,
