@@ -101,6 +101,22 @@ jobs:
           test -f "dist/hookstride_sdk-$VERSION-py3-none-any.whl"
           test -f "dist/hookstride_sdk-$VERSION.tar.gz"
           test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 2
+          python - <<'PY'
+          from email.parser import BytesParser
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          with ZipFile(next(Path("dist").glob("*.whl"))) as wheel:
+              names = wheel.namelist()
+              metadata = BytesParser().parsebytes(wheel.read(next(
+                  name for name in names if name.endswith(".dist-info/METADATA")
+              )))
+              assert metadata["Name"] == "hookstride-sdk"
+              assert metadata["License-Expression"] == "MIT"
+              assert "https://hookstride.com/docs" in " ".join(metadata.get_all("Project-URL", []))
+              assert "python -m pip install hookstride-sdk" in metadata.get_payload()
+              assert any(name.endswith(".dist-info/licenses/LICENSE") for name in names)
+          PY
           python -m pip install --no-index --no-deps --target consumer dist/*.whl
           PYTHONPATH="$build/consumer" python -m unittest discover \
             -s "$GITHUB_WORKSPACE/sdk/python/tests" -v
