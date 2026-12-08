@@ -37,6 +37,7 @@ from apps.alerts.recovery_tasks import deliver_recovery_alerts
 from apps.controlplane.models import AccountMembership, ProjectSubscription, UserMFA
 from apps.webhooks.models import Account, Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
+from config.celery import app as celery_app
 
 SIGNING_SECRET = "synthetic-development-signing-key"
 
@@ -273,6 +274,47 @@ class DjangoRecoveryObservationTests(TransactionTestCase):
         self.assertEqual(authority.reservation_generation, next_generation)
         self.assertEqual(authority.reservation_cursor, recovered.pk)
         self.assertEqual(RecoveryAlertOutbox.objects.get().django_notice_id, recovered.pk)
+
+    def test_registered_rehearsal_only_previews_matching_active_django_generation(self):
+        preference, notice = self.make_private_recovery()
+        self.enable_fixture_fanout(preference)
+        authority = DjangoRecoveryAuthority.objects.get(pk=preference.project_id)
+        project_id, generation = str(preference.project_id), str(authority.generation)
+        celery_app.loader.import_default_modules()
+        task = celery_app.tasks["apps.alerts.django_recovery_scheduler.rehearse"]
+
+        def call(project=project_id, revision=generation):
+            return task.apply(args=[project, revision], throw=True).get()
+
+        with (
+            patch("apps.alerts.recovery_tasks.send_recovery_email") as send,
+            patch("apps.alerts.fanout_worker.send_configured_external") as send_external,
+        ):
+            self.assertIsNone(call(revision=str(uuid.uuid4())))
+            self.assertIsNone(call(project="invalid"))
+            with self.settings(GO_DELIVERY_PROJECT_ID=project_id):
+                self.assertIsNone(call())
+            with self.settings(GO_DASHBOARD_PROJECT_ID=project_id):
+                self.assertIsNone(call())
+            preference.project.account.is_active = False
+            preference.project.account.save(update_fields=["is_active"])
+            self.assertIsNone(call())
+            preference.project.account.is_active = True
+            preference.project.account.save(update_fields=["is_active"])
+            self.assertFalse(RecoveryAlertOutbox.objects.exists())
+            self.assertFalse(FailureAlertRateWindow.objects.exists())
+
+            self.assertEqual(call(), notice.pk)
+            self.assertEqual(call(), notice.pk)
+            send.assert_not_called()
+            send_external.assert_not_called()
+
+        authority.refresh_from_db()
+        self.assertIsNone(authority.reservation_generation)
+        self.assertEqual(authority.reservation_cursor, 0)
+        self.assertFalse(RecoveryAlertOutbox.objects.exists())
+        self.assertFalse(AlertChannelDelivery.objects.exists())
+        self.assertFalse(FailureAlertRateWindow.objects.exists())
 
     def test_private_batch_sends_exactly_one_recovery_email_and_prunes_settled(self):
         preference, notice = self.make_private_recovery()

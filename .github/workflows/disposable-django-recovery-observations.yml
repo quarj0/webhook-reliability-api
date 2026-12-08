@@ -6,13 +6,15 @@ on:
       - .github/workflows/disposable-django-recovery-observations.yml
       - apps/alerts/**
       - apps/webhooks/tasks.py
+      - config/celery.py
       - tests/test_django_recovery_observations.py
   pull_request:
-    branches: [backend-dev]
+    branches: [backend-dev, coder/django-recovery-durable-progress]
     paths:
       - .github/workflows/disposable-django-recovery-observations.yml
       - apps/alerts/**
       - apps/webhooks/tasks.py
+      - config/celery.py
       - tests/test_django_recovery_observations.py
 permissions:
   contents: read
@@ -51,5 +53,5 @@ jobs:
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "recovery.xml").findall(".//testcase")
-          assert len(cases) == 14 and all(len(case) == 0 for case in cases), "fixture did not pass"
+          assert len(cases) == 15 and all(len(case) == 0 for case in cases), "fixture did not pass"
           PY
