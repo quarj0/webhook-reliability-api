@@ -185,30 +185,58 @@ jobs:
     if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience')
     uses: ./.github/workflows/dependency-security-audit.yml
 
-  docker:
+  docker-branch-rehearsal:
     permissions:
       contents: read
-      packages: write
     needs: [test, frontend, cross-stack, dependency-audit]
-    # The exact candidate topology is rehearsed before main can deploy. Neither
-    # fork/PR code nor the production Docker socket is used on this CI account.
+    # Experimental branches can rehearse without package publication rights.
     if: >-
       !cancelled() &&
       needs.test.result == 'success' &&
-      ((github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/production-dependency-gate' && github.ref != 'refs/heads/feature/ops-console-resilience') ||
+      ((github.ref != 'refs/heads/release/production-dependency-gate' &&
+        github.ref != 'refs/heads/feature/ops-console-resilience') ||
        (needs.frontend.result == 'success' &&
         needs.cross-stack.result == 'success' &&
         needs.dependency-audit.result == 'success')) &&
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' ||
-       github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' ||
+      (github.ref == 'refs/heads/release/production-dependency-gate' ||
+       github.ref == 'refs/heads/feature/ops-console-resilience' ||
        github.ref == 'refs/heads/ops/ci-optimization' ||
        github.ref == 'refs/heads/fix/production-redis-dns' ||
        github.ref == 'refs/heads/fix/production-worker-isolation' ||
        github.ref == 'refs/heads/fix/rootless-ci-socket-path' ||
        github.ref == 'refs/heads/ops/neon-primary-migration' ||
        github.ref == 'refs/heads/ops/neon-idle-mode')
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Verify rootless builder script syntax
+        run: bash -n scripts/ci/rootless-docker.sh
+
+      - name: Rehearse production isolation without publishing
+        run: bash scripts/ci/rootless-docker.sh production-isolation
+
+  docker:
+    permissions:
+      contents: read
+      packages: write
+    needs: [test, frontend, cross-stack, dependency-audit]
+    # Neither pull request code nor the production Docker socket is used.
+    if: >-
+      !cancelled() &&
+      needs.test.result == 'success' &&
+      needs.frontend.result == 'success' &&
+      needs.cross-stack.result == 'success' &&
+      needs.dependency-audit.result == 'success' &&
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 45
     steps:
