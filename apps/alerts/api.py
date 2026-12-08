@@ -182,9 +182,7 @@ class ProjectFailureAlertTestView(ControlPlaneAuthenticatedView):
         ).filter(project=project, enabled=True, owner=request.user).first()
         if preference is None or not owner_is_verified(preference):
             raise ValidationError({"detail": "Enable alerts for your verified email first."})
-        if not settings.RESEND_API_KEY or not (
-            settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM
-        ):
+        if not settings.RESEND_API_KEY:
             return Response({"detail": "Email delivery is not configured."}, status=503)
         with transaction.atomic():
             # Recheck opt-in under the same preference lock as failure admission.
