@@ -86,14 +86,14 @@ expectIncludes("src/app/billing-policy/page.tsx", "14 calendar days");
 expectIncludes("src/app/billing-policy/page.tsx", "Paystack");
 expectIncludes("src/app/billing-policy/page.tsx", "Existing Team purchases retain the allowance window promised when purchased");
 expectIncludes("src/app/billing-policy/page.tsx", "Paid notification usage requires explicit opt-in");
-expectIncludes("src/app/billing-policy/page.tsx", "applicable plan catalog and workspace entitlement");
-const billingPolicy = readFileSync(join(root, "src/app/billing-policy/page.tsx"), "utf8");
-if (/\b(?:1,000|10,000|100,000|GHS 99)\b/.test(billingPolicy)) {
-  failures.push("Billing policy contains superseded launch pricing or allowances.");
+expectIncludes("src/app/billing-policy/page.tsx", "href=\"/#pricing\"");
+expectIncludes("src/app/billing-policy/page.tsx", "The GHS amount at checkout is the amount Hookstride charges.");
+expectIncludes("src/app/billing-policy/page.tsx", "Your workspace entitlement determines which offers are available.");
+expectIncludes("src/app/billing-policy/page.tsx", "Future offer changes do not alter the terms of completed purchases.");
+const billingPolicy = readFileSync(join(root, "src/app/billing-policy/page.tsx"), "utf8").replace(/\s+/g, " ");
+if (/(?:\b(?:GHS|USD|EUR)\s*\d|\$\s*\d|\b(?:1,000|10,000|25,000|50,000|100,000|250,000)\s+(?:accepted\s+)?(?:events?|event units|credits)\b)/i.test(billingPolicy)) {
+  failures.push("Billing policy duplicates a catalog price or event allowance.");
 }
-expectIncludes("src/app/billing-policy/page.tsx", "50,000 event units per calendar month");
-expectIncludes("src/app/billing-policy/page.tsx", "GHS 199 for 250,000 event units");
-expectIncludes("src/app/billing-policy/page.tsx", "GHS 30 for a bundle of 25,000 Flex credits");
 expectIncludes("src/app/data-processing/page.tsx", "7 days on Free, 30 days on Flex and 90 days on Team");
 expectIncludes("src/app/privacy/page.tsx", "Where account deletion is enabled");
 expectIncludes("src/app/cookies/page.tsx", "Temporary browser session storage");
