@@ -31,7 +31,7 @@ export function CreateWorkspace() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name: name.trim(), request_id: requestId.current }),
         }),
-        upstream => upstream.json(), 10000,
+        upstream => upstream.json(), 10000, true,
       );
       if (!response?.ok) {
         const status = response?.status;
