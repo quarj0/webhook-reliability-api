@@ -62,7 +62,15 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !inboundSignature(src.Provider, src.Secret, r.Header, body, time.Now()) {
+	now := time.Now()
+	var signedID string
+	var verified bool
+	if src.Provider == "resend" {
+		signedID, verified = verifySignedWebhook(src.Secret, svixHeaders, r.Header, body, now)
+	} else {
+		verified = inboundSignature(src.Provider, src.Secret, r.Header, body, now)
+	}
+	if !verified {
 		writeError(w, 401, "webhook signature rejected")
 		return
 	}
@@ -77,6 +85,9 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return
+	}
+	if signedID != "" {
+		msg.Key = signedID
 	}
 	result, err := a.inbound.acceptInbound(r.Context(), src, msg)
 	if err != nil {
@@ -101,6 +112,8 @@ func parseInbound(src inboundSource, body []byte) (inboundMessage, error) {
 		msg.Type = "shopify.event"
 	case "paystack":
 		msg.Type = str(data["event"])
+	case "resend":
+		msg.Type = str(data["type"])
 	default:
 		msg.Type = str(data["type"])
 		if msg.Type == "" {
