@@ -3,11 +3,11 @@
 from django.db import transaction
 from django.utils import timezone
 
-from apps.events.go_history import uses_go_history
 from apps.webhooks.models import Endpoint
 
 from .channels import channel_defaults
 from .fanout_worker import reserve_alert
+from .django_recovery_observations import owns_django_recovery_feed
 from .models import (
     DjangoDestinationRecoveryNotice,
     DjangoRecoveryAuthority,
@@ -23,7 +23,7 @@ from .tasks import owner_is_verified
 def reserve_django_recovery(notice_id):
     """Reserve one logical recovery with normal included quota and channel rules.
 
-    There is intentionally no caller in any running worker, API, or beat schedule.
+    The internal rehearsal can invoke this; nothing calls it from an API or beat.
     The separate Go feed and its cursor are never involved.
     """
     source_project = DjangoDestinationRecoveryNotice.objects.filter(pk=notice_id).values_list(
@@ -36,13 +36,14 @@ def reserve_django_recovery(notice_id):
             "owner", "project__account",
         ).filter(project_id=source_project, enabled=True, enabled_at__isnull=False).first()
         if (
-            preference is None or uses_go_history(preference.project)
+            preference is None or not owns_django_recovery_feed(preference.project_id)
             or not plan_allows_recovery(preference.project)
             or not owner_is_verified(preference)
         ):
             return None
-        authority = DjangoRecoveryAuthority.objects.select_for_update().filter(
+        authority = DjangoRecoveryAuthority.objects.select_for_update(of=("self",)).filter(
             project_id=source_project, enabled=True,
+            project__is_active=True, project__account__is_active=True,
         ).first()
         if authority is None:
             return None

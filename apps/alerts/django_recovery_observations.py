@@ -17,13 +17,16 @@ RECENT_UNAVAILABLE_WINDOW = timedelta(minutes=5)
 UNAVAILABLE_THRESHOLD = 2
 
 
-def _owns_django_feed(project_id):
-    return str(project_id) != settings.GO_DASHBOARD_PROJECT_ID.lower()
+def owns_django_recovery_feed(project_id):
+    # A separately routed Go ingress must never produce overlapping Django notices.
+    return str(project_id) not in {
+        settings.GO_DASHBOARD_PROJECT_ID.lower(), settings.GO_DELIVERY_PROJECT_ID.lower(),
+    }
 
 
 def collection_generation(project_id):
     """Capture the enrolled generation before sending, without holding DB locks."""
-    if not _owns_django_feed(project_id):
+    if not owns_django_recovery_feed(project_id):
         return None
     return DjangoRecoveryAuthority.objects.filter(
         project_id=project_id, enabled=True,
@@ -44,7 +47,7 @@ def record_receiver_outcome(
         raise RuntimeError("Receiver recovery observations require an atomic result write.")
     # The decision to collect must still hold after network I/O. Commencing or
     # retiring a generation must use the same row lock.
-    if authority_generation is None or not _owns_django_feed(project_id):
+    if authority_generation is None or not owns_django_recovery_feed(project_id):
         return
     current = DjangoRecoveryAuthority.objects.select_for_update().filter(
         project_id=project_id, enabled=True, generation=authority_generation,

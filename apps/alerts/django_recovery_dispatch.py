@@ -6,10 +6,10 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from apps.events.go_history import uses_go_history
 
 from .django_recovery_reservations import reserve_django_recovery
 from .fanout_worker import dispatch_due
+from .django_recovery_observations import owns_django_recovery_feed
 from .models import (
     AlertChannelDelivery,
     DjangoDestinationRecoveryNotice,
@@ -27,7 +27,7 @@ NOTICE_RETENTION = timedelta(days=7)
 
 def binding_is_current(outbox, preference):
     """Recheck plan, source generation and receiver revision before send."""
-    if (uses_go_history(preference.project)
+    if (not owns_django_recovery_feed(preference.project_id)
             or not plan_allows_recovery(preference.project)
             or not ProjectAlertChannelMode.objects.filter(project_id=outbox.project_id).exists()):
         return False
@@ -50,7 +50,7 @@ def _reserve_batch(project_id, *, after, generation=None):
     pref = RecoveryAlertPreference.objects.select_related("owner", "project__account").filter(
         project_id=project_id, enabled=True, enabled_at__isnull=False,
     ).first()
-    if (pref is None or uses_go_history(pref.project)
+    if (pref is None or not owns_django_recovery_feed(pref.project_id)
             or not plan_allows_recovery(pref.project) or not owner_is_verified(pref)
             or not ProjectAlertChannelMode.objects.filter(project_id=project_id).exists()):
         return after, False
@@ -83,7 +83,7 @@ def run_django_recovery_batch(project_id, *, after=0):
     return cursor
 
 
-def reserve_django_recovery_poll(project_id):
+def reserve_django_recovery_poll(project_id, *, expected_generation=None):
     """Checkpoint one privately enrolled project, without sending notifications.
 
     Observation inserts hold the same authority row lock, so visible notice IDs
@@ -91,9 +91,13 @@ def reserve_django_recovery_poll(project_id):
     Advance only after reservations return; a crash can retraverse the same batch
     safely because each source notice has a unique logical outbox row.
     """
-    authority = DjangoRecoveryAuthority.objects.filter(
+    authorities = DjangoRecoveryAuthority.objects.filter(
         project_id=project_id, enabled=True,
-    ).first()
+        project__is_active=True, project__account__is_active=True,
+    )
+    if expected_generation is not None:
+        authorities = authorities.filter(generation=expected_generation)
+    authority = authorities.first()
     if authority is None:
         return None
     generation = authority.generation
