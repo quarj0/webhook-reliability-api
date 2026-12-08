@@ -1105,6 +1105,11 @@ export default async function DocsPage() {
             </div>
           </section>
 
+          <p>
+            <a href="/guides/at-least-once-delivery-and-idempotency">
+              Read the guide to retries, replay and idempotency →
+            </a>
+          </p>
           <ReferenceContent embedded />
           <DocsFooter />
         </div>
