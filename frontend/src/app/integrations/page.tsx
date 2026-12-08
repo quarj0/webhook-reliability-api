@@ -56,9 +56,9 @@ export default function IntegrationsPage() {
             Each destination has its own delivery status, attempts, and retries.
           </p>
           <p className="integration-lead">
-            Incoming connections support Stripe, Paystack, GitHub, compatible
-            custom HMAC senders, and Shopify on eligible projects. Configure a
-            connection to route
+            Hookstride supports incoming connections for Stripe, Paystack,
+            GitHub, compatible custom HMAC senders, and Shopify where setup is
+            available. Configure a connection to route
             verified events to one or more destinations using the routing options
             supported by that source. The outgoing API works independently of incoming
             connections. Check your project’s Connections page for Shopify
