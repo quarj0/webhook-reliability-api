@@ -46,6 +46,7 @@ func (a api) routes() http.Handler {
 			mux.HandleFunc("POST /go/ingest/v1/{source}/{$}", func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
 				w.Header().Set("X-Hookstride-Managed-Ingress", "1")
+				w.Header().Set("X-Hookstride-Resend-Ingress", "1")
 				receive(w, r)
 			})
 		}

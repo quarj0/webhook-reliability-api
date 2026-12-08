@@ -1,7 +1,7 @@
 name: Isolated signed webhook verification
 on:
   push:
-    branches: [coder/resend-inbound-verification]
+    branches: [coder/resend-inbound-verification, coder/resend-managed-ingress]
 permissions:
   contents: read
 jobs:
@@ -19,6 +19,6 @@ jobs:
       - name: Check provider signatures and verified delivery intake
         working-directory: dataplane
         run: |
-          gofmt -l inbound_signed_webhooks.go inbound_signed_webhooks_test.go | tee "$RUNNER_TEMP/signed-webhooks-format"
+          gofmt -l inbound_signed_webhooks.go inbound_signed_webhooks_test.go inbound_managed.go inbound_managed_resend_test.go | tee "$RUNNER_TEMP/signed-webhooks-format"
           test ! -s "$RUNNER_TEMP/signed-webhooks-format"
-          go test -race -count=1 -run 'Test(SignedWebhookVerifier|ResendInboundUsesAuthenticatedMessageIDAndType|InboundSignatures|ShopifyInboundUsesSignedBody)$' -v .
+          go test -race -count=1 -run 'Test(SignedWebhookVerifier|ResendInboundUsesAuthenticatedMessageIDAndType|InboundSignatures|ShopifyInboundUsesSignedBody|ManagedResendIngress)$' -v .
