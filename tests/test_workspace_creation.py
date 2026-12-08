@@ -1,0 +1,83 @@
+from datetime import timedelta
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
+from apps.projects.creation import create_project
+from apps.webhooks.models import Account, Project
+
+
+class WorkspaceCreationTests(TestCase):
+    url = "/control/v1/workspaces/"
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="workspace-owner")
+        self.original = Account.objects.create(name="Original", slug="original")
+        AccountMembership.objects.create(account=self.original, user=self.user, role="owner")
+        self.original_project = create_project(account_id=self.original.pk, name="Original", slug="original")
+        self.session, _ = ControlToken.issue(
+            user=self.user, name="Dashboard session", expires_at=timezone.now() + timedelta(hours=1),
+        )
+        self.client = APIClient()
+
+    def test_separate_workspace_repeat_safe_and_never_alters_original(self):
+        self.client.force_authenticate(self.user, token=self.session)
+        key = str(uuid4())
+        payload = {"name": "Sandbox", "request_id": key}
+        response = self.client.post(self.url, payload, format="json")
+        self.assertEqual(response.status_code, 201)
+        workspace = Account.objects.get(pk=response.data["account_id"])
+        project = Project.objects.get(pk=response.data["project_id"])
+        self.assertNotEqual(workspace.pk, self.original.pk)
+        self.assertEqual(project.account_id, workspace.pk)
+        self.assertEqual(project.subscription.plan_code, "free")
+        self.assertEqual(workspace.memberships.get().user_id, self.user.pk)
+        self.assertFalse(project.api_keys.exists())
+        self.assertEqual(self.original.projects.get().pk, self.original_project.pk)
+
+        retry = self.client.post(self.url, payload, format="json")
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(retry.data, response.data)
+        changed = self.client.post(self.url, {**payload, "name": "Different"}, format="json")
+        self.assertEqual(changed.status_code, 400)
+        blocked = self.client.post(self.url, {"name": "Third", "request_id": str(uuid4())}, format="json")
+        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.data["code"], "FREE_WORKSPACE_LIMIT")
+        self.assertEqual(Account.objects.count(), 2)
+
+        stranger = get_user_model().objects.create_user(username="workspace-stranger")
+        self.client.force_authenticate(stranger)
+        self.assertEqual(self.client.get(f"/control/v1/projects/{project.pk}/").status_code, 404)
+
+    def test_anonymous_management_and_revoked_sessions_cannot_create(self):
+        data = {"name": "Sandbox", "request_id": str(uuid4())}
+        self.assertEqual(self.client.post(self.url, data, format="json").status_code, 401)
+        management, _ = ControlToken.issue(
+            user=self.user, name="Management API access", expires_at=timezone.now() + timedelta(hours=1),
+        )
+        self.client.force_authenticate(self.user, token=management)
+        self.assertEqual(self.client.post(self.url, data, format="json").status_code, 403)
+        self.session.revoke()
+        self.client.force_authenticate(self.user, token=self.session)
+        self.assertEqual(self.client.post(self.url, data, format="json").status_code, 403)
+        self.assertEqual(Account.objects.count(), 1)
+
+    def test_paid_workspace_does_not_count_toward_the_free_cap(self):
+        original = self.original_project.subscription
+        original.plan_code = "team"
+        original.current_period_end = timezone.now() + timedelta(days=30)
+        original.status = ProjectSubscription.Status.ACTIVE
+        original.save()
+        self.client.force_authenticate(self.user, token=self.session)
+        for name in ("First Free", "Second Free"):
+            result = self.client.post(self.url, {"name": name, "request_id": str(uuid4())}, format="json")
+            self.assertEqual(result.status_code, 201)
+        self.assertEqual(self.client.post(
+            self.url, {"name": "Third Free", "request_id": str(uuid4())}, format="json",
+        ).status_code, 403)
+        original.refresh_from_db()
+        self.assertEqual(original.plan_code, "team")
