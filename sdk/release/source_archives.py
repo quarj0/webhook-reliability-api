@@ -49,14 +49,16 @@ def archive(commit, language, files):
     if set(members) != set(files):
         raise ValueError(f"Unexpected or missing source files in {language}")
     target = io.BytesIO()
-    with gzip.GzipFile(fileobj=target, mode="wb", filename="", mtime=0) as zipped:
-        with tarfile.open(fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT) as tar:
-            for name, (mode, blob) in sorted(members.items()):
-                data = git("cat-file", "blob", blob)
-                info = tarfile.TarInfo(f"hookstride-{language}/{name}")
-                info.mode = int(mode[-3:], 8)
-                info.size = len(data)
-                tar.addfile(info, io.BytesIO(data))
+    with (
+        gzip.GzipFile(fileobj=target, mode="wb", filename="", mtime=0) as zipped,
+        tarfile.open(fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT) as tar,
+    ):
+        for name, (mode, blob) in sorted(members.items()):
+            data = git("cat-file", "blob", blob)
+            info = tarfile.TarInfo(f"hookstride-{language}/{name}")
+            info.mode = int(mode[-3:], 8)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
     return target.getvalue()
 
 
