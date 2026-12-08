@@ -1,0 +1,91 @@
+"use client";
+
+import { useRef, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
+
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+export function CreateWorkspace() {
+  const router = useRouter();
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+  const requestId = useRef<string | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending.current || !name.trim()) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+
+    try {
+      requestId.current ??= crypto.randomUUID();
+      const response = await boundedBackendRead<{ project_id?: unknown; code?: unknown }>(
+        signal => fetch("/api/control/workspaces", {
+          signal,
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: name.trim(), request_id: requestId.current }),
+        }),
+        upstream => upstream.json(), 10000, true,
+      );
+      if (!response?.ok) {
+        const status = response?.status;
+        const code = response?.data?.code;
+        if (status && [400, 401, 403, 404, 409, 429].includes(status)) {
+          requestId.current = null;
+          setUncertain(false);
+          setError(
+            code === "FREE_WORKSPACE_LIMIT" ? "You can create up to two active Free workspaces." :
+            code === "WORKSPACE_CREATION_LIMIT" ? "You’ve reached the workspace creation limit for the past 30 days." :
+            status === 401 || status === 403 ? "Sign in again to create a workspace." :
+            status === 429 ? "Too many requests. Try again shortly." :
+            status === 404 ? "Workspace creation isn’t available right now." :
+            "The workspace could not be created. Check the name and try again.",
+          );
+          return;
+        }
+        throw new Error("Unconfirmed");
+      }
+      const project = response.data?.project_id;
+      if (typeof project !== "string" || !uuid.test(project)) throw new Error("Unconfirmed");
+      router.push("/dashboard/projects/" + project);
+      router.refresh();
+    } catch {
+      setUncertain(true);
+      setError("Creation could not be confirmed. Retry the same request to avoid creating a duplicate.");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details className="workspace-card mb-4" id="new-workspace">
+      <summary>New workspace</summary>
+      <form onSubmit={submit}>
+        <p className="workspace-muted">Starts on Free with its own projects, members and billing.</p>
+        <label className="workspace-field">
+          <span>Workspace name</span>
+          <input
+            disabled={busy || uncertain}
+            maxLength={120}
+            required
+            value={name}
+            onChange={event => setName(event.target.value)}
+          />
+        </label>
+        {error && <p role="alert">{error}</p>}
+        <div className="workspace-actions">
+          <button className="workspace-button" disabled={busy || !name.trim()} type="submit">
+            {busy ? "Creating…" : uncertain ? "Retry creation" : "Create workspace"}
+          </button>
+        </div>
+      </form>
+    </details>
+  );
+}

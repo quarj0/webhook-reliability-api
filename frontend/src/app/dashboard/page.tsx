@@ -3,6 +3,7 @@ import { ArrowRight, Boxes } from "lucide-react";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
+import { CreateWorkspace } from "@/components/create-workspace";
 import { CreateProject } from "@/components/create-project";
 import { ProjectIdentifier } from "@/components/project-identifier";
 
@@ -57,7 +58,9 @@ async function ProjectHealthLine({
   );
 }
 
-export default async function DashboardPage() {
+export default async function DashboardPage({ searchParams }: {
+  searchParams: Promise<{ workspace?: string | string[] }>;
+}) {
   const token = await sessionToken();
   if (!token) redirect("/login");
   let projects: Project[] = [];
@@ -79,7 +82,13 @@ export default async function DashboardPage() {
     loadError = true;
   }
   if (unauthorized) redirect("/login");
-  const managedWorkspaces = memberships.filter((member) =>
+  const { workspace } = await searchParams;
+  const selectedWorkspace = memberships.find(member => member.account_id === workspace);
+  const visibleProjects = selectedWorkspace
+    ? projects.filter(project => project.account_id === selectedWorkspace.account_id)
+    : projects;
+  const scopedMemberships = selectedWorkspace ? [selectedWorkspace] : memberships;
+  const managedWorkspaces = scopedMemberships.filter((member) =>
     ["owner", "admin"].includes(member.role),
   );
   const availableWorkspaces = managedWorkspaces.filter(
@@ -100,7 +109,20 @@ export default async function DashboardPage() {
               </p>
             </div>
           </div>
-          {projects.length === 0 ? (
+          <CreateWorkspace />
+          {memberships.length > 1 && (
+            <nav aria-label="Workspaces" className="workspace-actions mb-4">
+              <Link href="/dashboard" aria-current={selectedWorkspace ? undefined : "page"}>All workspaces</Link>
+              {memberships.map(member => (
+                <Link key={member.account_id}
+                  href={"/dashboard?workspace=" + encodeURIComponent(member.account_id)}
+                  aria-current={member === selectedWorkspace ? "page" : undefined}>
+                  {member.account_name}
+                </Link>
+              ))}
+            </nav>
+          )}
+          {visibleProjects.length === 0 ? (
             <div className="workspace-card">
               <Boxes size={25} />
               <h3>No accessible projects yet</h3>
@@ -111,7 +133,7 @@ export default async function DashboardPage() {
             </div>
           ) : (
             <div className="setup-grid">
-              {projects.map((project, index) => (
+              {visibleProjects.map((project, index) => (
                 <div key={project.id} className="setup-step">
                   <Link
                     href={"/dashboard/projects/" + project.id}
@@ -160,7 +182,7 @@ export default async function DashboardPage() {
           <div className="section-line">
             <div>
               <h2>
-                {projects.length ? "Add another project" : "Create a project"}
+                {visibleProjects.length ? "Add another project" : "Create a project"}
               </h2>
             </div>
           </div>
