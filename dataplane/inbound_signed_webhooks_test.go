@@ -42,15 +42,7 @@ func TestSignedWebhookVerifier(t *testing.T) {
 			if received, ok := verifySignedWebhook(providerTestSecret(), family, valid, []byte(resendTestBody), now); !ok || received != id {
 				t.Fatal("valid signed message rejected")
 			}
-			cases := map[string]func(http.Header){
-				"id changed":           func(h http.Header) { h.Set(family.id, "msg_other") },
-				"stamp changed":        func(h http.Header) { h.Set(family.timestamp, "2000000001") },
-				"duplicate id":         func(h http.Header) { h.Add(family.id, id) },
-				"duplicate timestamp":  func(h http.Header) { h.Add(family.timestamp, stamp) },
-				"duplicate signatures": func(h http.Header) { h.Add(family.signature, h.Get(family.signature)) },
-				"wrong version":        func(h http.Header) { h.Set(family.signature, strings.ReplaceAll(h.Get(family.signature), "v1,", "v2,")) },
-			}
-			for name, modify := range cases {
+			rejects := func(name string, modify func(http.Header)) {
 				t.Run(name, func(t *testing.T) {
 					h := valid.Clone()
 					modify(h)
@@ -59,6 +51,14 @@ func TestSignedWebhookVerifier(t *testing.T) {
 					}
 				})
 			}
+			rejects("id changed", func(h http.Header) { h.Set(family.id, "msg_other") })
+			rejects("stamp changed", func(h http.Header) { h.Set(family.timestamp, "2000000001") })
+			rejects("duplicate id", func(h http.Header) { h.Add(family.id, id) })
+			rejects("duplicate timestamp", func(h http.Header) { h.Add(family.timestamp, stamp) })
+			rejects("duplicate signatures", func(h http.Header) { h.Add(family.signature, h.Get(family.signature)) })
+			rejects("wrong version", func(h http.Header) {
+				h.Set(family.signature, strings.ReplaceAll(h.Get(family.signature), "v1,", "v2,"))
+			})
 			for _, when := range []time.Time{now.Add(301 * time.Second), now.Add(-301 * time.Second)} {
 				if _, ok := verifySignedWebhook(providerTestSecret(), family, valid, []byte(resendTestBody), when); ok {
 					t.Fatal("stale or future request accepted")
