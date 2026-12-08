@@ -54,6 +54,17 @@ revision and digest. It does not read application secrets or change routes.
 Check main again immediately before a future traffic switch; this read-only
 result proves only what main and CI showed at the verification time.
 
+### Check the deployed revision
+
+From an operator-controlled repository containing both exact commits, run
+`python3 scripts/ops/production_runtime_diff.py REPO DEPLOYED_SHA CANDIDATE_SHA`
+with the actual live API revision and the separately verified candidate SHA.
+Only a byte-identical or frontend-only Git tree difference is skippable; the
+latter requires the reviewed Docker context exclusions. If a backend change
+waited through a newer frontend commit, it still requires release. Never use
+the previous GitHub commit as a substitute for the live revision, and treat
+a missing, divergent or ambiguous deployed revision as an operator stop.
+
 ## Commissioning and rollback
 
 1. Keep normal Compose redeployment fenced. Establish a separate private API
