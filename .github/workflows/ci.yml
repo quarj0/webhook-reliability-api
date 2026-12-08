@@ -5,6 +5,7 @@ on:
   # Fork pull-request code is not executed on the persistent runner.
   push:
     branches: ['**']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,6 +20,10 @@ jobs:
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 20
+    outputs:
+      backend_required: ${{ steps.scope.outputs.backend_required }}
+      frontend_required: ${{ steps.scope.outputs.frontend_required }}
+      integration_required: ${{ steps.scope.outputs.integration_required }}
     steps:
       - name: Verify separate CI runner user
         run: |
@@ -172,11 +177,13 @@ jobs:
   # Independent jobs check out the same SHA and use their own local resources.
   # The workflow conclusion remains the deployment gate; no check is optional.
   frontend:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate'
+    needs: test
+    if: needs.test.outputs.frontend_required == 'true'
     uses: ./.github/workflows/frontend-ci.yml
 
   cross-stack:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate'
+    needs: test
+    if: needs.test.outputs.integration_required == 'true'
     uses: ./.github/workflows/integration-ci.yml
 
   dependency-audit:
@@ -189,21 +196,18 @@ jobs:
     permissions:
       contents: read
     needs: [test, frontend, cross-stack, dependency-audit]
-    # Experimental branches can rehearse without package publication rights.
+    # The exact candidate topology is rehearsed before main can deploy. Neither
+    # fork/PR code nor the production Docker socket is used on this CI account.
     if: >-
       !cancelled() &&
-      needs.test.result == 'success' &&
-      ((github.ref != 'refs/heads/release/production-dependency-gate' &&
-        github.ref != 'refs/heads/feature/ops-console-resilience' &&
-        github.ref != 'refs/heads/coder/production-tested-image-candidate') ||
-       (needs.frontend.result == 'success' &&
-        needs.cross-stack.result == 'success' &&
-        needs.dependency-audit.result == 'success')) &&
+      (needs.test.result == 'success' ||
+       github.ref == 'refs/heads/release/production-dependency-gate' ||
+       github.ref == 'refs/heads/feature/ops-console-resilience' ||
+       github.ref == 'refs/heads/coder/production-tested-image-candidate') &&
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.event_name == 'push' &&
-      (github.ref == 'refs/heads/release/production-dependency-gate' ||
-       github.ref == 'refs/heads/feature/ops-console-resilience' ||
-       github.ref == 'refs/heads/coder/production-tested-image-candidate' ||
+      (github.ref == 'refs/heads/coder/production-tested-image-candidate' ||
+       github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' ||
        github.ref == 'refs/heads/ops/ci-optimization' ||
        github.ref == 'refs/heads/fix/production-redis-dns' ||
        github.ref == 'refs/heads/fix/production-worker-isolation' ||
@@ -213,6 +217,30 @@ jobs:
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 45
     steps:
+      - name: Require successful release validation before building
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          BACKEND_REQUIRED: ${{ needs.test.outputs.backend_required }}
+          FRONTEND_REQUIRED: ${{ needs.test.outputs.frontend_required }}
+          INTEGRATION_REQUIRED: ${{ needs.test.outputs.integration_required }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          INTEGRATION_RESULT: ${{ needs.cross-stack.result }}
+          AUDIT_RESULT: ${{ needs.dependency-audit.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$TEST_RESULT" != success ]]; then
+            echo '::error::Required general CI did not succeed.'
+            exit 1
+          fi
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/release/production-dependency-gate|refs/heads/feature/ops-console-resilience|refs/heads/coder/production-tested-image-candidate)
+              if [[ "$BACKEND_REQUIRED" != true || "$FRONTEND_REQUIRED" != true || "$INTEGRATION_REQUIRED" != true || "$FRONTEND_RESULT" != success || "$INTEGRATION_RESULT" != success || "$AUDIT_RESULT" != success ]]; then
+                echo '::error::Required production validation was skipped or unsuccessful.'
+                exit 1
+              fi
+              ;;
+          esac
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -221,7 +249,7 @@ jobs:
       - name: Verify rootless builder script syntax
         run: bash -n scripts/ci/rootless-docker.sh
 
-      - name: Rehearse production isolation without publishing
+      - name: Build and rehearse production isolation on disposable rootless engine
         run: bash scripts/ci/rootless-docker.sh production-isolation
 
   docker:
@@ -232,16 +260,36 @@ jobs:
     # Neither pull request code nor the production Docker socket is used.
     if: >-
       !cancelled() &&
-      needs.test.result == 'success' &&
-      needs.frontend.result == 'success' &&
-      needs.cross-stack.result == 'success' &&
-      needs.dependency-audit.result == 'success' &&
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 45
     steps:
+      - name: Require successful release validation before building
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          BACKEND_REQUIRED: ${{ needs.test.outputs.backend_required }}
+          FRONTEND_REQUIRED: ${{ needs.test.outputs.frontend_required }}
+          INTEGRATION_REQUIRED: ${{ needs.test.outputs.integration_required }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          INTEGRATION_RESULT: ${{ needs.cross-stack.result }}
+          AUDIT_RESULT: ${{ needs.dependency-audit.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$TEST_RESULT" != success ]]; then
+            echo '::error::Required general CI did not succeed.'
+            exit 1
+          fi
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/release/production-dependency-gate|refs/heads/feature/ops-console-resilience|refs/heads/coder/production-tested-image-candidate)
+              if [[ "$BACKEND_REQUIRED" != true || "$FRONTEND_REQUIRED" != true || "$INTEGRATION_REQUIRED" != true || "$FRONTEND_RESULT" != success || "$INTEGRATION_RESULT" != success || "$AUDIT_RESULT" != success ]]; then
+                echo '::error::Required production validation was skipped or unsuccessful.'
+                exit 1
+              fi
+              ;;
+          esac
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

@@ -1,7 +1,8 @@
 name: Dependency security audit
 on:
   push:
-    branches: [main, backend-dev, frontend-dev, security/dependency-audit-and-fixes, security/audit-backend-dev, security/audit-frontend-dev]
+    # main is audited by CI before deployment; avoid running it twice.
+    branches: [backend-dev, frontend-dev, security/dependency-audit-and-fixes, security/audit-backend-dev, security/audit-frontend-dev]
     paths:
       - 'frontend/package.json'
       - 'frontend/pnpm-lock.yaml'

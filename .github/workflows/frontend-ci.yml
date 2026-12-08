@@ -1,12 +1,5 @@
 name: Next.js frontend CI
 on:
-  push:
-    branches: ['**', '!main', '!ops/ci-optimization', '!release/production-dependency-gate', '!feature/ops-console-resilience']
-    paths:
-      - 'frontend/**'
-      - 'apps/webhooks/docs_catalog.json'
-      - 'scripts/ci/change_scope.py'
-      - '.github/workflows/frontend-ci.yml'
   workflow_dispatch:
   workflow_call:
 permissions:
