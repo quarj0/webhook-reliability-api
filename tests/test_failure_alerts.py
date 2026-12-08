@@ -618,6 +618,36 @@ class FailureAlertTests(TestCase):
         enqueue.assert_called_once()
 
 
+    @override_settings(
+        HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR=None,
+        HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH=1,
+    )
+    def test_paid_plans_do_not_inherit_the_free_monthly_alert_ceiling(self):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        plan = self.paid_plan()
+        now = datetime(2026, 12, 6, 9, tzinfo=UTC)
+        for offset, code in enumerate(("team", "flex")):
+            with (
+                self.subTest(plan=code),
+                patch("django.utils.timezone.now", return_value=now + timedelta(hours=offset)),
+            ):
+                plan.plan_code = code
+                plan.save(update_fields=["plan_code"])
+                self.authenticate(self.owner)
+                self.assertEqual(self.client.patch(
+                    self.url(), {"alerts_per_hour": 3}, format="json",
+                ).status_code, 200)
+                self.assertIsNone(workspace_budget_snapshot(self.account.pk))
+                for event in range(4):
+                    queue_failure(self.failed_event(suffix=f".{code}.{event}").pk)
+                self.assertEqual(FailureAlertRateWindow.objects.get(
+                    project=self.project, window_start=now + timedelta(hours=offset),
+                ).reserved_count, 3)
+        self.assertEqual(FailureAlertOutbox.objects.filter(
+            status=FailureAlertOutbox.Status.PENDING,
+        ).count(), 6)
+
     def test_configurable_limit_is_shared_and_never_resets_current_hour(self):
         self.paid_plan()
         self.preference.enabled = True

@@ -149,9 +149,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
         # New checkouts are confirmed through their return flow or webhook.
         records = BillingRecord.objects.filter(
             subscription=subscription,
-        ).order_by(
-            "-created_at"
-        )[:50]
+        ).select_related("usdcheckoutquote").order_by("-created_at")[:50]
         refunds = BillingRefund.objects.filter(
             billing_record__subscription=subscription,
         ).select_related("billing_record").order_by("-updated_at")[:50]
@@ -212,6 +210,10 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                         "currency": record.currency,
                         "status": record.customer_status,
                         "created_at": record.created_at,
+                        **({
+                            "list_amount_minor": record.usdcheckoutquote.list_amount_minor,
+                            "list_currency": "USD",
+                        } if hasattr(record, "usdcheckoutquote") else {}),
                     }
                     for record in records
                 ],

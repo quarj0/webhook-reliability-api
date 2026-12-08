@@ -3,7 +3,7 @@ import uuid
 from django.conf import settings
 from django.db import models
 
-from apps.webhooks.models import Account, Event, Project
+from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 
 
 class FailureAlertPreference(models.Model):
@@ -112,7 +112,10 @@ class RecoveryAlertOutbox(models.Model):
     recipient_email = models.EmailField(max_length=254)
     channel_kind = models.CharField(max_length=16, default="email", db_default="email")
     channel_revision = models.UUIDField(null=True, blank=True)
-    sequence = models.PositiveBigIntegerField()
+    sequence = models.PositiveBigIntegerField(null=True)
+    django_notice = models.OneToOneField(
+        "DjangoDestinationRecoveryNotice", on_delete=models.CASCADE, null=True,
+    )
     destination_id = models.UUIDField()
     kind = models.CharField(max_length=24)
     observed_at = models.DateTimeField()
@@ -135,6 +138,13 @@ class RecoveryAlertOutbox(models.Model):
             models.CheckConstraint(
                 condition=models.Q(kind__in=["circuit_opened", "delivery_recovered"]),
                 name="alert_recovery_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(sequence__isnull=False, django_notice__isnull=True)
+                    | models.Q(sequence__isnull=True, django_notice__isnull=False)
+                ),
+                name="alert_recovery_source_exactly_one",
             ),
         ]
         indexes = [
@@ -302,3 +312,45 @@ class AlertChannelDelivery(models.Model):
         indexes = [models.Index(
             fields=["status", "next_attempt_at"], name="alert_channel_delivery_due",
         )]
+
+class DjangoRecoveryAuthority(models.Model):
+    """Private enrollment for recording Django observations, not permission to send."""
+
+    project = models.OneToOneField(Project, primary_key=True, on_delete=models.CASCADE)
+    generation = models.UUIDField(default=uuid.uuid4, editable=False)
+    enabled = models.BooleanField(default=False)
+
+
+class DjangoDestinationRecoveryState(models.Model):
+    """Private outcome fold for deliveries owned by the Django worker."""
+
+    destination = models.OneToOneField(
+        Endpoint, primary_key=True, on_delete=models.CASCADE,
+    )
+    destination_version = models.DateTimeField()
+    authority_generation = models.UUIDField(null=True)
+    latest_result_at = models.DateTimeField(null=True, blank=True)
+    recent_unavailable = models.PositiveSmallIntegerField(default=0)
+    outage_open = models.BooleanField(default=False)
+
+
+class DjangoDestinationRecoveryNotice(models.Model):
+    """An observation, not a circuit transition or a notification."""
+
+    class Kind(models.TextChoices):
+        DESTINATION_UNAVAILABLE = "destination_unavailable"
+        DELIVERY_RECOVERED = "delivery_recovered"
+
+    attempt = models.OneToOneField(DeliveryAttempt, on_delete=models.CASCADE)
+    destination = models.ForeignKey(Endpoint, on_delete=models.CASCADE)
+    destination_version = models.DateTimeField()
+    authority_generation = models.UUIDField(null=True)
+    observed_at = models.DateTimeField()
+    kind = models.CharField(max_length=24, choices=Kind.choices)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["destination", "observed_at"], name="alert_django_recovery_dest_at",
+            ),
+        ]

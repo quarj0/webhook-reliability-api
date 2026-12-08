@@ -19,6 +19,7 @@ from apps.billing.control_api import (
     FlexBillingCheckoutView,
     WorkspaceTeamRenewalView,
 )
+from apps.billing.usd_checkout_api import UsdCheckoutView, UsdQuoteView
 from apps.destinations.api_views import (
     DestinationDeliveryContractView,
     DestinationDetailView,
@@ -83,6 +84,7 @@ from apps.support.assisted_actions import (
     SupportProjectActionView,
     SupportWorkspacesView,
 )
+from apps.support.guest import GuestSupportStartView, GuestSupportThreadView, GuestSupportVerifyView
 from apps.support.human import CustomerHumanView
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
@@ -198,6 +200,9 @@ urlpatterns = [
     path("support/feedback/", SupportFeedbackView.as_view(), name="support-feedback"),
     path("support/tickets/", SupportTicketView.as_view(), name="support-tickets"),
     path("support/human/", CustomerHumanView.as_view(), name="support-human-list"),
+    path("support/guest/<uuid:ticket_id>/", GuestSupportThreadView.as_view()),
+    path("support/guest/<uuid:ticket_id>/start/", GuestSupportStartView.as_view()),
+    path("support/guest/<uuid:ticket_id>/verify/", GuestSupportVerifyView.as_view()),
     path("support/announcements/", CustomerAnnouncementsView.as_view()),
     path(
         "support/human/<uuid:ticket_id>/", CustomerHumanView.as_view(), name="support-human-detail"
@@ -315,6 +320,16 @@ urlpatterns = [
         "projects/<uuid:project_id>/billing/flex-checkout/",
         FlexBillingCheckoutView.as_view(),
         name="control-billing-flex-checkout",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/usd-quote/",
+        UsdQuoteView.as_view(),
+        name="control-billing-usd-quote",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/usd-checkout/",
+        UsdCheckoutView.as_view(),
+        name="control-billing-usd-checkout",
     ),
     path(
         "projects/<uuid:project_id>/billing/renewal/",

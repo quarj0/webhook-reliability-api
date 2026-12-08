@@ -1,0 +1,46 @@
+name: Hookstride Go SDK checks
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - "sdk/go/**"
+      - ".github/workflows/hookstride-go-sdk-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hookstride-go-sdk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 15
+    steps:
+      - name: Verify isolated runner
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = gha-hookstride-ci
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - name: Test the SDK through its exported API
+        working-directory: sdk/go
+        env:
+          GOPROXY: "off"
+          GOTOOLCHAIN: "local"
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -race -count=1 ./...
+          go build ./...

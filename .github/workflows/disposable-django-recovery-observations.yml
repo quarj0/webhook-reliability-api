@@ -1,0 +1,55 @@
+name: Disposable Django recovery observations
+on:
+  push:
+    branches: [backend-dev]
+    paths:
+      - .github/workflows/disposable-django-recovery-observations.yml
+      - apps/alerts/**
+      - apps/webhooks/tasks.py
+      - tests/test_django_recovery_observations.py
+  pull_request:
+    branches: [backend-dev]
+    paths:
+      - .github/workflows/disposable-django-recovery-observations.yml
+      - apps/alerts/**
+      - apps/webhooks/tasks.py
+      - tests/test_django_recovery_observations.py
+permissions:
+  contents: read
+jobs:
+  recovery-observations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-fixture-only
+          POSTGRES_DB: hookstride_django_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_django_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      - run: uv sync --frozen --all-groups
+      - name: Verify migrated PostgreSQL and real signed receiver recovery
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run python manage.py makemigrations --check --dry-run
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/recovery.xml" tests/test_django_recovery_observations.py
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "recovery.xml").findall(".//testcase")
+          assert len(cases) == 12 and all(len(case) == 0 for case in cases), "fixture did not pass"
+          PY

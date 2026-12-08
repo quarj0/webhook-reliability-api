@@ -235,8 +235,9 @@ def deliver_recovery_alerts():
     now = timezone.now()
     due = Q(status=Status.PENDING) & (Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
     stale = Q(status=Status.SENDING) & (Q(lease_until__isnull=True) | Q(lease_until__lte=now))
-    ids = list(RecoveryAlertOutbox.objects.filter(due | stale, project_id=project_id)
-               .exclude(channel_kind=FANOUT)
+    ids = list(RecoveryAlertOutbox.objects.filter(
+        due | stale, project_id=project_id, django_notice__isnull=True,
+    ).exclude(channel_kind=FANOUT)
                .order_by("created_at").values_list("id", flat=True)[:MAX_BATCH])
     for notice_id in ids:
         with transaction.atomic():

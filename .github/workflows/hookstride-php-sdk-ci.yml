@@ -1,0 +1,53 @@
+name: Hookstride PHP SDK checks
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - "sdk/php/**"
+      - ".github/workflows/hookstride-php-sdk-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: sdk/php
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify Composer metadata and autoloading
+        env:
+          COMPOSER_DISABLE_NETWORK: "1"
+        run: |
+          set -euo pipefail
+          php -v
+          composer validate --strict
+          composer install --no-interaction --no-plugins --no-scripts
+          find src tests -name '*.php' -exec php -l '{}' \;
+      - name: Run SDK contracts and verify HTTPS transport against loopback
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          pid=""
+          trap 'if [[ -n "$pid" ]]; then kill "$pid" || true; fi; rm -rf -- "$tmp"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -addext "subjectAltName=DNS:localhost" -out "$tmp/cert.pem" -keyout "$tmp/key.pem"
+          python3 tests/tls_fixture.py "$tmp/cert.pem" "$tmp/key.pem" "$tmp/port" &
+          pid=$!
+          for attempt in {1..25}; do
+            [[ -s "$tmp/port" ]] && break
+            sleep 0.2
+          done
+          test -s "$tmp/port"
+          NO_PROXY=localhost php -d "curl.cainfo=$tmp/cert.pem" tests/contract.php "https://localhost:$(cat "$tmp/port")"

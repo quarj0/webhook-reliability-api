@@ -1,0 +1,49 @@
+name: Hookstride Ruby SDK checks
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - "sdk/ruby/**"
+      - ".github/workflows/hookstride-ruby-sdk-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: sdk/ruby
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build and install the gem; verify its public API over loopback TLS
+        run: |
+          set -euo pipefail
+          ruby --version
+          tmp="$(mktemp -d)"
+          pid=""
+          trap 'if [[ -n "$pid" ]]; then kill "$pid" || true; fi; rm -rf -- "$tmp"' EXIT
+          find lib test -name '*.rb' -exec ruby -c '{}' \;
+          gem build --strict hookstride.gemspec --output "$tmp/hookstride.gem"
+          gem install --local --no-document --install-dir "$tmp/gems" "$tmp/hookstride.gem"
+          export GEM_PATH="$tmp/gems:$(gem env gempath)"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -addext "subjectAltName=DNS:localhost" -out "$tmp/cert.pem" -keyout "$tmp/key.pem"
+          python3 test/tls_fixture.py "$tmp/cert.pem" "$tmp/key.pem" "$tmp/port" &
+          pid=$!
+          for attempt in {1..25}; do
+            [[ -s "$tmp/port" ]] && break
+            sleep 0.2
+          done
+          test -s "$tmp/port"
+          SSL_CERT_FILE="$tmp/cert.pem" ruby test/contract.rb "https://localhost:$(cat "$tmp/port")"
