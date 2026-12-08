@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
@@ -19,7 +20,7 @@ const allowed = [
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/resend/$", "i"),
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/revoke/$", "i"),
   /^workspaces\/invitations\/accept\/$/,
-  new RegExp("^projects/" + uuid + "/billing/(checkout|verify)/$", "i"),
+  new RegExp("^projects/" + uuid + "/billing/(checkout|verify|usd-quote|usd-checkout)/$", "i"),
   new RegExp(
     "^projects/" +
       uuid +
@@ -108,4 +109,32 @@ export async function DELETE(
   } catch {
     return NextResponse.json({ detail: "Operation unavailable." }, { status: 503 });
   }
+}
+
+
+export async function GET(
+  _request: NextRequest,
+  context: { params: Promise<{ parts: string[] }> },
+) {
+  const { parts } = await context.params;
+  const id = parts[1];
+  const reply = (data: unknown, status: number) => NextResponse.json(data, {
+    status, headers: { "Cache-Control": "private, no-store" },
+  });
+  if (parts.length !== 4 || parts[0] !== "projects" || !id ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) ||
+      parts[2] !== "billing" || parts[3] !== "usd-quote") {
+    return reply({ detail: "Unsupported operation." }, 404);
+  }
+  const token = await sessionToken();
+  if (!token) return reply({ detail: "Not authenticated." }, 401);
+  const upstream = await boundedBackendRead(
+    signal => djangoFetch("/control/v1/projects/" + id + "/billing/usd-quote/", { signal }, token),
+    response => response.json(), 5000,
+  );
+  if (!upstream?.ok) {
+    return reply({ detail: "USD checkout unavailable." },
+      upstream && [401, 403, 404, 429].includes(upstream.status) ? upstream.status : 503);
+  }
+  return reply(upstream.data, 200);
 }

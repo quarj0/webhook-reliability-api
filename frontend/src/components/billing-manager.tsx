@@ -7,6 +7,7 @@ import {
   DisplayPrice,
 } from "@/components/display-currency";
 import { formatMoney } from "@/lib/display-currency";
+import { UsdOwnerCheckout, useUsdCheckout } from "@/components/usd-owner-checkout";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -64,6 +65,7 @@ function BillingManagerContent({
     return () => window.removeEventListener("pageshow", refreshAfterCheckout);
   }, [checkoutReturnKey, router]);
   const base = "/api/control/projects/" + projectId + "/billing";
+  const usdCheckout = useUsdCheckout(base);
   const planCode = initial.subscription.plan_code;
   const credits = initial.subscription.flex_credits;
   const subscription = initial.subscription;
@@ -114,7 +116,7 @@ function BillingManagerContent({
     return parsed;
   }
   async function checkout(plan: string) {
-    if (busy || renewalPending) return;
+    if (usdCheckout.state !== "legacy" || busy || renewalPending) return;
     const renew = plan === "team" && canOptIn && optIn;
     const exact = formatMoney(initial.plans[plan].currency, initial.plans[plan].amount_major);
     if (!window.confirm(
@@ -328,7 +330,24 @@ function BillingManagerContent({
           <h2 id="plan-heading">Upgrade</h2>
         </div>
         <CurrencyControls />
-        <div
+        {usdCheckout.state === "checking" && <p role="status">Checking checkout availability…</p>}
+        {usdCheckout.state === "unavailable" && <p role="status">
+          Checkout availability could not be verified. Reload Billing to try again.
+        </p>}
+        {usdCheckout.state === "usd" && (
+          <UsdOwnerCheckout
+            key={projectId}
+            base={base}
+            offers={usdCheckout.offers}
+            testMode={usdCheckout.testMode}
+            activeTeam={planCode === "team" && subscription.status === "active" &&
+              (!subscription.current_period_end || Date.parse(subscription.current_period_end) > Date.now())}
+            flexCreditsRemain={planCode === "flex" && credits > 0}
+            blocked={busy || renewalPending}
+            checkoutReturnKey={checkoutReturnKey}
+          />
+        )}
+        {usdCheckout.state === "legacy" && <div
           className="workspace-plan-grid billing-plan-options"
           aria-label="Upgrade and renewal options"
         >
@@ -380,7 +399,7 @@ function BillingManagerContent({
               </div>
             </article>
           ))}
-        </div>
+        </div>}
         <p className="workspace-muted">
           By continuing, you agree to the{" "}
           <Link href="/billing-policy" className="underline">Billing and Refund Policy</Link>

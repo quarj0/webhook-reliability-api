@@ -729,6 +729,54 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
 
+  // Show exact checkout terms only after a live-mode contract response; a
+  // separate user action is required before sending the immutable quote ID.
+  const rates_attribution_url = "https://www.exchangerate-api.com";
+  const flexOffer = {
+    plan_code: "flex", flex_bundles: 1, list_amount_minor: 299,
+    list_currency: "USD", credits_per_purchase: 10000, monthly_event_quota: null,
+  };
+  const teamOffer = {
+    plan_code: "team", flex_bundles: 1, list_amount_minor: 1699,
+    list_currency: "USD", credits_per_purchase: 0, monthly_event_quota: 100000,
+  };
+  const quoteId = randomUUID();
+  let confirmationBody: unknown;
+  await page.route("**/billing/usd-quote", async route => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ json: {
+        offers: [flexOffer, teamOffer], settlement_currency: "GHS",
+        rates_attribution_url, auto_renew: false, test_mode: false,
+      } });
+    } else {
+      expect(route.request().postDataJSON()).toEqual({ plan_code: "flex", flex_bundles: 1 });
+      await route.fulfill({ status: 201, json: {
+        ...flexOffer, quote_id: quoteId, amount_minor: 3738, currency: "GHS",
+        expires_at: new Date(Date.now() + 60000).toISOString(),
+        rates_attribution_url, test_mode: false,
+      } });
+    }
+  });
+  await page.route("**/billing/usd-checkout", async route => {
+    confirmationBody = route.request().postDataJSON();
+    await route.fulfill({ status: 409, json: { detail: "Expired" } });
+  });
+  await page.reload();
+  const usd = page.getByLabel("USD checkout", { exact: true });
+  await expect(usd.getByText("Paystack charges in GHS.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Upgrade to Team" })).toHaveCount(0);
+  await usd.getByRole("button", { name: "Get Flex quote" }).click();
+  const quote = usd.getByRole("region", { name: "Review checkout quote" });
+  await expect(quote.getByText(/GHS\s*37\.38/)).toBeVisible();
+  await expect(quote.getByRole("link", { name: "Rates By Exchange Rate API" })).toBeVisible();
+  expect(confirmationBody).toBeUndefined();
+  await quote.getByRole("button", { name: "Confirm and continue to Paystack" }).click();
+  await expect.poll(() => confirmationBody).toEqual({ quote_id: quoteId });
+  await expect(usd.getByRole("status")).toContainText("changed or expired");
+  await expect(quote).toHaveCount(0);
+  await page.unroute("**/billing/usd-quote");
+  await page.unroute("**/billing/usd-checkout");
+
   await page.getByRole("link", { name: "Team", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Team & permissions" }),
