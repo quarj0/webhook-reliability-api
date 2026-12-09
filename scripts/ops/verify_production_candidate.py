@@ -9,7 +9,14 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from production_candidate_admission import MAX_ARCHIVE_BYTES, REPOSITORY, admit_candidate
+from production_candidate_admission import (
+    ANNOTATION_STEP,
+    MAX_ARCHIVE_BYTES,
+    REPOSITORY,
+    admit_annotation,
+    admit_candidate,
+    candidate_check_id,
+)
 
 API = f"https://api.github.com/repos/{REPOSITORY}"
 MAX_METADATA_BYTES = 4 * 1024 * 1024
@@ -49,23 +56,36 @@ class GitHub:
             "User-Agent": "hookstride-candidate-verifier",
         })
 
-    def metadata(self, path):
+    def _json(self, path):
         with self.opener.open(self._api_request(path), timeout=15) as response:
-            value = json.loads(_read(response, MAX_METADATA_BYTES))
+            return json.loads(_read(response, MAX_METADATA_BYTES))
+
+    def metadata(self, path):
+        value = self._json(path)
         if not isinstance(value, dict):
             raise ValueError("GitHub returned malformed evidence.")
         return value
 
+    def annotations(self, check_id):
+        # Build the URL from the verified numeric ID, never an arbitrary remote URL.
+        return self._json(f"/check-runs/{_positive(check_id)}/annotations?per_page=100")
+
     def archive(self, artifact_id):
-        request = self._api_request(f"/actions/artifacts/{_positive(artifact_id)}/zip")
+        return self._download(f"/actions/artifacts/{_positive(artifact_id)}/zip", MAX_ARCHIVE_BYTES)
+
+    def job_log(self, job_id):
+        return self._download(f"/actions/jobs/{_positive(job_id)}/logs", 16 * 1024 * 1024)
+
+    def _download(self, path, limit):
+        request = self._api_request(path)
         try:
             with self.opener.open(request, timeout=15):
-                raise ValueError("GitHub did not redirect the artifact download.")
+                raise ValueError("GitHub did not redirect the evidence download.")
         except HTTPError as exc:
             with exc:
                 url = exc.headers.get("Location")
                 if exc.code != 302 or not url:
-                    raise ValueError("GitHub did not authorize the artifact download.") from None
+                    raise ValueError("GitHub did not authorize the evidence download.") from None
         target = urlsplit(url)
         host = target.hostname or ""
         if (
@@ -76,7 +96,7 @@ class GitHub:
             raise ValueError("GitHub returned an unsupported artifact download host.")
         # New uncredentialed request; neither hop may follow another redirect.
         with self.opener.open(Request(url), timeout=15) as response:
-            return _read(response, MAX_ARCHIVE_BYTES)
+            return _read(response, limit)
 
 
 def _single_page(data, name):
@@ -101,18 +121,33 @@ def verified_candidate(client, run_id):
     jobs = _single_page(client.metadata(
         f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
     ), "jobs")
-    name = f"hookstride-production-candidate-{run_id}-{attempt}"
-    query = urlencode({"name": name, "per_page": 100})
-    artifacts = _single_page(client.metadata(
-        f"/actions/runs/{run_id}/artifacts?{query}"
-    ), "artifacts")
-    if len(artifacts) != 1 or artifacts[0].get("name") != name:
-        raise ValueError("Expected exactly one candidate artifact for this attempt.")
-    artifact = artifacts[0]
-    archive = client.archive(_positive(artifact.get("id")))
-    image = admit_candidate(
-        main_revision=revision, run=run, jobs=jobs, artifact=artifact, archive=archive,
+    uses_annotations = any(
+        step.get("name") == ANNOTATION_STEP
+        for job in jobs if job.get("name") == "docker"
+        for step in job.get("steps", [])
     )
+    if uses_annotations:
+        check_id = candidate_check_id(main_revision=revision, run=run, jobs=jobs)
+        check = client.metadata(f"/check-runs/{check_id}")
+        image = admit_annotation(
+            main_revision=revision, run=run, jobs=jobs, check=check,
+            annotations=client.annotations(check_id), job_log=client.job_log(check_id),
+        )
+    else:
+        # Legacy runs retain the original verification; a missing or invalid
+        # notice for a new run never falls back to a different evidence source.
+        name = f"hookstride-production-candidate-{run_id}-{attempt}"
+        query = urlencode({"name": name, "per_page": 100})
+        artifacts = _single_page(client.metadata(
+            f"/actions/runs/{run_id}/artifacts?{query}"
+        ), "artifacts")
+        if len(artifacts) != 1 or artifacts[0].get("name") != name:
+            raise ValueError("Expected exactly one candidate artifact for this attempt.")
+        artifact = artifacts[0]
+        archive = client.archive(_positive(artifact.get("id")))
+        image = admit_candidate(
+            main_revision=revision, run=run, jobs=jobs, artifact=artifact, archive=archive,
+        )
     if client.metadata("/git/ref/heads/main") != ref:
         raise ValueError("Main moved while verifying the candidate.")
     return {"revision": revision, "run_id": run_id, "run_attempt": attempt, "image": image}

@@ -15,6 +15,64 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  receipt-transport-probe:
+    # Read a previously completed synthetic probe using the real GitHub API;
+    # never mint or admit a production candidate on this branch.
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/fix/production-receipt-without-artifacts'
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Read the exact synthetic receipt from GitHub Checks and job logs
+        env:
+          PROBE_READ_TOKEN: ${{ github.token }}
+        run: |
+          PYTHONPATH=scripts/ops python3 - <<'PY'
+          import os
+          import re
+
+          from verify_production_candidate import GitHub
+
+          run_id = 48424402899
+          job_id = 148733995233
+          revision = "3464797bfe0a8dc884f47e62ac67b0e2398219f6"
+          client = GitHub(os.environ["PROBE_READ_TOKEN"])
+          run = client.metadata(f"/actions/runs/{run_id}")
+          check = client.metadata(f"/check-runs/{job_id}")
+          if (
+              run.get("head_sha") != revision or run.get("conclusion") != "success"
+              or check.get("head_sha") != revision or check.get("conclusion") != "success"
+              or check.get("check_suite", {}).get("id") != run.get("check_suite_id")
+              or check.get("app", {}).get("slug") != "github-actions"
+          ):
+              raise SystemExit("The pinned synthetic run or check did not match.")
+          notices = [
+              a for a in client.annotations(job_id)
+              if a.get("title") == "Hookstride receipt transport probe"
+          ]
+          if len(notices) != 1 or any((
+              notices[0].get("path") != ".github/workflows/ci.yml",
+              notices[0].get("annotation_level") != "notice",
+              notices[0].get("start_line") != 1,
+              notices[0].get("end_line") != 1,
+              notices[0].get("message") != '{"probe":true}',
+          )):
+              raise SystemExit("GitHub did not return the exact synthetic notice.")
+          marker = rb"(?m)^[0-9T:.Z-]+ Hookstride receipt transport probe log marker\r?$"
+          if len(re.findall(marker, client.job_log(job_id))) != 1:
+              raise SystemExit("The authenticated job log marker did not match.")
+          print("Exact synthetic GitHub Checks and job log round-trip passed.")
+          PY
+
   test:
     # A dedicated, unprivileged runner handles all repository branch tests.
     if: github.repository == 'quarj0/webhook-reliability-api'
@@ -47,6 +105,12 @@ jobs:
 
       - name: Test independent production candidate admission
         run: python3 -m unittest discover -s scripts/ops -p 'test_production_*.py'
+
+      - name: Probe GitHub check notices without Actions artifacts
+        if: github.ref == 'refs/heads/fix/production-receipt-without-artifacts'
+        run: |
+          printf '%s\n' '::notice file=.github/workflows/ci.yml,line=1,endLine=1,title=Hookstride receipt transport probe::{"probe":true}'
+          printf '%s\n' 'Hookstride receipt transport probe log marker'
 
       - name: Determine feature-branch validation scope
         id: scope
@@ -305,11 +369,26 @@ jobs:
           rm -f "$RUNNER_TEMP/hookstride-production-candidate.json"
           bash scripts/ci/rootless-docker.sh production-isolation
 
-      - name: Upload exact tested production candidate digest
+      - name: Record exact tested production candidate digest
         if: github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: hookstride-production-candidate-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/hookstride-production-candidate.json
-          if-no-files-found: error
-          retention-days: 14
+        # GitHub Actions records notices on the exact check run; no artifact quota.
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          path = Path(os.environ["RUNNER_TEMP"]) / "hookstride-production-candidate.json"
+          with path.open("rb") as stream:
+              data = stream.read(2049)
+          if not 1 <= len(data) <= 2048:
+              raise SystemExit("Invalid production candidate receipt length.")
+          receipt = json.loads(data)
+          message = json.dumps(receipt, separators=(",", ":"), sort_keys=True)
+          if len(message) > 2048 or "%" in message or "\n" in message or "\r" in message:
+              raise SystemExit("Invalid production candidate notice.")
+          print("Hookstride production receipt SHA256: " + hashlib.sha256(message.encode("ascii")).hexdigest())
+          print("::notice file=.github/workflows/ci.yml,line=1,endLine=1,title=Hookstride production candidate v1::" + message)
+          PY
