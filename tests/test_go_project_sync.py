@@ -675,6 +675,57 @@ def test_shopify_default_route_conditions_are_project_and_role_scoped(staging_pr
 
 
 @pytest.mark.django_db(transaction=True)
+def test_shopify_setup_rejects_unsyncable_project_without_hiding_existing_url(
+    staging_project, settings, monkeypatch,
+):
+    from apps.ingress.models import EventRoute, IncomingSource
+
+    settings.WEBHOOK_INGRESS_ENABLED = True
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
+    project = staging_project()
+    endpoint = Endpoint.objects.create(
+        project=project, name="Receiver", url="https://receiver.example.test",
+    )
+    origin = "https://ingress.example.test/go"
+    monkeypatch.setattr(control_api, "shopify_ingest_origin", lambda _: origin)
+    user = get_user_model().objects.create_user(username="shopify-setup-developer")
+    AccountMembership.objects.create(account=project.account, user=user, role="developer")
+    _, token = ControlToken.issue(
+        user=user, name="Dashboard", expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    url = f"/control/v1/projects/{project.pk}/incoming/sources/"
+    payload = {
+        "name": "Existing Shopify",
+        "provider": "shopify",
+        "routing": "rules",
+        "default_destination": str(endpoint.pk),
+        "signing_secret": "synthetic-shopify-credential",
+    }
+    assert client.get(url).json()["shopify_ingest_origin"] == origin
+    created = client.post(url, payload, format="json")
+    assert created.status_code == 201, created.json()
+    assert created.json()["ingest_origin"] == origin
+    source_id = created.json()["id"]
+
+    # The Go sync deliberately refuses to split usage across the two ledgers.
+    UsageMonthly.objects.create(
+        project=project, period_start=timezone.localdate().replace(day=1), events_ingested=1,
+    )
+    response = client.get(url).json()
+    assert response["shopify_ingest_origin"] == ""
+    assert response["sources"][0]["id"] == source_id
+    assert response["sources"][0]["ingest_origin"] == origin
+    rejected = client.post(url, {
+        **payload, "name": "Another Shopify", "signing_secret": "different-synthetic-shopify",
+    }, format="json")
+    assert rejected.status_code == 400, rejected.json()
+    assert IncomingSource.objects.filter(project=project).count() == 1
+    assert EventRoute.objects.filter(source__project=project).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("provider", ["shopify", "custom"])
 def test_dashboard_managed_source_routes_only_through_go(
     staging_project, monkeypatch, settings, request, provider

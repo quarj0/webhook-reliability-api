@@ -24,6 +24,7 @@ from apps.billing.ingress_capacity import (
 from apps.billing.reference_capacity import get_or_create_binding, reference_capacity
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.go_project_sync import pilot_intake_allowance
 from apps.controlplane.models import AccountMembership
 from apps.events.go_history import uses_go_history
 from apps.ingress.models import (
@@ -193,8 +194,8 @@ def shopify_ingest_origin(project):
     return ""
 
 
-def _lock_shopify_credentials(project, secret, *, exclude=None):
-    if not shopify_ingest_origin(project):
+def _lock_shopify_credentials(project, secret, *, origin, exclude=None):
+    if not origin:
         raise ValidationError({"provider": "Shopify is unavailable on this deployment."})
     if len(secret) < 16:
         raise ValidationError({"signing_secret": "Enter the Shopify app signing secret."})
@@ -226,13 +227,16 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         project = _project(request, project_id)
-        shopify_origin = shopify_ingest_origin(project)
+        go_origin = shopify_ingest_origin(project)
+        shopify_origin = (
+            go_origin if go_origin and pilot_intake_allowance(project)[1] is None else ""
+        )
         return Response(
             {
                 "shopify_ingest_origin": shopify_origin,
-                "go_custom_enabled": bool(shopify_origin),
+                "go_custom_enabled": bool(go_origin),
                 "sources": [
-                    _source_dict(src, shopify_origin)
+                    _source_dict(src, go_origin)
                     for src in IncomingSource.objects.filter(
                         project=project,
                     ).select_related("project")
@@ -249,7 +253,10 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data.copy()
         default_destination = data.pop("default_destination", None)
-        go_custom = data["provider"] == "custom" and bool(shopify_ingest_origin(project))
+        go_origin = (
+            shopify_ingest_origin(project) if data["provider"] in ("custom", "shopify") else ""
+        )
+        go_custom = data["provider"] == "custom" and bool(go_origin)
         if go_custom and (
             data["routing"] != IncomingSource.Routing.RULES or data.get("reference_path")
         ):
@@ -285,7 +292,11 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             if endpoint:
                 require_ingress_slot(project, "route")
             if data["provider"] == "shopify":
-                _lock_shopify_credentials(project, secret)
+                _lock_shopify_credentials(project, secret, origin=go_origin)
+                if pilot_intake_allowance(project)[1] is not None:
+                    raise ValidationError({
+                        "provider": "Shopify delivery is not ready for this project.",
+                    })
             source = IncomingSource.objects.create(
                 project=project,
                 signing_secret=secret,
@@ -299,7 +310,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 )
                 if endpoint else None
             )
-        result = _source_dict(source, shopify_ingest_origin(project))
+        result = _source_dict(source, go_origin)
         if route:
             result["default_route"] = {
                 "id": str(route.pk),
@@ -330,7 +341,9 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
         with transaction.atomic():
             locked = lock_ingress_capacity(project)
             if source.provider == "shopify":
-                _lock_shopify_credentials(project, secret, exclude=source.pk)
+                _lock_shopify_credentials(
+                    project, secret, origin=shopify_ingest_origin(project), exclude=source.pk,
+                )
             if locked:
                 source = get_object_or_404(
                     IncomingSource.objects.select_for_update(), pk=source.pk, project=project,
