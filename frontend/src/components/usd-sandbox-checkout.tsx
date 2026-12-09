@@ -180,15 +180,19 @@ export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
           <p className="workspace-muted">This checkout does not enable automatic renewal.</p>
         )}
         <p className="workspace-muted">
-          Quote expires {new Date(quote.details.expires_at).toLocaleTimeString()}.{" "}
+          Quote expires {new Date(quote.details.expires_at).toLocaleTimeString()}.
+        </p>
+        <div className="mt-4 grid gap-3">
+          <button type="button" className="workspace-button" disabled={busy || blocked || unknown}
+            onClick={() => void confirm()}>Confirm and continue to Paystack</button>
+          <button type="button" className="workspace-button workspace-button-alt" disabled={busy}
+            onClick={() => setQuote(null)}>Cancel</button>
+        </div>
+        <p className="workspace-muted mt-3">
           <a className="underline" href={FX_ATTRIBUTION} target="_blank" rel="noopener noreferrer">
             Rates by ExchangeRate-API
           </a>
         </p>
-        <button type="button" className="workspace-button" disabled={busy || blocked || unknown}
-          onClick={() => void confirm()}>Confirm and continue to Paystack</button>
-        <button type="button" className="workspace-button workspace-button-alt" disabled={busy}
-          onClick={() => setQuote(null)}>Cancel</button>
       </section>}
       {notice && <p role="status">{notice}</p>}
     </div>
