@@ -326,13 +326,47 @@ def delivery_metrics(project, days):
         "delivery-metrics/",
         ("window", "events", "attempts", "queue", "notes"),
         {"days": days},
+        include_trend=True,
     )
 
 
-def _project_summary(project, path, fields, params=None):
+def _project_summary(project, path, fields, params=None, *, include_trend=False):
     data = _read(project, path, params)
     if data.get("project") != str(project.id) or any(
         not isinstance(data.get(key), dict) for key in fields
     ):
         raise GoHistoryUnavailable
-    return {"project": str(project.id), **{key: data[key] for key in fields}}
+    summary = {"project": str(project.id), **{key: data[key] for key in fields}}
+    if not include_trend or not isinstance(trend := data.get("trend"), dict):
+        return summary
+    interval = trend.get("interval")
+    buckets = trend.get("buckets")
+    expected_interval = "hour" if params["days"] == "1" else "day"
+    bucket_fields = ("total", "delivered", "failed", "pending")
+    if (
+        interval != expected_interval
+        or not isinstance(buckets, list)
+        or not 1 <= len(buckets) <= 31
+    ):
+        return summary
+    for bucket in buckets:
+        if (
+            not isinstance(bucket, dict)
+            or not isinstance(bucket.get("start"), str)
+            or len(bucket["start"]) > 32
+            or any(
+                not isinstance(bucket.get(key), int)
+                or isinstance(bucket[key], bool)
+                or bucket[key] < 0
+                for key in bucket_fields
+            )
+        ):
+            return summary
+    summary["trend"] = {
+        "interval": interval,
+        "buckets": [
+            {"start": bucket["start"], **{key: bucket[key] for key in bucket_fields}}
+            for bucket in buckets
+        ],
+    }
+    return summary

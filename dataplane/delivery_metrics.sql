@@ -1,17 +1,41 @@
 WITH bounds AS (
     SELECT $1::uuid AS id, statement_timestamp() AS window_end,
-           statement_timestamp() - make_interval(hours => $2::int * 24) AS window_start
+           statement_timestamp() - make_interval(hours => $2::int * 24) AS window_start,
+           CASE WHEN $2::int = 1 THEN interval '1 hour' ELSE interval '1 day' END AS step
 ), cohort AS (
-    SELECT e.id, e.status
+    SELECT e.id, e.status,
+           date_bin(b.step, e.created_at AT TIME ZONE 'UTC', timestamp '2000-01-01') AS bucket
     FROM bounds b
     JOIN hookstride_data.events e ON e.project_id = b.id
     WHERE e.created_at BETWEEN b.window_start AND b.window_end
-), events AS (
-    SELECT count(*) AS total,
+), bucket_counts AS (
+    SELECT bucket, count(*) AS total,
            count(*) FILTER (WHERE status = 'delivered') AS delivered,
            count(*) FILTER (WHERE status = 'failed') AS failed,
            count(*) FILTER (WHERE status IN ('pending', 'delivering')) AS pending
     FROM cohort
+    GROUP BY bucket
+), events AS (
+    SELECT coalesce(sum(total), 0)::bigint AS total,
+           coalesce(sum(delivered), 0)::bigint AS delivered,
+           coalesce(sum(failed), 0)::bigint AS failed,
+           coalesce(sum(pending), 0)::bigint AS pending
+    FROM bucket_counts
+), trend AS (
+    SELECT jsonb_agg(jsonb_build_object(
+               'start', to_char(series.bucket, 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+               'total', coalesce(c.total, 0),
+               'delivered', coalesce(c.delivered, 0),
+               'failed', coalesce(c.failed, 0),
+               'pending', coalesce(c.pending, 0)
+           ) ORDER BY series.bucket) AS buckets
+    FROM bounds b
+    CROSS JOIN LATERAL generate_series(
+        date_bin(b.step, b.window_start AT TIME ZONE 'UTC', timestamp '2000-01-01'),
+        date_bin(b.step, b.window_end AT TIME ZONE 'UTC', timestamp '2000-01-01'),
+        b.step
+    ) AS series(bucket)
+    LEFT JOIN bucket_counts c USING (bucket)
 ), attempts AS (
     SELECT count(*) AS total,
            count(*) FILTER (WHERE a.outcome = 'delivered') AS succeeded,
@@ -48,5 +72,5 @@ SELECT b.id::text, b.window_start, b.window_end,
        a.total, a.succeeded, a.with_response, a.with_due_wait,
        a.mean_internal, a.mean_response, a.mean_due_wait,
        q.pending, q.due_pending, q.delivering, q.expired_leases,
-       q.oldest_pending, q.oldest_due, q.oldest_expired
-FROM bounds b CROSS JOIN events e CROSS JOIN attempts a CROSS JOIN queue q;
+       q.oldest_pending, q.oldest_due, q.oldest_expired, t.buckets
+FROM bounds b CROSS JOIN events e CROSS JOIN attempts a CROSS JOIN queue q CROSS JOIN trend t;
