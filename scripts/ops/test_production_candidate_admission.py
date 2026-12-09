@@ -4,12 +4,19 @@ import json
 import unittest
 import zipfile
 from urllib.error import HTTPError
+from datetime import datetime, timezone
 
 from production_candidate_admission import (
+    ANNOTATION_PATH,
+    ANNOTATION_STEP,
+    ANNOTATION_TITLE,
+    GITHUB_ACTIONS_APP_ID,
     RECEIPT_NAME,
+    REHEARSAL_STEP,
     REPOSITORY,
     REQUIRED_STEPS,
     WORKFLOW_ID,
+    admit_annotation,
     admit_candidate,
 )
 from verify_production_candidate import GitHub, verified_candidate
@@ -196,3 +203,112 @@ class CandidateAdmissionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.archive(42)
         self.assertEqual(len(client.opener.requests), 1)
+
+
+class AnnotationAdmissionTests(unittest.TestCase):
+    def setUp(self):
+        old = CandidateAdmissionTests()
+        old.setUp()
+        self.run = {**old.run, "check_suite_id": 321}
+        self.jobs = [{
+            **old.jobs[0], "run_attempt": 2, "id": 42,
+            "check_run_url": f"https://api.github.com/repos/{REPOSITORY}/check-runs/42",
+            "steps": [
+                {"name": name, "status": "completed", "conclusion": "success"}
+                for name in (REHEARSAL_STEP, ANNOTATION_STEP)
+            ],
+        }]
+        self.check = {
+            "id": 42, "name": "docker", "head_sha": REVISION,
+            "details_url": f"https://github.com/{REPOSITORY}/actions/runs/123/job/42",
+            "status": "completed", "conclusion": "success", "check_suite": {"id": 321},
+            "app": {"id": GITHUB_ACTIONS_APP_ID, "slug": "github-actions"},
+            "completed_at": "2026-12-09T12:00:00Z",
+            "output": {"annotations_count": 1},
+        }
+        message = json.dumps(old.receipt)
+        self.annotations = [{
+            "title": ANNOTATION_TITLE, "start_line": 1, "end_line": 1, "path": ANNOTATION_PATH,
+            "annotation_level": "notice", "message": message,
+        }]
+        self.log = (
+            f"2026-12-09T11:59:54.1234567Z Hookstride production receipt SHA256: "
+            f"{hashlib.sha256(message.encode('ascii')).hexdigest()}\n"
+        ).encode("ascii")
+        self.now = datetime(2026, 12, 9, 12, 15, tzinfo=timezone.utc)
+
+    def admit(self):
+        return admit_annotation(
+            main_revision=REVISION, run=self.run, jobs=self.jobs, check=self.check,
+            annotations=self.annotations, job_log=self.log, now=self.now,
+        )
+
+    def test_exact_check_and_job_log(self):
+        self.assertEqual(self.admit(), IMAGE)
+
+    def test_refuses_tampered_notice_and_duplicate_checksum(self):
+        original = self.annotations[0]["message"]
+        self.annotations[0]["message"] = original.replace("b" * 64, "c" * 64)
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.admit()
+        self.annotations[0]["message"] = original
+        self.log *= 2
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.admit()
+
+    def test_refuses_wrong_app_suite_attempt_and_failed_step(self):
+        for obj, key, bad in (
+            (self.check, "app", {"id": 3, "slug": "github-actions"}),
+            (self.check, "check_suite", {"id": 322}),
+            (self.jobs[0], "run_attempt", 1),
+            (self.jobs[0]["steps"][1], "conclusion", "failure"),
+        ):
+            with self.subTest(key=key):
+                good, obj[key] = obj[key], bad
+                with self.assertRaises(ValueError):
+                    self.admit()
+                obj[key] = good
+
+    def test_refuses_missing_duplicate_and_expired_evidence(self):
+        self.annotations.append(dict(self.annotations[0]))
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            self.admit()
+        self.check["output"]["annotations_count"] = 2
+        with self.assertRaisesRegex(ValueError, "one canonical"):
+            self.admit()
+        self.annotations[:] = []
+        self.check["output"]["annotations_count"] = 0
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            self.admit()
+        self.check["completed_at"] = "2026-11-21T12:00:00Z"
+        with self.assertRaisesRegex(ValueError, "expired"):
+            self.admit()
+
+    def test_adapter_uses_exact_check_and_log_without_artifact_fallback(self):
+        owner = self
+
+        class Client:
+            def metadata(self, path):
+                if path == "/git/ref/heads/main":
+                    return {"ref": "refs/heads/main", "object": {"type": "commit", "sha": REVISION}}
+                if path == "/actions/runs/123":
+                    return owner.run
+                if path == "/actions/runs/123/attempts/2/jobs?per_page=100":
+                    return {"total_count": 1, "jobs": owner.jobs}
+                if path == "/check-runs/42":
+                    return owner.check
+                raise AssertionError(path)
+
+            def annotations(self, check_id):
+                owner.assertEqual(check_id, 42)
+                return owner.annotations
+
+            def job_log(self, job_id):
+                owner.assertEqual(job_id, 42)
+                return owner.log
+
+        self.check["completed_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertEqual(verified_candidate(Client(), 123)["image"], IMAGE)
+        self.annotations.clear()
+        with self.assertRaises(ValueError):
+            verified_candidate(Client(), 123)
