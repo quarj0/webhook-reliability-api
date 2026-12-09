@@ -71,6 +71,11 @@ class PolicyTests(unittest.TestCase):
             "go_data_plane",
             select([("M", "dataplane/main.go")], "refs/heads/feature/go", "push", self.config),
         )
+        for path in ("scripts/ci/rootless-docker.sh", "scripts/ci/go-reliability-fixture.sh"):
+            self.assertIn(
+                "go_data_plane",
+                select([("M", path)], "refs/heads/feature/go", "push", self.config),
+            )
         self.assertIn(
             "go_data_plane",
             select([("M", "docs/example.md")], "refs/heads/backend-dev", "push", self.config),

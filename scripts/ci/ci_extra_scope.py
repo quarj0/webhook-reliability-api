@@ -49,7 +49,9 @@ def select(changes, ref, event, config):
     if "go_data_plane" in packages and (
         ref in config["go_full_refs"]
         or any(
-            p.startswith(("apps/", "config/")) or p.startswith("docker-compose.go-") for p in paths
+            p.startswith(("apps/", "config/", "docker-compose.go-"))
+            or p in {"scripts/ci/rootless-docker.sh", "scripts/ci/go-reliability-fixture.sh"}
+            for p in paths
         )
     ):
         selected.add("go_data_plane")
