@@ -6,7 +6,7 @@ import { DocsFooter } from "@/components/docs-footer";
 import { ReferenceContent } from "@/components/docs-reference-content";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoDocsExamples } from "@/data/django-docs-examples";
-import { languageSdkExamples } from "@/data/language-sdk-examples";
+import { languageSdkExamples, languageSdkSetup } from "@/data/language-sdk-examples";
 
 export const metadata: Metadata = publicMetadata(
   "Webhook Documentation and Quickstart",
@@ -30,6 +30,13 @@ function CodeBlock({ id, children }: { id: string; children: string }) {
     <pre className="guide-code">
       <code id={id}>{children}</code>
     </pre>
+  );
+}
+function SdkCopyButton({ target, label }: { target: string; label: string }) {
+  return (
+    <button type="button" className="mini-copy" data-copy-target={target} aria-label={label}>
+      Copy
+    </button>
   );
 }
 function SectionHead({
@@ -391,27 +398,59 @@ export default async function DocsPage() {
                 </p>
               </div>
             </div>
-            <div className="info-card">
-              <h3>Source previews</h3>
-              <p>
-                These SDKs are not published to package registries. To integrate
-                today without an SDK, use the{" "}
-                <Link className="guide-link" href="/docs#quickstart">HTTP quickstart</Link>.
-                The Hookstride CLI is a separate terminal tool.
-              </p>
-              <p>
-                Keep the project delivery API key on your server and the destination
-                signing secret on your receiver. Browser JavaScript should call your
-                own backend, never Hookstride with a project key.
-              </p>
-            </div>
-            {languageSdkExamples.map(({ id, name, runtime, code }) => (
-              <details className="guide-framework" key={id}>
-                <summary>{name}</summary>
-                <p>{runtime}. Submit an event from your server:</p>
-                <CodeBlock id={`sdk-example-${id}`}>{code}</CodeBlock>
-              </details>
-            ))}
+            <p>
+              Choose a language for installation, setup, and a first event example.
+              For an SDK installed from source, clone the repository once.
+            </p>
+            <h3 className="guide-subheading">
+              Get the SDK source{" "}
+              <SdkCopyButton target="sdk-source-clone" label="Copy SDK source checkout commands" />
+            </h3>
+            <CodeBlock id="sdk-source-clone">{`git clone https://github.com/quarj0/hookstride-sdks.git\ncd hookstride-sdks`}</CodeBlock>
+            <p>
+              Set <code>HOOKSTRIDE_API_KEY</code> to your project delivery key and use
+              a destination ID from the same project. Keep the key on your server.
+            </p>
+            {languageSdkExamples.map(({ id, name, runtime, code }) => {
+              const setup = languageSdkSetup[id];
+              return (
+                <details className="guide-framework" key={id} id={`sdk-${id}`}>
+                  <summary>{name}</summary>
+                  <p>{runtime}. {setup.note}</p>
+                  {setup.commands.map(([label, command], index) => {
+                    const target = id === "go" ? "sdk-install-go" : `sdk-install-${id}-${index}`;
+                    return (
+                      <div key={label}>
+                        <h3 className="guide-subheading">
+                          {label}{" "}
+                          <SdkCopyButton target={target} label={`Copy ${name} ${label.toLowerCase()} command`} />
+                        </h3>
+                        <CodeBlock id={target}>{command}</CodeBlock>
+                      </div>
+                    );
+                  })}
+                  <h3 className="guide-subheading">
+                    Send an event{" "}
+                    <SdkCopyButton target={`sdk-example-${id}`} label={`Copy ${name} example`} />
+                  </h3>
+                  <CodeBlock id={`sdk-example-${id}`}>{code}</CodeBlock>
+                  <p>
+                    <Link className="guide-link" href={`https://github.com/quarj0/hookstride-sdks/tree/main/sdk/${id}`}>
+                      {name} source on GitHub
+                    </Link>
+                    {id === "go" && <>
+                      {" · "}
+                      <Link className="guide-link" href="https://github.com/quarj0/hookstride-sdks/releases/tag/sdk%2Fgo%2Fv0.1.0">
+                        Go release notes
+                      </Link>
+                    </>}
+                  </p>
+                </details>
+              );
+            })}
+            <p>Prefer to call the API directly? See the{" "}
+              <Link className="guide-link" href="/docs#quickstart">HTTP quickstart</Link>.
+            </p>
             <p>
               An accepted event is queued, not delivered. Check Delivery Logs for
               a successful HTTP attempt. For receivers, see{" "}
