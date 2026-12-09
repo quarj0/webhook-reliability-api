@@ -4,6 +4,7 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
+import httpx
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
@@ -74,6 +75,7 @@ class UsdCheckoutTests(TestCase):
         totals = [offer["list_amount_minor"] for offer in response.data["offers"]]
         self.assertEqual(totals[:4], [299, 599, 899, 1199])
         self.assertEqual(totals[-1], 1699)
+        self.assertIs(response.data["test_mode"], True)
         self.rate.assert_not_called()
         self.assertFalse(BillingRecord.objects.exists())
 
@@ -155,3 +157,86 @@ class UsdCheckoutTests(TestCase):
     def test_live_key_cannot_issue_a_quote(self):
         self.assertEqual(self.quote(plan_code="team").status_code, 404)
         self.rate.assert_not_called()
+
+    def test_all_order_types_settle_through_paystack_adapter(self):
+        for plan_code, bundles, usd_minor, ghs_minor, credits in (
+            ("flex", 1, 299, 3558, 25000),
+            ("flex", 2, 599, 7129, 50000),
+            ("team", 1, 1699, 20220, 0),
+        ):
+            with self.subTest(plan_code=plan_code, bundles=bundles):
+                owner = verified_user(
+                    email=f"adapter-{plan_code}-{bundles}@example.com",
+                    workspace_name=f"Adapter {plan_code} {bundles}",
+                )
+                project = create_test_project(owner)
+                self.client.force_authenticate(owner)
+                self.url = f"/control/v1/projects/{project.pk}/billing"
+                response = self.quote(plan_code=plan_code, flex_bundles=bundles)
+                self.assertEqual(response.status_code, 201, response.data)
+                quote = response.json()
+                self.assertIs(quote["test_mode"], True)
+                self.assertEqual(quote["list_currency"], "USD")
+                self.assertEqual(quote["list_amount_minor"], usd_minor)
+                self.assertEqual(quote["currency"], "GHS")
+                self.assertEqual(quote["amount_minor"], ghs_minor)
+                self.assertEqual(quote["credits_per_purchase"], credits)
+                init_url = "https://api.paystack.co/transaction/initialize"
+                checkout_url = "https://checkout.paystack.com/transport-fixture"
+                init_reply = httpx.Response(
+                    200, request=httpx.Request("POST", init_url),
+                    json={"status": True, "data": {"authorization_url": checkout_url}},
+                )
+                with patch("apps.billing.views.httpx.post", return_value=init_reply) as send:
+                    confirmed = self.confirm(quote["quote_id"])
+                    self.assertEqual(confirmed.status_code, 201, confirmed.data)
+                    duplicate = self.confirm(quote["quote_id"])
+                    self.assertEqual(duplicate.status_code, 200, duplicate.data)
+                    self.assertEqual(duplicate.json(), confirmed.json())
+                reference = confirmed.json()["reference"]
+                self.assertEqual(confirmed.json()["authorization_url"], checkout_url)
+                send.assert_called_once_with(
+                    init_url, timeout=12, headers={
+                        "Authorization": "Bearer sk_test_fixture_only",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "email": owner.email, "amount": str(ghs_minor), "currency": "GHS",
+                        "reference": reference,
+                        "callback_url": (
+                            f"{STAGING_FRONTEND_ORIGIN}/dashboard/projects/{project.pk}/billing"
+                        ),
+                    },
+                )
+                verify_url = f"https://api.paystack.co/transaction/verify/{reference}"
+                verify_reply = httpx.Response(
+                    200, request=httpx.Request("GET", verify_url),
+                    json={"status": True, "data": {
+                        "status": "success", "reference": reference, "amount": ghs_minor,
+                        "currency": "GHS",
+                    }},
+                )
+                with patch("apps.billing.views.httpx.get", return_value=verify_reply) as fetch:
+                    for _ in range(2):
+                        settled = self.client.post(
+                            f"{self.url}/verify/", {"reference": reference},
+                            format="json", secure=True,
+                        )
+                        self.assertEqual(settled.status_code, 200, settled.data)
+                fetch.assert_called_once()
+                self.assertEqual(fetch.call_args.args, (verify_url,))
+                record = BillingRecord.objects.get(external_id=reference)
+                project.subscription.refresh_from_db()
+                self.assertEqual(record.status, BillingRecord.Status.SUCCEEDED)
+                self.assertEqual(project.subscription.plan_code, plan_code)
+                self.assertNotIn("renewal_reference", project.subscription.metadata)
+                if plan_code == "team":
+                    # A prepaid Team period reserves an allowance, not Flex credits.
+                    self.assertIsNone(record.credits_granted)
+                    project.refresh_from_db()
+                    self.assertEqual(project.monthly_event_quota, 250_000)
+                    remaining = project.subscription.current_period_end - timezone.now()
+                    self.assertGreater(remaining, timedelta(days=29, hours=23))
+                    self.assertLessEqual(remaining, timedelta(days=30))
+                else:
+                    self.assertEqual(record.credits_granted, credits)
