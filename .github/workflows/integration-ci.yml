@@ -128,6 +128,11 @@ jobs:
       - name: Print Django integration log on failure
         if: failure()
         run: tail -n 120 "$RUNNER_TEMP/hookstride-ci-backend.log" || true
+      - name: Provision AWS CLI for upload integration traces on failure
+        if: ${{ failure() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' }}
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
+        run: bash scripts/ci/setup-r2-aws-cli.sh
       - name: Upload integration traces on failure (R2)
         if: ${{ failure() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' }}
         env:

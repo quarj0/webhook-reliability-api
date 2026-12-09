@@ -6,17 +6,23 @@ on:
     paths:
       - '.github/workflows/r2-artifact-smoke.yml'
       - 'scripts/ci/r2-artifact.sh'
+      - 'scripts/ci/setup-r2-aws-cli.sh'
+      - 'scripts/ci/aws-cli-signing-key.asc'
 permissions:
   contents: read
 jobs:
   smoke:
     if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/private-r2-diagnostic-artifacts')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Provision verified AWS CLI v2
+        env:
+          CI_R2_FORCE_AWS_BOOTSTRAP: 'true'
+        run: bash scripts/ci/setup-r2-aws-cli.sh
       - name: Verify private R2 upload and download
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_R2_ACCESS_KEY_ID }}
@@ -30,8 +36,8 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          export PATH="/usr/local/bin:$PATH"
-          printf 'R2 smoke runner: %s\\n' "$(hostname)"
+          export PATH="$PATH:/usr/local/bin"
+          printf 'R2 smoke runner: %s\n' "$(hostname)"
           if command -v aws >/dev/null; then aws --version; fi
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT

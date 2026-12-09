@@ -60,6 +60,11 @@ jobs:
           bash -n scripts/run-live-account-qa.sh
       - name: Test deployed development services (no email)
         run: pnpm exec playwright test --config=playwright.live.config.ts
+      - name: Provision AWS CLI for attach browser traces on failure
+        if: ${{ failure() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' && vars.HOOKSTRIDE_R2_LIVE_TRACES_ENABLED == 'true' }}
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
+        run: bash scripts/ci/setup-r2-aws-cli.sh
       - name: Attach browser traces on failure (R2)
         if: ${{ failure() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' && vars.HOOKSTRIDE_R2_LIVE_TRACES_ENABLED == 'true' }}
         env:

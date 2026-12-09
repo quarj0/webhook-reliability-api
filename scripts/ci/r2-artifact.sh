@@ -23,7 +23,7 @@ fi
 [[ "$CI_R2_ENDPOINT" =~ ^https://[a-f0-9]{32}\.r2\.cloudflarestorage\.com$ ]] || { echo "::error::Expected standard Cloudflare R2 S3 endpoint"; exit 1; }
 [[ "$CI_R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] || exit 1
 # System installs can be absent from the runner service's inherited PATH.
-export PATH="/usr/local/bin:$PATH"
+export PATH="$PATH:/usr/local/bin"
 command -v aws >/dev/null || { echo "::error::Install AWS CLI v2 on runner $(hostname) or check its service PATH"; exit 1; }
 export AWS_DEFAULT_REGION=auto AWS_EC2_METADATA_DISABLED=true
 export AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required

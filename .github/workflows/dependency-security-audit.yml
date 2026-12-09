@@ -95,6 +95,11 @@ jobs:
               severities.some(k => counts[k] !== 0) ||
               (counts.total !== undefined && counts.total !== 0)) process.exitCode = 1;
           NODE
+      - name: Provision AWS CLI for preserve frontend audit report
+        if: ${{ always() && !cancelled() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' }}
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
+        run: bash scripts/ci/setup-r2-aws-cli.sh
       - name: Preserve frontend audit report (R2)
         if: ${{ always() && !cancelled() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' }}
         env:
@@ -174,6 +179,11 @@ jobs:
               failed |= bool(affected or skipped)
           sys.exit(int(failed))
           PY
+      - name: Provision AWS CLI for preserve python audit reports
+        if: ${{ always() && !cancelled() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' }}
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
+        run: bash scripts/ci/setup-r2-aws-cli.sh
       - name: Preserve Python audit reports (R2)
         if: ${{ always() && !cancelled() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' }}
         env:
