@@ -6,7 +6,7 @@ import json
 import re
 import zipfile
 from collections.abc import Mapping
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 REPOSITORY = "quarj0/webhook-reliability-api"
 WORKFLOW_ID = 357343633
@@ -161,7 +161,7 @@ def admit_annotation(*, main_revision, run, jobs, check, annotations, job_log, n
         r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", ended,
     ):
         raise ValueError("Invalid receipt completion time.")
-    age = (now or datetime.now(timezone.utc)) - datetime.fromisoformat(ended)
+    age = (now or datetime.now(UTC)) - datetime.fromisoformat(ended)
     if not timedelta(0) <= age <= timedelta(days=14):
         raise ValueError("Receipt has expired or is future-dated.")
     output = check.get("output")
@@ -174,7 +174,11 @@ def admit_annotation(*, main_revision, run, jobs, check, annotations, job_log, n
     ):
         raise ValueError("Expected exactly one canonical candidate notice.")
     payload = matched[0].get("message")
-    if not isinstance(payload, str) or not payload.isascii() or not 1 <= len(payload) <= MAX_RECEIPT_BYTES:
+    if (
+        not isinstance(payload, str)
+        or not payload.isascii()
+        or not 1 <= len(payload) <= MAX_RECEIPT_BYTES
+    ):
         raise ValueError("Invalid candidate notice length or encoding.")
     if not isinstance(job_log, bytes) or not 1 <= len(job_log) <= 16 * 1024 * 1024:
         raise ValueError("Incomplete Docker job log.")

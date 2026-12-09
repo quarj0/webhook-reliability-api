@@ -3,8 +3,8 @@ import io
 import json
 import unittest
 import zipfile
+from datetime import UTC, datetime
 from urllib.error import HTTPError
-from datetime import datetime, timezone
 
 from production_candidate_admission import (
     ANNOTATION_PATH,
@@ -235,7 +235,7 @@ class AnnotationAdmissionTests(unittest.TestCase):
             f"2026-12-09T11:59:54.1234567Z Hookstride production receipt SHA256: "
             f"{hashlib.sha256(message.encode('ascii')).hexdigest()}\n"
         ).encode("ascii")
-        self.now = datetime(2026, 12, 9, 12, 15, tzinfo=timezone.utc)
+        self.now = datetime(2026, 12, 9, 12, 15, tzinfo=UTC)
 
     def admit(self):
         return admit_annotation(
@@ -307,7 +307,7 @@ class AnnotationAdmissionTests(unittest.TestCase):
                 owner.assertEqual(job_id, 42)
                 return owner.log
 
-        self.check["completed_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.check["completed_at"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.assertEqual(verified_candidate(Client(), 123)["image"], IMAGE)
         self.annotations.clear()
         with self.assertRaises(ValueError):

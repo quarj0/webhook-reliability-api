@@ -10,7 +10,11 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from production_candidate_admission import (
-    ANNOTATION_STEP, MAX_ARCHIVE_BYTES, REPOSITORY, admit_annotation, admit_candidate,
+    ANNOTATION_STEP,
+    MAX_ARCHIVE_BYTES,
+    REPOSITORY,
+    admit_annotation,
+    admit_candidate,
     candidate_check_id,
 )
 
