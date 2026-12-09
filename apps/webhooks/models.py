@@ -385,6 +385,25 @@ class UsageMonthly(models.Model):
         return f"{self.project} / {self.period_start:%Y-%m}"
 
 
+class FreeOwnerMonthlyUsage(models.Model):
+    """Count Free admission across workspaces without a workspace cascade."""
+
+    # Erasure cascades via the ORM. The DB must not acquire an implicit auth-user
+    # row lock while ingress already holds a workspace configuration lock.
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, db_constraint=False, related_name="+",
+    )
+    period_start = models.DateField()
+    used = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["owner", "period_start"], name="uniq_free_owner_usage_month",
+            ),
+        ]
+
+
 class AcceptanceReceipt(models.Model):
     """Compact outbound deduplication record after terminal delivery logs expire."""
 
