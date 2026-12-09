@@ -1,0 +1,10 @@
+{
+  "packages": {
+    "cli": [
+      "cli/",
+      "hookstride-cli-ci.yml"
+    ]
+  },
+  "go_full_refs": [],
+  "production": false
+}
