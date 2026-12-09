@@ -319,6 +319,8 @@ class DjangoRecoveryAuthority(models.Model):
     project = models.OneToOneField(Project, primary_key=True, on_delete=models.CASCADE)
     generation = models.UUIDField(default=uuid.uuid4, editable=False)
     enabled = models.BooleanField(default=False)
+    reservation_generation = models.UUIDField(null=True, editable=False)
+    reservation_cursor = models.PositiveBigIntegerField(default=0)
 
 
 class DjangoDestinationRecoveryState(models.Model):

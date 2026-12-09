@@ -22,3 +22,13 @@ This is an internal release gate, not customer documentation. The Django produce
 | Destination edit and expiry | Change URL, pause, or delete the destination while an old attempt finishes; also expire a retained observation or remove the project. No stale or orphaned notification can be dispatched. |
 
 Until these pass on real PostgreSQL and isolated receivers, keep collection dormant and leave public availability unchanged.
+
+## Durable poll progress (still private)
+
+The reservation poll checkpoints only the current project and Django authority
+generation, after considering a bounded batch. The existing observation producer
+serializes notice inserts on that authority row. Retries can safely reconsider a
+partially reserved batch; an old generation and slower concurrent polls cannot
+overwrite current progress. The poll does not send notifications or advance the
+Go feed. Do not schedule it until runtime ownership, drain, and bounded
+project scheduling have been independently verified.
