@@ -136,6 +136,10 @@ export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
 
   return (
     <div aria-label="USD test checkout">
+      <p className="workspace-muted mb-3">
+        <strong>Upgrading from Free?</strong> Your 50,000 monthly Free events do not carry over.
+        Flex uses purchased credits, and Team has its own prepaid allowance.
+      </p>
       <div className="workspace-plan-grid billing-plan-options">
         {available.filter(offer => !activeTeam || offer.plan_code === "team").map(offer => (
           <article className="workspace-plan billing-plan-row" key={offer.plan_code}>
