@@ -1,0 +1,39 @@
+name: R2 artifact storage smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify private R2 upload and download
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_R2_SECRET_ACCESS_KEY }}
+          CI_R2_ENDPOINT: ${{ vars.CI_R2_ENDPOINT }}
+          CI_R2_BUCKET: ${{ vars.CI_R2_BUCKET }}
+          AWS_DEFAULT_REGION: auto
+          AWS_EC2_METADATA_DISABLED: 'true'
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s\n' "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" > "$tmp/probe.txt"
+          (
+            cd "$tmp"
+            bash "$GITHUB_WORKSPACE/scripts/ci/r2-artifact.sh" smoke/probe probe.txt
+          )
+          unset AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE
+          key="smoke/probe/$GITHUB_REPOSITORY/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/artifact.tar.gz"
+          aws --endpoint-url "$CI_R2_ENDPOINT" s3 cp "s3://$CI_R2_BUCKET/$key" "$tmp/probe.tar.gz" --only-show-errors --no-progress
+          tar -xOzf "$tmp/probe.tar.gz" probe.txt | cmp - "$tmp/probe.txt"
+          aws --endpoint-url "$CI_R2_ENDPOINT" s3 rm "s3://$CI_R2_BUCKET/$key" --only-show-errors
