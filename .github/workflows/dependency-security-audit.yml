@@ -18,6 +18,11 @@ on:
     - cron: '21 6 * * 1'
   workflow_dispatch:
   workflow_call:
+    secrets:
+      CI_R2_ACCESS_KEY_ID:
+        required: false
+      CI_R2_SECRET_ACCESS_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -90,14 +95,21 @@ jobs:
               severities.some(k => counts[k] !== 0) ||
               (counts.total !== undefined && counts.total !== 0)) process.exitCode = 1;
           NODE
-      - name: Preserve frontend audit report
-        if: ${{ always() && vars.HOOKSTRIDE_CI_ARTIFACTS_ENABLED == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: frontend-security-audit-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/hookstride-security-frontend-${{ github.run_id }}-${{ github.run_attempt }}/pnpm.json
-          if-no-files-found: warn
-          retention-days: 14
+      - name: Provision AWS CLI for preserve frontend audit report
+        if: ${{ always() && !cancelled() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' }}
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
+        run: bash scripts/ci/setup-r2-aws-cli.sh
+      - name: Preserve frontend audit report (R2)
+        if: ${{ always() && !cancelled() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_R2_SECRET_ACCESS_KEY }}
+          CI_R2_ENDPOINT: ${{ vars.CI_R2_ENDPOINT }}
+          CI_R2_BUCKET: ${{ vars.CI_R2_BUCKET }}
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
+        run: bash scripts/ci/r2-artifact.sh security/frontend-audit "$RUNNER_TEMP/hookstride-security-frontend-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/pnpm.json"
 
   audit-python:
     name: Audit locked backend and CLI dependencies
@@ -167,11 +179,18 @@ jobs:
               failed |= bool(affected or skipped)
           sys.exit(int(failed))
           PY
-      - name: Preserve Python audit reports
-        if: ${{ always() && vars.HOOKSTRIDE_CI_ARTIFACTS_ENABLED == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: python-security-audit-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/hookstride-security-python-${{ github.run_id }}-${{ github.run_attempt }}/*.json
-          if-no-files-found: warn
-          retention-days: 14
+      - name: Provision AWS CLI for preserve python audit reports
+        if: ${{ always() && !cancelled() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' }}
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
+        run: bash scripts/ci/setup-r2-aws-cli.sh
+      - name: Preserve Python audit reports (R2)
+        if: ${{ always() && !cancelled() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_R2_SECRET_ACCESS_KEY }}
+          CI_R2_ENDPOINT: ${{ vars.CI_R2_ENDPOINT }}
+          CI_R2_BUCKET: ${{ vars.CI_R2_BUCKET }}
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
+        run: bash scripts/ci/r2-artifact.sh security/python-audit "$RUNNER_TEMP/hookstride-security-python-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/"*.json

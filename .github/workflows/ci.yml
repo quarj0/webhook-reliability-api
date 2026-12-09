@@ -185,12 +185,18 @@ jobs:
     needs: test
     if: needs.test.outputs.integration_required == 'true'
     uses: ./.github/workflows/integration-ci.yml
+    secrets:
+      CI_R2_ACCESS_KEY_ID: ${{ secrets.CI_R2_ACCESS_KEY_ID }}
+      CI_R2_SECRET_ACCESS_KEY: ${{ secrets.CI_R2_SECRET_ACCESS_KEY }}
 
   dependency-audit:
     # Verify the exact commit before the production image can be built.
     # The release branch exercises the same reusable gate without deploying.
     if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate')
     uses: ./.github/workflows/dependency-security-audit.yml
+    secrets:
+      CI_R2_ACCESS_KEY_ID: ${{ secrets.CI_R2_ACCESS_KEY_ID }}
+      CI_R2_SECRET_ACCESS_KEY: ${{ secrets.CI_R2_SECRET_ACCESS_KEY }}
 
   docker-branch-rehearsal:
     permissions:

@@ -60,14 +60,18 @@ jobs:
           bash -n scripts/run-live-account-qa.sh
       - name: Test deployed development services (no email)
         run: pnpm exec playwright test --config=playwright.live.config.ts
-      - name: Attach browser traces on failure
-        # Artifact uploads are opt-in while GitHub Actions storage is exhausted.
-        if: ${{ failure() && vars.HOOKSTRIDE_CI_ARTIFACTS_ENABLED == 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: deployed-dev-smoke
-          path: |
-            frontend/test-results/
-            frontend/playwright-report/
-          if-no-files-found: ignore
-          retention-days: 5
+      - name: Provision AWS CLI for attach browser traces on failure
+        if: ${{ failure() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' && vars.HOOKSTRIDE_R2_LIVE_TRACES_ENABLED == 'true' }}
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
+        run: bash scripts/ci/setup-r2-aws-cli.sh
+      - name: Attach browser traces on failure (R2)
+        if: ${{ failure() && vars.HOOKSTRIDE_R2_ARTIFACTS_ENABLED == 'true' && vars.HOOKSTRIDE_R2_LIVE_TRACES_ENABLED == 'true' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_R2_SECRET_ACCESS_KEY }}
+          CI_R2_ENDPOINT: ${{ vars.CI_R2_ENDPOINT }}
+          CI_R2_BUCKET: ${{ vars.CI_R2_BUCKET }}
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
+        run: bash scripts/ci/r2-artifact.sh diagnostics/deployed-dev-smoke frontend/test-results/ frontend/playwright-report/
