@@ -13,11 +13,11 @@ jobs:
         image: postgres:17-alpine
         env:
           POSTGRES_PASSWORD: disposable-recovery-only
-          POSTGRES_DB: hookstride_recovery_fixture
+          POSTGRES_DB: hookstride_data_plane_test
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd "pg_isready -U postgres -d hookstride_recovery_fixture"
+          --health-cmd "pg_isready -U postgres -d hookstride_data_plane_test"
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -36,7 +36,7 @@ jobs:
           POSTGRES_CONN_MAX_AGE: "0"
         run: |
           set -euo pipefail
-          export DATABASE_URL="postgresql://postgres:disposable-recovery-only@127.0.0.1:${FIXTURE_PORT}/hookstride_recovery_fixture?sslmode=disable"
+          export DATABASE_URL="postgresql://postgres:disposable-recovery-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="$DATABASE_URL"
           export HOOKSTRIDE_RECOVERY_WIRE_FIXTURE="$RUNNER_TEMP/go-recovery.json"
           (cd dataplane && go test -count=1 -timeout=90s -run '^TestRecoveryAlertWireFixture$' -v .) | tee "$RUNNER_TEMP/go-recovery.log"
