@@ -15,6 +15,64 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  receipt-transport-probe:
+    # Read a previously completed synthetic probe using the real GitHub API;
+    # never mint or admit a production candidate on this branch.
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/fix/production-receipt-without-artifacts'
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Read the exact synthetic receipt from GitHub Checks and job logs
+        env:
+          PROBE_READ_TOKEN: ${{ github.token }}
+        run: |
+          PYTHONPATH=scripts/ops python3 - <<'PY'
+          import os
+          import re
+
+          from verify_production_candidate import GitHub
+
+          run_id = 48424402899
+          job_id = 148733995233
+          revision = "3464797bfe0a8dc884f47e62ac67b0e2398219f6"
+          client = GitHub(os.environ["PROBE_READ_TOKEN"])
+          run = client.metadata(f"/actions/runs/{run_id}")
+          check = client.metadata(f"/check-runs/{job_id}")
+          if (
+              run.get("head_sha") != revision or run.get("conclusion") != "success"
+              or check.get("head_sha") != revision or check.get("conclusion") != "success"
+              or check.get("check_suite", {}).get("id") != run.get("check_suite_id")
+              or check.get("app", {}).get("slug") != "github-actions"
+          ):
+              raise SystemExit("The pinned synthetic run or check did not match.")
+          notices = [
+              a for a in client.annotations(job_id)
+              if a.get("title") == "Hookstride receipt transport probe"
+          ]
+          if len(notices) != 1 or any((
+              notices[0].get("path") != ".github/workflows/ci.yml",
+              notices[0].get("annotation_level") != "notice",
+              notices[0].get("start_line") != 1,
+              notices[0].get("end_line") != 1,
+              notices[0].get("message") != '{"probe":true}',
+          )):
+              raise SystemExit("GitHub did not return the exact synthetic notice.")
+          marker = rb"(?m)^[0-9T:.Z-]+ Hookstride receipt transport probe log marker\r?$"
+          if len(re.findall(marker, client.job_log(job_id))) != 1:
+              raise SystemExit("The authenticated job log marker did not match.")
+          print("Exact synthetic GitHub Checks and job log round-trip passed.")
+          PY
+
   test:
     # A dedicated, unprivileged runner handles all repository branch tests.
     if: github.repository == 'quarj0/webhook-reliability-api'
