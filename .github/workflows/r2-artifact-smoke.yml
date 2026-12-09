@@ -30,6 +30,9 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          export PATH="/usr/local/bin:$PATH"
+          printf 'R2 smoke runner: %s\\n' "$(hostname)"
+          if command -v aws >/dev/null; then aws --version; fi
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT
           printf '%s\n' "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" > "$tmp/probe.txt"
