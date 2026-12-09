@@ -88,7 +88,7 @@ export default async function AnalyticsPage({
         >
           <div className="workspace-card-head">
             <div>
-              <h2 id="analytics-performance">Delivery activity</h2>
+              <h2 id="analytics-performance">Delivery performance</h2>
               <p className="workspace-muted">Reporting windows use UTC.</p>
             </div>
             <nav aria-label="Reporting window" className="workspace-actions">
