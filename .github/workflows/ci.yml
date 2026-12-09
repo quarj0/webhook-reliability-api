@@ -266,6 +266,15 @@ jobs:
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 45
     steps:
+      - name: Validate release receipt transport
+        env:
+          TRANSPORT: ${{ vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT }}
+        run: |
+          case "$TRANSPORT" in
+            ''|r2) ;;
+            *) echo '::error::Unknown production receipt transport.'; exit 1 ;;
+          esac
+
       - name: Require successful release validation before building
         env:
           TEST_RESULT: ${{ needs.test.result }}
@@ -305,8 +314,21 @@ jobs:
           rm -f "$RUNNER_TEMP/hookstride-production-candidate.json"
           bash scripts/ci/rootless-docker.sh production-isolation
 
+      - name: Provision verified AWS CLI v2 for release receipt
+        if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == 'r2'
+        run: bash scripts/ci/setup-r2-aws-cli.sh
+
+      - name: Publish exact tested production candidate receipt to R2
+        if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == 'r2'
+        env:
+          HOOKSTRIDE_RELEASE_R2_ENDPOINT: ${{ vars.HOOKSTRIDE_RELEASE_R2_ENDPOINT }}
+          HOOKSTRIDE_RELEASE_R2_BUCKET: ${{ vars.HOOKSTRIDE_RELEASE_R2_BUCKET }}
+          HOOKSTRIDE_RELEASE_R2_WRITE_ACCESS_KEY_ID: ${{ secrets.HOOKSTRIDE_RELEASE_R2_WRITE_ACCESS_KEY_ID }}
+          HOOKSTRIDE_RELEASE_R2_WRITE_SECRET_ACCESS_KEY: ${{ secrets.HOOKSTRIDE_RELEASE_R2_WRITE_SECRET_ACCESS_KEY }}
+        run: python3 scripts/ops/production_receipt_r2.py
+
       - name: Upload exact tested production candidate digest
-        if: github.ref == 'refs/heads/main'
+        if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hookstride-production-candidate-${{ github.run_id }}-${{ github.run_attempt }}
