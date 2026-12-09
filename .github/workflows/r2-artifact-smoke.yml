@@ -1,11 +1,16 @@
 name: R2 artifact storage smoke
 on:
   workflow_dispatch:
+  push:
+    branches: [ci/private-r2-diagnostic-artifacts]
+    paths:
+      - '.github/workflows/r2-artifact-smoke.yml'
+      - 'scripts/ci/r2-artifact.sh'
 permissions:
   contents: read
 jobs:
   smoke:
-    if: github.repository == 'quarj0/webhook-reliability-api'
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/private-r2-diagnostic-artifacts')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 5
     steps:
