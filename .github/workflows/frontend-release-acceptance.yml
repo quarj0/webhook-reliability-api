@@ -9,8 +9,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: frontend-release-acceptance-${{ github.ref }}
-  cancel-in-progress: true
+  # A fixed acceptance port is shared only by this suite, across all branches.
+  group: hookstride-isolated-frontend-port-3212
+  cancel-in-progress: false
 jobs:
   isolated-frontend:
     if: github.event_name == 'push' && github.repository == 'quarj0/webhook-reliability-api'
