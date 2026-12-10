@@ -3,6 +3,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from io import StringIO
+from pathlib import Path
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
@@ -20,12 +21,14 @@ from rest_framework.test import APIClient
 from apps.billing import go_escrow
 from apps.billing.go_escrow import (
     GoEscrowConflict,
+    prepare_managed_inbound_project,
     provision,
     reconcile_open_usage,
     reserve,
     seal_and_reconcile,
 )
 from apps.billing.go_escrow_balances import request_refund_seal
+from apps.controlplane.go_paid_pending_publisher import publish_inactive_paid_project_shells
 from apps.controlplane.models import AccountMembership, ProjectSubscription
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Account, Project, UsageMonthly
@@ -194,6 +197,153 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                     (digest, endpoint, receipt_key, hashlib.sha256(receipt_key.encode()).digest()),
                 ).fetchone()[0]
                 self.assertIsNotNone(result)
+
+    def test_django_reservation_publishes_only_fenced_prepublisher_rows(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires two disposable PostgreSQL databases")
+        grant = self.reserve()
+        scope = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        publisher = publish_inactive_paid_project_shells
+        with self.assertRaises(GoEscrowConflict):
+            publisher(self.target, **scope)
+
+        guard = Path("dataplane/paid_pending_publisher_draft.sql").read_text()
+        project_ids = sorted((self.project.pk, self.sibling.pk))
+        with self.target.transaction():
+            self.target.execute(guard)
+
+        def remove_guard():
+            with self.target.transaction():
+                self.target.execute(
+                    """ALTER TABLE hookstride_data.projects
+                       DROP CONSTRAINT projects_paid_pending_inert,
+                       DROP COLUMN paid_pending_allocation_id,
+                       DROP COLUMN paid_pending_allocation_epoch"""
+                )
+
+        self.addCleanup(remove_guard)
+
+        # The prior escrow fixture supplies dummy config; remove it only for this case.
+        with self.target.transaction():
+            for table in ("api_keys", "destinations"):
+                self.target.execute(
+                    f"DELETE FROM hookstride_data.{table} WHERE project_id = ANY(%s)",
+                    (project_ids,),
+                )
+            self.target.execute(
+                "DELETE FROM hookstride_data.projects WHERE id = %s", (project_ids[0],),
+            )
+        with self.assertRaises(GoEscrowConflict):
+            publisher(self.target, **scope)
+        with self.target.transaction():
+            # A sibling conflict must roll back any earlier insertion and Django binding.
+            self.assertIsNone(self.target.execute(
+                "SELECT id FROM hookstride_data.projects WHERE id = %s", (project_ids[0],),
+            ).fetchone())
+            self.target.execute(
+                "DELETE FROM hookstride_data.projects WHERE id = %s", (project_ids[1],),
+            )
+        grant.refresh_from_db()
+        self.assertIsNone(grant.target_id)
+
+        with self.assertRaises(GoEscrowConflict):
+            publisher(self.target, **{**scope, "workspace_id": self.foreign.account_id})
+        publisher(self.target, **scope)
+        publisher(self.target, **scope)
+        provision(self.target, **scope)
+        prepare_managed_inbound_project(self.target, **scope, project_id=self.project.pk)
+        grant.refresh_from_db()
+        self.assertIsNotNone(grant.target_id)
+        self.assertIsNone(grant.consumed)
+
+        with self.assertRaises(DatabaseError) as frozen, self.target.transaction():
+            self.target.execute(
+                """UPDATE hookstride_data.projects SET active = true, config_generation = 1
+                   WHERE id = %s""",
+                (self.project.pk,),
+            )
+        self.assertEqual(frozen.exception.sqlstate, "23514")
+        with self.target.transaction():
+            rows = self.target.execute(
+                """SELECT active, paid_pending_allocation_id, paid_pending_allocation_epoch
+                   FROM hookstride_data.projects WHERE id = ANY(%s)""",
+                (project_ids,),
+            ).fetchall()
+            self.assertEqual(rows, [(False, grant.pk, grant.epoch)] * 2)
+            self.assertEqual(self.target.execute(
+                "SELECT count(*) FROM hookstride_data.api_keys WHERE project_id = ANY(%s)",
+                (project_ids,),
+            ).fetchone()[0], 0)
+
+    def test_prepares_paid_project_without_activating_or_spending(self):
+        grant = self.reserve()
+        scope = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        args = {**scope, "project_id": self.project.pk}
+        with self.assertRaises(GoEscrowConflict):
+            prepare_managed_inbound_project(self.target, **args)
+        provision(self.target, **scope)
+        with self.assertRaises(GoEscrowConflict):
+            prepare_managed_inbound_project(self.target, **{**args, "project_id": self.foreign.pk})
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.projects SET active = true WHERE id = %s",
+                (self.project.pk,),
+            )
+        with self.assertRaises(GoEscrowConflict):
+            prepare_managed_inbound_project(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.projects SET active = false WHERE id = %s",
+                (self.project.pk,),
+            )
+            self.target.execute(
+                """UPDATE hookstride_data.workspace_intake_grants
+                   SET allocation_epoch = allocation_epoch + 1 WHERE allocation_id = %s""",
+                (grant.pk,),
+            )
+        with self.assertRaises(GoEscrowConflict):
+            prepare_managed_inbound_project(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                """UPDATE hookstride_data.workspace_intake_grants
+                   SET allocation_epoch = %s, expires_at = clock_timestamp() - interval '1 second'
+                   WHERE allocation_id = %s""",
+                (grant.epoch, grant.pk),
+            )
+        with self.assertRaises(GoEscrowConflict):
+            prepare_managed_inbound_project(self.target, **args)
+        with self.target.transaction():
+            failed, = self.target.execute(
+                """SELECT count(*) FROM hookstride_data.managed_inbound_authority
+                   WHERE project_id = %s""",
+                (self.project.pk,),
+            ).fetchone()
+            self.assertEqual(failed, 0)
+            self.target.execute(
+                """UPDATE hookstride_data.workspace_intake_grants SET expires_at = %s
+                   WHERE allocation_id = %s""",
+                (grant.expires_at, grant.pk),
+            )
+        prepare_managed_inbound_project(self.target, **args)
+        with self.assertRaises(GoEscrowConflict):
+            prepare_managed_inbound_project(self.target, **args)
+        with self.target.transaction():
+            prepared, expiry, active, consumed = self.target.execute(
+                """SELECT a.prepared_allocation_id, a.expires_at, p.active, g.consumed
+                   FROM hookstride_data.managed_inbound_authority a
+                   JOIN hookstride_data.projects p ON p.id = a.project_id
+                   JOIN hookstride_data.workspace_intake_grants g
+                     ON g.allocation_id = a.prepared_allocation_id
+                   WHERE a.project_id = %s""",
+                (self.project.pk,),
+            ).fetchone()
+        self.assertEqual(prepared, grant.pk)
+        self.assertEqual(expiry, grant.expires_at)
+        self.assertFalse(active)
+        self.assertEqual(consumed, 0)
+        grant.refresh_from_db()
+        self.assertIsNone(grant.consumed)
+        self.assertIsNone(grant.observed_consumed)
 
     def test_crash_between_databases_and_duplicate_reconciliation(self):
         grant = self.reserve()
