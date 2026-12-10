@@ -84,7 +84,8 @@ class PolicyTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 extra = {"go_data_plane"} if (
-                    path.endswith("rootless-docker.sh") and "go_data_plane" in self.config["packages"]
+                    path.endswith("rootless-docker.sh")
+                    and "go_data_plane" in self.config["packages"]
                 ) else set()
                 self.assertEqual(
                     select([("M", path)], "refs/heads/feature/package", "push", self.config),

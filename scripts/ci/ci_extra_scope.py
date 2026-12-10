@@ -42,10 +42,16 @@ def select(changes, ref, event, config):
         (
             p.startswith("sdk/")
             and not any(
-                p.startswith(prefix) for key, (prefix, _) in packages.items() if key.startswith("sdk_")
+                p.startswith(prefix)
+                for key, (prefix, _) in packages.items()
+                if key.startswith("sdk_")
             )
         )
-        or p in {"scripts/ci/sdk-native-container.sh", "scripts/ci/sdk-native-contracts.sh", "scripts/ci/rootless-docker.sh"}
+        or p in {
+            "scripts/ci/sdk-native-container.sh",
+            "scripts/ci/sdk-native-contracts.sh",
+            "scripts/ci/rootless-docker.sh",
+        }
         for p in paths
     ):
         selected.update(key for key in packages if key.startswith("sdk_"))
