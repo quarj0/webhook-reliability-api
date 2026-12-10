@@ -9,7 +9,15 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from production_candidate_admission import MAX_ARCHIVE_BYTES, REPOSITORY, admit_candidate
+from production_candidate_admission import (
+    MAX_ARCHIVE_BYTES,
+    REPOSITORY,
+    admit_candidate,
+    admit_r2_candidate,
+    r2_job_id,
+    select_receipt_transport,
+)
+from production_receipt_r2 import ReleaseBucket
 
 API = f"https://api.github.com/repos/{REPOSITORY}"
 MAX_METADATA_BYTES = 4 * 1024 * 1024
@@ -57,15 +65,21 @@ class GitHub:
         return value
 
     def archive(self, artifact_id):
-        request = self._api_request(f"/actions/artifacts/{_positive(artifact_id)}/zip")
+        return self._download(f"/actions/artifacts/{_positive(artifact_id)}/zip", MAX_ARCHIVE_BYTES)
+
+    def job_log(self, job_id):
+        return self._download(f"/actions/jobs/{_positive(job_id)}/logs", 16 * 1024 * 1024)
+
+    def _download(self, path, limit):
+        request = self._api_request(path)
         try:
             with self.opener.open(request, timeout=15):
-                raise ValueError("GitHub did not redirect the artifact download.")
+                raise ValueError("GitHub did not redirect the evidence download.")
         except HTTPError as exc:
             with exc:
                 url = exc.headers.get("Location")
                 if exc.code != 302 or not url:
-                    raise ValueError("GitHub did not authorize the artifact download.") from None
+                    raise ValueError("GitHub did not authorize the evidence download.") from None
         target = urlsplit(url)
         host = target.hostname or ""
         if (
@@ -76,7 +90,7 @@ class GitHub:
             raise ValueError("GitHub returned an unsupported artifact download host.")
         # New uncredentialed request; neither hop may follow another redirect.
         with self.opener.open(Request(url), timeout=15) as response:
-            return _read(response, MAX_ARCHIVE_BYTES)
+            return _read(response, limit)
 
 
 def _single_page(data, name):
@@ -86,7 +100,7 @@ def _single_page(data, name):
     return entries
 
 
-def verified_candidate(client, run_id):
+def verified_candidate(client, run_id, release_bucket=None):
     run_id = _positive(run_id)
     run = client.metadata(f"/actions/runs/{run_id}")
     if run.get("id") != run_id:
@@ -101,18 +115,28 @@ def verified_candidate(client, run_id):
     jobs = _single_page(client.metadata(
         f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
     ), "jobs")
-    name = f"hookstride-production-candidate-{run_id}-{attempt}"
-    query = urlencode({"name": name, "per_page": 100})
-    artifacts = _single_page(client.metadata(
-        f"/actions/runs/{run_id}/artifacts?{query}"
-    ), "artifacts")
-    if len(artifacts) != 1 or artifacts[0].get("name") != name:
-        raise ValueError("Expected exactly one candidate artifact for this attempt.")
-    artifact = artifacts[0]
-    archive = client.archive(_positive(artifact.get("id")))
-    image = admit_candidate(
-        main_revision=revision, run=run, jobs=jobs, artifact=artifact, archive=archive,
-    )
+    if select_receipt_transport(main_revision=revision, run=run, jobs=jobs) == "r2":
+        bucket = release_bucket or ReleaseBucket.from_env("READ")
+        job_id = r2_job_id(main_revision=revision, run=run, jobs=jobs)
+        image = admit_r2_candidate(
+            main_revision=revision, run=run, jobs=jobs,
+            data=bucket.read(revision, run_id, attempt), log=client.job_log(job_id),
+        )
+    else:
+        name = f"hookstride-production-candidate-{run_id}-{attempt}"
+        query = urlencode({"name": name, "per_page": 100})
+        artifacts = _single_page(client.metadata(
+            f"/actions/runs/{run_id}/artifacts?{query}"
+        ), "artifacts")
+        if len(artifacts) != 1 or artifacts[0].get("name") != name:
+            raise ValueError("Expected exactly one candidate artifact for this attempt.")
+        artifact = artifacts[0]
+        archive = client.archive(_positive(artifact.get("id")))
+        image = admit_candidate(
+            main_revision=revision, run=run, jobs=jobs, artifact=artifact, archive=archive,
+        )
+    if client.metadata(f"/actions/runs/{run_id}") != run:
+        raise ValueError("GitHub run changed while verifying the candidate.")
     if client.metadata("/git/ref/heads/main") != ref:
         raise ValueError("Main moved while verifying the candidate.")
     return {"revision": revision, "run_id": run_id, "run_attempt": attempt, "image": image}
@@ -125,7 +149,7 @@ def main():
     try:
         client = GitHub(os.environ.get("HOOKSTRIDE_GITHUB_READ_TOKEN"))
         result = verified_candidate(client, args.run_id)
-    except (ValueError, OSError, TypeError, KeyError, AttributeError):
+    except (ValueError, OSError, TypeError, KeyError, AttributeError, UnicodeError):
         print("Candidate verification refused; no host changes were made.", file=sys.stderr)
         return 1
     print(json.dumps(result, sort_keys=True))

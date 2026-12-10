@@ -6,15 +6,17 @@ import json
 import re
 import zipfile
 from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
 
 REPOSITORY = "quarj0/webhook-reliability-api"
 WORKFLOW_ID = 357343633
 RECEIPT_NAME = "hookstride-production-candidate.json"
 IMAGE = r"ghcr\.io/quarj0/hookstride-production-django@sha256:[0-9a-f]{64}"
-REQUIRED_STEPS = {
-    "Build and rehearse production isolation on disposable rootless engine",
-    "Upload exact tested production candidate digest",
-}
+BUILD_STEP = "Build and rehearse production isolation on disposable rootless engine"
+ARTIFACT_STEP = "Upload exact tested production candidate digest"
+R2_STEP = "Publish exact tested production candidate receipt to R2"
+REQUIRED_STEPS = {BUILD_STEP, ARTIFACT_STEP}
+RECEIPT_HASH_MARKER = b"Hookstride production R2 receipt SHA256: "
 MAX_ARCHIVE_BYTES = 16384
 MAX_RECEIPT_BYTES = 2048
 
@@ -54,16 +56,7 @@ def _read_receipt(archive):
         raise ValueError("Unreadable receipt archive.") from exc
 
 
-def admit_candidate(*, main_revision, run, jobs, artifact, archive):
-    """Return only the pinned image after validating metadata and archive.
-
-    The caller must retrieve run and attempt-specific jobs and the artifact
-    from the authenticated /runs/{run_id}/attempts/{attempt}/jobs endpoint
-    and the run's artifact endpoint for this repository. The caller must obtain
-    main_revision independently from the trusted main ref. No caller-supplied
-    uploads or repository-controlled files may be used as the trusted inputs.
-    The result is not approval to apply migrations or route traffic.
-    """
+def _validate_run(main_revision, run, jobs, required_steps):
     if not isinstance(main_revision, str) or not re.fullmatch(r"[0-9a-f]{40}", main_revision):
         raise ValueError("Invalid main revision.")
     if not _matches(
@@ -93,21 +86,15 @@ def admit_candidate(*, main_revision, run, jobs, artifact, archive):
     ):
         raise ValueError("Exact Docker rehearsal job did not pass.")
     steps = docker[0].get("steps", [])
-    for name in REQUIRED_STEPS:
+    for name in required_steps:
         matches = [step for step in steps if _matches(step, name=name)]
         if len(matches) != 1 or not _matches(matches[0], status="completed", conclusion="success"):
             raise ValueError("Required candidate rehearsal or upload step did not pass.")
-    if not _matches(
-        artifact,
-        name=f"hookstride-production-candidate-{run_id}-{attempt}",
-        expired=False,
-    ) or not _matches(artifact.get("workflow_run"), id=run_id, head_sha=main_revision):
-        raise ValueError("Artifact is not from the exact CI run and attempt.")
-    if not isinstance(archive, bytes) or not 1 <= len(archive) <= MAX_ARCHIVE_BYTES:
-        raise ValueError("Invalid receipt archive size.")
-    if artifact.get("digest") != f"sha256:{hashlib.sha256(archive).hexdigest()}":
-        raise ValueError("Receipt archive did not match GitHub's artifact digest.")
-    receipt = _read_receipt(archive)
+    return docker[0]
+
+
+def _validate_receipt(receipt, main_revision, run):
+    run_id, attempt = run["id"], run["run_attempt"]
     if not _matches(
         receipt,
         schema_version=1,
@@ -122,3 +109,73 @@ def admit_candidate(*, main_revision, run, jobs, artifact, archive):
     if not isinstance(image, str) or not re.fullmatch(IMAGE, image):
         raise ValueError("Receipt did not contain an approved digest-pinned image.")
     return image
+
+
+def admit_candidate(*, main_revision, run, jobs, artifact, archive):
+    """Validate the legacy GitHub artifact transport."""
+    _validate_run(main_revision, run, jobs, REQUIRED_STEPS)
+    run_id, attempt = run["id"], run["run_attempt"]
+    if not _matches(
+        artifact,
+        name=f"hookstride-production-candidate-{run_id}-{attempt}",
+        expired=False,
+    ) or not _matches(artifact.get("workflow_run"), id=run_id, head_sha=main_revision):
+        raise ValueError("Artifact is not from the exact CI run and attempt.")
+    if not isinstance(archive, bytes) or not 1 <= len(archive) <= MAX_ARCHIVE_BYTES:
+        raise ValueError("Invalid receipt archive size.")
+    if artifact.get("digest") != f"sha256:{hashlib.sha256(archive).hexdigest()}":
+        raise ValueError("Receipt archive did not match GitHub's artifact digest.")
+    receipt = _read_receipt(archive)
+    return _validate_receipt(receipt, main_revision, run)
+
+
+def select_receipt_transport(*, main_revision, run, jobs):
+    job = _validate_run(main_revision, run, jobs, {BUILD_STEP})
+    successes = [
+        step["name"] for step in job.get("steps", [])
+        if isinstance(step, Mapping)
+        and step.get("name") in {R2_STEP, ARTIFACT_STEP}
+        and _matches(step, status="completed", conclusion="success")
+    ]
+    if len(successes) != 1:
+        raise ValueError("Expected exactly one successful receipt transport.")
+    return "r2" if successes == [R2_STEP] else "artifact"
+
+
+def r2_job_id(*, main_revision, run, jobs):
+    job = _validate_run(main_revision, run, jobs, {BUILD_STEP, R2_STEP})
+    job_id = job.get("id")
+    if (
+        type(job_id) is not int or job_id < 1
+        or not _matches(job, run_attempt=run["run_attempt"])
+        or job.get("check_run_url") != (
+            f"https://api.github.com/repos/{REPOSITORY}/check-runs/{job_id}"
+        )
+    ):
+        raise ValueError("Docker job was not bound to the exact run attempt.")
+    ended = job.get("completed_at")
+    if not isinstance(ended, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", ended,
+    ):
+        raise ValueError("Invalid Docker completion timestamp.")
+    age = datetime.now(UTC) - datetime.fromisoformat(ended)
+    if not timedelta(0) <= age <= timedelta(days=14):
+        raise ValueError("R2 receipt has expired or is future-dated.")
+    return job_id
+
+
+def admit_r2_candidate(*, main_revision, run, jobs, data, log):
+    """Require bounded R2 bytes and a checksum from the trusted exact job."""
+    r2_job_id(main_revision=main_revision, run=run, jobs=jobs)
+    if not isinstance(data, bytes) or not 1 <= len(data) <= MAX_RECEIPT_BYTES:
+        raise ValueError("Empty or oversized R2 receipt.")
+    if not isinstance(log, bytes) or not 1 <= len(log) <= 16 * 1024 * 1024:
+        raise ValueError("Empty or oversized Docker job log.")
+    prefix = rb"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z )?"
+    hashes = re.findall(
+        rb"(?m)^" + prefix + RECEIPT_HASH_MARKER + rb"([0-9a-f]{64})\r?$", log,
+    )
+    if hashes != [hashlib.sha256(data).hexdigest().encode("ascii")]:
+        raise ValueError("R2 receipt does not match GitHub's Docker job checksum.")
+    receipt = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
+    return _validate_receipt(receipt, main_revision, run)
