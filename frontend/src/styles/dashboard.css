@@ -142,6 +142,8 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
   gap: 12px;
   border-color: var(--console-border);
   background: var(--console-panel);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .hs-dashboard .console-topbar > .hs-console-context {
   display: flex;
@@ -152,7 +154,7 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
   font-size: 13px;
   color: var(--console-muted);
 }
-.hs-dashboard .hs-console-context strong { color: var(--console-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-dashboard .hs-console-context strong { min-width: 0; color: var(--console-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hs-dashboard .hs-console-context svg { flex-shrink: 0; }
 .hs-dashboard .hs-console-context a {
   min-width: 0;

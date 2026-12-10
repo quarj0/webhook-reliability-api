@@ -225,17 +225,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
           theme +
           " " +
           (await page.evaluate(() =>
-            Array.from(document.querySelectorAll("main *"))
-              .filter((n) => n.getBoundingClientRect().right > innerWidth + 3)
-              .slice(-20)
-              .map(
-                (n) =>
-                  n.tagName +
-                  "." +
-                  n.className +
-                  ":" +
-                  Math.round(n.getBoundingClientRect().width),
-              )
+            Array.from(document.querySelectorAll("body *"))
+              .filter((n) => {
+                if (!(n instanceof HTMLElement)) return false;
+                const box = n.getBoundingClientRect();
+                return box.width > 0 && box.height > 0 &&
+                  (box.right > innerWidth + 3 ||
+                    (n.clientWidth > 0 && n.scrollWidth > n.clientWidth + 3 && getComputedStyle(n).overflowX === "visible"));
+              })
+              .slice(0, 25)
+              .map((n) => n.tagName + "." + n.className +
+                ":right=" + Math.round(n.getBoundingClientRect().right) +
+                ",scroll=" + n.scrollWidth + "/" + n.clientWidth)
               .join(", "),
           )),
       ).toBeLessThanOrEqual(3);
