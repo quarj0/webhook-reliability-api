@@ -6,7 +6,7 @@ appear in email, outbox rows or logs. Automatic retries do not generate alerts.
 
 import logging
 import uuid
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 import httpx
 from celery import shared_task
@@ -22,6 +22,7 @@ from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRate
 
 logger = logging.getLogger(__name__)
 MAX_PER_PROJECT_HOUR = 5
+MAX_PAID_TEST_EMAILS_PER_HOUR = 5
 MAX_SEND_ATTEMPTS = 5
 SEND_LEASE_SECONDS = 60
 MAX_BATCH = 20
@@ -249,8 +250,8 @@ def reconcile_failure_alerts():
             queue_failure(event_id)
 
 @shared_task(ignore_result=True)
-def send_test_failure_alert(project_id, owner_id):
-    """User-requested test, one per project per hour; never an event failure."""
+def send_test_failure_alert(project_id, owner_id, window_id=None, test_ordinal=1):
+    """Handle both legacy and durably reserved test tasks, never event failures."""
     preference = (
         FailureAlertPreference.objects.select_related("owner", "project__account")
         .filter(project_id=project_id, owner_id=owner_id, enabled=True)
@@ -260,13 +261,30 @@ def send_test_failure_alert(project_id, owner_id):
         return
     if not settings.RESEND_API_KEY or not (settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM):
         return
-    hour = timezone.now().strftime("%Y%m%d%H")
+    now = timezone.now().astimezone(UTC)
+    hour = now.strftime("%Y%m%d%H")
+    if window_id is not None:
+        if type(test_ordinal) is not int or not 1 <= test_ordinal <= MAX_PAID_TEST_EMAILS_PER_HOUR:
+            return
+        window = FailureAlertRateWindow.objects.filter(
+            pk=window_id, project_id=project_id, test_email_count__gte=test_ordinal,
+        ).first()
+        if window is None or not (
+            window.window_start <= now < window.window_start + timedelta(hours=1)
+        ):
+            return
+        hour = window.window_start.astimezone(UTC).strftime("%Y%m%d%H")
+    elif test_ordinal != 1:
+        return
+    idempotency_key = f"hookstride-alert-test-{project_id}-{hour}"
+    if test_ordinal != 1:
+        idempotency_key += f"-{test_ordinal}"
     try:
         response = httpx.post(
             "https://api.resend.com/emails",
             headers={
                 "Authorization": "Bearer " + settings.RESEND_API_KEY,
-                "Idempotency-Key": f"hookstride-alert-test-{project_id}-{hour}",
+                "Idempotency-Key": idempotency_key,
             },
             json={
                 "from": settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM,

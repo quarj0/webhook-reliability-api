@@ -1,17 +1,14 @@
 name: Hookstride Node SDK checks
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - "sdk/node/**"
-      - ".github/workflows/hookstride-node-sdk-ci.yml"
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-package-sdk_node-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

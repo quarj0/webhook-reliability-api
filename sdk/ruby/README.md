@@ -1,15 +1,14 @@
 # Hookstride Ruby SDK
 
-Send events from a Ruby server and verify deliveries on a webhook receiver. Ruby 3.2 or later is required. This pre-release gem is not published to RubyGems.
+Send events from a Ruby server and verify deliveries on a webhook receiver. Requires Ruby 3.2 or later. For setup, see the [Hookstride developer quickstart](https://hookstride.com/docs#quickstart).
 
-## Try from a checkout
+## Install
 
 ```sh
-cd sdk/ruby
-gem build hookstride.gemspec
-gem install --local ./hookstride-0.1.0.pre.1.gem
-ruby test/contract.rb
+gem install hookstride
 ```
+
+In a Bundler project, add `gem "hookstride"` to your Gemfile.
 
 ## Send an event
 
@@ -20,7 +19,7 @@ require "hookstride"
 
 client = Hookstride::Client.new(api_key: ENV.fetch("HOOKSTRIDE_API_KEY"))
 result = client.send_event(
-  endpoint: "DESTINATION_UUID",
+  endpoint: ENV.fetch("HOOKSTRIDE_DESTINATION_ID"),
   event_type: "order.completed",
   payload: { order_id: "order-42" },
   idempotency_key: "order-42-completed"
@@ -50,4 +49,4 @@ end
 
 Reject a `nil` result. For a valid default envelope, use its signed `id` for deduplication and process its `data`. If the destination uses raw or mapped JSON, use `verify_signature` with the raw body instead, then validate your own schema and use an authenticated identifier. Don’t trust unsigned ID or event-type headers for those formats. The default timestamp tolerance is five minutes.
 
-See the [Hookstride docs](https://hookstride.com/docs#webhook-security) for the signing contract.
+See the [receiving guide](https://hookstride.com/docs#receive-webhooks) for the signing contract. The Ruby SDK is licensed under MIT.
