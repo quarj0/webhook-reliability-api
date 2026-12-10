@@ -1,9 +1,13 @@
 """Control API metrics must respect workspace/project membership."""
 
+import json
+import os
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.serializers.json import DjangoJSONEncoder
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -79,6 +83,23 @@ class ControlDeliveryMetricsTests(TestCase):
         self.assertEqual(response.data["attempts"]["mean_duration_ms"], 75.0)
         self.assertNotIn("redacted", str(response.data))
         self.assertNotIn("example.org", str(response.data))
+
+    def test_generated_chart_contract_from_django_http(self):
+        self.authenticate(self.owner)
+        fixtures = {}
+        for days, interval in (("1", "hour"), ("7", "day")):
+            response = self.client.get(self.path(self.project), {"days": days})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["trend"]["interval"], interval)
+            self.assertEqual(response.data["events"]["total"], 1)
+            self.assertEqual(response.data["events"]["delivered"], 1)
+            self.assertEqual(response.data["events"]["failed"], 0)
+            fixtures[days] = {
+                key: response.data[key] for key in ("window", "events", "attempts", "trend")
+            }
+        if output := os.getenv("HOOKSTRIDE_DJANGO_ANALYTICS_CONTRACT_FILE"):
+            with Path(output).open("x", encoding="utf-8") as stream:
+                json.dump(fixtures, stream, cls=DjangoJSONEncoder)
 
     def test_go_history_forwards_only_the_project_trend_contract(self):
         self.authenticate(self.owner)

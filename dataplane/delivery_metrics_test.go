@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,34 @@ func TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort(t *testing.T) {
 		q.OldestDueWaitSeconds == nil || *q.OldestDueWaitSeconds < (40*24*time.Hour).Seconds() ||
 		q.OldestExpiredLeaseSeconds == nil || *q.OldestExpiredLeaseSeconds < (time.Hour).Seconds() {
 		t.Fatalf("unexpected queue snapshot: %+v", q)
+	}
+
+	if output := os.Getenv("HOOKSTRIDE_GO_ANALYTICS_CONTRACT_FILE"); output != "" {
+		export := func(data []byte) map[string]json.RawMessage {
+			t.Helper()
+			var response map[string]json.RawMessage
+			if err := json.Unmarshal(data, &response); err != nil {
+				t.Fatal(err)
+			}
+			fixture := map[string]json.RawMessage{}
+			for _, key := range []string{"window", "events", "attempts", "queue", "trend"} {
+				if len(response[key]) == 0 {
+					t.Fatalf("metrics response missing fixture field %q", key)
+				}
+				fixture[key] = response[key]
+			}
+			return fixture
+		}
+		body, err := json.Marshal(map[string]any{
+			"1": export(request(tenant.key, "?days=1", http.StatusOK)),
+			"7": export(raw),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(output, body, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// The API key determines scope even if the caller attempts to supply another project's ID.
