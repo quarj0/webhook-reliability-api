@@ -57,7 +57,13 @@ export default function HomePage() {
             <div className="section-intro">
               <span className="eyebrow">EVENT DELIVERY</span>
               <h2 id="delivery-flow-heading">From accepted event to signed delivery.</h2>
-              <p>Hookstride persists accepted events, processes delivery asynchronously, and records the outcome of each attempt.</p>
+              <p>
+                Your backend submits an event, or a connected provider sends a
+                webhook for Hookstride to verify. Hookstride stores accepted
+                events before queueing them, signs each delivery to your HTTPS
+                receiver, and records each attempt. Eligible failures are
+                retried.
+              </p>
               <a className="text-link" href="/how-it-works">Explore the delivery lifecycle →</a>
             </div>
             <div
@@ -107,6 +113,62 @@ export default function HomePage() {
             </div>
           </div>
         </section>
+        <section className="section" aria-labelledby="data-handling-heading">
+          <div className="container">
+            <div className="section-intro">
+              <span className="eyebrow">DATA HANDLING</span>
+              <h2 id="data-handling-heading">Where your webhook data goes.</h2>
+            </div>
+            <div className="intro-cards">
+              <article>
+                <h3>Where events are stored</h3>
+                <p>
+                  The website runs on Cloudflare. The production API and
+                  delivery service run on Contabo-hosted infrastructure, with
+                  accepted event data stored in PostgreSQL before delivery.
+                  Your receiving endpoints are the ones you choose. If you need
+                  a specific data location, check with us before sending data.
+                </p>
+                <a className="text-link" href="/subprocessors">
+                  See service providers and residency information →
+                </a>
+              </article>
+              <article>
+                <h3>How long history stays available</h3>
+                <p>
+                  Default completed-event history windows, where plan-based
+                  retention is enabled: Free 7 days, Flex 30 days, Team 90 days.
+                  These aren’t exact payload deletion deadlines. In-flight
+                  events, incoming payloads and backups follow separate rules.
+                </p>
+                <a className="text-link" href="/privacy">Read the retention policy →</a>
+              </article>
+            </div>
+          </div>
+        </section>
+        <section className="section" aria-labelledby="incoming-providers-heading">
+          <div className="container">
+            <div className="section-intro">
+              <span className="eyebrow">INCOMING WEBHOOKS</span>
+              <h2 id="incoming-providers-heading">Connect the services you already use.</h2>
+              <p>
+                Hookstride verifies incoming signatures before routing events
+                to your configured destinations.
+              </p>
+            </div>
+            <div className="feature-grid">
+              <article className="feature"><h3>Stripe</h3><p>Payment and subscription events.</p></article>
+              <article className="feature"><h3>Paystack</h3><p>Payment and transfer events.</p></article>
+              <article className="feature"><h3>GitHub</h3><p>Repository and workflow events.</p></article>
+              <article className="feature"><h3>Custom HMAC</h3><p>Events from compatible services and your own apps.</p></article>
+            </div>
+            <p className="intro-more">
+              <a className="text-link" href="/integrations">
+                See supported integrations and setup →
+              </a>
+            </p>
+          </div>
+        </section>
         <section className="section" id="getting-started">
           <div className="container">
             <div className="section-intro">
@@ -145,15 +207,6 @@ export default function HomePage() {
                 </a>
               </article>
             </div>
-            <p className="intro-more">
-              <strong>Incoming integrations.</strong> Verify and route
-              webhooks from Stripe, Paystack, GitHub, Shopify, and compatible
-              custom HMAC senders. Check Connections in your project for Shopify
-              availability.{" "}
-              <a className="text-link" href="/integrations">
-                Explore incoming connections and routing →
-              </a>
-            </p>
           </div>
         </section>
         <section className="section product-intro" id="about">
@@ -377,6 +430,23 @@ export default function HomePage() {
                 </p>
               </div>
             </div>
+          </div>
+        </section>
+        <section className="section" aria-labelledby="gateway-comparison-heading">
+          <div className="container section-intro">
+            <span className="eyebrow">HOW WE COMPARE</span>
+            <h2 id="gateway-comparison-heading">Hookstride and Hookdeck Event Gateway</h2>
+            <p>
+              Hookstride starts with events your application generates: submit
+              them through a project API and deliver signed webhooks, with a
+              prepaid option rather than automatic overage charges. Hookdeck
+              Event Gateway focuses on receiving and processing incoming
+              traffic, with programmable transformations and delivery-rate
+              controls. Hookdeck Outpost is a separate outbound product.
+            </p>
+            <a className="text-link" href="/compare/hookdeck">
+              Compare Hookstride with Hookdeck Event Gateway →
+            </a>
           </div>
         </section>
         <AcquisitionHome />
