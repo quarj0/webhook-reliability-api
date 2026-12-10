@@ -5,7 +5,6 @@ from unittest.mock import Mock
 from discover_production_candidate import discover
 from production_candidate_admission import REPOSITORY, WORKFLOW_ID
 
-
 MAIN, DEPLOYED = "a" * 40, "b" * 40
 IMAGE = "ghcr.io/quarj0/hookstride-production-django@sha256:" + "c" * 64
 

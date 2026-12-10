@@ -79,7 +79,8 @@ def classify(paths):
     # that tree alone; unknown paths do not silently become API-safe.
     relevant = {path for path in paths if not path.startswith("frontend/")} - HOST_CONTROL
     if not relevant:
-        return "frontend-only" if all(path.startswith("frontend/") for path in paths) else "no-api-change"
+        frontend_only = all(path.startswith("frontend/") for path in paths)
+        return "frontend-only" if frontend_only else "no-api-change"
     return "api-only" if relevant <= WEB_MODULES else "full-stack-review"
 
 
@@ -128,7 +129,10 @@ def run_once(host, github, discover_candidate, *, apply=False):
         host.stage_private(active, candidate, slot)
         if host.compatible(active, candidate, slot) is not True:
             return "candidate-not-compatible"
-        if main_revision(github) != next_revision or discover_candidate(github, revision) != candidate:
+        if (
+            main_revision(github) != next_revision
+            or discover_candidate(github, revision) != candidate
+        ):
             return "release-changed"
         host.switch(active, candidate, slot)
         return "switched"

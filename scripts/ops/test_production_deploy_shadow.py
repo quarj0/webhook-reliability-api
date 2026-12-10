@@ -8,7 +8,8 @@ class ShadowTests(unittest.TestCase):
     def test_public_probe_rejects_cached_wrong_revision_and_duplicates(self):
         for response in (
             b"HTTP/2 200\r\nX-Hookstride-API-Release: bbbbbbb\r\n",
-            b"HTTP/2 200\r\nX-Hookstride-API-Release: aaaaaaa\r\nX-Hookstride-API-Release: aaaaaaa\r\n",
+            b"HTTP/2 200\r\nX-Hookstride-API-Release: aaaaaaa\r\n"
+            b"X-Hookstride-API-Release: aaaaaaa\r\n",
             b"HTTP/2 503\r\nX-Hookstride-API-Release: aaaaaaa\r\n",
         ):
             with patch("production_deploy_shadow._run", return_value=response):
@@ -26,6 +27,8 @@ class ShadowTests(unittest.TestCase):
     def test_shadow_never_recovers_or_applies(self):
         with self.assertRaises(RuntimeError):
             ShadowHost().reconcile(apply=True)
-        with patch("production_deploy_shadow.os.path.lexists", return_value=True):
-            with self.assertRaises(RuntimeError):
-                ShadowHost().reconcile(apply=False)
+        with (
+            patch("production_deploy_shadow.os.path.lexists", return_value=True),
+            self.assertRaises(RuntimeError),
+        ):
+            ShadowHost().reconcile(apply=False)

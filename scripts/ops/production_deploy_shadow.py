@@ -10,7 +10,13 @@ from pathlib import Path
 
 from discover_production_candidate import SHA, discover
 from production_deploy_orchestration import run_once
-from production_route_transaction import PRODUCTION_LOCK, PRODUCTION_ROUTE, _read_route, identify, writer_lease
+from production_route_transaction import (
+    PRODUCTION_LOCK,
+    PRODUCTION_ROUTE,
+    _read_route,
+    identify,
+    writer_lease,
+)
 from verify_production_candidate import GitHub
 
 DOMAIN = "api.hookstride.com"
@@ -39,7 +45,8 @@ def _probe(origin, path, expected, expected_revision):
         args += ["--resolve", f"{DOMAIN}:443:127.0.0.1"]
     args.append(f"https://{DOMAIN}{path}?hookstride_probe={secrets.token_hex(8)}")
     lines = _run(args, 10).decode("iso-8859-1").splitlines()
-    codes = [match[1] for line in lines for match in [re.fullmatch(r"HTTP/[0-9.]+ (\d{3})(?: .*)?", line)] if match]
+    pattern = re.compile(r"HTTP/[0-9.]+ (\d{3})(?: .*)?")
+    codes = [match[1] for line in lines if (match := pattern.fullmatch(line))]
     headers = [line.partition(":")[2].strip() for line in lines
                if line.partition(":")[0].lower() == "x-hookstride-api-release"]
     return codes == [str(expected)] and headers == [expected_revision]
@@ -65,7 +72,9 @@ def _docker_field(slot, template):
 
 
 def _active_revision(slot):
-    revision = _docker_field(slot, '{{json (index .Config.Labels "org.opencontainers.image.revision")}}')
+    revision = _docker_field(
+        slot, '{{json (index .Config.Labels "org.opencontainers.image.revision")}}',
+    )
     if not isinstance(revision, str) or SHA.fullmatch(revision) is None:
         raise RuntimeError("Container does not identify an exact release")
     running = _docker_field(slot, "{{json .State.Running}}")
@@ -77,7 +86,7 @@ def _active_revision(slot):
     if (running is not True or restart != "unless-stopped" or mode != "coolify"
             or ports not in ({}, None) or traefik != "false"
             or not isinstance(networks, dict) or set(networks) != NETWORKS):
-        raise RuntimeError("Active managed container no longer matches the private production profile")
+        raise RuntimeError("Active container does not match the private production profile")
     return revision
 
 
@@ -105,7 +114,7 @@ class ShadowHost:
 
 def main():
     if os.geteuid() != 0 or len(sys.argv) != 1:
-        print("Shadow check requires the production host root session and no arguments.", file=sys.stderr)
+        print("Run the shadow check as root on production, without arguments.", file=sys.stderr)
         return 2
     try:
         result = run_once(ShadowHost(), GitHub(os.environ.get("HOOKSTRIDE_GITHUB_READ_TOKEN")),

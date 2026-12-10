@@ -195,9 +195,13 @@ def cutover(route, journal, expected, candidate, check, *, lease):
         if current == after:
             _atomic_route(route, after, before, lease)
         elif current != before:
-            raise RuntimeError("Third route state detected; preserve journal and both slots") from None
+            raise RuntimeError(
+                "Third route state detected; preserve journal and both slots",
+            ) from None
         if check(expected) is not True:
-            raise RuntimeError("Previous route restored but not verified; preserve both slots") from None
+            raise RuntimeError(
+                "Previous route restored but not verified; preserve both slots",
+            ) from None
         _persist(journal, "rolled-back", b"\n")
         raise RuntimeError("Candidate refused; previous route verified") from None
     _persist(journal, "committed", b"\n")

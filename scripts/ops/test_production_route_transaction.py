@@ -33,9 +33,8 @@ class RouteTests(unittest.TestCase):
             return reconcile(self.route, self.journal, probe, lease=lease)
 
     def test_second_writer_cannot_enter_and_released_lease_cannot_be_reused(self):
-        with writer_lease(self.route, self.lock) as lease:
-            with self.assertRaises(BlockingIOError):
-                self.switch(Mock(return_value=True))
+        with writer_lease(self.route, self.lock) as lease, self.assertRaises(BlockingIOError):
+            self.switch(Mock(return_value=True))
         with self.assertRaisesRegex(RuntimeError, "active writer lease"):
             cutover(self.route, self.journal, OLD, NEW, Mock(), lease=lease)
         self.assertEqual(self.route.read_bytes(), self.original)

@@ -31,7 +31,8 @@ def latest_run(client, revision):
     query = urlencode({"head_sha": revision, "branch": "main", "event": "push", "per_page": 100})
     results = client.metadata(f"/actions/workflows/{WORKFLOW_ID}/runs?{query}")
     runs = results.get("workflow_runs")
-    if not isinstance(runs, list) or type(results.get("total_count")) is not int or results["total_count"] != len(runs):
+    total = results.get("total_count")
+    if not isinstance(runs, list) or type(total) is not int or total != len(runs):
         raise ValueError("Incomplete current-main CI evidence")
     if not runs:
         return None
@@ -73,7 +74,8 @@ def discover(client, deployed, verify=verified_candidate):
     if (
         candidate.get("revision") != revision or candidate.get("run_id") != run["id"]
         or type(attempt) is not int or attempt < 1 or candidate.get("run_attempt") != attempt
-        or not isinstance(candidate.get("image"), str) or not re.fullmatch(IMAGE, candidate["image"])
+        or not isinstance(candidate.get("image"), str)
+        or not re.fullmatch(IMAGE, candidate["image"])
         or latest_run(client, revision) != run
         or main_revision(client) != revision
     ):
