@@ -52,6 +52,7 @@ test("home makes webhook data handling, supported senders and positioning visibl
       await expect(providers.getByRole("heading", { name, exact: true })).toBeVisible();
     }
     await expect(providers.getByRole("heading", { name: "Shopify", exact: true })).toHaveCount(0);
+    await expect(providers.getByText("Check Connections in your project for Shopify availability.")).toBeVisible();
     await expect(providers.getByRole("link", { name: /supported integrations/i })).toHaveAttribute("href", "/integrations");
 
     const compare = page.getByRole("region", { name: "Hookstride and Hookdeck Event Gateway" });

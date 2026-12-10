@@ -163,6 +163,7 @@ export default function HomePage() {
               <article className="feature"><h3>Custom HMAC</h3><p>Events from compatible services and your own apps.</p></article>
             </div>
             <p className="intro-more">
+              Check Connections in your project for Shopify availability.{" "}
               <a className="text-link" href="/integrations">
                 See supported integrations and setup →
               </a>
