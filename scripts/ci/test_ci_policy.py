@@ -77,11 +77,18 @@ class PolicyTests(unittest.TestCase):
 
     def test_native_sdk_helpers_require_package_checks(self):
         expected = {key for key in self.config["packages"] if key.startswith("sdk_")}
-        for path in ("scripts/ci/sdk-native-container.sh", "scripts/ci/sdk-native-contracts.sh", "scripts/ci/rootless-docker.sh"):
+        for path in (
+            "scripts/ci/sdk-native-container.sh",
+            "scripts/ci/sdk-native-contracts.sh",
+            "scripts/ci/rootless-docker.sh",
+        ):
             with self.subTest(path=path):
+                extra = {"go_data_plane"} if (
+                    path.endswith("rootless-docker.sh") and "go_data_plane" in self.config["packages"]
+                ) else set()
                 self.assertEqual(
                     select([("M", path)], "refs/heads/feature/package", "push", self.config),
-                    expected,
+                    expected | extra,
                 )
 
     def test_go_scope(self):
