@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 
-test("docs show the published Go SDK and eight language examples", async ({ page }) => {
+test("docs show the published Go SDK and eight language examples", async ({ page, baseURL }) => {
   await page.route("**/*", async (route) => {
-    if (new URL(route.request().url()).origin === "http://127.0.0.1:3211") {
+    if (new URL(route.request().url()).origin === baseURL) {
       await route.continue();
     } else {
       await route.abort();
