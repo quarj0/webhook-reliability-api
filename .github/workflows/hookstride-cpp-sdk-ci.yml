@@ -1,17 +1,14 @@
 name: Hookstride C++ SDK checks
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - "sdk/cpp/**"
-      - ".github/workflows/hookstride-cpp-sdk-ci.yml"
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-package-sdk_cpp-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

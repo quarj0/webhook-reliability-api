@@ -36,8 +36,7 @@ def classify(changes, ref, event):
         for status, path in changes
     ):
         patterns = [
-            r"(?:^|/)" + re.escape(path.removeprefix("frontend/")) + "$"
-            for _, path in changes
+            r"(?:^|/)" + re.escape(path.removeprefix("frontend/")) + "$" for _, path in changes
         ]
         return False, True, patterns
     return False, False, []
@@ -70,6 +69,12 @@ def validation_scope(changes, ref, event):
     ]
     if not code:
         return False, False, False, False, []
+    policy = Path(__file__).with_name("ci_policy.json")
+    if policy.is_file():
+        packages = json.loads(policy.read_text())["packages"]
+        prefixes = tuple(prefix for key, (prefix, _) in packages.items() if key != "go_data_plane")
+        if prefixes and all(path.startswith(prefixes) for _, path in code):
+            return False, False, False, False, []
     if any(path == "apps/webhooks/docs_catalog.json" for _, path in code):
         return full
     if all(path.startswith("frontend/") for _, path in code):
@@ -81,8 +86,7 @@ def validation_scope(changes, ref, event):
         for _, path in code
     ):
         integration = any(
-            not path.startswith("tests/") or path == "tests/e2e_devserver.py"
-            for _, path in code
+            not path.startswith("tests/") or path == "tests/e2e_devserver.py" for _, path in code
         )
         return True, False, integration, False, []
     return full

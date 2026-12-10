@@ -36,5 +36,11 @@ python_files = ["test_*.py", "*_test.py"]
 target-version = "py314"
 line-length = 100
 
+[tool.ruff.per-file-target-version]
+"scripts/ci/change_scope.py" = "py310"
+"scripts/ci/ci_extra_scope.py" = "py310"
+"scripts/ci/check_ci_policy.py" = "py310"
+"scripts/ci/test_ci_policy.py" = "py310"
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
