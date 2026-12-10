@@ -1,0 +1,121 @@
+"""Production host shadow check; never starts Docker containers or switches traffic."""
+import json
+import os
+import re
+import secrets
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+from discover_production_candidate import SHA, discover
+from production_deploy_orchestration import run_once
+from production_route_transaction import PRODUCTION_LOCK, PRODUCTION_ROUTE, _read_route, identify, writer_lease
+from verify_production_candidate import GitHub
+
+DOMAIN = "api.hookstride.com"
+NETWORKS = {"coolify", "d4nqvxmg57abggqkd2ijljnx", "d4nqvxmg57abggqkd2ijljnx_default"}
+HOST_HOME = PRODUCTION_LOCK.parent
+
+
+def _run(args, limit=30):
+    # Do not pass control-plane tokens to child processes or include child logs
+    # and arguments in user-visible errors.
+    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            timeout=limit, check=False, env={
+                                "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+                                "HOME": "/root",
+                            })
+    if result.returncode:
+        raise RuntimeError("Host runtime inspection failed")
+    return result.stdout
+
+
+def _probe(origin, path, expected, expected_revision):
+    args = ["/usr/bin/curl", "-q", "--noproxy", "*", "--proto", "=https",
+            "--silent", "--show-error", "--connect-timeout", "3", "--max-time", "8",
+            "-H", "Cache-Control: no-cache", "--output", "/dev/null", "--dump-header", "-"]
+    if origin:
+        args += ["--resolve", f"{DOMAIN}:443:127.0.0.1"]
+    args.append(f"https://{DOMAIN}{path}?hookstride_probe={secrets.token_hex(8)}")
+    lines = _run(args, 10).decode("iso-8859-1").splitlines()
+    codes = [match[1] for line in lines for match in [re.fullmatch(r"HTTP/[0-9.]+ (\d{3})(?: .*)?", line)] if match]
+    headers = [line.partition(":")[2].strip() for line in lines
+               if line.partition(":")[0].lower() == "x-hookstride-api-release"]
+    return codes == [str(expected)] and headers == [expected_revision]
+
+
+def _check_layout(route):
+    for path in (Path("/data"), Path("/data/coolify"), route.parent.parent, route.parent):
+        mode = path.lstat()
+        if not stat.S_ISDIR(mode.st_mode):
+            raise RuntimeError("Production route directory must not be a symlink")
+        if (mode.st_uid, mode.st_gid, stat.S_IMODE(mode.st_mode)) == (9999, 0, 0o700):
+            continue
+        if mode.st_uid != 0 or mode.st_mode & 0o022:
+            raise RuntimeError("Untrusted production route directory")
+    info = HOST_HOME.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+        raise RuntimeError("Untrusted production controller directory")
+
+
+def _docker_field(slot, template):
+    return json.loads(_run(["/usr/bin/docker", "--host", "unix:///var/run/docker.sock",
+                            "inspect", "--type", "container", "--format", template, slot]))
+
+
+def _active_revision(slot):
+    revision = _docker_field(slot, '{{json (index .Config.Labels "org.opencontainers.image.revision")}}')
+    if not isinstance(revision, str) or SHA.fullmatch(revision) is None:
+        raise RuntimeError("Container does not identify an exact release")
+    running = _docker_field(slot, "{{json .State.Running}}")
+    restart = _docker_field(slot, "{{json .HostConfig.RestartPolicy.Name}}")
+    mode = _docker_field(slot, "{{json .HostConfig.NetworkMode}}")
+    ports = _docker_field(slot, "{{json .HostConfig.PortBindings}}")
+    traefik = _docker_field(slot, '{{json (index .Config.Labels "traefik.enable")}}')
+    networks = _docker_field(slot, "{{json .NetworkSettings.Networks}}")
+    if (running is not True or restart != "unless-stopped" or mode != "coolify"
+            or ports not in ({}, None) or traefik != "false"
+            or not isinstance(networks, dict) or set(networks) != NETWORKS):
+        raise RuntimeError("Active managed container no longer matches the private production profile")
+    return revision
+
+
+class ShadowHost:
+    def lock(self):
+        _check_layout(PRODUCTION_ROUTE)
+        return writer_lease(PRODUCTION_ROUTE, PRODUCTION_LOCK)
+
+    def reconcile(self, *, apply):
+        # Shadow mode refuses unresolved transactions rather than recovering them.
+        if apply or os.path.lexists(HOST_HOME / "pending-managed-rollout"):
+            raise RuntimeError("Shadow check cannot modify or recover routing")
+
+    def active(self):
+        route, _ = _read_route(PRODUCTION_ROUTE)
+        slot = identify(route)
+        return {"slot": slot, "revision": _active_revision(slot)}
+
+    def public_healthy(self, slot):
+        revision = slot.rsplit("-", 1)[1]
+        return all(_probe(origin, path, status, revision)
+                   for origin in (True, False)
+                   for path, status in (("/ready/", 200), ("/api/v1/events/", 401)))
+
+
+def main():
+    if os.geteuid() != 0 or len(sys.argv) != 1:
+        print("Shadow check requires the production host root session and no arguments.", file=sys.stderr)
+        return 2
+    try:
+        result = run_once(ShadowHost(), GitHub(os.environ.get("HOOKSTRIDE_GITHUB_READ_TOKEN")),
+                          discover, apply=False)
+    except (OSError, subprocess.SubprocessError, RuntimeError, TypeError, ValueError, KeyError):
+        print("Managed production shadow check refused; no rollout was attempted.", file=sys.stderr)
+        return 1
+    print(f"Managed API shadow result: {result}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

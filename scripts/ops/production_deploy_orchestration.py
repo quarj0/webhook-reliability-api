@@ -25,6 +25,8 @@ HOST_CONTROL = frozenset({
     "scripts/ops/test_production_candidate_discovery.py",
     "scripts/ops/test_production_route_transaction.py",
     "scripts/ops/test_production_deploy_orchestration.py",
+    "scripts/ops/production_deploy_shadow.py",
+    "scripts/ops/test_production_deploy_shadow.py",
 })
 SLOT = re.compile(r"hookstride-prod-private-(?:candidate|fallback|api)-([0-9a-f]{7})")
 
