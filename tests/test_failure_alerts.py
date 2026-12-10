@@ -1,8 +1,10 @@
 """Security and deduplication tests for opt-in terminal failure notifications."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import httpx
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
@@ -18,7 +20,7 @@ from apps.alerts.tasks import (
     reconcile_failure_alerts,
     send_test_failure_alert,
 )
-from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
 from apps.webhooks.models import Account, Endpoint, Event, Project
 
 
@@ -267,6 +269,113 @@ class FailureAlertTests(TestCase):
                 self.url() + "test/", {}, format="json",
             ).status_code, 429)
         enqueue.assert_called_once()
+
+    @patch("apps.alerts.api.send_test_failure_alert.delay")
+    def test_paid_tests_are_bounded_and_independent_of_real_alerts(self, enqueue):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        hour = timezone.now().astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        subscription = ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team",
+            current_period_end=hour + timedelta(days=1),
+        )
+        with self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"):
+            for offset, plan in enumerate(("team", "flex")):
+                subscription.plan_code = plan
+                subscription.save(update_fields=["plan_code"])
+                now = hour + timedelta(hours=offset, minutes=5)
+                with (
+                    self.subTest(plan=plan),
+                    patch("apps.alerts.api.timezone.now", return_value=now),
+                ):
+                    self.authenticate(self.owner)
+                    enqueue.reset_mock()
+                    self.assertTrue(queue_failure(self.failed_event(suffix=f".{plan}").pk))
+                    for _ in range(5):
+                        with self.captureOnCommitCallbacks(execute=True):
+                            result = self.client.post(self.url() + "test/")
+                            self.assertEqual(result.status_code, 202, result.data)
+                    limited = self.client.post(self.url() + "test/")
+                    self.assertEqual(limited.status_code, 429)
+                    self.assertIn("5 per hour", limited.data["detail"])
+                    counter = FailureAlertRateWindow.objects.get(
+                        project=self.project, window_start=now.replace(minute=0),
+                    )
+                    self.assertEqual(counter.reserved_count, 1)
+                    self.assertEqual(counter.test_email_count, 5)
+                    self.assertEqual(
+                        [entry.args[2:] for entry in enqueue.call_args_list],
+                        [(counter.pk, ordinal) for ordinal in range(1, 6)],
+                    )
+
+
+    def test_paid_test_email_reaches_disposable_inbox_and_failure_outbox_still_sends(self):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team",
+            current_period_end=timezone.now() + timedelta(days=1),
+        )
+        inbox = {}
+
+        def accept_email(request):
+            self.assertEqual(str(request.url), "https://api.resend.com/emails")
+            self.assertEqual(request.headers["Authorization"], "Bearer disposable-test")
+            payload = json.loads(request.content)
+            self.assertEqual(payload["to"], [self.owner.email])
+            key = request.headers["Idempotency-Key"]
+            inbox.setdefault(key, payload)
+            return httpx.Response(200, json={"id": "disposable-inbox-receipt"})
+
+        def run_worker(*args):
+            result = send_test_failure_alert.apply(args=args, throw=True)
+            self.assertTrue(result.successful())
+
+        hour = datetime(2026, 12, 8, 8, 5, tzinfo=UTC)
+        with (
+            self.settings(
+                RESEND_API_KEY="disposable-test", SUPPORT_EMAIL_FROM="support@example.net",
+            ),
+            patch("apps.alerts.tasks.timezone.now", return_value=hour),
+            httpx.Client(transport=httpx.MockTransport(accept_email)) as isolated_mail,
+            patch("apps.alerts.tasks.httpx.post", side_effect=isolated_mail.post),
+            patch("apps.alerts.api.send_test_failure_alert.delay", side_effect=run_worker),
+        ):
+            self.authenticate(self.owner)
+            event = self.failed_event()
+            self.assertTrue(queue_failure(event.pk))
+            for _ in range(5):
+                with self.captureOnCommitCallbacks(execute=True):
+                    self.assertEqual(self.client.post(self.url() + "test/").status_code, 202)
+            self.assertEqual(self.client.post(self.url() + "test/").status_code, 429)
+            deliver_failure_alerts.apply(throw=True)
+
+        key = f"hookstride-alert-test-{self.project.pk}-2026120808"
+        tests = [inbox[key], *(inbox[f"{key}-{slot}"] for slot in range(2, 6))]
+        for message in tests:
+            self.assertIn("test notification", message["subject"])
+            self.assertNotIn(str(event.pk), message["text"])
+        outbox = FailureAlertOutbox.objects.get(event=event)
+        self.assertEqual(outbox.status, FailureAlertOutbox.Status.SENT)
+        self.assertIn(str(event.pk), inbox[f"hookstride-terminal-failure-{outbox.pk}"]["text"])
+        self.assertEqual(len(inbox), 6)
+
+    @patch("apps.alerts.api.send_test_failure_alert.delay")
+    def test_expired_team_does_not_use_paid_test_slots(self, enqueue):
+        ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team",
+            current_period_end=timezone.now() - timedelta(minutes=1),
+        )
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        with self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.client.post(self.url() + "test/").status_code, 202)
+            limited = self.client.post(self.url() + "test/")
+            self.assertEqual(limited.status_code, 429)
+            self.assertIn("1 per hour", limited.data["detail"])
+        self.assertFalse(FailureAlertRateWindow.objects.filter(project=self.project).exists())
+        enqueue.assert_called_once_with(str(self.project.pk), str(self.owner.pk))
 
 
 if __name__ == "__main__":
