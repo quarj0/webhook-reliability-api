@@ -6,7 +6,7 @@ import { boundedBackendRead } from "@/lib/bounded-backend-read";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-export function CreateWorkspace() {
+export function CreateWorkspace({ initial = false }: { initial?: boolean } = {}) {
   const router = useRouter();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,31 +64,40 @@ export function CreateWorkspace() {
     }
   }
 
-  return (
+  const form = (
+    <form onSubmit={submit}>
+      <p className="workspace-muted">
+        Your workspace starts on Free and includes a starter project named{" "}
+        <strong>Default</strong>. The name you enter is for the workspace.
+      </p>
+      <label className="workspace-field">
+        <span>Workspace name</span>
+        <input
+          disabled={busy || uncertain}
+          maxLength={120}
+          required
+          value={name}
+          onChange={event => setName(event.target.value)}
+        />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <div className="workspace-actions">
+        <button className="workspace-button" disabled={busy || !name.trim()} type="submit">
+          {busy ? "Creating…" : uncertain ? "Retry creation" : "Create workspace"}
+        </button>
+      </div>
+    </form>
+  );
+
+  return initial ? (
+    <section className="workspace-card mb-4" id="new-workspace" aria-labelledby="first-workspace-title">
+      <h2 id="first-workspace-title">Create your first workspace</h2>
+      {form}
+    </section>
+  ) : (
     <details className="workspace-card mb-4" id="new-workspace">
-      <summary>New workspace</summary>
-      <form onSubmit={submit}>
-        <p className="workspace-muted">
-          Your workspace starts on Free and includes a starter project named{" "}
-          <strong>Default</strong>. The name you enter is for the workspace.
-        </p>
-        <label className="workspace-field">
-          <span>Workspace name</span>
-          <input
-            disabled={busy || uncertain}
-            maxLength={120}
-            required
-            value={name}
-            onChange={event => setName(event.target.value)}
-          />
-        </label>
-        {error && <p role="alert">{error}</p>}
-        <div className="workspace-actions">
-          <button className="workspace-button" disabled={busy || !name.trim()} type="submit">
-            {busy ? "Creating…" : uncertain ? "Retry creation" : "Create workspace"}
-          </button>
-        </div>
-      </form>
+      <summary>Create another workspace</summary>
+      {form}
     </details>
   );
 }
