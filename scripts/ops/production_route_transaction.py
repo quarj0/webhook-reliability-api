@@ -5,12 +5,60 @@ must prove schema, runtime and fallback compatibility, and must provide an
 identity-aware origin and public health check. Keep the journal until the
 controller reconciles it; do not automatically start another release.
 """
+import fcntl
 import json
 import os
 import re
 import stat
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
+
+PRODUCTION_ROUTE = Path("/data/coolify/proxy/dynamic/hookstride-production-api-cutover.yaml")
+PRODUCTION_LOCK = Path("/root/.config/hookstride/production-traffic-cutover.lock")
+
+
+class RouteLease:
+    """Capability for the one writer of a protected route.
+
+    Only processes using the agreed host lock are serialized. A privileged
+    operator must stop the controller and acquire the same lock before any
+    recovery write; a root process ignoring it is not a supported route writer.
+    """
+    def __init__(self, route, fd):
+        self.route, self._fd = route, fd
+
+    def require(self, route):
+        if self._fd is None or Path(route).resolve() != self.route:
+            raise RuntimeError("The managed route requires its active writer lease")
+
+
+@contextmanager
+def writer_lease(route, lock):
+    route, lock = Path(route), Path(lock)
+    if route.is_symlink():
+        raise ValueError("The managed route must not be a symlink")
+    route = route.resolve()
+    if route == PRODUCTION_ROUTE and lock.absolute() != PRODUCTION_LOCK:
+        raise ValueError("Production switch must share the operator's lock")
+    parent = lock.parent.stat()
+    if (parent.st_uid != os.geteuid() or parent.st_mode & 0o022 or lock.parent.is_symlink()):
+        raise ValueError("Untrusted writer lock directory")
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    lease = RouteLease(route, fd)
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_nlink != 1 or info.st_mode & 0o077
+        ):
+            raise ValueError("Untrusted writer lock")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield lease
+    finally:
+        lease._fd = None
+        os.close(fd)
+
 
 ROUTER = "hsprod-cutover"
 REV = "X-Hookstride-API-Release"
@@ -80,7 +128,8 @@ def _read_route(path):
         return value, meta
 
 
-def _atomic_route(path, current, replacement):
+def _atomic_route(path, current, replacement, lease):
+    lease.require(path)
     observed, meta = _read_route(path)
     if observed != current:
         raise ValueError("Managed route changed unexpectedly")
@@ -113,7 +162,7 @@ def _persist(journal, name, data):
     _dirsync(journal)
 
 
-def cutover(route, journal, expected, candidate, check):
+def cutover(route, journal, expected, candidate, check, *, lease):
     """Switch to a preverified slot, or restore the exact old route.
 
     check(slot) returns True only after repeated identity-aware origin and public
@@ -122,6 +171,9 @@ def cutover(route, journal, expected, candidate, check):
     implementation will not silently overwrite an incomplete transaction.
     """
     route, journal = Path(route), Path(journal)
+    if not isinstance(lease, RouteLease):
+        raise RuntimeError("A managed writer lease is required")
+    lease.require(route)
     if journal.resolve().is_relative_to(route.parent.resolve()):
         raise ValueError("Journal must be outside proxy configuration")
     before, _ = _read_route(route)
@@ -135,13 +187,13 @@ def cutover(route, journal, expected, candidate, check):
     _persist(journal, "before.json", before)
     _persist(journal, "candidate.json", after)
     try:
-        _atomic_route(route, before, after)
+        _atomic_route(route, before, after, lease)
         if check(candidate) is not True:
             raise RuntimeError("Candidate did not pass public and origin checks")
     except Exception:
         current, _ = _read_route(route)
         if current == after:
-            _atomic_route(route, after, before)
+            _atomic_route(route, after, before, lease)
         elif current != before:
             raise RuntimeError("Third route state detected; preserve journal and both slots") from None
         if check(expected) is not True:
@@ -151,7 +203,7 @@ def cutover(route, journal, expected, candidate, check):
     _persist(journal, "committed", b"\n")
 
 
-def reconcile(route, journal, check):
+def reconcile(route, journal, check, *, lease):
     """Reconcile an interrupted transaction under the same production lock.
 
     An uncommitted candidate is never adopted after a crash. A committed or
@@ -159,6 +211,9 @@ def reconcile(route, journal, check):
     not silently rewritten after a later operator action.
     """
     route, journal = Path(route), Path(journal)
+    if not isinstance(lease, RouteLease):
+        raise RuntimeError("A managed writer lease is required")
+    lease.require(route)
     if journal.resolve().is_relative_to(route.parent.resolve()):
         raise ValueError("Journal must be outside proxy configuration")
     before, _ = _read_route(journal / "before.json")
@@ -179,7 +234,7 @@ def reconcile(route, journal, check):
     if current not in (before, after):
         raise RuntimeError("Unrecognized route during recovery; preserve both slots")
     if current == after:
-        _atomic_route(route, after, before)
+        _atomic_route(route, after, before, lease)
     if check(previous) is not True:
         raise RuntimeError("Restored route failed recovery checks; preserve both slots")
     _persist(journal, "rolled-back", b"\n")

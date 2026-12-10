@@ -27,8 +27,8 @@ class DiscoveryTests(unittest.TestCase):
         self.verify = Mock(return_value=dict(revision=MAIN, run_id=20, run_attempt=1, image=IMAGE))
 
     def configure(self, runs, end=MAIN, count=None):
-        self.client.metadata.side_effect = [ref(MAIN),
-            {"workflow_runs": runs, "total_count": len(runs) if count is None else count}, ref(end)]
+        result = {"workflow_runs": runs, "total_count": len(runs) if count is None else count}
+        self.client.metadata.side_effect = [ref(MAIN), result, result, ref(end)]
 
     def select(self, deployed=DEPLOYED):
         return discover(self.client, deployed, self.verify)
@@ -89,3 +89,13 @@ class DiscoveryTests(unittest.TestCase):
         self.verify.return_value["image"] = IMAGE.split("@")[0] + ":latest"
         with self.assertRaises(ValueError):
             self.select()
+
+    def test_newer_run_or_attempt_during_receipt_verification_is_refused(self):
+        first = {"workflow_runs": [run(20)], "total_count": 1}
+        for latest in [run(21, "queued", None), dict(run(20), run_attempt=2)]:
+            with self.subTest(latest=latest):
+                self.client.metadata.side_effect = [
+                    ref(MAIN), first, {"workflow_runs": [latest], "total_count": 1}, ref(MAIN)
+                ]
+                with self.assertRaisesRegex(ValueError, "changed during selection"):
+                    self.select()

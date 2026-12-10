@@ -1,0 +1,97 @@
+import unittest
+from contextlib import nullcontext
+from unittest.mock import Mock
+
+from production_deploy_orchestration import run_once
+
+OLD, NEW = "a" * 40, "b" * 40
+ACTIVE = {"revision": OLD, "slot": "hookstride-prod-private-candidate-aaaaaaa"}
+CANDIDATE = {"status": "verified", "revision": NEW, "run_id": 1, "run_attempt": 1,
+             "image": "ghcr.io/quarj0/hookstride-production-django@sha256:" + "c" * 64}
+MAIN = {"ref": "refs/heads/main", "object": {"type": "commit", "sha": NEW}}
+
+
+def file(path, status="modified", **extra):
+    return dict(filename=path, status=status, **extra)
+
+
+class CoordinatorTests(unittest.TestCase):
+    def setUp(self):
+        self.github = Mock()
+        self.host = Mock()
+        self.host.lock.return_value = nullcontext()
+        self.host.active.return_value = ACTIVE
+        self.host.public_healthy.return_value = True
+        self.host.compatible.return_value = True
+        self.discover = Mock(return_value=CANDIDATE)
+        self.files(file("config/urls.py"))
+
+    def files(self, *modified, **extra):
+        self.github.metadata.side_effect = [
+            dict(dict(status="ahead", behind_by=0, base_commit={"sha": OLD},
+                      merge_base_commit={"sha": OLD}, files=list(modified)), **extra),
+            MAIN,
+        ]
+
+    def run_release(self, apply=False):
+        return run_once(self.host, self.github, self.discover, apply=apply)
+
+    def test_shadow_never_starts_a_candidate(self):
+        self.assertEqual(self.run_release(), "eligible-for-private-staging")
+        self.host.stage_private.assert_not_called()
+        self.host.switch.assert_not_called()
+
+    def test_verified_compatible_web_only_switch(self):
+        self.assertEqual(self.run_release(apply=True), "switched")
+        self.host.switch.assert_called_once_with(
+            ACTIVE, CANDIDATE, "hookstride-prod-private-candidate-bbbbbbb")
+
+    def test_frontend_and_other_components_do_not_switch_api(self):
+        for path, outcome in [("frontend/app/page.tsx", "frontend-only"),
+                              ("config/settings.py", "full-stack-review"),
+                              ("go/cmd/main.go", "full-stack-review"),
+                              ("apps/alerts/migrations/0004.py", "full-stack-review")]:
+            self.files(file(path))
+            self.assertEqual(self.run_release(apply=True), outcome)
+        self.host.stage_private.assert_not_called()
+
+    def test_renames_are_classified_from_both_sides(self):
+        self.files(file("config/urls.py", "renamed", previous_filename="config/settings.py"))
+        self.assertEqual(self.run_release(apply=True), "full-stack-review")
+        self.host.stage_private.assert_not_called()
+
+    def test_unknown_ancestry_and_truncation_refuse(self):
+        self.files(file("config/urls.py"), behind_by=2)
+        with self.assertRaises(ValueError):
+            self.run_release()
+        self.files(*(file(f"frontend/{i}") for i in range(300)))
+        with self.assertRaises(ValueError):
+            self.run_release()
+
+    def test_unhealthy_baseline_refuses_before_discovery(self):
+        self.host.public_healthy.return_value = False
+        with self.assertRaises(RuntimeError):
+            self.run_release(apply=True)
+        self.discover.assert_not_called()
+
+    def test_compatibility_hold_does_not_switch(self):
+        self.host.compatible.return_value = False
+        self.assertEqual(self.run_release(apply=True), "candidate-not-compatible")
+        self.host.stage_private.assert_called_once()
+        self.host.switch.assert_not_called()
+
+    def test_main_rerun_after_staging_refuses_switch(self):
+        self.discover.side_effect = [CANDIDATE, CANDIDATE, dict(CANDIDATE, run_attempt=2)]
+        self.assertEqual(self.run_release(apply=True), "release-changed")
+        self.host.switch.assert_not_called()
+
+    def test_interrupted_journal_must_be_resolved_first(self):
+        self.host.reconcile.side_effect = RuntimeError("unresolved")
+        with self.assertRaises(RuntimeError):
+            self.run_release(apply=True)
+        self.host.active.assert_not_called()
+
+    def test_controller_scripts_do_not_permanently_block_the_next_web_release(self):
+        self.files(file("config/urls.py"), file("scripts/ops/production_route_transaction.py"))
+        self.assertEqual(self.run_release(), "eligible-for-private-staging")
+        self.host.reconcile.assert_called_once_with(apply=False)

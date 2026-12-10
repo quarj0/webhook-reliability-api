@@ -27,19 +27,14 @@ def main_revision(client):
     return revision
 
 
-def discover(client, deployed, verify=verified_candidate):
-    if not isinstance(deployed, str) or not SHA.fullmatch(deployed):
-        raise ValueError("An exact deployed commit is required")
-    revision = main_revision(client)
-    if revision == deployed:
-        return {"status": "current", "revision": revision}
+def latest_run(client, revision):
     query = urlencode({"head_sha": revision, "branch": "main", "event": "push", "per_page": 100})
     results = client.metadata(f"/actions/workflows/{WORKFLOW_ID}/runs?{query}")
     runs = results.get("workflow_runs")
     if not isinstance(runs, list) or type(results.get("total_count")) is not int or results["total_count"] != len(runs):
         raise ValueError("Incomplete current-main CI evidence")
     if not runs:
-        return {"status": "waiting", "revision": revision}
+        return None
     # Never fall back to an earlier passing duplicate while a newer run exists.
     ids = []
     for run in runs:
@@ -57,7 +52,18 @@ def discover(client, deployed, verify=verified_candidate):
         ids.append(run["id"])
     if len(ids) != len(set(ids)):
         raise ValueError("Duplicate CI evidence")
-    run = max(runs, key=lambda item: item["id"])
+    return max(runs, key=lambda item: item["id"])
+
+
+def discover(client, deployed, verify=verified_candidate):
+    if not isinstance(deployed, str) or not SHA.fullmatch(deployed):
+        raise ValueError("An exact deployed commit is required")
+    revision = main_revision(client)
+    if revision == deployed:
+        return {"status": "current", "revision": revision}
+    run = latest_run(client, revision)
+    if run is None:
+        return {"status": "waiting", "revision": revision}
     if run.get("status") != "completed":
         return {"status": "waiting", "revision": revision}
     if run.get("conclusion") != "success":
@@ -68,6 +74,7 @@ def discover(client, deployed, verify=verified_candidate):
         candidate.get("revision") != revision or candidate.get("run_id") != run["id"]
         or type(attempt) is not int or attempt < 1 or candidate.get("run_attempt") != attempt
         or not isinstance(candidate.get("image"), str) or not re.fullmatch(IMAGE, candidate["image"])
+        or latest_run(client, revision) != run
         or main_revision(client) != revision
     ):
         raise ValueError("Current release evidence changed during selection")
