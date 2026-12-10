@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from production_route_transaction import cutover, encode, identify
+from production_route_transaction import cutover, encode, identify, reconcile
 
 OLD = "hookstride-prod-private-candidate-cb0eb42"
 NEW = "hookstride-prod-private-candidate-123abcd"
@@ -87,3 +87,25 @@ class RouteTests(unittest.TestCase):
             cutover(self.route, self.journal, OLD, NEW, Mock(return_value=False))
         self.assertFalse(self.journal.exists())
         self.assertEqual(self.route.read_bytes(), self.original)
+
+    def test_interrupted_switch_restores_previous_under_reconciliation(self):
+        def interrupted(slot):
+            if slot == NEW:
+                raise KeyboardInterrupt
+            return True
+        with self.assertRaises(KeyboardInterrupt):
+            cutover(self.route, self.journal, OLD, NEW, interrupted)
+        self.assertEqual(identify(self.route.read_bytes()), NEW)
+        probe = Mock(return_value=True)
+        self.assertEqual(reconcile(self.route, self.journal, probe), "rolled-back")
+        probe.assert_called_once_with(OLD)
+        self.assertEqual(self.route.read_bytes(), self.original)
+
+    def test_reconciliation_does_not_rollback_committed_routes(self):
+        cutover(self.route, self.journal, OLD, NEW, Mock(return_value=True))
+        self.assertEqual(reconcile(self.route, self.journal, Mock(return_value=True)), "committed")
+        self.assertEqual(identify(self.route.read_bytes()), NEW)
+        self.route.write_bytes(encode(THIRD))
+        with self.assertRaisesRegex(RuntimeError, "disagrees"):
+            reconcile(self.route, self.journal, Mock(return_value=True))
+        self.assertEqual(identify(self.route.read_bytes()), THIRD)

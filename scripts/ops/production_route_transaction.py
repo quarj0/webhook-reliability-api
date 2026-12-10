@@ -149,3 +149,38 @@ def cutover(route, journal, expected, candidate, check):
         _persist(journal, "rolled-back", b"\n")
         raise RuntimeError("Candidate refused; previous route verified") from None
     _persist(journal, "committed", b"\n")
+
+
+def reconcile(route, journal, check):
+    """Reconcile an interrupted transaction under the same production lock.
+
+    An uncommitted candidate is never adopted after a crash. A committed or
+    rolled-back journal must match the expected route and can only be checked,
+    not silently rewritten after a later operator action.
+    """
+    route, journal = Path(route), Path(journal)
+    if journal.resolve().is_relative_to(route.parent.resolve()):
+        raise ValueError("Journal must be outside proxy configuration")
+    before, _ = _read_route(journal / "before.json")
+    after, _ = _read_route(journal / "candidate.json")
+    previous, proposed = identify(before), identify(after)
+    if previous == proposed:
+        raise ValueError("Journal describes identical slots")
+    committed = (journal / "committed").exists()
+    rolled_back = (journal / "rolled-back").exists()
+    current, _ = _read_route(route)
+    if committed and rolled_back:
+        raise ValueError("Journal has inconsistent terminal markers")
+    if committed or rolled_back:
+        wanted, slot = (after, proposed) if committed else (before, previous)
+        if current != wanted or check(slot) is not True:
+            raise RuntimeError("Terminal journal disagrees with live route")
+        return "committed" if committed else "rolled-back"
+    if current not in (before, after):
+        raise RuntimeError("Unrecognized route during recovery; preserve both slots")
+    if current == after:
+        _atomic_route(route, after, before)
+    if check(previous) is not True:
+        raise RuntimeError("Restored route failed recovery checks; preserve both slots")
+    _persist(journal, "rolled-back", b"\n")
+    return "rolled-back"
