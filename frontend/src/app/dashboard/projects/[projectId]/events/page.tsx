@@ -161,6 +161,7 @@ export default async function EventsPage({
           search={search}
           page={Number(page)}
           canExport={canExport}
+          canStartFirstWebhook={project.is_active && canExport}
           destinations={destinations}
           sources={sources}
         />
@@ -185,6 +186,7 @@ async function DeliveryResultsSection({
   search,
   page,
   canExport,
+  canStartFirstWebhook,
   destinations: destinationRequest,
   sources: sourceRequest,
 }: {
@@ -194,6 +196,7 @@ async function DeliveryResultsSection({
   search: URLSearchParams;
   page: number;
   canExport: boolean;
+  canStartFirstWebhook: boolean;
   destinations: Promise<PageResult<Destination> | null>;
   sources: Promise<{ sources: IncomingSource[] } | null>;
 }) {
@@ -247,6 +250,7 @@ async function DeliveryResultsSection({
       ]}
       initialPage={page}
       canExport={canExport}
+      canStartFirstWebhook={canStartFirstWebhook}
     />
   );
 }

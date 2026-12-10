@@ -10,6 +10,8 @@ import {
   Bell,
   ChartNoAxesColumn,
   CreditCard,
+  Inbox,
+  TriangleAlert,
   House,
   KeyRound,
   Menu,
@@ -63,65 +65,35 @@ export function DashboardSidebar({
     activeProject?.account_name || workspaceName || "Hookstride";
   const projectName = activeProject?.name || "All projects";
   const role = activeProject?.role ?? "";
-
-  // Django's production sidebar uses real project anchors and only exposes
-  // privileged account actions to the corresponding membership role.
-  const items: NavItem[] = [
-    {
-      label: "Overview",
-      icon: <House />,
-      href: projectPath || "/dashboard",
-      active:
-        pathname === "/dashboard" ||
-        Boolean(projectPath && pathname === projectPath),
-    },
-    ...(projectBase
-      ? [
-          {
-            label: "Destinations",
-            icon: <ArrowUpRight />,
-            href: projectBase + "/destinations",
-          },
-          {
-            label: "API keys",
-            icon: <KeyRound />,
-            href: projectBase + "#keys",
-          },
-          {
-            label: "Connections",
-            icon: <Plug2 />,
-            href: projectBase + "/incoming",
-          },
-          {
-            label: "Delivery logs",
-            icon: <Activity />,
-            href: projectBase + "/events",
-          },
-          {
-            label: "Analytics",
-            icon: <ChartNoAxesColumn />,
-            href: projectBase + "/analytics",
-          },
-        ]
-      : []),
-    ...(projectBase && ["owner", "admin"].includes(role)
-      ? [{ label: "Team", icon: <Users />, href: projectBase + "/team" }]
-      : []),
-    ...(projectBase && role === "owner"
-      ? [
-          {
-            label: "Alerts",
-            icon: <Bell size={13} aria-hidden="true" />,
-            href: projectBase + "/alerts",
-          },
-          {
-            label: "Billing",
-            icon: <CreditCard />,
-            href: projectBase + "/billing",
-          },
-        ]
-      : []),
-  ];
+  const overview: NavItem = {
+    label: "Overview",
+    icon: <House />,
+    href: projectPath || "/dashboard",
+    active: pathname === "/dashboard" || Boolean(projectPath && pathname === projectPath),
+  };
+  const route = (suffix: string) => projectBase + suffix;
+  const groups: { label: string; items: NavItem[] }[] = projectBase ? [
+    { label: "Configure", items: [
+      { label: "Sources", icon: <Inbox />, href: route("/sources"),
+        active: pathname === route("/incoming") || pathname === route("/sources") || pathname.startsWith(route("/sources/")) },
+      { label: "Destinations", icon: <ArrowUpRight />, href: route("/destinations") },
+      { label: "Connections", icon: <Plug2 />, href: route("/connections") },
+    ] },
+    { label: "Inspector", items: [
+      { label: "Issues", icon: <TriangleAlert />, href: route("/issues") },
+      { label: "Delivery logs", icon: <Activity />, href: route("/events") },
+      { label: "Analytics", icon: <ChartNoAxesColumn />, href: route("/analytics") },
+      ...(role === "owner" ? [
+        { label: "Alerts", icon: <Bell />, href: route("/alerts") },
+      ] : []),
+    ] },
+    { label: "Settings", items: [
+      { label: "Project settings", icon: <Settings />, href: route("/settings") },
+      { label: "API keys", icon: <KeyRound />, href: route("#keys") },
+      ...(["owner", "admin"].includes(role) ? [{ label: "Team", icon: <Users />, href: route("/team") }] : []),
+      ...(role === "owner" ? [{ label: "Billing", icon: <CreditCard />, href: route("/billing") }] : []),
+    ] },
+  ] : [];
   // Account-level pages are not scoped to the open project, so they sit in
   // their own group instead of between project items.
   const accountItems: NavItem[] = [
@@ -232,8 +204,14 @@ export function DashboardSidebar({
           <span id="nav-project-label" className="nav-group-label">
             {projectBase ? "Project" : "Workspace"}
           </span>
-          {items.map(renderItem)}
+          {renderItem(overview)}
         </div>
+        {groups.map((group, index) => (
+          <div role="group" aria-labelledby={"nav-project-group-" + index} key={group.label}>
+            <span id={"nav-project-group-" + index} className="nav-group-label">{group.label}</span>
+            {group.items.map(renderItem)}
+          </div>
+        ))}
         <div role="group" aria-labelledby="nav-account-label">
           <span id="nav-account-label" className="nav-group-label">
             Account
