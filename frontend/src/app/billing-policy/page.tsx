@@ -28,31 +28,31 @@ export default function BillingPolicyPage() {
       <LegalSection title="1. Available plans">
         <ul>
           <li>
-            <strong>Free:</strong> a no-charge monthly allowance, currently
-            1,000 accepted events per workspace each calendar month. One active
-            project, 7 days of terminal delivery logs, and no team invitations.
+            <strong>Free:</strong> a no-charge event allowance per workspace,
+            resetting each calendar month.
           </li>
           <li>
-            <strong>Team:</strong> a prepaid 30-day access period with a
-            fixed event allowance, currently 100,000 accepted event units
-            per workspace per paid period. Includes additional
-            projects, team invitations, and 90 days of terminal delivery logs.
+            <strong>Team:</strong> prepaid access for a 30-day period, with an
+            event allowance per workspace for each paid period.
           </li>
           <li>
-            <strong>Flex:</strong> prepaid blocks of event credits, currently
-            10,000 credits per bundle. Unused credits carry forward while your
-            eligible Flex account remains active and are consumed when a new
-            event is accepted or a replay is chargeable. The workspace shares
-            its credits across projects and includes team invitations and 30
-            days of terminal delivery logs.
+            <strong>Flex:</strong> prepaid blocks of event credits shared
+            across projects in a workspace. Unused credits carry forward while
+            the workspace remains eligible and are used when a new event is
+            accepted or a replay is chargeable.
           </li>
         </ul>
         <p>
-          The published default prices are GHS 99 per Team period and GHS 30 per
-          Flex bundle. These are the standard catalog settings, not a substitute
-          for checking the actual amount shown by your project at checkout. Any
-          applicable taxes, processor charges or price changes will be displayed
-          before payment where required.
+          See{" "}
+          <Link href="/#pricing" className="underline">
+            Pricing
+          </Link>{" "}
+          for current plan offers, allowances, and features. Your workspace
+          entitlement determines which offers are available. Checkout shows
+          the final amount, currency, and terms before you pay. Any
+          applicable taxes, processor charges, or price changes are shown
+          before payment where required. Future offer changes do not alter
+          the terms of completed purchases.
         </p>
       </LegalSection>
       <LegalSection title="2. Prepaid access and renewal">
@@ -207,17 +207,14 @@ export default function BillingPolicyPage() {
       </LegalSection>
       <LegalSection title="9. Taxes, currencies and pricing changes">
         <p>
-          USD and EUR prices may be shown as estimated equivalents of GHS
-          prices. Checkout charges GHS for the published plans; your bank or
-          card issuer sets the actual conversion rate and may add fees.
-          Reference estimates do not lock an exchange rate. Prices at checkout
-          are shown in the payment currency supported for the relevant checkout,
-          currently Ghanaian cedis for the standard catalog. Currency
-          conversion, foreign-exchange charges and card-issuer fees may be
-          applied by external providers. You are responsible for taxes
-          applicable to your organization, except those Hookstride must collect
-          or remit under law. Material changes to future plan prices do not
-          change a completed prepaid purchase.
+          Standard checkout charges are settled in Ghanaian cedis (GHS),
+          regardless of the currency shown on the pricing page. The GHS amount
+          at checkout is the amount Hookstride charges. Your bank or payment
+          provider may apply its own conversion rate and foreign exchange fees.
+          You are responsible for taxes applicable to your organization,
+          except those Hookstride must collect or remit under law. Material
+          changes to future plan prices do not change a completed prepaid
+          purchase.
         </p>
       </LegalSection>
       <LegalSection title="10. Service failure and expiry">
