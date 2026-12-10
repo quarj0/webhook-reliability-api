@@ -210,7 +210,7 @@ def dispatch_due(*, recovery_project_id=None, django_recovery_project_id=None):
             _authorize(delivery, parent, django_recovery=True)
             if django_recovery else _authorize(delivery, parent)
         )
-        if django_recovery and not AlertChannelDelivery.objects.filter(
+        if recovery_project_id is not None and not AlertChannelDelivery.objects.filter(
             pk=delivery_id, status=Status.SENDING, lease_id=claim,
             lease_until__gt=timezone.now(),
         ).exists():
