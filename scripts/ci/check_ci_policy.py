@@ -31,14 +31,33 @@ def events(text):
     return set(re.findall(r"(?m)^  ([A-Za-z_][\w-]*):", section(text, "on")))
 
 
+BACKEND_PUSH_SCOPE = (
+    "${{ github.ref == 'refs/heads/backend-dev' && github.event_name == 'push' "
+    "&& format('-{0}', github.sha) || '' }}"
+)
+
+
+def valid_concurrency(block, preserve_backend_candidates):
+    group = re.search(r"(?m)^  group: (.+)$", block)
+    if not group or "cancel-in-progress: true" not in block:
+        return False
+    scope = group[1]
+    if preserve_backend_candidates:
+        if not scope.endswith(BACKEND_PUSH_SCOPE):
+            return False
+        scope = scope[:-len(BACKEND_PUSH_SCOPE)]
+    return "${{ github.ref }}" in scope and "github.sha" not in scope
+
+
 def validate(workflows, config):
     errors = []
     ci = workflows["ci.yml"]
     if events(ci) != {"push", "workflow_dispatch"}:
         errors.append("Primary CI must be push/manual only")
     c = section(ci, "concurrency")
-    if "${{ github.ref }}" not in c or "github.sha" in c or "cancel-in-progress: true" not in c:
-        errors.append("Primary CI must cancel outdated runs per ref, not per SHA")
+    preserve_backend_candidates = config.get("preserve_backend_dev_push_candidates", False)
+    if not valid_concurrency(c, preserve_backend_candidates):
+        errors.append("Primary CI has incorrect cancellation or backend candidate isolation")
     if "python3 scripts/ci/check_ci_policy.py" not in job(ci, "test"):
         errors.append("CI policy guard is not invoked")
     reusable = {
@@ -65,8 +84,8 @@ def validate(workflows, config):
         if events(workflows[file]) != {"workflow_call", "workflow_dispatch"}:
             errors.append(file + " must not trigger independent push/PR runs")
         c = section(workflows[file], "concurrency")
-        if "${{ github.ref }}" not in c or "github.sha" in c or "cancel-in-progress: true" not in c:
-            errors.append(file + " must cancel outdated validation per ref")
+        if not valid_concurrency(c, preserve_backend_candidates):
+            errors.append(file + " has incorrect cancellation or backend candidate isolation")
         # github.workflow resolves to the caller in reusable workflows.
         group = re.search(r"(?m)^  group: (.+)$", c)
         if not group or "github.workflow" in group[1] or group[1] in groups:

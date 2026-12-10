@@ -11,7 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A tooling-only backend-dev push does not supersede a pending runtime candidate.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.ref == 'refs/heads/backend-dev' && github.event_name == 'push' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: true
 
 jobs:

@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: hookstride-go-reliability-${{ github.event_name }}-${{ github.ref }}
+  group: hookstride-go-reliability-${{ github.event_name }}-${{ github.ref }}${{ github.ref == 'refs/heads/backend-dev' && github.event_name == 'push' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: true
 jobs:
   reliability:

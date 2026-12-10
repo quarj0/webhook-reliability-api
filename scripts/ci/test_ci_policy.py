@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from change_scope import validation_scope
-from check_ci_policy import ROOT, validate
+from check_ci_policy import BACKEND_PUSH_SCOPE, ROOT, validate
 from ci_extra_scope import select
 
 
@@ -38,6 +38,17 @@ class PolicyTests(unittest.TestCase):
         mutated = dict(self.workflows)
         mutated["ci.yml"] = mutated["ci.yml"].replace("${{ github.ref }}", "${{ github.sha }}", 1)
         self.assertTrue(validate(mutated, self.config))
+
+    def test_backend_push_candidate_isolation_is_required_for_called_workflows(self):
+        self.assertTrue(self.config["preserve_backend_dev_push_candidates"])
+        names = ["ci.yml", "frontend-ci.yml", "integration-ci.yml"]
+        names.extend(file for _, file in self.config["packages"].values())
+        for name in names:
+            with self.subTest(workflow=name):
+                mutated = dict(self.workflows)
+                self.assertIn(BACKEND_PUSH_SCOPE, mutated[name])
+                mutated[name] = mutated[name].replace(BACKEND_PUSH_SCOPE, "", 1)
+                self.assertTrue(validate(mutated, self.config))
 
     def test_missing_route_rejected(self):
         mutated = dict(self.workflows)

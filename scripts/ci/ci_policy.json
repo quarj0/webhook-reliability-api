@@ -63,5 +63,6 @@
     "refs/heads/feature/go-workspace-budget-foundation",
     "refs/heads/feature/go-recovery-notice-feed"
   ],
-  "production": false
+  "production": false,
+  "preserve_backend_dev_push_candidates": true
 }
