@@ -5,6 +5,7 @@ on:
   # Fork pull-request code is not executed on the persistent runner.
   push:
     branches: ['**']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,6 +20,19 @@ jobs:
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 20
+    outputs:
+      backend_required: ${{ steps.scope.outputs.backend_required }}
+      frontend_required: ${{ steps.scope.outputs.frontend_required }}
+      integration_required: ${{ steps.scope.outputs.integration_required }}
+      cli_required: ${{ steps.extra_scope.outputs.cli_required }}
+      sdk_cpp_required: ${{ steps.extra_scope.outputs.sdk_cpp_required }}
+      sdk_go_required: ${{ steps.extra_scope.outputs.sdk_go_required }}
+      sdk_java_required: ${{ steps.extra_scope.outputs.sdk_java_required }}
+      sdk_node_required: ${{ steps.extra_scope.outputs.sdk_node_required }}
+      sdk_php_required: ${{ steps.extra_scope.outputs.sdk_php_required }}
+      sdk_python_required: ${{ steps.extra_scope.outputs.sdk_python_required }}
+      sdk_ruby_required: ${{ steps.extra_scope.outputs.sdk_ruby_required }}
+      sdk_rust_required: ${{ steps.extra_scope.outputs.sdk_rust_required }}
     steps:
       - name: Verify separate CI runner user
         run: |
@@ -37,9 +51,24 @@ jobs:
       - name: Test change-scope classifier
         run: python3 -m unittest discover -s scripts/ci -p 'test_change_scope.py'
 
+      - name: Test the exact production candidate receipt
+        run: python3 -m unittest discover -s scripts/ci -p test_production_candidate.py
+
+      - name: Test independent production candidate admission
+        run: python3 -m unittest discover -s scripts/ops -p 'test_production_*.py'
+
       - name: Determine feature-branch validation scope
         id: scope
         run: python3 scripts/ci/change_scope.py
+
+      - name: Validate CI policy and regression tests
+        run: |
+          python3 scripts/ci/check_ci_policy.py
+          python3 -m unittest discover -s scripts/ci -p 'test_ci_policy.py'
+
+      - name: Select affected CLI, SDK and Go validation
+        id: extra_scope
+        run: python3 scripts/ci/ci_extra_scope.py
 
       - name: Install uv
         if: steps.scope.outputs.backend_required == 'true'
@@ -166,33 +195,81 @@ jobs:
   # Independent jobs check out the same SHA and use their own local resources.
   # The workflow conclusion remains the deployment gate; no check is optional.
   frontend:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience'
+    needs: test
+    if: needs.test.outputs.frontend_required == 'true'
     uses: ./.github/workflows/frontend-ci.yml
 
   cross-stack:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience'
+    needs: test
+    if: needs.test.outputs.integration_required == 'true'
     uses: ./.github/workflows/integration-ci.yml
 
   dependency-audit:
     # Verify the exact commit before the production image can be built.
     # The release branch exercises the same reusable gate without deploying.
-    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience')
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate')
     uses: ./.github/workflows/dependency-security-audit.yml
 
-  docker:
-    needs: [test, frontend, cross-stack, dependency-audit]
+  validate-cli:
+    needs: test
+    if: needs.test.outputs.cli_required == 'true'
+    uses: ./.github/workflows/hookstride-cli-ci.yml
+
+  validate-sdk-cpp:
+    needs: test
+    if: needs.test.outputs.sdk_cpp_required == 'true'
+    uses: ./.github/workflows/hookstride-cpp-sdk-ci.yml
+
+  validate-sdk-go:
+    needs: test
+    if: needs.test.outputs.sdk_go_required == 'true'
+    uses: ./.github/workflows/hookstride-go-sdk-ci.yml
+
+  validate-sdk-java:
+    needs: test
+    if: needs.test.outputs.sdk_java_required == 'true'
+    uses: ./.github/workflows/hookstride-java-sdk-ci.yml
+
+  validate-sdk-node:
+    needs: test
+    if: needs.test.outputs.sdk_node_required == 'true'
+    uses: ./.github/workflows/hookstride-node-sdk-ci.yml
+
+  validate-sdk-php:
+    needs: test
+    if: needs.test.outputs.sdk_php_required == 'true'
+    uses: ./.github/workflows/hookstride-php-sdk-ci.yml
+
+  validate-sdk-python:
+    needs: test
+    if: needs.test.outputs.sdk_python_required == 'true'
+    uses: ./.github/workflows/hookstride-python-sdk-ci.yml
+
+  validate-sdk-ruby:
+    needs: test
+    if: needs.test.outputs.sdk_ruby_required == 'true'
+    uses: ./.github/workflows/hookstride-ruby-sdk-ci.yml
+
+  validate-sdk-rust:
+    needs: test
+    if: needs.test.outputs.sdk_rust_required == 'true'
+    uses: ./.github/workflows/hookstride-rust-sdk-ci.yml
+
+  docker-branch-rehearsal:
+    permissions:
+      contents: read
+    needs: [test, frontend, cross-stack, dependency-audit, validate-cli, validate-sdk-cpp, validate-sdk-go, validate-sdk-java, validate-sdk-node, validate-sdk-php, validate-sdk-python, validate-sdk-ruby, validate-sdk-rust]
     # The exact candidate topology is rehearsed before main can deploy. Neither
     # fork/PR code nor the production Docker socket is used on this CI account.
     if: >-
       !cancelled() &&
-      needs.test.result == 'success' &&
-      ((github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/production-dependency-gate' && github.ref != 'refs/heads/feature/ops-console-resilience') ||
-       (needs.frontend.result == 'success' &&
-        needs.cross-stack.result == 'success' &&
-        needs.dependency-audit.result == 'success')) &&
+      (needs.test.result == 'success' ||
+       github.ref == 'refs/heads/release/production-dependency-gate' ||
+       github.ref == 'refs/heads/feature/ops-console-resilience' ||
+       github.ref == 'refs/heads/coder/production-tested-image-candidate') &&
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' ||
+      (github.ref == 'refs/heads/coder/production-tested-image-candidate' ||
        github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' ||
        github.ref == 'refs/heads/ops/ci-optimization' ||
        github.ref == 'refs/heads/fix/production-redis-dns' ||
@@ -203,6 +280,84 @@ jobs:
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 45
     steps:
+      - name: Require successful release validation before building
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          BACKEND_REQUIRED: ${{ needs.test.outputs.backend_required }}
+          FRONTEND_REQUIRED: ${{ needs.test.outputs.frontend_required }}
+          INTEGRATION_REQUIRED: ${{ needs.test.outputs.integration_required }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          INTEGRATION_RESULT: ${{ needs.cross-stack.result }}
+          AUDIT_RESULT: ${{ needs.dependency-audit.result }}
+          VALIDATE_CLI_RESULT: ${{ needs.validate-cli.result }}
+          VALIDATE_CLI_REQUIRED: ${{ needs.test.outputs.cli_required }}
+          VALIDATE_SDK_CPP_RESULT: ${{ needs.validate-sdk-cpp.result }}
+          VALIDATE_SDK_CPP_REQUIRED: ${{ needs.test.outputs.sdk_cpp_required }}
+          VALIDATE_SDK_GO_RESULT: ${{ needs.validate-sdk-go.result }}
+          VALIDATE_SDK_GO_REQUIRED: ${{ needs.test.outputs.sdk_go_required }}
+          VALIDATE_SDK_JAVA_RESULT: ${{ needs.validate-sdk-java.result }}
+          VALIDATE_SDK_JAVA_REQUIRED: ${{ needs.test.outputs.sdk_java_required }}
+          VALIDATE_SDK_NODE_RESULT: ${{ needs.validate-sdk-node.result }}
+          VALIDATE_SDK_NODE_REQUIRED: ${{ needs.test.outputs.sdk_node_required }}
+          VALIDATE_SDK_PHP_RESULT: ${{ needs.validate-sdk-php.result }}
+          VALIDATE_SDK_PHP_REQUIRED: ${{ needs.test.outputs.sdk_php_required }}
+          VALIDATE_SDK_PYTHON_RESULT: ${{ needs.validate-sdk-python.result }}
+          VALIDATE_SDK_PYTHON_REQUIRED: ${{ needs.test.outputs.sdk_python_required }}
+          VALIDATE_SDK_RUBY_RESULT: ${{ needs.validate-sdk-ruby.result }}
+          VALIDATE_SDK_RUBY_REQUIRED: ${{ needs.test.outputs.sdk_ruby_required }}
+          VALIDATE_SDK_RUST_RESULT: ${{ needs.validate-sdk-rust.result }}
+          VALIDATE_SDK_RUST_REQUIRED: ${{ needs.test.outputs.sdk_rust_required }}
+        run: |
+          set -euo pipefail
+          if [[ "$TEST_RESULT" != success ]]; then
+            echo '::error::Required general CI did not succeed.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_CLI_REQUIRED" == true && "$VALIDATE_CLI_RESULT" != success ]]; then
+            echo '::error::Required validate-cli failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_CPP_REQUIRED" == true && "$VALIDATE_SDK_CPP_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-cpp failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_GO_REQUIRED" == true && "$VALIDATE_SDK_GO_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-go failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_JAVA_REQUIRED" == true && "$VALIDATE_SDK_JAVA_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-java failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_NODE_REQUIRED" == true && "$VALIDATE_SDK_NODE_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-node failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_PHP_REQUIRED" == true && "$VALIDATE_SDK_PHP_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-php failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_PYTHON_REQUIRED" == true && "$VALIDATE_SDK_PYTHON_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-python failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_RUBY_REQUIRED" == true && "$VALIDATE_SDK_RUBY_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-ruby failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_RUST_REQUIRED" == true && "$VALIDATE_SDK_RUST_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-rust failed or was skipped.'
+            exit 1
+          fi
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/release/production-dependency-gate|refs/heads/feature/ops-console-resilience|refs/heads/coder/production-tested-image-candidate)
+              if [[ "$BACKEND_REQUIRED" != true || "$FRONTEND_REQUIRED" != true || "$INTEGRATION_REQUIRED" != true || "$FRONTEND_RESULT" != success || "$INTEGRATION_RESULT" != success || "$AUDIT_RESULT" != success ]]; then
+                echo '::error::Required production validation was skipped or unsuccessful.'
+                exit 1
+              fi
+              ;;
+          esac
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -213,3 +368,141 @@ jobs:
 
       - name: Build and rehearse production isolation on disposable rootless engine
         run: bash scripts/ci/rootless-docker.sh production-isolation
+
+  docker:
+    permissions:
+      contents: read
+      packages: write
+    needs: [test, frontend, cross-stack, dependency-audit, validate-cli, validate-sdk-cpp, validate-sdk-go, validate-sdk-java, validate-sdk-node, validate-sdk-php, validate-sdk-python, validate-sdk-ruby, validate-sdk-rust]
+    # Neither pull request code nor the production Docker socket is used.
+    if: >-
+      !cancelled() &&
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 45
+    steps:
+      - name: Validate release receipt transport
+        env:
+          TRANSPORT: ${{ vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT }}
+        run: |
+          case "$TRANSPORT" in
+            ''|r2) ;;
+            *) echo '::error::Unknown production receipt transport.'; exit 1 ;;
+          esac
+
+      - name: Require successful release validation before building
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          BACKEND_REQUIRED: ${{ needs.test.outputs.backend_required }}
+          FRONTEND_REQUIRED: ${{ needs.test.outputs.frontend_required }}
+          INTEGRATION_REQUIRED: ${{ needs.test.outputs.integration_required }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          INTEGRATION_RESULT: ${{ needs.cross-stack.result }}
+          AUDIT_RESULT: ${{ needs.dependency-audit.result }}
+          VALIDATE_CLI_RESULT: ${{ needs.validate-cli.result }}
+          VALIDATE_CLI_REQUIRED: ${{ needs.test.outputs.cli_required }}
+          VALIDATE_SDK_CPP_RESULT: ${{ needs.validate-sdk-cpp.result }}
+          VALIDATE_SDK_CPP_REQUIRED: ${{ needs.test.outputs.sdk_cpp_required }}
+          VALIDATE_SDK_GO_RESULT: ${{ needs.validate-sdk-go.result }}
+          VALIDATE_SDK_GO_REQUIRED: ${{ needs.test.outputs.sdk_go_required }}
+          VALIDATE_SDK_JAVA_RESULT: ${{ needs.validate-sdk-java.result }}
+          VALIDATE_SDK_JAVA_REQUIRED: ${{ needs.test.outputs.sdk_java_required }}
+          VALIDATE_SDK_NODE_RESULT: ${{ needs.validate-sdk-node.result }}
+          VALIDATE_SDK_NODE_REQUIRED: ${{ needs.test.outputs.sdk_node_required }}
+          VALIDATE_SDK_PHP_RESULT: ${{ needs.validate-sdk-php.result }}
+          VALIDATE_SDK_PHP_REQUIRED: ${{ needs.test.outputs.sdk_php_required }}
+          VALIDATE_SDK_PYTHON_RESULT: ${{ needs.validate-sdk-python.result }}
+          VALIDATE_SDK_PYTHON_REQUIRED: ${{ needs.test.outputs.sdk_python_required }}
+          VALIDATE_SDK_RUBY_RESULT: ${{ needs.validate-sdk-ruby.result }}
+          VALIDATE_SDK_RUBY_REQUIRED: ${{ needs.test.outputs.sdk_ruby_required }}
+          VALIDATE_SDK_RUST_RESULT: ${{ needs.validate-sdk-rust.result }}
+          VALIDATE_SDK_RUST_REQUIRED: ${{ needs.test.outputs.sdk_rust_required }}
+        run: |
+          set -euo pipefail
+          if [[ "$TEST_RESULT" != success ]]; then
+            echo '::error::Required general CI did not succeed.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_CLI_REQUIRED" == true && "$VALIDATE_CLI_RESULT" != success ]]; then
+            echo '::error::Required validate-cli failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_CPP_REQUIRED" == true && "$VALIDATE_SDK_CPP_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-cpp failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_GO_REQUIRED" == true && "$VALIDATE_SDK_GO_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-go failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_JAVA_REQUIRED" == true && "$VALIDATE_SDK_JAVA_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-java failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_NODE_REQUIRED" == true && "$VALIDATE_SDK_NODE_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-node failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_PHP_REQUIRED" == true && "$VALIDATE_SDK_PHP_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-php failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_PYTHON_REQUIRED" == true && "$VALIDATE_SDK_PYTHON_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-python failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_RUBY_REQUIRED" == true && "$VALIDATE_SDK_RUBY_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-ruby failed or was skipped.'
+            exit 1
+          fi
+          if [[ "$VALIDATE_SDK_RUST_REQUIRED" == true && "$VALIDATE_SDK_RUST_RESULT" != success ]]; then
+            echo '::error::Required validate-sdk-rust failed or was skipped.'
+            exit 1
+          fi
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/release/production-dependency-gate|refs/heads/feature/ops-console-resilience|refs/heads/coder/production-tested-image-candidate)
+              if [[ "$BACKEND_REQUIRED" != true || "$FRONTEND_REQUIRED" != true || "$INTEGRATION_REQUIRED" != true || "$FRONTEND_RESULT" != success || "$INTEGRATION_RESULT" != success || "$AUDIT_RESULT" != success ]]; then
+                echo '::error::Required production validation was skipped or unsuccessful.'
+                exit 1
+              fi
+              ;;
+          esac
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Verify rootless builder script syntax
+        run: bash -n scripts/ci/rootless-docker.sh
+
+      - name: Build and rehearse production isolation on disposable rootless engine
+        env:
+          HOOKSTRIDE_PROD_IMAGE_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
+        run: |
+          rm -f "$RUNNER_TEMP/hookstride-production-candidate.json"
+          bash scripts/ci/rootless-docker.sh production-isolation
+
+      - name: Provision verified AWS CLI v2 for release receipt
+        if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == 'r2'
+        run: bash scripts/ci/setup-r2-aws-cli.sh
+
+      - name: Publish exact tested production candidate receipt to R2
+        if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == 'r2'
+        env:
+          HOOKSTRIDE_RELEASE_R2_ENDPOINT: ${{ vars.HOOKSTRIDE_RELEASE_R2_ENDPOINT }}
+          HOOKSTRIDE_RELEASE_R2_BUCKET: ${{ vars.HOOKSTRIDE_RELEASE_R2_BUCKET }}
+          HOOKSTRIDE_RELEASE_R2_WRITE_ACCESS_KEY_ID: ${{ secrets.HOOKSTRIDE_RELEASE_R2_WRITE_ACCESS_KEY_ID }}
+          HOOKSTRIDE_RELEASE_R2_WRITE_SECRET_ACCESS_KEY: ${{ secrets.HOOKSTRIDE_RELEASE_R2_WRITE_SECRET_ACCESS_KEY }}
+        run: python3 scripts/ops/production_receipt_r2.py
+
+      - name: Upload exact tested production candidate digest
+        if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hookstride-production-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hookstride-production-candidate.json
+          if-no-files-found: error
+          retention-days: 14

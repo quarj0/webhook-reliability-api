@@ -1,17 +1,14 @@
 name: Hookstride Rust SDK checks
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - "sdk/rust/**"
-      - ".github/workflows/hookstride-rust-sdk-ci.yml"
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-package-sdk_rust-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

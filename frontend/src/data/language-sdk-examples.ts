@@ -16,7 +16,7 @@ export const languageSdkExamples = [
     "id": "go",
     "name": "Go",
     "runtime": "Go 1.23+",
-    "code": "import (\n    \"context\"\n    \"os\"\n\n    hookstride \"github.com/quarj0/webhook-reliability-api/sdk/go\"\n)\n\nclient, err := hookstride.New(hookstride.Config{\n    APIKey: os.Getenv(\"HOOKSTRIDE_API_KEY\"),\n})\nif err != nil {\n    return err\n}\nresult, err := client.SendEvent(context.Background(), hookstride.EventInput{\n    Endpoint:       os.Getenv(\"HOOKSTRIDE_DESTINATION_ID\"),\n    EventType:      \"order.paid\",\n    Payload:        map[string]string{\"order_id\": \"123\"},\n    IdempotencyKey: \"order-123-paid\",\n})\nif err != nil {\n    return err\n}\n// result.Event.ID identifies the accepted event. Created is false for a replay."
+    "code": "import (\n    \"context\"\n    \"os\"\n\n    hookstride \"github.com/quarj0/hookstride-sdks/sdk/go\"\n)\n\nclient, err := hookstride.New(hookstride.Config{\n    APIKey: os.Getenv(\"HOOKSTRIDE_API_KEY\"),\n})\nif err != nil {\n    return err\n}\nresult, err := client.SendEvent(context.Background(), hookstride.EventInput{\n    Endpoint:       os.Getenv(\"HOOKSTRIDE_DESTINATION_ID\"),\n    EventType:      \"order.paid\",\n    Payload:        map[string]string{\"order_id\": \"123\"},\n    IdempotencyKey: \"order-123-paid\",\n})\nif err != nil {\n    return err\n}\n// result.Event.ID identifies the accepted event. Created is false for a replay."
   },
   {
     "id": "php",
@@ -49,3 +49,87 @@ export const languageSdkExamples = [
     "code": "require \"hookstride\"\n\nclient = Hookstride::Client.new(api_key: ENV.fetch(\"HOOKSTRIDE_API_KEY\"))\nresult = client.send_event(\n  endpoint: \"DESTINATION_UUID\",\n  event_type: \"order.completed\",\n  payload: { order_id: \"order-42\" },\n  idempotency_key: \"order-42-completed\"\n)\nputs result.fetch(:event).fetch(\"id\")"
   }
 ] as const;
+
+// Setup mirrors the SDK guides in public source revision f469bf011418baf9665dbe0c3ae3a23089ad5999.
+export const languageSdkSetup = {
+  "python": {
+    "note": "Install from the SDK source into your application's Python environment. Run from the SDK checkout root.",
+    "commands": [
+      [
+        "Install from source",
+        "python -m pip install ./sdk/python"
+      ]
+    ]
+  },
+  "node": {
+    "note": "From your Node.js project, install the local package. Replace /absolute/path with your SDK checkout path. The package includes TypeScript types.",
+    "commands": [
+      [
+        "Install from source",
+        "npm install /absolute/path/to/hookstride-sdks/sdk/node"
+      ]
+    ]
+  },
+  "go": {
+    "note": "Run this in your application's Go module. If starting a new application, run go mod init first.",
+    "commands": [
+      [
+        "Install",
+        "go get github.com/quarj0/hookstride-sdks/sdk/go@v0.1.0"
+      ]
+    ]
+  },
+  "php": {
+    "note": "Enable cURL and install Composer. Run from the SDK checkout root, then save and run the example in sdk/php so it can load vendor/autoload.php.",
+    "commands": [
+      [
+        "Install from source",
+        "cd sdk/php\ncomposer install"
+      ]
+    ]
+  },
+  "java": {
+    "note": "Install the SDK into your local Maven repository from the SDK checkout root, then add this dependency inside your application's pom.xml.",
+    "commands": [
+      [
+        "Build and install locally",
+        "mvn -f sdk/java/pom.xml install"
+      ],
+      [
+        "Add to pom.xml",
+        "<dependency>\n  <groupId>com.hookstride</groupId>\n  <artifactId>hookstride-java</artifactId>\n  <version>0.1.0-SNAPSHOT</version>\n</dependency>"
+      ]
+    ]
+  },
+  "rust": {
+    "note": "Add the SDK as a local path dependency in your application's Cargo.toml. Replace /absolute/path with your SDK checkout path. Run the example inside an async function with a runtime such as Tokio.",
+    "commands": [
+      [
+        "Add to Cargo.toml",
+        "[dependencies]\nhookstride = { path = \"/absolute/path/to/hookstride-sdks/sdk/rust\" }\nserde_json = \"1\""
+      ]
+    ]
+  },
+  "cpp": {
+    "note": "Install the C++20 compiler, CMake 3.21+, libcurl 7.85+ with HTTPS, OpenSSL 3, and nlohmann/json 3.10+. Run these commands at the checkout root. Pass the installation directory to your application's CMAKE_PREFIX_PATH.",
+    "commands": [
+      [
+        "Build and install locally",
+        "cmake -S sdk/cpp -B build/hookstride-cpp -DCMAKE_BUILD_TYPE=Release\ncmake --build build/hookstride-cpp\ncmake --install build/hookstride-cpp --prefix \"$PWD/build/hookstride-cpp-install\""
+      ],
+      [
+        "Link from CMake",
+        "find_package(hookstride CONFIG REQUIRED)\ntarget_link_libraries(your_app PRIVATE hookstride::hookstride)"
+      ]
+    ]
+  },
+  "ruby": {
+    "note": "Build and install the gem from the SDK checkout root, then require it in your Ruby app.",
+    "commands": [
+      [
+        "Build and install locally",
+        "cd sdk/ruby\ngem build hookstride.gemspec\ngem install --local ./hookstride-0.1.0.pre.1.gem"
+      ]
+    ]
+  }
+} as const;
