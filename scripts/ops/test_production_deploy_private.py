@@ -8,7 +8,7 @@ from production_deploy_shadow import DOMAIN, NETWORKS
 HOST_CONFIG = {
     "RestartPolicy": {"Name": "unless-stopped"}, "ReadonlyRootfs": True,
     "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges"], "Memory": 512 * 1024 * 1024,
-    "PidsLimit": 200,
+    "PidsLimit": 200, "OomKillDisable": None,
 }
 
 
@@ -69,7 +69,7 @@ class PrivateRuntimeTests(unittest.TestCase):
             {"Id": "isolated", "Image": "imm",
              "Config": {"User": "app", "Labels": {MANAGED_LABEL: "true"}},
              "NetworkSettings": {"Networks": {"coolify": {}}}, "State": {"Running": False},
-             "HostConfig": HOST_CONFIG},
+             "HostConfig": {**HOST_CONFIG, "OomKillDisable": False}},
         ]
 
         def command(args, limit=30, fds=()):
@@ -122,13 +122,13 @@ class PrivateRuntimeTests(unittest.TestCase):
         active = {"slot": "hookstride-prod-private-candidate-aaaaaaa", "revision": "a" * 40}
         slot = "hookstride-prod-private-candidate-bbbbbbb"
         profiles = [
-            {"Config": {"User": "app"}, "HostConfig": HOST_CONFIG},
+            {"Config": {"User": ""}, "HostConfig": HOST_CONFIG},
             {"Id": "imm", "RepoDigests": [image], "Config": {
                 "Labels": {"org.opencontainers.image.revision": "b" * 40},
-                "User": "app", "WorkingDir": "/app",
+                "WorkingDir": "/app",
             }},
             {"Id": "isolated", "Image": "imm", "State": {"Running": True},
-             "Config": {"User": "app", "Labels": {MANAGED_LABEL: "true"}},
+             "Config": {"User": "", "Labels": {MANAGED_LABEL: "true"}},
              "NetworkSettings": {"Networks": dict.fromkeys(NETWORKS)},
              "HostConfig": HOST_CONFIG},
         ]

@@ -149,6 +149,12 @@ def _runtime_flags(profile):
     return flags
 
 
+def _host_settings(profile):
+    # Docker can report the default OOM policy as null after starting a
+    # container and false before starting it. Both keep OOM killing enabled.
+    return {**profile, "OomKillDisable": profile.get("OomKillDisable") or False}
+
+
 def stage_private(active, candidate, slot):
     """Prepare a pinned image. Never bind ports or create a worker."""
 
@@ -170,7 +176,7 @@ def stage_private(active, candidate, slot):
         image not in pinned.get("RepoDigests", [])
         or cfg.get("Labels", {}).get("org.opencontainers.image.revision") != revision
         or cfg.get("Entrypoint") not in (None, [])
-        or cfg.get("User") != container["Config"].get("User")
+        or (cfg.get("User") or "") != (container["Config"].get("User") or "")
         or cfg.get("WorkingDir") != "/app"
     ):
         raise ValueError("Published image does not match the production contract")
@@ -202,7 +208,7 @@ def stage_private(active, candidate, slot):
     if (
         prepared["Image"] != pinned["Id"] or not prepared["Id"]
         or prepared["Config"]["Labels"].get(MANAGED_LABEL) != "true"
-        or prepared["HostConfig"] != host_config
+        or _host_settings(prepared["HostConfig"]) != _host_settings(host_config)
         or prepared_config != expected_config
         or prepared_values != values or prepared_ca != ca
     ):
