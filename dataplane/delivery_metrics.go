@@ -26,6 +26,20 @@ type deliveryMetricsSnapshot struct {
 	Attempts deliveryAttemptMetrics `json:"attempts"`
 	Queue    deliveryQueueMetrics   `json:"queue"`
 	Notes    map[string]string      `json:"notes"`
+	Trend    deliveryMetricsTrend   `json:"trend"`
+}
+
+type deliveryMetricsTrend struct {
+	Interval string                  `json:"interval"`
+	Buckets  []deliveryMetricsBucket `json:"buckets"`
+}
+
+type deliveryMetricsBucket struct {
+	Start     time.Time `json:"start"`
+	Total     int64     `json:"total"`
+	Delivered int64     `json:"delivered"`
+	Failed    int64     `json:"failed"`
+	Pending   int64     `json:"pending"`
 }
 
 type deliveryMetricsWindow struct {
@@ -131,12 +145,16 @@ func (s postgresStore) projectDeliveryMetrics(ctx context.Context, project strin
 		&attempts.Total, &attempts.Succeeded, &attempts.WithReceiverResponse, &attempts.WithDueWait,
 		&attempts.MeanInternalPreDispatchMS, &attempts.MeanReceiverResponseMS, &attempts.MeanDueWaitMS,
 		&queue.Pending, &queue.DuePending, &queue.Delivering, &queue.ExpiredLeases,
-		&oldestPending, &oldestDue, &oldestExpired,
+		&oldestPending, &oldestDue, &oldestExpired, &snapshot.Trend.Buckets,
 	)
 	if err != nil {
 		return deliveryMetricsSnapshot{}, err
 	}
 
+	snapshot.Trend.Interval = "day"
+	if days == 1 {
+		snapshot.Trend.Interval = "hour"
+	}
 	snapshot.Window.Start = snapshot.Window.Start.UTC()
 	snapshot.Window.End = snapshot.Window.End.UTC()
 	if terminal := events.Delivered + events.Failed; terminal > 0 {

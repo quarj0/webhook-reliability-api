@@ -1,0 +1,49 @@
+name: Go analytics PostgreSQL regression
+on:
+  pull_request:
+    branches: [backend-dev, main]
+    paths:
+      - 'dataplane/delivery_metrics*'
+      - '.github/workflows/go-analytics-postgres.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-analytics-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analytics-postgres:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-analytics-only
+          POSTGRES_DB: hookstride_data_plane_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_data_plane_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Verify delivery cohorts, tenant isolation, and UTC buckets
+        working-directory: dataplane
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-analytics-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
+          go test -count=1 -timeout=90s -run '^TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort$' -v . | tee "${RUNNER_TEMP}/go-analytics.log"
+          grep -F -- '--- PASS: TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort' "${RUNNER_TEMP}/go-analytics.log"
