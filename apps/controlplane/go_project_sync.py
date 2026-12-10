@@ -33,6 +33,35 @@ class ProjectSyncConflict(Exception):
     pass
 
 
+def pilot_intake_allowance(project: Project) -> tuple[int | None, str | None]:
+    """Evaluate metering eligibility consistently before Shopify setup and configuration sync."""
+    if (
+        ProjectSubscription.objects.filter(project_id=project.pk)
+        .exclude(plan_code="free")
+        .exists()
+    ):
+        return None, "The Go pilot project has a paid plan."
+    siblings = Project.objects.filter(account_id=project.account_id).exclude(id=project.pk)
+    if siblings.filter(is_active=True).exists():
+        return None, "The Go pilot workspace has another active Django project."
+    # Deactivation preserves metering and paid entitlements. An unused
+    # archived project with only a Free record has neither.
+    if UsageMonthly.objects.filter(project__in=siblings, events_ingested__gt=0).exists():
+        return None, "An archived project in the Go pilot workspace has intake usage."
+    if ProjectSubscription.objects.filter(
+        project__in=siblings,
+    ).exclude(plan_code="free").exists():
+        return None, "An archived project in the Go pilot workspace has a paid plan."
+    if UsageMonthly.objects.filter(project_id=project.pk, events_ingested__gt=0).exists():
+        return None, "This project has Django intake usage. Use a new staging project."
+
+    limit = workspace_entitlement(project).monthly_limit
+    if limit is None:
+        return None, "The Go pilot requires a finite workspace quota."
+
+    return limit, None
+
+
 def read_configuration(
     project_id: UUID, delivery_key: bytes | None = None, inbound_key: bytes | None = None,
 ) -> IntakeConfiguration:
@@ -50,39 +79,9 @@ def read_configuration(
         if not project:
             return IntakeConfiguration(disabled_reason=PROJECT_UNAVAILABLE)
 
-        if (
-            ProjectSubscription.objects.filter(project_id=project_id)
-            .exclude(plan_code="free")
-            .exists()
-        ):
-            return IntakeConfiguration(disabled_reason="The Go pilot project has a paid plan.")
-        siblings = Project.objects.filter(account_id=project.account_id).exclude(id=project_id)
-        if siblings.filter(is_active=True).exists():
-            return IntakeConfiguration(
-                disabled_reason="The Go pilot workspace has another active Django project."
-            )
-        # Deactivation preserves metering and paid entitlements. An unused
-        # archived project with only a Free record has neither.
-        if UsageMonthly.objects.filter(project__in=siblings, events_ingested__gt=0).exists():
-            return IntakeConfiguration(
-                disabled_reason="An archived project in the Go pilot workspace has intake usage."
-            )
-        if ProjectSubscription.objects.filter(
-            project__in=siblings,
-        ).exclude(plan_code="free").exists():
-            return IntakeConfiguration(
-                disabled_reason="An archived project in the Go pilot workspace has a paid plan."
-            )
-        if UsageMonthly.objects.filter(project_id=project_id, events_ingested__gt=0).exists():
-            return IntakeConfiguration(
-                disabled_reason="This project has Django intake usage. Use a new staging project."
-            )
-
-        limit = workspace_entitlement(project).monthly_limit
+        limit, disabled_reason = pilot_intake_allowance(project)
         if limit is None:
-            return IntakeConfiguration(
-                disabled_reason="The Go pilot requires a finite workspace quota."
-            )
+            return IntakeConfiguration(disabled_reason=disabled_reason)
 
         keys = (
             APIKey.objects.filter(project_id=project_id, is_active=True, revoked_at__isnull=True)
