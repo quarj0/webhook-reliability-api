@@ -30,6 +30,8 @@ test("only use a confirmed HTTPS origin with its supported optional Go prefix", 
   assert.equal(safeIngestOrigin("http://incoming.example.test"), undefined);
   assert.equal(safeIngestOrigin("https://other.test@incoming.example.test/go"), undefined);
   assert.equal(safeIngestOrigin("https://incoming.example.test:8000/go"), undefined);
+  assert.equal(safeIngestOrigin("https://127.0.0.1:8766/", true), "https://127.0.0.1:8766");
+  assert.equal(safeIngestOrigin("https://127.0.0.1:8766/wrong", true), undefined);
   assert.equal(safeIngestOrigin("https://incoming.example.test/random/path"), undefined);
   assert.equal(safeIngestOrigin("https://incoming.example.test/go?token=example"), undefined);
 });

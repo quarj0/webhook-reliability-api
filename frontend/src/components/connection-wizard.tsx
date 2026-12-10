@@ -37,12 +37,15 @@ export function ConnectionWizard(props: Props) {
   const projectRoot = "/dashboard/projects/" + projectId;
   const incoming = projectRoot + "/incoming";
   const marker = "hookstride:incoming-create-pending:" + projectId;
+  const destinationMarker = "hookstride:destination-create-pending:" + projectId;
   const [step, setStep] = useState(1);
   const [provider, setProvider] = useState<WizardProvider>("custom");
   const [name, setName] = useState("");
   const [secret, setSecret] = useState("");
   const [destination, setDestination] = useState<Destination>();
   const [showDestinationForm, setShowDestinationForm] = useState(false);
+  const [destinationWrite, setDestinationWrite] = useState<"idle" | "pending" | "unconfirmed">("idle");
+  const destinationPending = useRef(false);
   const [destinationSecret, setDestinationSecret] = useState("");
   const [created, setCreated] = useState<Created>();
   const [sourceSecret, setSourceSecret] = useState("");
@@ -65,9 +68,40 @@ export function ConnectionWizard(props: Props) {
     } catch {
       setRestore(true);
     }
+    try {
+      if (sessionStorage.getItem(destinationMarker)) setDestinationWrite("unconfirmed");
+    } catch {
+      setDestinationWrite("unconfirmed");
+    }
     setChecked(true);
     return () => monitorRequest.current?.abort();
-  }, [marker]);
+  }, [marker, destinationMarker]);
+
+  function beginDestinationCreate() {
+    if (!checked || destinationPending.current || destinationWrite !== "idle") return false;
+    try {
+      if (sessionStorage.getItem(destinationMarker)) throw new Error("pending");
+      sessionStorage.setItem(destinationMarker, "pending");
+    } catch {
+      setDestinationWrite("unconfirmed");
+      return false;
+    }
+    destinationPending.current = true;
+    setDestinationWrite("pending");
+    return true;
+  }
+
+  function settleDestinationCreate(knownOutcome: boolean) {
+    destinationPending.current = false;
+    if (knownOutcome) {
+      try {
+        sessionStorage.removeItem(destinationMarker);
+        setDestinationWrite("idle");
+        return;
+      } catch { /* Keep the fail-closed state. */ }
+    }
+    setDestinationWrite("unconfirmed");
+  }
 
   function go(next: number) {
     setStep(next);
@@ -223,8 +257,11 @@ export function ConnectionWizard(props: Props) {
               <p>Choose an active HTTPS receiver in this project. Hookstride doesn’t send anything during setup.</p>
               <IncomingDestinationPicker projectId={projectId} initial={destinations} selected={destination} onSelect={setDestination}
                 label="Destination" placeholder="Select an active destination" />
-              {!showDestinationForm && (
-                <button type="button" className="workspace-button workspace-button-alt" onClick={() => setShowDestinationForm(true)}>
+              {destinationWrite === "unconfirmed" && (
+                <p role="alert">This tab cannot confirm whether the destination was created. <Link href={projectRoot + "/destinations"}>Review destinations</Link> before trying again. You can still select an existing destination.</p>
+              )}
+              {!showDestinationForm && destinationWrite !== "unconfirmed" && (
+                <button type="button" className="workspace-button workspace-button-alt" disabled={!checked || destinationWrite !== "idle"} onClick={() => setShowDestinationForm(true)}>
                   Add a destination
                 </button>
               )}
@@ -232,7 +269,9 @@ export function ConnectionWizard(props: Props) {
                 <DestinationCreateForm projectId={projectId} reachabilityAvailable={props.reachabilityAvailable}
                   reachabilityRequired={props.reachabilityRequired} atomicContractAvailable={props.atomicContractAvailable}
                   transformationsAvailable={props.transformationsAvailable}
-                  onCancel={() => setShowDestinationForm(false)}
+                  beginCreate={beginDestinationCreate} onCreateSettled={settleDestinationCreate}
+                  interactionLocked={destinationWrite === "unconfirmed"}
+                  onCancel={() => { if (!destinationPending.current) setShowDestinationForm(false); }}
                   onCreated={(newDestination, signingSecret) => {
                     if (newDestination.is_active) setDestination(newDestination);
                     setDestinationSecret(signingSecret);
@@ -240,7 +279,8 @@ export function ConnectionWizard(props: Props) {
                   }} />
               )}
               <div className={styles.actions}>
-                <button type="button" className="workspace-button workspace-button-alt" onClick={() => go(1)}>Back</button>
+                <button type="button" className="workspace-button workspace-button-alt" disabled={destinationWrite === "pending"}
+                  onClick={() => { if (!destinationPending.current) { setShowDestinationForm(false); go(1); } }}>Back</button>
                 <button type="button" className="workspace-button" disabled={!destination?.is_active || showDestinationForm || Boolean(destinationSecret)}
                   onClick={() => go(3)}>Continue to routing</button>
               </div>

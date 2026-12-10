@@ -14,12 +14,12 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const uuid = (value: unknown): value is string =>
   typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 
-export function safeIngestOrigin(value: unknown): string | undefined {
+export function safeIngestOrigin(value: unknown, allowConfiguredPort = false): string | undefined {
   if (typeof value !== "string" || !value) return;
   try {
     const url = new URL(value);
     if (url.protocol === "https:" && url.hostname && !url.username &&
-      !url.password && !url.port && !url.search && !url.hash &&
+      !url.password && (!url.port || allowConfiguredPort) && !url.search && !url.hash &&
       ["/", "/go", "/go/"].includes(url.pathname)) {
       return url.origin + (url.pathname.startsWith("/go") ? "/go" : "");
     }

@@ -65,7 +65,7 @@ export default async function NewConnectionPage({ params }: {
           goCustom={sourceList.go_custom_enabled === true}
           sourceCapacity={readIngressCapacity(sourceList)}
           routeCapacity={readIngressCapacity(routes)}
-          legacyIngestOrigin={safeIngestOrigin(process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN)}
+          legacyIngestOrigin={safeIngestOrigin(process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN, true)}
           reachabilityAvailable={reachability?.available}
           reachabilityRequired={reachability?.required}
           atomicContractAvailable={project.atomic_destination_contract === true}

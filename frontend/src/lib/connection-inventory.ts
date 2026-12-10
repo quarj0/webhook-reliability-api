@@ -38,8 +38,9 @@ export function inventoryWebhookUrl(source: IncomingSource, defaultOrigin: strin
   if (!inventoryUuid.test(source.id) || !value) return null;
   try {
     const origin = new URL(value);
-    if (origin.protocol !== "https:" || origin.username || origin.password) return null;
-    return new URL("/ingest/v1/" + source.id + "/", origin).href;
+    if (origin.protocol !== "https:" || origin.username || origin.password || origin.search || origin.hash ||
+      !["/", "/go", "/go/"].includes(origin.pathname)) return null;
+    return origin.origin + (origin.pathname.startsWith("/go") ? "/go" : "") + "/ingest/v1/" + source.id + "/";
   } catch {
     return null;
   }

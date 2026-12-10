@@ -714,6 +714,31 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(wizardProviders.getByRole("radio", { name: /Shopify/ })).toBeDisabled();
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
   await page.getByRole("button", { name: "Continue to destination" }).click();
+  const wizardDestinationApi = "**/api/projects/" + projectId + "/destinations";
+  let wizardDestinationPosts = 0;
+  await page.route(probeRoute, (route) => route.fulfill({ json: { reachable: true } }));
+  await page.route(wizardDestinationApi, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    wizardDestinationPosts++;
+    // Simulate an ambiguous gateway response, with no second fixture write.
+    return route.fulfill({ status: 502, json: { detail: "Response not available" } });
+  });
+  await page.getByRole("button", { name: "Add a destination", exact: true }).click();
+  const destinationForm = page.getByRole("region", { name: "Add a destination" });
+  await destinationForm.getByRole("textbox", { name: "Destination name" }).fill("Unconfirmed receiver");
+  await destinationForm.getByRole("textbox", { name: "HTTPS webhook URL" }).fill("https://webhook.example.com/uncertain");
+  await destinationForm.getByRole("button", { name: /Add destination/ }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "This tab cannot confirm whether the destination was created" })).toBeVisible();
+  await destinationForm.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("button", { name: "Add a destination", exact: true })).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
+  await page.getByRole("button", { name: "Continue to destination" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "This tab cannot confirm whether the destination was created" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a destination", exact: true })).toHaveCount(0);
+  expect(wizardDestinationPosts).toBe(1);
+  await page.unroute(wizardDestinationApi);
+  await page.unroute(probeRoute);
   await page.getByRole("combobox", { name: "Destination", exact: true })
     .selectOption({ label: "CI Receiver" });
   await page.getByRole("button", { name: "Continue to routing" }).click();

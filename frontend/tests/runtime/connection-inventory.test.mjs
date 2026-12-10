@@ -35,6 +35,11 @@ test("a missing verified runtime URL is unavailable, not guessed", () => {
   assert.equal(inventoryWebhookUrl({ ...sourceRow, provider: "shopify" }, "https://ingest.example.test"), null);
   assert.equal(inventoryWebhookUrl({ ...sourceRow, runtime: "go" }, "https://ingest.example.test"), null);
   assert.equal(inventoryWebhookUrl({ ...sourceRow, runtime: "go", ingest_origin: "https://go.example.test" }, ""), "https://go.example.test/ingest/v1/" + id + "/");
+  for (const prefix of ["/go", "/go/"]) {
+    assert.equal(inventoryWebhookUrl({ ...sourceRow, runtime: "go", ingest_origin: "https://go.example.test" + prefix }, ""),
+      "https://go.example.test/go/ingest/v1/" + id + "/");
+  }
+  assert.equal(inventoryWebhookUrl({ ...sourceRow, ingest_origin: "https://go.example.test/go?unexpected=1" }, ""), null);
   assert.equal(inventoryWebhookUrl(sourceRow, "http://ingest.example.test"), null);
   assert.equal(inventoryWebhookUrl({ ...sourceRow, id: "../key" }, "https://ingest.example.test"), null);
 });
