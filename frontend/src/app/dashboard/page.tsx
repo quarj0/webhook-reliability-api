@@ -143,9 +143,12 @@ export default async function DashboardPage({ searchParams }: {
                       <i aria-hidden="true" />
                       {project.is_active ? "Active" : "Paused"}
                     </span>
-                    <h2>{project.name}</h2>
+                    <h2>{selectedWorkspace ? project.name : project.account_name}</h2>
+                    <p className="hs-project-card-context">
+                      {selectedWorkspace ? "Workspace: " : "Project: "}
+                      <strong>{selectedWorkspace ? project.account_name : project.name}</strong>
+                    </p>
                     <p>
-                      {project.account_name} ·{" "}
                       {titleCase(project.role, "Member")} ·{" "}
                       Project plan: {titleCase(project.subscription?.plan_code, "Unconfigured")}
                     </p>

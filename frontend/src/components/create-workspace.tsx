@@ -68,7 +68,10 @@ export function CreateWorkspace() {
     <details className="workspace-card mb-4" id="new-workspace">
       <summary>New workspace</summary>
       <form onSubmit={submit}>
-        <p className="workspace-muted">Starts on Free with its own projects, members and billing.</p>
+        <p className="workspace-muted">
+          Your workspace starts on Free and includes a starter project named{" "}
+          <strong>Default</strong>. The name you enter is for the workspace.
+        </p>
         <label className="workspace-field">
           <span>Workspace name</span>
           <input
