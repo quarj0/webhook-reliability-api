@@ -323,15 +323,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker) actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Classify the trusted push tree diff
-        id: classify
-        run: python3 scripts/ci/classify-staging-deploy.py
-; then
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
             echo "::error::CI runner cannot have sudo or Docker-group privileges."
             exit 1
           fi
