@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -142,6 +143,10 @@ class ControlProjectSerializer(serializers.ModelSerializer):
     account_name = serializers.CharField(source="account.name", read_only=True)
     role = serializers.SerializerMethodField()
     subscription = ProjectSubscriptionSerializer(read_only=True)
+    # Old dashboard builds treat this field as "require a passing check".
+    destination_reachability = serializers.BooleanField(read_only=True, default=False)
+    destination_live_url_check = serializers.SerializerMethodField()
+    destination_reachability_required = serializers.BooleanField(read_only=True, default=False)
 
     class Meta:
         model = Project
@@ -155,8 +160,14 @@ class ControlProjectSerializer(serializers.ModelSerializer):
             "account_name",
             "role",
             "subscription",
+            "destination_reachability",
+            "destination_live_url_check",
+            "destination_reachability_required",
             "created_at",
         ]
+
+    def get_destination_live_url_check(self, obj: Project) -> bool:
+        return bool(settings.WEBHOOK_EGRESS_PROXY)
 
     def get_role(self, obj: Project) -> str | None:
         role_map = self.context.get("role_map", {})

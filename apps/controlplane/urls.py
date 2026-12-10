@@ -14,6 +14,7 @@ from apps.destinations.api_views import (
     DestinationRotateSecretView,
 )
 from apps.destinations.payload_preview import DeliveryPayloadPreviewView
+from apps.destinations.reachability import DestinationProbeView
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectDeliveryWindowMetricsView,
@@ -251,6 +252,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/",
         DestinationListView.as_view(),
         name="control-destination-list",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/reachability/",
+        DestinationProbeView.as_view(),
+        name="control-destination-reachability",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/",
