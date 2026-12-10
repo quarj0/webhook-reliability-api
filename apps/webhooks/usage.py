@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models, transaction
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -8,6 +9,7 @@ from apps.billing.team_periods import charge_team_periods, period_balances, peri
 from apps.billing.workspace_entitlements import flex_credits, lock_workspace, workspace_entitlement
 from apps.events.delivery_plane import require_django_delivery
 
+from .free_allowance import allowance_owner, lock_free_pool
 from .models import Project, UsageMonthly
 
 
@@ -15,10 +17,13 @@ class EventQuotaExceeded(APIException):
     status_code = 429
     default_code = "EVENT_QUOTA_EXCEEDED"
 
-    def __init__(self, quota: int):
+    def __init__(self, quota: int, *, shared_free=False):
         super().__init__(
             {
-                "detail": "The workspace has reached its event allowance.",
+                "detail": (
+                    "Your Free workspaces have reached their shared monthly event allowance."
+                    if shared_free else "The workspace has reached its event allowance."
+                ),
                 "code": self.default_code,
                 "quota": quota,
             }
@@ -63,6 +68,11 @@ def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
         project_id=project.pk, period_start=period,
     )
 
+    owner = allowance_owner(project.account_id) if entitlement.plan == "free" else None
+    pool = lock_free_pool(owner, period) if owner is not None else None
+    if pool is not None and pool.used + quantity > settings.CONTROL_DEFAULT_EVENT_QUOTA:
+        raise EventQuotaExceeded(settings.CONTROL_DEFAULT_EVENT_QUOTA, shared_free=True)
+
     monthly_charge = 0
     now = timezone.now()
     balances = period_balances(entitlement, now)
@@ -103,6 +113,9 @@ def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
     usage.monthly_plan_events = previous_monthly + monthly_charge
     usage.events_ingested += quantity
     usage.save(update_fields=["monthly_plan_events", "events_ingested", "updated_at"])
+    if pool is not None:
+        pool.used += monthly_charge
+        pool.save(update_fields=["used"])
     return usage
 
 

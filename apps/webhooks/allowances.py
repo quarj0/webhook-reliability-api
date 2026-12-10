@@ -8,6 +8,7 @@ from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.team_periods import period_balances, period_bounds
 from apps.billing.workspace_entitlements import flex_credits, workspace_entitlement
 
+from .free_allowance import free_pool_remaining
 from .models import UsageMonthly
 from .usage import current_period_start, workspace_monthly_used
 
@@ -30,6 +31,10 @@ def usage_snapshot(project, *, current=None):
     if monthly_team:
         monthly_available_used += calendar_team_escrow([row.pk for row in monthly_team], period)
     remaining = None if credits_only or limit is None else max(0, limit - monthly_available_used)
+    if entitlement.plan == "free" and remaining is not None:
+        pooled = free_pool_remaining(project.account_id, period)
+        if pooled is not None:
+            remaining = min(remaining, pooled)
     if balances:
         undated = [row.project.monthly_event_quota for row in monthly_team]
         if limit is not None:
