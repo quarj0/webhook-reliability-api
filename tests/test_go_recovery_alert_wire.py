@@ -17,6 +17,7 @@ from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
 
 from apps.alerts.channels import seal_channel
+from apps.alerts.fanout_worker import _authorize
 from apps.alerts.models import (
     AlertChannelDelivery,
     FailureAlertOutbox,
@@ -194,3 +195,51 @@ class GoRecoveryAlertWireTests(TestCase):
             email.assert_not_called()
             webhook.assert_not_called()
         self.assertFalse(RecoveryAlertOutbox.objects.exists())
+
+    def test_expired_fanout_claim_cannot_send_before_reclaim(self):
+        connected = self.client.put(self.url, {"enabled": True}, format="json")
+        self.assertEqual(connected.status_code, 200, connected.data)
+        first_observation = parse_datetime(self.feed["results"][0]["observed_at"])
+        RecoveryAlertPreference.objects.filter(project=self.project).update(
+            enabled_at=first_observation - timedelta(seconds=1),
+        )
+        ProjectAlertPolicy.objects.update_or_create(
+            project=self.project, defaults={"included_per_hour": 3},
+        )
+        ProjectAlertChannelMode.objects.create(project=self.project)
+        ProjectAlertChannel.objects.create(
+            project=self.project, owner=self.owner, kind="email", enabled=True,
+        )
+        with patch("apps.alerts.recovery_tasks.go_history._read", return_value=self.feed):
+            reconcile_recovery_alerts()
+        recovery = RecoveryAlertOutbox.objects.get(kind="delivery_recovered")
+        child = AlertChannelDelivery.objects.get(recovery=recovery, channel_kind="email")
+        scoped_delivery_ids = []
+
+        def expire_after_authorization(delivery, parent):
+            channel = _authorize(delivery, parent)
+            if delivery.pk == child.pk and delivery.lease_id is not None:
+                scoped_delivery_ids.append(delivery.pk)
+                AlertChannelDelivery.objects.filter(pk=delivery.pk).update(
+                    lease_until=timezone.now() - timedelta(seconds=1),
+                )
+            return channel
+
+        with patch("apps.alerts.recovery_tasks.send_recovery_email") as email:
+            with patch(
+                "apps.alerts.fanout_worker._authorize",
+                side_effect=expire_after_authorization,
+            ):
+                deliver_recovery_alerts()
+            self.assertEqual(scoped_delivery_ids, [child.pk])
+            self.assertNotIn(recovery.pk, [c.args[0].pk for c in email.call_args_list])
+            child.refresh_from_db()
+            self.assertEqual((child.status, child.attempts), (Status.SENDING, 1))
+
+            deliver_recovery_alerts()
+            deliver_recovery_alerts()
+            self.assertEqual(
+                [c.args[0].pk for c in email.call_args_list].count(recovery.pk), 1,
+            )
+        child.refresh_from_db()
+        self.assertEqual((child.status, child.attempts), (Status.SENT, 2))
