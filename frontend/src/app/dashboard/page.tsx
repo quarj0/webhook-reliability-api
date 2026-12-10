@@ -73,20 +73,29 @@ export default async function DashboardPage({ searchParams }: {
       dashboardProfile(token),
     ]);
     unauthorized = response.status === 401 || profile.status === 401;
-    if (!response.data || !profile.data) loadError = true;
+    if (!response.data || !Array.isArray(profile.data?.memberships)) loadError = true;
     else {
       projects = response.data;
-      memberships = profile.data.memberships ?? [];
+      memberships = profile.data.memberships;
     }
   } catch {
     loadError = true;
   }
   if (unauthorized) redirect("/login");
+  const needsFirstWorkspace = memberships.length === 0 && projects.length === 0;
   const { workspace } = await searchParams;
   const selectedWorkspace = memberships.find(member => member.account_id === workspace);
   const visibleProjects = selectedWorkspace
     ? projects.filter(project => project.account_id === selectedWorkspace.account_id)
     : projects;
+  // Existing settings use a project route to authorize access. Only link a
+  // project from the selected workspace with the same permissions as the route.
+  const teamProject = selectedWorkspace && ["owner", "admin"].includes(selectedWorkspace.role)
+    ? visibleProjects.find(project => ["owner", "admin"].includes(project.role ?? ""))
+    : undefined;
+  const billingProject = selectedWorkspace?.role === "owner"
+    ? visibleProjects.find(project => project.role === "owner")
+    : undefined;
   const scopedMemberships = selectedWorkspace ? [selectedWorkspace] : memberships;
   const managedWorkspaces = scopedMemberships.filter((member) =>
     ["owner", "admin"].includes(member.role),
@@ -102,27 +111,55 @@ export default async function DashboardPage({ searchParams }: {
         <div className="setup-section">
           <div className="section-line">
             <div>
-              <h1>Projects</h1>
+              <h1>{selectedWorkspace ? selectedWorkspace.account_name : "Projects"}</h1>
+              <p className="workspace-muted">
+                {selectedWorkspace
+                  ? "Viewing projects in this workspace."
+                  : needsFirstWorkspace
+                    ? "Create a workspace to get started."
+                    : "Viewing projects across all your workspaces."}
+              </p>
               <p className="section-description">
                 Each project keeps its own API keys, destinations and delivery
                 logs.
               </p>
             </div>
+            {availableWorkspaces.length > 0 && (
+              <a className="workspace-button" href="#new-project">Add project</a>
+            )}
           </div>
-          <CreateWorkspace />
-          {memberships.length > 1 && (
-            <nav aria-label="Workspaces" className="workspace-actions mb-4">
-              <Link href="/dashboard" aria-current={selectedWorkspace ? undefined : "page"}>All workspaces</Link>
-              {memberships.map(member => (
-                <Link key={member.account_id}
-                  href={"/dashboard?workspace=" + encodeURIComponent(member.account_id)}
-                  aria-current={member === selectedWorkspace ? "page" : undefined}>
-                  {member.account_name}
-                </Link>
-              ))}
+          {memberships.length > 0 && (
+            <nav aria-labelledby="workspace-switcher-label" className="hs-workspace-switcher mb-4">
+              <h2 id="workspace-switcher-label">Switch workspace</h2>
+              <ul className="workspace-actions">
+                <li>
+                  <Link href="/dashboard" aria-current={selectedWorkspace ? undefined : "page"}>All workspaces</Link>
+                </li>
+                {memberships.map(member => (
+                  <li key={member.account_id}>
+                    <Link
+                      href={"/dashboard?workspace=" + encodeURIComponent(member.account_id)}
+                      aria-current={member === selectedWorkspace ? "page" : undefined}
+                    >
+                      {member.account_name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
             </nav>
           )}
-          {visibleProjects.length === 0 ? (
+          {(teamProject || billingProject) && (
+            <section className="hs-workspace-switcher mb-4" aria-labelledby="workspace-settings-label">
+              <h2 id="workspace-settings-label">Workspace settings</h2>
+              <div className="workspace-actions">
+                {teamProject && <Link href={"/dashboard/projects/" + teamProject.id + "/team"}>Members and invitations</Link>}
+                {billingProject && <Link href={"/dashboard/projects/" + billingProject.id + "/billing"}>Billing and plan</Link>}
+              </div>
+            </section>
+          )}
+          {needsFirstWorkspace ? (
+            <CreateWorkspace initial />
+          ) : visibleProjects.length === 0 ? (
             <div className="workspace-card">
               <Boxes size={25} />
               <h3>No accessible projects yet</h3>
@@ -143,9 +180,12 @@ export default async function DashboardPage({ searchParams }: {
                       <i aria-hidden="true" />
                       {project.is_active ? "Active" : "Paused"}
                     </span>
-                    <h2>{project.name}</h2>
+                    <h2>{selectedWorkspace ? project.name : project.account_name}</h2>
+                    <p className="hs-project-card-context">
+                      {selectedWorkspace ? "Workspace: " : "Project: "}
+                      <strong>{selectedWorkspace ? project.account_name : project.name}</strong>
+                    </p>
                     <p>
-                      {project.account_name} ·{" "}
                       {titleCase(project.role, "Member")} ·{" "}
                       Project plan: {titleCase(project.subscription?.plan_code, "Unconfigured")}
                     </p>
@@ -177,13 +217,17 @@ export default async function DashboardPage({ searchParams }: {
           Projects could not be loaded. The backend may be unavailable.
         </p>
       )}
-      {!loadError && (
+      {!loadError && memberships.length > 0 && (
         <section className="setup-section" id="new-project">
           <div className="section-line">
             <div>
               <h2>
                 {visibleProjects.length ? "Add another project" : "Create a project"}
               </h2>
+              <p className="section-description">
+                Use a workspace you already have. You don’t need to create a new
+                workspace to add another project.
+              </p>
             </div>
           </div>
           {managedWorkspaces.some(member => parseProjectAllowance(member.project_allowance)) && (
@@ -207,6 +251,11 @@ export default async function DashboardPage({ searchParams }: {
               </p>
             )
           )}
+        </section>
+      )}
+      {!loadError && memberships.length > 0 && (
+        <section className="setup-section" aria-label="Create another workspace">
+          <CreateWorkspace />
         </section>
       )}
     </div>

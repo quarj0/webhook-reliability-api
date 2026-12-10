@@ -16,7 +16,9 @@ export function WorkspaceTitle({ projects }: { projects: Project[] }) {
     : undefined;
   return project ? (
     <>
-      <Link href="/dashboard">Projects</Link>
+      <Link href={"/dashboard?workspace=" + encodeURIComponent(project.account_id)}>
+        {project.account_name}
+      </Link>
       <ChevronRight size={14} aria-hidden="true" />
       <strong>{project.name}</strong>
     </>

@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Request } from "@playwright/test";
 import { pasteCode } from "../helpers/paste-code";
 
 function codeFor(secret: string): string {
@@ -120,16 +120,42 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     Date.now() / 1000 + 12 * 60 * 60 + 60,
   );
 
-  // Create projects using the dashboard, never through Support chat.
+  // Project creation must reuse the workspace established by onboarding.
+  const initialSwitcher = page.getByRole("navigation", { name: "Switch workspace" });
+  await expect(page.getByRole("region", { name: "Create your first workspace" })).toHaveCount(0);
+  const originalWorkspaces = await initialSwitcher.getByRole("link").allTextContents();
+  expect(originalWorkspaces).toEqual(["All workspaces", "Integration Workspace"]);
+  await initialSwitcher.getByRole("link", { name: "Integration Workspace" }).click();
+  await expect(initialSwitcher.getByRole("link", { name: "Integration Workspace" })).toHaveAttribute("aria-current", "page");
+  const optionalWorkspace = page.locator("details#new-workspace");
+  await expect(optionalWorkspace.getByText("Create another workspace", { exact: true })).toBeVisible();
+  await expect(optionalWorkspace.getByRole("textbox", { name: "Workspace name" })).toBeHidden();
+  await page.getByRole("link", { name: "Add project", exact: true }).click();
   const create = page.getByRole("region", { name: "Create project" });
   if (!(await create.isVisible())) {
     await page.getByText("Create a project", { exact: true }).click();
   }
+  await expect(page.getByText(/don’t need to create a new workspace to add another project/)).toBeVisible();
+  const workspaceId = await create.getByRole("combobox", { name: "Workspace", exact: true }).inputValue();
   await create.getByLabel("Project name").fill(longProject);
+  const workspaceWrites: string[] = [];
+  const trackWorkspaceWrite = (request: Request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/control/workspaces") {
+      workspaceWrites.push(request.url());
+    }
+  };
+  page.on("request", trackWorkspaceWrite);
+  const projectCreated = page.waitForRequest(request =>
+    request.method() === "POST" && new URL(request.url()).pathname === "/api/control/projects");
   await create.getByRole("button", { name: /Create project/ }).click();
+  expect((await projectCreated).postDataJSON()).toEqual({ account_id: workspaceId, name: longProject });
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
+  expect(workspaceWrites).toEqual([]);
+  page.off("request", trackWorkspaceWrite);
   await expect(page.getByRole("heading", { name: longProject })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
+  await expect(page.locator(".hs-console-context").getByRole("link", { name: "Integration Workspace" }))
+    .toHaveAttribute("href", "/dashboard?workspace=" + encodeURIComponent(workspaceId));
   await expect(
     page.getByRole("heading", { name: "Delivery health" }),
   ).toBeVisible();
@@ -199,17 +225,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
           theme +
           " " +
           (await page.evaluate(() =>
-            Array.from(document.querySelectorAll("main *"))
-              .filter((n) => n.getBoundingClientRect().right > innerWidth + 3)
-              .slice(-20)
-              .map(
-                (n) =>
-                  n.tagName +
-                  "." +
-                  n.className +
-                  ":" +
-                  Math.round(n.getBoundingClientRect().width),
-              )
+            Array.from(document.querySelectorAll("body *"))
+              .filter((n) => {
+                if (!(n instanceof HTMLElement)) return false;
+                const box = n.getBoundingClientRect();
+                return box.width > 0 && box.height > 0 &&
+                  (box.right > innerWidth + 3 ||
+                    (n.clientWidth > 0 && n.scrollWidth > n.clientWidth + 3 && getComputedStyle(n).overflowX === "visible"));
+              })
+              .slice(0, 25)
+              .map((n) => n.tagName + "." + n.className +
+                ":right=" + Math.round(n.getBoundingClientRect().right) +
+                ",scroll=" + n.scrollWidth + "/" + n.clientWidth)
               .join(", "),
           )),
       ).toBeLessThanOrEqual(3);
@@ -1097,9 +1124,40 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     page.getByRole("dialog", { name: "Hookstride Support" }),
   ).not.toContainText(createdSource.id!);
 
+  // The real project and its long name are scoped by the existing Django
+  // fixture; the heading identifies the workspace without renaming the project.
+  await page.goto("/dashboard");
+  const projectCardLink = page.locator(`.hs-project-index .setup-step a[href="/dashboard/projects/${projectId}"]`);
+  await expect(projectCardLink.getByRole("heading", { name: "Integration Workspace", exact: true })).toBeVisible();
+  await expect(projectCardLink.locator(".hs-project-card-context")).toHaveText("Project: " + longProject);
+  for (const width of [320, 1366]) {
+    await page.setViewportSize({ width, height: 844 });
+    const overflow = await projectCardLink.locator(".hs-project-card-context")
+      .evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(overflow, "Project label overflow at " + width).toBeLessThanOrEqual(2);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const switcher = page.getByRole("navigation", { name: "Switch workspace" });
+  await expect(switcher.getByRole("link", { name: "All workspaces" })).toHaveAttribute("aria-current", "page");
+  expect(await switcher.getByRole("link").allTextContents()).toEqual(originalWorkspaces);
+  const workspaceLink = switcher.getByRole("link", { name: "Integration Workspace" });
+  await expect(workspaceLink).toHaveAttribute("href", "/dashboard?workspace=" + encodeURIComponent(workspaceId));
+  await workspaceLink.click();
+  await expect(workspaceLink).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: "Integration Workspace", level: 1 })).toBeVisible();
+  await expect(projectCardLink.getByRole("heading", { name: longProject, exact: true })).toBeVisible();
+  await expect(projectCardLink.locator(".hs-project-card-context")).toHaveText("Workspace: Integration Workspace");
+  const settings = page.getByRole("region", { name: "Workspace settings" });
+  await expect(settings.getByRole("link", { name: "Members and invitations" })).toHaveAttribute("href", /\/dashboard\/projects\/[a-f0-9-]{36}\/team$/i);
+  await expect(settings.getByRole("link", { name: "Billing and plan" })).toHaveAttribute("href", /\/dashboard\/projects\/[a-f0-9-]{36}\/billing$/i);
+  await page.setViewportSize({ width: 320, height: 844 });
+  expect(await switcher.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(2);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await switcher.getByRole("link", { name: "All workspaces" }).click();
+  await expect(settings).toHaveCount(0);
+
   // Keep this UI test independent of backend-dev deployment ordering.
   // The real creation and isolation contract is covered in Django.
-  await page.goto("/dashboard");
   const requests: Array<{ name: string; request_id: string }> = [];
   await page.route("**/api/control/workspaces", async route => {
     requests.push(route.request().postDataJSON());
@@ -1111,7 +1169,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
       });
     }
   });
-  await page.getByText("New workspace", { exact: true }).click();
+  await optionalWorkspace.getByText("Create another workspace", { exact: true }).click();
+  await expect(page.getByText(/Your workspace starts on Free and includes a starter project named Default/)).toBeVisible();
   await page.getByRole("textbox", { name: "Workspace name" }).fill("Isolated test");
   await page.getByRole("button", { name: "Create workspace", exact: true }).click();
   await expect(page.getByRole("button", { name: "Retry creation" })).toBeEnabled();
