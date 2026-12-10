@@ -1,17 +1,14 @@
 name: Hookstride PHP SDK checks
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - "sdk/php/**"
-      - ".github/workflows/hookstride-php-sdk-ci.yml"
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-package-sdk_php-${{ github.event_name }}-${{ github.ref }}${{ github.ref == 'refs/heads/backend-dev' && github.event_name == 'push' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -45,7 +42,7 @@ jobs:
             -addext "subjectAltName=DNS:localhost" -out "$tmp/cert.pem" -keyout "$tmp/key.pem"
           python3 tests/tls_fixture.py "$tmp/cert.pem" "$tmp/key.pem" "$tmp/port" &
           pid=$!
-          for attempt in {1..25}; do
+          for _ in {1..25}; do
             [[ -s "$tmp/port" ]] && break
             sleep 0.2
           done
