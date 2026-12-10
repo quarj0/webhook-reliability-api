@@ -1258,6 +1258,39 @@
     },
     {
       "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/incoming/routes/",
+      "title": "List incoming routing rules",
+      "description": "List the project’s incoming rules and inspect their saved conditions, destination, and active state. Requires project membership. An authenticated project with no rules returns an empty routes array.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "routes": [
+          {
+            "id": "RULE_UUID",
+            "source": "SOURCE_UUID",
+            "endpoint": "DESTINATION_UUID",
+            "event_pattern": "order.*",
+            "conditions": {
+              "mode": "all",
+              "rules": [
+                {
+                  "path": "data.status",
+                  "op": "eq",
+                  "value": "paid"
+                }
+              ]
+            },
+            "match_path": "",
+            "match_value": "",
+            "is_active": true
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
       "method": "POST",
       "path": "/control/v1/projects/{project_id}/incoming/routes/",
       "title": "Create an incoming routing rule",
