@@ -54,7 +54,7 @@ def workspace_monthly_used(account_id, period_start):
 @transaction.atomic
 def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
     require_django_delivery(project.pk)
-    lock_workspace(project.account_id)
+    lock_workspace(project.account_id, require_active=True)
     entitlement = workspace_entitlement(project)
     if entitlement.flex_suspended:
         raise EventCreditsExhausted()
