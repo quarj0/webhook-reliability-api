@@ -13,35 +13,22 @@ concurrency:
 
 jobs:
   package:
-    if: github.repository == 'quarj0/webhook-reliability-api'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    defaults:
-      run:
-        working-directory: sdk/ruby
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref_type == 'branch' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 20
     steps:
+      - name: Verify separate CI runner user
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            echo "::error::CI runner cannot have sudo or Docker-group privileges."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Build and install the gem; verify its public API over loopback TLS
+      - name: Run packaging, transport and consumer checks in a disposable container
         run: |
-          set -euo pipefail
-          ruby --version
-          tmp="$(mktemp -d)"
-          pid=""
-          trap 'if [[ -n "$pid" ]]; then kill "$pid" || true; fi; rm -rf -- "$tmp"' EXIT
-          find lib test -name '*.rb' -exec ruby -c '{}' \;
-          gem build --strict hookstride.gemspec --output "$tmp/hookstride.gem"
-          gem install --local --no-document --install-dir "$tmp/gems" "$tmp/hookstride.gem"
-          GEM_PATH="$tmp/gems:$(gem env gempath)"
-          export GEM_PATH
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
-            -addext "subjectAltName=DNS:localhost" -out "$tmp/cert.pem" -keyout "$tmp/key.pem"
-          python3 test/tls_fixture.py "$tmp/cert.pem" "$tmp/key.pem" "$tmp/port" &
-          pid=$!
-          for _ in {1..25}; do
-            [[ -s "$tmp/port" ]] && break
-            sleep 0.2
-          done
-          test -s "$tmp/port"
-          SSL_CERT_FILE="$tmp/cert.pem" ruby test/contract.rb "https://localhost:$(cat "$tmp/port")"
+          for script in rootless-docker sdk-native-container sdk-native-contracts; do bash -n "scripts/ci/$script.sh" || exit 1; done
+          bash scripts/ci/rootless-docker.sh sdk-native-check ruby

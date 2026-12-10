@@ -75,6 +75,15 @@ class PolicyTests(unittest.TestCase):
             set(self.config["packages"]),
         )
 
+    def test_native_sdk_helpers_require_package_checks(self):
+        expected = {key for key in self.config["packages"] if key.startswith("sdk_")}
+        for path in ("scripts/ci/sdk-native-container.sh", "scripts/ci/sdk-native-contracts.sh", "scripts/ci/rootless-docker.sh"):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    select([("M", path)], "refs/heads/feature/package", "push", self.config),
+                    expected,
+                )
+
     def test_go_scope(self):
         if "go_data_plane" not in self.config["packages"]:
             self.skipTest("No Go data plane on this branch")

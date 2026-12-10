@@ -39,10 +39,13 @@ def select(changes, ref, event, config):
     }
     # Shared SDK packaging and source tooling can affect all language packages.
     if any(
-        p.startswith("sdk/")
-        and not any(
-            p.startswith(prefix) for key, (prefix, _) in packages.items() if key.startswith("sdk_")
+        (
+            p.startswith("sdk/")
+            and not any(
+                p.startswith(prefix) for key, (prefix, _) in packages.items() if key.startswith("sdk_")
+            )
         )
+        or p in {"scripts/ci/sdk-native-container.sh", "scripts/ci/sdk-native-contracts.sh", "scripts/ci/rootless-docker.sh"}
         for p in paths
     ):
         selected.update(key for key in packages if key.startswith("sdk_"))

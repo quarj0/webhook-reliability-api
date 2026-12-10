@@ -4,14 +4,20 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test) ;;
-  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test" >&2; exit 2 ;;
+  main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test|go-ci-reliability|go-ci-open-loop|sdk-native-check) ;;
+  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test|go-ci-reliability|go-ci-open-loop|sdk-native-check" >&2; exit 2 ;;
 esac
 
 # Never execute PR code on the persistent runner. The benchmark is manual
 # except for the explicitly allowed delivery benchmark branch.
 expected_event=push
-if [[ "$mode" == go-load || "$mode" == go-diagnostics ]]; then
+if [[ "$mode" == go-ci-reliability || "$mode" == go-ci-open-loop || "$mode" == sdk-native-check ]]; then
+  if [[ "${GITHUB_REF_TYPE:-}" != branch || ( "${GITHUB_EVENT_NAME:-}" != push && "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ) ]]; then
+    echo "Refusing private CI on a non-branch or untrusted event." >&2
+    exit 1
+  fi
+  expected_event="$GITHUB_EVENT_NAME"
+elif [[ "$mode" == go-load || "$mode" == go-diagnostics ]]; then
   expected_event=workflow_dispatch
 elif [[ "$mode" == go-delivery-load && "$GITHUB_REF" == refs/heads/backend-dev ]]; then
   expected_event=workflow_dispatch
@@ -38,9 +44,15 @@ if [[ "$(id -un)" != "$expected_user" ]]; then
   echo "CI mode $mode must run as $expected_user." >&2
   exit 1
 fi
-if id -nG | tr ' ' '\n' | grep -qx docker; then
+if id -nG | tr ' ' '\n' | grep -Fxq docker; then
   echo "Runner must not belong to the production Docker group." >&2
   exit 1
+fi
+if [[ "$mode" == go-ci-reliability || "$mode" == go-ci-open-loop || "$mode" == sdk-native-check ]]; then
+  if id -nG | tr ' ' '\n' | grep -Fxq sudo; then
+    echo "Private CI runner must not belong to the sudo group." >&2
+    exit 1
+  fi
 fi
 # Host package managers may remove slirp4netns as an unused dependency.
 # A downloaded binary without libslirp0 fails at runtime and RootlessKit
@@ -207,7 +219,7 @@ case "$mode" in
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
     ;;
-  go-load|go-diagnostics|go-delivery-load|go-reliability-test)
+  go-load|go-diagnostics|go-delivery-load|go-reliability-test|go-ci-reliability|go-ci-open-loop)
     # Closed-loop benchmarks with fixture credentials and a
     # throwaway database. Nothing is routed to staging or external receivers.
     # Put the test binary in the PostgreSQL network namespace so the
@@ -215,7 +227,7 @@ case "$mode" in
     (
       cd dataplane
       CGO_ENABLED=0 go test -c -o "$base/go-intake.test" .
-      if [[ "$mode" == go-reliability-test ]]; then
+      if [[ "$mode" == go-reliability-test || "$mode" == go-ci-reliability ]]; then
         CGO_ENABLED=0 go build -o "$base/hookstride-soak" ./cmd/soak
       fi
     )
@@ -244,19 +256,28 @@ case "$mode" in
     fi
     unset POSTGRES_PASSWORD
     docker -H "$DOCKER_HOST" cp "$base/go-intake.test" "$go_load_db:/tmp/go-intake.test"
+    if [[ "$mode" == go-ci-open-loop ]]; then
+      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+        -e HOOKSTRIDE_OPEN_LOOP=1 "$go_load_db" /tmp/go-intake.test \
+        -test.count=1 -test.timeout=90s -test.run '^TestOpenLoop(ProjectIsolation|SevenProjectCapacity)$' -test.v \
+        | tee "$base/open-loop.log"
+      grep -F -- '--- PASS: TestOpenLoopProjectIsolation' "$base/open-loop.log"
+      grep -F -- '--- PASS: TestOpenLoopSevenProjectCapacity' "$base/open-loop.log"
+      exit 0
+    fi
     load_status=0
     tests=(TestIntakeLatencyUnderTenantLoad TestManagedInboundStagingBenchmark)
     if [[ "$mode" == go-delivery-load ]]; then
       tests=(TestDeliveryWakeupAfterCommit TestDeliveryLatencyUnderConcurrentIntake)
     fi
-    if [[ "$mode" == go-reliability-test ]]; then
+    if [[ "$mode" == go-reliability-test || "$mode" == go-ci-reliability ]]; then
       docker -H "$DOCKER_HOST" cp "$base/hookstride-soak" "$go_load_db:/tmp/hookstride-soak"
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
         -e HOOKSTRIDE_SOAK_BINARY=/tmp/hookstride-soak "$go_load_db" /tmp/go-intake.test \
         -test.count=1 -test.run '^TestSyntheticSoakCommandSmoke$' -test.timeout=60s -test.v
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
         "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run 'Test(WorkspaceIntakeGrant|DeadLetters|BulkReplay|DestinationCircuit|InboundConditions|InboundConcurrentDelivery|InboundTransform|MultiTenantReconciliationAfterProcessKill|DeliveryLeaseRecoveryAfterUnrecordedSuccess|DeliveryWorkerPollsExpiredLeaseWithoutWakeup|DeliveryProxyOutageLeavesRetryBudgetIntact|DeliveryWakeupAfterCommit|ProjectAdmission|SharedProjectRate|ProjectTokenBucket|FairWriter|DestinationPermit|DeliveryTransportColdWarm|DeliveryHTTPTrace|DestinationAdaptivePermit|DeliveryExtendedOutage|DestinationRecoveryHealth|RecoveryNotice)' -test.timeout=3m -test.v
-      # Open-loop capacity runs on a separate ephemeral worker in Go reliability CI.
+      # Open-loop capacity runs on a separate disposable fixture in Go reliability CI.
       if [[ "$GITHUB_REF" == refs/heads/feature/go-extended-outage-recovery ]]; then
         docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
           -e HOOKSTRIDE_OUTAGE_STRESS=1 "$go_load_db" /tmp/go-intake.test \
@@ -298,6 +319,9 @@ case "$mode" in
         -test.timeout=8m -test.v || load_status=1
     done
     exit "$load_status"
+    ;;
+  sdk-native-check)
+    bash scripts/ci/sdk-native-container.sh "$base" "${2:-}" "${3:-}"
     ;;
   backend-dev)
     export COMPOSE_PROJECT_NAME="hookstride-ci-$GITHUB_RUN_ID"
