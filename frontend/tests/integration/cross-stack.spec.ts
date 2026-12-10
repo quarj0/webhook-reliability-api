@@ -125,6 +125,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   if (!(await create.isVisible())) {
     await page.getByText("Create a project", { exact: true }).click();
   }
+  const workspaceId = await create.getByRole("combobox", { name: "Workspace", exact: true }).inputValue();
   await create.getByLabel("Project name").fill(longProject);
   await create.getByRole("button", { name: /Create project/ }).click();
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
@@ -1097,9 +1098,26 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     page.getByRole("dialog", { name: "Hookstride Support" }),
   ).not.toContainText(createdSource.id!);
 
+  // The real project and its long name are scoped by the existing Django
+  // fixture; the heading identifies the workspace without renaming the project.
+  await page.goto("/dashboard");
+  const projectCardLink = page.locator(`.hs-project-index .setup-step a[href="/dashboard/projects/${projectId}"]`);
+  await expect(projectCardLink.getByRole("heading", { name: "Integration Workspace", exact: true })).toBeVisible();
+  await expect(projectCardLink.locator(".hs-project-card-context")).toHaveText("Project: " + longProject);
+  for (const width of [320, 1366]) {
+    await page.setViewportSize({ width, height: 844 });
+    const overflow = await projectCardLink.locator(".hs-project-card-context")
+      .evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(overflow, "Project label overflow at " + width).toBeLessThanOrEqual(2);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/dashboard?workspace=" + encodeURIComponent(workspaceId));
+  await expect(projectCardLink.getByRole("heading", { name: longProject, exact: true })).toBeVisible();
+  await expect(projectCardLink.locator(".hs-project-card-context")).toHaveText("Workspace: Integration Workspace");
+  await page.goto("/dashboard");
+
   // Keep this UI test independent of backend-dev deployment ordering.
   // The real creation and isolation contract is covered in Django.
-  await page.goto("/dashboard");
   const requests: Array<{ name: string; request_id: string }> = [];
   await page.route("**/api/control/workspaces", async route => {
     requests.push(route.request().postDataJSON());
@@ -1112,6 +1130,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     }
   });
   await page.getByText("New workspace", { exact: true }).click();
+  await expect(page.getByText(/Your workspace starts on Free and includes a starter project named Default/)).toBeVisible();
   await page.getByRole("textbox", { name: "Workspace name" }).fill("Isolated test");
   await page.getByRole("button", { name: "Create workspace", exact: true }).click();
   await expect(page.getByRole("button", { name: "Retry creation" })).toBeEnabled();

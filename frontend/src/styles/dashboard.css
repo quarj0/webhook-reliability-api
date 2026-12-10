@@ -394,6 +394,8 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
 .hs-dashboard .hs-project-index .setup-step h2 { margin: 9px 0 2px; font-size: 19px; color: var(--console-text); overflow-wrap: anywhere; }
 .hs-dashboard .hs-project-index .setup-step .hs-project-state { position: static; }
 .hs-dashboard .hs-project-index .setup-step p { margin: 2px 0 6px; color: var(--console-muted); }
+.hs-dashboard .hs-project-index .setup-step .hs-project-card-context { overflow-wrap: anywhere; }
+.hs-dashboard .hs-project-index .setup-step .hs-project-card-context strong { color: var(--console-text); }
 .hs-dashboard .hs-project-index .setup-step .step-link { color: var(--console-accent); }
 
 @media (min-width: 791px) {
