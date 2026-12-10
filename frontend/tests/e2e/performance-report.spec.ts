@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-test("public performance report shows measured intake and its limits", async ({ page }) => {
+test("public performance report shows measured intake and its limits", async ({ page, baseURL }) => {
   // Keep this fixture browser test isolated from live services and assets.
   await page.route("**/*", async (route) => {
-    if (new URL(route.request().url()).origin === "http://127.0.0.1:3211") {
+    if (new URL(route.request().url()).origin === baseURL) {
       await route.continue();
     } else {
       await route.abort();
