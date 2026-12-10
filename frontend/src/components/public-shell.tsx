@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CookieNotice } from "@/components/cookie-notice";
 import { StatusAnnouncement } from "@/components/status-announcement";
+import { PublicExploreNav } from "@/components/public-explore-nav";
 
 export function PublicShell({ children }: { children: ReactNode }) {
   return (
@@ -26,6 +27,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
             <Link href="/integrations">Integrations</Link>
             <Link href="/docs">Documentation</Link>
             <Link href="/support">Contact</Link>
+            <PublicExploreNav />
           </nav>
           <div className="header-actions">
             <ThemeToggle className="public-theme-toggle" />
