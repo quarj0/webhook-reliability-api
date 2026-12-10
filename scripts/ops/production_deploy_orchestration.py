@@ -5,6 +5,7 @@ It does not execute Docker, enable a timer or migrate a database itself.
 """
 import re
 from pathlib import PurePosixPath
+from typing import NamedTuple
 
 from discover_production_candidate import SHA, main_revision
 from production_candidate_admission import IMAGE
@@ -29,8 +30,19 @@ HOST_CONTROL = frozenset({
     "scripts/ops/test_production_deploy_shadow.py",
     "scripts/ops/production_deploy_private.py",
     "scripts/ops/test_production_deploy_private.py",
+    "scripts/ops/production_deploy_host.py",
+    "scripts/ops/test_production_deploy_host.py",
+    "scripts/ops/verify_production_candidate.py",
+    "deploy/production/hookstride-api-rollout.service",
+    "deploy/production/hookstride-api-rollout.timer",
+    "docs/PRODUCTION_API_CUTOVER.md",
 })
 SLOT = re.compile(r"hookstride-prod-private-(?:candidate|fallback|api)-([0-9a-f]{7})")
+
+
+class RolloutResult(NamedTuple):
+    status: str
+    served_revision: str
 
 
 def _revision(value):
@@ -95,13 +107,15 @@ def run_once(host, github, discover_candidate, *, apply=False):
     """
     with host.lock():
         # A stale or ambiguous transaction must block any new release.
-        host.reconcile(apply=apply)
+        recovery = host.reconcile(apply=apply)
         active = host.active()
         revision = _revision(active["revision"])
         name = active.get("slot")
         match = SLOT.fullmatch(name) if isinstance(name, str) else None
         if not match or match[1] != revision[:7] or host.public_healthy(name) is not True:
             raise RuntimeError("Could not establish current production identity")
+        if recovery == "rolled-back":
+            return RolloutResult("rolled-back", revision)
         candidate = discover_candidate(github, revision)
         if not isinstance(candidate, dict) or candidate.get("status") not in {
             "current", "waiting", "ci-not-passed", "verified"
@@ -111,7 +125,7 @@ def run_once(host, github, discover_candidate, *, apply=False):
         if candidate["status"] != "verified":
             if (next_revision == revision) != (candidate["status"] == "current"):
                 raise ValueError("Inconsistent current release")
-            return candidate["status"]
+            return RolloutResult(candidate["status"], revision)
         if (
             next_revision == revision or next_revision[:7] == revision[:7]
             or not isinstance(candidate.get("image"), str)
@@ -120,21 +134,21 @@ def run_once(host, github, discover_candidate, *, apply=False):
             raise ValueError("Unexpected immutable candidate")
         policy = classify(changed_paths(github, revision, next_revision))
         if policy != "api-only":
-            return policy
+            return RolloutResult(policy, revision)
         # Shadow mode is read-only; no image pull or candidate startup.
         if not apply:
-            return "eligible-for-private-staging"
+            return RolloutResult("eligible-for-private-staging", revision)
         slot = f"hookstride-prod-private-candidate-{next_revision[:7]}"
         # Detect new pushes or a fresh rerun before starting or switching.
         if discover_candidate(github, revision) != candidate:
-            return "release-changed"
+            return RolloutResult("release-changed", revision)
         host.stage_private(active, candidate, slot)
         if host.compatible(active, candidate, slot) is not True:
-            return "candidate-not-compatible"
+            return RolloutResult("candidate-not-compatible", revision)
         if (
             main_revision(github) != next_revision
             or discover_candidate(github, revision) != candidate
         ):
-            return "release-changed"
+            return RolloutResult("release-changed", revision)
         host.switch(active, candidate, slot)
-        return "switched"
+        return RolloutResult("switched", next_revision)

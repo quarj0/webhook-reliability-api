@@ -2,8 +2,14 @@ import os
 import unittest
 from unittest.mock import patch
 
-from production_deploy_private import _env, _ready, compatible, stage_private
-from production_deploy_shadow import DOMAIN
+from production_deploy_private import MANAGED_LABEL, _env, _ready, compatible, stage_private
+from production_deploy_shadow import DOMAIN, NETWORKS
+
+HOST_CONFIG = {
+    "RestartPolicy": {"Name": "unless-stopped"}, "ReadonlyRootfs": True,
+    "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges"], "Memory": 512 * 1024 * 1024,
+    "PidsLimit": 200,
+}
 
 
 class PrivateRuntimeTests(unittest.TestCase):
@@ -22,7 +28,7 @@ class PrivateRuntimeTests(unittest.TestCase):
         self.assertIn(DOMAIN, program)
         self.assertIn("checks.get(\"database\") is True", program)
         self.assertIn("checks.get(\"cache\") is True", program)
-        self.assertIn("exc.code == 401", program)
+        self.assertIn('get("/api/v1/events/")[0] == 401', program)
         self.assertNotIn("POST", program)
 
     @patch("production_deploy_private._docker")
@@ -45,7 +51,7 @@ class PrivateRuntimeTests(unittest.TestCase):
     @patch("production_deploy_private._ready")
     @patch("production_deploy_private._profile", return_value=({"A": "secret"}, "/data/ca.crt"))
     @patch("production_deploy_private._inspect")
-    @patch("production_deploy_private._active_revision", return_value="a" * 40)
+    @patch("production_deploy_private._active_revision", side_effect=["a" * 40, "b" * 40])
     @patch("production_deploy_private._docker")
     def test_stages_pinned_private_runtime_without_changing_routes(
         self, docker, active_revision, inspect, profile, ready,
@@ -55,13 +61,15 @@ class PrivateRuntimeTests(unittest.TestCase):
         candidate = {"revision": "b" * 40, "image": image}
         slot = "hookstride-prod-private-candidate-bbbbbbb"
         inspect.side_effect = [
-            {"Config": {"User": "app"}},
+            {"Config": {"User": "app"}, "HostConfig": HOST_CONFIG},
             {"Id": "imm", "RepoDigests": [image], "Config": {
                 "Labels": {"org.opencontainers.image.revision": "b" * 40},
                 "User": "app", "WorkingDir": "/app",
             }},
             {"Id": "isolated", "Image": "imm",
-             "HostConfig": {"RestartPolicy": {"Name": "unless-stopped"}}},
+             "Config": {"User": "app", "Labels": {MANAGED_LABEL: "true"}},
+             "NetworkSettings": {"Networks": {"coolify": {}}}, "State": {"Running": False},
+             "HostConfig": HOST_CONFIG},
         ]
 
         def command(args, limit=30, fds=()):
@@ -69,14 +77,18 @@ class PrivateRuntimeTests(unittest.TestCase):
                 self.assertNotIn("secret", " ".join(args))
                 self.assertEqual(os.pread(fds[0], 100, 0), b"A=secret\n")
                 self.assertIn("traefik.enable=false", args)
+                for flag in ("--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                             "--memory=536870912", "--pids-limit=200"):
+                    self.assertIn(flag, args)
                 self.assertNotIn("--publish", args)
                 self.assertNotIn("-p", args)
                 self.assertIn(image, args)
+            return b""
 
         docker.side_effect = command
         stage_private(active, candidate, slot)
         steps = [hit.args[0][0] for hit in docker.call_args_list]
-        self.assertEqual(steps, ["pull", "create", "network", "network", "start"])
+        self.assertEqual(steps, ["pull", "ps", "create", "network", "network", "start"])
         docker.assert_called_with(["start", "isolated"])
         ready.assert_called_once_with(slot)
 
@@ -90,7 +102,7 @@ class PrivateRuntimeTests(unittest.TestCase):
         active = {"slot": "hookstride-prod-private-candidate-aaaaaaa", "revision": "a" * 40}
         image = "ghcr.io/quarj0/hookstride-production-django@sha256:" + "d" * 64
         inspect.side_effect = [
-            {"Config": {"User": "app"}},
+            {"Config": {"User": "app"}, "HostConfig": HOST_CONFIG},
             {"RepoDigests": [image], "Config": {
                 "Labels": {"org.opencontainers.image.revision": "e" * 40},
             }},
@@ -99,3 +111,38 @@ class PrivateRuntimeTests(unittest.TestCase):
             stage_private(active, {"revision": "b" * 40, "image": image},
                           "hookstride-prod-private-candidate-bbbbbbb")
         docker.assert_called_once_with(["pull", image], 180)
+
+    @patch("production_deploy_private._ready")
+    @patch("production_deploy_private._profile", return_value=({"A": "secret"}, "/data/ca.crt"))
+    @patch("production_deploy_private._inspect")
+    @patch("production_deploy_private._active_revision", side_effect=["a" * 40, "b" * 40])
+    @patch("production_deploy_private._docker", return_value=b"isolated\n")
+    def test_reuses_matching_started_candidate(self, docker, revision, inspect, profile, ready):
+        image = "ghcr.io/quarj0/hookstride-production-django@sha256:" + "d" * 64
+        active = {"slot": "hookstride-prod-private-candidate-aaaaaaa", "revision": "a" * 40}
+        slot = "hookstride-prod-private-candidate-bbbbbbb"
+        profiles = [
+            {"Config": {"User": "app"}, "HostConfig": HOST_CONFIG},
+            {"Id": "imm", "RepoDigests": [image], "Config": {
+                "Labels": {"org.opencontainers.image.revision": "b" * 40},
+                "User": "app", "WorkingDir": "/app",
+            }},
+            {"Id": "isolated", "Image": "imm", "State": {"Running": True},
+             "Config": {"User": "app", "Labels": {MANAGED_LABEL: "true"}},
+             "NetworkSettings": {"Networks": dict.fromkeys(NETWORKS)},
+             "HostConfig": HOST_CONFIG},
+        ]
+        inspect.side_effect = profiles
+        stage_private(active, {"revision": "b" * 40, "image": image}, slot)
+        self.assertEqual([call.args[0][0] for call in docker.call_args_list], ["pull", "ps"])
+        ready.assert_called_once_with(slot)
+
+        revision.side_effect = ["a" * 40]
+        docker.reset_mock()
+        ready.reset_mock()
+        profiles[-1]["HostConfig"] = {**HOST_CONFIG, "Memory": 0}
+        inspect.side_effect = profiles
+        with self.assertRaisesRegex(RuntimeError, "faithfully match"):
+            stage_private(active, {"revision": "b" * 40, "image": image}, slot)
+        self.assertEqual([call.args[0][0] for call in docker.call_args_list], ["pull", "ps"])
+        ready.assert_not_called()

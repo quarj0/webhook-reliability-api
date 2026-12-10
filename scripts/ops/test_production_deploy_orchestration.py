@@ -34,7 +34,7 @@ class CoordinatorTests(unittest.TestCase):
         ]
 
     def run_release(self, apply=False):
-        return run_once(self.host, self.github, self.discover, apply=apply)
+        return run_once(self.host, self.github, self.discover, apply=apply).status
 
     def test_shadow_never_starts_a_candidate(self):
         self.assertEqual(self.run_release(), "eligible-for-private-staging")

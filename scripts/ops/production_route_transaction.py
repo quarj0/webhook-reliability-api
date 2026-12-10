@@ -162,7 +162,7 @@ def _persist(journal, name, data):
     _dirsync(journal)
 
 
-def cutover(route, journal, expected, candidate, check, *, lease):
+def cutover(route, journal, expected, candidate, check, *, lease, before_switch=None):
     """Switch to a preverified slot, or restore the exact old route.
 
     check(slot) returns True only after repeated identity-aware origin and public
@@ -182,10 +182,19 @@ def cutover(route, journal, expected, candidate, check, *, lease):
     after = encode(candidate)
     if check(expected) is not True:
         raise RuntimeError("Existing slot did not pass identity checks")
-    journal.mkdir(mode=0o700)
-    _dirsync(journal.parent)
-    _persist(journal, "before.json", before)
-    _persist(journal, "candidate.json", after)
+    if os.path.lexists(journal):
+        raise FileExistsError("A managed route journal already exists")
+    # Publish a complete journal in one operation. A crash while preparing
+    # either snapshot leaves the route untouched and no pending transaction.
+    with tempfile.TemporaryDirectory(prefix=".preparing-rollout-", dir=journal.parent) as staging:
+        prepared = Path(staging) / "journal"
+        prepared.mkdir(mode=0o700)
+        _persist(prepared, "before.json", before)
+        _persist(prepared, "candidate.json", after)
+        if before_switch is not None:
+            before_switch()
+        os.rename(prepared, journal)
+        _dirsync(journal.parent)
     try:
         _atomic_route(route, before, after, lease)
         if check(candidate) is not True:

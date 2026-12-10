@@ -91,6 +91,8 @@ def _active_revision(slot):
 
 
 class ShadowHost:
+    route = PRODUCTION_ROUTE
+
     def lock(self):
         _check_layout(PRODUCTION_ROUTE)
         return writer_lease(PRODUCTION_ROUTE, PRODUCTION_LOCK)
@@ -101,7 +103,7 @@ class ShadowHost:
             raise RuntimeError("Shadow check cannot modify or recover routing")
 
     def active(self):
-        route, _ = _read_route(PRODUCTION_ROUTE)
+        route, _ = _read_route(self.route)
         slot = identify(route)
         return {"slot": slot, "revision": _active_revision(slot)}
 
@@ -122,7 +124,7 @@ def main():
     except (OSError, subprocess.SubprocessError, RuntimeError, TypeError, ValueError, KeyError):
         print("Managed production shadow check refused; no rollout was attempted.", file=sys.stderr)
         return 1
-    print(f"Managed API shadow result: {result}")
+    print(f"Managed API shadow result: {result.status} served_revision={result.served_revision}")
     return 0
 
 
