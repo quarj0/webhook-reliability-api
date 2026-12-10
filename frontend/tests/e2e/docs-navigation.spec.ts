@@ -44,6 +44,7 @@ test("published catalogs agree and document the two supported routing contracts"
   };
   const byOperation = new Map(endpoints.map(op => [op.method + " " + op.path, op]));
   expect(byOperation.size).toBe(endpoints.length);
+  expect(byOperation.has("DELETE /control/v1/projects/{project_id}/billing/renewal/")).toBe(false);
   const path = "/control/v1/projects/{project_id}/incoming/";
   expect(byOperation.get("GET " + path + "routes/")?.status).toBe(200);
   expect(byOperation.get("POST " + path + "routes/")?.body).toMatchObject({ match_path: "data.status", match_value: "paid" });

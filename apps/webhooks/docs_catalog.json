@@ -281,20 +281,6 @@
     },
     {
       "group": "control",
-      "method": "DELETE",
-      "path": "/control/v1/projects/{project_id}/billing/renewal/",
-      "title": "Cancel automatic renewal",
-      "description": "Owner-only. Disable future automatic charges and pending enrollment. Existing prepaid access remains; a payment already reserved may still complete.",
-      "auth": "control",
-      "body": null,
-      "response": {
-        "auto_renew": false,
-        "renewal_pending": false
-      },
-      "status": 200
-    },
-    {
-      "group": "control",
       "method": "GET",
       "path": "/control/v1/projects/{project_id}/api-keys/",
       "title": "List API keys",
