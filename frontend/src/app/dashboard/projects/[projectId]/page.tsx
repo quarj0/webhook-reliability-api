@@ -8,6 +8,7 @@ import {
   type DeliveryMetrics,
 } from "@/lib/delivery-metrics";
 import { parseActiveApiKeyLimit } from "@/lib/api-key-capacity";
+import { FirstWebhook } from "@/components/first-webhook";
 import { KeyManager } from "@/components/key-manager";
 import { DeliveryOverview } from "@/components/delivery-overview";
 import { DashboardUnavailable } from "@/components/dashboard-unavailable";
@@ -113,6 +114,11 @@ export default async function ProjectPage({
           </Link>
         </div>
       </header>
+      {project.is_active && canManageKeys && (
+        <Suspense fallback={null}>
+          <FirstWebhookIfEmpty projectId={projectId} events={events} />
+        </Suspense>
+      )}
       <Suspense
         fallback={
           <p className="workspace-muted" role="status">
@@ -143,6 +149,16 @@ export default async function ProjectPage({
       {canDelete ? <DeleteProject id={project.id} name={project.name} /> : null}
     </div>
   );
+}
+
+async function FirstWebhookIfEmpty({ projectId, events }: {
+  projectId: string;
+  events: Promise<PageResult<DeliveryEvent> | null>;
+}) {
+  const activity = await events;
+  return activity?.count === 0 && Array.isArray(activity.results) && activity.results.length === 0
+    ? <FirstWebhook projectId={projectId} />
+    : null;
 }
 
 async function ProjectDeliverySummary({
