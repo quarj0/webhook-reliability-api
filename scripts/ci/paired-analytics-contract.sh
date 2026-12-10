@@ -3,13 +3,18 @@
 set -Eeuo pipefail
 umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/paired-analytics.XXXXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
 
 export HOOKSTRIDE_DJANGO_ANALYTICS_CONTRACT_FILE="$tmp/django.json"
 export HOOKSTRIDE_GO_ANALYTICS_CONTRACT_FILE="$tmp/go.json"
 
-python3 - <<'PY'
+if [[ "${1:-}" == --rootless-ci ]]; then
+  [[ $# -eq 1 ]] || exit 2
+  bash scripts/ci/rootless-docker.sh go-analytics-contract
+else
+  [[ $# -eq 0 ]] || exit 2
+  python3 - <<'PY'
 import os
 from urllib.parse import urlsplit
 
@@ -32,7 +37,8 @@ PY
 (
   cd dataplane
   go test -count=1 -timeout=90s -run '^TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort$' .
-)
+  )
+fi
 test -s "$HOOKSTRIDE_GO_ANALYTICS_CONTRACT_FILE"
 
 env -i PATH="$PATH" HOME="$HOME" DJANGO_DEBUG=1 \

@@ -1,0 +1,44 @@
+name: Paired analytics contract (disposable)
+on:
+  push:
+    branches: ['test/paired-analytics-contract']
+permissions:
+  contents: read
+concurrency:
+  group: paired-analytics-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  producer-to-chart:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 20
+    steps:
+      - name: Verify dedicated CI account
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv sync --frozen --all-groups
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.7
+          run_install: false
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - name: Check both real producer responses render
+        run: bash scripts/ci/paired-analytics-contract.sh --rootless-ci

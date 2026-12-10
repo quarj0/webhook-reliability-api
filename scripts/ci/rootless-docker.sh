@@ -4,13 +4,17 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test) ;;
+  main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test|go-analytics-contract) ;;
   *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test" >&2; exit 2 ;;
 esac
 
 # Never execute PR code on the persistent runner. The benchmark is manual
 # except for the explicitly allowed delivery benchmark branch.
 expected_event=push
+if [[ "$mode" == go-analytics-contract ]]; then
+  [[ "$GITHUB_REF" == refs/heads/test/paired-analytics-contract ]] || exit 1
+  [[ "${HOOKSTRIDE_GO_ANALYTICS_CONTRACT_FILE:-}" == "$RUNNER_TEMP"/paired-analytics.*/go.json ]] || exit 1
+fi
 if [[ "$mode" == go-load || "$mode" == go-diagnostics ]]; then
   expected_event=workflow_dispatch
 elif [[ "$mode" == go-delivery-load && "$GITHUB_REF" == refs/heads/backend-dev ]]; then
@@ -207,7 +211,7 @@ case "$mode" in
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
     ;;
-  go-load|go-diagnostics|go-delivery-load|go-reliability-test)
+  go-load|go-diagnostics|go-delivery-load|go-reliability-test|go-analytics-contract)
     # Closed-loop benchmarks with fixture credentials and a
     # throwaway database. Nothing is routed to staging or external receivers.
     # Put the test binary in the PostgreSQL network namespace so the
@@ -244,6 +248,16 @@ case "$mode" in
     fi
     unset POSTGRES_PASSWORD
     docker -H "$DOCKER_HOST" cp "$base/go-intake.test" "$go_load_db:/tmp/go-intake.test"
+    if [[ "$mode" == go-analytics-contract ]]; then
+      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+        -e HOOKSTRIDE_GO_ANALYTICS_CONTRACT_FILE=/tmp/hookstride-go-analytics.json \
+        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.timeout=90s \
+        -test.run '^TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort$' -test.v
+      docker -H "$DOCKER_HOST" cp "$go_load_db:/tmp/hookstride-go-analytics.json" \
+        "$HOOKSTRIDE_GO_ANALYTICS_CONTRACT_FILE"
+      chmod 600 "$HOOKSTRIDE_GO_ANALYTICS_CONTRACT_FILE"
+      exit
+    fi
     load_status=0
     tests=(TestIntakeLatencyUnderTenantLoad TestManagedInboundStagingBenchmark)
     if [[ "$mode" == go-delivery-load ]]; then
