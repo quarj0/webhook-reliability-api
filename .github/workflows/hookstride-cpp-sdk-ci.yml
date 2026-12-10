@@ -13,26 +13,22 @@ concurrency:
 
 jobs:
   consumer:
-    if: github.repository == 'quarj0/webhook-reliability-api'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref_type == 'branch' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - name: Verify separate CI runner user
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            echo "::error::CI runner cannot have sudo or Docker-group privileges."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install build dependencies
+      - name: Run packaging, transport and consumer checks in a disposable container
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y g++ cmake libcurl4-openssl-dev libssl-dev nlohmann-json3-dev
-      - name: Build and run offline HTTPS and signature contracts
-        run: |
-          cmake -S sdk/cpp -B "$RUNNER_TEMP/hookstride-cpp" -DCMAKE_BUILD_TYPE=Release -DCMAKE_IGNORE_PREFIX_PATH=/usr/local
-          cmake --build "$RUNNER_TEMP/hookstride-cpp" --parallel 2
-          ctest --test-dir "$RUNNER_TEMP/hookstride-cpp" --output-on-failure
-      - name: Install and build an independent consumer
-        run: |
-          cmake --install "$RUNNER_TEMP/hookstride-cpp" --prefix "$RUNNER_TEMP/hookstride-installed"
-          cmake -S sdk/cpp/tests/installed -B "$RUNNER_TEMP/hookstride-consumer" \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/hookstride-installed" -DCMAKE_IGNORE_PREFIX_PATH=/usr/local
-          cmake --build "$RUNNER_TEMP/hookstride-consumer" --parallel 2
-          "$RUNNER_TEMP/hookstride-consumer/consumer"
+          for script in rootless-docker sdk-native-container sdk-native-contracts; do bash -n "scripts/ci/$script.sh" || exit 1; done
+          bash scripts/ci/rootless-docker.sh sdk-native-check cpp
