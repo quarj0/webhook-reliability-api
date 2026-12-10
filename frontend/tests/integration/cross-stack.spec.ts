@@ -125,12 +125,15 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   if (!(await create.isVisible())) {
     await page.getByText("Create a project", { exact: true }).click();
   }
+  await expect(page.getByText(/don’t need to create a new workspace to add another project/)).toBeVisible();
   const workspaceId = await create.getByRole("combobox", { name: "Workspace", exact: true }).inputValue();
   await create.getByLabel("Project name").fill(longProject);
   await create.getByRole("button", { name: /Create project/ }).click();
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
   await expect(page.getByRole("heading", { name: longProject })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
+  await expect(page.locator(".hs-console-context").getByRole("link", { name: "Integration Workspace" }))
+    .toHaveAttribute("href", "/dashboard?workspace=" + encodeURIComponent(workspaceId));
   await expect(
     page.getByRole("heading", { name: "Delivery health" }),
   ).toBeVisible();
@@ -1111,10 +1114,23 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     expect(overflow, "Project label overflow at " + width).toBeLessThanOrEqual(2);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/dashboard?workspace=" + encodeURIComponent(workspaceId));
+  const switcher = page.getByRole("navigation", { name: "Switch workspace" });
+  await expect(switcher.getByRole("link", { name: "All workspaces" })).toHaveAttribute("aria-current", "page");
+  const workspaceLink = switcher.getByRole("link", { name: "Integration Workspace" });
+  await expect(workspaceLink).toHaveAttribute("href", "/dashboard?workspace=" + encodeURIComponent(workspaceId));
+  await workspaceLink.click();
+  await expect(workspaceLink).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: "Integration Workspace", level: 1 })).toBeVisible();
   await expect(projectCardLink.getByRole("heading", { name: longProject, exact: true })).toBeVisible();
   await expect(projectCardLink.locator(".hs-project-card-context")).toHaveText("Workspace: Integration Workspace");
-  await page.goto("/dashboard");
+  const settings = page.getByRole("region", { name: "Workspace settings" });
+  await expect(settings.getByRole("link", { name: "Members and invitations" })).toHaveAttribute("href", /\/dashboard\/projects\/[a-f0-9-]{36}\/team$/i);
+  await expect(settings.getByRole("link", { name: "Billing and plan" })).toHaveAttribute("href", /\/dashboard\/projects\/[a-f0-9-]{36}\/billing$/i);
+  await page.setViewportSize({ width: 320, height: 844 });
+  expect(await switcher.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(2);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await switcher.getByRole("link", { name: "All workspaces" }).click();
+  await expect(settings).toHaveCount(0);
 
   // Keep this UI test independent of backend-dev deployment ordering.
   // The real creation and isolation contract is covered in Django.
