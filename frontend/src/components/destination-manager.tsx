@@ -268,28 +268,30 @@ export function DestinationManager({
         </section>
       )}
       {canManage && currentPage === 1 && (
-        <DestinationCreateForm
-          projectId={projectId}
-          reachabilityAvailable={reachabilityAvailable}
-          reachabilityRequired={reachabilityRequired}
-          atomicContractAvailable={atomicContractAvailable}
-          transformationsAvailable={transformationsAvailable}
-          interactionLocked={Boolean(editingId || busy || secret || testing || configuring)}
-          onBusyChange={setCreating}
-          onCreated={(destination, signingSecret, contractReady) => {
-            // Defensive reset: an inserted row may evict the last edited row.
-            setEditingId(null);
-            if (contractReady) setTesting(destination);
-            else setConfiguring(destination);
-            setItems((previous) => {
-              const updated = [destination, ...previous.filter(item => item.id !== destination.id)];
-              return pagination ? updated.slice(0, DESTINATION_PAGE_SIZE) : updated;
-            });
-            setTotal(count => count + 1);
-            setSecret(signingSecret);
-            if (capacityKnown) void refreshCapacity();
-          }}
-        />
+        <div id="first-destination" className="scroll-mt-24">
+          <DestinationCreateForm
+            projectId={projectId}
+            reachabilityAvailable={reachabilityAvailable}
+            reachabilityRequired={reachabilityRequired}
+            atomicContractAvailable={atomicContractAvailable}
+            transformationsAvailable={transformationsAvailable}
+            interactionLocked={Boolean(editingId || busy || secret || testing || configuring)}
+            onBusyChange={setCreating}
+            onCreated={(destination, signingSecret, contractReady) => {
+              // Defensive reset: an inserted row may evict the last edited row.
+              setEditingId(null);
+              if (contractReady) setTesting(destination);
+              else setConfiguring(destination);
+              setItems((previous) => {
+                const updated = [destination, ...previous.filter(item => item.id !== destination.id)];
+                return pagination ? updated.slice(0, DESTINATION_PAGE_SIZE) : updated;
+              });
+              setTotal(count => count + 1);
+              setSecret(signingSecret);
+              if (capacityKnown) void refreshCapacity();
+            }}
+          />
+        </div>
       )}
       {configuring && !secret && (
         <DestinationSetupContract key={configuring.id} projectId={projectId} destination={configuring}
@@ -484,7 +486,10 @@ export function DestinationManager({
           </div>
         ) : (
           <div className="workspace-empty">
-            {total === 0 ? "No destinations yet. Add your first receiving URL to start delivering events." : "No destinations on this page. Refresh the list or return to the previous page."}
+            <p>{total === 0 ? "No destinations yet." : "No destinations on this page. Refresh the list or return to the previous page."}</p>
+            {total === 0 && canManage && currentPage === 1 && (
+              <Link href="#first-destination" className="workspace-back">Add your first destination</Link>
+            )}
           </div>
         )}
         {pagination && showDestinationNavigation(currentPage, total, items.length) && (

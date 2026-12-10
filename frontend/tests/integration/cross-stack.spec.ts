@@ -156,6 +156,17 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
   await expect(page.locator(".hs-console-context").getByRole("link", { name: "Integration Workspace" }))
     .toHaveAttribute("href", "/dashboard?workspace=" + encodeURIComponent(workspaceId));
+  const firstWebhook = page.getByRole("region", { name: "Set up your first webhook" });
+  await expect(firstWebhook).toBeVisible();
+  await firstWebhook.getByText("Send a webhook", { exact: true }).click();
+  await expect(firstWebhook.getByRole("link", { name: "Create a project API key" }))
+    .toHaveAttribute("href", "/dashboard/projects/" + projectId + "#keys");
+  await expect(firstWebhook.getByText(/An accepted event is queued, not delivered/)).toBeVisible();
+  await firstWebhook.getByText("Receive a webhook", { exact: true }).click();
+  await expect(firstWebhook.getByRole("link", { name: "Create an incoming connection" }))
+    .toHaveAttribute("href", "/dashboard/projects/" + projectId + "/connections/new");
+  await expect(firstWebhook.getByRole("link", { name: "Create a project API key" })).toBeHidden();
+  await expect(firstWebhook.getByRole("link", { name: /create workspace/i })).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "Delivery health" }),
   ).toBeVisible();
@@ -196,7 +207,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toBeVisible();
   await expect(
     projectNavigation.getByRole("link", { name: "Connections", exact: true }),
-  ).toBeVisible();
+  ).toHaveAttribute("href", "/dashboard/projects/" + projectId + "/connections");
+  await expect(projectNavigation.getByRole("group", { name: "Inspector", exact: true })).toBeVisible();
   expect(
     await page
       .getByRole("heading", { name: "Delivery health" })
@@ -295,11 +307,14 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(
     page.getByText("Delivery history is temporarily unavailable."),
   ).toBeVisible();
+  const firstDeliverySetup = page.getByRole("link", { name: "Set up your first webhook" });
+  await expect(firstDeliverySetup).toHaveCount(0);
   await expect(page.getByText("0 results", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Retry delivery logs" }).click();
   await expect(
     page.getByText("No deliveries match the selected filters."),
   ).toBeVisible();
+  await expect(firstDeliverySetup).toHaveCount(0);
   await expect(page).toHaveURL(/q=history-outage-fixture/);
   await expect(
     page.getByRole("combobox", { name: "Events per page" }),
@@ -312,6 +327,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(
     page.getByText("No deliveries yet. Send a test event to see it here."),
   ).toBeVisible();
+  await expect(firstDeliverySetup).toBeVisible();
   const filter = page.getByRole("combobox", { name: "Filter deliveries" });
   await filter.focus();
   const filterResults = page.getByRole("listbox", {
@@ -335,6 +351,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toHaveCount(1);
   await filter.press("Enter");
   await expect(page).toHaveURL(/status=failed/);
+  await expect(firstDeliverySetup).toHaveCount(0);
   await page
     .getByRole("button", { name: "Remove Delivery status filter" })
     .click();
@@ -368,9 +385,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     "Showing the last available activity. Live updates retry automatically.",
   );
   await expect(staleActivity).toBeVisible();
-  await expect(
-    page.getByText("No deliveries yet. Send a test event to see it here."),
-  ).toBeVisible();
+  await expect(page.getByText("No deliveries in the last available results.")).toBeVisible();
+  await expect(firstDeliverySetup).toHaveCount(0);
   await page.setViewportSize({ width: 320, height: 900 });
   expect(
     await page.evaluate(
@@ -380,6 +396,31 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.unroute(activityRoute);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(staleActivity).not.toBeVisible();
+  await expect(firstDeliverySetup).toBeVisible();
+
+  // Verify the first real result from the live client refresh replaces the setup prompt.
+  await page.route(activityRoute, (route) => route.fulfill({
+    json: {
+      count: 1, next: null, previous: null,
+      results: [{
+        id: "11111111-1111-4111-8111-111111111111",
+        event_type: "first.live.delivery",
+        destination_name: "Fixture receiver",
+        created_at: "2026-12-10T00:00:00Z",
+        delivered_at: null,
+        status: "pending",
+        attempt_count: 0,
+      }],
+    },
+  }));
+  const beforeFirstResult = page.url();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("link", { name: /first\.live\.delivery/ })).toBeVisible();
+  await expect(firstDeliverySetup).toHaveCount(0);
+  await expect(page).toHaveURL(beforeFirstResult);
+  await page.unroute(activityRoute);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(firstDeliverySetup).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 1000 });
 
   await expect(
@@ -675,7 +716,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.unroute(submitGoTest);
   await page.unroute(goResult);
 
-  await page.getByRole("link", { name: "Connections", exact: true }).click();
+  await projectNavigation.getByRole("link", { name: "Sources", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sources", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Manage sources", exact: true }).click();
   const providerCards = page.getByRole("group", { name: "Provider" });
   await expect(
     providerCards.getByRole("radio", { name: /Custom/ }),
@@ -692,50 +735,105 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await providerCards.getByRole("radio", { name: /GitHub/ }).check();
   await expect(page.getByLabel(/Provider verification secret/)).toBeVisible();
   await providerCards.getByRole("radio", { name: /Custom/ }).check();
+  await page.goto("/dashboard/projects/" + projectId + "/connections/new");
+  await expect(page.getByRole("heading", { name: "Create a connection" })).toBeVisible();
+  const wizardProviders = page.getByRole("group", { name: "Webhook sender" });
+  await expect(wizardProviders.getByRole("radio", { name: /Shopify/ })).toBeDisabled();
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
-  await page
-    .getByRole("combobox", { name: "Default destination" })
+  await page.getByRole("button", { name: "Continue to destination" }).click();
+  const wizardDestinationApi = "**/api/projects/" + projectId + "/destinations";
+  let wizardDestinationPosts = 0;
+  await page.route(probeRoute, (route) => route.fulfill({ json: { reachable: true } }));
+  await page.route(wizardDestinationApi, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    wizardDestinationPosts++;
+    // Simulate an ambiguous gateway response, with no second fixture write.
+    return route.fulfill({ status: 502, json: { detail: "Response not available" } });
+  });
+  await page.getByRole("button", { name: "Add a destination", exact: true }).click();
+  const destinationForm = page.getByRole("region", { name: "Add a destination" });
+  await destinationForm.getByRole("textbox", { name: "Destination name" }).fill("Unconfirmed receiver");
+  await destinationForm.getByRole("textbox", { name: "HTTPS webhook URL" }).fill("https://webhook.example.com/uncertain");
+  await destinationForm.getByRole("button", { name: /Add destination/ }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "This tab cannot confirm whether the destination was created" })).toBeVisible();
+  await destinationForm.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("button", { name: "Add a destination", exact: true })).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
+  await page.getByRole("button", { name: "Continue to destination" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "This tab cannot confirm whether the destination was created" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a destination", exact: true })).toHaveCount(0);
+  expect(wizardDestinationPosts).toBe(1);
+  await page.unroute(wizardDestinationApi);
+  await page.unroute(probeRoute);
+  await page.getByRole("combobox", { name: "Destination", exact: true })
     .selectOption({ label: "CI Receiver" });
+  await page.getByRole("button", { name: "Continue to routing" }).click();
+  await expect(page.getByRole("heading", { name: "Confirm routing" })).toBeVisible();
   const sourceCreated = page.waitForResponse(
-    (response) =>
-      response
-        .url()
-        .endsWith("/api/control/projects/" + projectId + "/incoming/sources") &&
+    (response) => response.url().endsWith("/api/control/projects/" + projectId + "/incoming/sources") &&
       response.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Create incoming source" }).click();
+  await page.getByRole("button", { name: "Create connection", exact: true }).click();
   const sourceResponse = await sourceCreated;
-  expect(sourceResponse.status(), await sourceResponse.text()).toBe(201);
+  expect(sourceResponse.status()).toBe(201);
   const createdSource = (await sourceResponse.json()) as {
     id?: string;
     signing_secret?: string;
+    default_route?: { endpoint?: string; source?: string; event_pattern?: string; is_active?: boolean };
   };
   expect(createdSource.id).toMatch(/^[a-f0-9-]{36}$/i);
-  expect(typeof createdSource.signing_secret).toBe("string");
   expect(createdSource.signing_secret?.length ?? 0).toBeGreaterThan(16);
-  await expect(
-    page.getByText("CI inbound", { exact: true }).first(),
-  ).toBeVisible();
-  await expect(
-    page
-      .getByRole("row")
-      .filter({ hasText: "CI inbound" })
-      .filter({ hasText: "CI Receiver" }),
-  ).toContainText("*");
-  const connectionSecret = page.getByRole("dialog", {
-    name: "Save your connection signing secret",
+  expect(createdSource.default_route).toMatchObject({
+    source: createdSource.id, endpoint: createdDestination.destination!.id!,
+    event_pattern: "*", is_active: true,
   });
-  await expect(connectionSecret).toBeVisible({ timeout: 15_000 });
-  const sourceShown = await connectionSecret
-    .locator(".hs-secret-dialog-value")
-    .textContent();
+  const connectionSecret = page.getByRole("dialog", { name: "Save the source signing secret" });
+  await expect(connectionSecret).toBeVisible();
+  const sourceShown = await connectionSecret.locator(".hs-secret-dialog-value").textContent();
   expect(sourceShown?.trim() === createdSource.signing_secret).toBe(true);
   await connectionSecret.getByRole("button", { name: "Done" }).click();
+  const wizardTest = page.getByRole("region", { name: "Confirm a real delivery" });
+  await expect(wizardTest.getByRole("button", { name: /^Copy Incoming HTTPS URL value:/ }))
+    .toContainText("/ingest/v1/" + createdSource.id + "/");
+  let fixtureDelivered = false;
+  await page.route(activityRoute, (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get("origin")).toBe("incoming");
+    expect(query.get("source_id")).toBe(createdSource.id);
+    expect(query.get("endpoint")).toBe(createdDestination.destination!.id!);
+    return route.fulfill({ json: {
+      count: 1, next: null, previous: null,
+      results: [{
+        id: "11111111-1111-4111-8111-111111111111",
+        endpoint: createdDestination.destination!.id!,
+        origin: "incoming",
+        event_type: "wizard.fixture",
+        destination_name: "CI Receiver",
+        created_at: "2026-12-10T00:00:00Z",
+        delivered_at: fixtureDelivered ? "2026-12-10T00:00:01Z" : null,
+        status: fixtureDelivered ? "delivered" : "pending",
+        attempt_count: fixtureDelivered ? 1 : 0,
+      }],
+    } });
+  });
+  await page.getByRole("button", { name: "Check delivery status" }).click();
+  await expect(page.getByText(/Accepted for delivery, but not delivered yet/)).toBeVisible();
+  fixtureDelivered = true;
+  await page.getByRole("button", { name: "Check delivery status" }).click();
+  await expect(page.getByText(/Delivered. The receiver accepted the webhook/)).toBeVisible();
+  await page.unroute(activityRoute);
+
+  await page.goto("/dashboard/projects/" + projectId + "/incoming");
+  await expect(page.getByText("CI inbound", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: "CI inbound" }).filter({ hasText: "CI Receiver" }))
+    .toContainText("*");
 
   const testStep = page.getByRole("region", { name: "Confirm a real delivery" });
   const idValue = testStep.getByRole("button", { name: /^Copy Source ID value:/ });
   const urlValue = testStep.getByRole("button", { name: /^Copy Incoming HTTPS URL value:/ });
   const routing = page.locator("#incoming-routing");
+  await routing.getByRole("combobox", { name: "Source", exact: true }).selectOption(createdSource.id!);
   const routeInputs = [
     routing.getByLabel("Event pattern"),
     routing.getByLabel("Match JSON path (optional)"),
@@ -783,6 +881,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
       .toBeLessThanOrEqual(1);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
+
+  await projectNavigation.getByRole("link", { name: "Connections", exact: true }).click();
+  const connectionRows = page.getByRole("region", { name: "Source to destination routes" });
+  await expect(connectionRows.getByRole("link", { name: "CI inbound", exact: true })).toBeVisible();
+  await connectionRows.getByRole("link", { name: "CI inbound", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "CI inbound", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Incoming webhook URL"))
+    .toContainText("/ingest/v1/" + createdSource.id + "/");
+  await projectNavigation.getByRole("link", { name: "Issues", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();
+  await projectNavigation.getByRole("link", { name: "Project settings", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Project settings" })).toBeVisible();
 
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(

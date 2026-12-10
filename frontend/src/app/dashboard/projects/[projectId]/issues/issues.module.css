@@ -1,0 +1,35 @@
+.list {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+}
+
+.issue {
+  border-block-start: 1px solid var(--border, currentColor);
+  display: grid;
+  gap: .75rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-block: 1rem;
+}
+
+.description {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.description p {
+  margin-block: .25rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: .5rem 1rem;
+}
+
+@media (max-width: 620px) {
+  .issue {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

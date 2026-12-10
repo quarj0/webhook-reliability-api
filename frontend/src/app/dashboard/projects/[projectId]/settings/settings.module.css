@@ -1,0 +1,37 @@
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem .75rem;
+  margin-block: 1rem;
+}
+
+.tabs a {
+  padding: .45rem .65rem;
+  border-block-end: 2px solid transparent;
+}
+
+.tabs a[aria-current="page"] {
+  border-block-end-color: currentColor;
+  font-weight: 700;
+}
+
+.panel {
+  display: grid;
+  justify-items: start;
+  gap: .75rem;
+  min-width: 0;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .5rem 1rem;
+  margin: 0;
+  max-width: 100%;
+}
+
+.details dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
