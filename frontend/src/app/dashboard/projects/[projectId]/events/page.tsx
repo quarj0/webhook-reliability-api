@@ -165,6 +165,16 @@ export default async function EventsPage({
           sources={sources}
         />
       </Suspense>
+      {project.is_active && canExport && events?.count === 0 &&
+        events.results.length === 0 && Number(page) === 1 &&
+        !filterKeys.some((key) => filters.has(key)) && (
+        <div className="workspace-empty">
+          <p>No deliveries yet. Start with an event from your app or from a connected provider.</p>
+          <Link href={"/dashboard/projects/" + projectId + "#first-webhook"} className="workspace-back">
+            Set up your first webhook
+          </Link>
+        </div>
+      )}
       {canExport && (
         <ActivityDestinationSetup
           projectId={projectId}

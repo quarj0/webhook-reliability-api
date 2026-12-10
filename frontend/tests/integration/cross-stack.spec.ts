@@ -130,6 +130,17 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
   await expect(page.getByRole("heading", { name: longProject })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
+  const firstWebhook = page.getByRole("region", { name: "Set up your first webhook" });
+  await expect(firstWebhook).toBeVisible();
+  await firstWebhook.getByText("Send a webhook", { exact: true }).click();
+  await expect(firstWebhook.getByRole("link", { name: "Create a project API key" }))
+    .toHaveAttribute("href", "/dashboard/projects/" + projectId + "#keys");
+  await expect(firstWebhook.getByText(/An accepted event is queued, not delivered/)).toBeVisible();
+  await firstWebhook.getByText("Receive a webhook", { exact: true }).click();
+  await expect(firstWebhook.getByRole("link", { name: "Create an incoming source" }))
+    .toHaveAttribute("href", "/dashboard/projects/" + projectId + "/incoming#incoming-source");
+  await expect(firstWebhook.getByRole("link", { name: "Create a project API key" })).toBeHidden();
+  await expect(firstWebhook.getByRole("link", { name: /create workspace/i })).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "Delivery health" }),
   ).toBeVisible();
