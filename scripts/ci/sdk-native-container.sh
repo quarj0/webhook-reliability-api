@@ -13,7 +13,7 @@ if [[ "$(id -un)" != gha-hookstride-ci || "$fixture_dir" != "$RUNNER_TEMP"/hsd.*
 fi
 network=none
 case "$sdk" in
-  cpp) packages='g++ cmake libcurl4-openssl-dev libssl-dev nlohmann-json3-dev' ;;
+  cpp) packages='g++ make cmake libcurl4-openssl-dev libssl-dev nlohmann-json3-dev' ;;
   php) packages='php-cli php-curl composer' ;;
   ruby) packages='ruby ruby-dev' ;;
   java)
