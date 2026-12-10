@@ -10,6 +10,19 @@ export type DeliveryQueue = {
   oldest_due_wait_seconds: number | null;
   oldest_expired_lease_age_seconds: number | null;
 };
+export type DeliveryTrendBucket = {
+  start: string;
+  total: number;
+  delivered: number;
+  failed: number;
+  pending: number;
+};
+
+export type DeliveryTrend = {
+  interval: "hour" | "day";
+  buckets: DeliveryTrendBucket[];
+};
+
 export type DeliveryMetrics = {
   window: { days: number; start: string; end: string };
   events: {
@@ -29,6 +42,7 @@ export type DeliveryMetrics = {
     with_receiver_response?: number;
   };
   queue?: DeliveryQueue;
+  trend?: DeliveryTrend;
 };
 export function waitLabel(seconds: number | null) {
   if (seconds === null || !Number.isFinite(seconds)) return "—";
@@ -102,8 +116,47 @@ export async function readDeliveryMetrics(
       ].every((value) => value === null || count(value))
     )
       return null;
-    return data as DeliveryMetrics;
+    const { trend, ...summary } = data;
+    const validated = readDeliveryTrend(trend, summary);
+    return (validated ? { ...summary, trend: validated } : summary) as DeliveryMetrics;
   } catch {
     return null;
   }
+}
+
+const trendFields = ["total", "delivered", "failed", "pending"] as const;
+
+function readDeliveryTrend(input: unknown, summary: DeliveryMetrics): DeliveryTrend | undefined {
+  if (!input || typeof input !== "object") return;
+  const record = input as Record<string, unknown>;
+  const interval = summary.window.days === 1 ? "hour" : "day";
+  const step = interval === "hour" ? 3_600_000 : 86_400_000;
+  if (record.interval !== interval || !Array.isArray(record.buckets)) return;
+
+  const floor = (ms: number) => Math.floor(ms / step) * step;
+  const first = floor(Date.parse(summary.window.start));
+  const last = floor(Date.parse(summary.window.end));
+  const length = (last - first) / step + 1;
+  if (!Number.isSafeInteger(length) || length < 1 || length > 31 ||
+      record.buckets.length !== length) return;
+
+  const buckets: DeliveryTrendBucket[] = [];
+  for (const item of record.buckets) {
+    if (!item || typeof item !== "object") return;
+    const expected = first + buckets.length * step;
+    if (typeof item.start !== "string" || Date.parse(item.start) !== expected ||
+        !trendFields.every((key) => typeof item[key] === "number" &&
+          Number.isSafeInteger(item[key]) && item[key] >= 0)) return;
+    buckets.push({
+      start: new Date(expected).toISOString(),
+      total: item.total,
+      delivered: item.delivered,
+      failed: item.failed,
+      pending: item.pending,
+    });
+  }
+  if (!trendFields.every((key) =>
+    buckets.reduce((total, bucket) => total + bucket[key], 0) === summary.events[key]
+  )) return;
+  return { interval, buckets };
 }

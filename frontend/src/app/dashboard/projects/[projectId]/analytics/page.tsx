@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { DeliveryTrendChart } from "@/components/delivery-trend";
 import { djangoFetch } from "@/lib/backend";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
@@ -186,6 +187,7 @@ export default async function AnalyticsPage({
                 Terminal success uses completed deliveries. The attempt count
                 includes retries.
               </p>
+              <DeliveryTrendChart trend={metrics.trend} />
             </>
           ) : (
             <p className="workspace-muted" role="status">

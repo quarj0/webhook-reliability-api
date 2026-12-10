@@ -1,5 +1,5 @@
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from django.utils import timezone
@@ -99,6 +99,32 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.assertEqual(attempts["mean_duration_ms"], 200.0)
         self.assertNotIn("private", str(response.data))
         self.assertNotIn("example.com", str(response.data))
+
+    def test_reports_utc_acceptance_buckets_without_peer_events(self):
+        now = datetime(2026, 12, 10, 12, 30, tzinfo=UTC)
+        delivered = self.event(status=Event.Status.DELIVERED, attempts=2)
+        pending = self.event(status=Event.Status.PENDING)
+        peer = self.event(status=Event.Status.FAILED, destination=self.other_destination)
+        Event.objects.filter(pk__in=[delivered.pk, pending.pk, peer.pk]).update(
+            created_at=now - timedelta(hours=2),
+        )
+        with patch("apps.webhooks.metrics.timezone.now", return_value=now):
+            for days, interval, bucket_count in ((1, "hour", 25), (7, "day", 8)):
+                response = self.client.get(
+                    "/api/v1/delivery-metrics/", {"days": days}, **self.auth,
+                )
+                self.assertEqual(response.status_code, 200)
+                trend = response.data["trend"]
+                self.assertEqual(trend["interval"], interval)
+                self.assertEqual(len(trend["buckets"]), bucket_count)
+                for field in ("total", "delivered", "failed", "pending"):
+                    self.assertEqual(
+                        sum(row[field] for row in trend["buckets"]),
+                        response.data["events"][field],
+                    )
+                self.assertEqual(response.data["events"]["total"], 2)
+                self.assertEqual(response.data["events"]["failed"], 0)
+                self.assertEqual(response.data["events"]["recovered_after_retry"], 1)
 
     def test_http_200_with_recorded_transport_error_is_not_a_success(self):
         """A 2xx status with an interrupted response body is retried by the worker."""
