@@ -32,7 +32,7 @@
  .public-site .acq-delivery-grid {grid-template-columns:minmax(0,1fr); gap:24px;}
 }
 
-/* Keep the shared use-case and comparison grids clear of the hero divider. */
+/* Keep the acquisition index cards clear of the hero divider. */
 .public-site .acq-body > .intro-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
