@@ -27,6 +27,7 @@ from .policy import MAX_PER_PROJECT_HOUR as MAX_PER_PROJECT_HOUR
 from .policy import locked_window
 
 logger = logging.getLogger(__name__)
+DELIVERY_ALERT_FROM = "notifications@hookstride.com"
 MAX_SEND_ATTEMPTS = 5
 SEND_LEASE_SECONDS = 60
 MAX_BATCH = 20
@@ -114,7 +115,7 @@ def _safe_message(outbox):
         if outbox.issue_http_status is not None else ""
     )
     return {
-        "from": settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM,
+        "from": DELIVERY_ALERT_FROM,
         "to": [outbox.recipient_email],
         "subject": "Hookstride: a webhook delivery failed",
         "text": (
@@ -129,7 +130,7 @@ def _safe_message(outbox):
 
 
 def _send_email(outbox):
-    if not settings.RESEND_API_KEY or not (settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM):
+    if not settings.RESEND_API_KEY:
         raise RuntimeError("email_not_configured")
     response = httpx.post(
         "https://api.resend.com/emails",
@@ -296,7 +297,7 @@ def send_test_failure_alert(project_id, owner_id, window_id=None, test_ordinal=1
     )
     if preference is None or not owner_is_verified(preference):
         return
-    if not settings.RESEND_API_KEY or not (settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM):
+    if not settings.RESEND_API_KEY:
         return
     window = FailureAlertRateWindow.objects.filter(
         pk=window_id, project_id=project_id, test_reserved=True,
@@ -322,7 +323,7 @@ def send_test_failure_alert(project_id, owner_id, window_id=None, test_ordinal=1
                 "Idempotency-Key": idempotency_key,
             },
             json={
-                "from": settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM,
+                "from": DELIVERY_ALERT_FROM,
                 "to": [preference.owner.email.strip()],
                 "subject": "Hookstride delivery alerts: test notification",
                 "text": (
