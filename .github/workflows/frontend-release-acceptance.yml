@@ -1,6 +1,6 @@
 name: Frontend release acceptance
 on:
-  # Only pushes in the private upstream repository may use the persistent runner.
+  # Never enqueue fork or pull-request code on the persistent runner.
   push:
     branches: ['**']
     paths:
@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  # A fixed acceptance port is shared only by this suite, across all branches.
+  # Only this suite uses the acceptance port; serialize it across branches.
   group: hookstride-isolated-frontend-port-3212
   cancel-in-progress: false
 jobs:
@@ -28,24 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker) actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11.28.7
-          run_install: false
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run typecheck
-      - run: node --test tests/runtime/payment-status.test.mjs tests/runtime/workspace-allowance.test.mjs tests/runtime/activity-read.test.mjs tests/runtime/api-key-capacity.test.mjs
-      - run: pnpm run build
-      - run: pnpm run build:vinext
-      - run: pnpm exec playwright install chromium
-      - run: pnpm run e2e
-; then
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
             echo "::error::CI runner cannot have sudo or Docker-group privileges."
             exit 1
           fi
@@ -64,5 +47,5 @@ jobs:
       - run: node --test tests/runtime/payment-status.test.mjs tests/runtime/workspace-allowance.test.mjs tests/runtime/activity-read.test.mjs tests/runtime/api-key-capacity.test.mjs
       - run: pnpm run build
       - run: pnpm run build:vinext
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright install chromium
       - run: pnpm run e2e
