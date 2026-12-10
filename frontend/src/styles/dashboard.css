@@ -142,6 +142,8 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
   gap: 12px;
   border-color: var(--console-border);
   background: var(--console-panel);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .hs-dashboard .console-topbar > .hs-console-context {
   display: flex;
@@ -152,8 +154,15 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
   font-size: 13px;
   color: var(--console-muted);
 }
-.hs-dashboard .hs-console-context strong { color: var(--console-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hs-dashboard .hs-console-context :is(a, svg) { flex-shrink: 0; }
+.hs-dashboard .hs-console-context strong { min-width: 0; color: var(--console-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-dashboard .hs-console-context svg { flex-shrink: 0; }
+.hs-dashboard .hs-console-context a {
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .hs-dashboard .topbar-links :is(a, button) {
   display: inline-flex;
   align-items: center;
@@ -394,7 +403,28 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
 .hs-dashboard .hs-project-index .setup-step h2 { margin: 9px 0 2px; font-size: 19px; color: var(--console-text); overflow-wrap: anywhere; }
 .hs-dashboard .hs-project-index .setup-step .hs-project-state { position: static; }
 .hs-dashboard .hs-project-index .setup-step p { margin: 2px 0 6px; color: var(--console-muted); }
+.hs-dashboard .hs-project-index .setup-step .hs-project-card-context { overflow-wrap: anywhere; }
+.hs-dashboard .hs-project-index .setup-step .hs-project-card-context strong { color: var(--console-text); }
 .hs-dashboard .hs-project-index .setup-step .step-link { color: var(--console-accent); }
+.hs-dashboard .hs-project-index h1 { overflow-wrap: anywhere; }
+.hs-dashboard .hs-workspace-switcher h2 { margin: 0 0 7px; font-size: 14px; }
+.hs-dashboard .hs-workspace-switcher ul { margin: 0; padding: 0; list-style: none; }
+.hs-dashboard .hs-workspace-switcher li { min-width: 0; max-width: 100%; }
+.hs-dashboard .hs-workspace-switcher .workspace-actions > a,
+.hs-dashboard .hs-workspace-switcher li a {
+  display: inline-block;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--console-border);
+  border-radius: 7px;
+  color: var(--console-text);
+  overflow-wrap: anywhere;
+}
+.hs-dashboard .hs-workspace-switcher a[aria-current="page"] {
+  border-color: var(--console-focus);
+  background: var(--console-accent-soft);
+  font-weight: 700;
+}
 
 @media (min-width: 791px) {
   .hs-dashboard .hs-mobile-signout { display: none; }
