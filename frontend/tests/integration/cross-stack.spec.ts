@@ -830,8 +830,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     .toContainText("*");
 
   const testStep = page.getByRole("region", { name: "Confirm a real delivery" });
-  const idValue = testStep.getByRole("button", { name: /^Copy Source ID value:/ });
-  const urlValue = testStep.getByRole("button", { name: /^Copy Incoming HTTPS URL value:/ });
+  const idValue = testStep.getByLabel("Source ID value", { exact: true });
+  const urlValue = testStep.getByLabel("Incoming HTTPS URL value", { exact: true });
   const routing = page.locator("#incoming-routing");
   await routing.getByRole("combobox", { name: "Source", exact: true }).selectOption(createdSource.id!);
   const routeInputs = [
@@ -856,14 +856,14 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     });
   });
   const copied = () => page.evaluate(() => document.body.dataset.incomingCopied);
-  await idValue.focus();
+  await testStep.getByRole("button", { name: "Copy ID", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect.poll(copied).toBe(createdSource.id);
   await testStep.getByRole("button", { name: "Copy URL", exact: true }).click();
   await expect.poll(copied).toBe(expectedIngest);
   await testStep.getByRole("button", { name: "Copy ID", exact: true }).click();
   await expect.poll(copied).toBe(createdSource.id);
-  await urlValue.click();
+  await testStep.getByRole("button", { name: "Copy URL", exact: true }).click();
   await expect.poll(copied).toBe(expectedIngest);
 
   await page.setViewportSize({ width: 1366, height: 768 });

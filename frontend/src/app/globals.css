@@ -3611,3 +3611,13 @@ html[data-theme="dark"] .public-site .section-intro code { background: #3c302b; 
 html[data-theme="dark"] .public-site .feature-symbol { color: #ffb199; }
 html:not([data-theme="dark"]) :is(.console-shell .workspace-field, .auth-page .auth-card, .public-site .contact-form) :is(input, textarea)::placeholder { color: #526873; opacity: 1; }
 html[data-theme="dark"] :is(.console-shell .workspace-field, .auth-page .auth-card, .public-site .contact-form) :is(input, textarea)::placeholder { color: #a5bbc6; opacity: 1; }
+
+
+/* Shared compact copy control. Values remain selectable, not fake buttons. */
+.hs-copy-control{position:relative;display:inline-flex;align-items:center;flex:none;vertical-align:middle}
+.hs-copy-icon{display:inline-flex!important;align-items:center;justify-content:center;width:32px;height:32px;min-width:32px;min-height:32px;padding:0!important;border:1px solid transparent!important;border-radius:6px;background:transparent!important;color:inherit!important;cursor:pointer}
+.hs-copy-icon:hover{background:color-mix(in srgb,currentColor 9%,transparent)!important}
+.hs-copy-icon:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.hs-copy-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.hs-copy-row>code{min-width:0;max-width:100%;overflow-wrap:anywhere;user-select:text}
+.hs-copy-error{position:absolute;top:100%;right:0;z-index:5;white-space:nowrap;font-size:12px;padding:5px;background:Canvas;color:CanvasText;border:1px solid currentColor;border-radius:4px}
