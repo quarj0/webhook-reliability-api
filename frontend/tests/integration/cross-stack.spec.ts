@@ -1212,7 +1212,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.keyboard.press("Escape");
   await expect(inspector).not.toBeVisible();
   await expect(detail).toBeFocused();
-  await page.goto("/dashboard/projects/" + projectId + "/team");
+  // Recover the same project-scoped conversation, not an organization-scoped one.
+  await page.goto(listUrl);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
 
   // Server recovery works after the browser's conversation token is lost.
