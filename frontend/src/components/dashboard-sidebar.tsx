@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
   Activity,
@@ -13,13 +13,10 @@ import {
   Inbox,
   TriangleAlert,
   House,
-  KeyRound,
   Menu,
   Plug2,
   Settings,
-  ShieldCheck,
   Ticket,
-  Users,
   X,
 } from "lucide-react";
 import { LogoutButton } from "@/components/logout-button";
@@ -30,6 +27,7 @@ type Props = {
   workspaceName?: string;
   projects?: Project[];
   supportStaff?: boolean;
+  memberships?: { account_id: string; account_name: string; role: string }[];
 };
 type NavItem = {
   label: string;
@@ -43,32 +41,34 @@ export function DashboardSidebar({
   workspaceName,
   projects = [],
   supportStaff = false,
+  memberships = [],
 }: Props) {
   const pathname = usePathname();
   const router = useRouter();
+  const query = useSearchParams();
   const [expanded, setExpanded] = useState(false);
   const match = pathname.match(
     /^\/dashboard\/projects\/([a-f\d-]{36})(?:\/|$)/i,
   );
-  const activeProject = match
-    ? projects.find(
-        (project) => project.id.toLowerCase() === match[1].toLowerCase(),
-      )
-    : projects.length === 1
-      ? projects[0]
-      : undefined;
+  const workspaceMatch = pathname.match(/^\/dashboard\/workspaces\/([a-f\d-]{36})(?:\/|$)/i);
+  const requestedProject = match?.[1] ?? query.get("project");
+  const eligibleProjects = workspaceMatch ? projects.filter(project => project.account_id === workspaceMatch[1]) : projects;
+  const activeProject = (requestedProject ? eligibleProjects.find(project => project.id.toLowerCase() === requestedProject.toLowerCase()) : undefined)
+    ?? (!match && pathname !== "/dashboard" ? eligibleProjects[0] : eligibleProjects.length === 1 ? eligibleProjects[0] : undefined);
+  const contextQuery = activeProject ? "?project=" + encodeURIComponent(activeProject.id) : "";
   const projectBase = activeProject
     ? "/dashboard/projects/" + activeProject.id
     : "";
   const projectPath = match ? "/dashboard/projects/" + match[1] : "";
-  const accountName =
-    activeProject?.account_name || workspaceName || "Hookstride";
+  const workspace = memberships.find(member => member.account_id === (workspaceMatch?.[1] ?? activeProject?.account_id ?? query.get("workspace"))) ?? memberships.find(member => member.role === "owner") ?? memberships[0];
+  const accountName = workspace?.account_name || activeProject?.account_name || workspaceName || "Hookstride";
+  const workspaceSettings = workspace ? "/dashboard/workspaces/" + workspace.account_id + "/settings" + contextQuery : "";
   const projectName = activeProject?.name || "All projects";
   const role = activeProject?.role ?? "";
   const overview: NavItem = {
     label: "Overview",
     icon: <House />,
-    href: projectPath || "/dashboard",
+    href: projectBase || "/dashboard",
     active: pathname === "/dashboard" || Boolean(projectPath && pathname === projectPath),
   };
   const route = (suffix: string) => projectBase + suffix;
@@ -89,14 +89,13 @@ export function DashboardSidebar({
     ] },
     { label: "Settings", items: [
       { label: "Project settings", icon: <Settings />, href: route("/settings") },
-      { label: "API keys", icon: <KeyRound />, href: route("#keys") },
-      ...(["owner", "admin"].includes(role) ? [{ label: "Team", icon: <Users />, href: route("/team") }] : []),
       ...(role === "owner" ? [{ label: "Billing", icon: <CreditCard />, href: route("/billing") }] : []),
     ] },
   ] : [];
   // Account-level pages are not scoped to the open project, so they sit in
   // their own group instead of between project items.
   const accountItems: NavItem[] = [
+    ...(workspaceSettings ? [{ label: "Workspace settings", icon: <Settings />, href: workspaceSettings, active: Boolean(workspaceMatch && pathname.endsWith("/settings")) }] : []),
     ...(supportStaff
       ? [
           {
@@ -109,23 +108,13 @@ export function DashboardSidebar({
     {
       label: "Account settings",
       icon: <Settings />,
-      href: "/dashboard/account",
+      href: "/dashboard/account" + contextQuery,
       active: pathname.startsWith("/dashboard/account"),
-    },
-    {
-      label: "Authenticator",
-      icon: <ShieldCheck />,
-      href: "/dashboard/security",
-    },
-    {
-      label: "Control token",
-      icon: <KeyRound />,
-      href: "/dashboard/control-token",
     },
   ];
   function selected(item: NavItem) {
     if (item.active !== undefined) return item.active;
-    const basePath = item.href.split("#")[0];
+    const basePath = item.href.split(/[?#]/)[0];
     return Boolean(
       !item.href.includes("#") &&
       basePath !== "/dashboard" &&
@@ -205,6 +194,11 @@ export function DashboardSidebar({
             {projectBase ? "Project" : "Workspace"}
           </span>
           {renderItem(overview)}
+          {activeProject && renderItem({label:"All projects",icon:<House />,href:"/dashboard",active:pathname==="/dashboard"})}
+          {projects.length > 1 && <label className="workspace-muted">Project<select aria-label="Switch project" value={activeProject?.id ?? ""} onChange={event => router.push(event.target.value ? "/dashboard/projects/" + event.target.value : "/dashboard")}>
+            <option value="">All projects</option>
+            {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+          </select></label>}
         </div>
         {groups.map((group, index) => (
           <div role="group" aria-labelledby={"nav-project-group-" + index} key={group.label}>

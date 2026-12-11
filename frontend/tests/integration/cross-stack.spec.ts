@@ -127,9 +127,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   expect(originalWorkspaces).toEqual(["All workspaces", "Integration Workspace"]);
   await initialSwitcher.getByRole("link", { name: "Integration Workspace" }).click();
   await expect(initialSwitcher.getByRole("link", { name: "Integration Workspace" })).toHaveAttribute("aria-current", "page");
-  const optionalWorkspace = page.locator("details#new-workspace");
-  await expect(optionalWorkspace.getByText("Create another workspace", { exact: true })).toBeVisible();
-  await expect(optionalWorkspace.getByRole("textbox", { name: "Workspace name" })).toBeHidden();
+  await expect(page.locator("details#new-workspace")).toHaveCount(0);
+  await expect(page.getByText("Create another workspace", { exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Add project", exact: true }).click();
   const create = page.getByRole("region", { name: "Create project" });
   if (!(await create.isVisible())) {
@@ -159,13 +158,13 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const firstWebhook = page.getByRole("region", { name: "Set up your first webhook" });
   await expect(firstWebhook).toBeVisible();
   await firstWebhook.getByText("Send a webhook", { exact: true }).click();
-  await expect(firstWebhook.getByRole("link", { name: "Create a project API key" }))
-    .toHaveAttribute("href", "/dashboard/projects/" + projectId + "#keys");
+  await expect(firstWebhook.getByRole("link", { name: "Open your project API keys" }))
+    .toHaveAttribute("href", "/dashboard/projects/" + projectId + "/settings?tab=keys");
   await expect(firstWebhook.getByText(/An accepted event is queued, not delivered/)).toBeVisible();
   await firstWebhook.getByText("Receive a webhook", { exact: true }).click();
   await expect(firstWebhook.getByRole("link", { name: "Create an incoming connection" }))
     .toHaveAttribute("href", "/dashboard/projects/" + projectId + "/connections/new");
-  await expect(firstWebhook.getByRole("link", { name: "Create a project API key" })).toBeHidden();
+  await expect(firstWebhook.getByRole("link", { name: "Open your project API keys" })).toBeHidden();
   await expect(firstWebhook.getByRole("link", { name: /create workspace/i })).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "Delivery health" }),
@@ -189,7 +188,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(allowance).toContainText("1,000");
   await expect(
     page.getByRole("heading", { name: "API keys", exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Manage API keys in project settings →" })).toHaveAttribute("href", "/dashboard/projects/" + projectId + "/settings?tab=keys");
   await expect(
     page.getByRole("heading", { name: "Add a destination", exact: true }),
   ).toHaveCount(0);
@@ -213,7 +213,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     await page
       .getByRole("heading", { name: "Delivery health" })
       .evaluate((heading) => {
-        const setup = document.querySelector(".hs-project-keys");
+        const setup = document.querySelector("#keys");
         return Boolean(
           setup &&
           heading.compareDocumentPosition(setup) &
@@ -891,16 +891,28 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     .toContainText("/ingest/v1/" + createdSource.id + "/");
   await projectNavigation.getByRole("link", { name: "Issues", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Period" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Search failures" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Sort by" })).toBeVisible();
   await projectNavigation.getByRole("link", { name: "Project settings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Project settings" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Project name" })).toHaveValue(longProject);
+  await page.getByRole("navigation", { name: "Project settings" }).getByRole("link", { name: "API keys" }).click();
+  await expect(page.getByRole("button", { name: /Generate API key/ })).toBeVisible();
 
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Billing for " + longProject }),
+    page.getByRole("heading", { name: "Billing", exact: true, level: 1 }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Payment history" }),
-  ).toBeVisible();
+  await expect(page.getByText("Manage plans, allowances and payments for Integration Workspace.")).toBeVisible();
+  const billingTabs = page.getByRole("navigation", { name: "Billing sections" });
+  const plansTab = billingTabs.getByRole("button", { name: "Plans & credits", exact: true });
+  await expect(billingTabs.getByRole("button", { name: "Overview", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await billingTabs.getByRole("button", { name: "Payment history", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Payment history" })).toBeVisible();
+  await expect(page.getByText("Integration Workspace / " + longProject, { exact: true })).toBeVisible();
+  await plansTab.click();
+  await expect(plansTab).toHaveAttribute("aria-pressed", "true");
   const currency = page.getByRole("radiogroup", { name: "Display currency" });
   await expect(currency).toBeVisible();
   await currency.locator(".currency-option", { hasText: "USD" }).click();
@@ -913,6 +925,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(settlementNotice).toBeVisible();
   await expect(offers.getByText(/Estimated · charged/)).toHaveCount(0);
   await page.reload();
+  await plansTab.click();
   await expect(currency.getByRole("radio", { name: /^USD/ })).toBeChecked();
   await expect(offers.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
   await expect(offers.getByRole("heading", { name: "Flex", exact: true })).toBeVisible();
@@ -1078,6 +1091,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   }));
   const billingPage = page.url();
   await page.reload();
+  await plansTab.click();
   const sandbox = page.getByLabel("USD test checkout");
   await expect(sandbox).toBeVisible();
   await expect(sandbox.getByText(/Paystack test mode|no real charge|automatic renewal is not included/i)).toHaveCount(0);
@@ -1108,10 +1122,17 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.unroute("https://checkout.paystack.com/**");
   await page.goto(billingPage);
 
-  await page.getByRole("link", { name: "Team", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Team & permissions" }),
-  ).toBeVisible();
+  await page.getByRole("link", { name: "Workspace settings", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Workspace settings", exact: true })).toBeVisible();
+  const teamTab = page.getByRole("navigation", { name: "Workspace settings tabs" }).getByRole("link", { name: "Team", exact: true });
+  await teamTab.click();
+  await expect(teamTab).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: "Members", exact: true })).toBeVisible();
+
+  // Workspace settings are intentionally not scoped to a project. Return to
+  // the selected project before exercising project-specific support diagnostics.
+  await page.goto("/dashboard/projects/" + projectId + "/events");
+  await expect(page.getByRole("table", { name: "Delivery records" })).toBeVisible();
 
   // Real support calls through Next.js and Django, not mocked browser routes.
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
@@ -1191,7 +1212,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.keyboard.press("Escape");
   await expect(inspector).not.toBeVisible();
   await expect(detail).toBeFocused();
-  await page.goto("/dashboard/projects/" + projectId + "/team");
+  // Recover the same project-scoped conversation, not an organization-scoped one.
+  await page.goto(listUrl);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
 
   // Server recovery works after the browser's conversation token is lost.
@@ -1258,7 +1280,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(projectCardLink.getByRole("heading", { name: longProject, exact: true })).toBeVisible();
   await expect(projectCardLink.locator(".hs-project-card-context")).toHaveText("Workspace: Integration Workspace");
   const settings = page.getByRole("region", { name: "Workspace settings" });
-  await expect(settings.getByRole("link", { name: "Members and invitations" })).toHaveAttribute("href", /\/dashboard\/projects\/[a-f0-9-]{36}\/team$/i);
+  await expect(settings.getByRole("link", { name: "Workspace settings" })).toHaveAttribute("href", /\/dashboard\/workspaces\/[a-f0-9-]{36}\/settings$/i);
   await expect(settings.getByRole("link", { name: "Billing and plan" })).toHaveAttribute("href", /\/dashboard\/projects\/[a-f0-9-]{36}\/billing$/i);
   await page.setViewportSize({ width: 320, height: 844 });
   expect(await switcher.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(2);
@@ -1266,31 +1288,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await switcher.getByRole("link", { name: "All workspaces" }).click();
   await expect(settings).toHaveCount(0);
 
-  // Keep this UI test independent of backend-dev deployment ordering.
-  // The real creation and isolation contract is covered in Django.
-  const requests: Array<{ name: string; request_id: string }> = [];
-  await page.route("**/api/control/workspaces", async route => {
-    requests.push(route.request().postDataJSON());
-    if (requests.length === 1) {
-      await route.abort();
-    } else {
-      await route.fulfill({
-        status: 403, json: { code: "FREE_WORKSPACE_LIMIT" },
-      });
-    }
-  });
-  await optionalWorkspace.getByText("Create another workspace", { exact: true }).click();
-  await expect(page.getByText(/Your workspace starts on Free and includes a starter project named Default/)).toBeVisible();
-  await page.getByRole("textbox", { name: "Workspace name" }).fill("Isolated test");
-  await page.getByRole("button", { name: "Create workspace", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Retry creation" })).toBeEnabled();
-  await page.getByRole("button", { name: "Retry creation" }).click();
-  await expect(page.getByText("You can create up to two active Free workspaces.")).toBeVisible();
-  expect(requests).toHaveLength(2);
-  expect(requests[0].name).toBe("Isolated test");
-  expect(requests[0].request_id).toMatch(/^[a-f0-9-]{36}$/);
-  expect(requests[1]).toEqual(requests[0]);
-  await page.unroute("**/api/control/workspaces");
+  // Existing accounts must not see another workspace creation form.
+  await expect(page.getByRole("button", { name: "Create workspace", exact: true })).toHaveCount(0);
 
   // Even an authenticated, existing cookie must fail when its ciphertext
   // has been modified. The server must not accept the raw or tampered value.
@@ -1309,6 +1308,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     await expect(
       page.getByRole("heading", { name: "Delete account" }),
     ).toBeVisible();
+    page.once("dialog", dialog => dialog.accept());
     await page.getByRole("button", { name: "Email a deletion link" }).click();
     await expect(page.getByRole("status")).toContainText("Check your email");
     const deletionLink = (
@@ -1332,6 +1332,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
       await other.close();
     }
     await page.goto(deletionLink);
+    page.once("dialog", dialog => dialog.accept());
     await page
       .getByRole("button", { name: "Permanently delete my account" })
       .click();

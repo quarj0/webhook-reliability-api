@@ -29,7 +29,10 @@ test("Inspector alert navigation remains owner-only, and notifications use the s
   assert.match(sidebar,
     /label: "Inspector", items: \[[\s\S]*?\.\.\.\(role === "owner" \? \[\s*\{ label: "Alerts", icon: <Bell \/>, href: route\("\/alerts"\) \},\s*\] : \[\]\)/,
   );
-  assert.match(page, /className="workspace-panels">\s*<FailureAlertSettings[\s\S]*?recoveryKind=\{recovery\.kind\}/);
+  assert.match(page, /className="workspace-panels">\s*\{active === "settings" && <FailureAlertSettings[\s\S]*?recoveryKind=\{recovery\.kind\}/);
+  assert.match(page, /if \(project\.role !== "owner"\)/);
+  assert.match(page, /active === "activity" && activity\?\.status !== 404 && <NotificationActivityCard/);
+  assert.match(page, /active === "muted" && mutePage && <MutedAlertIssues/);
   assert.match(css, /\.console-shell \.workspace-panels > \.integration-card \{\s*margin-block: 0;/);
 });
 

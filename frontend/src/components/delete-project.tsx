@@ -1,6 +1,6 @@
 "use client";
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 
@@ -8,18 +8,16 @@ export function DeleteProject({ id, name }: { id: string; name: string }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
 
+  const [confirmation, setConfirmation] = useState("");
+
   function remove() {
-    if (
-      !window.confirm(
-        `Delete ${name}? This cannot be undone from the dashboard.`,
-      )
-    ) {
-      return;
-    }
+    if (pending || confirmation !== name) return;
     startTransition(async () => {
       try {
         const response = await fetch(`/api/projects/${id}`, {
           method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmation_name: confirmation }),
         });
         if (response.status === 401) {
           router.replace("/login");
@@ -47,16 +45,19 @@ export function DeleteProject({ id, name }: { id: string; name: string }) {
         <div>
           <h2 id="delete-project-heading">Delete project</h2>
           <p>
-            Deleting this project removes workspace access and disables its API
+            Deleting this project removes access to the project and disables its API
             keys and destinations. Delivery and billing records are retained.
           </p>
         </div>
       </div>
+      <label htmlFor={"delete-confirmation-" + id}>Type <strong>{name}</strong> to confirm deletion.</label>
+      <input id={"delete-confirmation-" + id} value={confirmation}
+        onChange={event => setConfirmation(event.target.value)} autoComplete="off" spellCheck={false} disabled={pending} />
       <button
         type="button"
         className="workspace-button workspace-button-danger"
         onClick={remove}
-        disabled={pending}
+        disabled={pending || confirmation !== name}
       >
         {pending ? "Deleting…" : "Delete project"}
       </button>

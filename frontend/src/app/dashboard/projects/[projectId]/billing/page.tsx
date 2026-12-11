@@ -65,12 +65,10 @@ export default async function BillingPage({
           >
             ← Overview
           </Link>
-          <p className="kicker">PROJECT BILLING</p>
-          <h1>Billing for {project.name}</h1>
+          <p className="kicker">WORKSPACE BILLING</p>
+          <h1>Billing</h1>
           <p>
-            <strong>
-              {project.account_name} / {project.name}
-            </strong>
+            Manage plans, allowances and payments for {project.account_name}.
           </p>
         </div>
         <span className="workspace-badge">{activeBilling.subscription.status}</span>

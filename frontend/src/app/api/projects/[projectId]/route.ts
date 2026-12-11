@@ -22,10 +22,14 @@ export async function DELETE(
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   }
 
+  const body = await request.json().catch(() => null);
+  if (typeof body?.confirmation_name !== "string" || !body.confirmation_name) {
+    return NextResponse.json({ detail: "Confirm the project name." }, { status: 400 });
+  }
   try {
     const response = await djangoFetch(
       `/control/v1/projects/${projectId}/`,
-      { method: "DELETE" },
+      { method: "DELETE", body: JSON.stringify({ confirmation_name: body.confirmation_name }) },
       token,
     );
     if (response.status === 204) return new NextResponse(null, { status: 204 });
@@ -35,7 +39,7 @@ export async function DELETE(
         { status: 405 },
       );
     }
-    if ([401, 403, 404].includes(response.status)) {
+    if ([400, 401, 403, 404, 409].includes(response.status)) {
       return NextResponse.json(
         { detail: "You cannot delete this project." },
         { status: response.status },

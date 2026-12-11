@@ -90,9 +90,7 @@ export default async function DashboardPage({ searchParams }: {
     : projects;
   // Existing settings use a project route to authorize access. Only link a
   // project from the selected workspace with the same permissions as the route.
-  const teamProject = selectedWorkspace && ["owner", "admin"].includes(selectedWorkspace.role)
-    ? visibleProjects.find(project => ["owner", "admin"].includes(project.role ?? ""))
-    : undefined;
+
   const billingProject = selectedWorkspace?.role === "owner"
     ? visibleProjects.find(project => project.role === "owner")
     : undefined;
@@ -148,11 +146,11 @@ export default async function DashboardPage({ searchParams }: {
               </ul>
             </nav>
           )}
-          {(teamProject || billingProject) && (
+          {(selectedWorkspace || billingProject) && (
             <section className="hs-workspace-switcher mb-4" aria-labelledby="workspace-settings-label">
               <h2 id="workspace-settings-label">Workspace settings</h2>
               <div className="workspace-actions">
-                {teamProject && <Link href={"/dashboard/projects/" + teamProject.id + "/team"}>Members and invitations</Link>}
+                {selectedWorkspace && <Link href={"/dashboard/workspaces/" + selectedWorkspace.account_id + "/settings"}>Workspace settings</Link>}
                 {billingProject && <Link href={"/dashboard/projects/" + billingProject.id + "/billing"}>Billing and plan</Link>}
               </div>
             </section>
@@ -232,14 +230,14 @@ export default async function DashboardPage({ searchParams }: {
           </div>
           {managedWorkspaces.some(member => parseProjectAllowance(member.project_allowance)) && (
             <div className="workspace-card mb-4" aria-label="Workspace project capacity">
-              <h3>Active project capacity</h3>
+              <h3>Project capacity</h3>
               {managedWorkspaces.map(member => {
                 const allowance = parseProjectAllowance(member.project_allowance);
                 return allowance ? <p key={member.account_id} className="workspace-muted" style={{ overflowWrap: "anywhere" }}>
                   <strong>{member.account_name}</strong> · {titleCase(allowance.plan, "Workspace")} · {projectAllowanceText(allowance)}
                 </p> : null;
               })}
-              <p className="workspace-muted text-sm">Inactive projects do not use active slots. If your workspace exceeds its current limit, existing projects remain visible.</p>
+              <p className="workspace-muted text-sm">Deleted projects do not use slots. If your workspace exceeds its current limit, existing projects remain visible.</p>
             </div>
           )}
           {availableWorkspaces.length > 0 ? (
@@ -247,15 +245,10 @@ export default async function DashboardPage({ searchParams }: {
           ) : (
             managedWorkspaces.length > 0 && (
               <p>
-                No project slots are available in the workspaces you administer. Review the workspace plan or deactivate an unused project.
+                No project slots are available in the workspaces you administer. Review the workspace plan or delete an unused project.
               </p>
             )
           )}
-        </section>
-      )}
-      {!loadError && memberships.length > 0 && (
-        <section className="setup-section" aria-label="Create another workspace">
-          <CreateWorkspace />
         </section>
       )}
     </div>
