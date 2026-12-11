@@ -5,7 +5,10 @@ import { isDeliveryID } from "@/lib/activity-read";
 import { djangoFetch } from "@/lib/backend";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { sessionToken } from "@/lib/session";
-import type { Project } from "@/lib/types";
+import type { ApiKey, Project, Usage } from "@/lib/types";
+import { KeyManager } from "@/components/key-manager";
+import { DeleteProject } from "@/components/delete-project";
+import { parseActiveApiKeyLimit } from "@/lib/api-key-capacity";
 import styles from "./settings.module.css";
 
 export const metadata = { title: "Project settings" };
@@ -46,6 +49,18 @@ export default async function ProjectSettings({ params, searchParams }: {
   const role = project.role;
   const owner = role === "owner";
   const canManageTeam = owner || role === "admin";
+  const canDelete = owner && response?.headers.get("allow")?.split(",").some(method => method.trim() === "DELETE");
+  const root = "/control/v1/projects/" + projectId + "/";
+  const keys = active === "keys" ? await boundedBackendRead(
+    signal => djangoFetch(root + "api-keys/", { signal }, token),
+    async result => {
+      const rows: unknown = await result.json();
+      return Array.isArray(rows) ? { rows: rows as ApiKey[], limit: parseActiveApiKeyLimit(result.headers.get("X-Hookstride-Active-Api-Key-Limit")), observedAt: Date.now() } : null;
+    },
+  ) : null;
+  const usage = active === "usage" ? await boundedBackendRead<Usage>(
+    signal => djangoFetch(root + "usage/", { signal }, token), result => result.json(),
+  ) : null;
 
   return (
     <div className="workspace-main">
@@ -75,7 +90,7 @@ export default async function ProjectSettings({ params, searchParams }: {
               <dt>Project ID</dt><dd><code>{project.id}</code></dd>
               <dt>Status</dt><dd>{project.is_active ? "Active" : "Inactive"}</dd>
             </dl>
-            <Link className="text-link" href={base}>Open project overview →</Link>
+
           </>
         )}
         {active === "access" && (
@@ -86,18 +101,23 @@ export default async function ProjectSettings({ params, searchParams }: {
         )}
         {active === "usage" && (
           <>
-            <p>See project delivery activity{owner ? " or manage the workspace plan" : ""}.</p>
-            <Link className="text-link" href={base + "/analytics"}>Open project analytics →</Link>
-            {owner && <Link className="text-link" href={base + "/billing"}>Open workspace billing →</Link>}
+            {usage?.data ? <dl className={styles.details}>
+              <dt>Effective plan</dt><dd>{usage.data.allowance?.effective_plan ?? usage.data.subscription?.plan_code ?? "Not reported"}</dd>
+              <dt>Event allowance</dt><dd>{usage.data.allowance?.event_quota ?? usage.data.current?.event_quota ?? "Not reported"}</dd>
+              <dt>Events remaining</dt><dd>{usage.data.allowance?.events_remaining ?? usage.data.current?.events_remaining ?? "Not reported"}</dd>
+              {usage.data.allowance?.flex_credits_remaining != null && <><dt>Flex credits remaining</dt><dd>{usage.data.allowance.flex_credits_remaining}</dd></>}
+              <dt>Events delivered</dt><dd>{usage.data.current?.events_delivered ?? "Not reported"}</dd>
+              <dt>Events failed</dt><dd>{usage.data.current?.events_failed ?? "Not reported"}</dd>
+            </dl> : <p role="alert">Usage is temporarily unavailable.</p>}
           </>
         )}
         {active === "keys" && (
           <>
-            <p>Project delivery keys are managed in the project overview.</p>
-            <Link className="text-link" href={base + "#keys"}>Open project API keys →</Link>
+            {keys?.data ? <KeyManager projectId={projectId} initialKeys={keys.data.rows} activeLimit={keys.data.limit} observedAt={keys.data.observedAt} canManage={["owner", "admin", "developer"].includes(role ?? "")} /> : <p role="alert">API keys could not be loaded.</p>}
           </>
         )}
       </section>
+      {active === "general" && canDelete ? <DeleteProject id={project.id} name={project.name} /> : null}
     </div>
   );
 }
