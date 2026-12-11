@@ -224,3 +224,25 @@ def test_backend_runtime_gate_ignores_unrelated_sdk_but_requires_every_runtime_j
         result([*required, required[0]])
     with pytest.raises(ValueError, match="Incomplete"):
         classifier.runtime_ci_result(run, {"jobs": required, "total_count": 5}, sha)
+
+
+def test_runtime_gate_uses_newest_execution_of_each_job():
+    sha = "a" * 40
+    run = {"id": 42, "run_attempt": 2, "status": "completed"}
+    jobs = [
+        {"name": name, "head_sha": sha, "run_id": 42, "run_attempt": 1,
+         "status": "completed", "conclusion": "success"}
+        for name in sorted(classifier.RUNTIME_JOBS)
+    ]
+    failed = {**jobs[0], "conclusion": "failure"}
+    retried = {**jobs[0], "run_attempt": 2}
+
+    def result(rows):
+        return classifier.runtime_ci_result(
+            run, {"jobs": rows, "total_count": len(rows)}, sha,
+        )
+
+    assert result([retried, failed, *jobs[1:]]) == "success"
+    assert result([*jobs, {**retried, "conclusion": "failure"}]) == "failure"
+    with pytest.raises(ValueError, match="Ambiguous"):
+        result([*jobs, jobs[0]])

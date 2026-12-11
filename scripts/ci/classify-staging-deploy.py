@@ -197,9 +197,11 @@ def runtime_ci_result(run, payload, expected_sha):
         name = job.get("name")
         if name not in RUNTIME_JOBS:
             continue
-        if name in found:
+        prior = found.get(name)
+        if prior and prior["run_attempt"] == job["run_attempt"]:
             raise ValueError("Ambiguous runtime job evidence.")
-        found[name] = job
+        if not prior or job["run_attempt"] > prior["run_attempt"]:
+            found[name] = job
     for job in found.values():
         if job.get("status") == "completed" and job.get("conclusion") != "success":
             return "failure"
