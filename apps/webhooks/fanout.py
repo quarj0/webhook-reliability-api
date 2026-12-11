@@ -20,6 +20,7 @@ from rest_framework.views import APIView
 from apps.billing.workspace_entitlements import lock_workspace
 
 from .acceptance_receipts import active_receipts, compact_receipt, payload_digest
+from .intake_transaction import bounded_intake_transaction
 from .log_redaction import safe_text
 from .models import Endpoint, Event, Project
 from .payloads import validate_event_payload, validate_event_type
@@ -119,7 +120,7 @@ class EventFanoutView(APIView):
         requested_ids = set(deliveries)
         project = request.auth.project
 
-        with transaction.atomic():
+        with bounded_intake_transaction():
             # Lock the owning project before reading/creating events. This also
             # serializes concurrent retries with the same project key.
             lock_workspace(project.account_id)
