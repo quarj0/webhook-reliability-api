@@ -205,7 +205,10 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                 "resource_limits": _resource_limits_catalog(),
                 "plan_feature_catalog": {
                     plan: {
-                        **{feature: plan in included for feature, included in FEATURE_PLANS.items()},
+                        **{
+                            feature: plan in included
+                            for feature, included in FEATURE_PLANS.items()
+                        },
                         "automatic_replay": plan in AUTO_REPLAY_PLANS,
                     }
                     for plan in ("free", "flex", "team")

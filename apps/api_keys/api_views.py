@@ -68,7 +68,10 @@ class APIKeyUpdateSerializer(serializers.Serializer):
     expires_days = serializers.IntegerField(required=False, min_value=1, max_value=3650)
 
     def validate(self, attrs):
-        if not isinstance(self.initial_data, dict) or set(self.initial_data) - {"name", "expires_days"}:
+        if (
+            not isinstance(self.initial_data, dict)
+            or set(self.initial_data) - {"name", "expires_days"}
+        ):
             raise serializers.ValidationError("Only name and expiration may be edited.")
         if not attrs:
             raise serializers.ValidationError("Specify a name or a new lifetime.")
@@ -101,7 +104,9 @@ class ProjectAPIKeyRevokeView(ControlPlaneAuthenticatedView):
                 api_key.expires_at = timezone.now() + timedelta(days=changes["expires_days"])
                 fields.append("expires_at")
             api_key.save(update_fields=fields)
-            _audit_key(project=project, actor=request.user, api_key=api_key, action="api_key.updated")
+            _audit_key(
+                project=project, actor=request.user, api_key=api_key, action="api_key.updated",
+            )
         return Response(
             ControlAPIKeySerializer(api_key).data,
             headers={"Cache-Control": "private, no-store"},

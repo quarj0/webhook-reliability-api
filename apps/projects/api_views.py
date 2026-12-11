@@ -112,7 +112,9 @@ class ProjectDetailView(ControlPlaneAuthenticatedView):
         changes = serializer.validated_data
         if "name" in changes and "slug" not in changes and changes["name"] != project.name:
             base = slugify(changes["name"])[:80] or "project"
-            if Project.objects.filter(account=project.account, slug=base).exclude(pk=project.pk).exists():
+            if Project.objects.filter(
+                account=project.account, slug=base,
+            ).exclude(pk=project.pk).exists():
                 base = f"{base[:47]}-{project.id.hex}"
             changes["slug"] = base
 
