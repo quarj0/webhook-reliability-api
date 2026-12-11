@@ -58,6 +58,52 @@ class DjangoAdmissionFreezeTests(TransactionTestCase):
                     "ENABLE TRIGGER hookstride_django_admission_guard"
                 )
 
+    def test_missing_epoch_guard_cannot_publish_freeze(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "ALTER TABLE webhooks_project DISABLE TRIGGER "
+                "hookstride_django_admission_epoch_guard"
+            )
+        try:
+            with self.assertRaises(AdmissionFreezeConflict):
+                self.freeze()
+            self.project.refresh_from_db()
+            self.assertIsNone(self.project.django_admission_epoch)
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "ALTER TABLE webhooks_project ENABLE TRIGGER "
+                    "hookstride_django_admission_epoch_guard"
+                )
+
+    def test_stale_project_save_cannot_clear_or_replace_committed_epoch(self):
+        stale = Project.objects.get(pk=self.project.pk)
+        self.assertIsNone(stale.django_admission_epoch)
+        self.freeze()
+        stale.name = "Stale admin form"
+        with self.assertRaises(DatabaseError) as failure, transaction.atomic():
+            stale.save()
+        self.assertEqual(failure.exception.__cause__.sqlstate, "HSF02")
+        for epoch in (None, uuid4()):
+            with self.assertRaises(DatabaseError) as failure, transaction.atomic():
+                Project.objects.filter(pk=self.project.pk).update(django_admission_epoch=epoch)
+            self.assertEqual(failure.exception.__cause__.sqlstate, "HSF02")
+        stale.save(update_fields=["name"])
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.name, "Stale admin form")
+        self.assertEqual(self.project.django_admission_epoch, self.epoch)
+        self.project.name = "Fresh edit"
+        self.project.save()
+        self.freeze()
+        with self.assertRaises(DjangoAdmissionFrozen):
+            consume_event_quota(self.project)
+        with self.assertRaises(DatabaseError) as failure, transaction.atomic():
+            UsageMonthly.objects.filter(pk=self.usage.pk).update(
+                events_ingested=F("events_ingested") + 1,
+            )
+        self.assertEqual(failure.exception.__cause__.sqlstate, "HSF01")
+        self.assertEqual(consume_event_quota(self.sibling).events_ingested, 1)
+
     def test_scope_idempotency_and_go_usage_are_independent(self):
         with self.assertRaises(AdmissionFreezeConflict):
             self.freeze(workspace_id=uuid4())
