@@ -3611,3 +3611,20 @@ html[data-theme="dark"] .public-site .section-intro code { background: #3c302b; 
 html[data-theme="dark"] .public-site .feature-symbol { color: #ffb199; }
 html:not([data-theme="dark"]) :is(.console-shell .workspace-field, .auth-page .auth-card, .public-site .contact-form) :is(input, textarea)::placeholder { color: #526873; opacity: 1; }
 html[data-theme="dark"] :is(.console-shell .workspace-field, .auth-page .auth-card, .public-site .contact-form) :is(input, textarea)::placeholder { color: #a5bbc6; opacity: 1; }
+
+
+/* A compact, consistent copy control for values and code in both themes. */
+button.hs-copy-icon,.hs-secret-dialog-actions button.hs-copy-icon {
+  display:inline-flex;align-items:center;justify-content:center;
+  inline-size:32px;block-size:32px;min-inline-size:32px;min-block-size:32px;
+  padding:0;border:1px solid transparent;border-radius:6px;
+  background:transparent;color:inherit;cursor:pointer;flex-shrink:0;
+}
+button.hs-copy-icon:hover,button.hs-copy-icon:focus-visible {
+  background:var(--console-subtle,var(--surface,#dbe2e8));
+  border-color:var(--console-border,#82929f);
+}
+button.hs-copy-icon:focus-visible{outline:2px solid var(--console-focus,#168777);outline-offset:2px}
+button.hs-copy-icon[data-copied="true"]{color:var(--console-accent,#168777)}
+.hs-copy-row{display:flex;align-items:center;gap:8px;min-width:0}
+.hs-copy-row code,.hs-copy-value{min-width:0;overflow-wrap:anywhere;word-break:break-word;user-select:all}

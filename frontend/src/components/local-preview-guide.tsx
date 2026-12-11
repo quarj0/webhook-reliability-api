@@ -1,4 +1,5 @@
 "use client";
+import { CopyIconButton } from "@/components/copy-icon-button";
 
 import { useState } from "react";
 import type { IncomingSource } from "@/lib/console-entities";
@@ -9,20 +10,10 @@ export function LocalPreviewGuide({ projectId, sources }: {
   sources: IncomingSource[];
 }) {
   const [sourceId, setSourceId] = useState("");
-  const [notice, setNotice] = useState("");
   const eligible = sources.filter(eligiblePreviewSource);
   const selected = eligible.find(source => source.id === sourceId);
   const command = selected ? previewCommand(projectId, selected.id) : null;
 
-  async function copy() {
-    if (!command) return;
-    try {
-      await navigator.clipboard.writeText(command);
-      setNotice("Listener command copied.");
-    } catch {
-      setNotice("Clipboard unavailable. Select and copy the command.");
-    }
-  }
 
   return (
     <section className="workspace-card incoming-test-panel" aria-labelledby="local-preview-heading">
@@ -43,7 +34,7 @@ export function LocalPreviewGuide({ projectId, sources }: {
           <label className="block">
             <span className="mb-2 block text-sm">Development source</span>
             <select className="field" value={sourceId} onChange={event => {
-              setSourceId(event.target.value); setNotice("");
+              setSourceId(event.target.value);
             }}>
               <option value="">Choose a test source</option>
               {eligible.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}
@@ -55,16 +46,13 @@ export function LocalPreviewGuide({ projectId, sources }: {
             <div className="incoming-sample">
               <div className="incoming-inline-heading">
                 <h3>Listener command</h3>
-                <button type="button" className="workspace-button workspace-button-alt" onClick={() => void copy()}>
-                  Copy command
-                </button>
+                <CopyIconButton value={command} label="Copy listener command"/>
               </div>
               <pre style={{ maxWidth: "100%", overflowX: "auto" }}><code>{command}</code></pre>
             </div>
           )}
         </>
       ) : <p>No supported active sources are available for local preview. Choose a supported development source and refresh.</p>}
-      {notice && <p role="status" className="muted">{notice}</p>}
       <p className="incoming-security-note">
         Use dedicated test data. The local listener receives a new JSON envelope,
         not the original provider signature or authorization headers. Deduplicate by
