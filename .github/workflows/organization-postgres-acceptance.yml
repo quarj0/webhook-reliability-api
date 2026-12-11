@@ -1,7 +1,10 @@
 name: Organization lifecycle isolated PostgreSQL acceptance
 on:
   push:
-    branches: [fix/organization-lifecycle-20261211, fix/staging-ci-recovery-20261211]
+    branches:
+      - fix/organization-lifecycle-20261211
+      - fix/staging-ci-recovery-20261211
+      - fix/organization-postgres-dynamic-port-20261211
   workflow_call:
 permissions:
   contents: read
@@ -15,7 +18,8 @@ jobs:
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/backend-dev' ||
        github.ref == 'refs/heads/fix/organization-lifecycle-20261211' ||
-       github.ref == 'refs/heads/fix/staging-ci-recovery-20261211')
+       github.ref == 'refs/heads/fix/staging-ci-recovery-20261211' ||
+       github.ref == 'refs/heads/fix/organization-postgres-dynamic-port-20261211')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 40
     steps:
