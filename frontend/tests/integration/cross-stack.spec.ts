@@ -1129,6 +1129,11 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(teamTab).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { name: "Members", exact: true })).toBeVisible();
 
+  // Workspace settings are intentionally not scoped to a project. Return to
+  // the selected project before exercising project-specific support diagnostics.
+  await page.goto("/dashboard/projects/" + projectId + "/events");
+  await expect(page.getByRole("table", { name: "Delivery records" })).toBeVisible();
+
   // Real support calls through Next.js and Django, not mocked browser routes.
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   const supportPanel = page.getByRole("dialog", { name: "Hookstride Support" });
