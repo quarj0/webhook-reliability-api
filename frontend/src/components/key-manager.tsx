@@ -1,4 +1,5 @@
 "use client";
+import { CopyIconButton } from "@/components/copy-icon-button";
 
 import toast from "react-hot-toast";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
@@ -224,10 +225,6 @@ export function KeyManager({
   const date=(value:string|null)=>value?new Date(value).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}):"—";
   const filtered=keys.filter(key=>(filter==="all"||status(key).toLowerCase()===filter)&&[key.name,key.masked_key].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())));
   const lifetimes=[["7","7 days"],["30","30 days"],["90","90 days (recommended)"],["180","180 days"],["365","1 year"],["730","2 years"],["1095","3 years"],["3650","Up to 10 years (higher risk)"]];
-  async function copyMasked(key:ApiKey){
-    try{await navigator.clipboard.writeText(key.masked_key);toast.success("Masked key identifier copied.");}
-    catch{toast.error("Could not copy the masked identifier.");}
-  }
   return <section className={styles.manager+" hs-project-keys"} id="keys" aria-label="API key management">
     <div className={styles.toolbar}>
       <span className="workspace-muted">{capacity.active} active{activeLimit!==null?" · "+capacity.remaining+" slots available":""}</span>
@@ -244,7 +241,7 @@ export function KeyManager({
         <thead><tr><th scope="col">Name</th><th scope="col">Key identifier</th><th scope="col">Status</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col">Created</th>{canManage&&<th scope="col"><span className="sr-only">Actions</span></th>}</tr></thead>
         <tbody>{filtered.map(key=><tr key={key.id}>
           <td><strong>{key.name}</strong></td>
-          <td><div className={styles.identifier}><code>{key.masked_key}</code><button type="button" className={styles.iconButton} title="Copy masked identifier (not the secret)" aria-label={"Copy masked identifier for "+key.name} onClick={()=>void copyMasked(key)}>⧉</button></div></td>
+          <td><div className={styles.identifier}><code>{key.masked_key}</code><CopyIconButton value={key.masked_key} label={"Copy masked identifier for "+key.name+" (not the secret)"}/></div></td>
           <td><span className="workspace-badge">{status(key)}</span></td><td>{date(key.last_used_at)}</td><td>{key.expires_at?date(key.expires_at):"No expiration"}</td><td>{date(key.created_at)}</td>
           {canManage&&<td><div className={styles.actions}><button type="button" className={styles.iconButton} aria-label={"Actions for "+key.name} aria-expanded={menu===key.id} disabled={disabled} onClick={()=>setMenu(menu===key.id?null:key.id)}>⋯</button>
           {menu===key.id&&<div className={styles.menu} onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();setMenu(null);}}}>

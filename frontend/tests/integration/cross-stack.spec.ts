@@ -794,7 +794,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   expect(sourceShown?.trim() === createdSource.signing_secret).toBe(true);
   await connectionSecret.getByRole("button", { name: "Done" }).click();
   const wizardTest = page.getByRole("region", { name: "Confirm a real delivery" });
-  await expect(wizardTest.getByRole("button", { name: /^Copy Incoming HTTPS URL value:/ }))
+  await expect(wizardTest.getByLabel("Incoming HTTPS URL value"))
     .toContainText("/ingest/v1/" + createdSource.id + "/");
   let fixtureDelivered = false;
   await page.route(activityRoute, (route) => {
@@ -830,8 +830,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     .toContainText("*");
 
   const testStep = page.getByRole("region", { name: "Confirm a real delivery" });
-  const idValue = testStep.getByRole("button", { name: /^Copy Source ID value:/ });
-  const urlValue = testStep.getByRole("button", { name: /^Copy Incoming HTTPS URL value:/ });
+  const idValue = testStep.getByLabel("Source ID value");
+  const urlValue = testStep.getByLabel("Incoming HTTPS URL value");
   const routing = page.locator("#incoming-routing");
   await routing.getByRole("combobox", { name: "Source", exact: true }).selectOption(createdSource.id!);
   const routeInputs = [
@@ -856,14 +856,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     });
   });
   const copied = () => page.evaluate(() => document.body.dataset.incomingCopied);
-  await idValue.focus();
+  const idCopy = testStep.getByRole("button", { name: "Copy Source ID", exact: true });
+  const urlCopy = testStep.getByRole("button", { name: "Copy webhook URL", exact: true });
+  await expect(idCopy.locator("svg")).toHaveCount(1);
+  await expect(urlCopy.locator("svg")).toHaveCount(1);
+  await idCopy.focus();
   await page.keyboard.press("Enter");
   await expect.poll(copied).toBe(createdSource.id);
-  await testStep.getByRole("button", { name: "Copy URL", exact: true }).click();
+  await urlCopy.click();
   await expect.poll(copied).toBe(expectedIngest);
-  await testStep.getByRole("button", { name: "Copy ID", exact: true }).click();
+  await idCopy.click();
   await expect.poll(copied).toBe(createdSource.id);
-  await urlValue.click();
+  await urlCopy.click();
   await expect.poll(copied).toBe(expectedIngest);
 
   await page.setViewportSize({ width: 1366, height: 768 });
