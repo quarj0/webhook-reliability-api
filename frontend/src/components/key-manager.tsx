@@ -14,12 +14,14 @@ export function KeyManager({
   projectId,
   initialKeys,
   canManage = true,
+  canEdit = false,
   activeLimit = null,
   observedAt,
 }: {
   projectId: string;
   initialKeys: ApiKey[];
   canManage?: boolean;
+  canEdit?: boolean;
   activeLimit?: number | null;
   observedAt?: number;
 }) {
@@ -201,7 +203,7 @@ export function KeyManager({
 
   async function edit(event:FormEvent<HTMLFormElement>){
     event.preventDefault();
-    if(!editing||!canManage||pending.current||secret||unknown||!name.trim())return;
+    if(!editing||!canManage||!canEdit||pending.current||secret||unknown||!name.trim())return;
     pending.current=true;setBusy(true);
     try{
       const response=await boundedBackendRead(signal=>fetch("/api/projects/"+projectId+"/keys/"+editing.id,{
@@ -246,7 +248,7 @@ export function KeyManager({
           <td><span className="workspace-badge">{status(key)}</span></td><td>{date(key.last_used_at)}</td><td>{key.expires_at?date(key.expires_at):"No expiration"}</td><td>{date(key.created_at)}</td>
           {canManage&&<td><div className={styles.actions}><button type="button" className={styles.iconButton} aria-label={"Actions for "+key.name} aria-expanded={menu===key.id} disabled={disabled} onClick={()=>setMenu(menu===key.id?null:key.id)}>⋯</button>
           {menu===key.id&&<div className={styles.menu} onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();setMenu(null);}}}>
-            {keyIsActive(key,now)&&<><button type="button" onClick={()=>{setName(key.name);setEditDays("");setEditing(key);setMenu(null);}}>Edit API key</button><button type="button" onClick={()=>{setMenu(null);void rotate(key.id);}}>Rotate</button><button type="button" onClick={()=>{setMenu(null);void revoke(key.id);}}>Revoke</button></>}
+            {keyIsActive(key,now)&&<>{canEdit&&<button type="button" onClick={()=>{setName(key.name);setEditDays("");setEditing(key);setMenu(null);}}>Edit API key</button>}<button type="button" onClick={()=>{setMenu(null);void rotate(key.id);}}>Rotate</button><button type="button" onClick={()=>{setMenu(null);void revoke(key.id);}}>Revoke</button></>}
             <button type="button" className={styles.danger} onClick={()=>{setMenu(null);void remove(key.id);}}>Delete</button>
           </div>}</div></td>}
         </tr>)}
@@ -261,7 +263,7 @@ export function KeyManager({
         <div className="workspace-actions"><button className="workspace-button" disabled={disabled||capacity.atLimit||!name.trim()}>{busy?"Generating…":"Generate API key"}</button><button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={()=>setCreating(false)}>Cancel</button></div>
       </form>
     </SettingsDialog>}
-    {editing&&<SettingsDialog title="Edit API key" busy={busy} onClose={()=>setEditing(null)}>
+    {editing&&canEdit&&<SettingsDialog title="Edit API key" busy={busy} onClose={()=>setEditing(null)}>
       <form className={styles.form} onSubmit={edit}>
         <label className="workspace-field">Key name<input required autoFocus maxLength={120} value={name} onChange={event=>setName(event.target.value)}/></label>
         <label className="workspace-field">Expiration<select value={editDays} onChange={event=>setEditDays(event.target.value)}><option value="">Keep current expiration</option>{lifetimes.map(([value,label])=><option key={value} value={value}>{label} from today</option>)}</select></label>

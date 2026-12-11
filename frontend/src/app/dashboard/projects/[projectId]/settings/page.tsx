@@ -61,7 +61,7 @@ export default async function ProjectSettings({ params, searchParams }: {
     signal => djangoFetch(root + "api-keys/", { signal }, token),
     async result => {
       const rows: unknown = await result.json();
-      return Array.isArray(rows) ? { rows: rows as ApiKey[], limit: parseActiveApiKeyLimit(result.headers.get("X-Hookstride-Active-Api-Key-Limit")), observedAt: Date.now() } : null;
+      return Array.isArray(rows) ? { rows: rows as ApiKey[], limit: parseActiveApiKeyLimit(result.headers.get("X-Hookstride-Active-Api-Key-Limit")), observedAt: Date.now(), canEdit: result.headers.get("X-Hookstride-API-Key-Edit") === "1" } : null;
     },
   ) : null;
   const team = active === "access" && canManageTeam ? await boundedBackendRead<TeamResponse>(signal => djangoFetch("/control/v1/workspaces/" + project.account_id + "/team/", {signal}, token), result => result.json()) : null;
@@ -124,7 +124,7 @@ export default async function ProjectSettings({ params, searchParams }: {
         {active === "recovery" && (recovery?.data ? <ProjectRecoverySettings projectId={projectId} initial={recovery.data} canManage={["owner","admin","developer"].includes(role ?? "")}/> : <p role="alert">Recovery settings are temporarily unavailable.</p>)}
         {active === "keys" && (
           <>
-            {keys?.data ? <KeyManager projectId={projectId} initialKeys={keys.data.rows} activeLimit={keys.data.limit} observedAt={keys.data.observedAt} canManage={["owner", "admin", "developer"].includes(role ?? "")} /> : <p role="alert">API keys could not be loaded.</p>}
+            {keys?.data ? <KeyManager projectId={projectId} initialKeys={keys.data.rows} activeLimit={keys.data.limit} observedAt={keys.data.observedAt} canEdit={keys.data.canEdit} canManage={["owner", "admin", "developer"].includes(role ?? "")} /> : <p role="alert">API keys could not be loaded.</p>}
           </>
         )}
       </section>
