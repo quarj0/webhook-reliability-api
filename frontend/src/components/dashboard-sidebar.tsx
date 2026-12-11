@@ -194,11 +194,11 @@ export function DashboardSidebar({
             {projectBase ? "Project" : "Workspace"}
           </span>
           {renderItem(overview)}
-          {activeProject && renderItem({label:"All projects",icon:<House />,href:"/dashboard",active:pathname==="/dashboard"})}
-          {projects.length > 1 && <label className="workspace-muted">Project<select aria-label="Switch project" value={activeProject?.id ?? ""} onChange={event => router.push(event.target.value ? "/dashboard/projects/" + event.target.value : "/dashboard")}>
-            <option value="">All projects</option>
-            {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-          </select></label>}
+          {activeProject && renderItem({label:"Projects",icon:<House />,href:"/dashboard",active:pathname==="/dashboard"})}
+          {eligibleProjects.length > 1 && <div className="hs-project-picker"><select aria-label="Choose project" value={activeProject?.id ?? ""} onChange={event => {if(event.target.value)router.push("/dashboard/projects/" + event.target.value);setExpanded(false);}}>
+            <option value="" disabled>Choose project</option>
+            {eligibleProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+          </select></div>}
         </div>
         {groups.map((group, index) => (
           <div role="group" aria-labelledby={"nav-project-group-" + index} key={group.label}>

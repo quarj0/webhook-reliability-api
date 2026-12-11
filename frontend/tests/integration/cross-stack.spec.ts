@@ -896,8 +896,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.getByRole("combobox", { name: "Sort by" })).toBeVisible();
   await projectNavigation.getByRole("link", { name: "Project settings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Project settings" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Project name" })).toHaveValue(longProject);
-  await expect(page.getByRole("textbox", { name: "Project slug" })).toHaveAttribute("readonly", "");
+  const identity = page.getByLabel("Project details");
+  await expect(identity.getByText(longProject, { exact: true })).toBeVisible();
+  await expect(identity.locator("input")).toHaveCount(0);
+  await expect(identity.getByRole("button", { name: "Copy Project ID" })).toBeVisible();
   await page.getByRole("button", { name: "Edit project name" }).click();
   await expect(page.getByRole("dialog", { name: "Edit project name" })).toBeVisible();
   await page.getByRole("dialog", { name: "Edit project name" }).getByRole("button", { name: "Cancel" }).click();
