@@ -1,9 +1,9 @@
 "use client";
+import { CopyIcon } from "@/components/copy-icon";
 
 import styles from "./incoming-connections.module.css";
 
 import Link from "next/link";
-import { useState } from "react";
 
 import type {
   IncomingBinding,
@@ -50,7 +50,6 @@ export function IncomingTestGuide({
   bindings,
   ingestOrigin,
 }: Props) {
-  const [copyNotice, setCopyNotice] = useState("");
   const matchingRoutes = routes.filter(
     (r) =>
       source &&
@@ -121,16 +120,6 @@ export function IncomingTestGuide({
     "    print(response.status, response.read().decode())",
   ].join("\n");
 
-  async function copy(value: string, kind: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopyNotice(kind + " copied.");
-    } catch {
-      setCopyNotice(
-        "Clipboard access was blocked. Select and copy the text manually.",
-      );
-    }
-  }
 
   return (
     <section
@@ -181,26 +170,12 @@ export function IncomingTestGuide({
           <div className={styles.copyRows}>
             <div className={styles.copyRow}>
               <span>Source ID:</span>
-              <button type="button" className={styles.copyValue}
-                aria-label={`Copy Source ID value: ${source.id}`}
-                onClick={() => void copy(source.id, "Source ID")}>
-                <code>{source.id}</code>
-              </button>
-              <button type="button" className={styles.copyAction} onClick={() => void copy(source.id, "Source ID")}>
-                Copy ID
-              </button>
+              <code aria-label="Source ID value" className="select-all break-all">{source.id}</code><CopyIcon label="Copy ID" value={source.id}/>
             </div>
             {ingestUrl && (
               <div className={styles.copyRow}>
                 <span>Incoming HTTPS URL:</span>
-                <button type="button" className={styles.copyValue}
-                  aria-label={`Copy Incoming HTTPS URL value: ${ingestUrl}`}
-                  onClick={() => void copy(ingestUrl, "Incoming URL")}>
-                  <code>{ingestUrl}</code>
-                </button>
-                <button type="button" className={styles.copyAction} onClick={() => void copy(ingestUrl, "Incoming URL")}>
-                  Copy URL
-                </button>
+                <code aria-label="Incoming HTTPS URL value" className="select-all break-all">{ingestUrl}</code><CopyIcon label="Copy URL" value={ingestUrl}/>
               </div>
             )}
           </div>
@@ -221,13 +196,7 @@ export function IncomingTestGuide({
             <div className="incoming-sample">
               <div className="incoming-inline-heading">
                 <h3>Example: task.updated</h3>
-                <button
-                  type="button"
-                  className="workspace-button workspace-button-alt"
-                  onClick={() => void copy(example, "Python example")}
-                >
-                  Copy Python
-                </button>
+                <CopyIcon label="Copy Python" value={example}/>
               </div>
               <p>
                 Run from a trusted terminal after setting{" "}
@@ -256,11 +225,6 @@ export function IncomingTestGuide({
             </div>
           )}
         </div>
-      )}
-      {copyNotice && (
-        <p role="status" className="incoming-help">
-          {copyNotice}
-        </p>
       )}
       <div className="workspace-actions">
         <Link

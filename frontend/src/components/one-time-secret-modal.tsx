@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
-import toast from "react-hot-toast";
+import { CopyIcon } from "@/components/copy-icon";
 
 export function OneTimeSecretModal({
   secret,
@@ -15,7 +15,7 @@ export function OneTimeSecretModal({
   title: string;
   description: string;
   copyLabel?: string;
-  extraAction?: { label: string; onClick: () => void };
+  extraAction?: { label: string; onClick: () => void } | { label: string; copyValue: string };
   onDone: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -34,17 +34,6 @@ export function OneTimeSecretModal({
     };
   }, []);
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(secret);
-      toast.success("Copied to clipboard.");
-    } catch {
-      toast.error(
-        "Could not copy automatically. Select the credential to copy it.",
-      );
-    }
-  }
-
   return (
     <dialog
       ref={dialogRef}
@@ -59,23 +48,14 @@ export function OneTimeSecretModal({
         <p className="hs-secret-dialog-description" id={descriptionId}>
           {description}
         </p>
-        <code className="hs-secret-dialog-value" tabIndex={0}>
-          {secret}
-        </code>
+        <div className="hs-copy-row">
+          <code className="hs-secret-dialog-value" tabIndex={0}>{secret}</code>
+          <CopyIcon label={copyLabel} value={secret} autoFocus/>
+        </div>
         <div className="hs-secret-dialog-actions">
-          {extraAction && (
-            <button type="button" onClick={extraAction.onClick}>
-              {extraAction.label}
-            </button>
-          )}
-          <button
-            type="button"
-            className="hs-secret-dialog-copy"
-            onClick={() => void copy()}
-            autoFocus
-          >
-            {copyLabel}
-          </button>
+          {extraAction && ("copyValue" in extraAction
+            ? <CopyIcon label={extraAction.label} value={extraAction.copyValue}/>
+            : <button type="button" onClick={extraAction.onClick}>{extraAction.label}</button>)}
           <button type="button" onClick={() => {
             if (completing.current) return;
             completing.current = true;
