@@ -27,10 +27,21 @@ class WorkspaceCreationTests(TestCase):
         )
         self.client = APIClient()
 
-    def test_separate_workspace_repeat_safe_and_never_alters_original(self):
+    def test_replacement_workspace_requires_deletion_and_is_repeat_safe(self):
         self.client.force_authenticate(self.user, token=self.session)
         key = str(uuid4())
         payload = {"name": "Sandbox", "request_id": key}
+        blocked = self.client.post(self.url, payload, format="json")
+        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.data["code"], "WORKSPACE_LIMIT")
+        detail = f"/control/v1/workspaces/{self.original.pk}/"
+        self.assertEqual(self.client.patch(detail, {"name": "Renamed"}, format="json").status_code, 200)
+        self.assertEqual(self.client.delete(detail, {"confirmation_name": "Original"}, format="json").status_code, 400)
+        self.assertEqual(self.client.delete(detail, {"confirmation_name": "Renamed"}, format="json").status_code, 204)
+        self.original.refresh_from_db()
+        self.assertFalse(self.original.is_active)
+        self.assertTrue(self.user.is_active)
+        self.assertEqual(self.client.get(detail).status_code, 404)
         response = self.client.post(self.url, payload, format="json")
         self.assertEqual(response.status_code, 201)
         workspace = Account.objects.get(pk=response.data["account_id"])
@@ -51,7 +62,7 @@ class WorkspaceCreationTests(TestCase):
             self.url, {"name": "Third", "request_id": str(uuid4())}, format="json",
         )
         self.assertEqual(blocked.status_code, 403)
-        self.assertEqual(blocked.data["code"], "FREE_WORKSPACE_LIMIT")
+        self.assertEqual(blocked.data["code"], "WORKSPACE_LIMIT")
         self.assertEqual(Account.objects.count(), 2)
 
         stranger = get_user_model().objects.create_user(username="workspace-stranger")
@@ -72,7 +83,7 @@ class WorkspaceCreationTests(TestCase):
         self.assertEqual(self.client.post(self.url, data, format="json").status_code, 403)
         self.assertEqual(Account.objects.count(), 1)
 
-    def test_paid_workspace_does_not_count_toward_the_free_cap(self):
+    def test_paid_workspace_also_blocks_second_workspace(self):
         original = self.original_project.subscription
         original.plan_code = "team"
         original.current_period_end = timezone.now() + timedelta(days=30)
@@ -83,7 +94,7 @@ class WorkspaceCreationTests(TestCase):
             result = self.client.post(
                 self.url, {"name": name, "request_id": str(uuid4())}, format="json",
             )
-            self.assertEqual(result.status_code, 201)
+            self.assertEqual(result.status_code, 403)
         self.assertEqual(self.client.post(
             self.url, {"name": "Third Free", "request_id": str(uuid4())}, format="json",
         ).status_code, 403)
