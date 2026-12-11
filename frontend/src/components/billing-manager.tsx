@@ -1,6 +1,7 @@
 "use client";
 
 import toast from "react-hot-toast";
+import { Info } from "lucide-react";
 import { UsdSandboxCheckout, useUsdCheckout } from "@/components/usd-sandbox-checkout";
 import {
   CurrencyControls,
@@ -21,16 +22,24 @@ import { formatAllowanceCountdown, nextUtcMonth } from "@/lib/workspace-allowanc
 import { isUnresolvedPayment, paymentStatusLabel, paymentReturnMessage, isFinalVerification, verifyReturnedPayment } from "@/lib/payment-status";
 
 const resourceLabels: Record<string, string> = {
-  active_projects: "Active projects (workspace)",
-  active_api_keys: "Active API keys (project)",
-  active_destinations: "Active destinations (project)",
-  active_sources: "Active sources (project)",
-  active_routes: "Active routes (project)",
-  reference_bindings: "Stored reference bindings (project)",
-  registration_keys: "Active registration keys (project)",
+  active_projects: "Active projects",
+  active_api_keys: "Active API keys",
+  active_destinations: "Active destinations",
+  active_sources: "Active sources",
+  active_routes: "Active routes",
+  reference_bindings: "Stored reference bindings",
+  registration_keys: "Active registration keys",
 };
 
 const featureLabels = {
+  signed_delivery: "Signed webhook delivery",
+  automatic_retries: "Automatic retries",
+  manual_replay: "Manual replay",
+  delivery_logs: "Delivery logs",
+  email_alerts: "Email alerts",
+  team_invitations: "Team invitations and roles",
+  automatic_replay: "Automatic replay",
+  automatic_renewal: "Optional automatic renewal",
   advanced_routing: "Advanced routing",
   payload_transformations: "Payload transformations",
   slack_alerts: "Slack alerts",
@@ -49,7 +58,12 @@ function ResourceLimits({catalog, plan}: {catalog: unknown; plan: string}) {
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? [{key, label, value}] : [];
   });
   if (!entries.length) return null;
-  return <div className="mt-3"><p><strong>Configured resource allowances</strong></p><dl>{entries.map(({key,label,value}) => <div className="flex justify-between gap-3" key={key}><dt>{label}</dt><dd>{value.toLocaleString()}</dd></div>)}</dl><p className="workspace-muted text-sm">Unlisted limits are not confirmed by this server.</p></div>;
+  return <div className="hs-plan-limits"><h4>Resource limits</h4><dl>{entries.map(({key,label,value}) => <div key={key}><dt>{label}{key!=="active_projects"&&<LimitInfo label={label}/>}</dt><dd>{value.toLocaleString()}</dd></div>)}</dl></div>;
+}
+function LimitInfo({label}:{label:string}) {
+  const [open,setOpen]=useState(false);
+  return <span className="hs-plan-info" onMouseLeave={()=>setOpen(false)}><button type="button" aria-label={label+" scope"} aria-expanded={open} onMouseEnter={()=>setOpen(true)} onFocus={()=>setOpen(true)} onBlur={()=>setOpen(false)} onClick={()=>setOpen(true)} onKeyDown={event=>{if(event.key==="Escape")setOpen(false);}}><Info size={13} aria-hidden="true"/></button>{open&&<span className="hs-plan-tooltip" role="tooltip">Per project</span>}</span>;
+
 }
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
@@ -551,23 +565,24 @@ function BillingManagerContent({
       )}
       {billingTab === "overview" && <div className="workspace-actions"><button type="button" className="workspace-button" onClick={()=>setBillingTab("plans")}>{activeTeam?"Manage plan":"Upgrade or buy credits"}</button></div>}
       {billingTab==="plans"&&<section className="workspace-card" aria-labelledby="compare-plan-heading">
-        <div className="workspace-card-head"><div><h2 id="compare-plan-heading">Compare plans</h2><p>Team is prepaid for 30 days and ends automatically unless automatic renewal is enabled. Flex credits are purchased once.</p><p className="workspace-muted">Plan entitlements are shown separately from current runtime availability. Exact prices and purchase controls are below.</p></div></div>
-        <div className="workspace-plan-grid" aria-label="Compare plan allowances">
+        <div className="workspace-card-head"><div><h2 id="compare-plan-heading">Compare plans</h2><p>Team is prepaid for 30 days and ends automatically unless automatic renewal is enabled. Flex credits are purchased once.</p><p className="workspace-muted">Compare included features, event allowances and resource limits.</p></div></div>
+        <div className="workspace-plan-grid hs-plan-comparison" aria-label="Compare plan allowances">
           {(["free","flex","team"] as const).map(code=>{
             const offer=initial.plans[code];
             // Legacy billing responses omit Free from the purchasable catalog.
             // Show its card, but only display an allowance the server confirms.
             const effectivePlan=allowance?.effective_plan??planCode;
             const quantity=code==="flex"?offer?.credits_per_purchase:
-              offer?.monthly_event_quota??(code==="free"&&effectivePlan==="free"&&allowance?.allowance_type==="monthly"?allowance.event_quota:null);
+              offer?.monthly_event_quota??(code==="free"?(initial.free_monthly_event_quota??(effectivePlan==="free"&&allowance?.allowance_type==="monthly"?allowance.event_quota:null)):null);
             const confirmed=typeof quantity==="number"&&Number.isSafeInteger(quantity)&&quantity>=0;
             return <article key={code} className="workspace-plan">
               <div className="workspace-card-head"><h3>{title(code)}</h3>{effectivePlan===code&&<span className="workspace-badge">Current plan</span>}</div>
               <p>{offer?.description??(code==="free"?"Start without a paid subscription.":"Plan details are not reported by this server.")}</p>
               <p><strong>{confirmed?quantity.toLocaleString()+(code==="flex"?" event credits":" event units"):"Allowance not reported"}</strong></p>
               <p className="workspace-muted">{code==="free"?"Calendar-month reset · no payment":code==="flex"?"One-time prepaid credits":"30-day prepaid period · optional automatic renewal"}</p>
+              {!initial.plan_feature_catalog?.[code]&&<p className="workspace-muted">Feature comparison is unavailable. Refresh Billing to check the current catalog.</p>}
               {initial.plan_feature_catalog?.[code]&&<ul className="plan-feature-list" aria-label={title(code)+" plan features"}>
-                {Object.entries({...featureLabels,automatic_replay:"Automatic replay"}).map(([feature,label])=>{
+                {Object.entries(featureLabels).map(([feature,label])=>{
                   const included=initial.plan_feature_catalog?.[code]?.[feature];
                   return typeof included==="boolean"?<li key={feature}><span aria-hidden="true" className="plan-feature-mark">{included?"✓":"—"}</span><span>{label} <small className="workspace-muted">· {included?"Included":"Not included"}</small></span></li>:null;
                 })}
