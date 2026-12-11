@@ -10,7 +10,7 @@ from apps.billing.workspace_entitlements import effective_resource_plan, lock_wo
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
-from apps.events import go_history
+from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.webhooks.models import Event
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import consume_event_quota
@@ -41,9 +41,14 @@ class ProjectBulkReplayView(ControlPlaneAuthenticatedView):
         project, member = get_project_membership(request.user, project_id)
         require_role(member, AccountMembership.Role.DEVELOPER)
         included = eligible(project)
+        try:
+            require_django_delivery(project.pk)
+            writable = True
+        except DjangoDeliveryDisabled:
+            writable = False
         return Response({
             "included": included,
-            "available": included and not go_history.uses_go_history(project),
+            "available": included and writable,
             "max_batch": MAX_BATCH,
         }, headers={"Cache-Control": "private, no-store"})
 
@@ -79,8 +84,7 @@ class ProjectBulkReplayView(ControlPlaneAuthenticatedView):
                 "detail": "Bulk replay requires the Team plan.",
                 "code": "PLAN_FEATURE_REQUIRED",
             })
-        if go_history.uses_go_history(project):
-            raise go_history.GoHistoryReadOnly
+        require_django_delivery(project.pk)
         sources = list(Event.objects.select_for_update().select_related("endpoint").filter(
             pk__in=ids, endpoint__project=project,
         ).order_by("pk"))
