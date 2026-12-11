@@ -47,12 +47,19 @@ def freeze_django_admission(*, workspace_id, project_id, epoch: UUID):
         # Keep ordinary metering compatible, but don't claim a safe handoff
         # if an operator removed or disabled the deployed database guard.
         cursor.execute("LOCK TABLE webhooks_usagemonthly IN ROW EXCLUSIVE MODE")
+        cursor.execute("LOCK TABLE webhooks_project IN ROW EXCLUSIVE MODE")
         cursor.execute(
             """SELECT EXISTS (
                    SELECT 1 FROM pg_trigger
                    WHERE tgrelid = 'webhooks_usagemonthly'::regclass
                      AND tgname = 'hookstride_django_admission_guard'
                      AND tgfoid = to_regprocedure('hookstride_django_admission_guard()')
+                     AND tgenabled IN ('O', 'A')
+               ) AND EXISTS (
+                   SELECT 1 FROM pg_trigger
+                   WHERE tgrelid = 'webhooks_project'::regclass
+                     AND tgname = 'hookstride_django_admission_epoch_guard'
+                     AND tgfoid = to_regprocedure('hookstride_django_admission_epoch_guard()')
                      AND tgenabled IN ('O', 'A')
                )"""
         )
