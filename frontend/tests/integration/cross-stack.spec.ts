@@ -105,7 +105,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await recoveryDialog.getByRole("button", { name: "Done" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(
-    page.getByRole("heading", { name: "Projects", exact: true }),
+    page.getByRole("heading", { name: "Integration Workspace", level: 1 }),
   ).toBeVisible();
 
   const browserSession = (await page.context().cookies()).find(
@@ -123,10 +123,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   // Project creation must reuse the workspace established by onboarding.
   const initialSwitcher = page.getByRole("navigation", { name: "Switch workspace" });
   await expect(page.getByRole("region", { name: "Create your first workspace" })).toHaveCount(0);
-  const originalWorkspaces = await initialSwitcher.getByRole("link").allTextContents();
-  expect(originalWorkspaces).toEqual(["All workspaces", "Integration Workspace"]);
-  await initialSwitcher.getByRole("link", { name: "Integration Workspace" }).click();
-  await expect(initialSwitcher.getByRole("link", { name: "Integration Workspace" })).toHaveAttribute("aria-current", "page");
+  await expect(initialSwitcher).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Workspace settings" }).getByRole("link", { name: "Workspace settings" })).toBeVisible();
   await expect(page.locator("details#new-workspace")).toHaveCount(0);
   await expect(page.getByText("Create another workspace", { exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Add project", exact: true }).click();
@@ -1299,8 +1297,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   // fixture; the heading identifies the workspace without renaming the project.
   await page.goto("/dashboard");
   const projectCardLink = page.locator(`.hs-project-index .setup-step a[href="/dashboard/projects/${projectId}"]`);
-  await expect(projectCardLink.getByRole("heading", { name: "Integration Workspace", exact: true })).toBeVisible();
-  await expect(projectCardLink.locator(".hs-project-card-context")).toHaveText("Project: " + longProject);
+  await expect(projectCardLink.getByRole("heading", { name: longProject, exact: true })).toBeVisible();
+  await expect(projectCardLink.locator(".hs-project-card-context")).toHaveText("Workspace: Integration Workspace");
   for (const width of [320, 1366]) {
     await page.setViewportSize({ width, height: 844 });
     const overflow = await projectCardLink.locator(".hs-project-card-context")
@@ -1308,13 +1306,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     expect(overflow, "Project label overflow at " + width).toBeLessThanOrEqual(2);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const switcher = page.getByRole("navigation", { name: "Switch workspace" });
-  await expect(switcher.getByRole("link", { name: "All workspaces" })).toHaveAttribute("aria-current", "page");
-  expect(await switcher.getByRole("link").allTextContents()).toEqual(originalWorkspaces);
-  const workspaceLink = switcher.getByRole("link", { name: "Integration Workspace" });
-  await expect(workspaceLink).toHaveAttribute("href", "/dashboard?workspace=" + encodeURIComponent(workspaceId));
-  await workspaceLink.click();
-  await expect(workspaceLink).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Switch workspace" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Integration Workspace", level: 1 })).toBeVisible();
   await expect(projectCardLink.getByRole("heading", { name: longProject, exact: true })).toBeVisible();
   await expect(projectCardLink.locator(".hs-project-card-context")).toHaveText("Workspace: Integration Workspace");
@@ -1322,10 +1314,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(settings.getByRole("link", { name: "Workspace settings" })).toHaveAttribute("href", /\/dashboard\/workspaces\/[a-f0-9-]{36}\/settings$/i);
   await expect(settings.getByRole("link", { name: "Billing and plan" })).toHaveAttribute("href", /\/dashboard\/projects\/[a-f0-9-]{36}\/billing$/i);
   await page.setViewportSize({ width: 320, height: 844 });
-  expect(await switcher.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(2);
+  expect(await settings.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(2);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await switcher.getByRole("link", { name: "All workspaces" }).click();
-  await expect(settings).toHaveCount(0);
+  await page.goto("/dashboard?workspace=" + encodeURIComponent(workspaceId));
+  await expect(page.getByRole("heading", { name: "Integration Workspace", level: 1 })).toBeVisible();
+  await expect(settings).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Switch workspace" })).toHaveCount(0);
 
   // Existing accounts must not see another workspace creation form.
   await expect(page.getByRole("button", { name: "Create workspace", exact: true })).toHaveCount(0);
