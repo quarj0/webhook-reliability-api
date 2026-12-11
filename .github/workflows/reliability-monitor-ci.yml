@@ -47,6 +47,8 @@ jobs:
           echo "XDG_CONFIG_HOME=$RUNNER_TEMP/hookstride-monitor-config" >> "$GITHUB_ENV"
           echo "WRANGLER_LOG_PATH=$RUNNER_TEMP/hookstride-monitor-logs" >> "$GITHUB_ENV"
       - run: npm ci --no-audit --no-fund
+      - name: Audit locked monitor dependencies
+        run: npm audit --audit-level=high
       - name: Test SQLite evidence and real Worker runtime with simulated receivers
         run: npm test
       - name: Bundle the monitor without publishing

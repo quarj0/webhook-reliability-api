@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -153,6 +154,9 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 
 func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started time.Time) (deliveryResult, error) {
 	var result deliveryResult
+	if len(job.autoReplayPolicy) != 0 && job.autoReplayExpired {
+		return deliveryResult{outcome: "failed", failureType: "auto_replay_expired"}, nil
+	}
 	target := w.target
 	if w.resolveTarget != nil {
 		var err error
@@ -163,6 +167,10 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 			return result, nil
 		}
 	}
+	if len(job.autoReplayPolicy) != 0 && !bytes.Equal(job.autoReplayPolicy, target.autoReplayPolicy) {
+		return deliveryResult{outcome: "failed", failureType: "auto_replay_policy_changed"}, nil
+	}
+	result.autoReplayPolicy = target.autoReplayPolicy
 	if target.payloadContract != nil || len(job.payloadContractSnapshot) != 0 {
 		ctxSnapshot, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
 		frozen, err := w.store.freezeDeliveryContract(ctxSnapshot, job, target)
@@ -221,6 +229,10 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		result.classifyExtended(job.attempt,retryAfter,headersAt,job.createdAt)
 	} else {
 		result.classify(job.attempt, retryAfter, headersAt)
+	}
+	if len(job.autoReplayPolicy) != 0 && result.outcome == "retry" {
+		result.outcome = "failed"
+		result.retryDelay = 0
 	}
 	return result, nil
 }

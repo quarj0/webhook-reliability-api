@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -156,16 +157,21 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 			Contract *deliveryPayloadContract `json:"payload_contract"`
 			AuthMode string `json:"auth_mode"`
 			Credential string `json:"credential"`
+			AutoReplayPolicy string `json:"auto_replay_policy"`
 		}
 		if err := json.Unmarshal(raw, &config); err != nil || !validReceiverURL(config.URL) || config.Secret == "" ||
 			(v2 && (config.Contract == nil || !config.Contract.valid() || !validDeliveryAuth(config.AuthMode, config.Credential))) ||
 			(!v2 && (config.Contract != nil || config.AuthMode != "" || config.Credential != "")) {
 			return deliveryTarget{}, unavailable
 		}
+		policy, err := hex.DecodeString(config.AutoReplayPolicy)
+		if err != nil || (len(policy) != 0 && len(policy) != 32) {
+			return deliveryTarget{}, unavailable
+		}
 		return deliveryTarget{
 			scope: destinationScope{project: project, destination: job.destination},
 			url: config.URL, secret: []byte(config.Secret), payloadContract: config.Contract,
-			authMode: config.AuthMode, credential: config.Credential,
+			authMode: config.AuthMode, credential: config.Credential, autoReplayPolicy: policy,
 		}, nil
 	}, nil
 }

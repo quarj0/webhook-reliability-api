@@ -366,3 +366,23 @@ signature impersonation are available. Support must not claim otherwise.
 
 ## Security, privacy and legal policies
 The Security Policy, Privacy Policy, Terms of Service, Acceptable Use Policy, Cookies and Storage Policy, Billing and Refund Policy and Data Processing Addendum are available from the public website. For product-use questions, point users to the relevant current policy or customer help page. Never claim a policy or pricing term that is not published. For a suspected exposed key, direct the user to the appropriate secure API-key, Control-token, destination-signing or provider-verification controls and advise rotating or revoking the affected credential. For account takeover concerns and lost MFA, direct them to human account support. Support can explain public security safeguards and user controls but must not discuss private implementation, source code, deployment, databases, hosting providers or internal architecture.
+
+## SDK releases and browser JavaScript
+
+The [Language SDKs](/docs#language-sdks) section lists the available examples
+and their release status. A source preview is not a registry release. Only
+give an installation command from a documented, published package. The
+Hookstride CLI (`hookstride-cli`) is a separate terminal tool, not the Python
+SDK. For browser JavaScript, call your own backend and keep the project
+delivery API key server-side. The [HTTP quickstart](/docs#quickstart) is an
+integration path that does not require any SDK.
+
+## Dead-letter handling and automatic replay availability
+
+An ordinary retry occurs while a delivery still has attempts remaining.
+Manual replay starts another delivery from eligible retained history.
+Automatic replay after retry exhaustion is separate. A successful normal
+retry does not prove that automatic replay ran. Use the customer's actual
+Delivery settings and documented plan eligibility as evidence; if effective
+availability is not shown, say that it cannot be verified for this account.
+Do not claim a separate dead-letter queue or a replay attempt unless observed.
