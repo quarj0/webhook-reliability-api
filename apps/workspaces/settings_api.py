@@ -84,7 +84,9 @@ class WorkspaceSettingsView(ControlPlaneAuthenticatedView):
         if serializer.validated_data["confirmation_name"] != member.account.name:
             raise ValidationError({"confirmation_name": "Enter the exact workspace name."})
         if unsettled_billing([account_id]):
-            raise ValidationError("Resolve pending payments, refunds or delivery allocations first.")
+            raise ValidationError(
+                "Resolve pending payments, refunds or delivery allocations first."
+            )
         cancel_workspace_team_renewal(account_id)
         now = timezone.now()
         # Retire the organization, not the identity. Keep the audit and billing
