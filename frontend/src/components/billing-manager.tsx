@@ -555,12 +555,16 @@ function BillingManagerContent({
         <div className="workspace-plan-grid" aria-label="Compare plan allowances">
           {(["free","flex","team"] as const).map(code=>{
             const offer=initial.plans[code];
-            if(!offer)return null;
+            // Legacy billing responses omit Free from the purchasable catalog.
+            // Show its card, but only display an allowance the server confirms.
             const effectivePlan=allowance?.effective_plan??planCode;
+            const quantity=code==="flex"?offer?.credits_per_purchase:
+              offer?.monthly_event_quota??(code==="free"&&effectivePlan==="free"&&allowance?.allowance_type==="monthly"?allowance.event_quota:null);
+            const confirmed=typeof quantity==="number"&&Number.isSafeInteger(quantity)&&quantity>=0;
             return <article key={code} className="workspace-plan">
               <div className="workspace-card-head"><h3>{title(code)}</h3>{effectivePlan===code&&<span className="workspace-badge">Current plan</span>}</div>
-              <p>{offer.description}</p>
-              <p><strong>{code==="flex"?(offer.credits_per_purchase??0).toLocaleString()+" event credits":offer.monthly_event_quota!=null?offer.monthly_event_quota.toLocaleString()+" event units":"Allowance not reported"}</strong></p>
+              <p>{offer?.description??(code==="free"?"Start without a paid subscription.":"Plan details are not reported by this server.")}</p>
+              <p><strong>{confirmed?quantity.toLocaleString()+(code==="flex"?" event credits":" event units"):"Allowance not reported"}</strong></p>
               <p className="workspace-muted">{code==="free"?"Calendar-month reset · no payment":code==="flex"?"One-time prepaid credits":"30-day prepaid period · optional automatic renewal"}</p>
               {initial.plan_feature_catalog?.[code]&&<ul className="plan-feature-list" aria-label={title(code)+" plan features"}>
                 {Object.entries({...featureLabels,automatic_replay:"Automatic replay"}).map(([feature,label])=>{
