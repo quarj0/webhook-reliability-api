@@ -107,6 +107,72 @@ class PostgresReliabilityTests(TransactionTestCase):
         self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
         publish.assert_called_once()
 
+    @patch("apps.webhooks.views.deliver_event.delay")
+    def test_locked_usage_rolls_back_events_but_does_not_block_other_workspace(self, publish):
+        from apps.webhooks.usage import current_period_start
+
+        usage = UsageMonthly.objects.create(
+            project=self.project, period_start=current_period_start()
+        )
+        other = Project.objects.create(
+            account=Account.objects.create(name="Quiet", slug="quiet"),
+            name="Quiet", slug="quiet", monthly_event_quota=2,
+        )
+        _, other_key = APIKey.issue(project=other, name="Quiet")
+        other_target = Endpoint.objects.create(
+            project=other, name="Quiet", url="https://example.com/hooks"
+        )
+        source = Event.objects.create(
+            endpoint=self.targets[0], event_type="test",
+            payload={"reference": "source"}, status=Event.Status.DELIVERED,
+        )
+
+        def submit(path, body, key, receipt):
+            try:
+                return APIClient().post(
+                    path, body, format="json", HTTP_AUTHORIZATION=f"Bearer {key}",
+                    HTTP_IDEMPOTENCY_KEY=receipt,
+                )
+            finally:
+                connections.close_all()
+
+        single = {"endpoint": str(self.targets[0].pk), "event_type": "test",
+                  "payload": {"reference": "usage-lock"}}
+        fanout = {"endpoints": [str(t.pk) for t in self.targets], "event_type": "test",
+                  "payload": {"reference": "fanout-lock"}}
+        paths = [
+            ("/api/v1/events/", single, "single"),
+            ("/api/v1/events/fanout/", fanout, "fanout"),
+            (f"/api/v1/events/{source.pk}/replay/", {}, "replay"),
+        ]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            with transaction.atomic():
+                UsageMonthly.objects.select_for_update().get(pk=usage.pk)
+                first = pool.submit(submit, paths[0][0], paths[0][1], self.key, paths[0][2])
+                quiet = pool.submit(submit, "/api/v1/events/", {
+                    "endpoint": str(other_target.pk), "event_type": "test",
+                    "payload": {"reference": "quiet"},
+                }, other_key, "quiet")
+                self.assertEqual(quiet.result(timeout=5).status_code, 201)
+                results = [first.result(timeout=5)]
+                for path, body, key in paths[1:]:
+                    results.append(pool.submit(submit, path, body, self.key, key).result(timeout=5))
+                for result in results:
+                    self.assertEqual(result.status_code, 503, result.data)
+                    self.assertEqual(result.data["code"], "INTAKE_TEMPORARILY_BUSY")
+                    self.assertEqual(result["Retry-After"], "1")
+                self.assertEqual(Event.objects.filter(endpoint__project=self.project).count(), 1)
+                usage.refresh_from_db()
+                self.assertEqual(usage.events_ingested, 0)
+                self.assertEqual(UsageMonthly.objects.get(project=other).events_ingested, 1)
+                publish.assert_called_once()
+            retry = pool.submit(submit, paths[0][0], paths[0][1], self.key, paths[0][2]).result(timeout=5)
+            self.assertEqual(retry.status_code, 201, retry.data)
+        usage.refresh_from_db()
+        self.assertEqual(usage.events_ingested, 1)
+        self.assertEqual(Event.objects.filter(endpoint__project=self.project).count(), 2)
+        self.assertEqual(publish.call_count, 2)
+
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     @patch("apps.webhooks.tasks.httpx.stream")
     def test_second_worker_cannot_send_while_first_holds_a_live_lease(self, stream, validate):
