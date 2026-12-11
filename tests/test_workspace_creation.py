@@ -35,9 +35,18 @@ class WorkspaceCreationTests(TestCase):
         self.assertEqual(blocked.status_code, 403)
         self.assertEqual(blocked.data["code"], "WORKSPACE_LIMIT")
         detail = f"/control/v1/workspaces/{self.original.pk}/"
-        self.assertEqual(self.client.patch(detail, {"name": "Renamed"}, format="json").status_code, 200)
-        self.assertEqual(self.client.delete(detail, {"confirmation_name": "Original"}, format="json").status_code, 400)
-        self.assertEqual(self.client.delete(detail, {"confirmation_name": "Renamed"}, format="json").status_code, 204)
+        self.assertEqual(
+            self.client.patch(detail, {"name": "Renamed"}, format="json").status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.delete(detail, {"confirmation_name": "Original"}, format="json").status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.delete(detail, {"confirmation_name": "Renamed"}, format="json").status_code,
+            204,
+        )
         self.original.refresh_from_db()
         self.assertFalse(self.original.is_active)
         self.assertTrue(self.user.is_active)
@@ -70,29 +79,38 @@ class WorkspaceCreationTests(TestCase):
         self.assertEqual(self.client.get(f"/control/v1/projects/{project.pk}/").status_code, 404)
 
     def test_retired_shared_workspace_does_not_block_owner_account_erasure(self):
-        from apps.controlplane.account_erasure import workspace_scope, ErasureBlocked
+        from apps.controlplane.account_erasure import ErasureBlocked, workspace_scope
         other = get_user_model().objects.create_user(username="collaborator")
         AccountMembership.objects.create(account=self.original, user=other, role="viewer")
         with self.assertRaises(ErasureBlocked):
             workspace_scope(self.user)
         self.client.force_authenticate(self.user, token=self.session)
         detail = f"/control/v1/workspaces/{self.original.pk}/"
-        self.assertEqual(self.client.delete(detail, {"confirmation_name": "Original"}, format="json").status_code, 204)
+        self.assertEqual(
+            self.client.delete(detail, {"confirmation_name": "Original"}, format="json").status_code,
+            204,
+        )
         self.assertEqual(workspace_scope(self.user), [])
-        self.assertTrue(AccountMembership.objects.filter(account=self.original, user=other).exists())
+        self.assertTrue(
+            AccountMembership.objects.filter(account=self.original, user=other).exists()
+        )
 
     def test_interactive_creation_returns_starter_key_only_once(self):
         self.original.is_active = False
         self.original.save(update_fields=["is_active"])
         self.client.force_authenticate(self.user, token=self.session)
         payload = {"name": "Replacement", "request_id": str(uuid4())}
-        response = self.client.post(self.url, payload, format="json", HTTP_X_HOOKSTRIDE_INITIAL_KEY="1")
+        response = self.client.post(
+            self.url, payload, format="json", HTTP_X_HOOKSTRIDE_INITIAL_KEY="1",
+        )
         self.assertEqual(response.status_code, 201)
         project = Project.objects.get(pk=response.data["project_id"])
         key = project.api_keys.get()
         self.assertTrue(key.matches(response.data["initial_api_key"]))
         self.assertEqual(key.name, "Default API key")
-        retry = self.client.post(self.url, payload, format="json", HTTP_X_HOOKSTRIDE_INITIAL_KEY="1")
+        retry = self.client.post(
+            self.url, payload, format="json", HTTP_X_HOOKSTRIDE_INITIAL_KEY="1",
+        )
         self.assertEqual(retry.status_code, 200)
         self.assertNotIn("initial_api_key", retry.data)
         self.assertEqual(project.api_keys.count(), 1)
