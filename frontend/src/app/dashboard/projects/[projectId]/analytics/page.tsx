@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch } from "@/lib/backend";
 import { DeliveryTiming } from "@/components/delivery-timing";
+import { DeliveryTrendChart } from "@/components/delivery-trend";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
 import type { DeliveryStats, Project } from "@/lib/types";
@@ -81,38 +82,6 @@ export default async function AnalyticsPage({
         </Link>
       </header>
       <div className="workspace-panels">
-        <section className="workspace-card" aria-labelledby="analytics-totals">
-          <h2 id="analytics-totals">Project delivery totals</h2>
-          {totals ? (
-            <>
-              <div className="stats-row analytics-stats">
-                {(
-                  [
-                    ["Total", totals.total],
-                    ["Delivered", totals.delivered],
-                    ["Failed", totals.failed],
-                    ["Pending", totals.pending],
-                  ] as const
-                ).map(([label, value]) => (
-                  <div key={label}>
-                    <span>{label}</span>
-                    <strong>{value.toLocaleString()}</strong>
-                  </div>
-                ))}
-              </div>
-              <p className="workspace-muted">
-                {totals.total > 0
-                  ? `${totals.success_rate.toFixed(2)}% of retained events were delivered. The total includes pending events.`
-                  : "No delivery events recorded for this project yet."}
-              </p>
-            </>
-          ) : (
-            <p className="workspace-muted" role="status">
-              Delivery totals are temporarily unavailable.
-            </p>
-          )}
-        </section>
-
         <section
           className="workspace-card"
           aria-labelledby="analytics-performance"
@@ -121,7 +90,6 @@ export default async function AnalyticsPage({
             <div>
               <h2 id="analytics-performance">Delivery performance</h2>
               <p className="workspace-muted">Reporting windows use UTC.</p>
-              {!canUseExtendedWindow && <p className="workspace-muted">Team includes 30-day analytics.</p>}
             </div>
             <nav aria-label="Reporting window" className="workspace-actions">
               {reportingWindows.filter(value => canUseExtendedWindow || value !== "30").map((value) => (
@@ -142,6 +110,7 @@ export default async function AnalyticsPage({
           </div>
           {metrics ? (
             <>
+              <DeliveryTrendChart trend={metrics.trend} />
               <div className="stats-row analytics-stats">
                 {[
                   ["Accepted", metrics.events.total.toLocaleString()],
@@ -183,6 +152,38 @@ export default async function AnalyticsPage({
             </p>
           )}
         </section>
+        <section className="workspace-card" aria-labelledby="analytics-totals">
+          <h2 id="analytics-totals">Project delivery totals</h2>
+          {totals ? (
+            <>
+              <div className="stats-row analytics-stats">
+                {(
+                  [
+                    ["Total", totals.total],
+                    ["Delivered", totals.delivered],
+                    ["Failed", totals.failed],
+                    ["Pending", totals.pending],
+                  ] as const
+                ).map(([label, value]) => (
+                  <div key={label}>
+                    <span>{label}</span>
+                    <strong>{value.toLocaleString()}</strong>
+                  </div>
+                ))}
+              </div>
+              <p className="workspace-muted">
+                {totals.total > 0
+                  ? `${totals.success_rate.toFixed(2)}% of retained events were delivered. The total includes pending events.`
+                  : "No delivery events recorded for this project yet."}
+              </p>
+            </>
+          ) : (
+            <p className="workspace-muted" role="status">
+              Delivery totals are temporarily unavailable.
+            </p>
+          )}
+        </section>
+
         <DeliveryTiming metrics={metrics} />
       </div>
     </div>
