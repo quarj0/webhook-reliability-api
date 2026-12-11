@@ -26,6 +26,7 @@ from apps.billing.go_escrow import (
     seal_and_reconcile,
 )
 from apps.billing.go_escrow_balances import request_refund_seal
+from apps.controlplane.go_paid_capability import inspect_paid_go_project
 from apps.controlplane.models import AccountMembership, ProjectSubscription
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Account, Project, UsageMonthly
@@ -194,6 +195,41 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                     (digest, endpoint, receipt_key, hashlib.sha256(receipt_key.encode()).digest()),
                 ).fetchone()[0]
                 self.assertIsNotNone(result)
+
+    def test_paid_capability_observes_exact_grant_without_enabling_project(self):
+        grant = self.reserve()
+        scope = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        args = {**scope, "project_id": self.project.pk}
+        with self.assertRaises(GoEscrowConflict):
+            inspect_paid_go_project(self.target, **args)
+        provision(self.target, **scope)
+        evidence = inspect_paid_go_project(self.target, **args)
+        self.assertTrue(evidence.metering_grant_verified)
+        self.assertFalse(evidence.go_project_config_current)
+        self.assertTrue(evidence.grant_has_remaining_capacity)
+        self.assertFalse(evidence.django_admission_fence_verified)
+        self.assertFalse(evidence.capable_workers_verified)
+        self.assertFalse(evidence.ready_to_activate)
+        self.assertTrue(inspect_paid_go_project(
+            self.target, **{**args, "project_id": self.sibling.pk},
+        ).metering_grant_verified)
+        with self.assertRaises(GoEscrowConflict):
+            inspect_paid_go_project(self.target, **{**args, "project_id": self.foreign.pk})
+        with self.target.transaction():
+            active, = self.target.execute(
+                "SELECT active FROM hookstride_data.projects WHERE id = %s", (self.project.pk,),
+            ).fetchone()
+            self.assertFalse(active)
+            self.target.execute(
+                """UPDATE hookstride_data.workspace_intake_grants
+                   SET allocation_epoch = allocation_epoch + 1 WHERE allocation_id = %s""",
+                (grant.pk,),
+            )
+        with self.assertRaises(GoEscrowConflict):
+            inspect_paid_go_project(self.target, **args)
+        grant.refresh_from_db()
+        self.assertIsNone(grant.consumed)
+        self.assertIsNone(grant.observed_consumed)
 
     def test_crash_between_databases_and_duplicate_reconciliation(self):
         grant = self.reserve()
