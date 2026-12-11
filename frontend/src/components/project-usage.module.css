@@ -1,0 +1,9 @@
+.usage{display:grid;gap:1.5rem;width:100%;min-width:0}
+.allowance{display:grid;gap:.75rem;border-bottom:1px solid var(--line);padding-bottom:1rem}
+.allowanceValues{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap}.allowance progress{width:100%;height:.75rem;accent-color:var(--accent,#54b5a2)}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.75rem}
+.metrics>div{display:grid;gap:.35rem;padding:1rem;border:1px solid var(--line);border-radius:8px}.metrics strong{font-size:1.6rem}
+.chart{display:flex;align-items:stretch;gap:.65rem;overflow-x:auto;min-width:0;padding:1rem 0}
+.column{flex:1 0 4.5rem;display:flex;flex-direction:column;align-items:center;gap:.45rem;text-align:center}
+.column>span,.column>small{font-size:.75rem}.track{height:12rem;display:flex;align-items:flex-end;justify-content:center;width:100%;border-bottom:1px solid var(--line);background:repeating-linear-gradient(to top,transparent 0,transparent calc(25% - 1px),var(--line) 25%)}
+.bar{background:var(--accent,#54b5a2);width:min(75%,3rem);border-radius:5px 5px 0 0}

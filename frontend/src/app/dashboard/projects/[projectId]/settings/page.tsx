@@ -14,6 +14,7 @@ import { KeyManager } from "@/components/key-manager";
 import { DeleteProject } from "@/components/delete-project";
 import { parseActiveApiKeyLimit } from "@/lib/api-key-capacity";
 import styles from "./settings.module.css";
+import { ProjectUsage } from "@/components/project-usage";
 
 export const metadata = { title: "Project settings" };
 
@@ -87,13 +88,13 @@ export default async function ProjectSettings({ params, searchParams }: {
           </Link>
         ))}
       </nav>
-      <section className={"workspace-card " + styles.panel} aria-labelledby="project-settings-section">
+      <section className={(active === "access" || active === "keys" ? "" : "workspace-card ") + styles.panel} aria-labelledby="project-settings-section">
         <h2 id="project-settings-section">{tabs.find(item => item.id === active)?.label}</h2>
         {active === "general" && (
           <>
             {canManageTeam && <ProjectGeneralSettings key={project.name + ":" + project.slug} id={project.id} name={project.name} slug={project.slug}/>}
             <dl className={styles.details}>
-              <dt>Project</dt><dd>{project.name}</dd>
+              {!canManageTeam && <><dt>Project</dt><dd>{project.name}</dd><dt>Project slug</dt><dd>{project.slug}</dd></>}
               <dt>Workspace</dt><dd>{project.account_name}</dd>
               <dt>Project ID</dt><dd><code>{project.id}</code></dd>
               <dt>Status</dt><dd>{project.is_active ? "Active" : "Inactive"}</dd>
@@ -105,19 +106,19 @@ export default async function ProjectSettings({ params, searchParams }: {
           <>
             <p>Your role: <strong>{typeof role === "string" && role ? role : "Not reported"}</strong></p>
             <p>Project access follows workspace membership and roles. Changes here apply to the workspace’s projects.</p>
-            {canManageTeam && (team?.data ? <TeamManager initial={team.data}/> : <p role="alert">Access management is temporarily unavailable.</p>)}
+            <div className={styles.accessGrid}>
+              <div>{canManageTeam && (team?.data ? <TeamManager initial={team.data}/> : <p role="alert">Access management is temporarily unavailable.</p>)}</div>
+              <aside className="workspace-card" aria-label="Workspace access roles">
+                <h3>Access roles</h3><p className="workspace-muted">Roles apply across the workspace, not only this project.</p>
+                <dl className={styles.roles}><dt>Owner</dt><dd>Manages the workspace and ownership.</dd><dt>Admin</dt><dd>Manages team and project settings.</dd><dt>Developer</dt><dd>Manages integrations and API keys.</dd><dt>Contributor</dt><dd>Can test events.</dd><dt>Viewer</dt><dd>Read-only access.</dd></dl>
+                <Link href={"/dashboard/workspaces/"+project.account_id+"/settings?tab=team"}>Workspace team settings →</Link>
+              </aside>
+            </div>
           </>
         )}
         {active === "usage" && (
           <>
-            {usage?.data ? <dl className={styles.details}>
-              <dt>Effective plan</dt><dd>{usage.data.allowance?.effective_plan ?? usage.data.subscription?.plan_code ?? "Not reported"}</dd>
-              <dt>Event allowance</dt><dd>{usage.data.allowance?.event_quota ?? usage.data.current?.event_quota ?? "Not reported"}</dd>
-              <dt>Events remaining</dt><dd>{usage.data.allowance?.events_remaining ?? usage.data.current?.events_remaining ?? "Not reported"}</dd>
-              {usage.data.allowance?.flex_credits_remaining != null && <><dt>Flex credits remaining</dt><dd>{usage.data.allowance.flex_credits_remaining}</dd></>}
-              <dt>Events delivered</dt><dd>{usage.data.current?.events_delivered ?? "Not reported"}</dd>
-              <dt>Events failed</dt><dd>{usage.data.current?.events_failed ?? "Not reported"}</dd>
-            </dl> : <p role="alert">Usage is temporarily unavailable.</p>}
+            {usage?.data ? <ProjectUsage usage={usage.data}/> : <p role="alert">Usage is temporarily unavailable.</p>}
           </>
         )}
         {active === "recovery" && (recovery?.data ? <ProjectRecoverySettings projectId={projectId} initial={recovery.data} canManage={["owner","admin","developer"].includes(role ?? "")}/> : <p role="alert">Recovery settings are temporarily unavailable.</p>)}

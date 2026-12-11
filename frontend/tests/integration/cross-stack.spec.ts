@@ -897,8 +897,21 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await projectNavigation.getByRole("link", { name: "Project settings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Project settings" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Project name" })).toHaveValue(longProject);
+  await expect(page.getByRole("textbox", { name: "Project slug" })).toHaveAttribute("readonly", "");
+  await page.getByRole("button", { name: "Edit project name" }).click();
+  await expect(page.getByRole("dialog", { name: "Edit project name" })).toBeVisible();
+  await page.getByRole("dialog", { name: "Edit project name" }).getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Delete project", exact: true }).click();
+  const deletionDialog = page.getByRole("dialog", { name: "Delete project" });
+  await expect(deletionDialog.getByRole("button", { name: "Delete project", exact: true })).toBeDisabled();
+  await deletionDialog.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("navigation", { name: "Project settings" }).getByRole("link", { name: "API keys" }).click();
   await expect(page.getByRole("button", { name: /Generate API key/ })).toBeVisible();
+  await expect(page.getByRole("table", { name: "API keys" })).toBeVisible();
+  await page.getByRole("button", { name: /Generate API key/ }).click();
+  const createKeyDialog = page.getByRole("dialog", { name: "Generate API key" });
+  await expect(createKeyDialog.getByLabel("Key name")).toBeVisible();
+  await createKeyDialog.getByRole("button", { name: "Cancel" }).click();
 
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(
