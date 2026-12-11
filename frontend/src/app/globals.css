@@ -3183,7 +3183,7 @@ html[data-theme="dark"] .delivery-health-warning { background: #493920; color: #
 .console-shell .sidebar-workspace > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .console-shell .workspace-avatar { flex-shrink: 0; }
 .console-shell .console-topbar strong { overflow-wrap: anywhere; }
-@media (min-width: 751px) and (max-width: 1000px) {
+@media (min-width: 751px) and (max-width: 1120px) {
   .public-site .header-inner { flex-wrap: wrap; gap: 14px; padding-block: 12px; }
   .public-site .header-actions { margin-left: auto; }
   .public-site .site-nav { order: 3; width: 100%; margin-left: 0; justify-content: center; flex-wrap: wrap; }
