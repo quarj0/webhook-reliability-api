@@ -89,7 +89,6 @@ export function DashboardSidebar({
     ] },
     { label: "Settings", items: [
       { label: "Project settings", icon: <Settings />, href: route("/settings") },
-      { label: "API keys", icon: <KeyRound />, href: route("#keys") },
       ...(["owner", "admin"].includes(role) ? [{ label: "Team", icon: <Users />, href: route("/team") }] : []),
       ...(role === "owner" ? [{ label: "Billing", icon: <CreditCard />, href: route("/billing") }] : []),
     ] },
