@@ -21,6 +21,50 @@ backup/restore receipt, current PostgreSQL migration plan, and abort owner.
 A frontend-only main merge need not rebuild the candidate API if the backend,
 dependencies, Dockerfile and deployment runtime inputs are byte-identical.
 
+## CI candidate receipt
+
+A successful `main` push can produce a private GHCR candidate and a
+`hookstride-production-candidate-<run>-<attempt>` Actions artifact. The
+registry digest is for the same Django image that passed the disposable
+production topology rehearsal. The receipt is **not** deployment approval
+or proof that any production service was updated. Keep the GHCR package
+private and grant only the release host pull access.
+
+The production host controller must independently verify the same-repository
+`CI` push, successful conclusion, run and attempt, latest or explicitly
+authorized main revision, and complete digest receipt. Compare backend
+runtime inputs against the actual deployed revision, not just the last
+commit. Do not switch traffic for frontend-only changes. The root-owned
+controller, host credentials, database gates, worker drainage, and rollout
+receipt are not provided by the candidate publisher. Do not attach the
+production Docker socket, proxy, or database to the CI runner.
+
+The read-only validator in `scripts/ops/production_candidate_admission.py`
+checks the exact main revision, workflow, run, Docker rehearsal, and artifact
+digest. The host integration must retrieve metadata from the authenticated
+GitHub API itself, including jobs from the exact attempt endpoint and archive
+metadata from the same run. It must not trust uploaded copies of that
+metadata. For read-only commissioning, invoke
+`python3 scripts/ops/verify_production_candidate.py RUN_ID` from a trusted
+checkout with `HOOKSTRIDE_GITHUB_READ_TOKEN` supplied by a private host
+credential mechanism. Scope the token to this repository with Actions and
+Contents read. The verifier fetches and checks the artifact itself, never
+forwards the GitHub token to artifact storage, and prints only the verified
+revision and digest. It does not read application secrets or change routes.
+Check main again immediately before a future traffic switch; this read-only
+result proves only what main and CI showed at the verification time.
+
+### Check the deployed revision
+
+From an operator-controlled repository containing both exact commits, run
+`python3 scripts/ops/production_runtime_diff.py REPO DEPLOYED_SHA CANDIDATE_SHA`
+with the actual live API revision and the separately verified candidate SHA.
+Only a byte-identical or frontend-only Git tree difference is skippable; the
+latter requires the reviewed Docker context exclusions. If a backend change
+waited through a newer frontend commit, it still requires release. Never use
+the previous GitHub commit as a substitute for the live revision, and treat
+a missing, divergent or ambiguous deployed revision as an operator stop.
+
 ## Commissioning and rollback
 
 1. Keep normal Compose redeployment fenced. Establish a separate private API

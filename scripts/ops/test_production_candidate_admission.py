@@ -1,0 +1,325 @@
+import hashlib
+import io
+import json
+import unittest
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+from production_candidate_admission import (
+    ARTIFACT_STEP,
+    BUILD_STEP,
+    R2_STEP,
+    RECEIPT_HASH_MARKER,
+    RECEIPT_NAME,
+    REPOSITORY,
+    REQUIRED_STEPS,
+    WORKFLOW_ID,
+    admit_candidate,
+    admit_r2_candidate,
+    select_receipt_transport,
+)
+from production_receipt_r2 import BUCKET, ReleaseBucket
+from verify_production_candidate import GitHub, verified_candidate
+
+REVISION = "a" * 40
+IMAGE = "ghcr.io/quarj0/hookstride-production-django@sha256:" + "b" * 64
+
+
+class CandidateAdmissionTests(unittest.TestCase):
+    def setUp(self):
+        self.receipt = {
+            "schema_version": 1,
+            "repository": REPOSITORY,
+            "branch": "main",
+            "revision": REVISION,
+            "run_id": 123,
+            "run_attempt": 2,
+            "image": IMAGE,
+        }
+        self.run = {
+            "id": 123,
+            "workflow_id": WORKFLOW_ID,
+            "path": ".github/workflows/ci.yml",
+            "event": "push",
+            "head_branch": "main",
+            "head_sha": REVISION,
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 2,
+            "repository": {"full_name": REPOSITORY},
+            "head_repository": {"full_name": REPOSITORY},
+        }
+        self.jobs = [{
+            "name": "docker",
+            "run_id": 123,
+            "head_sha": REVISION,
+            "status": "completed",
+            "conclusion": "success",
+            "steps": [
+                {"name": name, "status": "completed", "conclusion": "success"}
+                for name in REQUIRED_STEPS
+            ],
+        }]
+        self.artifact = {
+            "name": "hookstride-production-candidate-123-2",
+            "expired": False,
+            "workflow_run": {"id": 123, "head_sha": REVISION},
+        }
+
+    def archive(self, name=RECEIPT_NAME, contents=None):
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as packaged:
+            packaged.writestr(name, json.dumps(self.receipt) if contents is None else contents)
+        payload = stream.getvalue()
+        self.artifact["digest"] = "sha256:" + hashlib.sha256(payload).hexdigest()
+        return payload
+
+    def admit(self, archive, revision=REVISION):
+        return admit_candidate(
+            main_revision=revision,
+            run=self.run,
+            jobs=self.jobs,
+            artifact=self.artifact,
+            archive=archive,
+        )
+
+    def test_admits_pinned_image_from_exact_current_successful_run(self):
+        self.assertEqual(self.admit(self.archive()), IMAGE)
+
+    def test_denies_stale_main_and_wrong_workflow(self):
+        with self.assertRaises(ValueError):
+            self.admit(self.archive(), revision="c" * 40)
+        self.run["workflow_id"] += 1
+        with self.assertRaises(ValueError):
+            self.admit(self.archive())
+
+    def test_denies_failed_or_non_push_run(self):
+        for field, value in (("conclusion", "failure"), ("event", "pull_request")):
+            with self.subTest(field=field):
+                original, self.run[field] = self.run[field], value
+                with self.assertRaises(ValueError):
+                    self.admit(self.archive())
+                self.run[field] = original
+
+    def test_denies_missing_step_or_wrong_attempt(self):
+        self.jobs[0]["steps"][0]["conclusion"] = "skipped"
+        with self.assertRaises(ValueError):
+            self.admit(self.archive())
+        self.jobs[0]["steps"][0]["conclusion"] = "success"
+        self.run["run_attempt"] -= 1
+        with self.assertRaises(ValueError):
+            self.admit(self.archive())
+
+    def test_denies_tampering_or_expired_artifact(self):
+        archive = self.archive()
+        with self.assertRaises(ValueError):
+            self.admit(archive + b"extra")
+        self.artifact["expired"] = True
+        with self.assertRaises(ValueError):
+            self.admit(archive)
+
+    def test_denies_noncanonical_or_oversized_receipt(self):
+        for name, contents in (
+            ("../" + RECEIPT_NAME, None),
+            (RECEIPT_NAME, "x" * 3000),
+            (RECEIPT_NAME, '{"schema_version":1,"schema_version":1}'),
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.admit(self.archive(name, contents))
+
+    def test_denies_mutable_tag_or_wrong_package(self):
+        for image in (
+            "ghcr.io/quarj0/hookstride-production-django:latest",
+            IMAGE.replace("production", "staging"),
+        ):
+            with self.subTest(image=image), self.assertRaises(ValueError):
+                self.receipt["image"] = image
+                self.admit(self.archive())
+
+    def test_host_adapter_uses_exact_attempt_and_rechecks_main(self):
+        class Client:
+            def __init__(self, suite):
+                self.suite = suite
+                self.paths = []
+                self.revision = REVISION
+
+            def metadata(self, path):
+                self.paths.append(path)
+                if path == "/git/ref/heads/main":
+                    return {"ref": "refs/heads/main", "object": {
+                        "type": "commit", "sha": self.revision,
+                    }}
+                if path == "/actions/runs/123":
+                    return self.suite.run
+                if path == "/actions/runs/123/attempts/2/jobs?per_page=100":
+                    return {"total_count": 1, "jobs": self.suite.jobs}
+                if path == (
+                    "/actions/runs/123/artifacts?"
+                    "name=hookstride-production-candidate-123-2&per_page=100"
+                ):
+                    return {"total_count": 1, "artifacts": [{**self.suite.artifact, "id": 42}]}
+                raise AssertionError(path)
+
+            def archive(self, artifact_id):
+                self.suite.assertEqual(artifact_id, 42)
+                return archive
+
+        archive = self.archive()
+        client = Client(self)
+        self.assertEqual(verified_candidate(client, 123)["image"], IMAGE)
+        self.assertEqual(client.paths.count("/git/ref/heads/main"), 2)
+        original = client.archive
+
+        def main_moved(artifact_id):
+            client.revision = "c" * 40
+            return original(artifact_id)
+
+        client.archive = main_moved
+        with self.assertRaisesRegex(ValueError, "Main moved"):
+            verified_candidate(client, 123)
+
+    def test_artifact_download_never_forwards_bearer_credentials(self):
+        client = GitHub("test-token")
+
+        class Download:
+            def __init__(self, location):
+                self.location = location
+                self.requests = []
+
+            def open(self, request, timeout):
+                self.requests.append(request)
+                if len(self.requests) == 1:
+                    raise HTTPError(
+                        request.full_url, 302, "Found", {"Location": self.location}, io.BytesIO(),
+                    )
+                return io.BytesIO(b"archive")
+
+        client.opener = Download("https://test.blob.core.windows.net/path?signature=example")
+        self.assertEqual(client.archive(42), b"archive")
+        first, second = client.opener.requests
+        self.assertEqual(first.get_header("Authorization"), "Bearer test-token")
+        self.assertIsNone(second.get_header("Authorization"))
+        client.opener = Download("https://outside.example/archive")
+        with self.assertRaises(ValueError):
+            client.archive(42)
+        self.assertEqual(len(client.opener.requests), 1)
+
+
+class R2ReceiptTests(unittest.TestCase):
+    def setUp(self):
+        old = CandidateAdmissionTests()
+        old.setUp()
+        self.run = old.run
+        self.jobs = [{
+            **old.jobs[0],
+            "id": 42,
+            "run_attempt": 2,
+            "completed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "check_run_url": f"https://api.github.com/repos/{REPOSITORY}/check-runs/42",
+            "steps": [
+                {"name": BUILD_STEP, "status": "completed", "conclusion": "success"},
+                {"name": R2_STEP, "status": "completed", "conclusion": "success"},
+                {"name": ARTIFACT_STEP, "status": "completed", "conclusion": "skipped"},
+            ],
+        }]
+        self.payload = json.dumps(old.receipt).encode()
+        self.log = (
+            b"2026-12-09T20:50:37.8054388Z " + RECEIPT_HASH_MARKER
+            + hashlib.sha256(self.payload).hexdigest().encode() + b"\n"
+        )
+
+    def admit(self):
+        return admit_r2_candidate(
+            main_revision=REVISION, run=self.run, jobs=self.jobs, data=self.payload, log=self.log,
+        )
+
+    def test_accepts_exact_bytes_from_r2_with_independent_job_checksum(self):
+        self.assertEqual(self.admit(), IMAGE)
+        self.payload += b" "
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.admit()
+
+    def test_denies_duplicate_log_and_wrong_attempt(self):
+        log = self.log
+        self.log *= 2
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.admit()
+        self.log = log
+        self.jobs[0]["run_attempt"] = 1
+        with self.assertRaisesRegex(ValueError, "exact run attempt"):
+            self.admit()
+
+    def test_denies_both_transports_or_neither(self):
+        for conclusion in ("success", "skipped"):
+            for s in self.jobs[0]["steps"][1:]:
+                s["conclusion"] = conclusion
+            with self.assertRaises(ValueError):
+                select_receipt_transport(main_revision=REVISION, run=self.run, jobs=self.jobs)
+
+    def test_adapter_never_falls_back_if_r2_evidence_is_missing(self):
+        owner = self
+
+        class Client:
+            def metadata(self, path):
+                if path == "/git/ref/heads/main":
+                    return {"ref": "refs/heads/main", "object": {
+                        "type": "commit", "sha": REVISION,
+                    }}
+                if path == "/actions/runs/123":
+                    return owner.run
+                if path == "/actions/runs/123/attempts/2/jobs?per_page=100":
+                    return {"total_count": 1, "jobs": owner.jobs}
+                raise AssertionError(path)
+
+            def job_log(self, job_id):
+                owner.assertEqual(job_id, 42)
+                return owner.log
+
+        class Bucket:
+            def read(self, revision, run_id, attempt):
+                owner.assertEqual((revision, run_id, attempt), (REVISION, 123, 2))
+                return owner.payload
+
+        self.assertEqual(verified_candidate(Client(), 123, Bucket())["image"], IMAGE)
+        self.log = b"no receipt checksum"
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            verified_candidate(Client(), 123, Bucket())
+
+    def test_rejects_diagnostic_bucket_and_untrusted_endpoint(self):
+        valid = "https://" + "a" * 32 + ".r2.cloudflarestorage.com"
+        for endpoint, bucket in (
+            (valid, "hookstride-ci-artifacts"),
+            (valid + ".example.com", BUCKET),
+        ):
+            with self.assertRaises(ValueError):
+                ReleaseBucket(endpoint, bucket, "a" * 32, "b" * 64, "READ")
+
+    def test_read_and_publish_are_scoped_and_do_not_overwrite(self):
+        endpoint = "https://" + "a" * 32 + ".r2.cloudflarestorage.com"
+        reader = ReleaseBucket(endpoint, BUCKET, "a" * 32, "b" * 64, "READ")
+        writer = ReleaseBucket(endpoint, BUCKET, "c" * 32, "d" * 64, "WRITE")
+        with self.assertRaises(ValueError):
+            reader.publish(REVISION, 123, 2, self.payload)
+        with self.assertRaises(ValueError):
+            writer.read(REVISION, 123, 2)
+
+        def aws(args, **kwargs):
+            self.assertIn("--range", args)
+            self.assertEqual(kwargs["env"]["AWS_ACCESS_KEY_ID"], "a" * 32)
+            Path(args[-1]).write_bytes(self.payload)
+
+        with patch("production_receipt_r2.subprocess.run", side_effect=aws):
+            self.assertEqual(reader.read(REVISION, 123, 2), self.payload)
+        with patch("production_receipt_r2.subprocess.run") as call:
+            writer.publish(REVISION, 123, 2, self.payload)
+            self.assertIn("--if-none-match", call.call_args.args[0])
+            self.assertIn("*", call.call_args.args[0])
+
+    def test_refuses_expired_and_future_receipts(self):
+        for value in ("2000-01-01T00:00:00Z", "2999-01-01T00:00:00Z"):
+            self.jobs[0]["completed_at"] = value
+            with self.assertRaisesRegex(ValueError, "expired or is future-dated"):
+                self.admit()

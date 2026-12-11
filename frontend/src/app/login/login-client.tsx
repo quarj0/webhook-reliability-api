@@ -40,7 +40,6 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   const [workspaceName, setWorkspaceName] = useState("");
   const [challenge, setChallenge] = useState("");
   const [digits, setDigits] = useState(() => Array<string>(8).fill(""));
-  const [legacyEntry, setLegacyEntry] = useState(false);
 
   const [requiresMfa, setRequiresMfa] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -241,7 +240,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                       ref={(input) => { digitInputs.current[index] = input; }}
                       aria-label={`Digit ${index + 1} of 8`}
                       required
-                      inputMode={legacyEntry ? "text" : "numeric"}
+                      inputMode="numeric"
                       autoCapitalize="characters"
                       spellCheck={false}
                       autoComplete={index === 0 ? "one-time-code" : "off"}
@@ -272,9 +271,6 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                     />
                   ))}
                 </div>
-                <button type="button" className="auth-switch auth-switch-button" disabled={busy} aria-pressed={legacyEntry} onClick={() => setLegacyEntry(value => !value)}>
-                  My code includes letters
-                </button>
               </fieldset>
             )}
 
@@ -329,7 +325,6 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                 const emptyDigits = Array<string>(8).fill("");
                 digitValues.current = emptyDigits;
                 setDigits(emptyDigits);
-                setLegacyEntry(false);
                 setChallenge("");
                 setStep("email");
                 setRequiresMfa(false);

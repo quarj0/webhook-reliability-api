@@ -78,7 +78,7 @@ test("the actual legacy template allows manual Verify without JavaScript enhance
   await loadBoxes(page, false);
   const form = page.locator("#verify-form");
   await expect(page.locator("[data-email-code-boxes] input").first()).toBeDisabled();
-  await expect(page.getByRole("textbox", { name: "Verification code" })).toHaveAttribute("inputmode", "text");
+  await expect(page.getByRole("textbox", { name: "Verification code" })).toHaveAttribute("inputmode", "numeric");
   await page.getByRole("textbox", { name: "Verification code" }).fill("01234567");
   await page.getByRole("button", { name: "Verify and continue" }).click();
   await expect(form).toHaveAttribute("data-code", "01234567");
@@ -86,14 +86,20 @@ test("the actual legacy template allows manual Verify without JavaScript enhance
 });
 
 
-test("legacy email boxes can switch to a text keyboard for an already issued code", async ({ page }) => {
+test("legacy email boxes still paste an already issued code without a keyboard switch", async ({ page }) => {
   await loadBoxes(page);
   const digit = page.getByRole("textbox", { name: "Digit 1 of 8" });
   await expect(digit).toHaveAttribute("inputmode", "numeric");
-  await page.getByRole("button", { name: "My code includes letters" }).click();
-  await expect(digit).toHaveAttribute("inputmode", "text");
-  await page.keyboard.type("ABCD2345");
+  await expect(page.getByRole("button", { name: "My code includes letters" })).toHaveCount(0);
+  await digit.evaluate((input) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "ABCD2345");
+    input.dispatchEvent(new ClipboardEvent("paste", {
+      clipboardData: data, bubbles: true, cancelable: true,
+    }));
+  });
   await expect(page.locator("#verify-form")).toHaveAttribute("data-code", "ABCD2345");
+  await expect(page.locator("#verify-form")).toHaveAttribute("data-attempts", "1");
 });
 
 
