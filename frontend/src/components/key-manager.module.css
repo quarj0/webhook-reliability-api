@@ -1,0 +1,14 @@
+.manager{width:100%;min-width:0;display:grid;gap:1rem}
+.toolbar,.filters{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.filters>label:first-child{flex:1 1 16rem}.filters>label:last-child{flex:0 1 12rem}
+.table{width:100%;min-width:46rem}.table td{vertical-align:middle}.table th,.table td{padding:.8rem .55rem}
+.identifier{display:flex;align-items:center;gap:.4rem}.identifier code{white-space:nowrap}
+.iconButton{border:1px solid var(--line);border-radius:6px;background:transparent;color:inherit;padding:.3rem .5rem;min-height:32px;cursor:pointer}
+.iconButton:disabled{opacity:.5;cursor:not-allowed}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem}
+.menu{display:grid;gap:.25rem;min-width:8rem;border:1px solid var(--line);border-radius:8px;padding:.35rem;background:var(--surface);color:inherit}
+.menu button{text-align:start;background:transparent;color:inherit;border:0;padding:.4rem;cursor:pointer}
+.menu button:hover,.menu button:focus-visible{outline:1px solid currentColor}
+.danger{color:var(--danger,currentColor)!important}
+.form{display:grid;gap:1rem}
+@media(max-width:600px){.filters>label:last-child{flex:1 1 100%}}
