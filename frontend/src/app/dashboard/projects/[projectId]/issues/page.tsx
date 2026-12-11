@@ -70,6 +70,7 @@ export default async function IssuesPage({ params, searchParams }: {
   const canReplay = ["owner","admin","developer"].includes(project?.role ?? "");
   const capability = authorized && canReplay ? await boundedBackendRead<{included:boolean;available:boolean;max_batch:number}>(signal => djangoFetch(backend + "events/bulk-replay/", {signal}, token), result => result.json()) : null;
   const bulk = capability?.data;
+  const bulkAvailable = bulk?.included === true && bulk.available === true && Number.isInteger(bulk.max_batch) && bulk.max_batch > 0 && bulk.max_batch <= 100;
   const bulkGroups = visible.map(issue=>({id:issue.id,destination:issue.destination || "Unnamed destination",error:issue.error,events:events.filter(event=>event.endpoint===issue.endpoint && (event.last_error.trim().replace(/\s+/g," ") || "No error details recorded")===issue.error).map(event=>({id:event.id,event_type:event.event_type}))}));
   const issueURL = base + "/issues";
   return (
@@ -107,7 +108,7 @@ export default async function IssuesPage({ params, searchParams }: {
               {" "}Historical failures remain visible after a successful replay; this is not a live incident-resolution tracker.
             </p>
             {endpoint && <p>Filtered by destination. <Link href={issueURL}>Show all destinations</Link></p>}
-            {canReplay && visible.length > 0 && (bulk?.included === true && bulk.available === true && Number.isInteger(bulk.max_batch) && bulk.max_batch > 0 && bulk.max_batch <= 100 ? <IssueBulkReplay key={issueURL+"?"+new URLSearchParams({days:String(days),q:search,sort,endpoint})} projectId={projectId} groups={bulkGroups} limit={bulk.max_batch}/> : bulk?.included === false ? <p className="workspace-muted">Bulk replay is included with Flex and Team. Individual replay remains available.</p> : <p className="workspace-muted">Bulk replay is temporarily unavailable.</p>)}
+            {canReplay && visible.length > 0 && (bulkAvailable && bulk ? <IssueBulkReplay key={issueURL+"?"+new URLSearchParams({days:String(days),q:search,sort,endpoint})} projectId={projectId} groups={bulkGroups} limit={bulk.max_batch}/> : bulk?.included === false ? <p className="workspace-muted">Bulk replay is included with Flex and Team. Individual replay remains available.</p> : <p className="workspace-muted">Bulk replay is temporarily unavailable.</p>)}
             {visible.length === 0 ? <div className="empty-state"><h3>{issues.length ? "No matching issues" : "No issues in this period"}</h3><p>{issues.length ? "Try a different search." : "No terminal delivery failures were found. Pending deliveries and retries are tracked in Delivery logs."}</p></div> : <ul className={styles.list}>
               {visible.map(issue => {
                 const destinationFilter = new URLSearchParams(filter);
@@ -124,7 +125,9 @@ export default async function IssuesPage({ params, searchParams }: {
                     <details className={styles.detail}>
                       <summary>Investigate {issue.occurrences} affected {issue.occurrences === 1 ? "event" : "events"}</summary>
                       <p><strong>{guidance.title}</strong> — {guidance.detail}</p>
-                      <div className={styles.eventRows}>{groupEvents.map(event => <div key={event.id} className={styles.eventRow}><div><Link href={base + "/events/" + event.id}>{event.event_type}</Link><small>{dateTime.format(new Date(event.created_at))} UTC · {event.attempt_count} attempts</small></div>{canReplay && <ReplayButton projectId={projectId} eventId={event.id}/>}</div>)}</div>
+                      <div className={styles.eventRows}>{groupEvents.slice(0, 5).map(event => <div key={event.id} className={styles.eventRow}><div><Link href={base + "/events/" + event.id}>{event.event_type}</Link><small>{dateTime.format(new Date(event.created_at))} UTC · {event.attempt_count} attempts</small></div>{canReplay && !bulkAvailable && <ReplayButton projectId={projectId} eventId={event.id}/>}</div>)}</div>
+                      {groupEvents.length>5&&<Link href={base+"/events?"+destinationFilter}>View all matching deliveries →</Link>}
+                      {bulkAvailable&&<p className="workspace-muted">Select deliveries in Bulk replay above.</p>}
                     </details>
                   </div>
                   <div className={styles.actions}>

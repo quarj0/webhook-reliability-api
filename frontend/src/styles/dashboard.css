@@ -545,3 +545,17 @@ html[data-theme="dark"] .console-shell.hs-dashboard {
   .hs-dashboard .inspector-results { padding: 10px; }
   .hs-dashboard .hs-notification-activity .workspace-button { width: auto; }
 }
+
+
+.hs-plan-comparison{align-items:stretch;gap:18px}
+.hs-plan-comparison .workspace-plan{gap:10px;min-width:0}
+.hs-plan-limits{margin-top:12px;border-top:1px solid var(--console-border);padding-top:12px}
+.hs-plan-limits h4{font-size:.9rem;margin:0 0 10px;font-weight:650}
+.hs-plan-limits dl{display:grid;gap:8px;margin:0}
+.hs-plan-limits dl>div{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.hs-plan-limits dt{min-width:0;display:flex;align-items:center;gap:4px}
+.hs-plan-limits dd{margin:0;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hs-plan-info{display:inline-flex;position:relative;flex-shrink:0}
+.hs-plan-info button{display:inline-flex;align-items:center;padding:2px;border:0;background:none;color:var(--console-muted);cursor:pointer}
+.hs-plan-tooltip{position:absolute;z-index:4;top:100%;right:0;white-space:nowrap;padding:6px 9px;border:1px solid var(--console-border);border-radius:6px;background:var(--console-subtle);color:var(--console-text);font-size:12px}
+.hs-bulk-replay{margin:16px 0}
