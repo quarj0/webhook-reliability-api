@@ -1,6 +1,6 @@
 # USD checkout candidate
 
-This additive migration and backend-only candidate does not activate USD pricing.
+This combined backend and frontend compatibility candidate does not activate USD pricing.
 Default mode is legacy. Flex starts at $2.99 and adds $3.00 for each additional
 bundle; Team is $16.99 for a 30-day period. Credit and quota values come from the
 existing catalog and are not increased by this change. The server quotes one GHS
@@ -18,11 +18,15 @@ FX timestamp. The checkout does not create or change automatic renewal consent.
    Test one Flex bundle, a multi-bundle Flex purchase, and a separate Team pass.
    Verify prior GHS references, provider amount/currency, exact granted credit or
    paid period, repeated confirmation, callback/webhook replay, and refund flow.
-3. Pair this backend with a customer UI that explicitly shows the exact GHS
+3. Verify the paired customer UI explicitly shows the exact GHS
    amount and expiry before confirmation, and shows the required
    [Rates By Exchange Rate API](https://www.exchangerate-api.com) attribution.
-   Keep raw rate data private. The backend has no public catalog switch, and
-   the main marketing pricing remains unchanged until the live lane is ready.
+   Keep raw rate data private. The public USD catalog is available only in the
+   valid live lane and reports enforced allowances. Legacy pricing remains visible
+   when the endpoint returns 404; ambiguous failures must not advertise paid prices.
+   Verify browser confirmation, provider settlement and refund reconciliation in
+   the isolated test lane before enabling production. The proposed higher allowances
+   and any new automatic-renewal contract require a separately validated cutover.
 4. Follow the linked [snapshot rollout and legacy ledger checks](./PRODUCTION_BILLING_SNAPSHOT_ROLLOUT.md).
    Pause checkout across all replicas and drain outstanding initializations.
    Verify the operator-reviewed preflight is green, including ambiguously
