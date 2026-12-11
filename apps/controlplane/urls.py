@@ -95,6 +95,7 @@ from apps.workspaces.api_views import (
     WorkspaceTransferOwnerView,
 )
 from apps.workspaces.provisioning_api import WorkspaceCreateView
+from apps.workspaces.settings_api import WorkspaceSettingsView
 
 from .passwordless_api import EmailCodeStartView, EmailCodeVerifyView
 from .views import (
@@ -109,6 +110,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path("workspaces/<uuid:account_id>/", WorkspaceSettingsView.as_view(), name="control-workspace-settings"),
     path("workspaces/", WorkspaceCreateView.as_view(), name="control-workspace-create"),
     path("account/deletion/", AccountErasureStartView.as_view(), name="account-erasure-start"),
     path(
