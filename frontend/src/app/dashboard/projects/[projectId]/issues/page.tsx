@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { isDeliveryID, parseEventPage } from "@/lib/activity-read";
+import { IssueBulkReplay } from "@/components/issue-bulk-replay";
 import { ReplayButton } from "@/components/replay-button";
 import { djangoFetch } from "@/lib/backend";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
@@ -67,6 +68,9 @@ export default async function IssuesPage({ params, searchParams }: {
   const visible = (issues ?? []).filter(issue => !search || (issue.destination + " " + issue.error).toLowerCase().includes(search.toLowerCase()));
   if (sort === "impact") visible.sort((a,b) => b.occurrences - a.occurrences || Date.parse(b.latestAt) - Date.parse(a.latestAt));
   const canReplay = ["owner","admin","developer"].includes(project?.role ?? "");
+  const capability = authorized && canReplay ? await boundedBackendRead<{included:boolean;available:boolean;max_batch:number}>(signal => djangoFetch(backend + "events/bulk-replay/", {signal}, token), result => result.json()) : null;
+  const bulk = capability?.data;
+  const bulkGroups = visible.map(issue=>({id:issue.id,destination:issue.destination || "Unnamed destination",error:issue.error,events:events.filter(event=>event.endpoint===issue.endpoint && (event.last_error.trim().replace(/\s+/g," ") || "No error details recorded")===issue.error).map(event=>({id:event.id,event_type:event.event_type}))}));
   const issueURL = base + "/issues";
   return (
     <div className="workspace-main">
@@ -103,6 +107,7 @@ export default async function IssuesPage({ params, searchParams }: {
               {" "}Historical failures remain visible after a successful replay; this is not a live incident-resolution tracker.
             </p>
             {endpoint && <p>Filtered by destination. <Link href={issueURL}>Show all destinations</Link></p>}
+            {canReplay && visible.length > 0 && (bulk?.included === true && bulk.available === true && Number.isInteger(bulk.max_batch) && bulk.max_batch > 0 && bulk.max_batch <= 100 ? <IssueBulkReplay key={issueURL+"?"+new URLSearchParams({days:String(days),q:search,sort,endpoint})} projectId={projectId} groups={bulkGroups} limit={bulk.max_batch}/> : bulk?.included === false ? <p className="workspace-muted">Bulk replay is included with Flex and Team. Individual replay remains available.</p> : <p className="workspace-muted">Bulk replay is temporarily unavailable.</p>)}
             {visible.length === 0 ? <div className="empty-state"><h3>{issues.length ? "No matching issues" : "No issues in this period"}</h3><p>{issues.length ? "Try a different search." : "No terminal delivery failures were found. Pending deliveries and retries are tracked in Delivery logs."}</p></div> : <ul className={styles.list}>
               {visible.map(issue => {
                 const destinationFilter = new URLSearchParams(filter);
