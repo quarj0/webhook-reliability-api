@@ -1,17 +1,14 @@
 name: Hookstride Go SDK checks
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - "sdk/go/**"
-      - ".github/workflows/hookstride-go-sdk-ci.yml"
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: hookstride-go-sdk-${{ github.ref }}
+  group: hookstride-package-sdk_go-${{ github.event_name }}-${{ github.ref }}${{ github.ref == 'refs/heads/backend-dev' && github.event_name == 'push' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: true
 
 jobs:

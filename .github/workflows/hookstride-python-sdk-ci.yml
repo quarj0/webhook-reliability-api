@@ -1,17 +1,14 @@
 name: Hookstride Python SDK checks
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - "sdk/python/**"
-      - ".github/workflows/hookstride-python-sdk-ci.yml"
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-package-sdk_python-${{ github.event_name }}-${{ github.ref }}${{ github.ref == 'refs/heads/backend-dev' && github.event_name == 'push' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: true
 
 jobs:

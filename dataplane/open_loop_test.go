@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"net"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -28,6 +30,7 @@ type offeredResult struct {
 	status int
 	code string
 	rejection string
+	failureKind string
 	ms float64
 }
 
@@ -46,6 +49,29 @@ func TestOpenLoopSevenProjectCapacity(t *testing.T) {
 func TestOpenLoopSustainedCapacity(t *testing.T) {
 	if os.Getenv("HOOKSTRIDE_SUSTAINED_LOAD")!="1" {t.Skip("requires explicit isolated sustained-load opt-in")}
 	runOpenLoopProjects(t,true,30)
+}
+
+// Log only bounded categories, never request URLs, bodies, keys or raw errors.
+func openLoopFailureKind(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) { return "deadline_exceeded" }
+	if errors.Is(err, context.Canceled) { return "context_cancelled" }
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) { return "unexpected_eof" }
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() { return "network_timeout" }
+	return "other_transport_error"
+}
+
+func TestOpenLoopFailureKind(t *testing.T) {
+	for _, tc := range []struct { err error; want string }{
+		{context.DeadlineExceeded, "deadline_exceeded"},
+		{context.Canceled, "context_cancelled"},
+		{io.ErrUnexpectedEOF, "unexpected_eof"},
+		{errors.New("synthetic"), "other_transport_error"},
+	} {
+		if got := openLoopFailureKind(tc.err); got != tc.want {
+			t.Fatalf("failure category=%q want=%q", got, tc.want)
+		}
+	}
 }
 
 func logOpenLoopPressure(t *testing.T, phase string) {
@@ -128,12 +154,13 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 				result := offeredResult{tenant:item.tenant,number:item.number,ms:float64(time.Since(item.due).Microseconds())/1000}
 				if err != nil {
 					result.code="transport_error"
+					result.failureKind=openLoopFailureKind(err)
 				} else {
 					result.status=resp.StatusCode
 					raw,readErr:=io.ReadAll(io.LimitReader(resp.Body,4096))
 					resp.Body.Close()
 					result.ms=float64(time.Since(item.due).Microseconds())/1000
-					if readErr != nil { result.code="transport_error" } else if resp.StatusCode==201 {
+					if readErr != nil { result.code="transport_error"; result.failureKind=openLoopFailureKind(readErr) } else if resp.StatusCode==201 {
 						var accepted event
 						if json.Unmarshal(raw,&accepted)!=nil || accepted.ID=="" {result.code="invalid_acknowledgement"} else {result.eventID=accepted.ID}
 					} else if resp.StatusCode==429 || resp.StatusCode==503 {
@@ -196,13 +223,17 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 		outcomes[r.tenant][key]=r
 		switch {
 		case r.code=="generator_saturated":s.missed++
-		case r.code!="":s.errors++
+		case r.code!="":
+			s.errors++
+			t.Logf("open-loop failure project=%d offer=%d status=%d code=%s kind=%s latency_ms=%.2f",r.tenant,r.number,r.status,r.code,r.failureKind,r.ms)
 		case r.status==201:s.accepted++;s.latencies=append(s.latencies,r.ms)
 		case r.status==429:
 			s.throttled++
 			if r.rejection=="PROJECT_RATE_LIMIT" {s.rateLimited++} else if r.rejection=="PROJECT_CONCURRENCY_LIMIT" {s.concurrencyLimited++}
 		case r.status==503:s.busy++
-		default:s.errors++
+		default:
+			s.errors++
+			t.Logf("unexpected HTTP outcome project=%d offer=%d status=%d latency_ms=%.2f",r.tenant,r.number,r.status,r.ms)
 		}
 	}
 	for i,s:=range totals {

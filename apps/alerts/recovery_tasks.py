@@ -223,6 +223,24 @@ def suppress(notice):
     notice.save(update_fields=["status", "lease_id", "lease_until", "next_attempt_at"])
 
 
+def _legacy_go_send_authorized(notice, preference, now):
+    return (
+        preference is not None
+        and preference.enabled
+        and available(preference.project)
+        and preference.owner_id == notice.owner_id
+        and owner_is_verified(preference)
+        and notice.recipient_email.casefold() == preference.owner.email.strip().casefold()
+        and active_channel(notice)
+        and preference.enabled_at is not None
+        and preference.enabled_at <= notice.observed_at
+        and now - MAX_NOTICE_AGE <= notice.observed_at
+        and Endpoint.objects.filter(
+            pk=notice.destination_id, project_id=notice.project_id, is_active=True,
+        ).exists()
+    )
+
+
 @shared_task(ignore_result=True)
 def deliver_recovery_alerts():
     if not settings.GO_RECOVERY_ALERTS_ENABLED or not settings.GO_DASHBOARD_PROJECT_ID:
@@ -253,15 +271,7 @@ def deliver_recovery_alerts():
                 continue
             if notice.next_attempt_at and notice.next_attempt_at > now:
                 continue
-            if (pref is None or not pref.enabled or not available(pref.project)
-                    or pref.owner_id != notice.owner_id or not owner_is_verified(pref)
-                    or notice.recipient_email.casefold() != pref.owner.email.strip().casefold()
-                    or not active_channel(notice)
-                    or pref.enabled_at is None or notice.observed_at < pref.enabled_at
-                    or notice.observed_at < now - MAX_NOTICE_AGE
-                    or not Endpoint.objects.filter(
-                        pk=notice.destination_id, project_id=project_id, is_active=True,
-                    ).exists()):
+            if not _legacy_go_send_authorized(notice, pref, now):
                 suppress(notice)
                 continue
             if notice.attempts >= MAX_SEND_ATTEMPTS:
@@ -277,8 +287,22 @@ def deliver_recovery_alerts():
             notice.lease_until = now + timedelta(seconds=SEND_LEASE_SECONDS)
             notice.attempts += 1
             notice.save(update_fields=["status", "lease_id", "lease_until", "attempts"])
+        # Recheck current opt-in and a still-live claim before provider I/O.
+        # A delayed previous claimant must not send after a lease replacement.
+        pref = RecoveryAlertPreference.objects.select_related("owner", "project__account").filter(
+            project_id=project_id,
+        ).first()
+        if not _legacy_go_send_authorized(notice, pref, timezone.now()):
+            with transaction.atomic():
+                current = RecoveryAlertOutbox.objects.select_for_update().filter(
+                    pk=notice_id, status=Status.SENDING, lease_id=claim,
+                ).first()
+                if current is not None:
+                    suppress(current)
+            continue
         if not RecoveryAlertOutbox.objects.filter(
             pk=notice_id, status=Status.SENDING, lease_id=claim,
+            lease_until__gt=timezone.now(),
         ).exists():
             continue
         try:

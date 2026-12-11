@@ -59,7 +59,8 @@ def workspace_scope(user):
                 continue
             mine.append(membership.account_id)
         elif (
-            membership.role == AccountMembership.Role.OWNER
+            membership.account.is_active
+            and membership.role == AccountMembership.Role.OWNER
             and not others.filter(
                 role=AccountMembership.Role.OWNER,
                 is_active=True,
