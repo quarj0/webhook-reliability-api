@@ -7,17 +7,21 @@ import { keyCapacity, keyIsActive } from "@/lib/api-key-capacity";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import type { ApiKey } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
+import { SettingsDialog } from "@/components/settings-dialog";
+import styles from "./key-manager.module.css";
 
 export function KeyManager({
   projectId,
   initialKeys,
   canManage = true,
+  canEdit = false,
   activeLimit = null,
   observedAt,
 }: {
   projectId: string;
   initialKeys: ApiKey[];
   canManage?: boolean;
+  canEdit?: boolean;
   activeLimit?: number | null;
   observedAt?: number;
 }) {
@@ -33,6 +37,12 @@ export function KeyManager({
   const [name, setName] = useState("");
   const [days, setDays] = useState("90");
   const [secret, setSecret] = useState("");
+  const [creating,setCreating]=useState(false);
+  const [editing,setEditing]=useState<ApiKey|null>(null);
+  const [editDays,setEditDays]=useState("");
+  const [menu,setMenu]=useState<string|null>(null);
+  const [query,setQuery]=useState("");
+  const [filter,setFilter]=useState("all");
 
   const [busy, setBusy] = useState(false);
   const [unknown, setUnknown] = useState(false);
@@ -62,6 +72,7 @@ export function KeyManager({
         throw new Error("unconfirmed");
       }
       setKeys((old) => [data.api_key!, ...old]);
+      setCreating(false);
       setSecret(data.key);
       setName("");
     } catch {
@@ -125,7 +136,7 @@ export function KeyManager({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ expires_days: Number(days) }),
+          body: JSON.stringify({}),
           signal,
         },
       ), r => r.json(), 10000);
@@ -135,7 +146,7 @@ export function KeyManager({
         key?: string;
       };
       if (!response?.ok || !data?.api_key || typeof data.key !== "string" || !data.key) {
-        if (response && [400, 401, 403, 404, 429].includes(response.status)) { toast.error("Could not rotate API key."); return; }
+        if (response && [400, 401, 403, 404, 409, 429].includes(response.status)) { toast.error("Could not rotate API key."); return; }
         throw new Error("unconfirmed");
       }
       setKeys((old) => [
@@ -190,132 +201,76 @@ export function KeyManager({
     }
   }
 
-  return (
-    <section className="content-card hs-project-keys" id="keys">
-      <div className="card-head">
-        <div>
-          <span className="kicker">CREDENTIALS</span>
-          <h2>API keys</h2>
-        </div>
-        <span className="count">
-          {capacity.active} active
-        </span>
-      </div>
-      {activeLimit !== null && <p className="key-policy-note" aria-label="Active API key capacity">
-        {capacity.active} of {activeLimit} active API keys · {capacity.remaining} available slots.
-        {capacity.atLimit && " New key creation is at its limit; existing active keys can still be rotated."}
-        {" "}Capacity is advisory and may change. <button type="button" className="workspace-back" disabled={busy || Boolean(secret)} onClick={() => window.location.reload()}>Refresh capacity</button>
-      </p>}
-      {unknown && <p role="alert" className="workspace-muted">Key operation unconfirmed. Check the key history before retrying. <button type="button" className="workspace-back" onClick={() => window.location.reload()}>Reload keys</button></p>}
-      {secret && (
-        <OneTimeSecretModal
-          secret={secret}
-          title="Save your API key"
-          description="This key is shown only once. Store it in your backend secrets manager."
-          copyLabel="Copy key"
-          onDone={() => setSecret("")}
-        />
-      )}
-      {canManage && (
-        <form onSubmit={create} className="card-form">
-          <label>
-            <span>Key name</span>
-            <input
-              required
-              maxLength={120}
-              autoComplete="off"
-              placeholder="Production API key"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <label>
-            <span>Expires after</span>
-            <select
-              aria-label="Key lifetime"
-              required
-              value={days}
-              onChange={(e) => setDays(e.target.value)}
-            >
-              <option value="7">7 days</option>
-              <option value="30">30 days</option>
-              <option value="90">90 days (recommended)</option>
-              <option value="180">180 days</option>
-              <option value="365">1 year</option>
-              <option value="730">2 years</option>
-              <option value="1095">3 years</option>
-              <option value="3650">Up to 10 years (higher risk)</option>
-            </select>
-          </label>
-          <p className="key-policy-note">
-            Choose a lifetime per key. Active keys can be rotated or deleted at
-            any time.
-          </p>
-          <button className="action-button" type="submit" disabled={busy || unknown || Boolean(secret) || capacity.atLimit}>
-            {busy ? "Generating…" : "Generate API key →"}
-          </button>
-        </form>
-      )}
-      <div className="item-list">
-        {keys.map((key) => (
-          <div className="list-item key-management-item" key={key.id}>
-            <span className="item-icon key-icon">⌘</span>
-            <div className="item-main">
-              <strong>{key.name}</strong>
-              <span className="mono">{key.masked_key}</span>
-              <small>
-                {key.expires_at
-                  ? "Expires " +
-                    new Date(key.expires_at).toLocaleDateString("en-GB", {
-                      day: "numeric",
-                      month: "short",
-                      year: "numeric",
-                    })
-                  : "No expiration"}
-                {" · "}
-                {keyIsActive(key, now) ? "Active" : key.is_active && !key.revoked_at ? "Expired" : "Revoked"}
-              </small>
-            </div>
-            {canManage && (
-              <div className="key-row-actions">
-                {keyIsActive(key, now) && (
-                  <>
-                    <button
-                      type="button"
-                      className="workspace-button workspace-button-alt"
-                      disabled={busy || unknown || Boolean(secret)}
-                      onClick={() => void rotate(key.id)}
-                    >
-                      Rotate
-                    </button>
-                    <button
-                      type="button"
-                      className="workspace-button workspace-button-alt"
-                      disabled={busy || unknown || Boolean(secret)}
-                      onClick={() => void revoke(key.id)}
-                    >
-                      Revoke
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="workspace-button workspace-button-danger"
-                  disabled={busy || unknown || Boolean(secret)}
-                  onClick={() => void remove(key.id)}
-                >
-                  Delete
-                </button>
-              </div>
-            )}
-          </div>
-        ))}
-        {keys.length === 0 && (
-          <div className="empty-state">
-            Generate an API key to authorize your application's requests.
-          </div>
-        )}
-      </div>
-    </section>
-  );
+  async function edit(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    if(!editing||!canManage||!canEdit||pending.current||secret||unknown||!name.trim())return;
+    pending.current=true;setBusy(true);
+    try{
+      const response=await boundedBackendRead(signal=>fetch("/api/projects/"+projectId+"/keys/"+editing.id,{
+        signal,method:"PATCH",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({name:name.trim(),...(editDays?{expires_days:Number(editDays)}:{})}),
+      }),r=>r.json(),10000);
+      if(!response||response.status>=500)throw new Error("unconfirmed");
+      const data=response.data as ApiKey;
+      if(!response.ok){toast.error("Could not edit this API key.");return;}
+      if(!data||data.id!==editing.id||typeof data.masked_key!=="string")throw new Error("unconfirmed");
+      setKeys(old=>old.map(key=>key.id===data.id?data:key));
+      setEditing(null);toast.success("API key updated.");
+    }catch{setUnknown(true);toast.error("Key update could not be confirmed. Reload keys before retrying.");}
+    finally{pending.current=false;setBusy(false);}
+  }
+  const disabled=busy||unknown||Boolean(secret);
+  const status=(key:ApiKey)=>keyIsActive(key,now)?"Active":key.is_active&&!key.revoked_at?"Expired":"Revoked";
+  const date=(value:string|null)=>value?new Date(value).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}):"—";
+  const filtered=keys.filter(key=>(filter==="all"||status(key).toLowerCase()===filter)&&[key.name,key.masked_key].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())));
+  const lifetimes=[["7","7 days"],["30","30 days"],["90","90 days (recommended)"],["180","180 days"],["365","1 year"],["730","2 years"],["1095","3 years"],["3650","Up to 10 years (higher risk)"]];
+  async function copyMasked(key:ApiKey){
+    try{await navigator.clipboard.writeText(key.masked_key);toast.success("Masked key identifier copied.");}
+    catch{toast.error("Could not copy the masked identifier.");}
+  }
+  return <section className={styles.manager+" hs-project-keys"} id="keys" aria-label="API key management">
+    <div className={styles.toolbar}>
+      <span className="workspace-muted">{capacity.active} active{activeLimit!==null?" · "+capacity.remaining+" slots available":""}</span>
+      {canManage&&<button type="button" className="workspace-button" disabled={disabled||capacity.atLimit} onClick={()=>{setName("");setDays("90");setCreating(true);}}>+ Generate API key</button>}
+    </div>
+    {activeLimit!==null&&<p className="key-policy-note" aria-label="Active API key capacity">{capacity.active} of {activeLimit} active API keys · {capacity.remaining} available slots.{capacity.atLimit&&" Active keys can still be rotated."} Capacity is advisory and may change. <button type="button" className="workspace-back" disabled={busy||Boolean(secret)} onClick={()=>window.location.reload()}>Refresh capacity</button></p>}
+    {unknown&&<p role="alert">Key operation unconfirmed. <button type="button" className="workspace-back" onClick={()=>window.location.reload()}>Reload keys</button></p>}
+    <div className={styles.filters}>
+      <label className="workspace-field"><span className="sr-only">Search API keys</span><input type="search" placeholder="Search API keys…" value={query} onChange={event=>setQuery(event.target.value)}/></label>
+      <label className="workspace-field"><span className="sr-only">Key status</span><select value={filter} onChange={event=>setFilter(event.target.value)}><option value="all">All statuses</option><option value="active">Active</option><option value="expired">Expired</option><option value="revoked">Revoked</option></select></label>
+    </div>
+    <div className="workspace-scroll">
+      <table className={"workspace-table "+styles.table} aria-label="API keys">
+        <thead><tr><th scope="col">Name</th><th scope="col">Key identifier</th><th scope="col">Status</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col">Created</th>{canManage&&<th scope="col"><span className="sr-only">Actions</span></th>}</tr></thead>
+        <tbody>{filtered.map(key=><tr key={key.id}>
+          <td><strong>{key.name}</strong></td>
+          <td><div className={styles.identifier}><code>{key.masked_key}</code><button type="button" className={styles.iconButton} title="Copy masked identifier (not the secret)" aria-label={"Copy masked identifier for "+key.name} onClick={()=>void copyMasked(key)}>⧉</button></div></td>
+          <td><span className="workspace-badge">{status(key)}</span></td><td>{date(key.last_used_at)}</td><td>{key.expires_at?date(key.expires_at):"No expiration"}</td><td>{date(key.created_at)}</td>
+          {canManage&&<td><div className={styles.actions}><button type="button" className={styles.iconButton} aria-label={"Actions for "+key.name} aria-expanded={menu===key.id} disabled={disabled} onClick={()=>setMenu(menu===key.id?null:key.id)}>⋯</button>
+          {menu===key.id&&<div className={styles.menu} onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();setMenu(null);}}}>
+            {keyIsActive(key,now)&&<>{canEdit&&<button type="button" onClick={()=>{setName(key.name);setEditDays("");setEditing(key);setMenu(null);}}>Edit API key</button>}<button type="button" onClick={()=>{setMenu(null);void rotate(key.id);}}>Rotate</button><button type="button" onClick={()=>{setMenu(null);void revoke(key.id);}}>Revoke</button></>}
+            <button type="button" className={styles.danger} onClick={()=>{setMenu(null);void remove(key.id);}}>Delete</button>
+          </div>}</div></td>}
+        </tr>)}
+        {!filtered.length&&<tr><td colSpan={canManage?7:6}>{keys.length?"No matching API keys.":"Generate an API key to authorize your application's requests."}</td></tr>}</tbody>
+      </table>
+    </div>
+    <p className="workspace-muted">Showing {filtered.length} of {keys.length} keys. Full secrets are only available when issued or rotated.</p>
+    {creating&&<SettingsDialog title="Generate API key" busy={busy} onClose={()=>setCreating(false)}>
+      <form className={styles.form} onSubmit={create}>
+        <label className="workspace-field">Key name<input required autoFocus maxLength={120} autoComplete="off" placeholder="Production API key" value={name} onChange={event=>setName(event.target.value)}/></label>
+        <label className="workspace-field">Expires after<select aria-label="Key lifetime" value={days} onChange={event=>setDays(event.target.value)}>{lifetimes.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+        <div className="workspace-actions"><button className="workspace-button" disabled={disabled||capacity.atLimit||!name.trim()}>{busy?"Generating…":"Generate API key"}</button><button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={()=>setCreating(false)}>Cancel</button></div>
+      </form>
+    </SettingsDialog>}
+    {editing&&canEdit&&<SettingsDialog title="Edit API key" busy={busy} onClose={()=>setEditing(null)}>
+      <form className={styles.form} onSubmit={edit}>
+        <label className="workspace-field">Key name<input required autoFocus maxLength={120} value={name} onChange={event=>setName(event.target.value)}/></label>
+        <label className="workspace-field">Expiration<select value={editDays} onChange={event=>setEditDays(event.target.value)}><option value="">Keep current expiration</option>{lifetimes.map(([value,label])=><option key={value} value={value}>{label} from today</option>)}</select></label>
+        <p className="workspace-muted">Changing the lifetime does not rotate the secret.</p>
+        <div className="workspace-actions"><button className="workspace-button" disabled={disabled||!name.trim()}>Save changes</button><button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={()=>setEditing(null)}>Cancel</button></div>
+      </form>
+    </SettingsDialog>}
+    {secret&&<OneTimeSecretModal secret={secret} title="Save your API key" description="This key is shown only once. Store it in your backend secrets manager." copyLabel="Copy key" onDone={()=>setSecret("")}/>}
+  </section>;
 }

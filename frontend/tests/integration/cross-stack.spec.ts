@@ -897,8 +897,41 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await projectNavigation.getByRole("link", { name: "Project settings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Project settings" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Project name" })).toHaveValue(longProject);
+  await expect(page.getByRole("textbox", { name: "Project slug" })).toHaveAttribute("readonly", "");
+  await page.getByRole("button", { name: "Edit project name" }).click();
+  await expect(page.getByRole("dialog", { name: "Edit project name" })).toBeVisible();
+  await page.getByRole("dialog", { name: "Edit project name" }).getByRole("button", { name: "Cancel" }).click();
+  // Frontend-only CI may use the older backend without project deletion.
+  // Probe the real endpoint with a deliberately nonmatching confirmation in
+  // this disposable project. No successful deletion is permitted here.
+  const deletionProbe = await page.request.delete("/api/projects/" + projectId, {
+    headers: { origin: new URL(page.url()).origin },
+    data: { confirmation_name: "not-the-integration-project-" + randomUUID() },
+  });
+  expect([400, 405]).toContain(deletionProbe.status());
+  const deleteProject = page.getByRole("button", { name: "Delete project", exact: true });
+  if (deletionProbe.status() === 405) {
+    await expect(deleteProject).toHaveCount(0);
+  } else {
+    await expect(deleteProject).toBeVisible();
+    await deleteProject.click();
+    const deletionDialog = page.getByRole("dialog", { name: "Delete project" });
+    const confirmDelete = deletionDialog.getByRole("button", { name: "Delete project", exact: true });
+    await expect(confirmDelete).toBeDisabled();
+    await deletionDialog.getByRole("textbox").fill("wrong project");
+    await expect(confirmDelete).toBeDisabled();
+    await deletionDialog.getByRole("textbox").fill(longProject);
+    await expect(confirmDelete).toBeEnabled();
+    await deletionDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(deletionDialog).toHaveCount(0);
+  }
   await page.getByRole("navigation", { name: "Project settings" }).getByRole("link", { name: "API keys" }).click();
   await expect(page.getByRole("button", { name: /Generate API key/ })).toBeVisible();
+  await expect(page.getByRole("table", { name: "API keys" })).toBeVisible();
+  await page.getByRole("button", { name: /Generate API key/ }).click();
+  const createKeyDialog = page.getByRole("dialog", { name: "Generate API key" });
+  await expect(createKeyDialog.getByLabel("Key name")).toBeVisible();
+  await createKeyDialog.getByRole("button", { name: "Cancel" }).click();
 
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(
@@ -916,6 +949,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const currency = page.getByRole("radiogroup", { name: "Display currency" });
   await expect(currency).toBeVisible();
   await currency.locator(".currency-option", { hasText: "USD" }).click();
+  const comparison = page.getByRole("region", { name: "Compare plans", exact: true });
+  await expect(comparison.getByRole("heading", { name: "Free", exact: true })).toBeVisible();
+  await expect(comparison.getByRole("heading", { name: "Flex", exact: true })).toBeVisible();
+  await expect(comparison.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
   const offers = page.getByRole("region", { name: "Upgrade", exact: true });
   const settlementNotice = offers.getByText(
     "All payments are charged in GHS.",

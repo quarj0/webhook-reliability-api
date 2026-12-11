@@ -28,7 +28,13 @@ export function connectionInventory(
     const destination = destinationMap.get(entry.destinationId);
     const enabled = entry.source.is_active && (entry.bindingCount > 0 || entry.routes.some(route => route.is_active));
     const status = !enabled || destination?.is_active === false ? "Paused" : destination ? "Active" : "Status unavailable";
-    return { ...entry, id, destination, status };
+    const statusReasons = [
+      ...(!entry.source.is_active ? ["Source paused"] : []),
+      ...(entry.source.routing === "rules" && !entry.routes.some(route => route.is_active) ? ["All routing rules paused"] : []),
+      ...(destination?.is_active === false ? ["Destination paused"] : []),
+      ...(!destination ? ["Destination status unavailable"] : []),
+    ];
+    return { ...entry, id, destination, status, statusReasons };
   }).sort((a,b) => a.source.name.localeCompare(b.source.name) ||
     (a.destination?.name ?? a.destinationId).localeCompare(b.destination?.name ?? b.destinationId));
 }

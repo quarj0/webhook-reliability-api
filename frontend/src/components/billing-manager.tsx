@@ -420,7 +420,7 @@ function BillingManagerContent({
           </p>
         )}
       </section>
-      {billingTab === "overview" && workspaceTeam && workspaceRenewalPanel && (
+      {(billingTab === "overview" || billingTab === "plans") && workspaceTeam && workspaceRenewalPanel && (
         <section className="workspace-card" aria-labelledby="workspace-team-renewal-heading">
           <div className="workspace-card-head">
             <div>
@@ -447,7 +447,7 @@ function BillingManagerContent({
           </div>
         </section>
       )}
-      {billingTab === "overview" && !workspaceRenewalPanel && (planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
+      {(billingTab === "overview" || billingTab === "plans") && !workspaceRenewalPanel && (planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
         <section className="workspace-card" aria-labelledby="renewal-heading">
           <div className="workspace-card-head">
             <div>
@@ -550,6 +550,33 @@ function BillingManagerContent({
         </section>
       )}
       {billingTab === "overview" && <div className="workspace-actions"><button type="button" className="workspace-button" onClick={()=>setBillingTab("plans")}>{activeTeam?"Manage plan":"Upgrade or buy credits"}</button></div>}
+      {billingTab==="plans"&&<section className="workspace-card" aria-labelledby="compare-plan-heading">
+        <div className="workspace-card-head"><div><h2 id="compare-plan-heading">Compare plans</h2><p>Team is prepaid for 30 days and ends automatically unless automatic renewal is enabled. Flex credits are purchased once.</p><p className="workspace-muted">Plan entitlements are shown separately from current runtime availability. Exact prices and purchase controls are below.</p></div></div>
+        <div className="workspace-plan-grid" aria-label="Compare plan allowances">
+          {(["free","flex","team"] as const).map(code=>{
+            const offer=initial.plans[code];
+            // Legacy billing responses omit Free from the purchasable catalog.
+            // Show its card, but only display an allowance the server confirms.
+            const effectivePlan=allowance?.effective_plan??planCode;
+            const quantity=code==="flex"?offer?.credits_per_purchase:
+              offer?.monthly_event_quota??(code==="free"&&effectivePlan==="free"&&allowance?.allowance_type==="monthly"?allowance.event_quota:null);
+            const confirmed=typeof quantity==="number"&&Number.isSafeInteger(quantity)&&quantity>=0;
+            return <article key={code} className="workspace-plan">
+              <div className="workspace-card-head"><h3>{title(code)}</h3>{effectivePlan===code&&<span className="workspace-badge">Current plan</span>}</div>
+              <p>{offer?.description??(code==="free"?"Start without a paid subscription.":"Plan details are not reported by this server.")}</p>
+              <p><strong>{confirmed?quantity.toLocaleString()+(code==="flex"?" event credits":" event units"):"Allowance not reported"}</strong></p>
+              <p className="workspace-muted">{code==="free"?"Calendar-month reset · no payment":code==="flex"?"One-time prepaid credits":"30-day prepaid period · optional automatic renewal"}</p>
+              {initial.plan_feature_catalog?.[code]&&<ul className="plan-feature-list" aria-label={title(code)+" plan features"}>
+                {Object.entries({...featureLabels,automatic_replay:"Automatic replay"}).map(([feature,label])=>{
+                  const included=initial.plan_feature_catalog?.[code]?.[feature];
+                  return typeof included==="boolean"?<li key={feature}><span aria-hidden="true" className="plan-feature-mark">{included?"✓":"—"}</span><span>{label} <small className="workspace-muted">· {included?"Included":"Not included"}</small></span></li>:null;
+                })}
+              </ul>}
+              <ResourceLimits catalog={initial.resource_limits} plan={code}/>
+            </article>;
+          })}
+        </div>
+      </section>}
       <section hidden={billingTab !== "plans"} className="workspace-card" aria-labelledby="plan-heading">
         <div className="workspace-card-head">
           <h2 id="plan-heading">{activeTeam ? "Your plan" : "Upgrade"}</h2>

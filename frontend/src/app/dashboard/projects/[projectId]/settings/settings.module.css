@@ -17,7 +17,7 @@
 
 .panel {
   display: grid;
-  justify-items: start;
+  justify-items: stretch;
   gap: .75rem;
   min-width: 0;
 }
@@ -35,3 +35,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.accessGrid{display:grid;grid-template-columns:minmax(0,2fr) minmax(14rem,1fr);gap:1rem;align-items:start;width:100%}
+.accessGrid>div{min-width:0}.roles{display:grid;gap:.35rem}.roles dt{font-weight:650;margin-top:.4rem}.roles dd{margin:0;color:var(--muted)}
+@media(max-width:1050px){.accessGrid{grid-template-columns:minmax(0,1fr)}}

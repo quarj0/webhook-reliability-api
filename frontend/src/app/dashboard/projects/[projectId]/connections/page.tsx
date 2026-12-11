@@ -30,7 +30,7 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ pr
           <span className={styles.arrow} aria-hidden="true">→</span>
           <div><small>Destination</small><strong>{row.destination?.name ?? "Destination details unavailable"}</strong>
             {!row.destination && <small>{row.destinationId}</small>}</div>
-          <span className="workspace-badge">{row.status}</span>
+          <div><span className="workspace-badge">{row.statusReasons.length ? row.statusReasons.join(" · ") : row.status}</span>{row.statusReasons.length > 0 && <small>{row.status === "Paused" ? "Delivery is blocked by the indicated resource." : "Check the destination before relying on this connection."}</small>}</div>
           <div className={styles.rule}>
             {row.bindingCount > 0 ? <small>{row.bindingCount} reference {row.bindingCount === 1 ? "mapping" : "mappings"}</small> :
               row.routes.map(route => <small key={route.id}>{route.event_pattern && route.event_pattern !== "*" ? route.event_pattern : "Any event type"}
