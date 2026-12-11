@@ -30,6 +30,7 @@ from apps.destinations.go_test import GoDestinationTestView
 from apps.destinations.payload_preview import DeliveryPayloadPreviewView
 from apps.destinations.reachability import DestinationProbeView
 from apps.destinations.recovery_health import DestinationRecoveryHealthView
+from apps.destinations.recovery_settings import ProjectRecoverySettingsView
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectDeliveryWindowMetricsView,
@@ -111,6 +112,10 @@ from .views import (
 )
 
 urlpatterns = [
+    path(
+        "projects/<uuid:project_id>/recovery-settings/",
+        ProjectRecoverySettingsView.as_view(), name="control-project-recovery-settings",
+    ),
     path(
         "workspaces/<uuid:account_id>/", WorkspaceSettingsView.as_view(),
         name="control-workspace-settings",
