@@ -550,10 +550,8 @@ function BillingManagerContent({
         </section>
       )}
       {billingTab === "overview" && <div className="workspace-actions"><button type="button" className="workspace-button" onClick={()=>setBillingTab("plans")}>{activeTeam?"Manage plan":"Upgrade or buy credits"}</button></div>}
-      <section hidden={billingTab !== "plans"} className="workspace-card" aria-labelledby="plan-heading">
-        <div className="workspace-card-head">
-          <div><h2 id="plan-heading">Change plan or buy credits</h2><p>Team is prepaid for 30 days and ends automatically unless automatic renewal is enabled. Flex credits are purchased once.</p></div>
-        </div>
+      {billingTab==="plans"&&<section className="workspace-card" aria-labelledby="compare-plan-heading">
+        <div className="workspace-card-head"><div><h2 id="compare-plan-heading">Compare plans</h2><p>Team is prepaid for 30 days and ends automatically unless automatic renewal is enabled. Flex credits are purchased once.</p><p className="workspace-muted">Plan entitlements are shown separately from current runtime availability. Exact prices and purchase controls are below.</p></div></div>
         <div className="workspace-plan-grid" aria-label="Compare plan allowances">
           {(["free","flex","team"] as const).map(code=>{
             const offer=initial.plans[code];
@@ -564,9 +562,20 @@ function BillingManagerContent({
               <p>{offer.description}</p>
               <p><strong>{code==="flex"?(offer.credits_per_purchase??0).toLocaleString()+" event credits":offer.monthly_event_quota!=null?offer.monthly_event_quota.toLocaleString()+" event units":"Allowance not reported"}</strong></p>
               <p className="workspace-muted">{code==="free"?"Calendar-month reset · no payment":code==="flex"?"One-time prepaid credits":"30-day prepaid period · optional automatic renewal"}</p>
+              {initial.plan_feature_catalog?.[code]&&<ul className="plan-feature-list" aria-label={title(code)+" plan features"}>
+                {Object.entries({...featureLabels,automatic_replay:"Automatic replay"}).map(([feature,label])=>{
+                  const included=initial.plan_feature_catalog?.[code]?.[feature];
+                  return typeof included==="boolean"?<li key={feature}><span aria-hidden="true" className="plan-feature-mark">{included?"✓":"—"}</span><span>{label} <small className="workspace-muted">· {included?"Included":"Not included"}</small></span></li>:null;
+                })}
+              </ul>}
               <ResourceLimits catalog={initial.resource_limits} plan={code}/>
             </article>;
           })}
+        </div>
+      </section>}
+      <section hidden={billingTab !== "plans"} className="workspace-card" aria-labelledby="plan-heading">
+        <div className="workspace-card-head">
+          <h2 id="plan-heading">{activeTeam ? "Your plan" : "Upgrade"}</h2>
         </div>
         <div className="billing-display-settings">
           <CurrencyControls />

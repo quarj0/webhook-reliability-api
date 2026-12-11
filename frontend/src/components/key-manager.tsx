@@ -144,7 +144,7 @@ export function KeyManager({
         key?: string;
       };
       if (!response?.ok || !data?.api_key || typeof data.key !== "string" || !data.key) {
-        if (response && [400, 401, 403, 404, 429].includes(response.status)) { toast.error("Could not rotate API key."); return; }
+        if (response && [400, 401, 403, 404, 409, 429].includes(response.status)) { toast.error("Could not rotate API key."); return; }
         throw new Error("unconfirmed");
       }
       setKeys((old) => [
@@ -219,7 +219,7 @@ export function KeyManager({
   }
   const disabled=busy||unknown||Boolean(secret);
   const status=(key:ApiKey)=>keyIsActive(key,now)?"Active":key.is_active&&!key.revoked_at?"Expired":"Revoked";
-  const date=(value:string|null)=>value?new Date(value).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}):"—";
+  const date=(value:string|null)=>value?new Date(value).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}):"—";
   const filtered=keys.filter(key=>(filter==="all"||status(key).toLowerCase()===filter)&&[key.name,key.masked_key].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())));
   const lifetimes=[["7","7 days"],["30","30 days"],["90","90 days (recommended)"],["180","180 days"],["365","1 year"],["730","2 years"],["1095","3 years"],["3650","Up to 10 years (higher risk)"]];
   async function copyMasked(key:ApiKey){

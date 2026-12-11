@@ -929,6 +929,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const currency = page.getByRole("radiogroup", { name: "Display currency" });
   await expect(currency).toBeVisible();
   await currency.locator(".currency-option", { hasText: "USD" }).click();
+  const comparison = page.getByRole("region", { name: "Compare plans", exact: true });
+  await expect(comparison.getByRole("heading", { name: "Free", exact: true })).toBeVisible();
+  await expect(comparison.getByRole("heading", { name: "Flex", exact: true })).toBeVisible();
+  await expect(comparison.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
   const offers = page.getByRole("region", { name: "Upgrade", exact: true });
   const settlementNotice = offers.getByText(
     "All payments are charged in GHS.",
