@@ -7,7 +7,7 @@ from unittest import skipUnless
 from unittest.mock import Mock, patch
 
 from celery.exceptions import Retry
-from django.db import connection, connections
+from django.db import connection, connections, transaction
 from django.test import TransactionTestCase
 from rest_framework.test import APIClient
 
@@ -71,6 +71,41 @@ class PostgresReliabilityTests(TransactionTestCase):
         self.assertEqual(UsageMonthly.objects.get().events_ingested, 2)
         self.assertEqual(publish.call_count, 2)
         self.assertTrue(all(body["routed"] == 2 for _, body in results))
+
+    @patch("apps.webhooks.views.deliver_event.delay")
+    def test_locked_workspace_returns_retryable_overload_without_charging(self, publish):
+        body = {
+            "endpoint": str(self.targets[0].pk), "event_type": "test",
+            "payload": {"reference": "bounded-lock"},
+        }
+
+        def submit(key):
+            try:
+                headers = {"HTTP_AUTHORIZATION": f"Bearer {self.key}"}
+                if key:
+                    headers["HTTP_IDEMPOTENCY_KEY"] = key
+                return APIClient().post("/api/v1/events/", body, format="json", **headers)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                Account.objects.select_for_update(no_key=True).get(pk=self.project.account_id)
+                for key in (None, "retry-bounded-lock"):
+                    result = pool.submit(submit, key).result(timeout=5)
+                    self.assertEqual(result.status_code, 503, result.data)
+                    self.assertEqual(result.data["code"], "INTAKE_TEMPORARILY_BUSY")
+                    self.assertEqual(result["Retry-After"], "1")
+                self.assertFalse(Event.objects.exists())
+                self.assertFalse(UsageMonthly.objects.exists())
+                publish.assert_not_called()
+            result = pool.submit(submit, "retry-bounded-lock").result(timeout=5)
+            self.assertEqual(result.status_code, 201, result.data)
+            duplicate = pool.submit(submit, "retry-bounded-lock").result(timeout=5)
+            self.assertEqual(duplicate.status_code, 200, duplicate.data)
+        self.assertEqual(Event.objects.count(), 1)
+        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
+        publish.assert_called_once()
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     @patch("apps.webhooks.tasks.httpx.stream")
