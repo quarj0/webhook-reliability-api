@@ -47,11 +47,11 @@ export default async function IssuesPage({ params }: { params: Promise<{ project
         <div>
           <p className="kicker">INSPECTOR</p>
           <h1>Issues</h1>
-          <p>Failed deliveries grouped by destination and error, for today and the previous six UTC dates.</p>
+          <p>Find recurring delivery failures, identify the affected destination and inspect the latest failed event.</p>
         </div>
         {!forbidden && typeof project?.id === "string" && project.id.toLowerCase() === projectId.toLowerCase() && (
           <Link className="workspace-button workspace-button-alt" href={base + "/events?" + filter}>
-            View failed deliveries
+            All failed deliveries
           </Link>
         )}
       </header>
@@ -63,13 +63,13 @@ export default async function IssuesPage({ params }: { params: Promise<{ project
           </section>
         ) : issues.length === 0 ? (
           <section className="workspace-card">
-            <h2>No failed deliveries in this period</h2>
-            <p>Deliveries that are still running or retrying are listed in the delivery logs.</p>
+            <h2>No issues in the last 7 days</h2>
+            <p>No terminal delivery failures were found. Pending deliveries and retries are tracked in Delivery logs.</p>
             <Link className="text-link" href={base + "/events"}>Open delivery logs →</Link>
           </section>
         ) : (
           <section className="workspace-card" aria-labelledby="issue-groups-heading">
-            <h2 id="issue-groups-heading">Grouped failures</h2>
+            <h2 id="issue-groups-heading">Delivery issues · last 7 days (UTC)</h2>
             <p className="workspace-muted">
               {page.count > page.results.length || page.next
                 ? `Grouping the ${page.results.length} most recent of ${page.count} failed deliveries. Group counts are for this sample.`
@@ -88,8 +88,8 @@ export default async function IssuesPage({ params }: { params: Promise<{ project
                         <time dateTime={issue.latestAt}>{dateTime.format(new Date(issue.latestAt))} UTC</time></small>
                     </div>
                     <div className={styles.actions}>
-                      <Link className="text-link" href={base + "/events/" + issue.id}>Inspect latest →</Link>
-                      <Link className="text-link" href={base + "/events?" + destinationFilter}>Destination failures →</Link>
+                      <Link className="text-link" href={base + "/events/" + issue.id}>View failed event</Link>
+                      <Link className="text-link" href={base + "/events?" + destinationFilter}>All destination failures</Link>
                     </div>
                   </li>
                 );
