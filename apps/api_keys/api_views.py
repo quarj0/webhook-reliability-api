@@ -29,6 +29,7 @@ class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
         api_keys = APIKey.objects.filter(project=project).order_by("-created_at")
         response = Response(ControlAPIKeySerializer(api_keys, many=True).data)
         response["Cache-Control"] = "private, no-store"
+        response["X-Hookstride-API-Key-Edit"] = "1"
         limit = active_api_key_limit(project)
         if limit is not None:
             response["X-Hookstride-Active-Api-Key-Limit"] = str(limit)
