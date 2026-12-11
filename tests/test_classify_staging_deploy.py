@@ -186,3 +186,41 @@ def test_general_ci_ignores_only_cancelled_duplicate_runs():
         classifier.general_ci_result(
             {"workflow_runs": [{**passed, "head_sha": "b" * 40}]}, sha,
         )
+
+
+def test_backend_runtime_gate_ignores_unrelated_sdk_but_requires_every_runtime_job():
+    sha = "a" * 40
+    run = {
+        "id": 42, "head_sha": sha, "head_branch": "backend-dev", "event": "push",
+        "run_number": 1, "run_attempt": 2, "status": "in_progress", "conclusion": None,
+    }
+    assert classifier.runtime_run({"workflow_runs": [run]}, sha) == run
+
+    def job(name, status="completed", conclusion="success", **overrides):
+        return {
+            "name": name, "status": status, "conclusion": conclusion,
+            "head_sha": sha, "run_id": 42, "run_attempt": 1, **overrides,
+        }
+
+    def result(jobs, candidate=run):
+        return classifier.runtime_ci_result(
+            candidate, {"jobs": jobs, "total_count": len(jobs)}, sha,
+        )
+
+    required = [job(name) for name in sorted(classifier.RUNTIME_JOBS)]
+    sdk = job("validate-sdk-ruby / package", "queued", None, run_attempt=2)
+    assert result([*required, sdk]) == "success"
+    assert result([*required, {**sdk, "status": "completed", "conclusion": "failure"}]) == "success"
+    assert result(required[:-1]) == "waiting"
+    assert result(required[:-1], {**run, "status": "completed"}) == "failure"
+    for conclusion in ("failure", "cancelled", "skipped", "timed_out"):
+        assert result([*required[:-1], {**required[-1], "conclusion": conclusion}]) == "failure"
+    assert result([*required[:-1], {**required[-1], "status": "queued"}]) == "waiting"
+    with pytest.raises(ValueError, match="identity"):
+        result([*required[:-1], {**required[-1], "head_sha": "b" * 40}])
+    with pytest.raises(ValueError, match="identity"):
+        result([*required[:-1], {**required[-1], "run_attempt": 3}])
+    with pytest.raises(ValueError, match="Ambiguous"):
+        result([*required, required[0]])
+    with pytest.raises(ValueError, match="Incomplete"):
+        classifier.runtime_ci_result(run, {"jobs": required, "total_count": 5}, sha)

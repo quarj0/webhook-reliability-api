@@ -149,11 +149,85 @@ def general_ci_result(payload, expected_sha):
     return "waiting"
 
 
+# backend-dev always runs the full backend and cross-stack lanes and the
+# Go reliability and capacity lanes. SDK packaging and standalone frontend
+# checks remain in general CI but are not backend runtime deployment gates.
+RUNTIME_JOBS = frozenset({
+    "test",
+    "cross-stack / cross-stack",
+    "validate-go-data-plane / reliability",
+    "validate-go-data-plane / open-loop-capacity",
+})
+
+
+def runtime_run(payload, expected_sha):
+    # Reuse exact-commit/branch/event validation, independent of the overall
+    # conclusion. A newer cancelled duplicate is not usable evidence.
+    general_ci_result(payload, expected_sha)
+    for run in sorted(
+        payload["workflow_runs"],
+        key=lambda row: (row["run_number"], row["run_attempt"]), reverse=True,
+    ):
+        if run.get("status") == "completed" and run.get("conclusion") == "cancelled":
+            continue
+        if type(run.get("id")) is not int or run["id"] <= 0 or run["run_attempt"] <= 0:
+            raise ValueError("Invalid runtime validation run identity.")
+        return run
+    return None
+
+
+def runtime_ci_result(run, payload, expected_sha):
+    if run is None:
+        return "waiting"
+    if not isinstance(payload, dict) or not isinstance(payload.get("jobs"), list):
+        raise ValueError("Missing runtime job evidence.")
+    jobs = payload["jobs"]
+    if type(payload.get("total_count")) is not int or payload["total_count"] != len(jobs):
+        raise ValueError("Incomplete runtime job evidence.")
+    found = {}
+    for job in jobs:
+        if (
+            not isinstance(job, dict)
+            or job.get("head_sha") != expected_sha
+            or job.get("run_id") != run["id"]
+            or type(job.get("run_attempt")) is not int
+            or not 1 <= job["run_attempt"] <= run["run_attempt"]
+        ):
+            raise ValueError("Unexpected runtime job identity.")
+        name = job.get("name")
+        if name not in RUNTIME_JOBS:
+            continue
+        if name in found:
+            raise ValueError("Ambiguous runtime job evidence.")
+        found[name] = job
+    for job in found.values():
+        if job.get("status") == "completed" and job.get("conclusion") != "success":
+            return "failure"
+    if set(found) == RUNTIME_JOBS and all(
+        job.get("status") == "completed" and job.get("conclusion") == "success"
+        for job in found.values()
+    ):
+        return "success"
+    return "failure" if run.get("status") == "completed" else "waiting"
+
+
 def main():
     try:
         env = os.environ
         if env["GITHUB_EVENT_NAME"] != "push":
             raise ValueError("Staging deployment classification requires a push.")
+        if sys.argv[1:] == ["runtime-run"]:
+            if env["GITHUB_REF"] != REF or env["GITHUB_REPOSITORY"] != REPOSITORY:
+                raise ValueError("Unexpected staging GitHub deployment scope.")
+            print(json.dumps(runtime_run(json.load(sys.stdin), env["GITHUB_SHA"])))
+            return
+        if sys.argv[1:] == ["runtime-result"]:
+            if env["GITHUB_REF"] != REF or env["GITHUB_REPOSITORY"] != REPOSITORY:
+                raise ValueError("Unexpected staging GitHub deployment scope.")
+            evidence = json.load(sys.stdin)
+            run = runtime_run(evidence["runs"], env["GITHUB_SHA"])
+            print(runtime_ci_result(run, evidence["jobs"], env["GITHUB_SHA"]))
+            return
         if sys.argv[1:] == ["ci-result"]:
             if env["GITHUB_REF"] != REF or env["GITHUB_REPOSITORY"] != REPOSITORY:
                 raise ValueError("Unexpected staging GitHub deployment scope.")
