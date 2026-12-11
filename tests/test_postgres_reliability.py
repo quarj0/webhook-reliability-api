@@ -166,7 +166,9 @@ class PostgresReliabilityTests(TransactionTestCase):
                 self.assertEqual(usage.events_ingested, 0)
                 self.assertEqual(UsageMonthly.objects.get(project=other).events_ingested, 1)
                 publish.assert_called_once()
-            retry = pool.submit(submit, paths[0][0], paths[0][1], self.key, paths[0][2]).result(timeout=5)
+            retry = pool.submit(
+                submit, paths[0][0], paths[0][1], self.key, paths[0][2]
+            ).result(timeout=5)
             self.assertEqual(retry.status_code, 201, retry.data)
         usage.refresh_from_db()
         self.assertEqual(usage.events_ingested, 1)
