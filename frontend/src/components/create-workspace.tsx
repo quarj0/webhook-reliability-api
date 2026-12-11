@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
+import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 import { useRouter } from "next/navigation";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 
@@ -9,6 +10,7 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export function CreateWorkspace({ initial = false }: { initial?: boolean } = {}) {
   const router = useRouter();
   const [name, setName] = useState("");
+  const [starter, setStarter] = useState<{id:string;key:string} | null>(null);
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [error, setError] = useState("");
@@ -17,14 +19,14 @@ export function CreateWorkspace({ initial = false }: { initial?: boolean } = {})
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending.current || !name.trim()) return;
+    if (pending.current || !name.trim() || starter) return;
     pending.current = true;
     setBusy(true);
     setError("");
 
     try {
       requestId.current ??= crypto.randomUUID();
-      const response = await boundedBackendRead<{ project_id?: unknown; code?: unknown }>(
+      const response = await boundedBackendRead<{ project_id?: unknown; code?: unknown; initial_api_key?: unknown }>(
         signal => fetch("/api/control/workspaces", {
           signal,
           method: "POST",
@@ -53,6 +55,9 @@ export function CreateWorkspace({ initial = false }: { initial?: boolean } = {})
       }
       const project = response.data?.project_id;
       if (typeof project !== "string" || !uuid.test(project)) throw new Error("Unconfirmed");
+      if (typeof response.data?.initial_api_key === "string" && response.data.initial_api_key) {
+        setStarter({id:project,key:response.data.initial_api_key});return;
+      }
       router.push("/dashboard/projects/" + project);
       router.refresh();
     } catch {
@@ -66,6 +71,7 @@ export function CreateWorkspace({ initial = false }: { initial?: boolean } = {})
 
   const form = (
     <form onSubmit={submit}>
+      {starter && <OneTimeSecretModal secret={starter.key} title="Save your default API key" description="This key is shown only once; store it securely." copyLabel="Copy API key" onDone={()=>{const id=starter.id;setStarter(null);router.push("/dashboard/projects/"+id+"/settings?tab=keys");router.refresh();}}/>}
       <p className="workspace-muted">
         Your workspace starts on Free and includes a starter project named{" "}
         <strong>Default</strong>. The name you enter is for the workspace.
@@ -82,7 +88,7 @@ export function CreateWorkspace({ initial = false }: { initial?: boolean } = {})
       </label>
       {error && <p role="alert">{error}</p>}
       <div className="workspace-actions">
-        <button className="workspace-button" disabled={busy || !name.trim()} type="submit">
+        <button className="workspace-button" disabled={busy || !name.trim() || Boolean(starter)} type="submit">
           {busy ? "Creating…" : uncertain ? "Retry creation" : "Create workspace"}
         </button>
       </div>
