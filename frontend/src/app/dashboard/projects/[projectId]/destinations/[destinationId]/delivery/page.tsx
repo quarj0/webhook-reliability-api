@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { DestinationAutoReplaySettings } from "@/components/destination-auto-replay-settings";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
+import { destinationReplayId, parseDestinationAutoReplay } from "@/lib/destination-auto-replay";
 import { DeliveryContractForm } from "@/components/delivery-contract-form";
 import { parseDeliveryContract } from "@/lib/delivery-contract";
 import { djangoFetch } from "@/lib/backend";
@@ -15,17 +18,21 @@ export default async function DeliverySettingsPage({
   params: Promise<{ projectId: string; destinationId: string }>;
 }) {
   const { projectId, destinationId } = await params;
-  if (![projectId, destinationId].every((id) => /^[a-f0-9-]{36}$/i.test(id)))
+  if (![projectId, destinationId].every(destinationReplayId))
     notFound();
   const token = await sessionToken();
   if (!token) redirect("/login");
   const base = "/control/v1/projects/" + projectId + "/";
-  const [projectResponse, settingsResponse] = await Promise.all([
+  const [projectResponse, settingsResponse, destinationResponse] = await Promise.all([
     djangoFetch(base, {}, token),
     djangoFetch(
       base + "destinations/" + destinationId + "/delivery/",
       {},
       token,
+    ),
+    boundedBackendRead(
+      signal => djangoFetch(base + "destinations/" + destinationId + "/", { signal }, token),
+      response => response.json(), 2500,
     ),
   ]);
   if (projectResponse.status === 401 || settingsResponse.status === 401)
@@ -49,6 +56,7 @@ export default async function DeliverySettingsPage({
   }
   const contract = parseDeliveryContract(await settingsResponse.json().catch(() => null), destinationId);
   if (!contract) return <p role="alert" className="error">Destination settings could not be confirmed.</p>;
+  const autoReplay = destinationResponse?.ok ? parseDestinationAutoReplay(destinationResponse.data, destinationId) : null;
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
@@ -83,6 +91,7 @@ export default async function DeliverySettingsPage({
         destinationId={destinationId}
         transformationsAvailable={project.workspace_plan_features?.included.payload_transformations !== false}
       />
+      {autoReplay && <DestinationAutoReplaySettings key={destinationId} projectId={projectId} destinationId={destinationId} initial={autoReplay} />}
     </div>
   );
 }
