@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
-export function AccountDeletion({ confirm = false }: { confirm?: boolean }) {
+export function AccountDeletion({ confirm = false, email }: { confirm?: boolean; email?: string }) {
   const token = useRef("");
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState("");
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
   const [eligibility, setEligibility] = useState<"checking" | "ready" | "blocked">(
@@ -52,7 +53,7 @@ export function AccountDeletion({ confirm = false }: { confirm?: boolean }) {
   }, [confirm]);
 
   async function submit() {
-    if (inFlight.current || eligibility !== "ready") return;
+    if (inFlight.current || eligibility !== "ready" || (!confirm && (!email || confirmation !== email))) return;
     if (confirm && !token.current) {
       setError("Open the deletion link from your email to continue.");
       return;
@@ -119,10 +120,14 @@ export function AccountDeletion({ confirm = false }: { confirm?: boolean }) {
           {error}
         </p>
       )}
+      {!confirm && email && <>
+        <label htmlFor="account-delete-confirmation">Type <strong>{email}</strong> to confirm account deletion.</label>
+        <input id="account-delete-confirmation" value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="off" spellCheck={false} disabled={busy} />
+      </>}
       <button
         type="button"
         className="workspace-button workspace-button-danger"
-        disabled={busy}
+        disabled={busy || (!confirm && (!email || confirmation !== email))}
         onClick={() => void submit()}
       >
         {busy
