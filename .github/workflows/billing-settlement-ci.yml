@@ -5,6 +5,7 @@ on:
     paths:
       - 'apps/controlplane/migrations/**'
       - 'apps/billing/**'
+      - 'frontend/**'
       - 'tests/test_production_billing*.py'
       - 'tests/test_paystack_refunds.py'
       - 'tests/test_usd_checkout_candidate.py'
