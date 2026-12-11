@@ -69,6 +69,22 @@ class WorkspaceCreationTests(TestCase):
         self.client.force_authenticate(stranger)
         self.assertEqual(self.client.get(f"/control/v1/projects/{project.pk}/").status_code, 404)
 
+    def test_interactive_creation_returns_starter_key_only_once(self):
+        self.original.is_active = False
+        self.original.save(update_fields=["is_active"])
+        self.client.force_authenticate(self.user, token=self.session)
+        payload = {"name": "Replacement", "request_id": str(uuid4())}
+        response = self.client.post(self.url, payload, format="json", HTTP_X_HOOKSTRIDE_INITIAL_KEY="1")
+        self.assertEqual(response.status_code, 201)
+        project = Project.objects.get(pk=response.data["project_id"])
+        key = project.api_keys.get()
+        self.assertTrue(key.matches(response.data["initial_api_key"]))
+        self.assertEqual(key.name, "Default API key")
+        retry = self.client.post(self.url, payload, format="json", HTTP_X_HOOKSTRIDE_INITIAL_KEY="1")
+        self.assertEqual(retry.status_code, 200)
+        self.assertNotIn("initial_api_key", retry.data)
+        self.assertEqual(project.api_keys.count(), 1)
+
     def test_anonymous_management_and_revoked_sessions_cannot_create(self):
         data = {"name": "Sandbox", "request_id": str(uuid4())}
         self.assertEqual(self.client.post(self.url, data, format="json").status_code, 401)
