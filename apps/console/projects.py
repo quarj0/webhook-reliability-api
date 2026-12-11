@@ -71,7 +71,10 @@ def delete_project(request, project_id):
     if membership.role != AccountMembership.Role.OWNER:
         return HttpResponseForbidden("Insufficient permissions.")
     try:
-        deactivate_project(project=project, actor=request.user, confirmation_name=request.POST.get("confirmation_name"))
+        deactivate_project(
+            project=project, actor=request.user,
+            confirmation_name=request.POST.get("confirmation_name"),
+        )
     except ValidationError:
         messages.error(request, "Enter the exact project name to delete it.")
         return redirect(f"/app/?project={project.id}")
