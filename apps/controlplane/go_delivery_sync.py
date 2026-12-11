@@ -97,11 +97,21 @@ def sync_destination_delivery(cursor, project_id, configs, replay_policies):
         cursor.executemany(
             """INSERT INTO hookstride_data.destination_delivery
                    (project_id, destination_id, config, auto_replay_policy,
-                    auto_replay_config_digest, expires_at)
-               VALUES (%s, %s, %s, %s, %s, statement_timestamp() + interval '5 minutes')
+                    auto_replay_config_digest, auto_replay_activated_at, expires_at)
+               VALUES (%s, %s, %s, %s, %s, statement_timestamp(),
+                       statement_timestamp() + interval '5 minutes')
                ON CONFLICT (project_id, destination_id) DO UPDATE
                SET config = EXCLUDED.config, auto_replay_policy = EXCLUDED.auto_replay_policy,
                    auto_replay_config_digest = EXCLUDED.auto_replay_config_digest,
+                   auto_replay_activated_at = CASE
+                       WHEN EXCLUDED.auto_replay_policy IS NULL THEN NULL
+                       WHEN destination_delivery.auto_replay_policy = EXCLUDED.auto_replay_policy
+                         AND destination_delivery.auto_replay_config_digest =
+                             sha256(destination_delivery.config)
+                       THEN COALESCE(destination_delivery.auto_replay_activated_at,
+                                     EXCLUDED.auto_replay_activated_at)
+                       ELSE EXCLUDED.auto_replay_activated_at
+                   END,
                    expires_at = EXCLUDED.expires_at""",
             [
                 (
@@ -116,6 +126,7 @@ def sync_destination_delivery(cursor, project_id, configs, replay_policies):
     cursor.execute(
         """UPDATE hookstride_data.destination_delivery
            SET config = ''::bytea, auto_replay_policy = NULL, auto_replay_config_digest = NULL,
+               auto_replay_activated_at = NULL,
                expires_at = LEAST(expires_at, statement_timestamp())
            WHERE project_id = %s AND NOT (destination_id = ANY(%s::uuid[]))
              AND octet_length(config) > 0""",

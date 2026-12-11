@@ -42,6 +42,7 @@ FEATURE_PLANS = {
     "slack_alerts": frozenset({"flex", "team"}),
     "paid_notification_credits": frozenset({"flex", "team"}),
     "custom_webhook_alerts": frozenset({"team"}),
+    "bulk_replay": frozenset({"flex", "team"}),
     "advanced_recovery": frozenset({"team"}),
     "advanced_analytics": frozenset({"team"}),
 }

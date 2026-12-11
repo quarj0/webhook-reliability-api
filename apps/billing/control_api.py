@@ -130,7 +130,8 @@ def _workspace_plan_access(project, notification_credits):
         "slack_alerts": "slack" in channels,
         "paid_notification_credits": notification_credits["offer"] is not None,
         "custom_webhook_alerts": "webhook" in channels,
-        # Circuit recovery and bulk replay need the paid Go rollout.
+        # Circuit recovery and Go bulk replay still need the paid Go rollout.
+        "bulk_replay": django_delivery,
         "advanced_recovery": False,
         "advanced_analytics": django_delivery,
     }

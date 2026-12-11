@@ -19,6 +19,7 @@ from apps.controlplane.serializers import (
 )
 from apps.projects.creation import create_project
 from apps.projects.deletion import deactivate_project
+from apps.projects.initial_key import issue_initial_key, wants_initial_key
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project, UsageMonthly
 from apps.webhooks.serializers import UsageMonthlySerializer
@@ -50,6 +51,7 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
     @extend_schema(
         request=ProjectCreateSerializer, responses={201: ControlProjectSerializer}
     )
+    @transaction.atomic
     def post(self, request):
         serializer = ProjectCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -77,12 +79,14 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
                 {"slug": "A project with this slug already exists."}
             ) from exc
 
+        payload = ControlProjectSerializer(
+            project, context={"role_map": {str(project.account_id): membership.role}},
+        ).data
+        if wants_initial_key(request):
+            payload["initial_api_key"] = issue_initial_key(project)
         return Response(
-            ControlProjectSerializer(
-                project,
-                context={"role_map": {str(project.account_id): membership.role}},
-            ).data,
-            status=status.HTTP_201_CREATED,
+            payload, status=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "private, no-store"},
         )
 
 
@@ -131,7 +135,10 @@ class ProjectDetailView(ControlPlaneAuthenticatedView):
     def delete(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.OWNER)
-        deactivate_project(project=project, actor=request.user)
+        deactivate_project(
+            project=project, actor=request.user,
+            confirmation_name=request.data.get("confirmation_name"),
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

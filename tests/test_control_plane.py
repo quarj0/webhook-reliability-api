@@ -139,7 +139,18 @@ class ControlPlaneTests(APITestCase):
         url = f"/control/v1/projects/{project.pk}/"
 
         self.assertIn("DELETE", self.client.get(url, **auth)["Allow"])
-        self.assertEqual(self.client.delete(url, **auth).status_code, 204)
+        self.assertEqual(
+            self.client.delete(
+                url, {"confirmation_name": "wrong"}, format="json", **auth,
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.delete(
+                url, {"confirmation_name": project.name}, format="json", **auth,
+            ).status_code,
+            204,
+        )
         self.assertEqual(self.client.get(url, **auth).status_code, 404)
         self.assertEqual(self.client.delete(url, **auth).status_code, 404)
         self.assertEqual(self.client.get("/control/v1/projects/", **auth).data, [])

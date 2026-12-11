@@ -4,13 +4,17 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test|go-ci-reliability|go-ci-open-loop|sdk-native-check) ;;
-  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test|go-ci-reliability|go-ci-open-loop|sdk-native-check" >&2; exit 2 ;;
+  main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test|go-ci-reliability|go-ci-open-loop|sdk-native-check|organization-ci) ;;
+  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test|go-ci-reliability|go-ci-open-loop|sdk-native-check|organization-ci" >&2; exit 2 ;;
 esac
 
 # Never execute PR code on the persistent runner. The benchmark is manual
 # except for the explicitly allowed delivery benchmark branch.
 expected_event=push
+if [[ "$mode" == organization-ci && "${GITHUB_REF:-}" != refs/heads/fix/organization-lifecycle-20261211 ]]; then
+  echo "Refusing organization acceptance outside its trusted feature branch." >&2
+  exit 1
+fi
 if [[ "$mode" == go-ci-reliability || "$mode" == go-ci-open-loop || "$mode" == sdk-native-check ]]; then
   if [[ "${GITHUB_REF_TYPE:-}" != branch || ( "${GITHUB_EVENT_NAME:-}" != push && "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ) ]]; then
     echo "Refusing private CI on a non-branch or untrusted event." >&2
@@ -48,7 +52,7 @@ if id -nG | tr ' ' '\n' | grep -Fxq docker; then
   echo "Runner must not belong to the production Docker group." >&2
   exit 1
 fi
-if [[ "$mode" == go-ci-reliability || "$mode" == go-ci-open-loop || "$mode" == sdk-native-check ]]; then
+if [[ "$mode" == go-ci-reliability || "$mode" == go-ci-open-loop || "$mode" == sdk-native-check || "$mode" == organization-ci ]]; then
   if id -nG | tr ' ' '\n' | grep -Fxq sudo; then
     echo "Private CI runner must not belong to the sudo group." >&2
     exit 1
@@ -216,6 +220,11 @@ fi
 
 echo "Verified rootless Docker with private socket and image storage."
 case "$mode" in
+  organization-ci)
+    # Run the original PostgreSQL acceptance commands on a trusted push, using
+    # only this verified private Docker socket and disposable fixture storage.
+    source scripts/ci/organization-postgres-acceptance.sh
+    ;;
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
     ;;
