@@ -40,7 +40,9 @@ class WorkspaceCreationTests(TestCase):
             200,
         )
         self.assertEqual(
-            self.client.delete(detail, {"confirmation_name": "Original"}, format="json").status_code,
+            self.client.delete(
+                detail, {"confirmation_name": "Original"}, format="json",
+            ).status_code,
             400,
         )
         self.assertEqual(
@@ -87,7 +89,9 @@ class WorkspaceCreationTests(TestCase):
         self.client.force_authenticate(self.user, token=self.session)
         detail = f"/control/v1/workspaces/{self.original.pk}/"
         self.assertEqual(
-            self.client.delete(detail, {"confirmation_name": "Original"}, format="json").status_code,
+            self.client.delete(
+                detail, {"confirmation_name": "Original"}, format="json",
+            ).status_code,
             204,
         )
         self.assertEqual(workspace_scope(self.user), [])
