@@ -69,6 +69,18 @@ class WorkspaceCreationTests(TestCase):
         self.client.force_authenticate(stranger)
         self.assertEqual(self.client.get(f"/control/v1/projects/{project.pk}/").status_code, 404)
 
+    def test_retired_shared_workspace_does_not_block_owner_account_erasure(self):
+        from apps.controlplane.account_erasure import workspace_scope, ErasureBlocked
+        other = get_user_model().objects.create_user(username="collaborator")
+        AccountMembership.objects.create(account=self.original, user=other, role="viewer")
+        with self.assertRaises(ErasureBlocked):
+            workspace_scope(self.user)
+        self.client.force_authenticate(self.user, token=self.session)
+        detail = f"/control/v1/workspaces/{self.original.pk}/"
+        self.assertEqual(self.client.delete(detail, {"confirmation_name": "Original"}, format="json").status_code, 204)
+        self.assertEqual(workspace_scope(self.user), [])
+        self.assertTrue(AccountMembership.objects.filter(account=self.original, user=other).exists())
+
     def test_interactive_creation_returns_starter_key_only_once(self):
         self.original.is_active = False
         self.original.save(update_fields=["is_active"])
