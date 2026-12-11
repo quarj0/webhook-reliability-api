@@ -67,7 +67,7 @@ export default async function AccountSettingsPage() {
                 ))}
               </ul>
             )}
-            <AccountDeletion email={scope.email} />
+            <AccountDeletion />
           </>
         ) : (
           <p>
