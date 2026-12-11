@@ -901,10 +901,30 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("button", { name: "Edit project name" }).click();
   await expect(page.getByRole("dialog", { name: "Edit project name" })).toBeVisible();
   await page.getByRole("dialog", { name: "Edit project name" }).getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("button", { name: "Delete project", exact: true }).click();
-  const deletionDialog = page.getByRole("dialog", { name: "Delete project" });
-  await expect(deletionDialog.getByRole("button", { name: "Delete project", exact: true })).toBeDisabled();
-  await deletionDialog.getByRole("button", { name: "Cancel" }).click();
+  // Frontend-only CI may use the older backend without project deletion.
+  // Probe the real endpoint with a deliberately nonmatching confirmation in
+  // this disposable project. No successful deletion is permitted here.
+  const deletionProbe = await page.request.delete("/api/projects/" + projectId, {
+    headers: { origin: new URL(page.url()).origin },
+    data: { confirmation_name: "not-the-integration-project-" + randomUUID() },
+  });
+  expect([400, 405]).toContain(deletionProbe.status());
+  const deleteProject = page.getByRole("button", { name: "Delete project", exact: true });
+  if (deletionProbe.status() === 405) {
+    await expect(deleteProject).toHaveCount(0);
+  } else {
+    await expect(deleteProject).toBeVisible();
+    await deleteProject.click();
+    const deletionDialog = page.getByRole("dialog", { name: "Delete project" });
+    const confirmDelete = deletionDialog.getByRole("button", { name: "Delete project", exact: true });
+    await expect(confirmDelete).toBeDisabled();
+    await deletionDialog.getByRole("textbox").fill("wrong project");
+    await expect(confirmDelete).toBeDisabled();
+    await deletionDialog.getByRole("textbox").fill(longProject);
+    await expect(confirmDelete).toBeEnabled();
+    await deletionDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(deletionDialog).toHaveCount(0);
+  }
   await page.getByRole("navigation", { name: "Project settings" }).getByRole("link", { name: "API keys" }).click();
   await expect(page.getByRole("button", { name: /Generate API key/ })).toBeVisible();
   await expect(page.getByRole("table", { name: "API keys" })).toBeVisible();
