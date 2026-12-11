@@ -159,3 +159,30 @@ def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, m
     assert classifier.deployment_candidate(c, e) == "current"
     assert classifier.deployment_candidate(c, f) == "current"
     assert classifier.deployment_candidate(c, g) == "current"
+
+
+def test_general_ci_ignores_only_cancelled_duplicate_runs():
+    sha = "a" * 40
+
+    def run(number, conclusion, status="completed"):
+        return {
+            "head_sha": sha, "head_branch": "backend-dev", "event": "push",
+            "run_number": number, "run_attempt": 1,
+            "status": status, "conclusion": conclusion,
+        }
+
+    passed = run(1, "success")
+    cancelled = run(2, "cancelled")
+    assert classifier.general_ci_result({"workflow_runs": [cancelled, passed]}, sha) == "success"
+    assert classifier.general_ci_result({"workflow_runs": [cancelled]}, sha) == "waiting"
+    for blocked in (run(3, "failure"), run(3, "timed_out")):
+        assert classifier.general_ci_result(
+            {"workflow_runs": [passed, blocked, cancelled]}, sha,
+        ) == "failure"
+    assert classifier.general_ci_result(
+        {"workflow_runs": [passed, run(3, None, "in_progress")]}, sha,
+    ) == "waiting"
+    with pytest.raises(ValueError):
+        classifier.general_ci_result(
+            {"workflow_runs": [{**passed, "head_sha": "b" * 40}]}, sha,
+        )
