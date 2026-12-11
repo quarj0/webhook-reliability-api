@@ -32,7 +32,7 @@ class BulkReplayInput(serializers.Serializer):
 
 
 def eligible(project):
-    return effective_resource_plan(project.account_id) in FEATURE_PLANS["advanced_recovery"]
+    return effective_resource_plan(project.account_id) in FEATURE_PLANS["bulk_replay"]
 
 
 class ProjectBulkReplayView(ControlPlaneAuthenticatedView):
@@ -81,7 +81,7 @@ class ProjectBulkReplayView(ControlPlaneAuthenticatedView):
             )
         if not eligible(project):
             raise PermissionDenied({
-                "detail": "Bulk replay requires the Team plan.",
+                "detail": "Bulk replay requires Flex or Team.",
                 "code": "PLAN_FEATURE_REQUIRED",
             })
         require_django_delivery(project.pk)
