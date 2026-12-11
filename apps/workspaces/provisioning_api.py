@@ -16,6 +16,7 @@ from rest_framework.response import Response
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, WorkspaceAuditEvent
 from apps.projects.creation import create_project
+from apps.projects.initial_key import issue_initial_key, wants_initial_key
 from apps.webhooks.models import Account
 
 User = get_user_model()
@@ -33,9 +34,12 @@ class WorkspaceCreateInput(serializers.Serializer):
         return value
 
 
-def _result(account_id, project_id, code):
+def _result(account_id, project_id, code, initial_key=None):
+    payload = {"account_id": str(account_id), "project_id": str(project_id)}
+    if initial_key:
+        payload["initial_api_key"] = initial_key
     return Response(
-        {"account_id": str(account_id), "project_id": str(project_id)},
+        payload,
         status=code,
         headers={"Cache-Control": "private, no-store"},
     )
@@ -101,4 +105,5 @@ class WorkspaceCreateView(ControlPlaneAuthenticatedView):
             account=account, actor=user, action=CREATED, subject=request_id,
             metadata={"name": name, "project_id": str(project.pk)},
         )
-        return _result(account.pk, project.pk, status.HTTP_201_CREATED)
+        initial_key = issue_initial_key(project) if wants_initial_key(request) else None
+        return _result(account.pk, project.pk, status.HTTP_201_CREATED, initial_key)
