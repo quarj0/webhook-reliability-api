@@ -253,11 +253,6 @@ export default async function DashboardPage({ searchParams }: {
           )}
         </section>
       )}
-      {!loadError && memberships.length > 0 && (
-        <section className="setup-section" aria-label="Create another workspace">
-          <CreateWorkspace />
-        </section>
-      )}
     </div>
   );
 }
