@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
   Activity,
@@ -13,11 +13,9 @@ import {
   Inbox,
   TriangleAlert,
   House,
-  KeyRound,
   Menu,
   Plug2,
   Settings,
-  ShieldCheck,
   Ticket,
   Users,
   X,
@@ -46,17 +44,15 @@ export function DashboardSidebar({
 }: Props) {
   const pathname = usePathname();
   const router = useRouter();
+  const query = useSearchParams();
   const [expanded, setExpanded] = useState(false);
   const match = pathname.match(
     /^\/dashboard\/projects\/([a-f\d-]{36})(?:\/|$)/i,
   );
-  const activeProject = match
-    ? projects.find(
-        (project) => project.id.toLowerCase() === match[1].toLowerCase(),
-      )
-    : projects.length === 1
-      ? projects[0]
-      : undefined;
+  const requestedProject = match?.[1] ?? query.get("project");
+  const activeProject = (requestedProject ? projects.find(project => project.id.toLowerCase() === requestedProject.toLowerCase()) : undefined)
+    ?? (!match && pathname !== "/dashboard" ? projects[0] : projects.length === 1 ? projects[0] : undefined);
+  const contextQuery = activeProject ? "?project=" + encodeURIComponent(activeProject.id) : "";
   const projectBase = activeProject
     ? "/dashboard/projects/" + activeProject.id
     : "";
@@ -68,7 +64,7 @@ export function DashboardSidebar({
   const overview: NavItem = {
     label: "Overview",
     icon: <House />,
-    href: projectPath || "/dashboard",
+    href: projectBase || "/dashboard",
     active: pathname === "/dashboard" || Boolean(projectPath && pathname === projectPath),
   };
   const route = (suffix: string) => projectBase + suffix;
@@ -108,23 +104,13 @@ export function DashboardSidebar({
     {
       label: "Account settings",
       icon: <Settings />,
-      href: "/dashboard/account",
+      href: "/dashboard/account" + contextQuery,
       active: pathname.startsWith("/dashboard/account"),
-    },
-    {
-      label: "Authenticator",
-      icon: <ShieldCheck />,
-      href: "/dashboard/security",
-    },
-    {
-      label: "Control token",
-      icon: <KeyRound />,
-      href: "/dashboard/control-token",
     },
   ];
   function selected(item: NavItem) {
     if (item.active !== undefined) return item.active;
-    const basePath = item.href.split("#")[0];
+    const basePath = item.href.split(/[?#]/)[0];
     return Boolean(
       !item.href.includes("#") &&
       basePath !== "/dashboard" &&
@@ -204,6 +190,10 @@ export function DashboardSidebar({
             {projectBase ? "Project" : "Workspace"}
           </span>
           {renderItem(overview)}
+          {projects.length > 1 && <label className="workspace-muted">Project<select aria-label="Switch project" value={activeProject?.id ?? ""} onChange={event => router.push(event.target.value ? "/dashboard/projects/" + event.target.value : "/dashboard")}>
+            <option value="">All projects</option>
+            {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+          </select></label>}
         </div>
         {groups.map((group, index) => (
           <div role="group" aria-labelledby={"nav-project-group-" + index} key={group.label}>
