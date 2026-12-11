@@ -29,6 +29,21 @@ $$;
 CREATE TRIGGER hookstride_django_admission_guard
 BEFORE INSERT OR UPDATE OF events_ingested, project_id ON webhooks_usagemonthly
 FOR EACH ROW EXECUTE FUNCTION hookstride_django_admission_guard();
+
+CREATE FUNCTION hookstride_django_admission_epoch_guard() RETURNS trigger
+LANGUAGE plpgsql AS $
+BEGIN
+    IF OLD.django_admission_epoch IS NOT NULL AND
+       NEW.django_admission_epoch IS DISTINCT FROM OLD.django_admission_epoch THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSF02', MESSAGE = 'admission epoch is immutable';
+    END IF;
+    RETURN NEW;
+END;
+$;
+
+CREATE TRIGGER hookstride_django_admission_epoch_guard
+BEFORE UPDATE OF django_admission_epoch ON webhooks_project
+FOR EACH ROW EXECUTE FUNCTION hookstride_django_admission_epoch_guard();
 """
 
 
@@ -52,6 +67,10 @@ def remove_guard(apps, schema_editor):
             "DROP TRIGGER hookstride_django_admission_guard ON webhooks_usagemonthly"
         )
         schema_editor.execute("DROP FUNCTION hookstride_django_admission_guard()")
+        schema_editor.execute(
+            "DROP TRIGGER hookstride_django_admission_epoch_guard ON webhooks_project"
+        )
+        schema_editor.execute("DROP FUNCTION hookstride_django_admission_epoch_guard()")
 
 
 class Migration(migrations.Migration):
