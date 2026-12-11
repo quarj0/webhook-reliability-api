@@ -348,6 +348,25 @@ class BillingRecord(models.Model):
         ]
 
 
+class UsdCheckoutQuote(models.Model):
+    """An owner-approved charge and immutable rate observation."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    plan_code = models.CharField(max_length=8)
+    bundles = models.PositiveSmallIntegerField()
+    list_amount_minor = models.PositiveIntegerField()
+    fx_source = models.CharField(max_length=64)
+    fx_observed_at = models.DateTimeField()
+    fx_ghs_per_usd = models.DecimalField(max_digits=16, decimal_places=12)
+    plan = models.JSONField()
+    expires_at = models.DateTimeField(db_index=True)
+    record = models.OneToOneField(BillingRecord, null=True, on_delete=models.CASCADE)
+    integration_identity = models.CharField(max_length=64, blank=True)
+    authorization_url = models.URLField(max_length=2048, blank=True)
+
+
 class BillingRefund(models.Model):
     """Paystack-confirmed refund state, isolated through its original project charge."""
 

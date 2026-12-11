@@ -7,6 +7,7 @@ from apps.billing.control_api import (
     BillingOverviewView,
     BillingVerifyView,
 )
+from apps.billing.usd_checkout_api import UsdCheckoutView, UsdQuoteView
 from apps.destinations.api_views import (
     DestinationDeliveryContractView,
     DestinationDetailView,
@@ -241,6 +242,16 @@ urlpatterns = [
         "projects/<uuid:project_id>/billing/checkout/",
         BillingCheckoutView.as_view(),
         name="control-billing-checkout",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/usd-quote/",
+        UsdQuoteView.as_view(),
+        name="control-billing-usd-quote",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/usd-checkout/",
+        UsdCheckoutView.as_view(),
+        name="control-billing-usd-checkout",
     ),
     path(
         "projects/<uuid:project_id>/billing/verify/",

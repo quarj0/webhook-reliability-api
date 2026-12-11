@@ -1,6 +1,7 @@
 "use client";
 
 import toast from "react-hot-toast";
+import { UsdCheckout, useUsdCheckout } from "@/components/usd-checkout";
 import {
   CurrencyControls,
   DisplayCurrencyProvider,
@@ -64,6 +65,7 @@ function BillingManagerContent({
     return () => window.removeEventListener("pageshow", refreshAfterCheckout);
   }, [checkoutReturnKey, router]);
   const base = "/api/control/projects/" + projectId + "/billing";
+  const usdCheckout = useUsdCheckout(base);
   const planCode = initial.subscription.plan_code;
   const credits = initial.subscription.flex_credits;
   const subscription = initial.subscription;
@@ -114,7 +116,7 @@ function BillingManagerContent({
     return parsed;
   }
   async function checkout(plan: string) {
-    if (busy || renewalPending) return;
+    if (busy || renewalPending || usdCheckout.state !== "legacy") return;
     const renew = plan === "team" && canOptIn && optIn;
     const exact = formatMoney(initial.plans[plan].currency, initial.plans[plan].amount_major);
     if (!window.confirm(
@@ -327,6 +329,14 @@ function BillingManagerContent({
         <div className="workspace-card-head">
           <h2 id="plan-heading">Upgrade</h2>
         </div>
+        {usdCheckout.state === "checking" && <p role="status">Checking checkout availability…</p>}
+        {usdCheckout.state === "unavailable" && <p role="status">Checkout availability could not be verified. Reload Billing before attempting a payment.</p>}
+        {usdCheckout.state === "usd" && <UsdCheckout
+          key={projectId} base={base} offers={usdCheckout.offers} testMode={usdCheckout.testMode}
+          activeTeam={planCode === "team" && subscription.status === "active" && Boolean(subscription.current_period_end && Date.parse(subscription.current_period_end) > Date.now())}
+          flexCreditsRemain={planCode === "flex" && credits > 0}
+          blocked={busy || renewalPending || consentPending} checkoutReturnKey={checkoutReturnKey}/>}
+        {usdCheckout.state === "legacy" && <>
         <CurrencyControls />
         <div
           className="workspace-plan-grid billing-plan-options"
@@ -381,6 +391,7 @@ function BillingManagerContent({
             </article>
           ))}
         </div>
+        </>}
         <p className="workspace-muted">
           By continuing, you agree to the{" "}
           <Link href="/billing-policy" className="underline">Billing and Refund Policy</Link>

@@ -1,5 +1,7 @@
 from django.urls import include, path
 
+from apps.billing.usd_checkout_api import PublicUsdOffersView
+
 from .fanout import EventFanoutView
 from .views import (
     DeliveryStatsView,
@@ -16,6 +18,7 @@ from .views import (
 
 urlpatterns = [
     path("", include("apps.ingress.urls")),
+    path("billing/usd-offers/", PublicUsdOffersView.as_view(), name="public-usd-offers"),
     path("project/", ProjectDetailView.as_view(), name="project-detail"),
     path("usage/", UsageView.as_view(), name="usage"),
     path("endpoints/", EndpointListCreateView.as_view(), name="endpoint-list-create"),
