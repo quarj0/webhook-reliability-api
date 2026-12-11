@@ -2,6 +2,7 @@
 
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
+from django.utils.text import slugify
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
@@ -109,6 +110,11 @@ class ProjectDetailView(ControlPlaneAuthenticatedView):
         serializer = ProjectUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         changes = serializer.validated_data
+        if "name" in changes and "slug" not in changes and changes["name"] != project.name:
+            base = slugify(changes["name"])[:80] or "project"
+            if Project.objects.filter(account=project.account, slug=base).exclude(pk=project.pk).exists():
+                base = f"{base[:47]}-{project.id.hex}"
+            changes["slug"] = base
 
         if "slug" in changes and Project.objects.filter(
             account=project.account, slug=changes["slug"]
