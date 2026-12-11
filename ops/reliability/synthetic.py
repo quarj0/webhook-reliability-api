@@ -60,17 +60,20 @@ def send_and_verify(
     )
     acceptance_confirmed = False
     event_id = None
+    acceptance_elapsed_ms = None
 
     def outcome(result, stage, **extra):
         return {
             "result": result,
             "stage": stage,
             "acceptance_confirmed": acceptance_confirmed,
+            "acceptance_elapsed_ms": acceptance_elapsed_ms,
             "probe_id": probe_id,
             "event_id": event_id,
             **extra,
         }
 
+    acceptance_started = time.monotonic()
     try:
         with opener.open(req, timeout=10) as response:
             if response.status not in (200, 201):
@@ -78,6 +81,7 @@ def send_and_verify(
             item = json.loads(response.read(4096))
             event_id = str(uuid.UUID(item["id"]))
             acceptance_confirmed = True
+            acceptance_elapsed_ms = round((time.monotonic() - acceptance_started) * 1000, 2)
     except HTTPError as exc:
         error_body = exc.read(2048).decode("utf-8", errors="replace").lower()
         reason = next(
