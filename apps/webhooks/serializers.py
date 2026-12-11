@@ -139,14 +139,21 @@ class EndpointSerializer(serializers.ModelSerializer):
 
     @staticmethod
     def _auto_replay_available(project):
-        from apps.events.go_history import uses_go_history
+        from apps.destinations.auto_replay import eligible_for_auto_replay
 
-        return uses_go_history(project)
+        return eligible_for_auto_replay(project)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["auto_replay_enabled"] = data["auto_replay_available"] and data["auto_replay_enabled"]
+        return data
 
     def _validate_auto_replay(self, project, validated_data):
         if validated_data.get("auto_replay_enabled") and not self._auto_replay_available(project):
             raise serializers.ValidationError({
-                "auto_replay_enabled": "Automatic replay requires managed Go delivery.",
+                "auto_replay_enabled": (
+                    "Automatic replay requires Team and commissioned Go delivery."
+                ),
             })
 
     def validate_url(self, value: str) -> str:
@@ -172,8 +179,7 @@ class EndpointSerializer(serializers.ModelSerializer):
         )
         self._validate_auto_replay(current.project, validated_data)
         if current.auto_replay_enabled and validated_data.get("url", current.url) != current.url:
-            current.auto_replay_enabled = False
-            current.auto_replay_enabled = validated_data.get("auto_replay_enabled", True)
+            current.rotate_auto_replay_epoch()
         if capacity_enabled and not current.is_active and validated_data.get("is_active", False):
             require_destination_slot(current.project)
         return super().update(current, validated_data)
