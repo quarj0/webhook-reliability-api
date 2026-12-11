@@ -253,14 +253,58 @@ jobs:
         run: |
           rm -f "$RUNNER_TEMP/hookstride-staging-images.json"
           bash scripts/ci/rootless-docker.sh backend-dev
-      - name: Record staging candidate image digests
+      - name: Verify and publish exact staging image digests to the job summary
         if: github.ref == 'refs/heads/backend-dev' && vars.HOOKSTRIDE_STAGE_GHCR_ENABLED == 'true'
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+
+          def unique_fields(pairs):
+              result = dict(pairs)
+              if len(result) != len(pairs):
+                  raise ValueError("Duplicate staging image manifest field.")
+              return result
+
+          manifest = Path(os.environ["RUNNER_TEMP"]) / "hookstride-staging-images.json"
+          data = json.loads(manifest.read_text(), object_pairs_hook=unique_fields)
+          revision = os.environ["GITHUB_SHA"]
+          run_id, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
+          roles = ("django", "django-egress", "go", "go-sync", "go-egress")
+          if (
+              not re.fullmatch(r"[0-9a-f]{40}", revision) or revision == "0" * 40
+              or any(not re.fullmatch(r"[1-9][0-9]*", value) for value in (run_id, attempt))
+              or not isinstance(data, dict) or set(data) != {"commit", "run_id", "run_attempt", "images"}
+              or (data["commit"], data["run_id"], data["run_attempt"]) != (revision, run_id, attempt)
+              or not isinstance(data["images"], dict) or set(data["images"]) != set(roles)
+          ):
+              raise SystemExit("Staging image manifest does not match this exact workflow attempt.")
+          for role in roles:
+              ref = data["images"][role]
+              pattern = rf"ghcr\.io/quarj0/hookstride-staging-{role}@sha256:[0-9a-f]{{64}}"
+              if not isinstance(ref, str) or not re.fullmatch(pattern, ref):
+                  raise SystemExit("Invalid staging image digest reference.")
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+              summary.write(
+                  "## Verified staging candidate image manifest\n\n"
+                  f"Commit: `{revision}` · Run: `{run_id}` · Attempt: `{attempt}`\n\n"
+                  "These are build outputs, not deployment or rollout evidence.\n\n"
+                  "```json\n" + json.dumps(data, indent=2, sort_keys=True) + "\n```\n"
+              )
+          PY
+      - name: Upload a convenience copy of the staging image manifest
+        id: staging_image_manifest_upload
+        if: github.ref == 'refs/heads/backend-dev' && vars.HOOKSTRIDE_STAGE_GHCR_ENABLED == 'true'
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hookstride-staging-images-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/hookstride-staging-images.json
           if-no-files-found: error
           retention-days: 14
+      - name: Report an unavailable convenience upload
+        if: ${{ !cancelled() && steps.staging_image_manifest_upload.outcome == 'failure' }}
+        run: echo "::warning::Manifest ZIP unavailable; use the verified manifest in this job's Summary."
 
   classify-staging-push:
     name: Determine whether backend-dev needs a runtime deploy
@@ -268,12 +312,21 @@ jobs:
       github.event_name == 'push' &&
       github.ref == 'refs/heads/backend-dev' &&
       github.repository == 'quarj0/webhook-reliability-api'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
       kind: ${{ steps.classify.outputs.kind }}
     steps:
+      - name: Verify separate CI runner user
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            echo "::error::CI runner cannot have sudo or Docker-group privileges."
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -283,9 +336,18 @@ jobs:
         id: classify
         run: python3 scripts/ci/classify-staging-deploy.py
 
+  organization-postgres:
+    needs: classify-staging-push
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/backend-dev' &&
+      needs.classify-staging-push.outputs.kind == 'runtime'
+    uses: ./.github/workflows/organization-postgres-acceptance.yml
+
   deploy-staging:
     name: Deploy verified backend-dev commit to Coolify
-    needs: [api, docker, classify-staging-push]
+    needs: [api, docker, classify-staging-push, organization-postgres]
     # An operator can fence ordinary staging deployments during the API-slot rehearsal.
     if: >-
       github.event_name == 'push' &&
@@ -298,7 +360,7 @@ jobs:
     concurrency:
       group: coolify-staging
       cancel-in-progress: false
-    timeout-minutes: 75
+    timeout-minutes: 105
     permissions:
       contents: read
       actions: read
@@ -316,7 +378,7 @@ jobs:
         run: |
           set -euo pipefail
           headers=(--header "Authorization: Bearer $GH_TOKEN" --header "Accept: application/vnd.github+json")
-          for attempt in $(seq 1 90); do
+          for _ in $(seq 1 270); do
             candidate_status="$(python3 scripts/ci/classify-staging-deploy.py approve-candidate)"
             if [[ "$candidate_status" == superseded ]]; then
               echo "::notice::Skipping stale staging commit."
@@ -325,9 +387,9 @@ jobs:
             fi
             [[ "$candidate_status" == current ]]
             runs="$(curl --fail --silent --show-error --retry 2 "${headers[@]}" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=backend-dev&head_sha=$GITHUB_SHA&event=push&per_page=10")"
-            status="$(jq -r '.workflow_runs | sort_by(.run_number,.run_attempt) | last | .status // "missing"' <<< "$runs")"
-            if [[ "$status" == completed ]]; then
-              conclusion="$(jq -r '.workflow_runs | sort_by(.run_number,.run_attempt) | last | .conclusion' <<< "$runs")"
+            candidate_ci="$(python3 scripts/ci/classify-staging-deploy.py ci-result <<< "$runs")"
+            if [[ "$candidate_ci" != waiting ]]; then
+              conclusion="$candidate_ci"
               if [[ "$conclusion" != success ]]; then
                 echo "::error::General CI did not pass for this commit."
                 exit 1

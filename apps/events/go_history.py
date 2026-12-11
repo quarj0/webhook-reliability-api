@@ -227,6 +227,54 @@ def event_detail(project, event_id):
     return _event_detail(event, endpoint)
 
 
+def support_delivery_evidence(project, event_id=None):
+    """Return only allowlisted evidence to Support; do not relay the Go response."""
+    from apps.support.diagnostics import classify_delivery_attempt
+
+    if event_id is None:
+        page = _read(project, "events/", {"limit": 1, "offset": 0})
+        events = page.get("results")
+        if not isinstance(events, list) or len(events) > 1:
+            raise GoHistoryUnavailable
+        if not events:
+            return {"recent_event": None}
+        try:
+            event_id = UUID(events[0]["id"])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise GoHistoryUnavailable from None
+
+    try:
+        event = _read(project, f"events/{event_id}/", event=True)
+    except NotFound:
+        return {"recent_event": None}
+    if event.get("id") != str(event_id):
+        raise GoHistoryUnavailable
+    status = event.get("status")
+    count = event.get("attempt_count")
+    attempts = event.get("attempts")
+    if (
+        status not in ("pending", "delivering", "delivered", "failed")
+        or type(count) is not int or not 0 <= count <= 100000
+        or not isinstance(attempts, list)
+        or any(
+            not isinstance(item, dict) or type(item.get("attempt_number")) is not int
+            for item in attempts
+        )
+    ):
+        raise GoHistoryUnavailable
+    evidence = {"recent_event": {"status": status, "attempts": count}}
+    if attempts:
+        last = max(attempts, key=lambda item: item["attempt_number"])
+        code = last.get("status_code")
+        code = code if type(code) is int and 100 <= code <= 599 else None
+        err = last.get("error")
+        evidence["last_attempt"] = {
+            "http_status": code,
+            "reason": classify_delivery_attempt(code, err if isinstance(err, str) else ""),
+        }
+    return evidence
+
+
 def _event_detail(event, endpoint):
     if not isinstance(event.get("attempts"), list):
         raise GoHistoryUnavailable
@@ -278,13 +326,47 @@ def delivery_metrics(project, days):
         "delivery-metrics/",
         ("window", "events", "attempts", "queue", "notes"),
         {"days": days},
+        include_trend=True,
     )
 
 
-def _project_summary(project, path, fields, params=None):
+def _project_summary(project, path, fields, params=None, *, include_trend=False):
     data = _read(project, path, params)
     if data.get("project") != str(project.id) or any(
         not isinstance(data.get(key), dict) for key in fields
     ):
         raise GoHistoryUnavailable
-    return {"project": str(project.id), **{key: data[key] for key in fields}}
+    summary = {"project": str(project.id), **{key: data[key] for key in fields}}
+    if not include_trend or not isinstance(trend := data.get("trend"), dict):
+        return summary
+    interval = trend.get("interval")
+    buckets = trend.get("buckets")
+    expected_interval = "hour" if params["days"] == "1" else "day"
+    bucket_fields = ("total", "delivered", "failed", "pending")
+    if (
+        interval != expected_interval
+        or not isinstance(buckets, list)
+        or not 1 <= len(buckets) <= 31
+    ):
+        return summary
+    for bucket in buckets:
+        if (
+            not isinstance(bucket, dict)
+            or not isinstance(bucket.get("start"), str)
+            or len(bucket["start"]) > 32
+            or any(
+                not isinstance(bucket.get(key), int)
+                or isinstance(bucket[key], bool)
+                or bucket[key] < 0
+                for key in bucket_fields
+            )
+        ):
+            return summary
+    summary["trend"] = {
+        "interval": interval,
+        "buckets": [
+            {"start": bucket["start"], **{key: bucket[key] for key in bucket_fields}}
+            for bucket in buckets
+        ],
+    }
+    return summary

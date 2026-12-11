@@ -461,6 +461,7 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(IncomingSource.objects.count(), 0)
 
     def test_destination_scoped_reference_key_never_grants_project_access(self):
+        grant_test_team(self.account, self.project)
         source = self.make_source(routing="reference")
         created = self.client.post(
             "/api/v1/reference-registration-keys/",
@@ -522,7 +523,7 @@ class UniversalIngressAPITests(APITestCase):
             format="json",
             **self.auth,
         )
-        self.assertEqual(other_key.status_code, 201)
+        self.assertEqual(other_key.status_code, 201, other_key.data)
         conflict = self.client.post(
             "/ingest/v1/register-reference/",
             {"reference": "PAYMENT-A-101"},

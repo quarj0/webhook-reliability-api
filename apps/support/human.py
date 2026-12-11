@@ -111,7 +111,7 @@ class CustomerHumanView(APIView):
             if request.query_params.get("unread") == "1":
                 return Response({
                     "inbox_version": HUMAN_INBOX_VERSION,
-                    "accepts_inbox_tickets": settings.SUPPORT_HUMAN_INBOX_ENABLED,
+                    "accepts_inbox_tickets": True,
                     "unread_count": sum(
                         1 for _ in readable_tickets(request.user, tickets.filter(unread=True))
                     ),

@@ -5,10 +5,10 @@ on those events belong to that cohort. A retry never creates another accepted
 event, and this module performs no usage or billing writes.
 """
 
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 from django.db.models import Avg, Count, Min, Q
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, TruncDay, TruncHour
 from django.utils import timezone
 
 from .models import DeliveryAttempt, Event
@@ -64,7 +64,14 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
         created_at__gte=since,
         created_at__lte=now,
     )
-    counts = events.aggregate(
+    # Bucket by acceptance timestamp and current status, not retry/attempt time.
+    # Both edge buckets may be partial because the reporting window is rolling.
+    hourly = days == 1
+    interval = timedelta(hours=1) if hourly else timedelta(days=1)
+    truncate = TruncHour if hourly else TruncDay
+    rows = events.annotate(bucket_start=truncate("created_at", tzinfo=UTC)).values(
+        "bucket_start",
+    ).annotate(
         total=Count("id"),
         delivered=Count("id", filter=Q(status=Event.Status.DELIVERED)),
         failed=Count("id", filter=Q(status=Event.Status.FAILED)),
@@ -76,7 +83,25 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
             "id",
             filter=Q(status=Event.Status.DELIVERED, attempt_count__gt=1),
         ),
-    )
+    ).order_by("bucket_start")
+    counters = ("total", "delivered", "failed", "pending", "recovered_after_retry")
+    counts = dict.fromkeys(counters, 0)
+    points_by_start = {}
+    for row in rows:
+        for field in counters:
+            counts[field] += row[field]
+        points_by_start[row["bucket_start"]] = row
+    current = since.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+    if not hourly:
+        current = current.replace(hour=0)
+    buckets = []
+    while current <= now:
+        row = points_by_start.get(current)
+        buckets.append({
+            "start": current,
+            **{field: row[field] if row is not None else 0 for field in counters[:-1]},
+        })
+        current += interval
     attempts = DeliveryAttempt.objects.filter(event__in=events)
     attempt_stats = attempts.aggregate(
         total=Count("id"),
@@ -105,6 +130,7 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
                 if terminal else None
             ),
         },
+        "trend": {"interval": "hour" if hourly else "day", "buckets": buckets},
         "attempts": {
             "total": attempt_stats["total"],
             "succeeded": attempt_stats["succeeded"],

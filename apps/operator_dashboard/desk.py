@@ -12,7 +12,7 @@ from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied
-from rest_framework.permissions import IsAdminUser
+from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -37,6 +37,7 @@ from apps.webhooks.models import Account, DeliveryAttempt, Event, Project
 
 from . import go_diagnostics
 from .access import AccessUnavailable, operator_email
+from .ticket_access import can_view_tickets, can_work_tickets
 
 
 class OperatorAuthenticationUnavailable(APIException):
@@ -50,6 +51,9 @@ class OperatorRateLimitUnavailable(APIException):
 
 
 class OperatorStaffAuthentication(BaseAuthentication):
+    def permits(self, user):
+        return user.is_staff
+
     def authenticate(self, request):
         try:
             email = operator_email(request.headers.get("X-Hookstride-Operator-Assertion", ""))
@@ -58,8 +62,8 @@ class OperatorStaffAuthentication(BaseAuthentication):
         if not email:
             raise PermissionDenied("Operator access required.")
         matches = list(get_user_model().objects.filter(email__iexact=email)[:2])
-        if len(matches) != 1 or not matches[0].is_active or not matches[0].is_staff:
-            raise PermissionDenied("A unique active staff account is required.")
+        if len(matches) != 1 or not matches[0].is_active or not self.permits(matches[0]):
+            raise PermissionDenied("A unique active operator account is required.")
         return matches[0], None
 
 
@@ -79,6 +83,23 @@ class StaffOpsView(APIView):
         response = super().finalize_response(request, response, *args, **kwargs)
         response["Cache-Control"] = "private, no-store"
         return response
+
+
+class TicketOperatorAuthentication(OperatorStaffAuthentication):
+    def permits(self, user):
+        return can_view_tickets(user)
+
+
+class TicketOperatorPermission(BasePermission):
+    def has_permission(self, request, view):
+        if request.method in SAFE_METHODS:
+            return can_view_tickets(request.user)
+        return can_work_tickets(request.user)
+
+
+class TicketOpsView(StaffOpsView):
+    authentication_classes = [TicketOperatorAuthentication]
+    permission_classes = [TicketOperatorPermission]
 
 
 def page(queryset, request, size=30):
@@ -107,7 +128,7 @@ def eligible_operators():
         groups.setdefault(user.email.casefold(), []).append(user)
     return [
         group[0] for group in groups.values()
-        if len(group) == 1 and group[0].is_staff and group[0].is_active
+        if len(group) == 1 and can_work_tickets(group[0])
     ]
 
 
@@ -135,9 +156,11 @@ def audit(actor, obj, action):
     )
 
 
-class TicketsView(StaffOpsView):
+class TicketsView(TicketOpsView):
     def get(self, request):
         tickets = SupportTicket.objects.order_by("-created_at", "-pk").defer("description")
+        if not request.user.is_staff:
+            tickets = tickets.filter(Q(assigned_to=request.user) | Q(assigned_to__isnull=True))
         for name, values in (("status", SupportTicket.Status.values),
                              ("category", SupportTicket.Category.values),
                              ("priority", SupportTicket.Priority.values)):
@@ -186,10 +209,12 @@ class TicketUpdate(serializers.Serializer):
     email_required = serializers.BooleanField(required=False)
 
 
-class TicketView(StaffOpsView):
+class TicketView(TicketOpsView):
     def get(self, request, ticket_id):
         ticket = SupportTicket.objects.filter(pk=ticket_id).first()
-        if not ticket:
+        if not ticket or (
+            not request.user.is_staff and ticket.assigned_to_id not in (None, request.user.pk)
+        ):
             raise NotFound("Ticket not found.")
         notes = list(ticket.notes.order_by("-created_at", "-pk")[:51])
         messages = (
@@ -224,8 +249,15 @@ class TicketView(StaffOpsView):
             raise serializers.ValidationError("A customer reply requires a message.")
         with transaction.atomic():
             ticket = lock_staff_ticket(ticket_id)
-            if not ticket:
+            if not ticket or (
+                not request.user.is_staff and ticket.assigned_to_id not in (None, request.user.pk)
+            ):
                 raise NotFound("Ticket not found.")
+            if (
+                not request.user.is_staff and ticket.assigned_to_id is None
+                and data.get("assignment") != "claim"
+            ):
+                raise PermissionDenied("Claim the ticket before making changes.")
             if ticket.updated_at != data["version"]:
                 return Response({"detail": "Ticket changed. Reload before saving."}, status=409)
             if conflicting_handover(ticket, data.get("status")):

@@ -1,0 +1,12 @@
+# Optional staging pilot overlay. Never include in the normal Coolify release.
+services:
+  redis:
+    networks:
+      default: {}
+      staging_api_pilot:
+        aliases:
+          - hookstride-staging-django-redis
+networks:
+  staging_api_pilot:
+    external: true
+    name: hookstride-staging-api-pilot

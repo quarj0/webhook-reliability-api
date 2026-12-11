@@ -55,7 +55,7 @@ def remove_guard(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("webhooks", "0014_endpoint_auto_replay_epoch")]
+    dependencies = [("webhooks", "0015_endpoint_auto_replay_preference")]
     operations = [
         migrations.AddField(
             model_name="project",

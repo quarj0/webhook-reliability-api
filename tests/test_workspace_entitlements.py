@@ -293,16 +293,6 @@ class ActiveProjectLimitTests(TestCase):
         project_for(other, "independent")
         self.assertEqual(workspace_project_allowance(other.pk).active, 1)
 
-    @override_settings(HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT=None)
-    def test_unconfigured_paid_limit_preserves_existing_behavior(self):
-        grant_test_team(self.account, self.first)
-        for i in range(5):
-            project_for(self.account, f"extra-{i}")
-        allowance = workspace_project_allowance(self.account.pk)
-        self.assertIsNone(allowance.limit)
-        self.assertIsNone(allowance.remaining)
-        self.assertTrue(allowance.can_create)
-
     def test_membership_reports_same_allowance_without_granting_viewer_creation(self):
         from apps.controlplane.models import AccountMembership
         from apps.controlplane.serializers import AccountMembershipSerializer
@@ -320,6 +310,24 @@ class ActiveProjectLimitTests(TestCase):
             "plan": "team", "active_projects": 1,
             "active_project_limit": 3, "remaining_project_slots": 2,
         })
+
+
+class CanonicalActiveProjectLimitTests(TestCase):
+    def setUp(self):
+        self.account = Account.objects.create(name="Canonical", slug="canonical-plan")
+        self.first = project_for(self.account, "first")
+
+    def test_paid_project_allowance_uses_builtin_plan_limit(self):
+        grant_test_team(self.account, self.first)
+        for i in range(5):
+            project_for(self.account, f"extra-{i}")
+        allowance = workspace_project_allowance(self.account.pk)
+        self.assertEqual(allowance.limit, 10)
+        self.assertEqual(allowance.remaining, 4)
+        self.assertTrue(allowance.can_create)
+        for i in range(5, 9):
+            project_for(self.account, f"extra-{i}")
+        self.assertFalse(can_add_project(self.account.pk))
 
 
 @override_settings(HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT=2)
