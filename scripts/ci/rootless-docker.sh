@@ -13,7 +13,7 @@ esac
 expected_event=push
 if [[ "$mode" == organization-ci ]]; then
   case "${GITHUB_REF:-}" in
-    refs/heads/backend-dev|refs/heads/fix/organization-lifecycle-20261211|refs/heads/fix/staging-ci-recovery-20261211) ;;
+    refs/heads/backend-dev|refs/heads/fix/organization-lifecycle-20261211|refs/heads/fix/staging-ci-recovery-20261211|refs/heads/fix/organization-postgres-dynamic-port-20261211) ;;
     *) echo "Refusing organization acceptance outside its trusted branches." >&2; exit 1 ;;
   esac
 fi
