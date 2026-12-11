@@ -32,14 +32,15 @@ const planContent = {
   },
 } as const;
 
-export function PlanFeatures({ code, showTeamRenewal = true }: {
+export function PlanFeatures({ code, showTeamRenewal = true, allowance }: {
   code: PlanCode;
   showTeamRenewal?: boolean;
+  allowance?: string | null;
 }) {
   const plan = planContent[code];
   return (
     <>
-      <p className="pricing-plan-allowance"><strong>{plan.allowance}</strong></p>
+      {allowance !== null && <p className="pricing-plan-allowance"><strong>{allowance ?? plan.allowance}</strong></p>}
       <p className="pricing-plan-terms">{plan.terms}</p>
       {"inherits" in plan ? <p className="pricing-plan-inherits"><strong>{plan.inherits}</strong></p> : null}
       <ul className="plan-feature-list" aria-label="Included features">

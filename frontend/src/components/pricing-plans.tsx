@@ -49,6 +49,7 @@ export function PricingPlans() {
 
   const catalog = offers.mode === "usd" ? offers.catalog : null;
   const legacy = offers.mode === "legacy";
+  const units = (count: number) => count.toLocaleString("en-US");
   return (
     <DisplayCurrencyProvider>
       <section className="section" id="pricing">
@@ -77,7 +78,7 @@ export function PricingPlans() {
               <p className="pricing-price">
                 {legacy ? <DisplayPrice amount={0} compact /> : <UsdAmount minor={0} />}
               </p>
-              <PlanFeatures code="free" />
+              <PlanFeatures code="free" allowance={catalog ? units(catalog.free.monthly_event_quota) + " event units / calendar month" : legacy ? undefined : null} />
               <a className="text-link pricing-plan-action" href="/login">
                 Start for free →
               </a>
@@ -90,7 +91,7 @@ export function PricingPlans() {
                   : legacy ? <><DisplayPrice amount={30} compact /> <small>/ bundle</small></>
                     : <small>See Billing</small>}
               </p>
-              <PlanFeatures code="flex" />
+              <PlanFeatures code="flex" allowance={catalog ? units(catalog.flex.credits_per_bundle) + " prepaid event credits" : legacy ? undefined : null} />
               <a className="text-link pricing-plan-action" href="/login">
                 Buy credits in your workspace →
               </a>
@@ -103,7 +104,7 @@ export function PricingPlans() {
                   : legacy ? <><DisplayPrice amount={99} compact /> <small>/ 30 days</small></>
                     : <small>See Billing</small>}
               </p>
-              <PlanFeatures code="team" showTeamRenewal={legacy} />
+              <PlanFeatures code="team" showTeamRenewal={legacy} allowance={catalog ? units(catalog.team.event_quota) + " event units / " + catalog.team.period_days + "-day period" : legacy ? undefined : null} />
               <a className="text-link pricing-plan-action" href="/login">
                 Get started with Team →
               </a>
