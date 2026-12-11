@@ -25,7 +25,7 @@ export default async function AlertsPage({
   searchParams,
 }: {
   params: Promise<{ projectId: string }>;
-  searchParams: Promise<{ issue?: string | string[] }>;
+  searchParams: Promise<{ issue?: string | string[]; tab?: string }>;
 }) {
   const { projectId } = await params;
   if (!/^[a-f0-9-]{36}$/i.test(projectId)) notFound();
@@ -67,7 +67,9 @@ export default async function AlertsPage({
   }
   // The optional recovery feature must not break existing failure alerts.
   // A 404 is the backend eligibility decision, not an implied disabled state.
-  const issueParam = (await searchParams).issue;
+  const {issue: issueParam, tab} = await searchParams;
+  const active = tab === "activity" ? "activity" : tab === "muted" ? "muted" : "settings";
+  const base = "/dashboard/projects/" + projectId + "/alerts";
   const issueId = alertIssueId(issueParam);
   const [recovery, activity, channel, issue, mutes] = await Promise.all([
     loadRecoveryAlerts(signal => djangoFetch(root + "recovery-alerts/", {signal}, token)),
@@ -82,25 +84,22 @@ export default async function AlertsPage({
     <div className="workspace-main delivery-alerts-page">
       <header className="workspace-heading">
         <div>
-          <Link
-            href={"/dashboard/projects/" + projectId}
-            className="workspace-back"
-          >
-            ← Overview
-          </Link>
-          <p className="kicker">PROJECT SETTINGS</p>
-          <h1>Delivery alerts</h1>
+          <p className="kicker">INSPECTOR</p>
+          <h1>Alerts</h1>
           <p>
-            Choose when to get notified and where alerts go.
+            Get notified when webhook delivery fails or recovers.
           </p>
         </div>
       </header>
+      <nav className="workspace-actions" aria-label="Alert sections">
+        {[["settings","Settings"],["activity","Activity"],["muted","Muted issues"]].map(([id,label]) => <Link key={id} href={base+"?tab="+id} aria-current={active===id?"page":undefined} className="workspace-button workspace-button-alt">{label}</Link>)}
+      </nav>
       {issueParam !== undefined && <div className="workspace-panels mb-4">
         {issueId ? <AlertIssueActions key={issueId} projectId={projectId} notificationId={issueId} initial={issueSnapshot} /> :
           <p role="status" className="muted">This alert link is invalid.</p>}
       </div>}
       <div className="workspace-panels">
-        <FailureAlertSettings
+        {active === "settings" && <FailureAlertSettings
           projectId={projectId}
           initial={alerts}
           recoveryKind={recovery.kind}
@@ -108,9 +107,11 @@ export default async function AlertsPage({
           channelSettings={channel?.status !== 404 && (
             <NotificationChannelSettings projectId={projectId} initial={parseChannelState(channel?.data)} />
           )}
-        />
-        {mutePage && <MutedAlertIssues projectId={projectId} initial={mutePage} />}
-        {activity?.status !== 404 && <NotificationActivityCard projectId={projectId} initial={parseNotificationActivity(activity?.data)} />}
+        />}
+        {active === "muted" && !mutePage && <p role="status">Muted issues are not available.</p>}
+        {active === "muted" && mutePage && <MutedAlertIssues projectId={projectId} initial={mutePage} />}
+        {active === "activity" && activity?.status === 404 && <p role="status">Notification history is not available.</p>}
+        {active === "activity" && activity?.status !== 404 && <NotificationActivityCard projectId={projectId} initial={parseNotificationActivity(activity?.data)} />}
       </div>
     </div>
   );
