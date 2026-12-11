@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
@@ -53,7 +54,13 @@ class UsdCheckoutCandidateTests(CheckoutFixture, TestCase):
     def test_live_public_usd_offers_make_no_provider_calls(self):
         self.client.force_authenticate(user=None)
         with (
-            patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}),
+            patch.dict("os.environ", {"BILLING_PLANS_JSON": json.dumps({
+                "flex": {"amount_minor": 3000, "currency": "GHS", "billing_kind": "credits",
+                         "credits_per_purchase": 25_000, "monthly_event_quota": None},
+                "team": {"amount_minor": 19900, "currency": "GHS", "billing_kind": "period",
+                         "credits_per_purchase": 0, "monthly_event_quota": 250_000},
+            })}),
+            self.settings(HOOKSTRIDE_FREE_PLAN={"code": "free", "monthly_event_quota": 50_000, "currency": "GHS"}),
             patch("apps.billing.usd_checkout_api.observed_rate") as rates,
             patch("apps.billing.usd_checkout_api._paystack") as provider,
         ):
@@ -64,8 +71,9 @@ class UsdCheckoutCandidateTests(CheckoutFixture, TestCase):
         self.assertEqual(response["Cache-Control"], "no-store")
         self.assertEqual(response.data, {
             "schema_version": 1, "list_currency": "USD", "settlement_currency": "GHS",
-            "flex": {"first_bundle_minor": 299, "additional_bundle_minor": 300},
-            "team": {"amount_minor": 1699, "period_days": 30},
+            "free": {"monthly_event_quota": 50_000},
+            "flex": {"first_bundle_minor": 299, "additional_bundle_minor": 300, "credits_per_bundle": 25_000},
+            "team": {"amount_minor": 1699, "period_days": 30, "event_quota": 250_000},
         })
         self.assertFalse(UsdCheckoutQuote.objects.exists())
         self.assertFalse(BillingRecord.objects.exists())

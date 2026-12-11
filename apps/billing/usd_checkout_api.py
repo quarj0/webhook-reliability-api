@@ -26,9 +26,7 @@ from .purchase_terms import TEAM_PERIOD_DAYS, snapshot_purchase_terms
 from .usd_fx import FX_ATTRIBUTION_URL, FX_NAME, observed_rate
 from .usd_pricing import (
     FLEX_ADDITIONAL_BUNDLE_USD_CENTS,
-    FLEX_FIRST_BUNDLE_USD_CENTS,
     FLEX_MAX_BUNDLES_PER_CHECKOUT,
-    TEAM_PERIOD_USD_CENTS,
     quote_offer,
     usd_offers,
 )
@@ -328,14 +326,25 @@ class PublicUsdOffersView(APIView):
             raise NotFound()
         if _guard() != "live":
             raise CheckoutUnavailable()
-        _catalog()
+        _, offers = _catalog()
+        free = settings.HOOKSTRIDE_FREE_PLAN.get("monthly_event_quota")
+        flex = _offer(offers, "flex", 1)
+        team = _offer(offers, "team", 1)
+        if type(free) is not int or not 1 <= free <= 2_147_483_647 or flex is None or team is None:
+            raise CheckoutUnavailable()
         return Response({
             "schema_version": 1,
             "list_currency": "USD",
             "settlement_currency": "GHS",
+            "free": {"monthly_event_quota": free},
             "flex": {
-                "first_bundle_minor": FLEX_FIRST_BUNDLE_USD_CENTS,
+                "first_bundle_minor": flex.list_amount_minor,
                 "additional_bundle_minor": FLEX_ADDITIONAL_BUNDLE_USD_CENTS,
+                "credits_per_bundle": flex.credits_per_purchase,
             },
-            "team": {"amount_minor": TEAM_PERIOD_USD_CENTS, "period_days": TEAM_PERIOD_DAYS},
+            "team": {
+                "amount_minor": team.list_amount_minor,
+                "period_days": TEAM_PERIOD_DAYS,
+                "event_quota": team.monthly_event_quota,
+            },
         })
