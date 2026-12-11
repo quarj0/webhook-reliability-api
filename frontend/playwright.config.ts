@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const port = process.env.HOOKSTRIDE_E2E_PORT === "3212" ? 3212 : 3211;
+const requestedPort = process.env.HOOKSTRIDE_E2E_PORT;
+const port = requestedPort === "3213" ? 3213 : requestedPort === "3212" ? 3212 : 3211;
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({

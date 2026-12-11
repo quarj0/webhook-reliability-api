@@ -83,12 +83,12 @@ function ProjectNotificationActivity({ projectId, initial }: Props) {
     {!data && recent && recent.length > 3 && <button type="button" className="workspace-button workspace-button-alt"
       disabled={busy} onClick={() => void refresh()}>{busy ? "Refreshing…" : "Refresh activity"}</button>}
     {recentUnavailable && <p className="muted" role="status">Recent delivery details could not be refreshed.</p>}
-    {data && recent ? <details className="delivery-alerts-details">
-      <summary>24-hour activity totals</summary>
+    {data && recent ? <section className="hs-alert-section">
+      <h3>24-hour activity totals</h3>
       {renderTotals()}
       {recent.length > 3 && <button type="button" className="workspace-button workspace-button-alt" disabled={busy}
         onClick={() => void refresh()}>{busy ? "Refreshing…" : "Refresh activity"}</button>}
-    </details> : data ? renderTotals() : !recent && <p role="status" className="workspace-muted">Activity is unavailable.</p>}
+    </section> : data ? renderTotals() : !recent && <p role="status" className="workspace-muted">Activity is unavailable.</p>}
     {stale && <p role="status" className="workspace-muted">Refresh failed. {data ? "Showing the previous totals." : "Try again later."}</p>}
   </section>;
 
@@ -104,9 +104,9 @@ function ProjectNotificationActivity({ projectId, initial }: Props) {
           </div>
         ))}
       </dl>
-      <details className="delivery-alerts-details"><summary>Breakdown by alert type</summary><div className="hs-notification-table"><table className="workspace-table"><thead><tr><th scope="col">Type</th>{statuses.map(s => <th scope="col" key={s}>{labels[s]}</th>)}</tr></thead>
-        <tbody>{(["failure","recovery"] as const).map(kind => <tr key={kind}><th scope="row">{kind === "failure" ? "Failure" : "Recovery"}</th>{statuses.map(s => <td key={s}>{data.by_kind[kind][s].toLocaleString()}</td>)}</tr>)}</tbody></table></div></details>
-      <details className="delivery-alerts-details"><summary>Hourly breakdown</summary><div className="hs-notification-table"><table className="workspace-table"><thead><tr><th scope="col">Hour</th>{statuses.map(s => <th scope="col" key={s}>{labels[s]}</th>)}</tr></thead><tbody>{data.hours.map(h => <tr key={h.start}><th scope="row">{new Date(h.start).toISOString().slice(5,16).replace("T"," ")}</th>{statuses.map(s => <td key={s}>{h.counts[s].toLocaleString()}</td>)}</tr>)}</tbody></table></div></details>
+      <section className="hs-alert-section"><h3>Breakdown by alert type</h3><div className="hs-notification-table"><table className="workspace-table"><thead><tr><th scope="col">Type</th>{statuses.map(s => <th scope="col" key={s}>{labels[s]}</th>)}</tr></thead>
+        <tbody>{(["failure","recovery"] as const).map(kind => <tr key={kind}><th scope="row">{kind === "failure" ? "Failure" : "Recovery"}</th>{statuses.map(s => <td key={s}>{data.by_kind[kind][s].toLocaleString()}</td>)}</tr>)}</tbody></table></div></section>
+      <section className="hs-alert-section"><h3>Hourly breakdown</h3><div className="hs-notification-table"><table className="workspace-table"><thead><tr><th scope="col">Hour</th>{statuses.map(s => <th scope="col" key={s}>{labels[s]}</th>)}</tr></thead><tbody>{data.hours.map(h => <tr key={h.start}><th scope="row">{new Date(h.start).toISOString().slice(5,16).replace("T"," ")}</th>{statuses.map(s => <td key={s}>{h.counts[s].toLocaleString()}</td>)}</tr>)}</tbody></table></div></section>
     </>;
   }
 }
