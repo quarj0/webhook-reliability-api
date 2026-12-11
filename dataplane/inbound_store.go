@@ -36,6 +36,20 @@ func (s postgresStore) acceptInbound(ctx context.Context, source inboundSource, 
 			return result, err
 		}
 	}
+	if source.activation != "" {
+		// Ownership may have changed between source lookup and delivery acceptance.
+		var current bool
+		err := tx.QueryRow(ctx, `
+			SELECT true FROM hookstride_data.managed_inbound_authority
+			WHERE project_id = $1 AND activation_id = $2 AND expires_at > clock_timestamp()
+			FOR SHARE`, source.Project, source.activation).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return result, errDestination
+		}
+		if err != nil {
+			return result, err
+		}
+	}
 	result.Type = msg.Type
 	result.Routed = len(msg.Destinations)
 	err = tx.QueryRow(ctx, `INSERT INTO hookstride_data.inbound_receipts(project_id,source_id,external_id,fingerprint,routed)
