@@ -6,6 +6,9 @@ import { djangoFetch } from "@/lib/backend";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { sessionToken } from "@/lib/session";
 import type { ApiKey, Project, Usage } from "@/lib/types";
+import { ProjectGeneralSettings } from "@/components/project-general-settings";
+import { TeamManager } from "@/components/team-manager";
+import type { TeamResponse } from "@/lib/console-entities";
 import { KeyManager } from "@/components/key-manager";
 import { DeleteProject } from "@/components/delete-project";
 import { parseActiveApiKeyLimit } from "@/lib/api-key-capacity";
@@ -58,6 +61,7 @@ export default async function ProjectSettings({ params, searchParams }: {
       return Array.isArray(rows) ? { rows: rows as ApiKey[], limit: parseActiveApiKeyLimit(result.headers.get("X-Hookstride-Active-Api-Key-Limit")), observedAt: Date.now() } : null;
     },
   ) : null;
+  const team = active === "access" && canManageTeam ? await boundedBackendRead<TeamResponse>(signal => djangoFetch("/control/v1/workspaces/" + project.account_id + "/team/", {signal}, token), result => result.json()) : null;
   const usage = active === "usage" ? await boundedBackendRead<Usage>(
     signal => djangoFetch(root + "usage/", { signal }, token), result => result.json(),
   ) : null;
@@ -84,6 +88,7 @@ export default async function ProjectSettings({ params, searchParams }: {
         <h2 id="project-settings-section">{tabs.find(item => item.id === active)?.label}</h2>
         {active === "general" && (
           <>
+            {canManageTeam && <ProjectGeneralSettings key={project.name + ":" + project.slug} id={project.id} name={project.name} slug={project.slug}/>}
             <dl className={styles.details}>
               <dt>Project</dt><dd>{project.name}</dd>
               <dt>Workspace</dt><dd>{project.account_name}</dd>
@@ -96,7 +101,8 @@ export default async function ProjectSettings({ params, searchParams }: {
         {active === "access" && (
           <>
             <p>Your role: <strong>{typeof role === "string" && role ? role : "Not reported"}</strong></p>
-            {canManageTeam && <Link className="text-link" href={base + "/team"}>Manage team access →</Link>}
+            <p>Project access follows workspace membership and roles. Changes here apply to the workspace’s projects.</p>
+            {canManageTeam && (team?.data ? <TeamManager initial={team.data}/> : <p role="alert">Access management is temporarily unavailable.</p>)}
           </>
         )}
         {active === "usage" && (
