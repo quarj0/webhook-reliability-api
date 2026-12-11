@@ -14,7 +14,7 @@ export function FirstWebhook({ projectId }: { projectId: string }) {
           <summary>Send a webhook</summary>
           <ol>
             <li><Link href={root + "/destinations#first-destination"}>Add a destination</Link> with an HTTPS receiver you control.</li>
-            <li><Link href={root + "#keys"}>Create a project API key</Link> and keep it in your backend.</li>
+            <li><Link href={root + "/settings?tab=keys"}>Open your project API keys</Link> and keep it in your backend.</li>
             <li>If destination setup offers a signed test, use it with your test receiver. Otherwise, follow the <Link href="/docs#quickstart">send-event quickstart</Link> with a small test payload and your destination ID.</li>
           </ol>
           <p><Link href={root + "/events"}>Check delivery logs</Link>. An accepted event is queued, not delivered. If it’s still pending, check the attempt history and next retry. If it failed, check the receiver’s status and response.</p>
