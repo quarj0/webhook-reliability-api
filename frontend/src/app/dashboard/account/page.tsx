@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import AuthenticatorPanel from "@/components/security-panel";
+import ControlTokenPanel from "@/components/control-token-panel";
 import { AccountDeletion } from "@/components/account-deletion";
 import { djangoFetch } from "@/lib/backend";
 import { dashboardProfile } from "@/lib/dashboard-data";
@@ -8,7 +10,10 @@ import { sessionToken } from "@/lib/session";
 
 export const metadata = { title: "Account settings" };
 
-export default async function AccountSettingsPage() {
+export default async function AccountSettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; project?: string }> }) {
+  const { tab, project } = await searchParams;
+  const active = tab === "security" || tab === "tokens" ? tab : "general";
+  const tabs = [{id:"general",label:"General"}, {id:"security",label:"Security"}, {id:"tokens",label:"Control tokens"}];
   const token = await sessionToken();
   if (!token) redirect("/login");
   const [profile, response] = await Promise.all([
@@ -28,6 +33,10 @@ export default async function AccountSettingsPage() {
       <header className="workspace-heading">
         <h1>Account settings</h1>
       </header>
+      <nav className="workspace-actions" aria-label="Account settings tabs">
+        {tabs.map(item => <Link key={item.id} aria-current={active === item.id ? "page" : undefined} className="workspace-button workspace-button-alt" href={"/dashboard/account?tab=" + item.id + (project ? "&project=" + encodeURIComponent(project) : "")}>{item.label}</Link>)}
+      </nav>
+      {active === "security" ? <AuthenticatorPanel /> : active === "tokens" ? <ControlTokenPanel /> : <>
       <section className="workspace-card" aria-labelledby="account-profile">
         <h2 id="account-profile">Profile and access</h2>
         {profile?.data?.email && (
@@ -35,20 +44,7 @@ export default async function AccountSettingsPage() {
             Signed in as <strong>{profile.data.email}</strong>
           </p>
         )}
-        <div className="workspace-actions">
-          <Link
-            className="workspace-button workspace-button-alt"
-            href="/dashboard/security"
-          >
-            Authenticator
-          </Link>
-          <Link
-            className="workspace-button workspace-button-alt"
-            href="/dashboard/control-token"
-          >
-            Control tokens
-          </Link>
-        </div>
+
       </section>
       <section className="workspace-card" aria-labelledby="delete-account">
         <h2 id="delete-account">Delete account</h2>
@@ -76,6 +72,7 @@ export default async function AccountSettingsPage() {
           </p>
         )}
       </section>
+      </>}
     </div>
   );
 }
