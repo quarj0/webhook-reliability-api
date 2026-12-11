@@ -2,101 +2,136 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { isDeliveryID, parseEventPage } from "@/lib/activity-read";
+import { ReplayButton } from "@/components/replay-button";
 import { djangoFetch } from "@/lib/backend";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
-import { groupProjectIssues, issueWindowStart } from "@/lib/project-issues";
+import { guidanceForDelivery } from "@/lib/delivery-diagnostics";
+import { groupProjectIssues } from "@/lib/project-issues";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
 import styles from "./issues.module.css";
 
 export const metadata = { title: "Issues" };
 const sampleSize = 100;
+const maxPages = 5;
 const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
+type Query = { days?: string; q?: string; sort?: string; endpoint?: string };
 
-export default async function IssuesPage({ params }: { params: Promise<{ projectId: string }> }) {
-  const { projectId } = await params;
+export default async function IssuesPage({ params, searchParams }: {
+  params: Promise<{ projectId: string }>;
+  searchParams: Promise<Query>;
+}) {
+  const [{ projectId }, query] = await Promise.all([params, searchParams]);
   if (!isDeliveryID(projectId)) notFound();
   const token = await sessionToken();
   if (!token) redirect("/login");
   const backend = "/control/v1/projects/" + projectId + "/";
   const base = "/dashboard/projects/" + projectId;
+  const days = query.days === "1" ? 1 : query.days === "30" ? 30 : 7;
+  const search = typeof query.q === "string" ? query.q.trim().slice(0, 160) : "";
+  const sort = query.sort === "impact" ? "impact" : "recent";
+  const endpoint = isDeliveryID(query.endpoint) ? query.endpoint : "";
   const now = new Date();
   const filter = new URLSearchParams({
     status: "failed",
-    from_date: issueWindowStart(now),
+    from_date: new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10),
     to_date: now.toISOString().slice(0, 10),
   });
-  const fetchFilter = new URLSearchParams(filter);
-  fetchFilter.set("page_size", String(sampleSize));
+  if (endpoint) filter.set("endpoint", endpoint);
+  const fetchPage = (number: number) => {
+    const fetchFilter = new URLSearchParams(filter);
+    fetchFilter.set("page_size", String(sampleSize));
+    fetchFilter.set("page", String(number));
+    return boundedBackendRead(signal => djangoFetch(backend + "events/?" + fetchFilter, { signal }, token),
+      async response => parseEventPage(await response.json()), 5000);
+  };
   const [projectResponse, failureResponse] = await Promise.all([
     boundedBackendRead<Project>(signal => djangoFetch(backend, { signal }, token), response => response.json()),
-    boundedBackendRead(signal => djangoFetch(backend + "events/?" + fetchFilter, { signal }, token),
-      async response => parseEventPage(await response.json())),
+    fetchPage(1),
   ]);
   if (projectResponse?.status === 401 || failureResponse?.status === 401) redirect("/login");
   if (projectResponse?.status === 404) notFound();
   const forbidden = projectResponse?.status === 403 || failureResponse?.status === 403;
   const project = projectResponse?.data;
   const page = failureResponse?.data;
-  const issues = typeof project?.id === "string" && project.id.toLowerCase() === projectId.toLowerCase() && typeof project.name === "string" && page &&
-      !(page.count > 0 && page.results.length === 0) ? groupProjectIssues(page.results) : null;
-
+  const authorized = !forbidden && typeof project?.id === "string" && project.id.toLowerCase() === projectId.toLowerCase() && typeof project.name === "string";
+  const additional = authorized && page?.next ? await Promise.all(
+    Array.from({length: Math.min(maxPages, Math.ceil(page.count / sampleSize)) - 1}, (_, i) => fetchPage(i + 2)),
+  ) : [];
+  if (additional.some(result => result?.status === 401)) redirect("/login");
+  if (additional.some(result => result?.status === 403)) return <p role="alert">You don’t have access to this delivery history.</p>;
+  const events = [...new Map([...(page?.results ?? []), ...additional.flatMap(result => result?.data?.results ?? [])].map(event => [event.id, event])).values()];
+  const issues = authorized && page && !(page.count > 0 && page.results.length === 0) ? groupProjectIssues(events) : null;
+  const partial = Boolean(page && (events.length < page.count || additional.some(result => !result?.data)));
+  const destinations = new Set(issues?.map(issue => issue.endpoint));
+  const visible = (issues ?? []).filter(issue => !search || (issue.destination + " " + issue.error).toLowerCase().includes(search.toLowerCase()));
+  if (sort === "impact") visible.sort((a,b) => b.occurrences - a.occurrences || Date.parse(b.latestAt) - Date.parse(a.latestAt));
+  const canReplay = ["owner","admin","developer"].includes(project?.role ?? "");
+  const issueURL = base + "/issues";
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
         <div>
           <p className="kicker">INSPECTOR</p>
           <h1>Issues</h1>
-          <p>Find recurring delivery failures, identify the affected destination and inspect the latest failed event.</p>
+          <p>Investigate recurring failures, fix the receiver, then replay affected events.</p>
         </div>
-        {!forbidden && typeof project?.id === "string" && project.id.toLowerCase() === projectId.toLowerCase() && (
-          <Link className="workspace-button workspace-button-alt" href={base + "/events?" + filter}>
-            All failed deliveries
-          </Link>
-        )}
+        {authorized && <div className="workspace-actions">
+          <Link className="workspace-button workspace-button-alt" href={base + "/events?" + filter}>All failed deliveries</Link>
+          <Link className="workspace-button workspace-button-alt" href={issueURL + "?" + new URLSearchParams({days:String(days),q:search,sort,endpoint})}>Refresh</Link>
+        </div>}
       </header>
       {forbidden ? <p role="alert">You don’t have access to this delivery history.</p> :
-        !issues || !page ? (
-          <section className="workspace-card">
-            <p role="alert">Issues are temporarily unavailable.</p>
-            <Link className="text-link" href={base + "/issues"}>Retry issues →</Link>
-          </section>
-        ) : issues.length === 0 ? (
-          <section className="workspace-card">
-            <h2>No issues in the last 7 days</h2>
-            <p>No terminal delivery failures were found. Pending deliveries and retries are tracked in Delivery logs.</p>
-            <Link className="text-link" href={base + "/events"}>Open delivery logs →</Link>
-          </section>
-        ) : (
+        !issues || !page ? <section className="workspace-card"><p role="alert">Issues are temporarily unavailable.</p><Link href={issueURL}>Retry issues →</Link></section> : <>
+          <div className={styles.summary}>
+            <section className="workspace-card"><span>Failed deliveries</span><strong>{page.count.toLocaleString()}</strong></section>
+            <section className="workspace-card"><span>Failure groups{partial ? " (sample)" : ""}</span><strong>{issues.length.toLocaleString()}</strong></section>
+            <section className="workspace-card"><span>Affected destinations{partial ? " (sample)" : ""}</span><strong>{destinations.size.toLocaleString()}</strong></section>
+          </div>
           <section className="workspace-card" aria-labelledby="issue-groups-heading">
-            <h2 id="issue-groups-heading">Delivery issues · last 7 days (UTC)</h2>
+            <h2 id="issue-groups-heading">Delivery issues</h2>
+            <form action={issueURL} method="get" className={styles.filters}>
+              <label className="workspace-field">Period<select name="days" defaultValue={String(days)}><option value="1">Today (UTC)</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label>
+              <label className="workspace-field">Search failures<input name="q" defaultValue={search} maxLength={160} placeholder="Destination or error"/></label>
+              <label className="workspace-field">Sort by<select name="sort" defaultValue={sort}><option value="recent">Most recent</option><option value="impact">Most failed deliveries</option></select></label>
+              {endpoint && <input type="hidden" name="endpoint" value={endpoint}/>}
+              <button className="workspace-button">Apply filters</button>
+              <Link href={issueURL}>Clear</Link>
+            </form>
             <p className="workspace-muted">
-              {page.count > page.results.length || page.next
-                ? `Grouping the ${page.results.length} most recent of ${page.count} failed deliveries. Group counts are for this sample.`
-                : `Grouping ${page.results.length} failed deliveries in this period.`}
+              {partial ? `Grouping ${events.length} recent failed deliveries out of ${page.count}. Counts and search results reflect the available sample (up to 500).` : `Grouping ${events.length} failed deliveries in this period.`}
+              {" "}Historical failures remain visible after a successful replay; this is not a live incident-resolution tracker.
             </p>
-            <ul className={styles.list}>
-              {issues.map(issue => {
+            {endpoint && <p>Filtered by destination. <Link href={issueURL}>Show all destinations</Link></p>}
+            {visible.length === 0 ? <div className="empty-state"><h3>{issues.length ? "No matching issues" : "No issues in this period"}</h3><p>{issues.length ? "Try a different search." : "No terminal delivery failures were found. Pending deliveries and retries are tracked in Delivery logs."}</p></div> : <ul className={styles.list}>
+              {visible.map(issue => {
                 const destinationFilter = new URLSearchParams(filter);
                 destinationFilter.set("endpoint", issue.endpoint);
-                return (
-                  <li key={issue.id} className={styles.issue}>
-                    <div className={styles.description}>
-                      <h3>{issue.destination || "Unnamed destination"}</h3>
-                      <p>{issue.error.length > 240 ? issue.error.slice(0, 237) + "…" : issue.error}</p>
-                      <small>{issue.occurrences} {issue.occurrences === 1 ? "delivery" : "deliveries"} · Last seen{" "}
-                        <time dateTime={issue.latestAt}>{dateTime.format(new Date(issue.latestAt))} UTC</time></small>
-                    </div>
-                    <div className={styles.actions}>
-                      <Link className="text-link" href={base + "/events/" + issue.id}>View failed event</Link>
-                      <Link className="text-link" href={base + "/events?" + destinationFilter}>All destination failures</Link>
-                    </div>
-                  </li>
-                );
+                const groupEvents = events.filter(event => event.endpoint === issue.endpoint && (event.last_error.trim().replace(/\s+/g, " ") || "No error details recorded") === issue.error).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+                const first = groupEvents.at(-1)?.created_at ?? issue.latestAt;
+                const statusMatch = /\bHTTP\s+(?:status\s+)?([345]\d{2})\b/i.exec(issue.error);
+                const guidance = guidanceForDelivery("failed", statusMatch ? Number(statusMatch[1]) : null, false);
+                return <li key={issue.id} className={styles.issue}>
+                  <div className={styles.description}>
+                    <h3>{issue.destination || "Unnamed destination"}</h3>
+                    <p>{issue.error}</p>
+                    <small>{issue.occurrences} failed {issue.occurrences === 1 ? "delivery" : "deliveries"} · First in sample {dateTime.format(new Date(first))} UTC · Latest {dateTime.format(new Date(issue.latestAt))} UTC</small>
+                    <details className={styles.detail}>
+                      <summary>Investigate {issue.occurrences} affected {issue.occurrences === 1 ? "event" : "events"}</summary>
+                      <p><strong>{guidance.title}</strong> — {guidance.detail}</p>
+                      <div className={styles.eventRows}>{groupEvents.map(event => <div key={event.id} className={styles.eventRow}><div><Link href={base + "/events/" + event.id}>{event.event_type}</Link><small>{dateTime.format(new Date(event.created_at))} UTC · {event.attempt_count} attempts</small></div>{canReplay && <ReplayButton projectId={projectId} eventId={event.id}/>}</div>)}</div>
+                    </details>
+                  </div>
+                  <div className={styles.actions}>
+                    <Link className="text-link" href={base + "/events/" + issue.id}>Inspect latest</Link>
+                    <Link className="text-link" href={base + "/events?" + destinationFilter}>Destination failures</Link>
+                    <Link className="text-link" href={issueURL + "?" + new URLSearchParams({days:String(days),endpoint:issue.endpoint,sort})}>Filter destination</Link>
+                  </div>
+                </li>;
               })}
-            </ul>
+            </ul>}
           </section>
-        )}
+        </>}
     </div>
   );
 }
