@@ -40,7 +40,7 @@ export function CreateWorkspace({ initial = false }: { initial?: boolean } = {})
           requestId.current = null;
           setUncertain(false);
           setError(
-            code === "FREE_WORKSPACE_LIMIT" ? "You can create up to two active Free workspaces." :
+            code === "WORKSPACE_LIMIT" ? "You already own a workspace. Delete it before creating another." :
             code === "WORKSPACE_CREATION_LIMIT" ? "You’ve reached the workspace creation limit for the past 30 days." :
             status === 401 || status === 403 ? "Sign in again to create a workspace." :
             status === 429 ? "Too many requests. Try again shortly." :
