@@ -33,13 +33,29 @@ def test_restore_both_pre_erasure_snapshots(settings):
     assert re.fullmatch(r"[0-9a-f]{64}", container)
     assert os.getenv("GITHUB_ACTIONS") == "true"
     source = urlsplit(os.environ["DATABASE_URL"])
-    assert (source.hostname, source.port, source.username, source.password, source.path) == (
-        "127.0.0.1", 5432, "ci", "synthetic-erasure-ci-only", "/hookstride_ci",
+    assert (source.hostname, source.username, source.password, source.path) == (
+        "127.0.0.1", "ci", "synthetic-erasure-ci-only", "/hookstride_ci",
     )
+    # For the self-hosted fixture, prove the port is the actual binding of
+    # the disposable container on the private rootless daemon. Preserve
+    # the fixed-port guard on the GitHub-hosted service-container lane.
+    if os.getenv("DOCKER_HOST"):
+        socket = os.environ["DOCKER_HOST"]
+        assert re.fullmatch(r"unix:///tmp/hsd\.[A-Za-z0-9]+/run/docker\.sock", socket)
+        assert socket == f'unix://{os.environ["XDG_RUNTIME_DIR"]}/docker.sock'
+        assert source.port is not None and 1 <= source.port <= 65535
+        binding = subprocess.check_output(
+            ["docker", "-H", socket, "port", container, "5432/tcp"],
+            text=True, timeout=10,
+        ).strip()
+        assert binding == f"127.0.0.1:{source.port}"
+    else:
+        assert source.port == 5432
     assert connection.vendor == "postgresql"
     assert connection.settings_dict["NAME"] == DJANGO_DB
     assert connection.settings_dict["HOST"] == "127.0.0.1"
     assert connection.settings_dict["USER"] == "ci"
+    assert int(connection.settings_dict["PORT"]) == source.port
 
     def dsn(name):
         assert name in {GO_DB, JOURNAL_DB}

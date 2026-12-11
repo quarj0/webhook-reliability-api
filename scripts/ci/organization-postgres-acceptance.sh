@@ -22,13 +22,15 @@ stop_fixture() {
   go_load_db=""
 }
 
-# Account-erasure snapshot rehearsal explicitly requires this loopback port.
-# Docker must acquire the binding successfully; never fall back to another DB.
-start_fixture postgres:18 ci synthetic-erasure-ci-only hookstride_ci 127.0.0.1:5432:5432
-[[ "$(docker -H "$DOCKER_HOST" port "$go_load_db" 5432/tcp)" == 127.0.0.1:5432 ]]
-export DJANGO_DEBUG=1
-export DATABASE_URL=postgresql://ci:synthetic-erasure-ci-only@127.0.0.1:5432/hookstride_ci
-export HOOKSTRIDE_ERASURE_TEST_DATABASE_URL=postgresql://ci:synthetic-erasure-ci-only@127.0.0.1:5432/hookstride_erasure_test
+# Allocate an ephemeral loopback port in the verified private daemon.
+# Never fall back to a host or production database.
+start_fixture postgres:18 ci synthetic-erasure-ci-only hookstride_ci 127.0.0.1::5432
+binding="$(docker -H "$DOCKER_HOST" port "$go_load_db" 5432/tcp)"
+[[ "$binding" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+export DJANGO_DEBUG=1 HOOKSTRIDE_API_DEV=0 CACHE_URL=""
+unset POSTGRES_HOST POSTGRES_CONNECT_HOSTADDR POSTGRES_CONNECT_PORT
+export DATABASE_URL="postgresql://ci:synthetic-erasure-ci-only@$binding/hookstride_ci"
+export HOOKSTRIDE_ERASURE_TEST_DATABASE_URL="postgresql://ci:synthetic-erasure-ci-only@$binding/hookstride_erasure_test"
 uv run python -c 'import os, psycopg; c=psycopg.connect(os.environ["DATABASE_URL"], autocommit=True); c.execute("CREATE DATABASE hookstride_erasure_test"); c.close()'
 uv run pytest -q -rs tests/test_account_erasure.py tests/test_automatic_payment_reconciliation.py tests/test_provider_payment_status.py tests/test_paystack_refunds.py tests/test_hookstride_billing.py
 uv run python -c 'import os, psycopg; c=psycopg.connect(os.environ["DATABASE_URL"], autocommit=True); c.execute("CREATE DATABASE hookstride_erasure_restore_go"); c.execute("CREATE DATABASE hookstride_erasure_restore_journal"); c.close()'
@@ -37,9 +39,10 @@ stop_fixture
 unset HOOKSTRIDE_ERASURE_TEST_DATABASE_URL
 
 # Resource capacity tests use their own disposable database and original credentials.
-start_fixture postgres:18 ci synthetic-resource-only hookstride_ci 127.0.0.1:5432:5432
-[[ "$(docker -H "$DOCKER_HOST" port "$go_load_db" 5432/tcp)" == 127.0.0.1:5432 ]]
-export DATABASE_URL=postgresql://ci:synthetic-resource-only@127.0.0.1:5432/hookstride_ci
+start_fixture postgres:18 ci synthetic-resource-only hookstride_ci 127.0.0.1::5432
+binding="$(docker -H "$DOCKER_HOST" port "$go_load_db" 5432/tcp)"
+[[ "$binding" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+export DATABASE_URL="postgresql://ci:synthetic-resource-only@$binding/hookstride_ci"
 uv run python manage.py makemigrations --check --dry-run
 uv run pytest -q -rs tests/test_api_key_capacity.py tests/test_destination_management_api.py tests/test_tasks.py tests/test_hookstride_billing.py tests/test_workspace_creation.py tests/test_bulk_replay.py tests/test_go_project_sync.py
 stop_fixture
