@@ -31,7 +31,7 @@ BEFORE INSERT OR UPDATE OF events_ingested, project_id ON webhooks_usagemonthly
 FOR EACH ROW EXECUTE FUNCTION hookstride_django_admission_guard();
 
 CREATE FUNCTION hookstride_django_admission_epoch_guard() RETURNS trigger
-LANGUAGE plpgsql AS $
+LANGUAGE plpgsql AS $epoch_guard$
 BEGIN
     IF OLD.django_admission_epoch IS NOT NULL AND
        NEW.django_admission_epoch IS DISTINCT FROM OLD.django_admission_epoch THEN
@@ -39,7 +39,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$;
+$epoch_guard$;
 
 CREATE TRIGGER hookstride_django_admission_epoch_guard
 BEFORE UPDATE OF django_admission_epoch ON webhooks_project
