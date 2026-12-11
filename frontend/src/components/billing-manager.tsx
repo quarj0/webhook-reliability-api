@@ -36,6 +36,7 @@ const featureLabels = {
   slack_alerts: "Slack alerts",
   paid_notification_credits: "Notification credit purchases",
   custom_webhook_alerts: "Custom webhook alerts",
+  bulk_replay: "Bulk replay",
   advanced_recovery: "Advanced delivery recovery",
   advanced_analytics: "30-day delivery analytics",
 };
@@ -89,6 +90,7 @@ function BillingManagerContent({
     display: paymentHistoryDisplay(record.amount_minor, record.currency, currency, rates),
   }));
   const hasConvertedPayments = paymentHistory.some(({ display }) => display.estimated);
+  const [billingTab, setBillingTab] = useState<"overview"|"plans"|"history">(reference ? "history" : "overview");
   const [busy, setBusy] = useState(false);
   const [quoteStale, setQuoteStale] = useState(false);
   const quoteVerified = initial.plan_quote_verification === true;
@@ -357,7 +359,8 @@ function BillingManagerContent({
   const returnMessage = paymentReturnMessage(returnedStatus);
   return (
     <div className="workspace-panels">
-      {notificationCredits && (notificationCredits.paid_admission_available || notificationCredits.balance > 0) && (
+      <nav aria-label="Billing sections" className="workspace-actions">{([["overview","Overview"],["plans","Plans & credits"],["history","Payment history"]] as const).map(([id,label])=><button type="button" key={id} aria-pressed={billingTab===id} className={"workspace-button"+(billingTab===id?"":" workspace-button-alt")} onClick={()=>setBillingTab(id)}>{label}</button>)}</nav>
+      {billingTab === "plans" && notificationCredits && (notificationCredits.paid_admission_available || notificationCredits.balance > 0) && (
         <section className="workspace-card" aria-labelledby="notification-credit-heading">
           <div className="workspace-card-head"><div><h2 id="notification-credit-heading">Notification credits</h2>
             <p>Separate workspace balance for opted-in extra notifications. Event credits and plan renewals are unaffected.</p></div></div>
@@ -385,12 +388,13 @@ function BillingManagerContent({
         </section>
       )}
       <section
+        hidden={billingTab !== "overview"}
         className="workspace-card"
         aria-labelledby="current-plan-heading"
       >
         <div className="workspace-card-head">
           <div>
-            <h2 id="current-plan-heading">Project purchase plan: {title(planCode)}</h2>
+            <h2 id="current-plan-heading">Current plan: {title(allowance?.effective_plan ?? planCode)}</h2>
           </div>
           <span className="workspace-badge">{title(subscription.status)}</span>
         </div>
@@ -416,7 +420,7 @@ function BillingManagerContent({
           </p>
         )}
       </section>
-      {workspaceTeam && workspaceRenewalPanel && (
+      {billingTab === "overview" && workspaceTeam && workspaceRenewalPanel && (
         <section className="workspace-card" aria-labelledby="workspace-team-renewal-heading">
           <div className="workspace-card-head">
             <div>
@@ -443,7 +447,7 @@ function BillingManagerContent({
           </div>
         </section>
       )}
-      {!workspaceRenewalPanel && (planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
+      {billingTab === "overview" && !workspaceRenewalPanel && (planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
         <section className="workspace-card" aria-labelledby="renewal-heading">
           <div className="workspace-card-head">
             <div>
@@ -467,7 +471,7 @@ function BillingManagerContent({
           </div>
         </section>
       )}
-      <section className="workspace-card" aria-labelledby="workspace-allowance-heading">
+      <section hidden={billingTab !== "overview"} className="workspace-card" aria-labelledby="workspace-allowance-heading">
         <div className="workspace-card-head">
           <h2 id="workspace-allowance-heading">Workspace allowance</h2>
           {allowance && <span className="workspace-badge">{title(allowance.effective_plan)}</span>}
@@ -525,7 +529,7 @@ function BillingManagerContent({
           </>
         ) : <p>Workspace allowance is unavailable. Check the project overview.</p>}
       </section>
-      {planFeatures && (
+      {billingTab === "plans" && planFeatures && (
         <section className="workspace-card" aria-labelledby="plan-access-heading">
           <h2 id="plan-access-heading">Features on your {title(planFeatures.plan)} plan</h2>
           <dl>
@@ -545,7 +549,8 @@ function BillingManagerContent({
           <ResourceLimits catalog={initial.resource_limits} plan={planFeatures.plan} />
         </section>
       )}
-      <section className="workspace-card" aria-labelledby="plan-heading">
+      {billingTab === "overview" && <div className="workspace-actions"><button type="button" className="workspace-button" onClick={()=>setBillingTab("plans")}>{activeTeam?"Manage plan":"Upgrade or buy credits"}</button></div>}
+      <section hidden={billingTab !== "plans"} className="workspace-card" aria-labelledby="plan-heading">
         <div className="workspace-card-head">
           <h2 id="plan-heading">{activeTeam ? "Your plan" : "Upgrade"}</h2>
         </div>
@@ -659,7 +664,7 @@ function BillingManagerContent({
           <Link href="/terms" className="underline">Terms of Service</Link>.
         </p>
       </section>
-      {(initial.refunds ?? []).length > 0 && (
+      {billingTab === "history" && (initial.refunds ?? []).length > 0 && (
         <section className="workspace-card" aria-labelledby="refund-heading">
           <div className="workspace-card-head">
             <div>
@@ -719,7 +724,7 @@ function BillingManagerContent({
           </div>
         </section>
       )}
-      <section className="workspace-card" aria-labelledby="history-heading">
+      <section hidden={billingTab !== "history"} className="workspace-card" aria-labelledby="history-heading">
         <div className="workspace-card-head">
           <div>
             <h2 id="history-heading">Payment history</h2>

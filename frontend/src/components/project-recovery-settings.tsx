@@ -1,6 +1,5 @@
 "use client";
 import {useState,useRef} from "react";
-import {useRouter} from "next/navigation";
 import Link from "next/link";
 
 export type RecoverySettings = {
@@ -10,7 +9,6 @@ export type RecoverySettings = {
 };
 
 export function ProjectRecoverySettings({projectId,initial,canManage,destinationId}:{projectId:string;initial:RecoverySettings;canManage:boolean;destinationId?:string}) {
-  const router=useRouter();
   const [busy,setBusy]=useState(false);
   const [uncertain,setUncertain]=useState(false);
   const [message,setMessage]=useState("");
