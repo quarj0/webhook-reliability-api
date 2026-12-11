@@ -33,3 +33,35 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .75rem;
+  margin-block: 1rem;
+}
+.summary section { display: grid; gap: .35rem; }
+.summary strong { font-size: 1.65rem; }
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .75rem;
+  margin-block: 1rem;
+}
+.filters label { flex: 1 1 10rem; }
+.detail { margin-top: .65rem; }
+.detail summary { cursor: pointer; font-weight: 600; }
+.eventRows { display: grid; gap: .5rem; }
+.eventRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .5rem;
+  border-block-start: 1px solid var(--border, currentColor);
+  padding-block: .5rem;
+}
+.eventRow small { display: block; }
+@media (max-width: 620px) {
+  .summary { grid-template-columns: minmax(0, 1fr); }
+}
