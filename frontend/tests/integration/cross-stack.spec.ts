@@ -1272,31 +1272,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await switcher.getByRole("link", { name: "All workspaces" }).click();
   await expect(settings).toHaveCount(0);
 
-  // Keep this UI test independent of backend-dev deployment ordering.
-  // The real creation and isolation contract is covered in Django.
-  const requests: Array<{ name: string; request_id: string }> = [];
-  await page.route("**/api/control/workspaces", async route => {
-    requests.push(route.request().postDataJSON());
-    if (requests.length === 1) {
-      await route.abort();
-    } else {
-      await route.fulfill({
-        status: 403, json: { code: "FREE_WORKSPACE_LIMIT" },
-      });
-    }
-  });
-  await optionalWorkspace.getByText("Create another workspace", { exact: true }).click();
-  await expect(page.getByText(/Your workspace starts on Free and includes a starter project named Default/)).toBeVisible();
-  await page.getByRole("textbox", { name: "Workspace name" }).fill("Isolated test");
-  await page.getByRole("button", { name: "Create workspace", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Retry creation" })).toBeEnabled();
-  await page.getByRole("button", { name: "Retry creation" }).click();
-  await expect(page.getByText("You can create up to two active Free workspaces.")).toBeVisible();
-  expect(requests).toHaveLength(2);
-  expect(requests[0].name).toBe("Isolated test");
-  expect(requests[0].request_id).toMatch(/^[a-f0-9-]{36}$/);
-  expect(requests[1]).toEqual(requests[0]);
-  await page.unroute("**/api/control/workspaces");
+  // Existing accounts must not see another workspace creation form.
+  await expect(page.getByRole("button", { name: "Create workspace", exact: true })).toHaveCount(0);
 
   // Even an authenticated, existing cookie must fail when its ciphertext
   // has been modified. The server must not accept the raw or tampered value.
@@ -1315,6 +1292,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     await expect(
       page.getByRole("heading", { name: "Delete account" }),
     ).toBeVisible();
+    page.once("dialog", dialog => dialog.accept());
     await page.getByRole("button", { name: "Email a deletion link" }).click();
     await expect(page.getByRole("status")).toContainText("Check your email");
     const deletionLink = (
