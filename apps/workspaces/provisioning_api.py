@@ -2,11 +2,9 @@
 
 import uuid
 from datetime import timedelta
-from itertools import islice
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from django.utils.text import slugify
 from drf_spectacular.types import OpenApiTypes
@@ -15,7 +13,6 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from apps.billing.workspace_entitlements import effective_resource_plan
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, WorkspaceAuditEvent
 from apps.projects.creation import create_project
@@ -23,7 +20,6 @@ from apps.webhooks.models import Account
 
 User = get_user_model()
 CREATED = "workspace.created_self_service"
-FREE_WORKSPACE_CREATION_LIMIT = 2
 CREATIONS_PER_30_DAYS = 4
 
 
@@ -81,19 +77,12 @@ class WorkspaceCreateView(ControlPlaneAuthenticatedView):
                 raise ValidationError({"name": "This request was already used with another name."})
             return _result(prior.account_id, prior.metadata["project_id"], status.HTTP_200_OK)
 
-        owned = AccountMembership.objects.filter(
-            user=user, role=AccountMembership.Role.OWNER, is_active=True,
-        ).values("account_id")
-        # Transfers don't give the creator more free allowances while their
-        # previously created workspace stays active and Free.
-        candidates = Account.objects.filter(is_active=True).filter(
-            Q(pk__in=owned) | Q(pk__in=created.values("account_id")),
-        ).values_list("pk", flat=True)
-        free = (pk for pk in candidates.iterator() if effective_resource_plan(pk) == "free")
-        if len(list(islice(free, FREE_WORKSPACE_CREATION_LIMIT))) >= FREE_WORKSPACE_CREATION_LIMIT:
+        if AccountMembership.objects.filter(
+            user=user, role=AccountMembership.Role.OWNER, is_active=True, account__is_active=True,
+        ).exists():
             raise PermissionDenied({
-                "detail": "You can create up to two active Free workspaces.",
-                "code": "FREE_WORKSPACE_LIMIT",
+                "detail": "You already own a workspace. Delete it before creating another.",
+                "code": "WORKSPACE_LIMIT",
             })
         recent = created.filter(created_at__gte=timezone.now() - timedelta(days=30))
         if recent.count() >= CREATIONS_PER_30_DAYS:
