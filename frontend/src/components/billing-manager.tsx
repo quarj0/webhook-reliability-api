@@ -12,7 +12,7 @@ import {
 } from "@/components/display-currency";
 import { displayPrice, formatMoney, paymentHistoryDisplay } from "@/lib/display-currency";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { parseNotificationCredits } from "@/lib/notification-credits";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -62,7 +62,8 @@ function ResourceLimits({catalog, plan}: {catalog: unknown; plan: string}) {
 }
 function LimitInfo({label}:{label:string}) {
   const [open,setOpen]=useState(false);
-  return <span className="hs-plan-info" onMouseLeave={()=>setOpen(false)}><button type="button" aria-label={label+" scope"} aria-expanded={open} onMouseEnter={()=>setOpen(true)} onFocus={()=>setOpen(true)} onBlur={()=>setOpen(false)} onClick={()=>setOpen(true)} onKeyDown={event=>{if(event.key==="Escape")setOpen(false);}}><Info size={13} aria-hidden="true"/></button>{open&&<span className="hs-plan-tooltip" role="tooltip">Per project</span>}</span>;
+  const tooltipId=useId();
+  return <span className="hs-plan-info" onMouseLeave={()=>setOpen(false)}><button type="button" aria-label={label+" scope: per project"} aria-describedby={open?tooltipId:undefined} aria-expanded={open} onMouseEnter={()=>setOpen(true)} onFocus={()=>setOpen(true)} onBlur={()=>setOpen(false)} onClick={()=>setOpen(true)} onKeyDown={event=>{if(event.key==="Escape")setOpen(false);}}><Info size={13} aria-hidden="true"/></button>{open&&<span id={tooltipId} className="hs-plan-tooltip" role="tooltip">Per project</span>}</span>;
 
 }
 
