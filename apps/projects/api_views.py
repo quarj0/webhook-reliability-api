@@ -131,7 +131,7 @@ class ProjectDetailView(ControlPlaneAuthenticatedView):
     def delete(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.OWNER)
-        deactivate_project(project=project, actor=request.user)
+        deactivate_project(project=project, actor=request.user, confirmation_name=request.data.get("confirmation_name"))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
