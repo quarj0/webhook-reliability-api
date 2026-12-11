@@ -53,6 +53,7 @@ export default async function DashboardLayout({
         email={me.email}
         workspaceName={me.memberships?.[0]?.account_name}
         projects={projects}
+        memberships={me.memberships ?? []}
         supportStaff={Boolean(me.support_staff)}
       />
       <div className="console-content">
