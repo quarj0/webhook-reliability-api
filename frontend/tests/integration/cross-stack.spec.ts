@@ -902,11 +902,17 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
 
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Billing for " + longProject }),
+    page.getByRole("heading", { name: "Billing", exact: true, level: 1 }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Payment history" }),
-  ).toBeVisible();
+  await expect(page.getByText("Manage plans, allowances and payments for Integration Workspace.")).toBeVisible();
+  const billingTabs = page.getByRole("navigation", { name: "Billing sections" });
+  const plansTab = billingTabs.getByRole("button", { name: "Plans & credits", exact: true });
+  await expect(billingTabs.getByRole("button", { name: "Overview", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await billingTabs.getByRole("button", { name: "Payment history", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Payment history" })).toBeVisible();
+  await expect(page.getByText("Integration Workspace / " + longProject, { exact: true })).toBeVisible();
+  await plansTab.click();
+  await expect(plansTab).toHaveAttribute("aria-pressed", "true");
   const currency = page.getByRole("radiogroup", { name: "Display currency" });
   await expect(currency).toBeVisible();
   await currency.locator(".currency-option", { hasText: "USD" }).click();
@@ -919,6 +925,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(settlementNotice).toBeVisible();
   await expect(offers.getByText(/Estimated · charged/)).toHaveCount(0);
   await page.reload();
+  await plansTab.click();
   await expect(currency.getByRole("radio", { name: /^USD/ })).toBeChecked();
   await expect(offers.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
   await expect(offers.getByRole("heading", { name: "Flex", exact: true })).toBeVisible();
@@ -1084,6 +1091,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   }));
   const billingPage = page.url();
   await page.reload();
+  await plansTab.click();
   const sandbox = page.getByLabel("USD test checkout");
   await expect(sandbox).toBeVisible();
   await expect(sandbox.getByText(/Paystack test mode|no real charge|automatic renewal is not included/i)).toHaveCount(0);
@@ -1114,10 +1122,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.unroute("https://checkout.paystack.com/**");
   await page.goto(billingPage);
 
-  await page.getByRole("link", { name: "Team", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Team & permissions" }),
-  ).toBeVisible();
+  await page.getByRole("link", { name: "Workspace settings", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Workspace settings", exact: true })).toBeVisible();
+  const teamTab = page.getByRole("navigation", { name: "Workspace settings tabs" }).getByRole("link", { name: "Team", exact: true });
+  await teamTab.click();
+  await expect(teamTab).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: "Members", exact: true })).toBeVisible();
 
   // Real support calls through Next.js and Django, not mocked browser routes.
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
