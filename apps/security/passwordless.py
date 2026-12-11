@@ -13,6 +13,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.text import slugify
@@ -84,8 +85,8 @@ def registered_user(email):
     user = User.objects.filter(username__iexact=address, is_active=True).first()
     if user is None:
         return None
-    if not AccountMembership.objects.filter(
-        user=user, is_active=True, account__is_active=True
+    if not AccountMembership.objects.filter(user=user, is_active=True).filter(
+        Q(account__is_active=True) | Q(role=AccountMembership.Role.OWNER, account__is_active=False)
     ).exists():
         return None
     return user
