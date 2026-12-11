@@ -716,6 +716,57 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.unroute(submitGoTest);
   await page.unroute(goResult);
 
+  // A slow write on one real destination must not freeze other rows.
+  const rowFixtureBase = "/api/projects/" + projectId + "/destinations";
+  const secondReceiver = await page.request.post(rowFixtureBase, {
+    headers: { origin: new URL(page.url()).origin },
+    data: { name: "CI Independent Receiver", url: fixtureURL + "?row=independent" },
+  });
+  expect(secondReceiver.status()).toBe(201);
+  const secondId = (await secondReceiver.json()).destination.id as string;
+  await page.reload();
+  const primaryRow = destinationsList.locator(".destination-row").filter({hasText: "CI Receiver"});
+  const secondRow = destinationsList.locator(".destination-row").filter({hasText: "CI Independent Receiver"});
+  await expect(primaryRow.getByRole("button", {name: "Pause", exact: true})).toBeEnabled();
+  await expect(secondRow.getByRole("button", {name: "Pause", exact: true})).toBeEnabled();
+  const rowWriteStarted = Promise.withResolvers<void>();
+  const releaseRowWrite = Promise.withResolvers<void>();
+  const delayedWrite = "**" + rowFixtureBase + "/" + createdDestination.destination!.id!;
+  await page.route(delayedWrite, async route => {
+    if (route.request().method() === "PATCH") {
+      rowWriteStarted.resolve();
+      await releaseRowWrite.promise;
+    }
+    await route.continue();
+  });
+  try {
+    await primaryRow.getByRole("button", {name: "Pause", exact: true}).click();
+    await rowWriteStarted.promise;
+    await expect(primaryRow.getByRole("button", {name: "Pausing…"})).toBeDisabled();
+    await expect(primaryRow.getByRole("button", {name: "Delete", exact: true})).toBeDisabled();
+    await expect(secondRow.getByRole("button", {name: "Edit", exact: true})).toBeEnabled();
+    await expect(secondRow.getByRole("button", {name: "Delete", exact: true})).toBeEnabled();
+    await secondRow.getByRole("button", {name: "Edit", exact: true}).click();
+    const independentEdit = page.getByRole("form", {name: "Edit CI Independent Receiver"});
+    await expect(independentEdit.getByLabel("Destination name")).toHaveValue("CI Independent Receiver");
+    await independentEdit.getByRole("button", {name: "Cancel", exact: true}).click();
+    await secondRow.getByRole("button", {name: "Pause", exact: true}).click();
+    await expect(secondRow.getByRole("button", {name: "Resume", exact: true})).toBeEnabled();
+    await expect(primaryRow.getByRole("button", {name: "Pausing…"})).toBeDisabled();
+  } finally {
+    releaseRowWrite.resolve();
+  }
+  await expect(primaryRow.getByRole("button", {name: "Resume", exact: true})).toBeEnabled();
+  await page.unroute(delayedWrite);
+  await primaryRow.getByRole("button", {name: "Resume", exact: true}).click();
+  await expect(primaryRow.getByRole("button", {name: "Pause", exact: true})).toBeEnabled();
+  const removedReceiver = await page.request.delete(rowFixtureBase + "/" + secondId, {
+    headers: {origin: new URL(page.url()).origin},
+  });
+  expect(removedReceiver.status()).toBe(204);
+  await page.reload();
+  await expect(secondRow).toHaveCount(0);
+
   await projectNavigation.getByRole("link", { name: "Sources", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Sources", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Manage sources", exact: true }).click();
