@@ -82,7 +82,11 @@ class WorkspaceCreationTests(TestCase):
 
     def test_retired_shared_workspace_does_not_block_owner_account_erasure(self):
         from apps.controlplane.account_erasure import ErasureBlocked, workspace_scope
-        other = get_user_model().objects.create_user(username="collaborator")
+        from apps.security.passwordless import registered_user
+
+        other = get_user_model().objects.create_user(
+            username="collaborator@example.test", email="collaborator@example.test",
+        )
         AccountMembership.objects.create(account=self.original, user=other, role="viewer")
         with self.assertRaises(ErasureBlocked):
             workspace_scope(self.user)
@@ -95,6 +99,9 @@ class WorkspaceCreationTests(TestCase):
             204,
         )
         self.assertEqual(workspace_scope(self.user), [])
+        self.assertEqual(registered_user(other.email), other)
+        self.client.force_authenticate(other)
+        self.assertEqual(self.client.get(detail).status_code, 404)
         self.assertTrue(
             AccountMembership.objects.filter(account=self.original, user=other).exists()
         )
