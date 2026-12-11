@@ -327,7 +327,7 @@ class PublicUsdOffersView(APIView):
         if _guard() != "live":
             raise CheckoutUnavailable()
         _, offers = _catalog()
-        free = settings.HOOKSTRIDE_FREE_PLAN.get("monthly_event_quota")
+        free = settings.CONTROL_DEFAULT_EVENT_QUOTA
         flex = _offer(offers, "flex", 1)
         team = _offer(offers, "team", 1)
         if type(free) is not int or not 1 <= free <= 2_147_483_647 or flex is None or team is None:
