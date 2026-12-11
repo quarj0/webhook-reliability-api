@@ -20,7 +20,8 @@ def create_project(*, account_id, name, slug):
         if not paid:
             # Preserve the existing client-visible Free error.
             raise PermissionDenied({
-                "detail": "Free workspaces can have one project. Delete the existing project or upgrade.",
+                "detail": "Free workspaces can have one project. "
+                "Delete the existing project or upgrade.",
                 "code": "FREE_PROJECT_LIMIT",
             })
         raise PermissionDenied({
