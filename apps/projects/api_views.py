@@ -84,7 +84,10 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         ).data
         if wants_initial_key(request):
             payload["initial_api_key"] = issue_initial_key(project)
-        return Response(payload, status=status.HTTP_201_CREATED, headers={"Cache-Control": "private, no-store"})
+        return Response(
+            payload, status=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "private, no-store"},
+        )
 
 
 class ProjectDetailView(ControlPlaneAuthenticatedView):
@@ -132,7 +135,10 @@ class ProjectDetailView(ControlPlaneAuthenticatedView):
     def delete(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.OWNER)
-        deactivate_project(project=project, actor=request.user, confirmation_name=request.data.get("confirmation_name"))
+        deactivate_project(
+            project=project, actor=request.user,
+            confirmation_name=request.data.get("confirmation_name"),
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
