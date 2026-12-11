@@ -16,8 +16,12 @@ export function ProjectUsage({usage}:{usage:Usage}){
   const current=usage.current;
   const allowance=usage.allowance;
   const plan=allowance?.effective_plan??usage.subscription?.plan_code;
-  const quota=count(allowance?.event_quota??current.event_quota);
-  const remaining=count(allowance?.events_remaining??current.events_remaining);
+  // Older servers expose project-only quota figures under the same keys.
+  // Only advertise shared scope when the workspace aggregation is explicit.
+  const shared=count(allowance?.workspace_events_accepted)!==null&&count(allowance?.workspace_monthly_events)!==null;
+  const scope=shared?"Workspace":"Project";
+  const quota=count(allowance ? allowance.event_quota : current.event_quota);
+  const remaining=count(allowance ? allowance.events_remaining : current.events_remaining);
   const used=quota!==null&&remaining!==null?Math.max(0,quota-remaining):null;
   const history=new Map<string,Month>();
   for(const raw of [...(Array.isArray(usage.history)?usage.history:[]),current]){
@@ -27,11 +31,11 @@ export function ProjectUsage({usage}:{usage:Usage}){
   const max=Math.max(1,...rows.map(row=>row.events_ingested??0));
   const metrics=[["Accepted events",count(current.events_ingested)],["Delivered",count(current.events_delivered)],["Failed",count(current.events_failed)],["Delivery attempts",count(current.delivery_attempts)]] as const;
   return <div className={styles.usage}>
-    <section className={styles.allowance} aria-label="Workspace event allowance">
-      <div className="workspace-card-head"><div><h3>Workspace event allowance</h3><p>Shared across this workspace. Project activity is shown separately below.</p></div>{plan&&<span className="workspace-badge">{plan.charAt(0).toUpperCase()+plan.slice(1)}</span>}</div>
-      {quota!==null&&remaining!==null&&used!==null?<><div className={styles.allowanceValues}><strong>{format(used)} used</strong><span>{format(remaining)} remaining of {format(quota)}</span></div><progress aria-label="Workspace allowance used" value={Math.min(used,quota)} max={quota||1}/></>:<p>Current event allowance is not reported by the server.</p>}
+    <section className={styles.allowance} aria-label={scope+" event allowance"}>
+      <div className="workspace-card-head"><div><h3>{scope} event allowance</h3><p>{shared?"Shared across this workspace. Project activity is shown separately below.":"Allowance reported for this project. Workspace totals are not confirmed by this server."}</p></div>{plan&&<span className="workspace-badge">{plan.charAt(0).toUpperCase()+plan.slice(1)}</span>}</div>
+      {quota!==null&&remaining!==null&&used!==null?<><div className={styles.allowanceValues}><strong>{format(used)} {shared?"used or reserved":"used"}</strong><span>{format(remaining)} remaining of {format(quota)}</span></div><progress aria-label={scope+" allowance consumed or reserved"} value={Math.min(used,quota)} max={quota||1}/></>:<p>Current event allowance is not reported by the server.</p>}
       {allowance?.flex_credits_remaining!=null&&<p>{format(count(allowance.flex_credits_remaining))} Flex credits remaining</p>}
-      <small className="workspace-muted">{allowance?.allowance_window==="prepaid_period"?"Prepaid Team period":allowance?.allowance_type==="credits"?"Prepaid credits · not a monthly reset":"Calendar-month allowance"}</small>
+      <small className="workspace-muted">{allowance?.allowance_window==="prepaid_period"?"Prepaid Team period":allowance?.allowance_type==="credits"?"Prepaid credits · not a monthly reset":allowance?.allowance_window==="calendar_month"?"Calendar-month allowance":"Allowance period not reported"}</small>
     </section>
     <div className={styles.metrics}>{metrics.map(([label,value])=><div key={label}><small>{label}</small><strong>{format(value)}</strong><span className="workspace-muted">Current calendar month</span></div>)}</div>
     <section aria-labelledby="usage-history-heading">
