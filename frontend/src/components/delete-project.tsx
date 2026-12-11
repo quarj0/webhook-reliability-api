@@ -16,6 +16,8 @@ export function DeleteProject({ id, name }: { id: string; name: string }) {
       try {
         const response = await fetch(`/api/projects/${id}`, {
           method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmation_name: confirmation }),
         });
         if (response.status === 401) {
           router.replace("/login");
@@ -43,7 +45,7 @@ export function DeleteProject({ id, name }: { id: string; name: string }) {
         <div>
           <h2 id="delete-project-heading">Delete project</h2>
           <p>
-            Deleting this project removes workspace access and disables its API
+            Deleting this project removes access to the project and disables its API
             keys and destinations. Delivery and billing records are retained.
           </p>
         </div>
