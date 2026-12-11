@@ -17,7 +17,10 @@ test("groups rules by pair without promoting inactive or unlisted destinations",
   assert.equal(rows[0].routes.length, 2);
   assert.equal(rows[0].status, "Active");
   assert.equal(connectionInventory([sourceRow], [], [route], [])[0].status, "Status unavailable");
-  assert.equal(connectionInventory([sourceRow], [{ ...destination, is_active: false }], [route], [])[0].status, "Paused");
+  const pausedDestination = connectionInventory([sourceRow], [{ ...destination, is_active: false }], [route], [])[0];
+  assert.equal(pausedDestination.status, "Paused");
+  assert.deepEqual(pausedDestination.statusReasons, ["Destination paused"]);
+  assert.deepEqual(connectionInventory([sourceRow], [destination], [{ ...route, is_active: false }], [])[0].statusReasons, ["All routing rules paused"]);
   assert.equal(connectionInventory([sourceRow], [destination], [{ ...route, is_active: false }], [])[0].status, "Paused");
 });
 
