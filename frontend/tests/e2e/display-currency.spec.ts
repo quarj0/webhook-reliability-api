@@ -22,6 +22,20 @@ test("pricing defaults to USD estimates and loads rates without location lookup"
   expect(lookups, "USD default loads the shared exchange-rate feed once").toBe(1);
 });
 
+test("upcoming USD prices are clearly separate from prices available today", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("hookstride:display-currency:v1", "GHS"));
+  await page.goto("/#pricing");
+  const pricing = page.locator("#pricing");
+  const upcoming = pricing.locator('[aria-label="Upcoming USD pricing"]');
+  await expect(upcoming).toContainText("Flex from $2.99 per bundle");
+  await expect(upcoming).toContainText("Team at $16.99 per 30 days");
+  await expect(upcoming).toContainText("not yet available at checkout");
+  const current = pricing.getByRole("region", { name: "Plan benefits and limits" });
+  await expect(current.getByText("GHS 30.00", { exact: true })).toBeVisible();
+  await expect(current.getByText("GHS 99.00", { exact: true })).toBeVisible();
+  await expect(current).not.toContainText("$16.99");
+});
+
 test("actual pricing switches straight to the chosen currency and remembers it", async ({
   page,
 }) => {
