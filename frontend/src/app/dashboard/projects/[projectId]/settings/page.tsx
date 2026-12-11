@@ -6,6 +6,7 @@ import { djangoFetch } from "@/lib/backend";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { sessionToken } from "@/lib/session";
 import type { ApiKey, Project, Usage } from "@/lib/types";
+import { ProjectRecoverySettings, type RecoverySettings } from "@/components/project-recovery-settings";
 import { ProjectGeneralSettings } from "@/components/project-general-settings";
 import { TeamManager } from "@/components/team-manager";
 import type { TeamResponse } from "@/lib/console-entities";
@@ -21,6 +22,7 @@ const tabs = [
   { id: "access", label: "Access" },
   { id: "usage", label: "Usage" },
   { id: "keys", label: "API keys" },
+  { id: "recovery", label: "Recovery" },
 ] as const;
 
 export default async function ProjectSettings({ params, searchParams }: {
@@ -62,6 +64,7 @@ export default async function ProjectSettings({ params, searchParams }: {
     },
   ) : null;
   const team = active === "access" && canManageTeam ? await boundedBackendRead<TeamResponse>(signal => djangoFetch("/control/v1/workspaces/" + project.account_id + "/team/", {signal}, token), result => result.json()) : null;
+  const recovery = active === "recovery" ? await boundedBackendRead<RecoverySettings>(signal=>djangoFetch(root+"recovery-settings/",{signal},token),result=>result.json()) : null;
   const usage = active === "usage" ? await boundedBackendRead<Usage>(
     signal => djangoFetch(root + "usage/", { signal }, token), result => result.json(),
   ) : null;
@@ -117,6 +120,7 @@ export default async function ProjectSettings({ params, searchParams }: {
             </dl> : <p role="alert">Usage is temporarily unavailable.</p>}
           </>
         )}
+        {active === "recovery" && (recovery?.data ? <ProjectRecoverySettings projectId={projectId} initial={recovery.data} canManage={["owner","admin","developer"].includes(role ?? "")}/> : <p role="alert">Recovery settings are temporarily unavailable.</p>)}
         {active === "keys" && (
           <>
             {keys?.data ? <KeyManager projectId={projectId} initialKeys={keys.data.rows} activeLimit={keys.data.limit} observedAt={keys.data.observedAt} canManage={["owner", "admin", "developer"].includes(role ?? "")} /> : <p role="alert">API keys could not be loaded.</p>}

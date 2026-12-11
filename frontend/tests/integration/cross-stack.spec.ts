@@ -1316,6 +1316,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
       await other.close();
     }
     await page.goto(deletionLink);
+    page.once("dialog", dialog => dialog.accept());
     await page
       .getByRole("button", { name: "Permanently delete my account" })
       .click();

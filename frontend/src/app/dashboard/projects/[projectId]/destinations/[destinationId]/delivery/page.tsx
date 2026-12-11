@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { ProjectRecoverySettings, type RecoverySettings } from "@/components/project-recovery-settings";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { DeliveryContractForm } from "@/components/delivery-contract-form";
 import { parseDeliveryContract } from "@/lib/delivery-contract";
 import { djangoFetch } from "@/lib/backend";
@@ -47,6 +49,7 @@ export default async function DeliverySettingsPage({
       </p>
     );
   }
+  const recovery = await boundedBackendRead<RecoverySettings>(signal=>djangoFetch(base+"recovery-settings/",{signal},token),result=>result.json());
   const contract = parseDeliveryContract(await settingsResponse.json().catch(() => null), destinationId);
   if (!contract) return <p role="alert" className="error">Destination settings could not be confirmed.</p>;
   return (
@@ -77,6 +80,7 @@ export default async function DeliverySettingsPage({
           Recovery and diagnostics
         </Link>
       </p>
+      {recovery?.data && <section className="workspace-card"><h2>Automatic replay</h2><ProjectRecoverySettings projectId={projectId} destinationId={destinationId} initial={recovery.data} canManage={true}/></section>}
       <DeliveryContractForm
         initial={contract}
         projectId={projectId}
