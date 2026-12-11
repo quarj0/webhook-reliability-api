@@ -3,11 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
-export function AccountDeletion({ confirm = false, email }: { confirm?: boolean; email?: string }) {
+export function AccountDeletion({ confirm = false }: { confirm?: boolean }) {
   const token = useRef("");
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [confirmation, setConfirmation] = useState("");
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
   const [eligibility, setEligibility] = useState<"checking" | "ready" | "blocked">(
@@ -53,11 +52,12 @@ export function AccountDeletion({ confirm = false, email }: { confirm?: boolean;
   }, [confirm]);
 
   async function submit() {
-    if (inFlight.current || eligibility !== "ready" || (!confirm && (!email || confirmation !== email))) return;
+    if (inFlight.current || eligibility !== "ready") return;
     if (confirm && !token.current) {
       setError("Open the deletion link from your email to continue.");
       return;
     }
+    if (!window.confirm(confirm ? "Permanently delete your account? This cannot be undone." : "Request account deletion? A confirmation link will be sent to your email.")) return;
     inFlight.current = true;
     setBusy(true);
     setError("");
@@ -120,14 +120,10 @@ export function AccountDeletion({ confirm = false, email }: { confirm?: boolean;
           {error}
         </p>
       )}
-      {!confirm && email && <>
-        <label htmlFor="account-delete-confirmation">Type <strong>{email}</strong> to confirm account deletion.</label>
-        <input id="account-delete-confirmation" value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="off" spellCheck={false} disabled={busy} />
-      </>}
       <button
         type="button"
         className="workspace-button workspace-button-danger"
-        disabled={busy || (!confirm && (!email || confirmation !== email))}
+        disabled={busy}
         onClick={() => void submit()}
       >
         {busy
