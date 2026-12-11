@@ -21,8 +21,8 @@ if [[ -n "$production_registry_token" ]]; then
   fi
 fi
 case "$mode" in
-  main|backend-dev|production-isolation|ops-postgres) ;;
-  *) echo "Usage: $0 main|backend-dev|production-isolation|ops-postgres" >&2; exit 2 ;;
+  main|backend-dev|production-isolation|ops-postgres|billing-postgres) ;;
+  *) echo "Usage: $0 main|backend-dev|production-isolation|ops-postgres|billing-postgres" >&2; exit 2 ;;
 esac
 
 # The builder is only invoked after a trusted branch push. Never build PR code
@@ -53,6 +53,21 @@ if [[ "$mode" == ops-postgres && "$GITHUB_REF" != refs/heads/feature/ops-console
       "$GITHUB_REF" != refs/heads/main ]]; then
   echo "Refusing PostgreSQL stress tests from an unexpected branch." >&2
   exit 1
+fi
+if [[ "$mode" == billing-postgres ]]; then
+  case "$GITHUB_REF" in
+    refs/heads/main|refs/heads/coder/production-billing-compatibility|refs/heads/coder/production-usd-checkout-candidate) ;;
+    *) echo "Refusing billing tests from an unexpected branch." >&2; exit 1 ;;
+  esac
+  if [[ ! "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ ]] ||
+     [[ "$(git rev-parse --verify HEAD)" != "$GITHUB_SHA" ]]; then
+    echo "Billing CI checkout does not match the triggering revision." >&2
+    exit 1
+  fi
+  if id -nG | tr ' ' '\n' | grep -qx sudo; then
+    echo "Billing runner must not belong to sudo." >&2
+    exit 1
+  fi
 fi
 expected_user=gha-hookstride
 if [[ "$mode" != main ]]; then
@@ -254,6 +269,37 @@ case "$mode" in
         "$base/production-push.log" "$RUNNER_TEMP/hookstride-production-candidate.json"
       echo "Published the runtime-tested Django image by digest; production was not changed."
     fi
+    ;;
+  billing-postgres)
+    # A fresh local database, isolated by the verified private rootless socket.
+    # No deployment, no production credentials, no host Docker socket.
+    password="$(openssl rand -hex 24)"
+    ops_postgres="$(docker -H "$DOCKER_HOST" run --rm -d \
+      --memory=768m --cpus=2 -p 127.0.0.1::5432 \
+      -e POSTGRES_USER=billing_ci -e POSTGRES_DB=billing_ci \
+      -e POSTGRES_PASSWORD="$password" postgres:18)"
+    ready=0
+    for _ in {1..60}; do
+      if docker -H "$DOCKER_HOST" exec "$ops_postgres" pg_isready -U billing_ci -d billing_ci >/dev/null; then
+        ready=1
+        break
+      fi
+      sleep 1
+    done
+    [[ "$ready" == 1 ]] || { echo "Disposable database failed to become ready." >&2; exit 1; }
+    address="$(docker -H "$DOCKER_HOST" port "$ops_postgres" 5432/tcp)"
+    [[ "$address" =~ ^127\.0\.0\.1:([0-9]+)$ ]] || { echo "Unsafe database binding." >&2; exit 1; }
+    port="${BASH_REMATCH[1]}"
+    export DJANGO_DEBUG=1 HOOKSTRIDE_API_DEV=0 CACHE_URL=""
+    unset POSTGRES_HOST POSTGRES_CONNECT_HOSTADDR POSTGRES_CONNECT_PORT
+    export DATABASE_URL="postgresql://billing_ci:$password@127.0.0.1:$port/billing_ci?sslmode=disable"
+    export POSTGRES_CONN_MAX_AGE=0
+    export HOOKSTRIDE_CHECKOUT_MODE=legacy PAYSTACK_SECRET_KEY="" PAYSTACK_WEBHOOK_SECRET=""
+    export BILLING_PLANS_JSON=""
+    uv run python manage.py shell -c 'from django.db import connection; assert connection.vendor == "postgresql"; assert connection.settings_dict["HOST"] == "127.0.0.1"; assert connection.settings_dict["NAME"] == "billing_ci"; connection.ensure_connection()'
+    uv run pytest -q -rs tests/test_production_billing_cutover.py \
+      tests/test_production_billing_purchase_terms.py tests/test_paystack_refunds.py \
+      tests/test_usd_checkout_candidate.py
     ;;
   ops-postgres)
     # A fresh local database, isolated by the verified private rootless socket.
