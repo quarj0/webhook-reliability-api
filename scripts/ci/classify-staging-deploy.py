@@ -116,11 +116,49 @@ def fetch_latest(token):
     return git("rev-parse", "--verify", "FETCH_HEAD^{commit}").strip().decode("ascii")
 
 
+def general_ci_result(payload, expected_sha):
+    """Select the newest substantive exact-commit run, never hide a failure."""
+    if not SHA.fullmatch(expected_sha) or not isinstance(payload, dict):
+        raise ValueError("Invalid general CI evidence.")
+    runs = payload.get("workflow_runs")
+    if not isinstance(runs, list):
+        raise ValueError("Missing general CI runs.")
+    for run in runs:
+        if (
+            not isinstance(run, dict)
+            or run.get("head_sha") != expected_sha
+            or run.get("head_branch") != "backend-dev"
+            or run.get("event") != "push"
+            or type(run.get("run_number")) is not int
+            or type(run.get("run_attempt")) is not int
+        ):
+            raise ValueError("Unexpected general CI evidence.")
+    for run in sorted(
+        runs, key=lambda row: (row["run_number"], row["run_attempt"]), reverse=True,
+    ):
+        if run.get("status") != "completed":
+            return "waiting"
+        result = run.get("conclusion")
+        if result == "cancelled":
+            # A duplicate cancellation is not a test result. A real newer
+            # failure or pending run remains a hard blocker.
+            continue
+        if result == "success":
+            return "success"
+        return "failure"
+    return "waiting"
+
+
 def main():
     try:
         env = os.environ
         if env["GITHUB_EVENT_NAME"] != "push":
             raise ValueError("Staging deployment classification requires a push.")
+        if sys.argv[1:] == ["ci-result"]:
+            if env["GITHUB_REF"] != REF or env["GITHUB_REPOSITORY"] != REPOSITORY:
+                raise ValueError("Unexpected staging GitHub deployment scope.")
+            print(general_ci_result(json.load(sys.stdin), env["GITHUB_SHA"]))
+            return
         if sys.argv[1:] == ["approve-candidate"]:
             if env["GITHUB_REF"] != REF or env["GITHUB_REPOSITORY"] != REPOSITORY:
                 raise ValueError("Unexpected staging GitHub deployment scope.")

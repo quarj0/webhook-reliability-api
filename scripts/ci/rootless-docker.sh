@@ -11,9 +11,11 @@ esac
 # Never execute PR code on the persistent runner. The benchmark is manual
 # except for the explicitly allowed delivery benchmark branch.
 expected_event=push
-if [[ "$mode" == organization-ci && "${GITHUB_REF:-}" != refs/heads/fix/organization-lifecycle-20261211 ]]; then
-  echo "Refusing organization acceptance outside its trusted feature branch." >&2
-  exit 1
+if [[ "$mode" == organization-ci ]]; then
+  case "${GITHUB_REF:-}" in
+    refs/heads/backend-dev|refs/heads/fix/organization-lifecycle-20261211|refs/heads/fix/staging-ci-recovery-20261211) ;;
+    *) echo "Refusing organization acceptance outside its trusted branches." >&2; exit 1 ;;
+  esac
 fi
 if [[ "$mode" == go-ci-reliability || "$mode" == go-ci-open-loop || "$mode" == sdk-native-check ]]; then
   if [[ "${GITHUB_REF_TYPE:-}" != branch || ( "${GITHUB_EVENT_NAME:-}" != push && "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ) ]]; then

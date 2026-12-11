@@ -336,9 +336,18 @@ jobs:
         id: classify
         run: python3 scripts/ci/classify-staging-deploy.py
 
+  organization-postgres:
+    needs: classify-staging-push
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/backend-dev' &&
+      needs.classify-staging-push.outputs.kind == 'runtime'
+    uses: ./.github/workflows/organization-postgres-acceptance.yml
+
   deploy-staging:
     name: Deploy verified backend-dev commit to Coolify
-    needs: [api, docker, classify-staging-push]
+    needs: [api, docker, classify-staging-push, organization-postgres]
     # An operator can fence ordinary staging deployments during the API-slot rehearsal.
     if: >-
       github.event_name == 'push' &&
@@ -351,7 +360,7 @@ jobs:
     concurrency:
       group: coolify-staging
       cancel-in-progress: false
-    timeout-minutes: 75
+    timeout-minutes: 105
     permissions:
       contents: read
       actions: read
@@ -369,7 +378,7 @@ jobs:
         run: |
           set -euo pipefail
           headers=(--header "Authorization: Bearer $GH_TOKEN" --header "Accept: application/vnd.github+json")
-          for _ in $(seq 1 90); do
+          for _ in $(seq 1 270); do
             candidate_status="$(python3 scripts/ci/classify-staging-deploy.py approve-candidate)"
             if [[ "$candidate_status" == superseded ]]; then
               echo "::notice::Skipping stale staging commit."
@@ -378,9 +387,9 @@ jobs:
             fi
             [[ "$candidate_status" == current ]]
             runs="$(curl --fail --silent --show-error --retry 2 "${headers[@]}" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=backend-dev&head_sha=$GITHUB_SHA&event=push&per_page=10")"
-            status="$(jq -r '.workflow_runs | sort_by(.run_number,.run_attempt) | last | .status // "missing"' <<< "$runs")"
-            if [[ "$status" == completed ]]; then
-              conclusion="$(jq -r '.workflow_runs | sort_by(.run_number,.run_attempt) | last | .conclusion' <<< "$runs")"
+            candidate_ci="$(python3 scripts/ci/classify-staging-deploy.py ci-result <<< "$runs")"
+            if [[ "$candidate_ci" != waiting ]]; then
+              conclusion="$candidate_ci"
               if [[ "$conclusion" != success ]]; then
                 echo "::error::General CI did not pass for this commit."
                 exit 1
