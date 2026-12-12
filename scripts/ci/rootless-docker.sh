@@ -60,6 +60,20 @@ if [[ "$mode" == go-ci-reliability || "$mode" == go-ci-open-loop || "$mode" == s
     exit 1
   fi
 fi
+# Cooperative host-local scheduling: capacity fixtures must not overlap other
+# updated rootless fixtures owned by the same CI user. This is not a security
+# boundary or a reservation against production processes / other runner users.
+if [[ "$mode" != main && "${HOOKSTRIDE_CI_RESOURCE_LOCK_HELD:-0}" != 1 ]]; then
+  runtime_dir="/run/user/$(id -u)"
+  if [[ ! -d "$runtime_dir" || ! -O "$runtime_dir" ]]; then
+    echo "CI user runtime directory unavailable; cannot coordinate rootless fixtures." >&2
+    exit 1
+  fi
+  lock_helper="$(dirname "$0")/host-resource-lock.sh"
+  exec bash "$lock_helper" "$mode" "$runtime_dir/hookstride-ci-resource.lock" 240 \
+    env HOOKSTRIDE_CI_RESOURCE_LOCK_HELD=1 bash "$0" "$@"
+fi
+
 # Host package managers may remove slirp4netns as an unused dependency.
 # A downloaded binary without libslirp0 fails at runtime and RootlessKit
 # falls back to a network driver that may not support our isolated socket path.

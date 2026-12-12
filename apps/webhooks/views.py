@@ -19,6 +19,7 @@ from apps.billing.workspace_entitlements import lock_workspace, require_plan_fea
 
 from .acceptance_receipts import active_receipts, compact_receipt, payload_digest
 from .allowances import usage_snapshot
+from .intake_transaction import bounded_intake_transaction
 from .log_redaction import safe_text
 from .metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
 from .models import Endpoint, Event, generate_signing_secret
@@ -177,9 +178,10 @@ class EventListView(ListCreateAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        with transaction.atomic():
+        with bounded_intake_transaction():
+            # Match billing/fanout lock order before inserting an event.
+            lock_workspace(request.auth.project.account_id)
             if idempotency_key:
-                lock_workspace(request.auth.project.account_id)
                 receipt = active_receipts(request.auth.project.pk, idempotency_key).filter(
                     destination_id=validated["endpoint"].pk,
                 ).first()
@@ -273,7 +275,7 @@ class EventReplayView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        with transaction.atomic():
+        with bounded_intake_transaction():
             consume_event_quota(request.auth.project)
             replay = Event.objects.create(
                 endpoint=source.endpoint,
