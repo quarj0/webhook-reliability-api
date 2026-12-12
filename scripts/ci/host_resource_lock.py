@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 
 EXCLUSIVE = {"go-ci-open-loop", "go-load", "go-diagnostics", "go-delivery-load"}
 SHARED = {
@@ -32,10 +33,8 @@ def main():
         if child is None or interrupted is None or forwarded:
             return
         forwarded = True
-        try:
+        with suppress(ProcessLookupError):
             os.killpg(child.pid, interrupted)
-        except ProcessLookupError:
-            pass
 
     def forward(signum, _frame):
         nonlocal interrupted
