@@ -40,6 +40,12 @@ func TestOpenLoopProjectIsolation(t *testing.T) {
 	runOpenLoopProjects(t,false,8)
 }
 
+// Compare the existing isolation workload using only bounded credential waiting.
+// The default isolation and seven-project gates remain unchanged.
+func TestOpenLoopBoundedAuthWaitCandidate(t *testing.T) {
+	runOpenLoopProjectsWithAuthWait(t, false, 8, true)
+}
+
 func TestOpenLoopSevenProjectCapacity(t *testing.T) {
 	runOpenLoopProjects(t,true,8)
 }
@@ -83,6 +89,11 @@ func logOpenLoopPressure(t *testing.T, phase string) {
 
 func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	t.Helper()
+	runOpenLoopProjectsWithAuthWait(t, capacityTest, seconds, false)
+}
+
+func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds int, authWait bool) {
+	t.Helper()
 	if os.Getenv("HOOKSTRIDE_OPEN_LOOP") != "1" {
 		t.Skip("requires the isolated open-loop validation harness")
 	}
@@ -120,6 +131,11 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	}
 	if capacityTest {
 		admission.rate=newGroupedProjectRate(postgresStore{writer},spacing,burst).take
+	}
+	if authWait {
+		// Retain the default 8 active slots, 2 active per key and
+		// existing project/rate limits. Only absorb short credential bursts.
+		admission.enableBoundedAuthWait(250*time.Millisecond, 8, 4)
 	}
 	var busyMu sync.Mutex
 	busyStages := map[string]int{}
@@ -208,8 +224,8 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	logOpenLoopPressure(t,"after")
 	t.Logf("offered schedule duration=%s, completion elapsed=%s (includes generator queue delay)",time.Duration(ticks)*interval,time.Since(start))
 	busyMu.Lock()
-	t.Logf("intake 503 origin counts: auth_per_key=%d auth_global=%d project_slots=%d writer_queue=%d",
-		busyStages["auth_per_key"], busyStages["auth_global"], busyStages["project_slots"], busyStages["writer_queue"])
+	t.Logf("intake 503 origin counts: auth_per_key=%d auth_global=%d auth_bounded_wait=%d project_slots=%d writer_queue=%d",
+		busyStages["auth_per_key"], busyStages["auth_global"], busyStages["auth_bounded_wait"], busyStages["project_slots"], busyStages["writer_queue"])
 	busyMu.Unlock()
 	close(results)
 	type stats struct { accepted, throttled, rateLimited, concurrencyLimited, busy, missed, errors int; latencies []float64 }
