@@ -23,10 +23,20 @@ class WorkspaceEntitlement:
     team: tuple[ProjectSubscription, ...] = ()
 
 
-def lock_workspace(account_id):
+def lock_workspace(account_id, *, require_active=False):
     # Keep FK inserts compatible with this lock. Intake and billing mutations
     # take the workspace lock before individual subscriptions and usage rows.
-    Account.objects.select_for_update(no_key=True).only("pk").get(pk=account_id)
+    workspaces = Account.objects.select_for_update(no_key=True)
+    if not require_active:
+        workspaces.only("pk").get(pk=account_id)
+        return
+    # Check the row after locking it, never the account cached by request auth.
+    workspace = workspaces.only("pk", "is_active").get(pk=account_id)
+    if not workspace.is_active:
+        raise PermissionDenied({
+            "detail": "This workspace is inactive.",
+            "code": "WORKSPACE_INACTIVE",
+        })
 
 
 def active_paid_subscriptions(account_id, *, now=None):
