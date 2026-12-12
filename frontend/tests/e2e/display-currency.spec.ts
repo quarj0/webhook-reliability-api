@@ -35,15 +35,15 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   const flex = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Flex", exact: true }) });
   await expect(free).toContainText("1,000 event units / calendar month");
   await expect(free).toContainText("One active project");
-  await expect(free).toContainText("7 days of terminal delivery history");
+  await expect(free).toContainText("7 days of completed and failed delivery history");
   await expect(team).toContainText("100,000 event units / 30-day period");
-  await expect(team).toContainText("90 days of terminal delivery history");
+  await expect(team).toContainText("90 days of completed and failed delivery history");
   await expect(team).toContainText("Unused units expire at period end");
   await expect(team).toContainText("Optional automatic renewal (eligible cards)");
   await expect(flex).toContainText("10,000 prepaid event credits");
-  await expect(flex).toContainText("30 days of terminal delivery history");
+  await expect(flex).toContainText("30 days of completed and failed delivery history");
   await expect(flex).toContainText("Unused active credits carry forward");
-  await expect(free.getByRole("list", { name: "Included features" })).toContainText("Signed outbound webhooks");
+  await expect(free.getByRole("list", { name: "Included features" })).toContainText("signed outbound webhooks");
   await expect(free).toContainText("manually replay retained failures one at a time");
   await expect(free).toContainText("not a separate queue");
   await expect(free).toContainText("routing where incoming connections are enabled");
@@ -153,7 +153,7 @@ test("pricing anchor clears the header and price units stay adjacent in each cur
     await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Pricing", exact: true }).click();
     await expect(page).toHaveURL(/#pricing$/);
     const pricing = page.locator("#pricing");
-    const heading = pricing.getByRole("heading", { name: "Choose the plan that fits your workspace." });
+    const heading = pricing.getByRole("heading", { name: "Simple, flexible pricing." });
     await expect(heading).toBeInViewport();
     await expect.poll(() => page.evaluate(() => {
       const header = document.querySelector(".site-header");
