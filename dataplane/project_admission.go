@@ -83,9 +83,9 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 			writeStoreError(w, errAuthorization)
 			return
 		}
-		authRelease := a.acquireAuth(digest)
+		authRelease, stage := a.acquireAuthWithReason(digest)
 		if authRelease == nil {
-			a.reject(w, http.StatusServiceUnavailable, "auth_slots")
+			a.reject(w, http.StatusServiceUnavailable, stage)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
@@ -177,15 +177,21 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
  // Only live lookups occupy map entries; arbitrary invalid keys cannot grow
  // state without bound. Project identity is still resolved by the database.
 func (a *projectAdmission) acquireAuth(digest [32]byte) func() {
+	release, _ := a.acquireAuthWithReason(digest)
+	return release
+}
+
+// Classify under the same mutex as admission, without exposing credentials.
+func (a *projectAdmission) acquireAuthWithReason(digest [32]byte) (func(), string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.authActive[digest] >= a.authPerKey {
-		return nil
+		return nil, "auth_per_key"
 	}
 	select {
 	case a.auth <- struct{}{}:
 	default:
-		return nil
+		return nil, "auth_global"
 	}
 	a.authActive[digest]++
 	return sync.OnceFunc(func() {
@@ -196,7 +202,7 @@ func (a *projectAdmission) acquireAuth(digest [32]byte) func() {
 			delete(a.authActive,digest)
 		}
 		<-a.auth
-	})
+	}), ""
 }
 
 type projectResolution struct {
