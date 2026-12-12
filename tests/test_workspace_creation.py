@@ -27,10 +27,32 @@ class WorkspaceCreationTests(TestCase):
         )
         self.client = APIClient()
 
-    def test_separate_workspace_repeat_safe_and_never_alters_original(self):
+    def test_replacement_workspace_requires_deletion_and_is_repeat_safe(self):
         self.client.force_authenticate(self.user, token=self.session)
         key = str(uuid4())
         payload = {"name": "Sandbox", "request_id": key}
+        blocked = self.client.post(self.url, payload, format="json")
+        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.data["code"], "WORKSPACE_LIMIT")
+        detail = f"/control/v1/workspaces/{self.original.pk}/"
+        self.assertEqual(
+            self.client.patch(detail, {"name": "Renamed"}, format="json").status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.delete(
+                detail, {"confirmation_name": "Original"}, format="json",
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.delete(detail, {"confirmation_name": "Renamed"}, format="json").status_code,
+            204,
+        )
+        self.original.refresh_from_db()
+        self.assertFalse(self.original.is_active)
+        self.assertTrue(self.user.is_active)
+        self.assertEqual(self.client.get(detail).status_code, 404)
         response = self.client.post(self.url, payload, format="json")
         self.assertEqual(response.status_code, 201)
         workspace = Account.objects.get(pk=response.data["account_id"])
@@ -51,12 +73,58 @@ class WorkspaceCreationTests(TestCase):
             self.url, {"name": "Third", "request_id": str(uuid4())}, format="json",
         )
         self.assertEqual(blocked.status_code, 403)
-        self.assertEqual(blocked.data["code"], "FREE_WORKSPACE_LIMIT")
+        self.assertEqual(blocked.data["code"], "WORKSPACE_LIMIT")
         self.assertEqual(Account.objects.count(), 2)
 
         stranger = get_user_model().objects.create_user(username="workspace-stranger")
         self.client.force_authenticate(stranger)
         self.assertEqual(self.client.get(f"/control/v1/projects/{project.pk}/").status_code, 404)
+
+    def test_retired_shared_workspace_does_not_block_owner_account_erasure(self):
+        from apps.controlplane.account_erasure import ErasureBlocked, workspace_scope
+        from apps.security.passwordless import registered_user
+
+        other = get_user_model().objects.create_user(
+            username="collaborator@example.test", email="collaborator@example.test",
+        )
+        AccountMembership.objects.create(account=self.original, user=other, role="viewer")
+        with self.assertRaises(ErasureBlocked):
+            workspace_scope(self.user)
+        self.client.force_authenticate(self.user, token=self.session)
+        detail = f"/control/v1/workspaces/{self.original.pk}/"
+        self.assertEqual(
+            self.client.delete(
+                detail, {"confirmation_name": "Original"}, format="json",
+            ).status_code,
+            204,
+        )
+        self.assertEqual(workspace_scope(self.user), [])
+        self.assertEqual(registered_user(other.email), other)
+        self.client.force_authenticate(other)
+        self.assertEqual(self.client.get(detail).status_code, 404)
+        self.assertTrue(
+            AccountMembership.objects.filter(account=self.original, user=other).exists()
+        )
+
+    def test_interactive_creation_returns_starter_key_only_once(self):
+        self.original.is_active = False
+        self.original.save(update_fields=["is_active"])
+        self.client.force_authenticate(self.user, token=self.session)
+        payload = {"name": "Replacement", "request_id": str(uuid4())}
+        response = self.client.post(
+            self.url, payload, format="json", HTTP_X_HOOKSTRIDE_INITIAL_KEY="1",
+        )
+        self.assertEqual(response.status_code, 201)
+        project = Project.objects.get(pk=response.data["project_id"])
+        key = project.api_keys.get()
+        self.assertTrue(key.matches(response.data["initial_api_key"]))
+        self.assertEqual(key.name, "Default API key")
+        retry = self.client.post(
+            self.url, payload, format="json", HTTP_X_HOOKSTRIDE_INITIAL_KEY="1",
+        )
+        self.assertEqual(retry.status_code, 200)
+        self.assertNotIn("initial_api_key", retry.data)
+        self.assertEqual(project.api_keys.count(), 1)
 
     def test_anonymous_management_and_revoked_sessions_cannot_create(self):
         data = {"name": "Sandbox", "request_id": str(uuid4())}
@@ -72,7 +140,7 @@ class WorkspaceCreationTests(TestCase):
         self.assertEqual(self.client.post(self.url, data, format="json").status_code, 403)
         self.assertEqual(Account.objects.count(), 1)
 
-    def test_paid_workspace_does_not_count_toward_the_free_cap(self):
+    def test_paid_workspace_also_blocks_second_workspace(self):
         original = self.original_project.subscription
         original.plan_code = "team"
         original.current_period_end = timezone.now() + timedelta(days=30)
@@ -83,7 +151,7 @@ class WorkspaceCreationTests(TestCase):
             result = self.client.post(
                 self.url, {"name": name, "request_id": str(uuid4())}, format="json",
             )
-            self.assertEqual(result.status_code, 201)
+            self.assertEqual(result.status_code, 403)
         self.assertEqual(self.client.post(
             self.url, {"name": "Third Free", "request_id": str(uuid4())}, format="json",
         ).status_code, 403)

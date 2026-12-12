@@ -30,6 +30,7 @@ from apps.destinations.go_test import GoDestinationTestView
 from apps.destinations.payload_preview import DeliveryPayloadPreviewView
 from apps.destinations.reachability import DestinationProbeView
 from apps.destinations.recovery_health import DestinationRecoveryHealthView
+from apps.destinations.recovery_settings import ProjectRecoverySettingsView
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectDeliveryWindowMetricsView,
@@ -38,6 +39,7 @@ from apps.events.api_views import (
     ProjectEventReplayView,
     ProjectEventsView,
 )
+from apps.events.bulk_replay import ProjectBulkReplayView
 from apps.ingress.control_api import (
     IncomingBindingsView,
     IncomingRegistrationKeysView,
@@ -95,6 +97,7 @@ from apps.workspaces.api_views import (
     WorkspaceTransferOwnerView,
 )
 from apps.workspaces.provisioning_api import WorkspaceCreateView
+from apps.workspaces.settings_api import WorkspaceSettingsView
 
 from .passwordless_api import EmailCodeStartView, EmailCodeVerifyView
 from .views import (
@@ -109,6 +112,14 @@ from .views import (
 )
 
 urlpatterns = [
+    path(
+        "projects/<uuid:project_id>/recovery-settings/",
+        ProjectRecoverySettingsView.as_view(), name="control-project-recovery-settings",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/", WorkspaceSettingsView.as_view(),
+        name="control-workspace-settings",
+    ),
     path("workspaces/", WorkspaceCreateView.as_view(), name="control-workspace-create"),
     path("account/deletion/", AccountErasureStartView.as_view(), name="account-erasure-start"),
     path(
@@ -401,6 +412,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/events/<uuid:event_id>/",
         ProjectEventDetailView.as_view(),
         name="control-project-event-detail",
+    ),
+    path(
+        "projects/<uuid:project_id>/events/bulk-replay/",
+        ProjectBulkReplayView.as_view(),
+        name="control-project-bulk-replay",
     ),
     path(
         "projects/<uuid:project_id>/events/<uuid:event_id>/replay/",
