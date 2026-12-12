@@ -8,8 +8,11 @@ The rootless CI wrapper now uses a lock in the verified CI user's runtime
 directory. Open-loop and explicit load/diagnostic modes take an exclusive
 lock. Other cooperating rootless builds and PostgreSQL fixtures take shared
 locks. Lock acquisition expires after 240 seconds with a failing exit status;
-no acceptance assertion or deployment requirement is weakened. The lock
-covers daemon setup, the test and cleanup. It does not inherit into children.
+no acceptance assertion or deployment requirement is weakened. The lock covers daemon setup, the test and cleanup. A Python supervisor owns
+its descriptor, forwards SIGINT/SIGTERM once to the child process group,
+and waits for the child to exit before releasing it. Children do not inherit
+the descriptor. Forced SIGKILL of the supervisor or a host crash cannot
+preserve this cooperative guarantee.
 
 This is an incremental mitigation, not a resource reservation. Older branch
 revisions, other runner users, native builds outside this wrapper, and Coolify
