@@ -21,7 +21,7 @@ if (( $# == 0 )); then
   exit 2
 fi
 umask 077
-echo "Waiting for $lock_mode CI resource lock (up to $wait_seconds seconds)."
+echo "Waiting for $lock_mode CI resource lock (up to $wait_seconds seconds)." >&2
 # flock retains the lock until the command and its EXIT cleanup finish.
 # --close prevents Docker daemon descendants from inheriting the descriptor.
 # A timeout is a failed job, not a skipped or passing capacity gate.
