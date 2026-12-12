@@ -8,8 +8,13 @@ import sys
 import time
 
 EXCLUSIVE = {"go-ci-open-loop", "go-load", "go-diagnostics", "go-delivery-load"}
-SHARED = {"backend-dev", "go-reliability-test", "go-ci-reliability",
-          "sdk-native-check", "organization-ci"}
+SHARED = {
+    "backend-dev",
+    "go-reliability-test",
+    "go-ci-reliability",
+    "sdk-native-check",
+    "organization-ci",
+}
 
 
 def main():
@@ -20,17 +25,23 @@ def main():
 
     child = None
     interrupted = None
+    forwarded = False
+
+    def forward_pending():
+        nonlocal forwarded
+        if child is None or interrupted is None or forwarded:
+            return
+        forwarded = True
+        try:
+            os.killpg(child.pid, interrupted)
+        except ProcessLookupError:
+            pass
 
     def forward(signum, _frame):
         nonlocal interrupted
-        if interrupted is not None:
-            return
-        interrupted = signum
-        if child is not None:
-            try:
-                os.killpg(child.pid, signum)
-            except ProcessLookupError:
-                pass
+        if interrupted is None:
+            interrupted = signum
+            forward_pending()
 
     signal.signal(signal.SIGINT, forward)
     signal.signal(signal.SIGTERM, forward)
@@ -53,12 +64,8 @@ def main():
         # The supervisor owns the descriptor. A separate child process group
         # receives cancellation once; subsequent signals must not abort cleanup.
         child = subprocess.Popen(command, start_new_session=True, close_fds=True)
-        if interrupted is not None:
-            # A signal may arrive while Popen is creating the child.
-            try:
-                os.killpg(child.pid, interrupted)
-            except ProcessLookupError:
-                pass
+        # A signal may arrive while Popen is creating the child.
+        forward_pending()
         status = child.wait()
         if interrupted is not None:
             return 128 + interrupted
