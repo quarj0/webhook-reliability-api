@@ -337,6 +337,17 @@ class SupportAPITests(TestCase):
             SupportTicketNote(ticket=t, author=staff, content="Agent response", is_public=True)
             for t in [*valid, *hidden]
         ])
+        # Pooled PostgreSQL can invalidate a named cursor between transactions.
+        # Exercise multiple batches, including identical timestamps, without iterator().
+        from apps.support.human import owned_tickets, readable_tickets, with_unread
+        SupportTicket.objects.filter(pk__in=[t.pk for t in [*valid, *hidden]]).update(
+            updated_at=timezone.now()
+        )
+        with patch("django.db.models.query.QuerySet.iterator",
+                   side_effect=AssertionError("named cursor path must not be used")):
+            visible = list(readable_tickets(self.user, with_unread(owned_tickets(self.user))))
+        self.assertEqual(len(visible), 125)
+        self.assertEqual([t.pk for t in visible], sorted((t.pk for t in valid), reverse=True))
         url = "/control/v1/support/human/"
         self.assertEqual(self.client.get(url + "?unread=1", **self.auth()).json()[
             "unread_count"], 125)
