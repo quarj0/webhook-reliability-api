@@ -121,6 +121,13 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	if capacityTest {
 		admission.rate=newGroupedProjectRate(postgresStore{writer},spacing,burst).take
 	}
+	var busyMu sync.Mutex
+	busyStages := map[string]int{}
+	admission.observeBusy = func(stage string) {
+		busyMu.Lock()
+		defer busyMu.Unlock()
+		busyStages[stage]++
+	}
 	server := httptest.NewServer(api{writes:newGroupedIntake(postgresStore{writer}),reads:postgresStore{reader},admission:admission}.routes())
 	defer server.Close()
 	client := server.Client()
@@ -200,6 +207,10 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	group.Wait()
 	logOpenLoopPressure(t,"after")
 	t.Logf("offered schedule duration=%s, completion elapsed=%s (includes generator queue delay)",time.Duration(ticks)*interval,time.Since(start))
+	busyMu.Lock()
+	t.Logf("intake 503 origin counts: auth_per_key=%d auth_global=%d project_slots=%d writer_queue=%d",
+		busyStages["auth_per_key"], busyStages["auth_global"], busyStages["project_slots"], busyStages["writer_queue"])
+	busyMu.Unlock()
 	close(results)
 	type stats struct { accepted, throttled, rateLimited, concurrencyLimited, busy, missed, errors int; latencies []float64 }
 	totals:=make([]stats,len(tenants))
