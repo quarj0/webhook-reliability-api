@@ -44,7 +44,7 @@ binding="$(docker -H "$DOCKER_HOST" port "$go_load_db" 5432/tcp)"
 [[ "$binding" =~ ^127\.0\.0\.1:[0-9]+$ ]]
 export DATABASE_URL="postgresql://ci:synthetic-resource-only@$binding/hookstride_ci"
 uv run python manage.py makemigrations --check --dry-run
-uv run pytest -q -rs tests/test_api_key_capacity.py tests/test_destination_management_api.py tests/test_tasks.py tests/test_hookstride_billing.py tests/test_workspace_creation.py tests/test_bulk_replay.py tests/test_go_project_sync.py tests/test_postgres_reliability.py
+uv run pytest -q -rs tests/test_api_key_capacity.py tests/test_destination_management_api.py tests/test_tasks.py tests/test_hookstride_billing.py tests/test_workspace_creation.py tests/test_bulk_replay.py tests/test_go_project_sync.py tests/test_postgres_reliability.py tests/test_django_admission_freeze.py
 stop_fixture
 unset DATABASE_URL DJANGO_DEBUG
 
