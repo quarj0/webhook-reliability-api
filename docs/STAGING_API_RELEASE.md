@@ -3,7 +3,7 @@
 This is an operator-run real Django API rehearsal, not a public traffic switch.
 The existing Coolify application remains authoritative until the real proxy
 topology has been reviewed. The pinned infrastructure controller is
-`263c625f320079f153a92c9330e9df3c54143039`.
+`5e299d81d2dffa7d340217bc6cd02d53ba3f4414`.
 It deliberately only binds loopback. The separate reviewed Traefik adapter below
 uses direct Docker-network backends and does not publish the loopback proxy.
 
@@ -38,7 +38,26 @@ required, stop and rehearse the reviewed expand migration against a disposable
 copy, check compatibility of both API/worker versions, then apply under an
 explicit release lock. No implicit DDL or automatic destructive rollback.
 
-In that root session load a short-lived synthetic staging session token into
+The private operator helper removes the need to sign in or create a reusable
+Control API token. With both slots already prepared, both deployment paths
+fenced, and the reviewed infrastructure commit present in your checkout:
+
+    python3 -m scripts.staging_private_rehearsal --preflight --deployments-fenced
+    python3 -m scripts.staging_private_rehearsal --infra-checkout /path/to/reviewed/infra --deployments-fenced
+
+The preflight reads Docker metadata (including confirming distinct staging
+and production database names) and checks migrations without creating any
+account or changing any route. The private rehearsal creates a temporary
+identity on the staging database with no workspace membership, unusable
+password and a ten-minute credential. It verifies that exact identity on
+both slots, runs blue → green → blue through the pinned controller, and
+revokes and removes the identity on exit. The credential never goes to the
+shell output, command arguments or files. Nothing routes public traffic.
+If the private journal is pending, add `--recover` to the second command to
+recover instead of switching. Keep both staging slots.
+
+For the lower-level controller or the separately reviewed public rehearsal,
+load a short-lived synthetic staging session token into
 HOOKSTRIDE_PROBE_TOKEN without logging it. From the application checkout:
 
     python3 scripts/staging_api_release.py init --slot blue --infra-checkout /path/to/hookstride-infrastructure --deployments-fenced
