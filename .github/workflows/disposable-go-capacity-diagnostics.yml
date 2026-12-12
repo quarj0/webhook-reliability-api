@@ -34,7 +34,7 @@ jobs:
           cache: false
       - name: Assert labeled admission outcomes under the race detector
         working-directory: dataplane
-        run: go test -race -count=1 -run '^TestProjectAdmissionReportsBusyStageWithoutChangingResponse$' -v .
+        run: go test -race -count=1 -run '^TestProjectAdmission(ReportsBusyStageWithoutChangingResponse|CandidateAuthWaitIsBounded) -v .
       - name: Run unchanged seven-project 100 percent durability gate once
         working-directory: dataplane
         env:
@@ -46,3 +46,26 @@ jobs:
           go test -count=1 -timeout=90s -run '^TestOpenLoop(ProjectIsolation|SevenProjectCapacity)$' -v . | tee "${RUNNER_TEMP}/open-loop.log"
           grep -F -- '--- PASS: TestOpenLoopProjectIsolation' "${RUNNER_TEMP}/open-loop.log"
           grep -F -- '--- PASS: TestOpenLoopSevenProjectCapacity' "${RUNNER_TEMP}/open-loop.log"
+ -v .
+      - name: Run unchanged seven-project 100 percent durability gate once
+        working-directory: dataplane
+        env:
+          HOOKSTRIDE_OPEN_LOOP: "1"
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-capacity-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
+          set -o pipefail
+          go test -count=1 -timeout=90s -run '^TestOpenLoop(ProjectIsolation|SevenProjectCapacity)$' -v . | tee "${RUNNER_TEMP}/open-loop.log"
+          grep -F -- '--- PASS: TestOpenLoopProjectIsolation' "${RUNNER_TEMP}/open-loop.log"
+          grep -F -- '--- PASS: TestOpenLoopSevenProjectCapacity' "${RUNNER_TEMP}/open-loop.log"
+
+      - name: Evaluate bounded credential waiting separately
+        working-directory: dataplane
+        env:
+          HOOKSTRIDE_OPEN_LOOP: "1"
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-capacity-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
+          set -o pipefail
+          go test -count=1 -timeout=90s -run '^TestOpenLoopBoundedAuthWaitCandidate$' -v . | tee "${RUNNER_TEMP}/auth-wait-candidate.log"
+          grep -F -- '--- PASS: TestOpenLoopBoundedAuthWaitCandidate' "${RUNNER_TEMP}/auth-wait-candidate.log"
