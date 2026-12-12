@@ -208,8 +208,8 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	logOpenLoopPressure(t,"after")
 	t.Logf("offered schedule duration=%s, completion elapsed=%s (includes generator queue delay)",time.Duration(ticks)*interval,time.Since(start))
 	busyMu.Lock()
-	t.Logf("intake 503 origin counts: auth_slots=%d project_slots=%d writer_queue=%d",
-		busyStages["auth_slots"], busyStages["project_slots"], busyStages["writer_queue"])
+	t.Logf("intake 503 origin counts: auth_per_key=%d auth_global=%d project_slots=%d writer_queue=%d",
+		busyStages["auth_per_key"], busyStages["auth_global"], busyStages["project_slots"], busyStages["writer_queue"])
 	busyMu.Unlock()
 	close(results)
 	type stats struct { accepted, throttled, rateLimited, concurrencyLimited, busy, missed, errors int; latencies []float64 }
