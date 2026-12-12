@@ -1,0 +1,48 @@
+name: Disposable Go capacity diagnostics
+on:
+  pull_request:
+    branches: [backend-dev]
+    paths:
+      - .github/workflows/disposable-go-capacity-diagnostics.yml
+      - dataplane/project_admission.go
+      - dataplane/project_admission_test.go
+      - dataplane/open_loop_test.go
+permissions:
+  contents: read
+jobs:
+  capacity-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-capacity-only
+          POSTGRES_DB: hookstride_data_plane_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_data_plane_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Assert labeled admission outcomes under the race detector
+        working-directory: dataplane
+        run: go test -race -count=1 -run '^TestProjectAdmissionReportsBusyStageWithoutChangingResponse$' -v .
+      - name: Run unchanged seven-project 100 percent durability gate once
+        working-directory: dataplane
+        env:
+          HOOKSTRIDE_OPEN_LOOP: "1"
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-capacity-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
+          set -o pipefail
+          go test -count=1 -timeout=90s -run '^TestOpenLoop(ProjectIsolation|SevenProjectCapacity)$' -v . | tee "${RUNNER_TEMP}/open-loop.log"
+          grep -F -- '--- PASS: TestOpenLoopProjectIsolation' "${RUNNER_TEMP}/open-loop.log"
+          grep -F -- '--- PASS: TestOpenLoopSevenProjectCapacity' "${RUNNER_TEMP}/open-loop.log"
