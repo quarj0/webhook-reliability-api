@@ -60,6 +60,8 @@ jobs:
         run: |
           python3 scripts/ci/check_ci_policy.py
           python3 -m unittest discover -s scripts/ci -p 'test_ci_policy.py'
+          bash -n scripts/ci/host-resource-lock.sh
+          python3 -m unittest discover -s scripts/ci -p 'test_host_resource_lock.py'
 
       - name: Select affected CLI, SDK and Go validation
         id: extra_scope
