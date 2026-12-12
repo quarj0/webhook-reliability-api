@@ -26,6 +26,7 @@ type Props = {
   email?: string;
   workspaceName?: string;
   projects?: Project[];
+  projectsUnavailable?: boolean;
   supportStaff?: boolean;
   memberships?: { account_id: string; account_name: string; role: string }[];
 };
@@ -40,6 +41,7 @@ export function DashboardSidebar({
   email,
   workspaceName,
   projects = [],
+  projectsUnavailable = false,
   supportStaff = false,
   memberships = [],
 }: Props) {
@@ -63,7 +65,7 @@ export function DashboardSidebar({
   const workspace = memberships.find(member => member.account_id === (workspaceMatch?.[1] ?? activeProject?.account_id ?? query.get("workspace"))) ?? memberships.find(member => member.role === "owner") ?? memberships[0];
   const accountName = workspace?.account_name || activeProject?.account_name || workspaceName || "Hookstride";
   const workspaceSettings = workspace ? "/dashboard/workspaces/" + workspace.account_id + "/settings" + contextQuery : "";
-  const projectName = activeProject?.name || "All projects";
+  const projectName = projectsUnavailable ? "Projects unavailable" : activeProject?.name || "All projects";
   const role = activeProject?.role ?? "";
   const overview: NavItem = {
     label: "Overview",
