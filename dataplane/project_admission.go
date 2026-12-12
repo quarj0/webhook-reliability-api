@@ -19,6 +19,8 @@ type projectAdmission struct {
 	authActive map[[32]byte]int
 	resolving map[[32]byte]*projectResolution
 	authPerKey int
+	authQueue *fairWriter
+	authWait time.Duration
 	writerWait time.Duration
 	resolve func(context.Context, [32]byte) (string, error)
 	fair *fairWriter
@@ -83,7 +85,7 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 			writeStoreError(w, errAuthorization)
 			return
 		}
-		authRelease, stage := a.acquireAuthWithReason(digest)
+		authRelease, stage := a.acquireAuthContext(r.Context(), digest)
 		if authRelease == nil {
 			a.reject(w, http.StatusServiceUnavailable, stage)
 			return
@@ -249,4 +251,28 @@ func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte) (
 func (a *projectAdmission) enableBoundedLocalWait() {
 	a.localQueue=&fairWriter{capacity:a.capacity,perProject:a.perProject,maxWaiting:32,maxWaitingPerProject:8}
 	a.localWait=500*time.Millisecond
+}
+
+// Opt-in candidate: reuse the existing fair queue without increasing the active
+// authentication budget. Pending unauthenticated requests are bounded both
+// globally and per digest, and no completed authorization is cached.
+func (a *projectAdmission) enableBoundedAuthWait(wait time.Duration, maxWaiting, maxWaitingPerKey int) {
+	a.authQueue = &fairWriter{
+		capacity: cap(a.auth), perProject: a.authPerKey,
+		maxWaiting: maxWaiting, maxWaitingPerProject: maxWaitingPerKey,
+	}
+	a.authWait = wait
+}
+
+func (a *projectAdmission) acquireAuthContext(ctx context.Context, digest [32]byte) (func(), string) {
+	if a.authQueue == nil {
+		return a.acquireAuthWithReason(digest)
+	}
+	wait, cancel := context.WithTimeout(ctx, a.authWait)
+	defer cancel()
+	release := a.authQueue.acquire(wait, string(digest[:]))
+	if release == nil {
+		return nil, "auth_bounded_wait"
+	}
+	return release, ""
 }
