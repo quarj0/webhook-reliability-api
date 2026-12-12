@@ -176,18 +176,25 @@ func TestProjectAdmissionBoundedLocalWait(t *testing.T) {
 }
 
 func TestProjectAdmissionReportsBusyStageWithoutChangingResponse(t *testing.T) {
-	for _, stage := range []string{"auth_slots", "project_slots", "writer_queue"} {
+	for _, stage := range []string{"auth_per_key", "auth_global", "project_slots", "writer_queue"} {
 		t.Run(stage, func(t *testing.T) {
 			gate := newProjectAdmission(1, 1, func(context.Context, [32]byte) (string, error) {
 				return "fixture", nil
 			})
 			const key = "whrk_busy_fixture"
 			switch stage {
-			case "auth_slots":
+			case "auth_per_key":
 				gate.authPerKey = 1
 				release := gate.acquireAuth(sha256.Sum256([]byte(key)))
 				if release == nil {
 					t.Fatal("could not occupy the authorization slot")
+				}
+				defer release()
+			case "auth_global":
+				gate.auth = make(chan struct{}, 1)
+				release := gate.acquireAuth(sha256.Sum256([]byte("other-fixture")))
+				if release == nil {
+					t.Fatal("could not occupy the global authorization slot")
 				}
 				defer release()
 			case "project_slots":
