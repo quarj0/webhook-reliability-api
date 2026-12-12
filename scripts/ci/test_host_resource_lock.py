@@ -32,12 +32,9 @@ class HostResourceLockTests(unittest.TestCase):
             bufsize=1,
         )
         self.addCleanup(self.stop_holder, child)
-        # Read the wrapper's diagnostic followed by the child readiness marker.
-        for _ in range(2):
-            self.assertTrue(select.select([child.stdout], [], [], 5)[0])
-            if child.stdout.readline().strip() == "held":
-                return child
-        self.fail("Lock holder never acquired the lock")
+        self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+        self.assertEqual(child.stdout.readline().strip(), "held")
+        return child
 
     @staticmethod
     def stop_holder(child):
