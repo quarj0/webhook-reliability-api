@@ -27,15 +27,15 @@ export default function HomePage() {
                 EVENT-DRIVEN SYSTEMS
               </span>
               <h1>
-                Webhook delivery
+                Webhook infrastructure
                 <br />
-                <em>you can trace.</em>
+                <em>for both directions.</em>
               </h1>
               <p>
-                Send signed webhooks from your app or route verified webhooks
-                from supported providers. Hookstride retries eligible failures,
-                records delivery attempts, and lets you replay failed events
-                after you fix the receiver.
+                Send, receive, verify, route and monitor webhooks without maintaining
+                your own delivery infrastructure. Hookstride handles signed deliveries,
+                automatic retries for eligible failures and replay of retained events
+                so you can focus on your application.
               </p>
               <div className="hero-buttons">
                 <a className="button button-dark" href="/login">
@@ -48,8 +48,9 @@ export default function HomePage() {
               <div className="hero-points">
                 <span>✓ HMAC signatures</span>
                 <span>✓ Automatic retries</span>
-                <span>✓ Delivery logs and replay</span>
+                <span>✓ Incoming and outgoing webhooks</span>
               </div>
+              <p><a className="text-link" href="#pricing">Start free · Explore flexible pricing →</a></p>
             </div>
             <AcquisitionCode label="Send your first event · cURL"
               code={sendExample("order.paid", { order_id: "1042", status: "paid" }, "order-1042-paid")} />
