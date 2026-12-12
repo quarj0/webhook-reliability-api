@@ -39,6 +39,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     }),
   );
   const email = "integration.owner." + randomUUID() + "@example.test";
+  await page.clock.install();
   await page.goto("/login?signup=1");
   await page.getByRole("textbox", { name: "Email address" }).fill(email);
   await page
@@ -109,7 +110,6 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toBeVisible();
 
   // Authenticated dashboard suggestions remain available once per session.
-  await page.clock.install();
   await page.clock.runFor(16000);
   await expect(page.getByText("Do you need help?")).toBeVisible();
   await page.getByRole("button", { name: "Dismiss support suggestion" }).click();
