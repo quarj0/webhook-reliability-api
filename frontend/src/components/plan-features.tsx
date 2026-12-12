@@ -2,10 +2,10 @@ type PlanCode = "free" | "flex" | "team";
 
 // Keep production offers and capability wording independent of the dev catalog.
 const freeFeatures = [
-  "Signed outbound webhooks, destination secret rotation and project-scoped API keys",
-  "Idempotent event submission and automatic retries for eligible failures",
-  "Outbound fan-out where enabled",
-  "Delivery logs, individual attempts and project delivery analytics",
+  "Secure, signed outbound webhooks, signing secret rotation and project-scoped API keys",
+  "Idempotent submissions to prevent duplicate events and automatic retries for eligible failures",
+  "Multi-destination delivery (fan-out) where enabled",
+  "Detailed delivery logs, attempt history and delivery analytics",
   "Dead-letter handling (DLQ): inspect and manually replay retained failures one at a time. This is not a separate queue.",
   "Email alerts for permanent failures for verified workspace owners when email delivery is configured",
   "Incoming signature verification and event or reference routing where incoming connections are enabled",
@@ -16,19 +16,19 @@ const planContent = {
   free: {
     allowance: "1,000 event units / calendar month",
     terms: "Monthly allowance resets. No payment required.",
-    features: ["One active project", ...freeFeatures, "7 days of terminal delivery history"],
+    features: ["One active project", ...freeFeatures, "7 days of completed and failed delivery history"],
   },
   flex: {
     allowance: "10,000 prepaid event credits",
     terms: "Unused active credits carry forward. No automatic payment renewal.",
     inherits: "Everything in Free, plus",
-    features: ["Additional projects", "Team invitations and workspace roles", "30 days of terminal delivery history"],
+    features: ["Additional projects", "Team collaboration with role-based workspace permissions", "30 days of completed and failed delivery history"],
   },
   team: {
     allowance: "100,000 event units / 30-day period",
     terms: "Unused units expire at period end.",
     inherits: "Includes Flex features, with a prepaid Team allowance",
-    features: ["90 days of terminal delivery history", "Optional automatic renewal (eligible cards)"],
+    features: ["90 days of completed and failed delivery history", "Optional automatic renewal (eligible cards)"],
   },
 } as const;
 
