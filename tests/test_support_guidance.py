@@ -10,7 +10,10 @@ from django.test import TestCase, override_settings
 
 from apps.support.ai import stream_answer
 from apps.support.api import conversation_token, stored_text_has_credentials
-from apps.support.knowledge import NODE, PROVIDERS, SETUP, STORE, retrieve, reviewed_reply
+from apps.support.followups import contextual_answer
+from apps.support.knowledge import (
+    NODE, PROVIDERS, SETUP, STORE, direct_reviewed_reply, retrieve, reviewed_reply,
+)
 from apps.support.models import SupportConversation, SupportMessage, SupportTicket
 from apps.support.policy import (
     PRIVATE_REPLY,
@@ -148,3 +151,38 @@ def test_specialized_requests_keep_their_own_context():
         "How do I troubleshoot sending events with Node.js?",
     ):
         assert not reviewed_reply(retrieve(question))
+
+
+def test_followup_retrieval_retains_runtime_and_provider_context():
+    previous = [
+        {"role": "user", "content": "How do I integrate my online store?"},
+        {"role": "assistant", "content": "Which server language do you use?"},
+        {"role": "user", "content": "I use Paystack"},
+        {"role": "assistant", "content": "What framework do you use?"},
+    ]
+    reply, sources = contextual_answer("dependent", previous, "I use Express")
+    assert reply is None
+    assert sources[0]["title"] == "Incoming connections and provider verification"
+    assert "Paystack" in sources[0]["excerpt"]
+
+
+@pytest.mark.parametrize("runtime", ["Python", "Go", "Java", "PHP", "Ruby on Rails"])
+def test_latest_runtime_does_not_reuse_old_node_example(runtime):
+    previous = [
+        {"role": "user", "content": "How do I send outgoing events with Node.js?"},
+        {"role": "assistant", "content": "Which framework are you using now?"},
+        {"role": "user", "content": f"I use {runtime}"},
+    ]
+    reply, sources = contextual_answer("dependent", previous, "Show me the complete example")
+    assert reply is None
+    assert sources
+    assert NODE not in {source["title"] for source in sources}
+
+
+def test_specific_store_questions_need_contextual_generation():
+    question = "How do I verify signatures in my ecommerce website?"
+    sources = retrieve(question)
+    assert sources[0]["title"] == STORE
+    assert direct_reviewed_reply(sources, question) is None
+    assert direct_reviewed_reply(retrieve("How do I integrate my online store?"),
+                                 "How do I integrate my online store?")
