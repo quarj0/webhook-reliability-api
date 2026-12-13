@@ -27,6 +27,17 @@ class PolicyTests(unittest.TestCase):
     def test_real_workflows(self):
         self.assertEqual(validate(self.workflows, self.config), [])
 
+    def test_capacity_waits_for_browser_jobs_without_requiring_them_to_pass(self):
+        for before, after in (
+            ("needs: [test, frontend, cross-stack]", "needs: test"),
+            ("!cancelled() && needs.test.result == 'success' &&", "success() &&"),
+        ):
+            with self.subTest(before=before):
+                mutated = dict(self.workflows)
+                self.assertIn(before, mutated["ci.yml"])
+                mutated["ci.yml"] = mutated["ci.yml"].replace(before, after)
+                self.assertTrue(validate(mutated, self.config))
+
     def test_duplicate_trigger_rejected(self):
         mutated = dict(self.workflows)
         mutated["frontend-ci.yml"] = mutated["frontend-ci.yml"].replace(
