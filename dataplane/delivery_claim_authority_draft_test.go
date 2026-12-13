@@ -21,7 +21,7 @@ import (
 //go:embed delivery_claim_authority_draft.sql
 var deliveryClaimAuthorityDraftSQL string
 
-func claimFixtureRole(t *testing.T, ctx context.Context, admin *pgxpool.Pool, name string) *pgxpool.Pool {
+func claimFixtureRole(t *testing.T, ctx context.Context, admin *pgxpool.Pool, name string, publisher bool) *pgxpool.Pool {
 	t.Helper()
 	role := pgx.Identifier{name}.Sanitize()
 	// These login roles exist only in the disposable test database.
@@ -42,14 +42,18 @@ func claimFixtureRole(t *testing.T, ctx context.Context, admin *pgxpool.Pool, na
 		}
 	})
 	exec("GRANT USAGE ON SCHEMA hookstride_data TO " + role)
-	exec("GRANT SELECT ON hookstride_data.projects, hookstride_data.destinations, " +
-		"hookstride_data.destination_delivery, hookstride_data.delivery_outbox, " +
-		"hookstride_data.events TO " + role)
-	exec("GRANT UPDATE (lease_token, available_at, payload_contract_snapshot) ON " +
-		"hookstride_data.delivery_outbox TO " + role)
-	exec("GRANT DELETE, UPDATE (completed_attempts) ON hookstride_data.delivery_outbox TO " + role)
-	exec("GRANT INSERT ON hookstride_data.delivery_attempts TO " + role)
-	exec("GRANT UPDATE (status) ON hookstride_data.events TO " + role)
+	if publisher {
+		exec("GRANT INSERT, SELECT, UPDATE ON hookstride_data.destination_delivery TO " + role)
+	} else {
+		exec("GRANT SELECT ON hookstride_data.projects, hookstride_data.destinations, " +
+			"hookstride_data.destination_delivery, hookstride_data.delivery_outbox, " +
+			"hookstride_data.events TO " + role)
+		exec("GRANT UPDATE (lease_token, available_at, payload_contract_snapshot) ON " +
+			"hookstride_data.delivery_outbox TO " + role)
+		exec("GRANT DELETE, UPDATE (completed_attempts) ON hookstride_data.delivery_outbox TO " + role)
+		exec("GRANT INSERT ON hookstride_data.delivery_attempts TO " + role)
+		exec("GRANT UPDATE (status) ON hookstride_data.events TO " + role)
+	}
 	conf, err := pgxpool.ParseConfig(os.Getenv("HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
@@ -81,13 +85,16 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, err := admin.Exec(end, `
+			DROP TRIGGER destination_publisher_login ON hookstride_data.destination_delivery;
 			DROP TRIGGER event_delivery_login ON hookstride_data.events;
 			DROP TRIGGER attempt_delivery_login ON hookstride_data.delivery_attempts;
 			DROP TRIGGER outbox_delivery_claim_login ON hookstride_data.delivery_outbox;
 			DROP TRIGGER projects_delivery_authority_guard ON hookstride_data.projects;
 			DROP FUNCTION hookstride_data.check_delivery_claim_login();
 			DROP FUNCTION hookstride_data.check_delivery_authority_change();
-			DROP FUNCTION hookstride_data.commission_delivery_claim_login(uuid, name, name);
+			DROP FUNCTION hookstride_data.commission_delivery_claim_login(uuid, name, name, bigint);
+			DROP TABLE hookstride_data.compatible_delivery_logins;
+			ALTER TABLE hookstride_data.projects DROP COLUMN delivery_authority_epoch, DROP COLUMN delivery_publisher_login;
 			ALTER TABLE hookstride_data.projects DROP COLUMN delivery_authority_login;`,
 			pgx.QueryExecModeSimpleProtocol)
 		if err != nil {
@@ -98,8 +105,14 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	spare := seedTenant(t, ctx, admin, 10)
 	suffix := strings.ReplaceAll(tenant.project, "-", "")
 	oldName, newName := "claim_legacy_"+suffix, "claim_v2_"+suffix
-	legacy := postgresStore{claimFixtureRole(t, ctx, admin, oldName)}
-	compatible := postgresStore{claimFixtureRole(t, ctx, admin, newName)}
+	legacy := postgresStore{claimFixtureRole(t, ctx, admin, oldName, false)}
+	compatible := postgresStore{claimFixtureRole(t, ctx, admin, newName, false)}
+	rollbackName := "claim_previous_" + suffix
+	previous := postgresStore{claimFixtureRole(t, ctx, admin, rollbackName, false)}
+	exec("INSERT INTO hookstride_data.compatible_delivery_logins SELECT oid FROM pg_roles WHERE rolname IN ($1, $2)", newName, rollbackName)
+	publisherName := "config_" + suffix
+	publisher := claimFixtureRole(t, ctx, admin, publisherName, true)
+	exec("UPDATE hookstride_data.projects SET delivery_publisher_login=$1::regrole::oid WHERE id=$2", publisherName, tenant.project)
 	id := seedDelivery(t, ctx, postgresStore{admin}, tenant)
 	scope := destinationScope{project: tenant.project, destination: tenant.endpoints[0]}
 
@@ -178,9 +191,29 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		"payload_contract":{"payload_format":"raw","field_map":{}},"auth_mode":"signed","credential":""}`)
 	aad := []byte("hookstride:go-destination:v2:" + tenant.project + ":" + scope.destination)
 	sealed := aead.Seal(nil, nil, config, aad)
-	exec(`INSERT INTO hookstride_data.destination_delivery (project_id,destination_id,config,expires_at)
-	VALUES ($1,$2,$3,now()+interval '5 minutes')`, scope.project, scope.destination, sealed)
+	if _, err := publisher.Exec(ctx, `INSERT INTO hookstride_data.destination_delivery (project_id,destination_id,config,expires_at)
+	VALUES ($1,$2,$3,now()+interval '5 minutes')`, scope.project, scope.destination, sealed); err != nil {
+		t.Fatalf("publisher could not install v2 config: %v", err)
+	}
+	exec("GRANT UPDATE (config) ON hookstride_data.destination_delivery TO " + oldRole)
+	if _, err := legacy.db.Exec(ctx, "UPDATE hookstride_data.destination_delivery SET config=config WHERE project_id=$1", tenant.project); !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("stale publisher was not fenced: %v", err)
+	}
+	exec("REVOKE UPDATE (config) ON hookstride_data.destination_delivery FROM " + oldRole)
 	exec("UPDATE hookstride_data.projects SET config_expires_at=now()+interval '5 minutes' WHERE id=$1", scope.project)
+	projects := []string{tenant.project}
+	if legacy.requireDeliveryAuthority(ctx, projects) == nil ||
+		compatible.requireDeliveryAuthority(ctx, []string{tenant.project, spare.project}) == nil {
+		t.Fatal("startup admitted a stale or partially commissioned worker")
+	}
+	exec("ALTER TABLE hookstride_data.delivery_attempts DISABLE TRIGGER attempt_delivery_login")
+	if compatible.requireDeliveryAuthority(ctx, projects) == nil {
+		t.Fatal("startup accepted a disabled attempt guard")
+	}
+	exec("ALTER TABLE hookstride_data.delivery_attempts ENABLE TRIGGER attempt_delivery_login")
+	if err := compatible.requireDeliveryAuthority(ctx, projects); err != nil {
+		t.Fatal(err)
+	}
 	managed := destinationScope{project: tenant.project}
 
 	if got, err := legacy.claimDelivery(ctx, managed, deliveryLease); got != nil || !claimAuthoritySQLState(err, "42501") {
@@ -241,6 +274,10 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	if recovered == nil || err != nil || !recovered.reclaimed {
 		t.Fatalf("compatible worker could not recover the expired lease: %v", err)
 	}
+	transfer := "SELECT hookstride_data.commission_delivery_claim_login($1::uuid, $2::name, $3::name, $4::bigint)"
+	if _, err := admin.Exec(ctx, transfer, tenant.project, rollbackName, newName, 1); !claimAuthoritySQLState(err, "23514") {
+		t.Fatalf("transferred an active lease: %v", err)
+	}
 	result := deliveryResult{outcome: "delivered"}
 	if ok, err := compatible.finishDelivery(ctx, *accepted, result); ok || err != nil {
 		t.Fatalf("stale lease completion: ok=%v err=%v", ok, err)
@@ -251,11 +288,21 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	if ok, err := compatible.finishDelivery(ctx, *recovered, deliveryResult{outcome: "retry"}); !ok || err != nil {
 		t.Fatalf("retry: ok=%v err=%v", ok, err)
 	}
-	next, err := compatible.claimDelivery(ctx, managed, deliveryLease)
+	if _, err := admin.Exec(ctx, transfer, tenant.project, oldName, newName, 1); !claimAuthoritySQLState(err, "23514") {
+		t.Fatalf("transferred to an incompatible login: %v", err)
+	}
+	exec(transfer, tenant.project, rollbackName, newName, 1)
+	if compatible.requireDeliveryAuthority(ctx, projects) == nil || previous.requireDeliveryAuthority(ctx, projects) != nil {
+		t.Fatal("rollback did not transfer exclusive startup authority")
+	}
+	if got, err := compatible.claimDelivery(ctx, managed, deliveryLease); got != nil || !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("displaced login claimed retry: %v", err)
+	}
+	next, err := previous.claimDelivery(ctx, managed, deliveryLease)
 	if err != nil || next == nil || next.attempt != 2 {
 		t.Fatalf("lost retry state: %v", err)
 	}
-	if ok, err := compatible.finishDelivery(ctx, *next, result); !ok || err != nil {
+	if ok, err := previous.finishDelivery(ctx, *next, result); !ok || err != nil {
 		t.Fatalf("finish: ok=%v err=%v", ok, err)
 	}
 	var complete bool
@@ -264,6 +311,10 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		AND (SELECT count(*) FROM hookstride_data.delivery_attempts WHERE event_id=$1)=2
 		FROM hookstride_data.events WHERE id=$1`, id).Scan(&complete); err != nil || !complete {
 		t.Fatalf("completion lost history or retained outbox row: %v", err)
+	}
+	exec(transfer, tenant.project, newName, rollbackName, 2)
+	if _, err := admin.Exec(ctx, transfer, tenant.project, rollbackName, newName, 1); !claimAuthoritySQLState(err, "23514") {
+		t.Fatalf("stale transfer succeeded after login rotation: %v", err)
 	}
 	other := seedDelivery(t, ctx, postgresStore{admin}, spare)
 	got, err := legacy.claimDelivery(ctx,

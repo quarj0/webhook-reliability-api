@@ -69,6 +69,16 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		return
 	}
 
+	switch os.Getenv("HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY") {
+	case "", "0":
+	case "1":
+		if err := (postgresStore{pool}).requireDeliveryAuthority(startup, projects); err != nil {
+			log.Fatal(err)
+		}
+	default:
+		log.Fatal("invalid delivery authority setting")
+	}
+
 	extendedRecovery:=os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
 	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
 		log.Fatal("extended recovery requires circuit breaking and adaptive destination concurrency")

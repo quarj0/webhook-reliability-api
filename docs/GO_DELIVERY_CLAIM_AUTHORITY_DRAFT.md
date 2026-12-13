@@ -1,9 +1,11 @@
 # Named-project Go delivery claim authority contract
 
 This draft is a **disposable PostgreSQL test**, not a staging or production
-migration. Normal schema initialization does not read the draft SQL. It does
-not change the active worker, configuration sync, API capabilities, publisher,
-settings or deployment.
+migration. Normal schema initialization does not read the draft SQL. The project worker can opt into startup validation with
+HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY=1. It verifies the authenticated
+login, all selected active projects, unexpired configuration and five
+enabled triggers. A missing schema fails closed. Leave this disabled on
+deployed workers. The startup check cannot replace database enforcement.
 
 The existing claim query takes an outbox lease with an ordinary SQL UPDATE.
 A Go version, preview response, or API schema check does not prove that an
@@ -27,14 +29,22 @@ outbox updates and deletes, event status changes, and attempt inserts. The
 fixture grants both worker logins the permissions needed for the ordinary
 retry and terminal completion path. The old login cannot finish even with
 a current token. A superseded token fails for the compatible login too.
-The compatible login recovers an expired lease, retries and completes, with
+The compatible login recovers an expired lease and schedules a retry.
+A previous compatible login completes the pending retry after transfer, with
 two durable attempts and no remaining outbox entry. External delivery stays
 at least once. An expired lease can correspond to an unrecorded HTTP success.
 
 Workers have no intake insert grant or configuration publishing grant.
 Commissioning checks worker membership and rejects unsafe privileges on
 the tested tables. The outbox table owner retains maintenance authority.
-Real grants and subsequent grant drift, a scoped configuration publisher,
+A separate publisher installs scoped destination configuration. Even an
+accidental configuration update grant cannot authorize the legacy worker.
+Only operator-attested compatible logins can take over. Each transfer
+checks the previous login and expected generation under a project lock
+and advances the generation, preventing reuse of a stale transfer request.
+
+Real grants and subsequent grant drift, Django configuration sync,
+retention under a separate maintenance role,
 circuit/permit mutations, notification and replay rights, history access
 and tenant-specific reads still require independent controls. Legacy workers
 retain their behavior on an unrelated uncommissioned project.
@@ -55,5 +65,4 @@ privilege/role membership, benchmark shared per-project lock overhead and
 configuration-sync interactions, rehearse old dispatch drain plus safe
 rollback, and prove the scoped API/worker/config publisher ownership and
 metering contract independently. Passing the fixture is not evidence a
-hosted runtime is commissioned. It deliberately provides no re-enrollment,
-authority removal, rollout trigger, or provider claim.
+hosted runtime is commissioned. It provides no authority removal, rollout trigger or provider claim.
