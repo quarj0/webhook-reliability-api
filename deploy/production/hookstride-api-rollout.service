@@ -1,0 +1,17 @@
+[Unit]
+Description=Verify and roll out the current Hookstride production API candidate
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+EnvironmentFile=/root/.config/hookstride/api-rollout.env
+WorkingDirectory=/opt/hookstride-api-rollout
+ExecStart=/usr/bin/python3 -B /opt/hookstride-api-rollout/production_deploy_host.py --apply
+ExecStopPost=/usr/bin/python3 -B /opt/hookstride-api-rollout/production_deploy_host.py --recover
+TimeoutStartSec=25min
+TimeoutStopSec=3min

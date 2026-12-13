@@ -30,14 +30,14 @@ production topology rehearsal. The receipt is **not** deployment approval
 or proof that any production service was updated. Keep the GHCR package
 private and grant only the release host pull access.
 
-The production host controller must independently verify the same-repository
-`CI` push, successful conclusion, run and attempt, latest or explicitly
-authorized main revision, and complete digest receipt. Compare backend
-runtime inputs against the actual deployed revision, not just the last
-commit. Do not switch traffic for frontend-only changes. The root-owned
-controller, host credentials, database gates, worker drainage, and rollout
-receipt are not provided by the candidate publisher. Do not attach the
-production Docker socket, proxy, or database to the CI runner.
+The host controller independently verifies the current same-repository `CI`
+push, successful run and attempt, disposable Docker rehearsal, and private R2
+receipt against the checksum in the exact Docker job log. It compares runtime
+changes with the verified serving revision. Frontend-only and controller-only
+changes leave the serving slot in place. Only the web modules listed in
+`production_deploy_orchestration.py` are eligible for automatic API-only
+rollout. Shared code, migration, and worker changes require a separate release
+plan. The CI runner stays separate from production Docker, Traefik, and data.
 
 The read-only validator in `scripts/ops/production_candidate_admission.py`
 checks the exact main revision, workflow, run, Docker rehearsal, and artifact
@@ -53,6 +53,57 @@ forwards the GitHub token to artifact storage, and prints only the verified
 revision and digest. It does not read application secrets or change routes.
 Check main again immediately before a future traffic switch; this read-only
 result proves only what main and CI showed at the verification time.
+
+## Host controller
+
+Install the controller and its Python imports as a root-owned copy of one
+reviewed revision under `/opt/hookstride-api-rollout`. Install the service and
+timer from that revision while they are stopped.
+
+```bash
+install -o root -g root -m 0755 -d /opt/hookstride-api-rollout
+install -o root -g root -m 0644 scripts/ops/{production_deploy_host,production_deploy_shadow,production_deploy_orchestration,production_deploy_private,production_route_transaction,discover_production_candidate,verify_production_candidate,production_candidate_admission,production_receipt_r2}.py /opt/hookstride-api-rollout/
+install -o root -g root -m 0644 deploy/production/hookstride-api-rollout.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+```
+
+Use Python 3.11 or newer, the local Docker CLI, curl, and AWS CLI v2.
+Put `HOOKSTRIDE_GITHUB_READ_TOKEN`,
+`HOOKSTRIDE_RELEASE_R2_ENDPOINT`, `HOOKSTRIDE_RELEASE_R2_BUCKET`,
+`HOOKSTRIDE_RELEASE_R2_READ_ACCESS_KEY_ID` and
+`HOOKSTRIDE_RELEASE_R2_READ_SECRET_ACCESS_KEY` in the root-only
+`/root/.config/hookstride/api-rollout.env`. Use the private release bucket and
+read-scoped credentials. Configure root's Docker client for private GHCR pull.
+The service reads credentials from the environment file at runtime.
+
+Run `production_deploy_host.py` without arguments in the private host
+credential environment for a shadow check. It reports the full serving SHA
+and the decision after origin and public checks. Once the isolated rehearsal,
+host layout, and shadow checks pass, `systemctl enable --now
+hookstride-api-rollout.timer` starts polling. The first poll waits five
+minutes. Leave the legacy Coolify deployment workflow disabled. Wait for the
+next eligible main push to exercise the live rollout.
+
+The timer takes `/root/.config/hookstride/production-traffic-cutover.lock`
+before any staging, route write, or recovery. Manual writers must stop the
+timer and acquire that same lock before touching the managed route. The
+controller holds the lock through R2 verification, private readiness and
+schema compatibility checks, and two matching origin and edge probe rounds.
+It verifies `/ready/` returns 200 and `/api/v1/events/` returns 401 without
+credentials, both with the expected release header. The full serving SHA
+comes from the pinned container's inspected label. The controller never runs
+a migration or starts a second worker or scheduler. It retains the old slot
+for rollback.
+
+Inspect `journalctl -u hookstride-api-rollout.service` after the first real
+rollout. Confirm `result=switched served_revision=FULL_SHA` and repeat the
+read-only origin and public API probes. An interrupted switch is reconciled by
+`--recover` under the same lock, without GitHub or R2 access. The service also
+runs recovery on exit. An uncommitted candidate is rolled back to the exact
+saved route bytes. Terminal journals are archived next to the lock. A failed
+slot with a rollback receipt requires operator review before reuse. Keep both
+slots if rollback cannot be verified. Retire old capacity only after the
+observation window and request drainage are confirmed.
 
 ### Check the deployed revision
 
