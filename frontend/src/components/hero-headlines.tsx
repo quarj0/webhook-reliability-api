@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 const headlines = [
   ["Webhook infrastructure", "for both directions."],
-  ["Start free.", "Scale on your terms."],
+  ["50,000 free events.", "Every month."],
   ["Prepaid pricing.", "No surprise overages."],
   ["Built for failures.", "Ready to recover."],
   ["One event.", "Many destinations."],
@@ -14,7 +14,7 @@ const dwellMs = 5500;
 
 export function HeroHeadlines() {
   const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
 
   useEffect(() => {
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -22,7 +22,7 @@ export function HeroHeadlines() {
     function synchronize() {
       if (timer !== undefined) clearInterval(timer);
       timer = undefined;
-      if (!paused && !motion.matches && !document.hidden) {
+      if (!hovered && !motion.matches && !document.hidden) {
         timer = setInterval(() => setIndex((current) => (current + 1) % headlines.length), dwellMs);
       }
     }
@@ -34,10 +34,10 @@ export function HeroHeadlines() {
       motion.removeEventListener("change", synchronize);
       document.removeEventListener("visibilitychange", synchronize);
     };
-  }, [paused]);
+  }, [hovered]);
 
   return (
-    <div className="hero-headlines">
+    <div className="hero-headlines" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       <h1>
         <span className="sr-only">Webhook infrastructure for both directions.</span>
         <span className="hero-headline-stack" aria-hidden="true">
@@ -48,13 +48,6 @@ export function HeroHeadlines() {
           ))}
         </span>
       </h1>
-      <button
-        className="hero-headline-toggle"
-        type="button"
-        onClick={() => setPaused((value) => !value)}
-      >
-        {paused ? "Resume headlines" : "Pause headlines"}
-      </button>
     </div>
   );
 }
