@@ -103,6 +103,7 @@ def _rehearse_one(project, image, folder, api, gateway, old, socket, image_id,
     class LabHost:
         lease = None
         queued = None
+        interrupt_restored_worker = crash
 
         def lock(self):
             from contextlib import contextmanager
@@ -156,6 +157,12 @@ def _rehearse_one(project, image, folder, api, gateway, old, socket, image_id,
         def ensure_running(self, role, identity, peer):
             print("Disposable start: " + role, flush=True)
             engine.start(role, identity, peer)
+            if (self.interrupt_restored_worker and role == "worker"
+                    and identity == old["worker"]):
+                self.interrupt_restored_worker = False
+                assert engine.inspect(identity)["HostConfig"]["RestartPolicy"]["Name"] == "no"
+                assert not (signals / identity).exists()
+                raise Interrupted()
             wait(lambda: self.healthy(role, identity))
             if role == "worker" and self.queued:
                 check_task(api, self.queued)
@@ -201,7 +208,18 @@ def _rehearse_one(project, image, folder, api, gateway, old, socket, image_id,
         else:
             raise AssertionError("Expected interrupted full-stack route switch")
         assert journal.read()["state"] == "pending"
+        try:
+            recover(host, journal)
+        except Interrupted:
+            pass
+        else:
+            raise AssertionError("Expected interruption after restored worker start")
+        assert journal.read()["state"] == "pending"
+        # Reconstruct the adapter, as ExecStopPost would after an interruption.
+        host = LabHost()
+        host.interrupt_restored_worker = False
         assert recover(host, journal) == "rolled-back"
+        print("PASS: recovery resumed after restored worker start", flush=True)
         assert host.verify_restored(plan)
     else:
         assert apply(host, journal, plan, approved_revision=revision) == "committed"

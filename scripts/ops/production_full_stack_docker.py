@@ -252,14 +252,47 @@ class DockerEngine:
             and obj["Config"]["Labels"].get("com.docker.compose.service") == role,
             "Service identity changed")
         if obj["State"]["Running"]:
-            # A previous uncertain drain cannot be mistaken for a healthy
-            # restored worker. Leave the journal pending rather than race TERM.
-            if self.signal_dir and (self.signal_dir / identity).exists():
-                require(_restart(obj)["Name"] == "unless-stopped",
+            # A running process with an unresolved TERM intent must never be
+            # adopted, even if an outside writer changed its restart policy.
+            if self.signal_dir is not None:
+                require(not os.path.lexists(self.signal_dir / identity),
                         "Previously signalled service still running")
             return
         require_stopped_peer(self, role, identity)
+        # The exact previous process is proven cleanly exited and fenced.
+        # Retire its TERM intent durably BEFORE issuing start. A crash before
+        # start leaves a stopped peer; a crash after start leaves a new
+        # generation with no stale marker and restart policy still disabled.
+        self.retire_term_intent(identity)
         self.request("POST", "/containers/" + identity + "/start", expected=(204,))
+
+    def retire_term_intent(self, identity):
+        """Called only under the writer lease after a clean stopped-peer check."""
+        require(ID.fullmatch(identity) and self.signal_dir is not None,
+                "Start requires a durable signal directory")
+        directory = self.signal_dir
+        info = directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+                and not info.st_mode & 0o077 and directory.resolve() == directory.absolute(),
+                "Untrusted signal directory")
+        marker = directory / identity
+        try:
+            info = marker.lstat()
+        except FileNotFoundError:
+            # A previous start attempt may have already retired the marker.
+            pass
+        else:
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                    and info.st_nlink == 1 and not info.st_mode & 0o077,
+                    "Untrusted drain marker")
+            marker.unlink()
+        # Sync even if absent: a previous invocation may have crashed between
+        # unlink and fsync. Never start until that deletion is durable.
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
     def term_ready(self, identity):
         require(ID.fullmatch(identity), "Invalid drain identity")
