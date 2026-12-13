@@ -9,7 +9,7 @@ import { djangoDocsExamples } from "@/data/django-docs-examples";
 import { languageSdkExamples, languageSdkSetup } from "@/data/language-sdk-examples";
 
 export const metadata: Metadata = publicMetadata(
-  "Webhook Documentation and Quickstart",
+  "Developer documentation",
   "Send your first webhook, verify HMAC signatures, and configure destination payload formats and incoming connections with Hookstride.",
   "/docs",
 );
