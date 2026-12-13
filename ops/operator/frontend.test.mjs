@@ -231,6 +231,21 @@ const deskForm = (detail, kind) => detail.querySelectorAll("form").find(form => 
 const submit = form => form.listeners.submit({preventDefault() {}});
 const mutations = app => app.calls.filter(call => call.body).map(call => call.body);
 
+test("ticket-only operators see only permitted actions and can claim before changing a ticket", async () => {
+  const app = startDesk({ticketData:{can_modify_ticket:false,can_claim_ticket:true,can_investigate:false,account_id:"workspace",project_id:"project",assigned_to:null,assigned_to_me:false}});
+  await settle(); await app.openTicket();
+  const detail = app.nodes["desk-detail"];
+  assert.equal(findText(detail,"Open workspace"),undefined);
+  assert.equal(findText(detail,"Investigate project"),undefined);
+  assert.deepEqual(detail.querySelectorAll("form").map(form=>form.dataset.ticketAction),["settings"]);
+  await submit(deskForm(detail,"settings"));
+  assert.deepEqual(mutations(app),[{version:ticket.updated_at,assignment:"claim"}]);
+  const readonly = startDesk({ticketData:{status:"closed",can_modify_ticket:false,can_claim_ticket:false,can_investigate:false}});
+  await settle(); await readonly.openTicket();
+  assert.equal(readonly.nodes["desk-detail"].querySelectorAll("form").length,0);
+  assert.equal(mutations(readonly).length,0);
+});
+
 test("desk keeps customer replies and internal notes separate and preserves an unrelated draft", async () => {
   const prompts = [];
   const app = startDesk({ticketData:{customer_presence:"recent"},confirm:prompt => { prompts.push(prompt); return true; }});
