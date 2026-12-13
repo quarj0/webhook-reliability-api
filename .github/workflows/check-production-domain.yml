@@ -24,19 +24,11 @@ concurrency:
 
 jobs:
   public-domain-check:
-    # Run checks on the separate CI-only account for every repository push.
+    # Read-only domain checks on a disposable GitHub-hosted VM.
     if: github.repository == 'quarj0/webhook-reliability-api'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Verify separate CI runner user
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo "::error::CI runner cannot have sudo or Docker-group privileges."
-            exit 1
-          fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
