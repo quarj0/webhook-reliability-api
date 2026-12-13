@@ -33,14 +33,14 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   const free = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Free", exact: true }) });
   const team = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Team", exact: true }) });
   const flex = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Flex", exact: true }) });
-  await expect(free).toContainText("50,000 event units / calendar month");
+  await expect(free).toContainText("50,000 events/month");
   await expect(free.getByRole("definition").first()).toHaveText("1");
   await expect(free).toContainText("7 days of terminal delivery history");
-  await expect(team).toContainText("250,000 event units / 30-day period");
+  await expect(team).toContainText("250,000 events / 30 days");
   await expect(team).toContainText("90 days of terminal delivery history");
-  await expect(team).toContainText("Unused units expire at period end");
+  await expect(team).toContainText("Unused events expire at period end");
   await expect(team).toContainText("Optional automatic renewal (eligible cards)");
-  await expect(flex).toContainText("25,000 prepaid event credits");
+  await expect(flex).toContainText("25,000 prepaid events");
   await expect(flex).toContainText("30 days of terminal delivery history");
   await expect(flex).toContainText("Unused active credits carry forward");
   await expect(free.getByRole("list", { name: "Included features" })).toContainText("Signed webhook delivery");
