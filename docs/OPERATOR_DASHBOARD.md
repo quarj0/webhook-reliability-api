@@ -132,3 +132,22 @@ Run the existing backend, frontend, operator and integration workflows. The Ops 
 Enroll at least two independent MFA methods through the Cloudflare Access account device-enrollment flow before relying on Ops from multiple devices. Keep the dedicated application's MFA enforcement enabled; an email PIN alone is not sufficient. A lost device should be handled through the authorized Zero Trust administrator and existing recovery procedures, not through a bypass in the Worker or backend. Keep the production staff allowlist and active Django staff mapping unchanged.
 
 Cloudflare Access sign-in may succeed while the API is unavailable. A temporary signing-key retrieval or upstream failure returns a non-cacheable 503, without granting access to customer data. Retry reads manually when service is restored; an explicit 401/403 clears the desk. Never automatically retry a support write after an uncertain response; reload the record and verify its current version first. Use the existing service status page for incident tracking.
+
+
+## Commercial settings (draft management)
+
+The Plans & commercial settings view stores the approved initial Free, Flex
+and Team proposal in PostgreSQL, including resource ceilings, retention,
+feature distribution and optional notification pack values. Price fields use
+integer Ghana pesewas. Existing active staff may inspect; only a unique
+authenticated active superuser can save. Every changed draft requires the
+current revision and records before/after commercial values in the existing
+operator audit log. Unknown fields and out-of-range inputs are rejected.
+
+Saving a draft **does not activate it**. Do not expose this as live billing
+management until the combined backend/frontend release consumes versioned
+commercial configuration, honors checkout snapshots and existing Team/Flex
+purchases, verifies runtime enforcement and public pricing, and tests
+concurrent updates. The existing checkout catalog remains authoritative.
+Secrets, provider credentials, deployment and emergency safeguards remain
+in Coolify. No additional commercial environment controls are introduced.

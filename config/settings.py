@@ -136,6 +136,7 @@ INSTALLED_APPS = [
     "apps.billing",
     "apps.ingress",
     "apps.support",
+    "apps.operator_dashboard",
 ]
 
 # Exact trusted reverse-proxy peers and upstream proxy ranges only. Empty
