@@ -90,7 +90,7 @@ def validate(workflows, config):
     if config["production"] or os.environ.get("GITHUB_REF") == "refs/heads/main":
         docker = job(ci, "docker")
         if (
-            not re.search(r"(?m)^    runs-on: ubuntu-24\\.04$", docker)
+            not re.search(r"(?m)^    runs-on: ubuntu-24[.]04$", docker)
             or 'run: test "$RUNNER_ENVIRONMENT" = github-hosted' not in docker
             or not re.search(r"(?m)^      github.event_name == 'push' &&$", docker)
             or not re.search(r"(?m)^      github.ref == 'refs/heads/main'$", docker)
