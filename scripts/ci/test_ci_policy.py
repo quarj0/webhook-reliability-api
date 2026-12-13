@@ -72,7 +72,8 @@ class PolicyTests(unittest.TestCase):
         changed = dict(self.workflows)
         changed["ci.yml"] = changed["ci.yml"].replace(
             "  docker-branch-rehearsal:\n    permissions:\n      contents: read",
-            "  docker-branch-rehearsal:\n    permissions:\n      contents: read\n      packages: write",
+            "  docker-branch-rehearsal:\n    permissions:\n      contents: read"
+            "\n      packages: write",
         )
         self.assertTrue(validate(changed, self.config))
 

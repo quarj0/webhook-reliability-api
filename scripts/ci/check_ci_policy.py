@@ -95,7 +95,10 @@ def validate(workflows, config):
             or not re.search(r"(?m)^      github.event_name == 'push' &&$", docker)
             or not re.search(r"(?m)^      github.ref == 'refs/heads/main'$", docker)
             or "packages: write" not in docker
-            or "HOOKSTRIDE_PROD_IMAGE_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}" not in docker
+            or (
+                "HOOKSTRIDE_PROD_IMAGE_TOKEN: ${{ github.ref == 'refs/heads/main'"
+                " && github.token || '' }}"
+            ) not in docker
         ):
             errors.append("Production publication must use the hosted main-push lane")
         rehearsal = job(ci, "docker-branch-rehearsal")
