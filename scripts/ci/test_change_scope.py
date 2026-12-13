@@ -3,7 +3,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from change_scope import changed_files, classify, feature_diff_base, validation_scope, verified_ci_base
+from change_scope import (
+    changed_files,
+    classify,
+    feature_diff_base,
+    validation_scope,
+    verified_ci_base,
+)
 from ci_extra_scope import select
 
 
@@ -123,7 +129,10 @@ class ScopeTests(unittest.TestCase):
 
     def test_release_baseline_is_not_narrowed(self):
         for ref in ("main", "backend-dev", "frontend-dev", "release/candidate", "ops/deploy"):
-            with self.subTest(ref=ref), patch("change_scope.merge_bases", return_value=["main"]) as base:
+            with (
+                self.subTest(ref=ref),
+                patch("change_scope.merge_bases", return_value=["main"]) as base,
+            ):
                 self.assertEqual(feature_diff_base("refs/heads/" + ref), "main")
                 base.assert_called_once_with("refs/remotes/origin/main")
 
@@ -167,7 +176,10 @@ class ScopeTests(unittest.TestCase):
         ref = "refs/heads/frontend-dev"
         self.assertEqual(select([("M", "frontend/src/app/page.tsx")], ref, "push", config), set())
         self.assertEqual(select([("M", "cli/src/client.py")], ref, "push", config), {"cli"})
-        self.assertEqual(validation_scope([("M", "cli/src/client.py")], ref, "push")[:3], (False, False, False))
+        self.assertEqual(
+            validation_scope([("M", "cli/src/client.py")], ref, "push")[:3],
+            (False, False, False),
+        )
         root = Path(__file__).resolve().parents[2]
         primary = (root / ".github/workflows/ci.yml").read_text()
         standalone = (root / ".github/workflows/hookstride-cli-ci.yml").read_text()
@@ -195,7 +207,10 @@ class ScopeTests(unittest.TestCase):
                 run(valid, 10),
             ]),
             patch("change_scope.ancestor_of", side_effect=lambda a, b: a != newer),
-            patch("change_scope.checkpoint_policy_matches", side_effect=lambda sha: sha in {valid, other}),
+            patch(
+                "change_scope.checkpoint_policy_matches",
+                side_effect=lambda sha: sha in {valid, other},
+            ),
         ):
             self.assertEqual(verified_ci_base("refs/heads/backend-dev", before), valid)
 
@@ -203,12 +218,14 @@ class ScopeTests(unittest.TestCase):
         with (
             patch("change_scope.canonical_push_runs", return_value=[]),
             patch("change_scope.ancestor_of", return_value=True),
+            self.assertRaises(ValueError),
         ):
-            with self.assertRaises(ValueError):
-                verified_ci_base("refs/heads/main", "1" * 40)
-        with patch("change_scope.ancestor_of", return_value=False):
-            with self.assertRaises(ValueError):
-                verified_ci_base("refs/heads/main", "1" * 40)
+            verified_ci_base("refs/heads/main", "1" * 40)
+        with (
+            patch("change_scope.ancestor_of", return_value=False),
+            self.assertRaises(ValueError),
+        ):
+            verified_ci_base("refs/heads/main", "1" * 40)
 
     def test_permanent_branch_carries_unvalidated_delta_and_revert(self):
         before = "1" * 40
@@ -237,7 +254,9 @@ class ScopeTests(unittest.TestCase):
                 [("M", "apps/ingress/views.py")],
             ]) as diff,
             patch("change_scope.Path.read_text", return_value='{"before":"' + before + '"}'),
-            patch.dict("change_scope.os.environ", {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/fix/test"}),
+            patch.dict("change_scope.os.environ", {
+                "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/fix/test",
+            }),
         ):
             changes = changed_files()
         self.assertEqual(diff.call_count, 2)
@@ -251,7 +270,9 @@ class ScopeTests(unittest.TestCase):
             patch("change_scope.feature_diff_base", return_value="base"),
             patch("change_scope.diff_paths", return_value=[("M", "README.md")]),
             patch("change_scope.Path.read_text", return_value="{}"),
-            patch.dict("change_scope.os.environ", {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/fix/test"}),
+            patch.dict("change_scope.os.environ", {
+                "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/fix/test",
+            }),
             self.assertRaises(ValueError),
         ):
             changed_files()
