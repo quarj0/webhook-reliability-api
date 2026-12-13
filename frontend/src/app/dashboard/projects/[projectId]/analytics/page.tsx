@@ -3,8 +3,8 @@ import { notFound, redirect } from "next/navigation";
 
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch } from "@/lib/backend";
-import { DeliveryTiming } from "@/components/delivery-timing";
 import { DeliveryTrendChart } from "@/components/delivery-trend";
+import { DeliveryTiming } from "@/components/delivery-timing";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
 import type { DeliveryStats, Project } from "@/lib/types";
@@ -90,6 +90,7 @@ export default async function AnalyticsPage({
             <div>
               <h2 id="analytics-performance">Delivery performance</h2>
               <p className="workspace-muted">Reporting windows use UTC.</p>
+              {!canUseExtendedWindow && <p className="workspace-muted">Team includes 30-day analytics.</p>}
             </div>
             <nav aria-label="Reporting window" className="workspace-actions">
               {reportingWindows.filter(value => canUseExtendedWindow || value !== "30").map((value) => (
