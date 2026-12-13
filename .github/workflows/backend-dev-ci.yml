@@ -2,7 +2,7 @@ name: Backend dev API + Docker Compose checks
 
 on:
   push:
-    branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr, feat/team-prepaid-period-renewal, fix/shared-usage-allowance, perf/delivery-latency]
+    branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr, feat/team-prepaid-period-renewal, fix/shared-usage-allowance, perf/delivery-latency, ci/github-hosted-validation-backend]
   workflow_dispatch:
     inputs:
       isolated_go_load:
@@ -22,24 +22,19 @@ jobs:
   api:
     # Run staging checks on the separate CI-only account.
     if: github.repository == 'quarj0/webhook-reliability-api' && !inputs.isolated_go_load && !inputs.intake_diagnostics
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
       group: staging-api-${{ github.ref }}${{ github.ref == 'refs/heads/backend-dev' && format('-{0}', github.sha) || '' }}
       cancel-in-progress: true
     steps:
-      - name: Verify separate CI runner user
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo "::error::CI runner cannot have sudo or Docker-group privileges."
-            exit 1
-          fi
-      - uses: actions/checkout@v4
+      - name: Verify disposable GitHub-hosted runner
+        working-directory: ${{ github.workspace }}
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           enable-cache: true
       - name: Install Python 3.14.6
@@ -166,13 +161,13 @@ jobs:
       github.ref == 'refs/heads/backend-dev' &&
       github.event_name == 'workflow_dispatch' &&
       inputs.isolated_go_load && !inputs.intake_diagnostics
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     concurrency:
       group: hookstride-isolated-go-load
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -187,10 +182,10 @@ jobs:
 
   delivery-load:
     if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/perf/delivery-latency' && github.event_name == 'push'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -205,14 +200,14 @@ jobs:
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.ref == 'refs/heads/backend-dev' &&
       github.event_name == 'workflow_dispatch' && inputs.intake_diagnostics
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         replica: [1, 2]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -224,8 +219,8 @@ jobs:
 
   docker:
     # Dev images run with a disposable rootless daemon on the CI-only runner.
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/ops/staging-ci-optimization' || github.ref == 'refs/heads/ops/staging-ghcr')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/ops/staging-ci-optimization' || github.ref == 'refs/heads/ops/staging-ghcr' || github.ref == 'refs/heads/ci/github-hosted-validation-backend')
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
@@ -239,7 +234,7 @@ jobs:
       DJANGO_ALLOWED_HOSTS: api-dev.example.com
       POSTGRES_PASSWORD: ci-only-docker-postgres-password
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Validate rootless builder scripts
@@ -312,22 +307,17 @@ jobs:
       github.event_name == 'push' &&
       github.ref == 'refs/heads/backend-dev' &&
       github.repository == 'quarj0/webhook-reliability-api'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
       kind: ${{ steps.classify.outputs.kind }}
     steps:
-      - name: Verify separate CI runner user
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo "::error::CI runner cannot have sudo or Docker-group privileges."
-            exit 1
-          fi
-      - uses: actions/checkout@v4
+      - name: Verify disposable GitHub-hosted runner
+        working-directory: ${{ github.workspace }}
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
