@@ -1154,24 +1154,6 @@ a:focus-visible {
   visibility: visible;
   transform: translateY(0);
 }
-.hero-headline-toggle {
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
-  margin: -12px 0 10px;
-  padding: 4px 8px;
-  border: 1px solid currentColor;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.hero-headline-toggle:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 3px;
-}
 @media (prefers-reduced-motion: reduce) {
   .hero-headline-slide {
     transition: none;
@@ -1186,5 +1168,4 @@ a:focus-visible {
   .hero-headline-slide:not(:first-child) {
     display: none;
   }
-  .hero-headline-toggle { display: none; }
 }
