@@ -1,7 +1,8 @@
 name: Billing settlement PostgreSQL regression
 on:
+  workflow_call:
   push:
-    branches: [main, coder/production-billing-compatibility, release/backend-intake-stability]
+    branches: [coder/production-billing-compatibility]
     paths:
       - 'apps/webhooks/**'
       - 'apps/ingress/**'

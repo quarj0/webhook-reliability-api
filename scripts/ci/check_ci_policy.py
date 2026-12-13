@@ -100,6 +100,16 @@ def validate(workflows, config):
             )
         ):
             errors.append("Production fail-closed gate missing")
+        if "uses: ./.github/workflows/billing-settlement-ci.yml" not in job(ci, "intake-postgres"):
+            errors.append("PostgreSQL release workflow is missing")
+        for name in ("docker", "docker-branch-rehearsal"):
+            gate = job(ci, name)
+            if (
+                not re.search(r"(?m)^    needs: .*\bintake-postgres\b", gate)
+                or "INTAKE_RESULT: ${{ needs.intake-postgres.result }}" not in gate
+                or '"$INTAKE_RESULT" != success' not in gate
+            ):
+                errors.append(f"{name} must require successful PostgreSQL validation")
         audit_events = section(workflows["dependency-security-audit.yml"], "on")
         branches = re.search(r"(?m)^    branches: (.+)$", audit_events)
         if "push" in events(workflows["dependency-security-audit.yml"]) and (

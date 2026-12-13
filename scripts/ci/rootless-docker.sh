@@ -37,6 +37,7 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
   exit 1
 fi
 if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
+      "$GITHUB_REF" != refs/heads/release/backend-intake-stability &&
       "$GITHUB_REF" != refs/heads/release/production-dependency-gate &&
       "$GITHUB_REF" != refs/heads/feature/ops-console-resilience &&
       "$GITHUB_REF" != refs/heads/coder/production-tested-image-candidate &&

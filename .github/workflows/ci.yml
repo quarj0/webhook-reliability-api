@@ -204,6 +204,12 @@ jobs:
     if: needs.test.outputs.integration_required == 'true'
     uses: ./.github/workflows/integration-ci.yml
 
+  intake-postgres:
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/backend-intake-stability')
+    uses: ./.github/workflows/billing-settlement-ci.yml
+
   dependency-audit:
     # Verify the exact commit before the production image can be built.
     # The release branch exercises the same reusable gate without deploying.
@@ -258,7 +264,7 @@ jobs:
   docker-branch-rehearsal:
     permissions:
       contents: read
-    needs: [test, frontend, cross-stack, dependency-audit, validate-cli, validate-sdk-cpp, validate-sdk-go, validate-sdk-java, validate-sdk-node, validate-sdk-php, validate-sdk-python, validate-sdk-ruby, validate-sdk-rust]
+    needs: [test, frontend, cross-stack, dependency-audit, intake-postgres, validate-cli, validate-sdk-cpp, validate-sdk-go, validate-sdk-java, validate-sdk-node, validate-sdk-php, validate-sdk-python, validate-sdk-ruby, validate-sdk-rust]
     # The exact candidate topology is rehearsed before main can deploy. Neither
     # fork/PR code nor the production Docker socket is used on this CI account.
     if: >-
@@ -288,6 +294,7 @@ jobs:
           INTEGRATION_REQUIRED: ${{ needs.test.outputs.integration_required }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
           INTEGRATION_RESULT: ${{ needs.cross-stack.result }}
+          INTAKE_RESULT: ${{ needs.intake-postgres.result }}
           AUDIT_RESULT: ${{ needs.dependency-audit.result }}
           VALIDATE_CLI_RESULT: ${{ needs.validate-cli.result }}
           VALIDATE_CLI_REQUIRED: ${{ needs.test.outputs.cli_required }}
@@ -309,6 +316,12 @@ jobs:
           VALIDATE_SDK_RUST_REQUIRED: ${{ needs.test.outputs.sdk_rust_required }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/release/backend-intake-stability ]]; then
+            if [[ "$INTAKE_RESULT" != success ]]; then
+              echo '::error::Required PostgreSQL intake and billing regression failed or skipped.'
+              exit 1
+            fi
+          fi
           if [[ "$TEST_RESULT" != success ]]; then
             echo '::error::Required general CI did not succeed.'
             exit 1
@@ -373,7 +386,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    needs: [test, frontend, cross-stack, dependency-audit, validate-cli, validate-sdk-cpp, validate-sdk-go, validate-sdk-java, validate-sdk-node, validate-sdk-php, validate-sdk-python, validate-sdk-ruby, validate-sdk-rust]
+    needs: [test, frontend, cross-stack, dependency-audit, intake-postgres, validate-cli, validate-sdk-cpp, validate-sdk-go, validate-sdk-java, validate-sdk-node, validate-sdk-php, validate-sdk-python, validate-sdk-ruby, validate-sdk-rust]
     # Neither pull request code nor the production Docker socket is used.
     if: >-
       !cancelled() &&
@@ -400,6 +413,7 @@ jobs:
           INTEGRATION_REQUIRED: ${{ needs.test.outputs.integration_required }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
           INTEGRATION_RESULT: ${{ needs.cross-stack.result }}
+          INTAKE_RESULT: ${{ needs.intake-postgres.result }}
           AUDIT_RESULT: ${{ needs.dependency-audit.result }}
           VALIDATE_CLI_RESULT: ${{ needs.validate-cli.result }}
           VALIDATE_CLI_REQUIRED: ${{ needs.test.outputs.cli_required }}
@@ -421,6 +435,12 @@ jobs:
           VALIDATE_SDK_RUST_REQUIRED: ${{ needs.test.outputs.sdk_rust_required }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/release/backend-intake-stability ]]; then
+            if [[ "$INTAKE_RESULT" != success ]]; then
+              echo '::error::Required PostgreSQL intake and billing regression failed or skipped.'
+              exit 1
+            fi
+          fi
           if [[ "$TEST_RESULT" != success ]]; then
             echo '::error::Required general CI did not succeed.'
             exit 1

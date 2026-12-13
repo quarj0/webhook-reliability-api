@@ -40,6 +40,19 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(audit.count(ref), 2)
         self.assertIn(ref, self.workflows["ci.yml"])
 
+    def test_postgres_gate_cannot_silently_skip(self):
+        self.assertIn(
+            "refs/heads/release/backend-intake-stability",
+            (ROOT / "scripts/ci/rootless-docker.sh").read_text(),
+        )
+        for marker in (", intake-postgres,", "needs.intake-postgres.result",
+                       '"$INTAKE_RESULT" != success'):
+            with self.subTest(marker=marker):
+                changed = dict(self.workflows)
+                self.assertEqual(changed["ci.yml"].count(marker), 2)
+                changed["ci.yml"] = changed["ci.yml"].replace(marker, "")
+                self.assertTrue(validate(changed, self.config))
+
     def test_duplicate_trigger_rejected(self):
         mutated = dict(self.workflows)
         mutated["frontend-ci.yml"] = mutated["frontend-ci.yml"].replace(
