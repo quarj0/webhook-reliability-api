@@ -52,18 +52,18 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   const free = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Free", exact: true }) });
   const team = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Team", exact: true }) });
   const flex = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Flex", exact: true }) });
-  await expect(free).toContainText("50,000 event units / calendar month");
+  await expect(free).toContainText("50,000 events/month");
   await expect(free.getByRole("list", { name: "Included features" })).toContainText("Signed webhook delivery");
   await expect(free).toContainText("Dead-letter handling (DLQ): inspect and manually replay retained failures");
   await expect(free).toContainText("Email alerts for permanent failures");
   await expect(free).toContainText("7 days of terminal delivery history");
-  await expect(team).toContainText("250,000 event units / 30-day period");
+  await expect(team).toContainText("250,000 events / 30 days");
   await expect(team).toContainText("90 days of terminal delivery history");
-  await expect(team).toContainText("Unused units expire at period end");
+  await expect(team).toContainText("Unused events expire at period end");
   await expect(team).toContainText("Optional automatic renewal (eligible cards)");
   await expect(team).toContainText("Includes Flex features, with a prepaid Team allowance");
   await expect(team).toContainText("Custom webhook delivery alerts");
-  await expect(flex).toContainText("25,000 prepaid event credits");
+  await expect(flex).toContainText("25,000 prepaid events");
   await expect(flex).toContainText("30 days of terminal delivery history");
   await expect(flex).toContainText("Unused active credits carry forward");
   await expect(flex).toContainText("Everything in Free, plus");
@@ -229,9 +229,9 @@ test("public prices and allowances change together only when the backend supplie
   current = revisedCatalog;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(pricing.getByText("GHS 199.00", { exact: true })).toBeVisible();
-  await expect(pricing.getByText("50,000 event units / calendar month", { exact: true })).toBeVisible();
-  await expect(pricing.getByText("250,000 event units / 30-day period", { exact: true })).toBeVisible();
-  await expect(pricing.getByText("25,000 prepaid event credits", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("50,000 events/month", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("250,000 events / 30 days", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("25,000 prepaid events", { exact: true })).toBeVisible();
   await expect(pricing.getByText("GHS 30.00", { exact: true })).toBeVisible();
   await expect(pricing.getByText("GHS 99.00", { exact: true })).toHaveCount(0);
   await expect(pricing.getByText("10,000 prepaid event credits", { exact: true })).toHaveCount(0);
@@ -269,7 +269,7 @@ test("pricing limit dividers align on desktop and cards stack on mobile", async 
   const limits = plans.locator(".pricing-plan-limits");
   await expect(cards).toHaveCount(3);
   await expect(limits).toHaveCount(3);
-  await expect(plans.getByText("25,000 prepaid event credits", { exact: true })).toBeVisible();
+  await expect(plans.getByText("25,000 prepaid events", { exact: true })).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
   for (const width of [1024, 1366]) {
