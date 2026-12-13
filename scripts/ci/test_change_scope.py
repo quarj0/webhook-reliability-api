@@ -170,21 +170,22 @@ class ScopeTests(unittest.TestCase):
             }
 
         with (
-            patch("change_scope.successful_push_runs", return_value=[
+            patch("change_scope.canonical_push_runs", return_value=[
                 run(other, 50, head_branch="main"),
                 run(other, 40, conclusion="failure"),
+                run(other, 35),
                 run(newer, 30),
                 run(legacy, 20),
                 run(valid, 10),
             ]),
             patch("change_scope.ancestor_of", side_effect=lambda a, b: a != newer),
-            patch("change_scope.checkpoint_policy_matches", side_effect=lambda sha: sha == valid),
+            patch("change_scope.checkpoint_policy_matches", side_effect=lambda sha: sha in {valid, other}),
         ):
             self.assertEqual(verified_ci_base("refs/heads/backend-dev", before), valid)
 
     def test_no_checkpoint_and_force_push_fail_to_full_validation(self):
         with (
-            patch("change_scope.successful_push_runs", return_value=[]),
+            patch("change_scope.canonical_push_runs", return_value=[]),
             patch("change_scope.ancestor_of", return_value=True),
         ):
             with self.assertRaises(ValueError):
