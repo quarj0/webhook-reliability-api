@@ -1818,3 +1818,38 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await expect(widget.getByRole("link",{name:"support@hookstride.com"})).toHaveAttribute("href","mailto:support@hookstride.com?subject="+reference);
   await expect(widget.getByRole("textbox",{name:"Message to your support agent"})).toHaveCount(0);
 });
+
+
+test("support is an unobtrusive fixed circular launcher with an expandable responsive panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/support");
+  const launcher = page.getByRole("button", { name: "Open Hookstride Support" });
+  await expect(launcher).toBeVisible();
+  const bounds = await launcher.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect(bounds!.width).toBe(bounds!.height);
+  expect(1366 - bounds!.x - bounds!.width).toBeLessThanOrEqual(24);
+  expect(768 - bounds!.y - bounds!.height).toBeLessThanOrEqual(24);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  expect(await launcher.boundingBox()).toEqual(bounds);
+  await launcher.click();
+  const panel = page.getByRole("dialog", { name: "Hookstride Support" });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("button", { name: "How do I get started?" })).toBeVisible();
+  const compact = await panel.boundingBox();
+  await panel.getByRole("button", { name: "Expand support" }).click();
+  await expect(panel).toHaveAttribute("data-expanded", "true");
+  expect((await panel.boundingBox())!.width).toBeGreaterThan(compact!.width);
+  await panel.getByRole("button", { name: "Restore support size" }).click();
+  await expect(panel).toHaveAttribute("data-expanded", "false");
+  for (const width of [320, 390, 768, 1366]) {
+    await page.setViewportSize({ width, height: 648 });
+    const box = (await panel.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(648);
+  }
+  await panel.getByRole("button", { name: "Close support" }).click();
+  await expect(panel).toHaveCount(0);
+});
