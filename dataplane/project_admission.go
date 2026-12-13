@@ -276,3 +276,12 @@ func (a *projectAdmission) acquireAuthContext(ctx context.Context, digest [32]by
 	}
 	return release, ""
 }
+
+// Queue only credential lookups. The write transaction still authorizes every event.
+func newRuntimeAdmission(ingress postgresStore, bounded bool) *projectAdmission {
+	gate := newProjectAdmission(4, 32, ingress.resolveAdmissionProject)
+	if bounded {
+		gate.enableBoundedAuthWait(250*time.Millisecond, 8, 4)
+	}
+	return gate
+}

@@ -17,8 +17,11 @@ concurrency:
 
 jobs:
   test:
-    # A dedicated, unprivileged runner handles all repository branch tests.
+    # A fresh GitHub-hosted VM handles repository branch tests.
     if: github.repository == 'quarj0/webhook-reliability-api'
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -36,7 +39,6 @@ jobs:
       go_data_plane_required: ${{ steps.extra_scope.outputs.go_data_plane_required }}
     steps:
       - name: Verify disposable GitHub-hosted runner
-        working-directory: ${{ github.workspace }}
         run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -49,6 +51,8 @@ jobs:
 
       - name: Determine feature-branch validation scope
         id: scope
+        env:
+          CI_SCOPE_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/change_scope.py
 
       - name: Validate CI policy and regression tests
@@ -60,6 +64,8 @@ jobs:
 
       - name: Select affected CLI, SDK and Go validation
         id: extra_scope
+        env:
+          CI_SCOPE_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/ci_extra_scope.py
 
       - name: Install uv
@@ -135,7 +141,7 @@ jobs:
         if: steps.scope.outputs.backend_required == 'true' && hashFiles('ops/operator/frontend.test.mjs') != ''
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Test private operator Worker and desk
         if: steps.scope.outputs.backend_required == 'true' && hashFiles('ops/operator/frontend.test.mjs') != ''
@@ -197,8 +203,10 @@ jobs:
     uses: ./.github/workflows/hookstride-rust-sdk-ci.yml
 
   validate-go-data-plane:
-    needs: test
-    if: needs.test.outputs.go_data_plane_required == 'true'
+    # Do not share the runner CPU budget with this run's browser suites.
+    # Still validate Go if a browser job was skipped or failed.
+    needs: [test, frontend, cross-stack]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test.outputs.go_data_plane_required == 'true' }}
     uses: ./.github/workflows/go-reliability-ci.yml
 
   docker:
