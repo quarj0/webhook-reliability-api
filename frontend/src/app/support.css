@@ -224,3 +224,60 @@
   appearance: auto; flex: none; width: 18px; height: 18px; min-height: 0;
   margin: 0; padding: 0; accent-color: #15784e;
 }
+
+/* Compact floating support launcher; keep all support workflows within the same panel. */
+.hs-support { inset: auto max(18px, env(safe-area-inset-right, 0px)) max(18px, env(safe-area-inset-bottom, 0px)) auto; display: flex; flex-direction: column; align-items: flex-end; }
+.hs-support-toggle { position: relative; width: 52px; height: 52px; min-height: 52px; padding: 0; border-radius: 50%; border: 1px solid #31584f; box-shadow: 0 4px 16px #0003; }
+.hs-support-toggle .hs-support-unread { position: absolute; top: -4px; right: -4px; background: #f0f7f3; border: 1px solid #31584f; }
+.hs-support-panel { width: min(384px, calc(100vw - 36px)); height: min(478px, calc(100dvh - 104px)); margin-bottom: 10px; border-radius: 16px; }
+.hs-support-panel[data-expanded="true"] { width: min(620px, calc(100vw - 36px)); height: min(720px, calc(100dvh - 104px)); }
+.hs-support-header { padding: 12px; gap: 6px; flex-shrink: 0; }
+.hs-support-header strong { font-size: 14px; }
+.hs-support-header span { font-size: 11px; }
+.hs-support-header-actions { gap: 3px; }
+.hs-support-header-actions button, .hs-support-header-actions .hs-support-new-chat { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: #e8eeeb; color: #173d39; }
+.hs-support-header-actions .hs-support-new-chat span { position: absolute; }
+.hs-support-header-actions button:hover { background: #dce8e1; }
+.hs-support-messages { padding: 12px; }
+.hs-support-empty { padding: 0; text-align: left; }
+.hs-support-empty h3 { margin: 0 0 8px; font-size: 14px; }
+.hs-support-empty p { max-width: none; margin: 0 0 9px; line-height: 1.5; }
+.hs-support-welcome { padding: 11px 12px; background: #f0f5f2; border-radius: 12px; color: #233b32; }
+.hs-support-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.hs-support-suggestions button { padding: 6px 9px; font-size: 11px; line-height: 1.3; border: 1px solid #d5e2da; border-radius: 999px; color: inherit; background: transparent; cursor: pointer; text-align: left; }
+.hs-support-suggestions button:hover:not(:disabled) { background: #eaf4ee; }
+.hs-support-suggestions button:disabled { opacity: .55; cursor: not-allowed; }
+.hs-support-empty .hs-support-private-note { font-size: 11px; }
+.hs-support-composer { margin: 0 10px 4px; padding: 4px 6px 4px 10px; }
+.hs-support-composer textarea { min-height: 32px; height: 32px; max-height: 80px; field-sizing: content; }
+.hs-support-quick-actions { gap: 4px 6px; padding: 4px 10px; }
+.hs-support-quick-actions > button { border: 1px solid #d5e2da; border-radius: 999px; padding: 5px 8px; font-size: 11px; margin: 0; }
+.hs-support-disclaimer { flex-shrink: 0; text-align: center; margin: 2px 10px 8px; font-size: 10px; line-height: 1.4; color: #52665f; }
+.hs-support :is(button, a):focus-visible { outline: 2px solid #278367; outline-offset: 2px; }
+[data-theme="dark"] .hs-support-header-actions button, .dark .hs-support-header-actions button { background: #30443a; color: #e7f4e9; }
+[data-theme="dark"] .hs-support-header-actions button:hover, .dark .hs-support-header-actions button:hover { background: #40594c; }
+[data-theme="dark"] .hs-support-welcome, .dark .hs-support-welcome { background: #22322b; color: #f0f6f0; }
+[data-theme="dark"] .hs-support-suggestions button, .dark .hs-support-suggestions button, [data-theme="dark"] .hs-support-quick-actions > button, .dark .hs-support-quick-actions > button { border-color: #456051; color: #c4e5d0; }
+[data-theme="dark"] .hs-support-suggestions button:hover:not(:disabled), .dark .hs-support-suggestions button:hover:not(:disabled) { background: #30443a; }
+[data-theme="dark"] .hs-support-disclaimer, .dark .hs-support-disclaimer { color: #a4b6ab; }
+@media (max-width: 520px) {
+  .hs-support { inset: auto max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px)); pointer-events: none; }
+  .hs-support-panel, .hs-support-panel[data-expanded="true"] { width: 100%; height: min(478px, calc(100dvh - 88px)); pointer-events: auto; }
+  .hs-support-panel[data-expanded="true"] { height: calc(100dvh - 88px); }
+  .hs-support-toggle { pointer-events: auto; }
+  .hs-support-header-actions .hs-support-new-chat span { display: block; }
+}
+@media (max-height: 420px) {
+  .hs-support-panel, .hs-support-panel[data-expanded="true"] { height: calc(100dvh - 88px); }
+  .hs-support { bottom: max(10px, env(safe-area-inset-bottom, 0px)); }
+}
+
+/* Friendly greeting stays attached to the launcher without opening the chat. */
+.hs-support-nudge { width: min(262px, calc(100vw - 36px)); padding: 14px 32px 14px 15px; margin-bottom: 12px; border-radius: 14px; pointer-events: auto; }
+.hs-support-nudge-brand { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 650; color: #52665f; margin-bottom: 8px; }
+.hs-support-nudge p { font-size: 13px; font-weight: 500; line-height: 1.5; margin-bottom: 4px; }
+.hs-support-nudge-action { font-size: 13px; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.hs-support-nudge::after { content: ""; position: absolute; bottom: -6px; right: 19px; width: 10px; height: 10px; background: inherit; border-right: 1px solid #d5e2da; border-bottom: 1px solid #d5e2da; transform: rotate(45deg); }
+[data-theme="dark"] .hs-support-nudge-brand, .dark .hs-support-nudge-brand { color: #a4b6ab; }
+[data-theme="dark"] .hs-support-nudge::after, .dark .hs-support-nudge::after { border-color: #3d5547; }
+@media (max-width: 520px) { .hs-support-nudge { width: min(262px, calc(100vw - 20px)); } }

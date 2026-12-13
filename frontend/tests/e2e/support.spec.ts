@@ -325,31 +325,29 @@ test("support Markdown renders safely without script execution or external links
   await expect(answer).toContainText("<img src=x onerror=alert(1)>");
 });
 
-test("public pages suppress unsolicited support suggestions but retain manual support", async ({
-  page,
-}) => {
+test("public support greeting waits for cookie acknowledgement and appears once per session", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
-  await expect(
-    page.getByRole("button", { name: "Open Hookstride Support" }),
-  ).toBeVisible();
-  // runFor permits hydration effects to schedule the timer before advancing it.
+  const launcher = page.getByRole("button", { name: "Open Hookstride Support" });
+  await expect(launcher).toBeVisible();
   await page.clock.runFor(16000);
-  // Public pages remain free of unsolicited suggestions, even after cookie acknowledgement.
-  const notice = page.getByRole("complementary", {
-    name: "Cookie information",
-  });
+  const notice = page.getByRole("complementary", { name: "Cookie information" });
   await expect(notice).toBeVisible();
   await expect(page.getByText("Do you need help?")).toBeHidden();
   await notice.getByRole("button", { name: "Got it" }).click();
-  await page.clock.runFor(16000);
-  await expect(page.getByText("Do you need help?")).toHaveCount(0);
-  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.clock.runFor(2000);
+  await expect(page.getByText("Do you need help?")).toBeVisible();
+  await expect(page.getByText("Hi! I'm your Hookstride assistant.")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Do you need help?" }).click();
   await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toBeVisible();
   await expect(page.getByText("Do you need help?")).toHaveCount(0);
-  await page.goto("/docs");
-  await page.clock.runFor(16000);
-  await expect(page.getByText("Do you need help?")).toHaveCount(0);
+  for (const path of ["/docs", "/integrations", "/"]) {
+    await page.goto(path);
+    await page.clock.runFor(16000);
+    await expect(page.getByText("Do you need help?")).toHaveCount(0);
+    await expect(launcher).toBeVisible();
+  }
 });
 
 test("support can start a new chat after the current conversation reaches its limit", async ({
@@ -1817,4 +1815,39 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await widget.getByRole("button",{name:"Refresh",exact:true}).click();
   await expect(widget.getByRole("link",{name:"support@hookstride.com"})).toHaveAttribute("href","mailto:support@hookstride.com?subject="+reference);
   await expect(widget.getByRole("textbox",{name:"Message to your support agent"})).toHaveCount(0);
+});
+
+
+test("support is an unobtrusive fixed circular launcher with an expandable responsive panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/support");
+  const launcher = page.getByRole("button", { name: "Open Hookstride Support" });
+  await expect(launcher).toBeVisible();
+  const bounds = await launcher.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect(bounds!.width).toBe(bounds!.height);
+  expect(1366 - bounds!.x - bounds!.width).toBeLessThanOrEqual(24);
+  expect(768 - bounds!.y - bounds!.height).toBeLessThanOrEqual(24);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  expect(await launcher.boundingBox()).toEqual(bounds);
+  await launcher.click();
+  const panel = page.getByRole("dialog", { name: "Hookstride Support" });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("button", { name: "How do I get started?" })).toBeVisible();
+  const compact = await panel.boundingBox();
+  await panel.getByRole("button", { name: "Expand support" }).click();
+  await expect(panel).toHaveAttribute("data-expanded", "true");
+  expect((await panel.boundingBox())!.width).toBeGreaterThan(compact!.width);
+  await panel.getByRole("button", { name: "Restore support size" }).click();
+  await expect(panel).toHaveAttribute("data-expanded", "false");
+  for (const width of [320, 390, 768, 1366]) {
+    await page.setViewportSize({ width, height: 648 });
+    const box = (await panel.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(648);
+  }
+  await panel.getByRole("button", { name: "Close support" }).click();
+  await expect(panel).toHaveCount(0);
 });
