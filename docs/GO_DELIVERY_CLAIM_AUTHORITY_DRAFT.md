@@ -22,9 +22,21 @@ another connection cannot be hidden by an older transaction snapshot.
 The test uses separate fixture logins and the actual Go claim SQL. It first
 proves the old login can take a lease, proves an undrained lease or unsafe
 project privilege blocks commissioning, then installs a scoped v2
-ciphertext after authorization. The old login cannot lease or reclaim it, clear the compatible lease, or modify a leased row while leaving its token unchanged. The authenticated outbox table owner retains explicit maintenance authority. This is a claim/leased-row UPDATE contract, not a complete database authorization boundary: real role grants, unleased rows, deletion, completion, and configuration publishing still need separate validation.
-The compatible worker can claim, resolve and pin the raw JSON
-contract, and recovery stays possible with the same login. Legacy workers
+ciphertext after authorization. The trigger checks unleased and leased
+outbox updates and deletes, event status changes, and attempt inserts. The
+fixture grants both worker logins the permissions needed for the ordinary
+retry and terminal completion path. The old login cannot finish even with
+a current token. A superseded token fails for the compatible login too.
+The compatible login recovers an expired lease, retries and completes, with
+two durable attempts and no remaining outbox entry. External delivery stays
+at least once. An expired lease can correspond to an unrecorded HTTP success.
+
+Workers have no intake insert grant or configuration publishing grant.
+Commissioning checks worker membership and rejects unsafe privileges on
+the tested tables. The outbox table owner retains maintenance authority.
+Real grants and subsequent grant drift, a scoped configuration publisher,
+circuit/permit mutations, notification and replay rights, history access
+and tenant-specific reads still require independent controls. Legacy workers
 retain their behavior on an unrelated uncommissioned project.
 
 To run it on the disposable loopback database

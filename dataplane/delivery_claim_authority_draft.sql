@@ -25,24 +25,31 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog A
 DECLARE
     claimant oid;
     allowed_login oid;
+    target_project uuid;
 BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        IF NEW.scope_project IS DISTINCT FROM OLD.scope_project THEN
-            RAISE insufficient_privilege USING MESSAGE = 'Delivery project scope is immutable';
-        END IF;
-        -- A legacy login must not clear or mutate an already-owned lease,
-        -- including updates that leave the token unchanged.
-        IF OLD.lease_token IS NULL AND NEW.lease_token IS NULL THEN
+    IF TG_TABLE_NAME = 'events' THEN
+        target_project := OLD.project_id;
+    ELSIF TG_TABLE_NAME = 'delivery_attempts' THEN
+        SELECT project_id INTO STRICT target_project FROM hookstride_data.events
+        WHERE id = NEW.event_id;
+    ELSIF TG_OP = 'DELETE' THEN
+        target_project := OLD.scope_project;
+    ELSE
+        IF TG_OP = 'UPDATE' THEN
+            IF NEW.scope_project IS DISTINCT FROM OLD.scope_project THEN
+                RAISE insufficient_privilege USING MESSAGE = 'Delivery project scope is immutable';
+            END IF;
+        ELSIF NEW.lease_token IS NULL THEN
+            -- Intake publishes unleased rows. Workers have no INSERT grant.
             RETURN NEW;
         END IF;
-    ELSIF NEW.lease_token IS NULL THEN
-        RETURN NEW;
+        target_project := NEW.scope_project;
     END IF;
 
     -- A shared row lock serializes the credential check against commissioning.
     -- Higher transaction isolation rejects a row changed since its snapshot.
     SELECT delivery_authority_login INTO STRICT allowed_login
-    FROM hookstride_data.projects WHERE id = NEW.scope_project FOR SHARE;
+    FROM hookstride_data.projects WHERE id = target_project FOR SHARE;
     IF allowed_login IS NOT NULL THEN
         SELECT oid INTO STRICT claimant FROM pg_roles WHERE rolname = session_user;
         -- The authenticated table owner already controls this schema and may
@@ -55,13 +62,24 @@ BEGIN
             RAISE insufficient_privilege USING MESSAGE = 'Delivery claim authority is unavailable';
         END IF;
     END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
     RETURN NEW;
 END;
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.check_delivery_claim_login() FROM PUBLIC;
 
 CREATE TRIGGER outbox_delivery_claim_login
-BEFORE INSERT OR UPDATE ON hookstride_data.delivery_outbox
+BEFORE INSERT OR UPDATE OR DELETE ON hookstride_data.delivery_outbox
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
+
+CREATE TRIGGER event_delivery_login
+BEFORE UPDATE OF status OR DELETE ON hookstride_data.events
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
+
+CREATE TRIGGER attempt_delivery_login
+BEFORE INSERT ON hookstride_data.delivery_attempts
 FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
 
 CREATE FUNCTION hookstride_data.commission_delivery_claim_login(
@@ -90,6 +108,25 @@ BEGIN
     WHERE rolname = legacy_login AND rolcanlogin AND NOT rolsuper
       AND NOT rolcreaterole AND NOT rolreplication AND NOT pg_has_role(oid, table_owner, 'MEMBER');
     IF selected IS NULL OR old IS NULL OR selected = old OR EXISTS (
+        SELECT 1 FROM pg_roles r WHERE r.oid IN (selected, old) AND (
+            r.rolbypassrls OR r.rolcreatedb
+            OR EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid)
+            OR has_any_column_privilege(r.oid, 'hookstride_data.delivery_outbox', 'INSERT')
+            OR has_any_column_privilege(r.oid, 'hookstride_data.events', 'INSERT')
+            OR has_table_privilege(r.oid, 'hookstride_data.events', 'DELETE,TRUNCATE')
+            OR has_table_privilege(r.oid, 'hookstride_data.delivery_attempts', 'DELETE,TRUNCATE')
+            OR has_any_column_privilege(r.oid, 'hookstride_data.delivery_attempts', 'UPDATE')
+            OR has_table_privilege(r.oid, 'hookstride_data.destination_delivery', 'DELETE,TRUNCATE')
+            OR has_any_column_privilege(r.oid, 'hookstride_data.destination_delivery', 'INSERT,UPDATE')
+            OR EXISTS (
+                SELECT FROM pg_attribute a WHERE a.attnum > 0 AND NOT a.attisdropped
+                AND ((a.attrelid = 'hookstride_data.events'::regclass AND a.attname <> 'status')
+                    OR (a.attrelid = 'hookstride_data.delivery_outbox'::regclass
+                        AND a.attname NOT IN ('lease_token','available_at','completed_attempts','payload_contract_snapshot')))
+                AND has_column_privilege(r.oid, a.attrelid, a.attnum, 'UPDATE')
+            )
+        )
+    ) OR EXISTS (
         SELECT 1 FROM pg_class
         WHERE oid IN ('hookstride_data.projects'::regclass, 'hookstride_data.delivery_outbox'::regclass)
           AND (pg_has_role(selected, relowner, 'MEMBER') OR pg_has_role(old, relowner, 'MEMBER'))
