@@ -484,10 +484,12 @@ func TestPaidClaimAuthorityBindsInactivePreparedGrant(t *testing.T) {
 		    prepared_allocation_id uuid NOT NULL, expires_at timestamptz NOT NULL
 		);`, pgx.QueryExecModeSimpleProtocol)
 	exec(deliveryClaimAuthorityDraftSQL, pgx.QueryExecModeSimpleProtocol)
+	exec(retentionSQL, pgx.QueryExecModeSimpleProtocol)
 	t.Cleanup(func() {
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, err := admin.Exec(end, `
+			DROP FUNCTION hookstride_data.prune_commissioned_history(uuid);
 			DROP TRIGGER recovery_notice_sequences_delivery_login ON hookstride_data.recovery_notice_sequences;
 			DROP TRIGGER recovery_notices_delivery_login ON hookstride_data.recovery_notices;
 			DROP TRIGGER circuits_delivery_login ON hookstride_data.destination_circuits;
@@ -579,6 +581,9 @@ func TestPaidClaimAuthorityBindsInactivePreparedGrant(t *testing.T) {
 		&stillInactive, &persisted, &boundLogin,
 	); err != nil || !stillInactive || persisted != handoff || boundLogin != newName {
 		t.Fatalf("consumer proof changed admission or lost its handoff scope: %v", err)
+	}
+	if _, _, err := pruneCommissionedHistory(ctx, compatible, tenant.project); !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("dormant worker could perform retention: %v", err)
 	}
 	const lease = "UPDATE hookstride_data.delivery_outbox SET lease_token=gen_random_uuid() WHERE event_id=$1"
 	if _, err := legacy.Exec(ctx, lease, event); !claimAuthoritySQLState(err, "42501") {
