@@ -92,6 +92,14 @@ class PolicyTests(unittest.TestCase):
                     expected | extra,
                 )
 
+    def test_support_changes_do_not_select_independent_packages(self):
+        changes = [("M", "apps/support/human.py"), ("M", "ops/operator/public/desk.mjs")]
+        self.assertEqual(select(changes, "refs/heads/fix/support", "push", self.config), set())
+        self.assertEqual(
+            select([("M", "frontend/src/app/page.tsx")], "refs/heads/main", "push", self.config),
+            set(),
+        )
+
     def test_go_scope(self):
         if "go_data_plane" not in self.config["packages"]:
             self.skipTest("No Go data plane on this branch")
