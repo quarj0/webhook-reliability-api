@@ -84,11 +84,11 @@ export default async function BillingPage({
           <dl className="billing-staging-offers">
             <div>
               <dt>Free</dt>
-              <dd>{preview.freeUnits.toLocaleString("en-GB")} event units per calendar month</dd>
+              <dd>{preview.freeUnits.toLocaleString("en-GB")} events/month</dd>
             </div>
             <div>
               <dt>Team</dt>
-              <dd>{formatMoney("GHS", preview.teamMinor / 100)} for {preview.teamUnits.toLocaleString("en-GB")} event units per 30 days</dd>
+              <dd>{formatMoney("GHS", preview.teamMinor / 100)} for {preview.teamUnits.toLocaleString("en-GB")} events / 30 days</dd>
             </div>
             <div>
               <dt>Flex</dt>

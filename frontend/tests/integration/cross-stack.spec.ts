@@ -177,12 +177,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   )).toBeVisible();
   await expect(allowance).toContainText("Workspace events left");
   const accounting = allowance.getByText("How usage is counted", { exact: true });
-  await expect(allowance.getByText(/Automatic retries do not consume additional units/)).toBeHidden();
+  await expect(allowance.getByText(/Automatic retries do not count as additional events/)).toBeHidden();
   await accounting.focus();
   await page.keyboard.press("Enter");
-  await expect(allowance.getByText(/Automatic retries do not consume additional units/)).toBeVisible();
+  await expect(allowance.getByText(/Automatic retries do not count as additional events/)).toBeVisible();
   await page.keyboard.press("Enter");
-  await expect(allowance.getByText(/Automatic retries do not consume additional units/)).toBeHidden();
+  await expect(allowance.getByText(/Automatic retries do not count as additional events/)).toBeHidden();
   await expect(allowance).toContainText("1,000");
   await expect(
     page.getByRole("heading", { name: "API keys", exact: true }),

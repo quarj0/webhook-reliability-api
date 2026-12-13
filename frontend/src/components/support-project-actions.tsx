@@ -573,7 +573,7 @@ export function SupportProjectActions({
               ? `${snapshot.usage.flex_credits_remaining ?? 0} Flex credits remaining`
               : snapshot.usage.events_remaining === null
                 ? "No configured monthly event cap"
-                : `${snapshot.usage.events_remaining} of ${snapshot.usage.event_quota} event units remaining this month`}
+                : `${snapshot.usage.events_remaining} of ${snapshot.usage.event_quota} events remaining this month`}
             {" · "}
             {snapshot.usage.events_accepted} events accepted this month. Read
             only.

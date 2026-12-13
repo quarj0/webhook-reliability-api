@@ -513,7 +513,7 @@ export default async function DocsPage() {
                 <code> endpoints</code>, <code>event_type</code> and
                 <code> payload</code>. Supply an <code>Idempotency-Key</code>.
                 Each recipient gets an independently retried event and consumes
-                one existing event allowance unit. Invalid destinations or
+                one event from the existing allowance. Invalid destinations or
                 insufficient quota reject the whole request.
               </p>
               <p>

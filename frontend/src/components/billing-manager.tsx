@@ -500,13 +500,13 @@ function BillingManagerContent({
                     ? allowance.events_remaining.toLocaleString()
                     : allowance.event_quota === null ? "Unlimited" : "Balance unavailable"}</strong>
                   {allowance.events_remaining != null && (
-                    <> {allowance.event_quota != null && <>of {allowance.event_quota.toLocaleString()} </>}event units remaining</>
+                    <> {allowance.event_quota != null && <>of {allowance.event_quota.toLocaleString()} </>}events remaining</>
                   )}
                 </p>
                 {allowance.event_quota != null && allowance.event_quota > 0 && allowance.events_remaining != null && (
                   <meter
                     className="billing-allowance-meter"
-                    aria-label="Remaining event allowance"
+                    aria-label="Events remaining"
                     min={0}
                     max={allowance.event_quota}
                     value={Math.min(allowance.events_remaining, allowance.event_quota)}
@@ -539,7 +539,7 @@ function BillingManagerContent({
               <p><strong>{allowance.flex_credits_remaining.toLocaleString()}</strong> Flex credits remaining</p>
             )}
             {(allowance.workspace_go_events_reserved ?? 0) > 0 && (
-              <p className="workspace-muted">{allowance.workspace_go_events_reserved!.toLocaleString()} units reserved (already excluded from the remaining balance).</p>
+              <p className="workspace-muted">{allowance.workspace_go_events_reserved!.toLocaleString()} events reserved (already excluded from the remaining balance).</p>
             )}
           </>
         ) : <p>Workspace allowance is unavailable. Check the project overview.</p>}
@@ -579,7 +579,7 @@ function BillingManagerContent({
             return <article key={code} className="workspace-plan">
               <div className="workspace-card-head"><h3>{title(code)}</h3>{effectivePlan===code&&<span className="workspace-badge">Current plan</span>}</div>
               <p>{offer?.description??(code==="free"?"Start without a paid subscription.":"Plan details are not reported by this server.")}</p>
-              <p><strong>{confirmed?quantity.toLocaleString()+(code==="flex"?" event credits":" event units"):"Allowance not reported"}</strong></p>
+              <p><strong>{confirmed?quantity.toLocaleString()+(code==="flex"?" event credits":" events"):"Allowance not reported"}</strong></p>
               <p className="workspace-muted">{code==="free"?"Calendar-month reset · no payment":code==="flex"?"One-time prepaid credits":"30-day prepaid period · optional automatic renewal"}</p>
               {!initial.plan_feature_catalog?.[code]&&<p className="workspace-muted">Feature comparison is unavailable. Refresh Billing to check the current catalog.</p>}
               {initial.plan_feature_catalog?.[code]&&<ul className="plan-feature-list" aria-label={title(code)+" plan features"}>
