@@ -142,9 +142,9 @@ test("public pricing cards show plan benefits and align their action dividers", 
   const cards = page.locator("#pricing .pricing-grid article");
   await expect(cards).toHaveCount(3);
   for (const [index, [name, allowance, term]] of [
-    ["Free", "1,000 event units", "7 days of completed and failed delivery history"],
-    ["Flex", "10,000 prepaid event credits", "30 days of completed and failed delivery history"],
-    ["Team", "100,000 event units", "90 days of completed and failed delivery history"],
+    ["Free", "50,000 event units", "7 days of terminal delivery history"],
+    ["Flex", "25,000 prepaid event credits", "30 days of terminal delivery history"],
+    ["Team", "250,000 event units", "90 days of terminal delivery history"],
   ].entries()) {
     const card = cards.nth(index);
     await expect(card.getByRole("heading", { name, exact: true })).toBeVisible();
