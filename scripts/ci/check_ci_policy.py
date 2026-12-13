@@ -125,6 +125,17 @@ def validate(workflows, config):
         ):
             errors.append("Production dependency audit is not called")
     audit = workflows["dependency-security-audit.yml"]
+    if "pull_request" in events(audit):
+        for name in ("audit-frontend", "audit-python"):
+            lane = job(audit, name)
+            if (
+                not re.search(r"(?m)^    runs-on: ubuntu-24\.04\s*$", lane)
+                or "github.event_name == 'pull_request'" not in lane
+                or 'run: test "$RUNNER_ENVIRONMENT" = github-hosted' not in lane
+            ):
+                errors.append(f"{name} must isolate PR audits on disposable hosted runners")
+        if not re.search(r"(?m)^permissions:\n  contents: read\s*$", audit):
+            errors.append("PR dependency audits must use read-only contents permissions")
     if any(int(n) > 3 for n in re.findall(r"retention-days: (\d+)", audit)):
         errors.append("Diagnostic dependency audit artifacts exceed three days")
     return errors
@@ -141,3 +152,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

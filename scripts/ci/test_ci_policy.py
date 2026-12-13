@@ -34,11 +34,24 @@ class PolicyTests(unittest.TestCase):
         )
         audit = self.workflows["dependency-security-audit.yml"]
         self.assertIn("  pull_request:", audit)
-        self.assertEqual(
-            audit.count("github.event_name == 'pull_request' && '[\"ubuntu-latest\"]'"), 2
-        )
+        self.assertEqual(audit.count("    runs-on: ubuntu-24.04"), 2)
+        self.assertEqual(audit.count('run: test "$RUNNER_ENVIRONMENT" = github-hosted'), 2)
         self.assertEqual(audit.count(ref), 2)
         self.assertIn(ref, self.workflows["ci.yml"])
+
+    def test_pr_dependency_audit_host_isolation_cannot_be_removed(self):
+        audit = self.workflows["dependency-security-audit.yml"]
+        for old, new in (
+            ("runs-on: ubuntu-24.04", "runs-on: self-hosted"),
+            ('run: test "$RUNNER_ENVIRONMENT" = github-hosted', "run: true"),
+            ("github.event_name == 'pull_request'", "false"),
+            ("contents: read", "contents: write"),
+        ):
+            with self.subTest(marker=old):
+                self.assertIn(old, audit)
+                mutated = dict(self.workflows)
+                mutated["dependency-security-audit.yml"] = audit.replace(old, new, 1)
+                self.assertTrue(validate(mutated, self.config))
 
     def test_postgres_gate_cannot_silently_skip(self):
         self.assertIn(
@@ -114,3 +127,4 @@ class PolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
