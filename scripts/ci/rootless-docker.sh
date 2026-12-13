@@ -13,7 +13,7 @@ esac
 expected_event=push
 if [[ "$mode" == organization-ci ]]; then
   case "${GITHUB_REF:-}" in
-    refs/heads/backend-dev|refs/heads/fix/organization-lifecycle-20261211|refs/heads/fix/staging-ci-recovery-20261211|refs/heads/fix/organization-postgres-dynamic-port-20261211) ;;
+    refs/heads/backend-dev|refs/heads/fix/organization-lifecycle-20261211|refs/heads/fix/staging-ci-recovery-20261211|refs/heads/fix/organization-postgres-dynamic-port-20261211|refs/heads/ci/github-hosted-validation-backend) ;;
     *) echo "Refusing organization acceptance outside its trusted branches." >&2; exit 1 ;;
   esac
 fi
@@ -35,13 +35,17 @@ fi
 if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
    [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
       "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization &&
-      "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]] ||
+      "$GITHUB_REF" != refs/heads/ops/staging-ghcr && "$GITHUB_REF" != refs/heads/ci/github-hosted-validation-backend ]] ||
    [[ ( "$mode" == go-load || "$mode" == go-diagnostics ) && "$GITHUB_REF" != refs/heads/backend-dev ]] ||
    [[ "$mode" == go-delivery-load && "$GITHUB_REF" != refs/heads/backend-dev && "$GITHUB_REF" != refs/heads/perf/delivery-latency ]] ||
    [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/fix/go-staging-idle-projects && "$GITHUB_REF" != refs/heads/feature/go-dead-letter-bulk-replay && "$GITHUB_REF" != refs/heads/feature/go-destination-circuit-breaker && "$GITHUB_REF" != refs/heads/feature/go-conditional-routing && "$GITHUB_REF" != refs/heads/feature/go-payload-transformations && "$GITHUB_REF" != refs/heads/feature/go-durability-gates && "$GITHUB_REF" != refs/heads/feature/go-project-admission && "$GITHUB_REF" != refs/heads/feature/go-shared-fairness && "$GITHUB_REF" != refs/heads/feature/go-reliability-hardening && "$GITHUB_REF" != refs/heads/feature/go-open-loop-validation && "$GITHUB_REF" != refs/heads/feature/go-delivery-hardening-tests && "$GITHUB_REF" != refs/heads/feature/go-delivery-timing-hardening && "$GITHUB_REF" != refs/heads/feature/go-seven-project-capacity && "$GITHUB_REF" != refs/heads/feature/go-adaptive-destination && "$GITHUB_REF" != refs/heads/feature/go-recovery-replay-hardening && "$GITHUB_REF" != refs/heads/feature/go-extended-outage-recovery && "$GITHUB_REF" != refs/heads/feature/go-destination-recovery-health && "$GITHUB_REF" != refs/heads/feature/go-workspace-budget-foundation && "$GITHUB_REF" != refs/heads/feature/go-recovery-notice-feed && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
+hosted=0
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  hosted=1
+else
 expected_user=gha-hookstride
 if [[ "$mode" != main ]]; then
   expected_user=gha-hookstride-ci
@@ -127,6 +131,8 @@ if [[ "$mode" != main ]]; then
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus_path"
 fi
 
+fi # persistent runner prerequisites
+
 umask 077
 base="$(mktemp -d "$RUNNER_TEMP/hsd.XXXXXXXX")"
 socket_base=""
@@ -193,6 +199,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if (( hosted == 1 )); then
+  # Use only the local Docker engine on the disposable hosted VM.
+  export DOCKER_HOST=unix:///var/run/docker.sock
+  export DOCKER_CONFIG="$base/config"
+  mkdir -m 700 "$DOCKER_CONFIG"
+  export DOCKER_BUILDKIT=1 BUILDKIT_PROGRESS=plain
+  unset DOCKER_CONTEXT
+  docker -H "$DOCKER_HOST" info >/dev/null
+  echo "Verified disposable GitHub-hosted Docker engine."
+else
 # Containerd creates nested Unix sockets under the exec root. Deep runner
 # paths can exceed the socket path limit, so keep runtime files under /tmp.
 socket_base="$(mktemp -d /tmp/hsd.XXXXXXXX)"
@@ -235,6 +251,7 @@ if [[ "$security_options" != *rootless* || "$data_root" != "$base/data" ]]; then
 fi
 
 echo "Verified rootless Docker with private socket and image storage."
+fi
 case "$mode" in
   organization-ci)
     # Run the original PostgreSQL acceptance commands on a trusted push, using
@@ -282,8 +299,10 @@ case "$mode" in
     unset POSTGRES_PASSWORD
     docker -H "$DOCKER_HOST" cp "$base/go-intake.test" "$go_load_db:/tmp/go-intake.test"
     if [[ "$mode" == go-ci-open-loop ]]; then
+      # The nested container reports all six host CPUs. Keep Go within the
+      # three-CPU runner budget with headroom for the fixture PostgreSQL.
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        -e HOOKSTRIDE_OPEN_LOOP=1 "$go_load_db" /tmp/go-intake.test \
+        -e GOMAXPROCS=2 -e HOOKSTRIDE_OPEN_LOOP=1 "$go_load_db" /tmp/go-intake.test \
         -test.count=1 -test.timeout=90s -test.run '^TestOpenLoop(ProjectIsolation|SevenProjectCapacity)$' -test.v \
         | tee "$base/open-loop.log"
       grep -F -- '--- PASS: TestOpenLoopProjectIsolation' "$base/open-loop.log"
@@ -402,9 +421,9 @@ case "$mode" in
     docker -H "$DOCKER_HOST" stop --time 2 "$hook_worker" >/dev/null
     docker -H "$DOCKER_HOST" rm "$hook_worker" >/dev/null
     hook_worker=""
-    if [[ "${HOOKSTRIDE_STAGE_GHCR_ENABLED:-false}" == true || "$GITHUB_REF" == refs/heads/ops/staging-ghcr ]]; then
+    if [[ "${HOOKSTRIDE_STAGE_GHCR_ENABLED:-false}" == true || "$GITHUB_REF" == refs/heads/ops/staging-ghcr || "$GITHUB_REF" == refs/heads/ci/github-hosted-validation-backend ]]; then
       bash scripts/ci/staging-images.sh
     fi
     ;;
 esac
-echo "Hookstride $mode image and runtime checks passed on rootless Docker."
+echo "Hookstride $mode image and runtime checks passed."
