@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from change_scope import changed_files, classify, validation_scope
+from change_scope import changed_files, classify, feature_diff_base, validation_scope
 
 
 class ScopeTests(unittest.TestCase):
@@ -91,10 +91,60 @@ class ScopeTests(unittest.TestCase):
             (True, True, True),
         )
 
+    def test_feature_scope_uses_nearest_integration_ancestor(self):
+        with (
+            patch("change_scope.merge_bases", side_effect=[["main"], ["backend"], ["main"]]),
+            patch("change_scope.subprocess.run") as exists,
+            patch("change_scope.subprocess.check_output", return_value="backend\n") as independent,
+        ):
+            exists.return_value.returncode = 0
+            self.assertEqual(feature_diff_base("refs/heads/fix/ops-ticket"), "backend")
+            independent.assert_called_once_with(
+                ["git", "merge-base", "--independent", "main", "backend"], text=True
+            )
+
+    def test_incomparable_or_missing_integration_ancestors_fall_back(self):
+        with (
+            patch("change_scope.merge_bases", side_effect=[["main"], ["backend"], ["frontend"]]),
+            patch("change_scope.subprocess.run") as exists,
+            patch("change_scope.subprocess.check_output", return_value="backend\nfrontend\n"),
+        ):
+            exists.return_value.returncode = 0
+            self.assertEqual(feature_diff_base("refs/heads/fix/mixed"), "main")
+        with (
+            patch("change_scope.merge_bases", return_value=["main"]),
+            patch("change_scope.subprocess.run") as exists,
+        ):
+            exists.return_value.returncode = 1
+            self.assertEqual(feature_diff_base("refs/heads/fix/missing"), "main")
+
+    def test_release_baseline_is_not_narrowed(self):
+        for ref in ("main", "backend-dev", "frontend-dev", "release/candidate", "ops/deploy"):
+            with self.subTest(ref=ref), patch("change_scope.merge_bases", return_value=["main"]) as base:
+                self.assertEqual(feature_diff_base("refs/heads/" + ref), "main")
+                base.assert_called_once_with("refs/remotes/origin/main")
+
+    def test_feature_delta_keeps_cumulative_changes_and_reverts(self):
+        with (
+            patch("change_scope.feature_diff_base", return_value="dev-base"),
+            patch("change_scope.diff_paths", side_effect=[
+                [("M", "apps/support/human.py")],
+                [("M", "ops/operator/public/desk.mjs")],
+            ]) as diff,
+            patch("change_scope.Path.read_text", return_value='{"before":"' + "1" * 40 + '"}'),
+            patch.dict("change_scope.os.environ", {
+                "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/fix/ops-ticket",
+            }),
+        ):
+            self.assertEqual(changed_files(), [
+                ("M", "apps/support/human.py"), ("M", "ops/operator/public/desk.mjs"),
+            ])
+            self.assertEqual(diff.call_args_list[0].args, ("dev-base",))
+
     def test_reverted_push_delta_is_not_lost(self):
         before = "1" * 40
         with (
-            patch("change_scope.subprocess.check_output", return_value="base"),
+            patch("change_scope.feature_diff_base", return_value="base"),
             patch("change_scope.diff_paths", side_effect=[
                 [("M", "docs/README.md")],
                 [("M", "apps/ingress/views.py")],
@@ -111,7 +161,7 @@ class ScopeTests(unittest.TestCase):
 
     def test_missing_push_base_is_not_a_docs_only_success(self):
         with (
-            patch("change_scope.subprocess.check_output", return_value="base"),
+            patch("change_scope.feature_diff_base", return_value="base"),
             patch("change_scope.diff_paths", return_value=[("M", "README.md")]),
             patch("change_scope.Path.read_text", return_value="{}"),
             patch.dict("change_scope.os.environ", {"GITHUB_EVENT_NAME": "push"}),
