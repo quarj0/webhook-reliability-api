@@ -9,9 +9,16 @@ test("public reference documents incoming sources and failure alert reads", asyn
   });
   await page.goto("/docs/reference");
   for (const [id, title] of [
-    ["endpoint-get-control-v1-projects-project-id-incoming-sources", "List project incoming sources"],
+    ["endpoint-get-control-v1-projects-project-id-incoming-sources", "Check incoming source capabilities"],
     ["endpoint-get-control-v1-projects-project-id-alerts", "Read failure alert preferences"],
   ]) {
-    await expect(page.locator(`details[id="${id}"] summary`).filter({ hasText: title })).toBeVisible();
+    const card = page.locator(`details#${id}`);
+    const summary = card.locator("summary").filter({ hasText: title });
+    await expect(summary).toBeVisible();
+    await summary.click();
+    await expect(card.locator(".auth-badge")).toHaveText("Control token");
+    if (id.endsWith("incoming-sources")) {
+      await expect(card.locator(".endpoint-overview p")).toContainText("List project-owned incoming sources");
+    }
   }
 });

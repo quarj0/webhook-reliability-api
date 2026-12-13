@@ -1,8 +1,13 @@
 name: Billing settlement PostgreSQL regression
 on:
+  workflow_call:
   push:
-    branches: [main, coder/production-billing-compatibility]
+    branches: [coder/production-billing-compatibility]
     paths:
+      - 'apps/webhooks/**'
+      - 'apps/ingress/**'
+      - 'tests/test_postgres_reliability.py'
+      - 'tests/test_workspace_admission_guard.py'
       - 'apps/controlplane/migrations/**'
       - 'apps/billing/**'
       - 'tests/test_production_billing*.py'
@@ -44,3 +49,15 @@ jobs:
         run: >-
           uv run pytest -q -rs tests/test_production_billing_cutover.py
           tests/test_production_billing_purchase_terms.py tests/test_paystack_refunds.py
+
+      - name: Verify intake, rollback, retries and tenant isolation on PostgreSQL
+        run: |
+          uv run pytest -q -rs tests/test_postgres_reliability.py tests/test_workspace_admission_guard.py \
+            tests/test_universal_ingress.py tests/test_delivery_recovery.py tests/test_outbound_fanout.py \
+            tests/test_dashboard_allowance.py tests/test_hookstride_billing.py --junitxml="$RUNNER_TEMP/intake.xml"
+          python3 - "$RUNNER_TEMP/intake.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          if ElementTree.parse(sys.argv[1]).findall(".//skipped"):
+              raise SystemExit("Intake regressions must execute without skips")
+          PY

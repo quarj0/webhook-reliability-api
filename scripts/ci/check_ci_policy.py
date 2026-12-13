@@ -89,6 +89,21 @@ def validate(workflows, config):
         errors.append("Monitor dependency audit is missing")
     if config["production"] or os.environ.get("GITHUB_REF") == "refs/heads/main":
         docker = job(ci, "docker")
+        if (
+            not re.search(r"(?m)^    runs-on: ubuntu-24[.]04$", docker)
+            or 'run: test "$RUNNER_ENVIRONMENT" = github-hosted' not in docker
+            or not re.search(r"(?m)^      github.event_name == 'push' &&$", docker)
+            or not re.search(r"(?m)^      github.ref == 'refs/heads/main'$", docker)
+            or "packages: write" not in docker
+            or (
+                "HOOKSTRIDE_PROD_IMAGE_TOKEN: ${{ github.ref == 'refs/heads/main'"
+                " && github.token || '' }}"
+            ) not in docker
+        ):
+            errors.append("Production publication must use the hosted main-push lane")
+        rehearsal = job(ci, "docker-branch-rehearsal")
+        if "packages: write" in rehearsal or "HOOKSTRIDE_PROD_IMAGE_TOKEN" in rehearsal:
+            errors.append("Branch rehearsal must not receive publication permissions")
         if "Require successful release validation before building" not in docker or any(
             marker not in docker
             for marker in (
@@ -100,6 +115,16 @@ def validate(workflows, config):
             )
         ):
             errors.append("Production fail-closed gate missing")
+        if "uses: ./.github/workflows/billing-settlement-ci.yml" not in job(ci, "intake-postgres"):
+            errors.append("PostgreSQL release workflow is missing")
+        for name in ("docker", "docker-branch-rehearsal"):
+            gate = job(ci, name)
+            if (
+                not re.search(r"(?m)^    needs: .*\bintake-postgres\b", gate)
+                or "INTAKE_RESULT: ${{ needs.intake-postgres.result }}" not in gate
+                or '"$INTAKE_RESULT" != success' not in gate
+            ):
+                errors.append(f"{name} must require successful PostgreSQL validation")
         audit_events = section(workflows["dependency-security-audit.yml"], "on")
         branches = re.search(r"(?m)^    branches: (.+)$", audit_events)
         if "push" in events(workflows["dependency-security-audit.yml"]) and (
@@ -115,6 +140,17 @@ def validate(workflows, config):
         ):
             errors.append("Production dependency audit is not called")
     audit = workflows["dependency-security-audit.yml"]
+    if "pull_request" in events(audit):
+        for name in ("audit-frontend", "audit-python"):
+            lane = job(audit, name)
+            if (
+                not re.search(r"(?m)^    runs-on: ubuntu-24\.04\s*$", lane)
+                or "github.event_name == 'pull_request'" not in lane
+                or 'run: test "$RUNNER_ENVIRONMENT" = github-hosted' not in lane
+            ):
+                errors.append(f"{name} must isolate PR audits on disposable hosted runners")
+        if not re.search(r"(?m)^permissions:\n  contents: read\s*$", audit):
+            errors.append("PR dependency audits must use read-only contents permissions")
     if any(int(n) > 3 for n in re.findall(r"retention-days: (\d+)", audit)):
         errors.append("Diagnostic dependency audit artifacts exceed three days")
     return errors
@@ -131,3 +167,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

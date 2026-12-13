@@ -8,7 +8,20 @@ test("production reference documents read-only account destination and delivery 
     return route.abort();
   });
   await page.goto("/docs/reference");
-  for (const title of ["List project destinations", "Read a project destination", "Read project delivery totals"]) {
-    await expect(page.locator("details[id^='endpoint-get-control-v1-projects-'] summary").filter({ hasText: title })).toBeVisible();
+  // The project-key card documents the equivalent control-token operation.
+  for (const [id, title, path] of [
+    ["endpoints", "List endpoints", "destinations/"],
+    ["endpoints-id", "Endpoint details", "destinations/{destination_id}/"],
+    ["stats", "Delivery statistics", "delivery-stats/"],
+  ]) {
+    const card = page.locator(`details#endpoint-get-api-v1-${id}`);
+    const summary = card.locator("summary").filter({ hasText: title });
+    await expect(summary).toBeVisible();
+    await summary.click();
+    const description = card.locator(".endpoint-overview p");
+    await expect(description).toBeVisible();
+    await expect(description).toContainText(
+      `Control-token alternative: GET /control/v1/projects/{project_id}/${path} (workspace member`,
+    );
   }
 });

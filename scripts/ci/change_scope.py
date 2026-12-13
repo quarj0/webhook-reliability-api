@@ -12,6 +12,7 @@ INTEGRATION_REFS = {"refs/heads/main", "refs/heads/backend-dev", "refs/heads/fro
 SCOPE_BASELINE_VERSION = 2
 
 FULL_BRANCHES = {
+    "refs/heads/release/backend-intake-stability",
     "refs/heads/coder/production-tested-image-candidate",
     "refs/heads/main",
     "refs/heads/backend-dev",
