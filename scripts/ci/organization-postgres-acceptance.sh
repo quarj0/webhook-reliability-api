@@ -1,5 +1,10 @@
 # Sourced exclusively by scripts/ci/rootless-docker.sh after daemon verification.
-[[ "${mode:-}" == organization-ci && "${DOCKER_HOST:-}" == "unix://$XDG_RUNTIME_DIR/docker.sock" ]] || exit 1
+[[ "${mode:-}" == organization-ci ]] || exit 1
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  [[ "${DOCKER_HOST:-}" == unix:///var/run/docker.sock ]] || exit 1
+else
+  [[ "${DOCKER_HOST:-}" == "unix://$XDG_RUNTIME_DIR/docker.sock" ]] || exit 1
+fi
 
 start_fixture() {
   local image="$1" user="$2" password="$3" database="$4" binding="$5"

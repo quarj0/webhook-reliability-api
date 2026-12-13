@@ -4,7 +4,10 @@ set -Eeuo pipefail
 fixture_dir="$1"
 sdk="$2"
 java_version="$3"
-if [[ "$(id -un)" != gha-hookstride-ci || "$fixture_dir" != "$RUNNER_TEMP"/hsd.* ||
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  [[ "$fixture_dir" == "$RUNNER_TEMP"/hsd.* && "$DOCKER_HOST" == unix:///var/run/docker.sock ]] || exit 1
+  docker -H "$DOCKER_HOST" info >/dev/null
+elif [[ "$(id -un)" != gha-hookstride-ci || "$fixture_dir" != "$RUNNER_TEMP"/hsd.* ||
       "$DOCKER_HOST" != unix:///tmp/hsd.*/run/docker.sock ||
       "$(docker -H "$DOCKER_HOST" info --format '{{.DockerRootDir}}')" != "$fixture_dir/data" ||
       "$(docker -H "$DOCKER_HOST" info --format '{{json .SecurityOptions}}')" != *rootless* ]]; then
