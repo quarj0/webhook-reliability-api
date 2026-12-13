@@ -49,7 +49,8 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		return
 	}
 
-	switch os.Getenv("HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY") {
+	authority := os.Getenv("HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY")
+	switch authority {
 	case "", "0":
 	case "1":
 		if err := (postgresStore{pool}).requireDeliveryAuthority(startup, projects); err != nil {
@@ -68,7 +69,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	retentionDone := make(chan struct{})
 	go func() {
 		defer close(retentionDone)
-		runDeliveryRetention(ctx, pool, projects)
+		runDeliveryRetention(ctx, pool, projects, authority == "1")
 	}()
 	defer func() { <-retentionDone }()
 	log.Printf("Go staging delivery worker started for %d project(s)", len(projects))
@@ -76,7 +77,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		store: postgresStore{pool},
 		client: client, notify: deliveryNotificationsEnabled(),
 		circuit: circuitBreakerEnabled(),
-		commissioned: os.Getenv("HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY") == "1",
+		commissioned: authority == "1",
 		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
 		extendedRecovery: extendedRecovery,
