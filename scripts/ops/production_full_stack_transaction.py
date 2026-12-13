@@ -1,0 +1,208 @@
+"""Durable coordinator for a separately reviewed production host adapter.
+
+No Docker commands, credentials, network mutations, or production entrypoint
+are supplied here. A real adapter must enforce graceful drain, exact container
+identity, private networking and the existing managed-route transaction.
+"""
+import json
+import os
+import re
+import stat
+import tempfile
+from pathlib import Path
+
+from production_candidate_admission import IMAGE
+
+ROLES = ("worker", "delivery-recovery", "beat")
+STOP_ORDER = tuple(reversed(ROLES))
+SHA = re.compile(r"[a-f0-9]{40}")
+CONTAINER = re.compile(r"[a-f0-9]{64}")
+MAX_BYTES = 8192
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def unique(pairs):
+    value = dict(pairs)
+    require(len(value) == len(pairs), "Duplicate journal field")
+    return value
+
+
+def validate(plan):
+    require(
+        isinstance(plan, dict) and set(plan) == {
+            "revision", "image", "run_id", "run_attempt", "old_revision",
+            "old_slot", "new_slot", "old", "new", "gateway",
+        }, "Invalid full-stack plan fields",
+    )
+    require(
+        all(isinstance(plan[k], str) and SHA.fullmatch(plan[k])
+            for k in ("revision", "old_revision"))
+        and plan["revision"][:7] != plan["old_revision"][:7]
+        and isinstance(plan["image"], str) and re.fullmatch(IMAGE, plan["image"])
+        and all(type(plan[k]) is int and plan[k] > 0 for k in ("run_id", "run_attempt")),
+        "Invalid full-stack release identity",
+    )
+    require(
+        plan["new_slot"] == "hookstride-prod-private-candidate-" + plan["revision"][:7]
+        and isinstance(plan["old_slot"], str)
+        and re.fullmatch(
+            r"hookstride-prod-private-(?:candidate|fallback|api)-" + plan["old_revision"][:7],
+            plan["old_slot"],
+        ), "Invalid managed slots",
+    )
+    ids = []
+    for side in ("old", "new"):
+        group = plan[side]
+        require(isinstance(group, dict) and set(group) == set(ROLES), "Incomplete service set")
+        ids.extend(group.values())
+    ids.append(plan["gateway"])
+    require(
+        all(isinstance(i, str) and CONTAINER.fullmatch(i) for i in ids)
+        and len(set(ids)) == len(ids), "Ambiguous container identities",
+    )
+    return plan
+
+
+def _sync_parent(path):
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+class Journal:
+    """A private, bounded, fsync'd record; caller must hold the shared route lease."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        parent = self.path.parent
+        info = parent.lstat()
+        require(
+            parent.resolve() == parent.absolute() and stat.S_ISDIR(info.st_mode)
+            and info.st_uid == os.geteuid() and not info.st_mode & 0o077,
+            "Untrusted full-stack journal directory",
+        )
+
+    def exists(self):
+        return os.path.lexists(self.path)
+
+    def read(self):
+        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            require(
+                stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                and info.st_nlink == 1 and not info.st_mode & 0o077,
+                "Untrusted full-stack journal",
+            )
+            data = stream.read(MAX_BYTES + 1)
+        require(0 < len(data) <= MAX_BYTES, "Invalid journal size")
+        value = json.loads(data, object_pairs_hook=unique)
+        require(
+            isinstance(value, dict) and set(value) == {"state", "plan"}
+            and value["state"] in ("pending", "committed", "rolled-back"),
+            "Invalid journal state",
+        )
+        validate(value["plan"])
+        return value
+
+    def _write(self, value, *, initial):
+        data = (json.dumps(value, sort_keys=True) + "\n").encode()
+        require(len(data) <= MAX_BYTES, "Full-stack journal exceeds limit")
+        fd, temp = tempfile.mkstemp(prefix=".full-stack-", dir=self.path.parent)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if initial:
+                # Never replace an existing transaction, even a malformed one.
+                os.link(temp, self.path)
+                os.unlink(temp)
+            else:
+                os.replace(temp, self.path)
+            _sync_parent(self.path)
+        finally:
+            Path(temp).unlink(missing_ok=True)
+
+    def begin(self, plan):
+        self._write({"state": "pending", "plan": validate(plan)}, initial=True)
+
+    def finish(self, plan, state):
+        require(state in ("committed", "rolled-back"), "Invalid terminal state")
+        require(self.read() == {"state": "pending", "plan": plan}, "Journal changed")
+        self._write({"state": state, "plan": plan}, initial=False)
+
+
+def _restore(host, journal, plan):
+    # Adapter methods MUST be idempotent and check exact identity and state.
+    # Never force-kill a worker, touch a third container or discard its queue.
+    host.validate_recovery(plan)
+    host.restore_route(plan)
+    for role in STOP_ORDER:
+        host.ensure_stopped(role, plan["new"][role])
+    for role in ROLES:
+        host.ensure_running(role, plan["old"][role], plan["new"][role])
+    require(host.verify_restored(plan) is True, "Rollback verification failed")
+    journal.finish(plan, "rolled-back")
+
+
+def apply(host, journal, plan, *, approved_revision):
+    """Apply only after a real adapter proves a reviewed full-stack plan.
+
+    Adapter contract: lock() shares the existing route writer lock;
+    require_recovery_fence() proves automatic writers refuse a pending journal
+    and crash recovery is installed; validate_prepared() checks fresh admission,
+    no migrations, all old/new identities and profiles, unchanged healthy
+    gateway compatibility, and old API readiness. ensure_stopped() must use
+    bounded graceful drainage and never force-kill. ensure_running() checks
+    its peer is stopped, preserves network/IP isolation, and proves readiness.
+    verify_new_services() includes worker and singleton health; switch_route()
+    rechecks exact main/run/attempt immediately before the journaled switch.
+    verify_release() includes both origin and public checks. All checks must
+    raise or return explicit True as applicable, never assume missing evidence.
+    """
+    validate(plan)
+    require(approved_revision == plan["revision"], "Exact operator approval required")
+    with host.lock():
+        require(not journal.exists(), "Existing full-stack journal requires reconciliation")
+        require(host.require_recovery_fence() is True, "Missing recovery fence")
+        require(host.validate_prepared(plan) is True, "Full-stack preflight refused")
+        journal.begin(plan)
+        try:
+            for role in STOP_ORDER:
+                host.ensure_stopped(role, plan["old"][role])
+            for role in ROLES:
+                host.ensure_running(role, plan["new"][role], plan["old"][role])
+            require(host.verify_new_services(plan) is True, "New service health failed")
+            host.switch_route(plan)
+            require(host.verify_release(plan) is True, "Release verification failed")
+        except Exception:
+            # An interrupted or failed rollback keeps the pending journal.
+            _restore(host, journal, plan)
+            raise
+        journal.finish(plan, "committed")
+        return "committed"
+
+
+def recover(host, journal):
+    """Restore an interrupted uncommitted transaction without GitHub access.
+
+    A terminal journal is verified, not rewritten. A pending journal is never
+    silently adopted as successful even if the new route is currently serving.
+    """
+    with host.lock():
+        require(host.require_recovery_fence() is True, "Missing recovery fence")
+        record = journal.read()
+        plan, state = record["plan"], record["state"]
+        if state == "pending":
+            _restore(host, journal, plan)
+            return "rolled-back"
+        check = host.verify_release if state == "committed" else host.verify_restored
+        require(check(plan) is True, "Terminal journal disagrees with live state")
+        return state
