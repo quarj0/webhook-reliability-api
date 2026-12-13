@@ -1,0 +1,95 @@
+.report {
+  width: min(48rem, calc(100% - 2rem));
+  margin-inline: auto;
+  padding-block: clamp(2rem, 6vw, 5rem);
+}
+
+.intro h1 {
+  margin-block: 0.75rem;
+  font-size: clamp(2rem, 5vw, 3.75rem);
+  line-height: 1.08;
+}
+
+.back {
+  color: var(--teal-text);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.details {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1.25rem;
+  font-size: 0.875rem;
+}
+
+.details dt {
+  font-weight: 700;
+}
+
+.details dd {
+  margin: 0;
+}
+
+.details code {
+  overflow-wrap: anywhere;
+}
+
+.section {
+  margin-top: 2rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+}
+
+.section h2 {
+  margin-bottom: 0.75rem;
+  font-size: clamp(1.5rem, 4vw, 2rem);
+}
+
+.section p + p,
+.table + p,
+.section ol + p {
+  margin-top: 0.875rem;
+}
+
+.section ol {
+  display: grid;
+  gap: 0.5rem;
+  padding-inline-start: 1.4rem;
+  list-style: decimal;
+}
+
+.table {
+  width: 100%;
+  margin-block: 1rem;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.table caption {
+  margin-bottom: 0.5rem;
+  text-align: start;
+  font-weight: 700;
+}
+
+.table th,
+.table td {
+  padding: 0.45rem clamp(0.2rem, 1.25vw, 0.75rem);
+  border-bottom: 1px solid var(--line);
+  text-align: end;
+}
+
+.table th:first-child {
+  text-align: start;
+}
+
+.table td {
+  white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .table {
+    font-size: 0.75rem;
+  }
+}

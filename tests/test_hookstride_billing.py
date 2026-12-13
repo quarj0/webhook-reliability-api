@@ -95,6 +95,26 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(subscription.metadata["flex_credits"], 0)
         self.assertEqual(project.usage_months.get().events_ingested, 2)
 
+    def test_active_team_pass_keeps_calendar_reset_across_month_boundary(self):
+        from datetime import date, timedelta
+
+        from apps.webhooks.usage import EventQuotaExceeded
+
+        verified_user(email="month-end@example.com", workspace_name="Month End")
+        project = Project.objects.get()
+        project.monthly_event_quota = 1
+        project.save(update_fields=["monthly_event_quota"])
+        subscription = project.subscription
+        subscription.plan_code = "team"
+        subscription.current_period_end = timezone.now() + timedelta(days=30)
+        subscription.save(update_fields=["plan_code", "current_period_end"])
+        for day in (date(2026, 11, 29), date(2026, 12, 1)):
+            with patch("apps.webhooks.usage.timezone.localdate", return_value=day):
+                usage = consume_event_quota(project)
+                self.assertEqual(usage.period_start, day.replace(day=1))
+                with self.assertRaises(EventQuotaExceeded):
+                    consume_event_quota(project)
+
     def test_non_flex_uses_regular_monthly_quota(self):
         verified_user(email="free@example.com", workspace_name="Free Test")
         project = Project.objects.get()

@@ -9,7 +9,7 @@ import { djangoDocsExamples } from "@/data/django-docs-examples";
 import { languageSdkExamples, languageSdkSetup } from "@/data/language-sdk-examples";
 
 export const metadata: Metadata = publicMetadata(
-  "Webhook Documentation and Quickstart",
+  "Developer documentation",
   "Send your first webhook, verify HMAC signatures, and configure destination payload formats and incoming connections with Hookstride.",
   "/docs",
 );
@@ -70,7 +70,9 @@ export default async function DocsPage() {
               HEADACHE
             </div>
             <h1>
-              Webhook documentation
+              Every event.
+              <br />
+              <em>Accounted for.</em>
             </h1>
             <p>
               From device alerts and task updates to notification triggers and
@@ -957,9 +959,9 @@ export default async function DocsPage() {
                 <span className="step-number">02</span>
                 <h3>Choose destinations</h3>
                 <p>
-                  Add any number of destinations. Route by event type, JSON
-                  field or a reference registered by your backend, depending on
-                  the source type. Shopify uses event subscriptions.
+                  Add destinations within your project and fan-out limits.
+                  Route by event type, an exact JSON field value where supported,
+                  or a trusted reference. Shopify uses event subscriptions.
                 </p>
                 <Link href="/dashboard">
                   Manage destinations <span aria-hidden="true">→</span>
@@ -1009,59 +1011,56 @@ export default async function DocsPage() {
             </div>
             <div className="info-card" id="advanced-routing">
               <h3>Advanced routing conditions</h3>
-              <p>
-                Flex and Team can combine up to five typed conditions on eligible
-                rule-based sources. The event type must match the rule&apos;s event
-                pattern. Choose <code>all</code> to require every condition or{" "}
-                <code>any</code> to require at least one.
-              </p>
-              <p>
-                Use <code>eq</code> for exact scalar equality and <code>exists</code>{" "}
-                to check whether a field is present, even when its value is null.
-                Use dotted object paths. The number <code>42</code> and the string{" "}
-                <code>&quot;42&quot;</code> are different values.
-              </p>
-              <p>
-                Open Connections and create a route on an eligible source. If
-                advanced conditions aren&apos;t offered, use the routing options
-                shown for that source.
-              </p>
+              <p>On Flex and Team, for eligible rule-based incoming sources, select Use advanced conditions when creating a route. Combine one to five conditions with <code>all</code> (every rule) or <code>any</code> (at least one rule). The event pattern must also match.</p>
+              <pre className="json-preview"><code>{JSON.stringify({"mode":"all","rules":[{"path":"data.status","op":"eq","value":"paid"},{"path":"data.id","op":"exists"}]}, null, 2)}</code></pre>
+              <p>Use <code>eq</code> for typed scalar equality and <code>exists</code> to check field presence, including explicit null. Missing fields do not match equality. Numbers, strings and booleans are distinct. Use dotted object paths, not arrays or scripts. Do not combine advanced conditions with the legacy field selector.</p>
+              <p>Availability is source-specific. API integrations must first check the selected source advertises advanced_conditions: true and confirm the returned saved conditions before submitting events. If the capability is absent or false, use the supported routing options.</p>
+              <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-incoming-routes">Routing API example →</a>
             </div>
-          </section>
-          <section className="doc-section" id="destination-payload-format">
-            <SectionHead kicker="DELIVERY FORMATS" title="Choose a destination payload format">
-              Where supported, open your project’s Destinations, select a
-              destination, then open Delivery settings.
-            </SectionHead>
-            <div className="info-card" id="payload-transformation">
-              <ul>
-                <li><strong>Standard envelope:</strong> event metadata with the JSON payload in <code>data</code>.</li>
-                <li><strong>Original JSON:</strong> the event payload without the envelope, encoded again as JSON. It is not a copy of the upstream request bytes.</li>
-                <li><strong>Field map:</strong> build a JSON object from supported event fields, payload paths, and scalar constants. Mapping does not run scripts.</li>
-              </ul>
+            <div className="info-card" id="destination-payload-format">
+              <h3>Choose a destination payload format</h3>
+              <div id="payload-transformation">
+                <p>Where supported, open your project’s Destinations, select a destination, then open Delivery settings.</p>
+                <ul>
+                  <li><strong>Standard envelope:</strong> event metadata with the JSON payload in <code>data</code>.</li>
+                  <li><strong>Original JSON:</strong> the event payload without the envelope, encoded again as JSON. It is not a copy of the upstream request bytes.</li>
+                  <li><strong>Field map:</strong> use up to 24 nonoverlapping output fields from supported event fields, payload paths, and scalar constants. Missing source fields become null. Mapping does not run scripts.</li>
+                </ul>
+                <p>Verify the Hookstride signature against the exact bytes your receiver gets, using that destination’s signing secret rather than the upstream provider’s secret.</p>
+                <pre className="json-preview"><code>{JSON.stringify({"payload_format":"mapped","field_map":{"order_id":"payload.data.id","event":"event.type"},"event_type":"order.completed","payload":{"data":{"id":"example-123","status":"paid"}}}, null, 2)}</code></pre>
+                <p>Where Preview delivery payload is available, use a synthetic sample and select Preview JSON before saving delivery settings. API integrations must first check preview availability. The preview returns the rendered body and byte count with fixed example event metadata. It never sends a webhook, creates an event, saves configuration or consumes event allowance.</p>
+                <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-delivery-preview">Preview API example →</a>
+                <p>
+                  Use the API to{" "}
+                  <Link href="/docs/reference#endpoint-get-api-v1-destinations-id-delivery">read delivery settings</Link>
+                  {" "}or{" "}
+                  <Link href="/docs/reference#endpoint-put-api-v1-destinations-id-delivery">update the payload format</Link>.
+                </p>
+              </div>
+            </div>
+            <div className="info-card">
+              <h3>Routing and delivery options</h3>
               <p>
-                Verify the Hookstride signature against the exact bytes your
-                receiver gets, using that destination’s signing secret. Do not
-                verify an outgoing delivery with the upstream provider’s secret.
+                Event-type rules can match exact types or supported wildcard
+                patterns. Sources supporting JSON selectors can add an exact
+                field match; event-only Custom sources and Shopify do not accept
+                those selectors. Reference routing uses registered references
+                instead of matching general event rules.
               </p>
               <p>
-                Where Preview payload is available in Delivery settings, enter
-                sample JSON to inspect the output without saving your settings
-                or sending a webhook.
+                Outbound fan-out supports shared or destination-specific event
+                types and payloads. Where delivery contracts are available,
+                choose a signed envelope, original JSON or bounded mapped JSON,
+                with optional Bearer or X-Api-Key authentication. Signatures
+                authenticate the actual outgoing body, not the upstream
+                provider&apos;s original signature.
               </p>
               <p>
-                If Delivery settings does not offer a format, use the standard
-                envelope or check your project’s availability.
-              </p>
-              <p>
-                For API setup, see how to{" "}
-                <Link className="guide-link" href="/docs/reference#endpoint-get-api-v1-destinations-id-delivery">
-                  read delivery settings
-                </Link>{" "}
-                and{" "}
-                <Link className="guide-link" href="/docs/reference#endpoint-put-api-v1-destinations-id-delivery">
-                  update the payload format
-                </Link>.
+                <a className="guide-link" href="#endpoint-post-api-v1-events-fanout">Fan-out API →</a>
+                {" · "}
+                <a className="guide-link" href="#endpoint-put-api-v1-destinations-id-delivery">Delivery contract API →</a>
+                {" · "}
+                <Link className="guide-link" href="/integrations#routing-title">Integration overview →</Link>
               </p>
             </div>
           </section>
@@ -1112,43 +1111,73 @@ export default async function DocsPage() {
           </section>
           <section className="doc-section" id="delivery-recovery">
             <SectionHead kicker="OPERATIONS" title="Recover and troubleshoot deliveries">
-              Check what Hookstride accepted and what reached your receiver.
+              Know what was accepted, what reached your receiver, and what to do next.
             </SectionHead>
             <div className="guide-grid">
               <article className="info-card">
                 <h3>Accepted is not delivered</h3>
                 <p>
-                  An accepted event is queued for delivery. Inspect its status and
-                  attempts to confirm what happened. A pending event may still
-                  be waiting for its next retry.
+                  A successful event submission means the event has been stored
+                  and queued. Inspect its status and attempts before assuming
+                  your receiver processed it. Pending events may still be waiting
+                  for delivery or a retry.
                 </p>
               </article>
               <article className="info-card">
                 <h3>Retry a submission safely</h3>
                 <p>
-                  Use one <code>Idempotency-Key</code> per logical event. If a
-                  submission times out, retry the same endpoint, key and payload.
-                  Follow the <code>Retry-After</code> header when it is returned.
+                  Use a stable <code>Idempotency-Key</code> for each logical
+                  event. After a timeout or uncertain response, retry the same
+                  endpoint, key and payload. Respect temporary backpressure and
+                  any returned <code>Retry-After</code> header. Check your
+                  allowance when a quota error is returned.
                 </p>
               </article>
               <article className="info-card">
-                <h3>Recover a failed delivery</h3>
+                <h3>Recover a terminal event</h3>
                 <p>
-                  Inspect the failed attempts and fix the receiver first. Let
-                  queued retries finish. If the event has failed and is still
-                  retained, you can replay it manually. Replay creates a new
-                  event linked to the original. Make sure your receiver can
-                  handle repeated business events safely.
+                  Inspect the receiver response and resolve the underlying
+                  failure first. Replay creates a new event linked to the
+                  original; it is not the same as an automatic delivery retry.
+                  A new replay consumes allowance. Check that your receiver can
+                  safely process repeated business events.
                 </p>
+                <a className="guide-link" href="#endpoint-post-api-v1-events-id-replay">
+                  Replay API reference →
+                </a>
+              </article>
+              <article className="info-card">
+                <h3>Understand delivery metrics</h3>
+                <p>
+                  Compare pending, delivered and failed events with delivery
+                  attempts. One event can have multiple attempts. A terminal
+                  success rate excludes pending events, and attempt timing is
+                  not the same as API acceptance latency.
+                  When available, Analytics separates ready-queue wait,
+                  internal pre-dispatch and receiver response measurements.
+                  These are attempt averages, not a service-level latency
+                  promise or a substitute for end-to-end application timing.
+                </p>
+                <a className="guide-link" href="#endpoint-get-api-v1-delivery-metrics">
+                  Metrics API reference →
+                </a>
               </article>
             </div>
+            <h3>Recovery workflow</h3>
+            <ol className="space-y-2">
+              <li>Open the relevant project and inspect its deliveries.</li>
+              <li>Check the destination URL, receiver logs and failed attempts.</li>
+              <li>Fix the receiver and allow scheduled retries to run.</li>
+              <li>Replay a retained terminal event if recovery is still needed.</li>
+              <li>Verify the new event outcome and the receiver&apos;s business result.</li>
+            </ol>
+            <p className="muted-caption">
+              Never put API keys or signing secrets in browser code. Event and
+              attempt history is subject to retention; record important business
+              identifiers in your own application.
+            </p>
           </section>
-
-          <p>
-            <a href="/guides/at-least-once-delivery-and-idempotency">
-              Read the guide to retries, replay and idempotency →
-            </a>
-          </p>
+          <p><Link href="/guides/at-least-once-delivery-and-idempotency">Read the guide to retries, replay and idempotency →</Link></p>
           <ReferenceContent embedded />
           <DocsFooter />
         </div>

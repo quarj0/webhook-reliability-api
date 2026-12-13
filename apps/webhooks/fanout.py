@@ -17,6 +17,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .intake_transaction import bounded_intake_transaction
 from .log_redaction import safe_text
 from .models import Endpoint, Event, Project
 from .payloads import validate_event_payload, validate_event_type
@@ -116,7 +117,7 @@ class EventFanoutView(APIView):
         requested_ids = set(deliveries)
         project = request.auth.project
 
-        with transaction.atomic():
+        with bounded_intake_transaction():
             if connection.vendor == "postgresql":
                 # Serialize the project's fan-out transactions without locking the
                 # project row. Ingestion can hold the quota lock while needing a
