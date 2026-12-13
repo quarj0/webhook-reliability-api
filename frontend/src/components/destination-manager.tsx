@@ -1,4 +1,5 @@
 "use client";
+import { CopyIconButton } from "@/components/copy-icon-button";
 
 import toast from "react-hot-toast";
 
@@ -552,13 +553,7 @@ function DestinationTestExample({
             <i />
             <i /> TERMINAL / CURL
           </span>
-          <button
-            type="button"
-            className="copy-code"
-            data-hs-copy="integration-code"
-          >
-            Copy code
-          </button>
+          <CopyIconButton value={integrationCode} label="Copy code"/>
         </div>
         <pre id="integration-code">
           <code>{integrationCode}</code>
