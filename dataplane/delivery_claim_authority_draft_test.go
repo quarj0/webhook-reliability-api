@@ -410,6 +410,9 @@ func TestPaidClaimAuthorityBindsInactivePreparedGrant(t *testing.T) {
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, err := admin.Exec(end, `
+			DROP TRIGGER circuits_delivery_login ON hookstride_data.destination_circuits;
+			DROP TRIGGER dispatch_limits_delivery_login ON hookstride_data.destination_dispatch_limits;
+			DROP TRIGGER permits_delivery_login ON hookstride_data.destination_permits;
 			DROP TRIGGER destination_publisher_login ON hookstride_data.destination_delivery;
 			DROP TRIGGER event_delivery_login ON hookstride_data.events;
 			DROP TRIGGER attempt_delivery_login ON hookstride_data.delivery_attempts;
