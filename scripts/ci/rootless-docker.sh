@@ -60,7 +60,7 @@ hosted_rehearsal=0
 if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
   # The hosted VM has no production Docker access. Branch rehearsal is
   # nonpublishing; only an exact main push may carry the scoped registry token.
-  if [[ "${GITHUB_ACTIONS:-}" != true || "$mode" != production-isolation ||
+  if [[ "${GITHUB_ACTIONS:-}" != true ||
         ! "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ ||
         ! "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,19}$ ||
         ! "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,19}$ ||
@@ -68,6 +68,7 @@ if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
     echo "Refusing hosted production build without exact CI identity." >&2
     exit 1
   fi
+  if [[ "$mode" == production-isolation ]]; then
   case "$GITHUB_REF" in
     refs/heads/main)
       [[ -n "$production_registry_token" ]] || { echo "Main requires a scoped registry token." >&2; exit 1; }
@@ -77,6 +78,7 @@ if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
       ;;
     *) echo "Hosted production build is not authorized for this branch." >&2; exit 1 ;;
   esac
+  fi
   hosted_rehearsal=1
 else
 expected_user=gha-hookstride

@@ -291,7 +291,7 @@ export function SupportUserActions({
           {action === "event.test" && (
             <p>
               This sends one synthetic event using the destination's existing
-              signing credentials and uses one event unit.
+              signing credentials and counts as one event.
             </p>
           )}
           {action === "event.replay" && (
@@ -318,7 +318,7 @@ export function SupportUserActions({
                 />
               </label>
               <p>
-                Replay uses one event unit and sends the stored event again.
+                Replay counts as one event and sends the stored event again.
                 Your receiver must handle duplicates.
               </p>
             </>

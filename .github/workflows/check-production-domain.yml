@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   public-domain-check:
-    # Read-only domain checks on a disposable GitHub-hosted VM.
+    # Run read-only public checks on an ephemeral GitHub-hosted runner.
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

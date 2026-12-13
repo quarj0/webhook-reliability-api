@@ -207,7 +207,7 @@ export default function IntegrationsPage() {
               Hookstride&apos;s outgoing signature is separate from the upstream
               provider&apos;s signature. The optional outbound fan-out endpoint can
               notify multiple project destinations in one atomic submission;
-              each destination consumes one event allowance unit.
+              each destination counts as one event.
             </p>
           </section>
 

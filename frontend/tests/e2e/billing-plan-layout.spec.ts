@@ -109,7 +109,7 @@ test("dashboard billing shows purchase controls without promotional plan offers"
 test("billing allowance stays concise and preserves authoritative balances", () => {
   const billing = readFileSync(new URL("../../src/components/billing-manager.tsx", import.meta.url), "utf8");
   expect(billing).not.toContain("WorkspaceAccountingNote");
-  expect(billing).toContain("event units remaining");
+  expect(billing).toContain("events remaining");
   expect(billing).toContain("Resets {formatAllowanceCountdown(clock.monthEnd, clock.now)}");
   expect(billing).toContain('calendarAllowance && clock');
   expect(billing).toContain('"Period ends " + formatAllowanceCountdown');
@@ -119,7 +119,7 @@ test("billing allowance stays concise and preserves authoritative balances", () 
   expect(billing).toContain("period.remaining");
   expect(billing).toContain("period.end");
   expect(billing).toContain("allowance.flex_credits_remaining");
-  expect(billing).toContain('aria-label="Remaining event allowance"');
+  expect(billing).toContain('aria-label="Events remaining"');
 });
 
 test("billing countdown respects UTC month boundaries and viewer time zones", () => {
@@ -142,9 +142,9 @@ test("public pricing cards show plan benefits and align their action dividers", 
   const cards = page.locator("#pricing .pricing-grid article");
   await expect(cards).toHaveCount(3);
   for (const [index, [name, allowance, term]] of [
-    ["Free", "50,000 event units", "7 days of terminal delivery history"],
-    ["Flex", "25,000 prepaid event credits", "30 days of terminal delivery history"],
-    ["Team", "250,000 event units", "90 days of terminal delivery history"],
+    ["Free", "50,000 events", "7 days of terminal delivery history"],
+    ["Flex", "25,000 prepaid events", "30 days of terminal delivery history"],
+    ["Team", "250,000 events", "90 days of terminal delivery history"],
   ].entries()) {
     const card = cards.nth(index);
     await expect(card.getByRole("heading", { name, exact: true })).toBeVisible();

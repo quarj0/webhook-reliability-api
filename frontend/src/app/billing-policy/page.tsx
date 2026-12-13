@@ -58,7 +58,7 @@ export default function BillingPolicyPage() {
       <LegalSection title="2. Prepaid access and renewal">
         <p>
           Paid plans are prepaid. Team provides one allowance for each paid
-          30-day period beginning after verified activation. Unused units expire
+          30-day period beginning after verified activation. Unused events expire
           at the end of that period; calendar months do not reset Team usage.
           An early verified renewal queues the next period without refilling the
           current one. Flex credits carry forward until used while eligible.
@@ -82,22 +82,22 @@ export default function BillingPolicyPage() {
       </LegalSection>
       <LegalSection title="3. What counts as a billable event?">
         <p>
-          Each newly accepted event consumes one applicable unit. An event
+          Each newly accepted event counts once toward the applicable allowance. An event
           rejected before acceptance does not create a successful submission.
           Retrying an already accepted webhook automatically is not counted as a
           new event. A repeated request with the same valid idempotency key and
           unchanged content returns the original event without consuming an
-          additional accepted-event unit.
+          additional event against your allowance.
         </p>
         <p>
-          A manual replay consumes one new event unit. Outbound fan-out consumes
-          one unit per destination and is rejected in full if the applicable
+          A manual replay counts as one new event. Outbound fan-out counts
+          one event per destination and is rejected in full if the applicable
           allowance is insufficient. For the incoming gateway, one distinct
           accepted upstream notification is counted once, even if multiple or
           no destinations match. The workspace allowance is shared across
           projects; project usage views report the remaining workspace balance.
           New intake stops when the applicable quota or credits are exhausted.
-          If both Team and eligible Flex entitlements are active, Team units
+          If both Team and eligible Flex entitlements are active, Team events
           are used before Flex credits.
         </p>
       </LegalSection>
