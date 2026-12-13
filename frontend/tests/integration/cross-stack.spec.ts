@@ -727,6 +727,19 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(
     page.getByText("Test checkout unavailable", { exact: true }),
   ).toBeVisible();
+  // A Paystack return through BFCache preserves the old component and locks.
+  // Simulate that browser event without opening Paystack or issuing a payment.
+  const checkoutReturnKey = "hookstride:billing:checkout:" + projectId;
+  await Promise.all([
+    page.waitForNavigation({ waitUntil: "domcontentloaded" }),
+    page.evaluate((key) => {
+      sessionStorage.setItem(key, "1");
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    }, checkoutReturnKey),
+  ]);
+  await expect(page.getByRole("heading", { name: "Payment history" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Upgrade to Team" })).toBeEnabled();
+  expect(await page.evaluate(key => sessionStorage.getItem(key), checkoutReturnKey)).toBeNull();
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(
