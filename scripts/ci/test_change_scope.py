@@ -100,22 +100,39 @@ class ScopeTests(unittest.TestCase):
             (True, True, True),
         )
 
-    def test_feature_scope_uses_nearest_integration_ancestor(self):
+    def test_feature_scope_uses_nearest_verified_integration_checkpoint(self):
         with (
             patch("change_scope.merge_bases", side_effect=[["main"], ["backend"], ["main"]]),
             patch("change_scope.subprocess.run") as exists,
-            patch("change_scope.subprocess.check_output", return_value="backend\n") as independent,
+            patch("change_scope.verified_ci_base", side_effect=[
+                "main-green", "backend-green", ValueError("no checkpoint"),
+            ]) as verified,
+            patch("change_scope.subprocess.check_output", return_value="backend-green\n") as unique,
         ):
             exists.return_value.returncode = 0
-            self.assertEqual(feature_diff_base("refs/heads/fix/ops-ticket"), "backend")
-            independent.assert_called_once_with(
-                ["git", "merge-base", "--independent", "main", "backend"], text=True
+            self.assertEqual(feature_diff_base("refs/heads/fix/ops-ticket"), "backend-green")
+            verified.assert_any_call("refs/heads/backend-dev", "backend")
+            unique.assert_called_once_with(
+                ["git", "merge-base", "--independent", "main-green", "backend-green"], text=True
             )
+
+    def test_unvalidated_integration_changes_remain_in_feature_scope(self):
+        with (
+            patch("change_scope.merge_bases", side_effect=[["main"], ["backend"], ["frontend"]]),
+            patch("change_scope.subprocess.run") as exists,
+            patch("change_scope.verified_ci_base", side_effect=[
+                "main-green", ValueError("pending"), ValueError("failed"),
+            ]),
+            patch("change_scope.subprocess.check_output", return_value="main-green\n"),
+        ):
+            exists.return_value.returncode = 0
+            self.assertEqual(feature_diff_base("refs/heads/fix/docs"), "main-green")
 
     def test_incomparable_or_missing_integration_ancestors_fall_back(self):
         with (
             patch("change_scope.merge_bases", side_effect=[["main"], ["backend"], ["frontend"]]),
             patch("change_scope.subprocess.run") as exists,
+            patch("change_scope.verified_ci_base", side_effect=["main", "backend", "frontend"]),
             patch("change_scope.subprocess.check_output", return_value="backend\nfrontend\n"),
         ):
             exists.return_value.returncode = 0
@@ -123,18 +140,32 @@ class ScopeTests(unittest.TestCase):
         with (
             patch("change_scope.merge_bases", return_value=["main"]),
             patch("change_scope.subprocess.run") as exists,
+            patch("change_scope.verified_ci_base", return_value="main"),
+            patch("change_scope.subprocess.check_output", return_value="main\n"),
         ):
             exists.return_value.returncode = 1
             self.assertEqual(feature_diff_base("refs/heads/fix/missing"), "main")
+
+    def test_no_verified_feature_checkpoint_requires_full_validation(self):
+        with (
+            patch("change_scope.merge_bases", return_value=["ancestor"]),
+            patch("change_scope.subprocess.run") as exists,
+            patch("change_scope.verified_ci_base", side_effect=ValueError("no successful CI")),
+            self.assertRaises(ValueError),
+        ):
+            exists.return_value.returncode = 0
+            feature_diff_base("refs/heads/fix/docs")
 
     def test_release_baseline_is_not_narrowed(self):
         for ref in ("main", "backend-dev", "frontend-dev", "release/candidate", "ops/deploy"):
             with (
                 self.subTest(ref=ref),
                 patch("change_scope.merge_bases", return_value=["main"]) as base,
+                patch("change_scope.verified_ci_base", return_value="main-green") as verified,
             ):
-                self.assertEqual(feature_diff_base("refs/heads/" + ref), "main")
+                self.assertEqual(feature_diff_base("refs/heads/" + ref), "main-green")
                 base.assert_called_once_with("refs/remotes/origin/main")
+                verified.assert_called_once_with("refs/heads/main", "main")
 
     def test_feature_delta_keeps_cumulative_changes_and_reverts(self):
         with (
