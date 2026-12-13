@@ -7,7 +7,7 @@ from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.console.common import _render_console, _render_empty_console, _select_project
 from apps.controlplane.access import ROLE_LEVEL, get_project_membership
@@ -70,7 +70,16 @@ def delete_project(request, project_id):
     project, membership = get_project_membership(request.user, project_id)
     if membership.role != AccountMembership.Role.OWNER:
         return HttpResponseForbidden("Insufficient permissions.")
-    deactivate_project(project=project, actor=request.user)
+    try:
+        deactivate_project(
+            project=project, actor=request.user,
+            confirmation_name=request.POST.get("confirmation_name"),
+        )
+    except ValidationError:
+        messages.error(request, "Enter the exact project name to delete it.")
+        return redirect(f"/app/?project={project.id}")
+    except PermissionDenied:
+        return HttpResponseForbidden("Insufficient permissions.")
     messages.success(request, "Project deleted.")
     return redirect("console")
 

@@ -7,6 +7,7 @@ import re
 import uuid
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -120,23 +121,26 @@ def _choice(text, items, offered_ids):
     return matches[0] if len(matches) == 1 else None
 
 
-def _record_project_scope(conversation, projects):
+def record_project_scope(conversation, projects):
     """Persist provenance even after a numbered selection has completed."""
     if conversation is None:
         return
-    state = conversation.lookup_context if isinstance(conversation.lookup_context, dict) else {}
-    previous = state.get("authorized_project_ids", [])
-    if not isinstance(previous, list):
-        previous = []
-    ids = {item for item in previous if isinstance(item, str)}
-    ids.update(str(item.pk) for item in projects)
-    # Each chat is bounded to 40 messages. Never silently truncate provenance.
-    if len(ids) > 1000:
-        raise ValueError("Too many projects in this support conversation.")
-    next_state = {**state, "authorized_project_ids": sorted(ids)}
-    if next_state != state:
-        conversation.lookup_context = next_state
-        conversation.save(update_fields=["lookup_context"])
+    with transaction.atomic():
+        locked = type(conversation).objects.select_for_update().get(pk=conversation.pk)
+        state = locked.lookup_context if isinstance(locked.lookup_context, dict) else {}
+        previous = state.get("authorized_project_ids", [])
+        if not isinstance(previous, list):
+            previous = []
+        ids = {item for item in previous if isinstance(item, str)}
+        ids.update(str(item.pk) for item in projects)
+        # Each chat is bounded to 40 messages. Never silently truncate provenance.
+        if len(ids) > 1000:
+            raise ValueError("Too many projects in this support conversation.")
+        next_state = {**state, "authorized_project_ids": sorted(ids)}
+        if next_state != state:
+            locked.lookup_context = next_state
+            locked.save(update_fields=["lookup_context"])
+        conversation.lookup_context = locked.lookup_context
 
 
 def normalize_project_scope(raw_ids):
@@ -200,23 +204,26 @@ def readable_lookup_scope(user, conversation):
 def _save_lookup(conversation, kind=None, items=(), project_id=None):
     if conversation is None:
         return
-    previous = (
-        conversation.lookup_context if isinstance(conversation.lookup_context, dict) else {}
-    )
-    # Clearing a pending choice must not clear authorization provenance.
-    state = {}
-    if previous.get("authorized_project_ids"):
-        state["authorized_project_ids"] = previous["authorized_project_ids"]
-    if kind:
-        state.update({
-            "kind": kind,
-            "choices": [str(item.pk) for item in items[:_MAX_ID_CHOICES]],
-        })
-    if state and project_id:
-        state["project_id"] = str(project_id)
-    if conversation.lookup_context != state:
-        conversation.lookup_context = state
-        conversation.save(update_fields=["lookup_context"])
+    with transaction.atomic():
+        locked = type(conversation).objects.select_for_update().get(pk=conversation.pk)
+        previous = (
+            locked.lookup_context if isinstance(locked.lookup_context, dict) else {}
+        )
+        # Clearing a pending choice must not clear authorization provenance.
+        state = {}
+        if previous.get("authorized_project_ids"):
+            state["authorized_project_ids"] = previous["authorized_project_ids"]
+        if kind:
+            state.update({
+                "kind": kind,
+                "choices": [str(item.pk) for item in items[:_MAX_ID_CHOICES]],
+            })
+        if state and project_id:
+            state["project_id"] = str(project_id)
+        if locked.lookup_context != state:
+            locked.lookup_context = state
+            locked.save(update_fields=["lookup_context"])
+        conversation.lookup_context = locked.lookup_context
 
 
 def _id_result(item, kind, project):
@@ -228,7 +235,7 @@ def _id_result(item, kind, project):
 
 
 def _choose_source(project, conversation, source_name=""):
-    _record_project_scope(conversation, [project])
+    record_project_scope(conversation, [project])
     # An explicit UUID remains usable even when the discovery list is capped.
     identifier = re.search(r"(?<![a-f0-9])[0-9a-f-]{36}(?![a-f0-9])", source_name, re.I)
     requested = identifier.group(0) if identifier else ""
@@ -303,7 +310,7 @@ def verified_identifier_reply(
             selection = _choice(question, projects, offered)
             if selection and (project is None or project.pk == selection.pk):
                 if state["kind"] == "project":
-                    _record_project_scope(conversation, [selection])
+                    record_project_scope(conversation, [selection])
                     _save_lookup(conversation)
                     return _id_result(selection, "project", selection)
                 return _choose_source(selection, conversation)
@@ -376,7 +383,7 @@ def verified_identifier_reply(
             _save_lookup(conversation)
             return ("More than 20 projects are available. Open the project in "
                     "the dashboard to select it for Support.", None)
-        _record_project_scope(conversation, projects)
+        record_project_scope(conversation, projects)
         _save_lookup(conversation, "project" if kind == "project" else "source_project", projects)
         choices = "\n".join(
             f"{i}. {_safe_label(item.name)} ({_safe_label(item.account.name)})"
@@ -386,7 +393,7 @@ def verified_identifier_reply(
         return (f"{lead}\n\n{choices}\n\n"
                 "Reply with a number, exact unique name, or UUID.", None)
     if kind == "project":
-        _record_project_scope(conversation, [selected])
+        record_project_scope(conversation, [selected])
         _save_lookup(conversation)
         return _id_result(selected, "project", selected)
     if not settings.WEBHOOK_INGRESS_ENABLED:
@@ -398,10 +405,17 @@ def verified_identifier_reply(
 def verified_handoff_reply(question, conversation=None):
     """Human and ticket requests take priority over other assistance."""
     text = _normalize_product_words(question)
+    if re.fullmatch(
+        r"\s*(?:(?:i )?(?:don\x27t|do not) (?:want|need) (?:a )?|no )"
+        r"(?:human(?: support| help| agent)?|real person)[.!? ]*", text,
+    ):
+        return ("No problem. We can keep troubleshooting here.", None)
     if re.search(
         r"\b(?:human(?:\s+(?:help|support|agent))?|real person|"
         r"talk to (?:a |an )?(?:person|human|agent)|"
         r"someone from support|live agent|"
+        r"(?:can|could|would) someone (?:look into|check|investigate) (?:this|it)|"
+        r"(?:this|that) (?:isn\x27t|is not) helping|"
         r"(?:create|open|submit|raise|file)\s+(?:a\s+)?(?:support\s+)?ticket)\b",
         text,
     ):

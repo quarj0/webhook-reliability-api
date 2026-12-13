@@ -139,7 +139,18 @@ class ControlPlaneTests(APITestCase):
         url = f"/control/v1/projects/{project.pk}/"
 
         self.assertIn("DELETE", self.client.get(url, **auth)["Allow"])
-        self.assertEqual(self.client.delete(url, **auth).status_code, 204)
+        self.assertEqual(
+            self.client.delete(
+                url, {"confirmation_name": "wrong"}, format="json", **auth,
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.delete(
+                url, {"confirmation_name": project.name}, format="json", **auth,
+            ).status_code,
+            204,
+        )
         self.assertEqual(self.client.get(url, **auth).status_code, 404)
         self.assertEqual(self.client.delete(url, **auth).status_code, 404)
         self.assertEqual(self.client.get("/control/v1/projects/", **auth).data, [])
@@ -315,6 +326,40 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(project.monthly_event_quota, old_quota)
         self.assertEqual(response.data["role"], "owner")
         self.assertNotIn("signing_secret", response.data)
+
+    def test_rename_generates_slug_without_explicit_slug(self):
+        _, auth = self.authorize_owner()
+        project = Project.objects.get()
+        response = self.client.patch(
+            f"/control/v1/projects/{project.id}/",
+            {"name": "New project name"}, format="json", **auth,
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        project.refresh_from_db()
+        self.assertEqual(project.name, "New project name")
+        self.assertEqual(project.slug, "new-project-name")
+
+    def test_edit_key_metadata_preserves_digest_and_cannot_revive_revoked_key(self):
+        _, auth = self.authorize_owner()
+        project = Project.objects.get()
+        key, raw = APIKey.issue(project=project, name="Original")
+        url = f"/control/v1/projects/{project.id}/api-keys/{key.id}/"
+        response = self.client.patch(
+            url, {"name": "Renamed", "expires_days": 30}, format="json", **auth,
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotIn("key", response.data)
+        key.refresh_from_db()
+        self.assertEqual(key.name, "Renamed")
+        self.assertTrue(key.matches(raw))
+        self.assertGreater(key.expires_at, timezone.now() + timedelta(days=29))
+        invalid = self.client.patch(url, {"is_active": True}, format="json", **auth)
+        self.assertEqual(invalid.status_code, 400)
+        key.revoke()
+        denied = self.client.patch(url, {"expires_days": 90}, format="json", **auth)
+        self.assertEqual(denied.status_code, 409)
+        key.refresh_from_db()
+        self.assertFalse(key.is_active)
 
     def test_project_update_rejects_conflicting_slug_and_restricted_fields(self):
         _, auth = self.authorize_owner()

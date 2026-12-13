@@ -1,0 +1,51 @@
+name: Disposable Go recovery alert acceptance
+on:
+  push:
+    branches: [coder/go-recovery-alert-wire]
+permissions:
+  contents: read
+jobs:
+  recovery-alert-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-recovery-only
+          POSTGRES_DB: hookstride_data_plane_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_data_plane_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      - run: uv sync --frozen --all-groups
+      - name: Run actual signed Go recovery into Django local notification transports
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-recovery-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="$DATABASE_URL"
+          export HOOKSTRIDE_RECOVERY_WIRE_FIXTURE="$RUNNER_TEMP/go-recovery.json"
+          (cd dataplane && go test -count=1 -timeout=90s -run '^TestRecoveryAlertWireFixture$' -v .) | tee "$RUNNER_TEMP/go-recovery.log"
+          grep -F -- '--- PASS: TestRecoveryAlertWireFixture' "$RUNNER_TEMP/go-recovery.log"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/recovery.xml" tests/test_go_recovery_alert_wire.py
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "recovery.xml").findall(".//testcase")
+          assert len(cases) == 3 and all(len(case) == 0 for case in cases), "fixture did not pass"
+          PY

@@ -20,6 +20,7 @@ type deliveryResult struct {
 	destinationPermit     bool
 	adaptivePermit        bool
 	terminalNotice        bool
+	autoReplayPolicy      []byte
 }
 
 // A recovered claim replaces its lease token. Only its owner can move the job,
@@ -32,9 +33,16 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	defer tx.Rollback(ctx)
 
 	var project, destination string
+	// Qualify expiry after obtaining the row lock. A lease can expire while
+	// waiting for another transaction even if its token is still unchanged.
 	err = tx.QueryRow(ctx, `
-		SELECT scope_project::text, scope_destination::text FROM hookstride_data.delivery_outbox
-		WHERE event_id = $1::uuid AND lease_token = $2::uuid FOR UPDATE`,
+		WITH locked AS MATERIALIZED (
+			SELECT scope_project, scope_destination, available_at
+			FROM hookstride_data.delivery_outbox
+			WHERE event_id = $1::uuid AND lease_token = $2::uuid FOR UPDATE
+		)
+		SELECT scope_project::text, scope_destination::text FROM locked
+		WHERE available_at > clock_timestamp()`,
 		job.id, job.lease,
 	).Scan(&project, &destination)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -61,6 +69,9 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	if err := recordCircuitResult(ctx, tx, result.circuit, result); err != nil {
 		return false, err
 	}
+	if err := advanceAutoReplay(ctx, tx, job, result, project, destination); err != nil {
+		return false, err
+	}
 	status := result.outcome
 	if result.outcome == "retry" || result.outcome == "deferred" {
 		status = "pending"
@@ -77,7 +88,7 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	if _, err := tx.Exec(ctx, "UPDATE hookstride_data.events SET status = $2 WHERE id = $1::uuid", job.id, status); err != nil {
 		return false, err
 	}
-	if status == "failed" && result.terminalNotice {
+	if status == "failed" && result.terminalNotice && len(job.autoReplayPolicy) == 0 {
 		if err := appendDeliveryNotice(ctx, tx, project, destination, nil, "terminal_failure", &job.id); err != nil {
 			return false, err
 		}

@@ -1,0 +1,63 @@
+name: Disposable Go automatic replay acceptance
+on:
+  pull_request:
+    branches: [backend-dev]
+    paths:
+      - .github/workflows/disposable-go-auto-replay.yml
+      - dataplane/auto_replay*
+      - dataplane/delivery_claim.go
+      - dataplane/delivery_schema.sql
+permissions:
+  contents: read
+jobs:
+  automatic-replay-postgres:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-fixture-only
+          POSTGRES_DB: hookstride_data_plane_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_data_plane_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Exercise real signed 5xx recovery and forbid skipped fixture
+        working-directory: dataplane
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -o pipefail
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
+          go test -race -count=1 -timeout=150s -json -run '^TestAutoReplayAfterReceiverRecovery$' . | tee "$RUNNER_TEMP/go-auto-replay.jsonl"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          parent = "TestAutoReplayAfterReceiverRecovery"
+          rows = [
+              json.loads(line)
+              for line in (Path(os.environ["RUNNER_TEMP"]) / "go-auto-replay.jsonl").read_text().splitlines()
+          ]
+          cases = {
+              row["Test"]: row["Action"]
+              for row in rows
+              if row.get("Test", "").startswith(parent)
+              and row["Action"] in {"pass", "fail", "skip"}
+          }
+          assert cases.get(parent) == "pass", "Automatic replay fixture did not run"
+          assert len(cases) >= 11 and set(cases.values()) == {"pass"}, cases
+          assert cases.get(parent + "/pre-activation_backlog_stays_failed") == "pass"
+          PY

@@ -18,6 +18,11 @@ SPEC.loader.exec_module(classifier)
          b"scripts/ci/deploy-coolify-staging.sh", b"tests/test_coolify_staging_pin.py"],
         [b"scripts/staging_traefik_release.py", b"tests/test_staging_traefik_release.py"],
         [b"scripts/staging_tcp_drain_evidence.py", b"tests/test_staging_tcp_drain_evidence.py"],
+        [b"scripts/staging_coolify_readiness_evidence.py",
+         b"tests/test_staging_coolify_readiness_evidence.py"],
+        [b"docs/STAGING_API_IMAGE_ROLLING_PILOT.md", b"tests/test_staging_api_image_contract.py"],
+        [b"deploy/staging-pilot/redis-network.compose.yml", b"docs/STAGING_API_PILOT_NETWORK.md",
+         b"tests/test_staging_pilot_network_contract.py"],
     ],
 )
 def test_guard_and_both_tooling_prs_skip_deploy(paths):
@@ -30,6 +35,22 @@ def test_runtime_and_mixed_changes_still_deploy():
         b"A\0scripts/staging_traefik_release.py\0D\0docker-compose.coolify.staging.yml\0"
     ) == "runtime"
     assert classifier.classify(b"M\0scripts/staging_traefik_release.py\n\xff\0") == "runtime"
+    neighbor = b"A\0scripts/staging_coolify_readiness_evidence_v2.py\0"
+    assert classifier.classify(neighbor) == "runtime"
+    assert classifier.classify(b"A\0tests/test_staging_api_image_contract_extra.py\0") == "runtime"
+
+
+@pytest.mark.parametrize("runtime", [
+    b"deploy/staging-pilot/redis-network-v2.compose.yml",
+    b"docker-compose.coolify.staging.registry.yml",
+    b"docker-compose.coolify.staging.yml",
+    b"docker-compose.go-staging.registry.yml",
+    b"docker-compose.coolify.yml",
+    b"apps/destinations/models.py",
+])
+def test_pilot_overlay_does_not_hide_runtime_or_neighbor_changes(runtime):
+    actual_overlay = b"A\0deploy/staging-pilot/redis-network.compose.yml\0"
+    assert classifier.classify(actual_overlay + b"M\0" + runtime + b"\0") == "runtime"
 
 
 @pytest.mark.parametrize("invalid", [
@@ -111,6 +132,9 @@ def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, m
     reverted = git("rev-parse", "HEAD")
     c = commit("runtime.py", "new runtime C")
     d = commit("tests/test_staging_traefik_release.py", "tooling D")
+    e = commit("scripts/staging_coolify_readiness_evidence.py", "readonly evidence E")
+    f = commit("docs/STAGING_API_IMAGE_ROLLING_PILOT.md", "rolling image guide F")
+    g = commit("deploy/staging-pilot/redis-network.compose.yml", "optional pilot Redis overlay G")
     git("checkout", "--detach", a)
     assert classifier.deployment_candidate(a, a) == "current"
     assert classifier.deployment_candidate(a, b) == "current"
@@ -122,6 +146,8 @@ def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, m
     git("checkout", "--detach", a)
     assert classifier.deployment_candidate(a, c) == "superseded"
     assert classifier.deployment_candidate(a, d) == "superseded"
+    assert classifier.deployment_candidate(a, f) == "superseded"
+    assert classifier.deployment_candidate(a, g) == "superseded"
     with pytest.raises(ValueError, match="Checked out revision"):
         classifier.deployment_candidate(b, b)
     with pytest.raises(subprocess.CalledProcessError):
@@ -130,3 +156,33 @@ def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, m
         classifier.deployment_candidate(a, "0" * 40)
     git("checkout", "--detach", c)
     assert classifier.deployment_candidate(c, d) == "current"
+    assert classifier.deployment_candidate(c, e) == "current"
+    assert classifier.deployment_candidate(c, f) == "current"
+    assert classifier.deployment_candidate(c, g) == "current"
+
+
+def test_general_ci_ignores_only_cancelled_duplicate_runs():
+    sha = "a" * 40
+
+    def run(number, conclusion, status="completed"):
+        return {
+            "head_sha": sha, "head_branch": "backend-dev", "event": "push",
+            "run_number": number, "run_attempt": 1,
+            "status": status, "conclusion": conclusion,
+        }
+
+    passed = run(1, "success")
+    cancelled = run(2, "cancelled")
+    assert classifier.general_ci_result({"workflow_runs": [cancelled, passed]}, sha) == "success"
+    assert classifier.general_ci_result({"workflow_runs": [cancelled]}, sha) == "waiting"
+    for blocked in (run(3, "failure"), run(3, "timed_out")):
+        assert classifier.general_ci_result(
+            {"workflow_runs": [passed, blocked, cancelled]}, sha,
+        ) == "failure"
+    assert classifier.general_ci_result(
+        {"workflow_runs": [passed, run(3, None, "in_progress")]}, sha,
+    ) == "waiting"
+    with pytest.raises(ValueError):
+        classifier.general_ci_result(
+            {"workflow_runs": [{**passed, "head_sha": "b" * 40}]}, sha,
+        )

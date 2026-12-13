@@ -11,7 +11,9 @@ on:
       - 'dataplane/*.sql'
       - '.github/workflows/account-erasure-ci.yml'
   push:
-    branches: [feature/erasure-release-safety, backend-dev, main]
+    # backend-dev push runs the same full suite in the isolated PostgreSQL
+    # acceptance job required by backend-dev-ci.yml. Keep hosted PR and main checks.
+    branches: [feature/erasure-release-safety, main]
     paths:
       - 'apps/controlplane/**'
       - 'apps/security/account_erasure_api.py'

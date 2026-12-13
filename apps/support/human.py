@@ -68,11 +68,27 @@ def ticket_scope_is_readable(user, ticket, scope_cache=None):
 
 def readable_tickets(user, queryset):
     # Filter before pagination and unread counts; never leak hidden ticket subjects
-    # or counts. Stream in chunks and reuse authorization for identical scopes.
+    # or counts. Use bounded keyset batches instead of a named server-side cursor:
+    # transaction-pooling PostgreSQL may assign a different connection to FETCH.
     scope_cache = {}
-    for ticket in queryset.select_related("conversation").iterator(chunk_size=100):
-        if ticket_scope_is_readable(user, ticket, scope_cache):
-            yield ticket
+    ordered = queryset.select_related("conversation").order_by("-updated_at", "-pk")
+    batch_size = 100
+    before = None
+    while True:
+        batch = ordered
+        if before is not None:
+            updated_at, pk = before
+            batch = batch.filter(Q(updated_at__lt=updated_at) |
+                                 Q(updated_at=updated_at, pk__lt=pk))
+        rows = list(batch[:batch_size])
+        if not rows:
+            return
+        before = (rows[-1].updated_at, rows[-1].pk)
+        for ticket in rows:
+            if ticket_scope_is_readable(user, ticket, scope_cache):
+                yield ticket
+        if len(rows) < batch_size:
+            return
 
 
 def summary(ticket):
@@ -111,7 +127,7 @@ class CustomerHumanView(APIView):
             if request.query_params.get("unread") == "1":
                 return Response({
                     "inbox_version": HUMAN_INBOX_VERSION,
-                    "accepts_inbox_tickets": settings.SUPPORT_HUMAN_INBOX_ENABLED,
+                    "accepts_inbox_tickets": True,
                     "unread_count": sum(
                         1 for _ in readable_tickets(request.user, tickets.filter(unread=True))
                     ),

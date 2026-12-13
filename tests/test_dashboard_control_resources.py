@@ -216,12 +216,14 @@ class DashboardResourceContractTests(TestCase):
                     "slack_alerts": paid,
                     "paid_notification_credits": paid,
                     "custom_webhook_alerts": extended,
+                    "bulk_replay": paid,
                     "advanced_recovery": extended,
                     "advanced_analytics": extended,
                 })
                 self.assertIs(actual["available"]["advanced_routing"], paid)
                 self.assertIs(actual["available"]["payload_transformations"], paid)
                 self.assertIs(actual["available"]["paid_notification_credits"], False)
+                self.assertIs(actual["available"]["bulk_replay"], paid)
                 self.assertIs(actual["available"]["advanced_recovery"], False)
                 catalog = billing.data["resource_limits"][plan]
                 self.assertEqual(

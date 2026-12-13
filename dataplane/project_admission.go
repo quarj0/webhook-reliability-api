@@ -19,6 +19,8 @@ type projectAdmission struct {
 	authActive map[[32]byte]int
 	resolving map[[32]byte]*projectResolution
 	authPerKey int
+	authQueue *fairWriter
+	authWait time.Duration
 	writerWait time.Duration
 	resolve func(context.Context, [32]byte) (string, error)
 	fair *fairWriter
@@ -26,6 +28,7 @@ type projectAdmission struct {
 	localWait time.Duration
 	rate func(context.Context, string) (bool, error)
 	rateRetryAfter string
+	observeBusy func(string) // Optional internal fixture instrumentation; never exposed over HTTP.
 }
 
 func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte) (string, error)) *projectAdmission {
@@ -68,6 +71,13 @@ func admissionRejected(w http.ResponseWriter, status int) {
 	writeJSON(w, status, map[string]string{"code": code, "detail": detail})
 }
 
+func (a *projectAdmission) reject(w http.ResponseWriter, status int, stage string) {
+	if status == http.StatusServiceUnavailable && a.observeBusy != nil {
+		a.observeBusy(stage)
+	}
+	admissionRejected(w, status)
+}
+
 func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		digest, ok := keyDigest(r)
@@ -75,9 +85,9 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 			writeStoreError(w, errAuthorization)
 			return
 		}
-		authRelease := a.acquireAuth(digest)
+		authRelease, stage := a.acquireAuthContext(r.Context(), digest)
 		if authRelease == nil {
-			admissionRejected(w, http.StatusServiceUnavailable)
+			a.reject(w, http.StatusServiceUnavailable, stage)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
@@ -120,7 +130,7 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		cancel()
 	} else { local,status=a.acquire(project) }
 	if local == nil {
-		admissionRejected(w, status)
+		a.reject(w, status, "project_slots")
 		return nil
 	}
 	var writer func()
@@ -130,7 +140,7 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		cancel()
 		if writer == nil {
 			local()
-			admissionRejected(w, http.StatusServiceUnavailable)
+			a.reject(w, http.StatusServiceUnavailable, "writer_queue")
 			return nil
 		}
 	}
@@ -169,15 +179,21 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
  // Only live lookups occupy map entries; arbitrary invalid keys cannot grow
  // state without bound. Project identity is still resolved by the database.
 func (a *projectAdmission) acquireAuth(digest [32]byte) func() {
+	release, _ := a.acquireAuthWithReason(digest)
+	return release
+}
+
+// Classify under the same mutex as admission, without exposing credentials.
+func (a *projectAdmission) acquireAuthWithReason(digest [32]byte) (func(), string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.authActive[digest] >= a.authPerKey {
-		return nil
+		return nil, "auth_per_key"
 	}
 	select {
 	case a.auth <- struct{}{}:
 	default:
-		return nil
+		return nil, "auth_global"
 	}
 	a.authActive[digest]++
 	return sync.OnceFunc(func() {
@@ -188,7 +204,7 @@ func (a *projectAdmission) acquireAuth(digest [32]byte) func() {
 			delete(a.authActive,digest)
 		}
 		<-a.auth
-	})
+	}), ""
 }
 
 type projectResolution struct {
@@ -235,4 +251,28 @@ func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte) (
 func (a *projectAdmission) enableBoundedLocalWait() {
 	a.localQueue=&fairWriter{capacity:a.capacity,perProject:a.perProject,maxWaiting:32,maxWaitingPerProject:8}
 	a.localWait=500*time.Millisecond
+}
+
+// Opt-in candidate: reuse the existing fair queue without increasing the active
+// authentication budget. Pending unauthenticated requests are bounded both
+// globally and per digest, and no completed authorization is cached.
+func (a *projectAdmission) enableBoundedAuthWait(wait time.Duration, maxWaiting, maxWaitingPerKey int) {
+	a.authQueue = &fairWriter{
+		capacity: cap(a.auth), perProject: a.authPerKey,
+		maxWaiting: maxWaiting, maxWaitingPerProject: maxWaitingPerKey,
+	}
+	a.authWait = wait
+}
+
+func (a *projectAdmission) acquireAuthContext(ctx context.Context, digest [32]byte) (func(), string) {
+	if a.authQueue == nil {
+		return a.acquireAuthWithReason(digest)
+	}
+	wait, cancel := context.WithTimeout(ctx, a.authWait)
+	defer cancel()
+	release := a.authQueue.acquire(wait, string(digest[:]))
+	if release == nil {
+		return nil, "auth_bounded_wait"
+	}
+	return release, ""
 }

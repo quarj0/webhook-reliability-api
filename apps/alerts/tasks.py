@@ -287,7 +287,7 @@ def reconcile_failure_alerts():
             queue_failure(event_id)
 
 @shared_task(ignore_result=True)
-def send_test_failure_alert(project_id, owner_id, window_id=None):
+def send_test_failure_alert(project_id, owner_id, window_id=None, test_ordinal=1):
     """Send only a durably admitted test in its reserved UTC hour."""
     preference = (
         FailureAlertPreference.objects.select_related("owner", "project__account")
@@ -305,13 +305,21 @@ def send_test_failure_alert(project_id, owner_id, window_id=None):
         window.window_start + timedelta(hours=1)
     ):
         return
+    if (
+        type(test_ordinal) is not int or not 1 <= test_ordinal <= 5
+        or test_ordinal > max(window.test_email_count, int(window.test_reserved))
+    ):
+        return
     hour = window.window_start.strftime("%Y%m%d%H")
+    idempotency_key = f"hookstride-alert-test-{project_id}-{hour}"
+    if test_ordinal != 1:
+        idempotency_key = f"{idempotency_key}-{test_ordinal}"
     try:
         response = httpx.post(
             "https://api.resend.com/emails",
             headers={
                 "Authorization": "Bearer " + settings.RESEND_API_KEY,
-                "Idempotency-Key": f"hookstride-alert-test-{project_id}-{hour}",
+                "Idempotency-Key": idempotency_key,
             },
             json={
                 "from": settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM,

@@ -88,8 +88,19 @@ func main() {
 	if err != nil || !schemaReady {
 		log.Fatal("data-plane schema is unavailable")
 	}
-	reader := openPool(startup, dsn, 4)
+	admissionEnabled := os.Getenv("HOOKSTRIDE_GO_PROJECT_ADMISSION") == "1" ||
+		os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1"
+	historyMax, authMax, err := admissionReaderBudget(os.Getenv("HOOKSTRIDE_GO_AUTH_POOL_MAX_CONNS"), admissionEnabled)
+	if err != nil {
+		log.Fatal(err)
+	}
+	reader := openPool(startup, dsn, historyMax)
 	defer reader.Close()
+	authReader := reader
+	if authMax > 0 {
+		authReader = openPool(startup, dsn, authMax)
+		defer authReader.Close()
+	}
 	metrics := openPool(startup, dsn, 2)
 	defer metrics.Close()
 
@@ -121,8 +132,8 @@ func main() {
 	}
 	intake := newGroupedIntake(postgresStore{writer})
 	var admission *projectAdmission
-	if os.Getenv("HOOKSTRIDE_GO_PROJECT_ADMISSION") == "1" || os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
-		admission = newProjectAdmission(4, 32, (postgresStore{reader}).resolveAdmissionProject)
+	if admissionEnabled {
+		admission = newProjectAdmission(4, 32, (postgresStore{authReader}).resolveAdmissionProject)
 		if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
 			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
 			admission.enableBoundedLocalWait()

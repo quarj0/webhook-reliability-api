@@ -14,18 +14,30 @@ LOGO_BASE64 = (
 LOGO_CID = "hookstride-support-mark"
 
 
+class StaleGuestNotice(Exception):
+    """The guest challenge expired or rotated before mail delivery."""
+
+
 def support_mail_payload(notice):
     sender = getattr(settings, "SUPPORT_EMAIL_FROM", "") or settings.AUTH_EMAIL_FROM
     if not sender:
         raise ImproperlyConfigured("A support email sender must be configured.")
     body = notice.body
+    if getattr(notice, "kind", "") == "guest_access":
+        from .guest_credentials import guest_code_for_notice
+
+        code = guest_code_for_notice(notice)
+        if code is None:
+            raise StaleGuestNotice
+        body = "Your Hookstride support verification code is " + code
+        body += "\nIt expires after 15 minutes. Do not share this code."
+    paragraphs = escape(body).replace("\n", "<br>")
     link = ""
     if getattr(notice, "kind", "") == "escalation":
         origin = (settings.HOOKSTRIDE_FRONTEND_ORIGIN or "https://hookstride.com").rstrip("/")
         url = f"{origin}/dashboard/support"
         body += f"\n\nOpen staff support inbox: {url}"
         link = f'<p><a href="{escape(url, quote=True)}">Open staff support inbox</a></p>'
-    paragraphs = escape(notice.body).replace("\n", "<br>")
     html = (
         '<div style="font-family:Arial,Helvetica,sans-serif;'
         'max-width:560px;margin:0 auto;color:#172532;line-height:1.6">'

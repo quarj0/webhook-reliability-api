@@ -19,6 +19,7 @@ from apps.billing.control_api import (
     FlexBillingCheckoutView,
     WorkspaceTeamRenewalView,
 )
+from apps.billing.usd_checkout_api import UsdCheckoutView, UsdQuoteView
 from apps.destinations.api_views import (
     DestinationDeliveryContractView,
     DestinationDetailView,
@@ -29,6 +30,7 @@ from apps.destinations.go_test import GoDestinationTestView
 from apps.destinations.payload_preview import DeliveryPayloadPreviewView
 from apps.destinations.reachability import DestinationProbeView
 from apps.destinations.recovery_health import DestinationRecoveryHealthView
+from apps.destinations.recovery_settings import ProjectRecoverySettingsView
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectDeliveryWindowMetricsView,
@@ -37,6 +39,7 @@ from apps.events.api_views import (
     ProjectEventReplayView,
     ProjectEventsView,
 )
+from apps.events.bulk_replay import ProjectBulkReplayView
 from apps.ingress.control_api import (
     IncomingBindingsView,
     IncomingRegistrationKeysView,
@@ -83,6 +86,7 @@ from apps.support.assisted_actions import (
     SupportProjectActionView,
     SupportWorkspacesView,
 )
+from apps.support.guest import GuestSupportStartView, GuestSupportThreadView, GuestSupportVerifyView
 from apps.support.human import CustomerHumanView
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
@@ -92,6 +96,8 @@ from apps.workspaces.api_views import (
     WorkspaceTeamView,
     WorkspaceTransferOwnerView,
 )
+from apps.workspaces.provisioning_api import WorkspaceCreateView
+from apps.workspaces.settings_api import WorkspaceSettingsView
 
 from .passwordless_api import EmailCodeStartView, EmailCodeVerifyView
 from .views import (
@@ -106,6 +112,15 @@ from .views import (
 )
 
 urlpatterns = [
+    path(
+        "projects/<uuid:project_id>/recovery-settings/",
+        ProjectRecoverySettingsView.as_view(), name="control-project-recovery-settings",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/", WorkspaceSettingsView.as_view(),
+        name="control-workspace-settings",
+    ),
+    path("workspaces/", WorkspaceCreateView.as_view(), name="control-workspace-create"),
     path("account/deletion/", AccountErasureStartView.as_view(), name="account-erasure-start"),
     path(
         "account/deletion/confirm/", AccountErasureConfirmView.as_view(),
@@ -198,6 +213,9 @@ urlpatterns = [
     path("support/feedback/", SupportFeedbackView.as_view(), name="support-feedback"),
     path("support/tickets/", SupportTicketView.as_view(), name="support-tickets"),
     path("support/human/", CustomerHumanView.as_view(), name="support-human-list"),
+    path("support/guest/<uuid:ticket_id>/", GuestSupportThreadView.as_view()),
+    path("support/guest/<uuid:ticket_id>/start/", GuestSupportStartView.as_view()),
+    path("support/guest/<uuid:ticket_id>/verify/", GuestSupportVerifyView.as_view()),
     path("support/announcements/", CustomerAnnouncementsView.as_view()),
     path(
         "support/human/<uuid:ticket_id>/", CustomerHumanView.as_view(), name="support-human-detail"
@@ -317,6 +335,16 @@ urlpatterns = [
         name="control-billing-flex-checkout",
     ),
     path(
+        "projects/<uuid:project_id>/billing/usd-quote/",
+        UsdQuoteView.as_view(),
+        name="control-billing-usd-quote",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/usd-checkout/",
+        UsdCheckoutView.as_view(),
+        name="control-billing-usd-checkout",
+    ),
+    path(
         "projects/<uuid:project_id>/billing/renewal/",
         BillingRenewalView.as_view(),
         name="control-billing-renewal",
@@ -384,6 +412,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/events/<uuid:event_id>/",
         ProjectEventDetailView.as_view(),
         name="control-project-event-detail",
+    ),
+    path(
+        "projects/<uuid:project_id>/events/bulk-replay/",
+        ProjectBulkReplayView.as_view(),
+        name="control-project-bulk-replay",
     ),
     path(
         "projects/<uuid:project_id>/events/<uuid:event_id>/replay/",

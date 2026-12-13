@@ -17,6 +17,7 @@ SELECT e.id, e.created_at, jsonb_build_object(
     'event_type', e.event_type,
     'status', e.status,
     'replayed_from', e.replayed_from,
+    'auto_replayed_at', e.recovery_replayed_at,
     'idempotency_key', e.idempotency_key,
     'payload', e.payload,
     'attempt_count', COALESCE(history.attempt_count, 0),

@@ -91,6 +91,23 @@ func TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort(t *testing.T) {
 		e.RecoveredAfterRetry != 1 || e.TerminalSuccessRate == nil || *e.TerminalSuccessRate != 50 {
 		t.Fatalf("unexpected event cohort: %+v", e)
 	}
+	if snapshot.Trend.Interval != "day" || len(snapshot.Trend.Buckets) != 8 {
+		t.Fatalf("expected 8 rolling UTC buckets, got %+v", snapshot.Trend)
+	}
+	var total, deliveredCount, failedCount, pendingCount int64
+	for i, bucket := range snapshot.Trend.Buckets {
+		if !bucket.Start.Equal(bucket.Start.Truncate(24*time.Hour)) ||
+			(i > 0 && bucket.Start.Sub(snapshot.Trend.Buckets[i-1].Start) != 24*time.Hour) {
+			t.Fatalf("bucket not aligned to UTC day: %+v", bucket)
+		}
+		total += bucket.Total
+		deliveredCount += bucket.Delivered
+		failedCount += bucket.Failed
+		pendingCount += bucket.Pending
+	}
+	if total != e.Total || deliveredCount != e.Delivered || failedCount != e.Failed || pendingCount != e.Pending {
+		t.Fatalf("trend does not match the project cohort: %+v", snapshot.Trend)
+	}
 	a := snapshot.Attempts
 	if a.Total != 3 || a.Succeeded != 1 || a.NotSucceeded != 2 || a.WithReceiverResponse != 2 ||
 		a.WithDueWait != 2 || a.WithDuration != 0 || a.MeanDurationMS != nil {
@@ -119,6 +136,9 @@ func TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort(t *testing.T) {
 		t.Fatalf("unexpected peer snapshot: %s", raw)
 	}
 
+	if snapshot.Trend.Interval != "hour" || len(snapshot.Trend.Buckets) != 25 {
+		t.Fatalf("expected 25 rolling UTC buckets for 1 day: %+v", snapshot.Trend)
+	}
 	request(peer.key, "?days=", http.StatusBadRequest)
 	request(peer.key, "?days=31", http.StatusBadRequest)
 	request("whrk_invalid", "", http.StatusUnauthorized)

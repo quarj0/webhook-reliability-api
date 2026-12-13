@@ -6,6 +6,7 @@ is hosted separately on Cloudflare and accesses the control API server-side.
 
 from django.urls import include, path
 
+from apps.billing.catalog_api import public_billing_catalog
 from apps.billing.views import paystack_webhook
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
@@ -16,6 +17,9 @@ urlpatterns = [
     path("health/", health, name="health"),
     path("ready/", readiness, name="readiness"),
     path("status/", operational_status, name="operational-status"),
+    path(
+        "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
+    ),
     path("api/v1/", include("apps.webhooks.urls")),
     path("control/v1/", include("apps.controlplane.urls")),
     path(

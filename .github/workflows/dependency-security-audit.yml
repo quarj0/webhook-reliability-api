@@ -94,7 +94,7 @@ jobs:
           name: frontend-security-audit-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/hookstride-security-frontend-${{ github.run_id }}-${{ github.run_attempt }}/pnpm.json
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3
 
   audit-python:
     name: Audit locked backend and CLI dependencies
@@ -171,4 +171,4 @@ jobs:
           name: python-security-audit-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/hookstride-security-python-${{ github.run_id }}-${{ github.run_attempt }}/*.json
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3

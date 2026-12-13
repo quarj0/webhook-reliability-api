@@ -52,9 +52,29 @@ unset GHCR_TOKEN
 manifest="$RUNNER_TEMP/hookstride-staging-images.json"
 rm -f "$manifest"
 entries="$(mktemp "$DOCKER_CONFIG/images.XXXXXXXX")"
+# A transient registry blob error can happen after some layers uploaded.
+# Retry the same tested image and tag only; never emit a partial receipt.
+push_candidate_image() {
+  local image="$1" output="$2" attempt status
+  for attempt in 1 2 3; do
+    if docker push "$image" >"$output" 2>&1; then
+      cat "$output"
+      return 0
+    else
+      status=$?
+    fi
+    cat "$output" >&2
+    if (( attempt == 3 )) || ! grep -Fxq 'unknown blob' "$output"; then
+      return "$status"
+    fi
+    printf 'Registry returned unknown blob for %s (attempt %s/3); retrying.\n' "$image" "$attempt" >&2
+    sleep "$((attempt * 2))"
+  done
+}
+push_output="$(mktemp "$DOCKER_CONFIG/push.XXXXXXXX")"
 for role in "${roles[@]}"; do
   image="$(ref "$role")"
-  docker push "$image"
+  push_candidate_image "$image" "$push_output"
   repository="$prefix-$role"
   digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -E "^$repository@sha256:[a-f0-9]{64}$")"
   [[ "$(wc -l <<< "$digest")" == 1 ]]

@@ -1,0 +1,10 @@
+{
+  "description": "Standard Hookstride signed delivery test vector. Treat body_utf8 as bytes, not a JSON object to re-serialize.",
+  "body_utf8": "{\"created_at\":\"2026-12-06T00:00:00+00:00\",\"data\":{\"message\":\"café\"},\"id\":\"test-event\",\"type\":\"payment.completed\"}",
+  "timestamp": "1796515200",
+  "signature": "v1=eccca03c19670a02b243902d25c6fc84f43048d33aa7586ce4ea5d68ab84d864",
+  "signing_secret": "test-secret",
+  "webhook_id": "test-event",
+  "same_time_signature_valid": true,
+  "mismatched_webhook_id_envelope_valid": false
+}

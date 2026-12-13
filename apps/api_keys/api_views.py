@@ -29,6 +29,7 @@ class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
         api_keys = APIKey.objects.filter(project=project).order_by("-created_at")
         response = Response(ControlAPIKeySerializer(api_keys, many=True).data)
         response["Cache-Control"] = "private, no-store"
+        response["X-Hookstride-API-Key-Edit"] = "1"
         limit = active_api_key_limit(project)
         if limit is not None:
             response["X-Hookstride-Active-Api-Key-Limit"] = str(limit)
@@ -62,7 +63,55 @@ class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
         )
 
 
+class APIKeyUpdateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=120, required=False, allow_blank=False)
+    expires_days = serializers.IntegerField(required=False, min_value=1, max_value=3650)
+
+    def validate(self, attrs):
+        if (
+            not isinstance(self.initial_data, dict)
+            or set(self.initial_data) - {"name", "expires_days"}
+        ):
+            raise serializers.ValidationError("Only name and expiration may be edited.")
+        if not attrs:
+            raise serializers.ValidationError("Specify a name or a new lifetime.")
+        return attrs
+
+
 class ProjectAPIKeyRevokeView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=APIKeyUpdateSerializer, responses=ControlAPIKeySerializer)
+    def patch(self, request, project_id, key_id):
+        project, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.DEVELOPER)
+        serializer = APIKeyUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            lock_api_key_capacity(project)
+            api_key = get_object_or_404(
+                APIKey.objects.select_for_update(), pk=key_id, project=project,
+            )
+            if not api_key.is_usable():
+                return Response(
+                    {"detail": "Cannot edit an expired or revoked key."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            changes = serializer.validated_data
+            fields = []
+            if "name" in changes:
+                api_key.name = changes["name"]
+                fields.append("name")
+            if "expires_days" in changes:
+                api_key.expires_at = timezone.now() + timedelta(days=changes["expires_days"])
+                fields.append("expires_at")
+            api_key.save(update_fields=fields)
+            _audit_key(
+                project=project, actor=request.user, api_key=api_key, action="api_key.updated",
+            )
+        return Response(
+            ControlAPIKeySerializer(api_key).data,
+            headers={"Cache-Control": "private, no-store"},
+        )
+
     @extend_schema(request=None, responses={204: None})
     def delete(self, request, project_id, key_id):
         project, membership = get_project_membership(request.user, project_id)

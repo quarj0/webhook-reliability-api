@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from django.utils import timezone
@@ -60,6 +60,34 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.assertEqual(response.data["attempts"]["total"], 0)
         self.assertIsNone(response.data["events"]["terminal_success_rate"])
         self.assertIsNone(response.data["attempts"]["mean_duration_ms"])
+
+    def test_utc_hourly_trend_uses_the_same_project_acceptance_cohort(self):
+        now = datetime(2026, 6, 8, 1, 30, tzinfo=UTC)
+        fixtures = (
+            (Event.Status.DELIVERED, None, now - timedelta(hours=2)),
+            (Event.Status.FAILED, None, now - timedelta(minutes=45)),
+            (Event.Status.DELIVERING, None, now - timedelta(minutes=40)),
+            (Event.Status.DELIVERED, None, now - timedelta(hours=24, minutes=1)),
+            (Event.Status.FAILED, self.other_destination, now - timedelta(minutes=40)),
+        )
+        for status, destination, created in fixtures:
+            event = self.event(status=status, destination=destination)
+            Event.objects.filter(pk=event.pk).update(created_at=created)
+        with patch("apps.webhooks.metrics.timezone.now", return_value=now):
+            response = self.client.get("/api/v1/delivery-metrics/?days=1", **self.auth)
+        self.assertEqual(response.status_code, 200, response.data)
+        trend = response.data["trend"]
+        self.assertEqual(trend["interval"], "hour")
+        buckets = trend["buckets"]
+        self.assertEqual(len(buckets), 25)
+        self.assertEqual(buckets[0]["start"], datetime(2026, 6, 7, 1, tzinfo=UTC))
+        self.assertEqual(buckets[-1]["start"], datetime(2026, 6, 8, 1, tzinfo=UTC))
+        self.assertEqual(buckets[-1]["total"], 0)
+        self.assertEqual(buckets[-2]["failed"], 1)
+        self.assertEqual(buckets[-2]["pending"], 1)
+        self.assertEqual(buckets[-3]["delivered"], 1)
+        for key in ("total", "delivered", "failed", "pending"):
+            self.assertEqual(sum(bucket[key] for bucket in buckets), response.data["events"][key])
 
     def test_retries_do_not_increase_accepted_event_count(self):
         delivered = self.event(status=Event.Status.DELIVERED, attempts=3)

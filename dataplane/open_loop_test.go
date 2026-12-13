@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"net"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -28,13 +31,22 @@ type offeredResult struct {
 	status int
 	code string
 	rejection string
+	failureKind string
 	ms float64
+	queueMS float64
+	requestMS float64
 }
 
 // Fixed offered rate, independent of completion time. A full load-generator
 // queue is counted as a missed offer, not silently shifted to a later time.
 func TestOpenLoopProjectIsolation(t *testing.T) {
 	runOpenLoopProjects(t,false,8)
+}
+
+// Compare the existing isolation workload using only bounded credential waiting.
+// The default isolation and seven-project gates remain unchanged.
+func TestOpenLoopBoundedAuthWaitCandidate(t *testing.T) {
+	runOpenLoopProjectsWithAuthWait(t, false, 8, true)
 }
 
 func TestOpenLoopSevenProjectCapacity(t *testing.T) {
@@ -48,14 +60,43 @@ func TestOpenLoopSustainedCapacity(t *testing.T) {
 	runOpenLoopProjects(t,true,30)
 }
 
+// Log only bounded categories, never request URLs, bodies, keys or raw errors.
+func openLoopFailureKind(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) { return "deadline_exceeded" }
+	if errors.Is(err, context.Canceled) { return "context_cancelled" }
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) { return "unexpected_eof" }
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() { return "network_timeout" }
+	return "other_transport_error"
+}
+
+func TestOpenLoopFailureKind(t *testing.T) {
+	for _, tc := range []struct { err error; want string }{
+		{context.DeadlineExceeded, "deadline_exceeded"},
+		{context.Canceled, "context_cancelled"},
+		{io.ErrUnexpectedEOF, "unexpected_eof"},
+		{errors.New("synthetic"), "other_transport_error"},
+	} {
+		if got := openLoopFailureKind(tc.err); got != tc.want {
+			t.Fatalf("failure category=%q want=%q", got, tc.want)
+		}
+	}
+}
+
 func logOpenLoopPressure(t *testing.T, phase string) {
 	t.Helper()
-	for _,path:=range []string{"/proc/pressure/cpu","/proc/pressure/io","/proc/pressure/memory","/sys/fs/cgroup/cpu.stat","/sys/fs/cgroup/memory.events"} {
+	t.Logf("resource %s runtime: num_cpu=%d gomaxprocs=%d",phase,runtime.NumCPU(),runtime.GOMAXPROCS(0))
+	for _,path:=range []string{"/proc/pressure/cpu","/proc/pressure/io","/proc/pressure/memory","/sys/fs/cgroup/cpu.stat","/sys/fs/cgroup/cpu.max","/sys/fs/cgroup/cpuset.cpus.effective","/sys/fs/cgroup/memory.events"} {
 		if raw,err:=os.ReadFile(path);err==nil {t.Logf("resource %s %s: %s",phase,path,bytes.TrimSpace(raw))}
 	}
 }
 
 func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
+	t.Helper()
+	runOpenLoopProjectsWithAuthWait(t, capacityTest, seconds, false)
+}
+
+func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds int, authWait bool) {
 	t.Helper()
 	if os.Getenv("HOOKSTRIDE_OPEN_LOOP") != "1" {
 		t.Skip("requires the isolated open-loop validation harness")
@@ -95,6 +136,18 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	if capacityTest {
 		admission.rate=newGroupedProjectRate(postgresStore{writer},spacing,burst).take
 	}
+	if authWait {
+		// Retain the default 8 active slots, 2 active per key and
+		// existing project/rate limits. Only absorb short credential bursts.
+		admission.enableBoundedAuthWait(250*time.Millisecond, 8, 4)
+	}
+	var busyMu sync.Mutex
+	busyStages := map[string]int{}
+	admission.observeBusy = func(stage string) {
+		busyMu.Lock()
+		defer busyMu.Unlock()
+		busyStages[stage]++
+	}
 	server := httptest.NewServer(api{writes:newGroupedIntake(postgresStore{writer}),reads:postgresStore{reader},admission:admission}.routes())
 	defer server.Close()
 	client := server.Client()
@@ -110,6 +163,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	for range generatorWorkers {
 		group.Go(func(){
 			for item := range queue {
+				dequeued := time.Now()
 				tenant := tenants[item.tenant]
 				body := fmt.Appendf(nil,`{"endpoint":%q,"event_type":"fixture.open_loop","payload":{"n":%d}}`,tenant.endpoints[0],item.number)
 				req,err := http.NewRequestWithContext(ctx,http.MethodPost,server.URL+"/api/v1/events/",bytes.NewReader(body))
@@ -121,12 +175,13 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 				result := offeredResult{tenant:item.tenant,number:item.number,ms:float64(time.Since(item.due).Microseconds())/1000}
 				if err != nil {
 					result.code="transport_error"
+					result.failureKind=openLoopFailureKind(err)
 				} else {
 					result.status=resp.StatusCode
 					raw,readErr:=io.ReadAll(io.LimitReader(resp.Body,4096))
 					resp.Body.Close()
 					result.ms=float64(time.Since(item.due).Microseconds())/1000
-					if readErr != nil { result.code="transport_error" } else if resp.StatusCode==201 {
+					if readErr != nil { result.code="transport_error"; result.failureKind=openLoopFailureKind(readErr) } else if resp.StatusCode==201 {
 						var accepted event
 						if json.Unmarshal(raw,&accepted)!=nil || accepted.ID=="" {result.code="invalid_acknowledgement"} else {result.eventID=accepted.ID}
 					} else if resp.StatusCode==429 || resp.StatusCode==503 {
@@ -143,6 +198,8 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 						}
 					}
 				}
+				result.queueMS = float64(dequeued.Sub(item.due).Microseconds())/1000
+				result.requestMS = float64(time.Since(dequeued).Microseconds())/1000
 				results <- result
 			}
 		})
@@ -173,8 +230,12 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	group.Wait()
 	logOpenLoopPressure(t,"after")
 	t.Logf("offered schedule duration=%s, completion elapsed=%s (includes generator queue delay)",time.Duration(ticks)*interval,time.Since(start))
+	busyMu.Lock()
+	t.Logf("intake 503 origin counts: auth_per_key=%d auth_global=%d auth_bounded_wait=%d project_slots=%d writer_queue=%d",
+		busyStages["auth_per_key"], busyStages["auth_global"], busyStages["auth_bounded_wait"], busyStages["project_slots"], busyStages["writer_queue"])
+	busyMu.Unlock()
 	close(results)
-	type stats struct { accepted, throttled, rateLimited, concurrencyLimited, busy, missed, errors int; latencies []float64 }
+	type stats struct { accepted, throttled, rateLimited, concurrencyLimited, busy, missed, errors int; latencies, queueLatencies, requestLatencies []float64 }
 	totals:=make([]stats,len(tenants))
 	outcomes:=make([]map[string]offeredResult,len(tenants))
 	for i:=range outcomes {outcomes[i]=make(map[string]offeredResult)}
@@ -183,15 +244,23 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 		key:=fmt.Sprintf("open-loop-%d",r.number)
 		if _,exists:=outcomes[r.tenant][key];exists {t.Errorf("duplicate generator result for %s",key)}
 		outcomes[r.tenant][key]=r
+		if r.code!="generator_saturated" {
+			s.queueLatencies=append(s.queueLatencies,r.queueMS)
+			s.requestLatencies=append(s.requestLatencies,r.requestMS)
+		}
 		switch {
 		case r.code=="generator_saturated":s.missed++
-		case r.code!="":s.errors++
+		case r.code!="":
+			s.errors++
+			t.Logf("open-loop failure project=%d offer=%d status=%d code=%s kind=%s latency_ms=%.2f",r.tenant,r.number,r.status,r.code,r.failureKind,r.ms)
 		case r.status==201:s.accepted++;s.latencies=append(s.latencies,r.ms)
 		case r.status==429:
 			s.throttled++
 			if r.rejection=="PROJECT_RATE_LIMIT" {s.rateLimited++} else if r.rejection=="PROJECT_CONCURRENCY_LIMIT" {s.concurrencyLimited++}
 		case r.status==503:s.busy++
-		default:s.errors++
+		default:
+			s.errors++
+			t.Logf("unexpected HTTP outcome project=%d offer=%d status=%d latency_ms=%.2f",r.tenant,r.number,r.status,r.ms)
 		}
 	}
 	for i,s:=range totals {
@@ -235,6 +304,11 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 		if capacityTest || i>=highCount {
 			if s.accepted!=want {t.Errorf("eligible project %d admitted %d/%d; require 100%%",i,s.accepted,want)}
 		} else if s.throttled+s.busy==0 {t.Error("noisy project never encountered backpressure")}
+		if len(s.queueLatencies)>0 {
+			slices.Sort(s.queueLatencies)
+			slices.Sort(s.requestLatencies)
+			t.Logf("project=%d submitted=%d generator_queue_ms p50=%.2f p99=%.2f request_execution_ms p50=%.2f p99=%.2f",i,len(s.queueLatencies),loadPercentile(s.queueLatencies,.5),loadPercentile(s.queueLatencies,.99),loadPercentile(s.requestLatencies,.5),loadPercentile(s.requestLatencies,.99))
+		}
 		if len(s.latencies)>0 {
 			slices.Sort(s.latencies)
 			t.Logf("project=%d offered=%d accepted=%d throttled=%d (rate=%d concurrency=%d) busy=%d missed=%d errors=%d scheduled-to-response p50=%.2fms p95=%.2fms p99=%.2fms",i,want,s.accepted,s.throttled,s.rateLimited,s.concurrencyLimited,s.busy,s.missed,s.errors,loadPercentile(s.latencies,.5),loadPercentile(s.latencies,.95),loadPercentile(s.latencies,.99))

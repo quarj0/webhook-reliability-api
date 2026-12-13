@@ -6,19 +6,22 @@ from rest_framework.exceptions import PermissionDenied
 
 from apps.billing.workspace_entitlements import lock_workspace, workspace_project_allowance
 from apps.controlplane.models import ProjectSubscription
-from apps.webhooks.models import Project
+from apps.webhooks.models import Account, Project
 
 
 @transaction.atomic
 def create_project(*, account_id, name, slug):
     lock_workspace(account_id)
+    if not Account.objects.filter(pk=account_id, is_active=True).exists():
+        raise PermissionDenied("This workspace is no longer active.")
     allowance = workspace_project_allowance(account_id)
     paid = allowance.plan != "free"
     if not allowance.can_create:
         if not paid:
             # Preserve the existing client-visible Free error.
             raise PermissionDenied({
-                "detail": "Free workspaces can have one active project.",
+                "detail": "Free workspaces can have one project. "
+                "Delete the existing project or upgrade.",
                 "code": "FREE_PROJECT_LIMIT",
             })
         raise PermissionDenied({

@@ -1074,3 +1074,87 @@ def test_commercial_policy_requires_supervisor_and_audits_versioned_drafts(
         url, body, content_type="application/json", headers=headers,
     ).status_code == 409
     assert "no-store" in saved.headers["Cache-Control"]
+
+
+@pytest.mark.django_db
+def test_ticket_only_operator_can_claim_and_reply_without_global_staff(client, access_assertion):
+    from django.contrib.admin.models import LogEntry
+    from django.contrib.auth.models import Group, Permission
+
+    from apps.controlplane.models import ControlToken
+    from apps.operator_dashboard.ticket_access import SUPPORT_DESK_GROUP
+
+    agent = get_user_model().objects.create_user(username="ticket-agent", email=EMAIL)
+    group = Group.objects.create(name=SUPPORT_DESK_GROUP)
+    group.permissions.add(Permission.objects.get(
+        content_type__app_label="support", codename="view_supportticket",
+    ))
+    agent.groups.add(group)
+    customer = get_user_model().objects.create_user(
+        username="ticket-customer", email="customer@example.test",
+    )
+    other = get_user_model().objects.create_user(username="other-toa", is_staff=True)
+    ticket = SupportTicket.objects.create(
+        user=customer, email=customer.email, subject="General question",
+        description="No project needed.", category="other", in_app=True,
+    )
+    assigned = SupportTicket.objects.create(
+        assigned_to=other, email=customer.email, subject="Not my case",
+        description="Private to the assigned team.", category="other",
+    )
+    account = Account.objects.create(name="Workspace", slug="workspace-agent-test")
+    project = Project.objects.create(account=account, name="Project", slug="project-agent-test")
+    queue = "/internal/operator/tickets/"
+    detail = f"{queue}{ticket.pk}/"
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    response = client.get(queue, headers=headers)
+    assert response.status_code == 200
+    assert [row["id"] for row in response.json()["tickets"]] == [str(ticket.pk)]
+    assert client.get(f"{queue}{assigned.pk}/", headers=headers).status_code == 404
+    assert client.get(detail, headers=headers).json()["project_id"] is None
+    payload = {"version": ticket.updated_at.isoformat(), "assignment": "claim"}
+    assert client.post(detail, payload, content_type="application/json",
+                       headers=headers).status_code == 403
+
+    group.permissions.add(Permission.objects.get(
+        content_type__app_label="support", codename="change_supportticket",
+    ))
+    attempt = {"version": ticket.updated_at.isoformat(), "note": "Unclaimed reply", "reply": True}
+    assert client.post(detail, attempt, content_type="application/json",
+                       headers=headers).status_code == 403
+    assert not ticket.notes.exists()
+    payload.update({"status": "in_progress", "note": "Internal troubleshooting details."})
+    response = client.post(detail, payload, content_type="application/json", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["assigned_to_me"] is True
+    ticket.refresh_from_db()
+    assert ticket.assigned_to_id == agent.pk
+    payload = {"version": ticket.updated_at.isoformat(),
+               "note": "Thanks for your patience.", "reply": True}
+    assert client.post(detail, payload, content_type="application/json",
+                       headers=headers).status_code == 200
+    assert list(ticket.notes.order_by("created_at").values_list("is_public", flat=True)) == [
+        False, True,
+    ]
+    assert LogEntry.objects.filter(user=agent, object_id=str(ticket.pk),
+                                   change_message__startswith="ops:ticket.update").count() == 2
+    _, token = ControlToken.issue(
+        user=customer, name="Ticket visibility", expires_at=timezone.now() + timedelta(hours=1),
+    )
+    response = client.get(f"/control/v1/support/human/{ticket.pk}/",
+                          headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    assert "Thanks for your patience." in response.content.decode()
+    assert "Internal troubleshooting details." not in response.content.decode()
+
+    for path in (
+        URL, URL + "?scope=health", "/internal/operator/customers/",
+        f"/internal/operator/projects/{project.pk}/", "/internal/operator/audit/",
+        "/internal/operator/support-reports/", "/internal/operator/commercial-settings/",
+        "/internal/operator/announcements/",
+    ):
+        assert client.get(path, headers=headers).status_code == 403
+
+    group.permissions.clear()
+    assert client.get(queue, headers=headers).status_code == 403
+    assert client.get(URL + "?scope=health", headers=headers).status_code == 403

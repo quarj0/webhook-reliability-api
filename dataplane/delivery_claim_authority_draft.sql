@@ -1,8 +1,9 @@
 -- Disposable-only contract for a future named-project worker commissioning step.
 -- Intentionally not embedded or applied by application schema initialization.
 
-ALTER TABLE hookstride_data.projects
-    ADD COLUMN delivery_authority_login oid,
+ALTER TABLE hookstride_data.projects ADD COLUMN delivery_authority_login oid,
+    ADD COLUMN delivery_publisher_login oid,
+    ADD COLUMN delivery_authority_epoch bigint NOT NULL DEFAULT 0,
     ADD COLUMN delivery_authority_allocation_id uuid,
     ADD COLUMN delivery_authority_grant_epoch bigint,
     ADD COLUMN delivery_authority_handoff_epoch uuid,
@@ -14,14 +15,19 @@ ALTER TABLE hookstride_data.projects
             AND delivery_authority_handoff_epoch IS NOT NULL)
     );
 
+-- Only the operator can attest compatibility with the retained v2 backlog.
+CREATE TABLE hookstride_data.compatible_delivery_logins (login_oid oid PRIMARY KEY);
+REVOKE ALL ON hookstride_data.compatible_delivery_logins FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.check_delivery_authority_change()
 RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
-    IF (NEW.delivery_authority_login, NEW.delivery_authority_allocation_id,
-        NEW.delivery_authority_grant_epoch, NEW.delivery_authority_handoff_epoch)
-       IS DISTINCT FROM
-       (OLD.delivery_authority_login, OLD.delivery_authority_allocation_id,
-        OLD.delivery_authority_grant_epoch, OLD.delivery_authority_handoff_epoch) AND
+    IF ((NEW.delivery_authority_allocation_id, NEW.delivery_authority_grant_epoch, NEW.delivery_authority_handoff_epoch)
+        IS DISTINCT FROM
+        (OLD.delivery_authority_allocation_id, OLD.delivery_authority_grant_epoch, OLD.delivery_authority_handoff_epoch)
+        OR NEW.delivery_publisher_login IS DISTINCT FROM OLD.delivery_publisher_login OR
+        NEW.delivery_authority_login IS DISTINCT FROM OLD.delivery_authority_login OR
+        NEW.delivery_authority_epoch IS DISTINCT FROM OLD.delivery_authority_epoch) AND
        current_user <> pg_get_userbyid((
            SELECT relowner FROM pg_class WHERE oid = 'hookstride_data.projects'::regclass
        )) THEN
@@ -32,8 +38,9 @@ END;
 $$;
 
 CREATE TRIGGER projects_delivery_authority_guard
-BEFORE UPDATE OF delivery_authority_login, delivery_authority_allocation_id,
-    delivery_authority_grant_epoch, delivery_authority_handoff_epoch ON hookstride_data.projects
+BEFORE UPDATE OF delivery_authority_login, delivery_authority_epoch, delivery_publisher_login,
+    delivery_authority_allocation_id, delivery_authority_grant_epoch, delivery_authority_handoff_epoch
+    ON hookstride_data.projects
 FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_authority_change();
 
 CREATE FUNCTION hookstride_data.check_delivery_claim_login()
@@ -41,56 +48,94 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog A
 DECLARE
     claimant oid;
     allowed_login oid;
-    project_active boolean;
-    paid_handoff uuid;
+    target_project uuid;
+    dormant boolean;
 BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        IF NEW.scope_project IS DISTINCT FROM OLD.scope_project THEN
-            RAISE insufficient_privilege USING MESSAGE = 'Delivery project scope is immutable';
+    IF TG_TABLE_NAME = 'destination_delivery' THEN
+        IF TG_OP = 'UPDATE' AND (OLD.project_id, OLD.destination_id)
+            IS DISTINCT FROM (NEW.project_id, NEW.destination_id) THEN
+            RAISE insufficient_privilege USING MESSAGE = 'Configuration scope is immutable';
         END IF;
-        IF NEW.lease_token IS NOT DISTINCT FROM OLD.lease_token THEN
+        target_project := CASE WHEN TG_OP = 'DELETE' THEN OLD.project_id ELSE NEW.project_id END;
+    ELSIF TG_TABLE_NAME = 'events' THEN
+        target_project := OLD.project_id;
+    ELSIF TG_TABLE_NAME = 'delivery_attempts' THEN
+        SELECT project_id INTO STRICT target_project FROM hookstride_data.events
+        WHERE id = NEW.event_id;
+    ELSIF TG_OP = 'DELETE' THEN
+        target_project := OLD.scope_project;
+    ELSE
+        IF TG_OP = 'UPDATE' THEN
+            IF NEW.scope_project IS DISTINCT FROM OLD.scope_project THEN
+                RAISE insufficient_privilege USING MESSAGE = 'Delivery project scope is immutable';
+            END IF;
+        ELSIF NEW.lease_token IS NULL THEN
+            -- Intake publishes unleased rows. Workers have no INSERT grant.
             RETURN NEW;
         END IF;
-    END IF;
-    IF NEW.lease_token IS NULL THEN
-        RETURN NEW;
+        target_project := NEW.scope_project;
     END IF;
 
     -- A shared row lock serializes the credential check against commissioning.
     -- Higher transaction isolation rejects a row changed since its snapshot.
-    SELECT delivery_authority_login, active, delivery_authority_handoff_epoch
-    INTO STRICT allowed_login, project_active, paid_handoff
-    FROM hookstride_data.projects WHERE id = NEW.scope_project FOR SHARE;
-    IF paid_handoff IS NOT NULL AND NOT project_active THEN
+    SELECT CASE WHEN TG_TABLE_NAME = 'destination_delivery' THEN delivery_publisher_login
+                ELSE delivery_authority_login END,
+           delivery_authority_handoff_epoch IS NOT NULL AND NOT active
+    INTO STRICT allowed_login, dormant
+    FROM hookstride_data.projects WHERE id = target_project FOR SHARE;
+    IF dormant THEN
         RAISE insufficient_privilege USING MESSAGE = 'Prepared delivery authority is dormant';
     END IF;
     IF allowed_login IS NOT NULL THEN
         SELECT oid INTO STRICT claimant FROM pg_roles WHERE rolname = session_user;
-        IF allowed_login <> claimant THEN
+        -- The authenticated table owner already controls this schema and may
+        -- perform explicit operator maintenance. Do not use current_user in
+        -- this SECURITY DEFINER function to authorize a worker.
+        IF allowed_login <> claimant AND claimant <> (
+            SELECT relowner FROM pg_class
+            WHERE oid = 'hookstride_data.delivery_outbox'::regclass
+        ) THEN
             RAISE insufficient_privilege USING MESSAGE = 'Delivery claim authority is unavailable';
         END IF;
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
     END IF;
     RETURN NEW;
 END;
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.check_delivery_claim_login() FROM PUBLIC;
 
+CREATE TRIGGER destination_publisher_login
+BEFORE INSERT OR UPDATE OR DELETE ON hookstride_data.destination_delivery
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
+
 CREATE TRIGGER outbox_delivery_claim_login
-BEFORE INSERT OR UPDATE OF lease_token, scope_project ON hookstride_data.delivery_outbox
+BEFORE INSERT OR UPDATE OR DELETE ON hookstride_data.delivery_outbox
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
+
+CREATE TRIGGER event_delivery_login
+BEFORE UPDATE OF status OR DELETE ON hookstride_data.events
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
+
+CREATE TRIGGER attempt_delivery_login
+BEFORE INSERT ON hookstride_data.delivery_attempts
 FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
 
 CREATE FUNCTION hookstride_data.commission_delivery_claim_login_internal(
-    target_project uuid, compatible_login name, legacy_login name,
+    target_project uuid, compatible_login name, legacy_login name, expected_epoch bigint,
     target_workspace uuid, target_allocation uuid, target_grant_epoch bigint, target_handoff_epoch uuid
 ) RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 DECLARE
     selected oid;
     old oid;
     enabled boolean;
+    previous oid;
+    generation bigint;
+    publisher oid;
     paid_mode boolean := num_nonnulls(
         target_workspace, target_allocation, target_grant_epoch, target_handoff_epoch
     ) > 0;
-    previous oid;
     table_owner oid;
 BEGIN
     -- A stale transaction snapshot can miss a newly committed legacy lease.
@@ -109,6 +154,25 @@ BEGIN
     WHERE rolname = legacy_login AND rolcanlogin AND NOT rolsuper
       AND NOT rolcreaterole AND NOT rolreplication AND NOT pg_has_role(oid, table_owner, 'MEMBER');
     IF selected IS NULL OR old IS NULL OR selected = old OR EXISTS (
+        SELECT 1 FROM pg_roles r WHERE r.oid IN (selected, old) AND (
+            r.rolbypassrls OR r.rolcreatedb
+            OR EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid)
+            OR has_any_column_privilege(r.oid, 'hookstride_data.delivery_outbox', 'INSERT')
+            OR has_any_column_privilege(r.oid, 'hookstride_data.events', 'INSERT')
+            OR has_table_privilege(r.oid, 'hookstride_data.events', 'DELETE,TRUNCATE')
+            OR has_table_privilege(r.oid, 'hookstride_data.delivery_attempts', 'DELETE,TRUNCATE')
+            OR has_any_column_privilege(r.oid, 'hookstride_data.delivery_attempts', 'UPDATE')
+            OR has_table_privilege(r.oid, 'hookstride_data.destination_delivery', 'DELETE,TRUNCATE')
+            OR has_any_column_privilege(r.oid, 'hookstride_data.destination_delivery', 'INSERT,UPDATE')
+            OR EXISTS (
+                SELECT FROM pg_attribute a WHERE a.attnum > 0 AND NOT a.attisdropped
+                AND ((a.attrelid = 'hookstride_data.events'::regclass AND a.attname <> 'status')
+                    OR (a.attrelid = 'hookstride_data.delivery_outbox'::regclass
+                        AND a.attname NOT IN ('lease_token','available_at','completed_attempts','payload_contract_snapshot')))
+                AND has_column_privilege(r.oid, a.attrelid, a.attnum, 'UPDATE')
+            )
+        )
+    ) OR EXISTS (
         SELECT 1 FROM pg_class
         WHERE oid IN ('hookstride_data.projects'::regclass, 'hookstride_data.delivery_outbox'::regclass)
           AND (pg_has_role(selected, relowner, 'MEMBER') OR pg_has_role(old, relowner, 'MEMBER'))
@@ -116,14 +180,13 @@ BEGIN
         SELECT 1 FROM pg_namespace WHERE nspname = 'hookstride_data'
           AND (pg_has_role(selected, nspowner, 'MEMBER') OR pg_has_role(old, nspowner, 'MEMBER'))
     ) OR has_table_privilege(selected, 'hookstride_data.projects', 'INSERT,UPDATE,DELETE,TRUNCATE')
-      OR has_table_privilege(old, 'hookstride_data.projects', 'INSERT,UPDATE,DELETE,TRUNCATE') THEN
+      OR has_table_privilege(old, 'hookstride_data.projects', 'INSERT,UPDATE,DELETE,TRUNCATE')
+      OR has_any_column_privilege(selected, 'hookstride_data.projects', 'INSERT,UPDATE')
+      OR has_any_column_privilege(old, 'hookstride_data.projects', 'INSERT,UPDATE')
+      OR has_table_privilege(selected, 'hookstride_data.delivery_outbox', 'TRUNCATE')
+      OR has_table_privilege(old, 'hookstride_data.delivery_outbox', 'TRUNCATE') THEN
         RAISE check_violation USING MESSAGE = 'Distinct unprivileged worker logins are required';
     END IF;
-    IF has_any_column_privilege(selected, 'hookstride_data.projects', 'INSERT,UPDATE')
-       OR has_any_column_privilege(old, 'hookstride_data.projects', 'INSERT,UPDATE') THEN
-        RAISE check_violation USING MESSAGE = 'Worker logins must not control project columns';
-    END IF;
-
     IF paid_mode THEN
         IF target_workspace IS NULL OR target_allocation IS NULL OR target_grant_epoch IS NULL
            OR target_grant_epoch <= 0 OR target_handoff_epoch IS NULL
@@ -138,13 +201,29 @@ BEGIN
 
     -- Take this lock before checking lease state. Do not take outbox row locks:
     -- claimants acquire the outbox row first and then this project lock.
-    SELECT active, delivery_authority_login INTO STRICT enabled, previous
+    SELECT active, delivery_authority_login, delivery_authority_epoch, delivery_publisher_login
+    INTO STRICT enabled, previous, generation, publisher
     FROM hookstride_data.projects WHERE id = target_project FOR UPDATE;
-    IF enabled = paid_mode OR previous IS NOT NULL OR EXISTS (
+    IF enabled = paid_mode OR (paid_mode AND generation <> 0) OR publisher IS NULL OR publisher IN (selected, old)
+       OR NOT EXISTS (
+           SELECT FROM pg_roles WHERE oid = publisher AND rolcanlogin AND NOT rolsuper
+           AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls
+           AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = publisher)
+           AND NOT has_any_column_privilege(publisher, 'hookstride_data.delivery_outbox', 'UPDATE,INSERT')
+           AND NOT has_table_privilege(publisher, 'hookstride_data.delivery_outbox', 'DELETE,TRUNCATE')
+           AND NOT has_table_privilege(publisher, 'hookstride_data.destination_delivery', 'TRUNCATE')
+           AND NOT has_column_privilege(publisher, 'hookstride_data.projects', 'delivery_authority_login', 'UPDATE')
+       )
+       OR generation IS DISTINCT FROM expected_epoch
+       OR (generation = 0 AND previous IS NOT NULL)
+       OR (generation > 0 AND previous IS DISTINCT FROM old)
+       OR NOT EXISTS (SELECT FROM hookstride_data.compatible_delivery_logins
+                      WHERE login_oid = selected FOR SHARE)
+       OR EXISTS (
         SELECT 1 FROM hookstride_data.delivery_outbox
         WHERE scope_project = target_project AND lease_token IS NOT NULL
     ) THEN
-        RAISE check_violation USING MESSAGE = 'Delivery authority needs the expected project state and no leases';
+        RAISE check_violation USING MESSAGE = 'Delivery authority needs matching authority, compatible login and no leases';
     END IF;
     IF paid_mode THEN
         PERFORM 1 FROM hookstride_data.projects p
@@ -169,6 +248,7 @@ BEGIN
     END IF;
     UPDATE hookstride_data.projects
        SET delivery_authority_login = selected,
+           delivery_authority_epoch = generation + 1,
            delivery_authority_allocation_id = target_allocation,
            delivery_authority_grant_epoch = target_grant_epoch,
            delivery_authority_handoff_epoch = target_handoff_epoch
@@ -176,20 +256,20 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.commission_delivery_claim_login_internal(
-    uuid, name, name, uuid, uuid, bigint, uuid
+    uuid, name, name, bigint, uuid, uuid, bigint, uuid
 ) FROM PUBLIC;
 
 CREATE FUNCTION hookstride_data.commission_delivery_claim_login(
-    target_project uuid, compatible_login name, legacy_login name
-) RETURNS void LANGUAGE sql SET search_path = pg_catalog AS $$
-    SELECT hookstride_data.commission_delivery_claim_login_internal(
-        target_project, compatible_login, legacy_login, NULL, NULL, NULL, NULL
+    target_project uuid, compatible_login name, legacy_login name, expected_epoch bigint DEFAULT 0
+) RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    PERFORM hookstride_data.commission_delivery_claim_login_internal(
+        target_project, compatible_login, legacy_login, expected_epoch, NULL, NULL, NULL, NULL
     );
+END;
 $$;
-REVOKE ALL ON FUNCTION hookstride_data.commission_delivery_claim_login(uuid, name, name) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.commission_delivery_claim_login(uuid, name, name, bigint) FROM PUBLIC;
 
--- This records which handoff the worker fence is intended for. It cannot attest
--- Django's separate-DB freeze or authorize admission; no runtime calls this.
 CREATE FUNCTION hookstride_data.prepare_paid_delivery_claim_login(
     target_project uuid, compatible_login name, legacy_login name,
     target_workspace uuid, target_allocation uuid, target_grant_epoch bigint, target_handoff_epoch uuid
@@ -200,7 +280,7 @@ BEGIN
         RAISE check_violation USING MESSAGE = 'Prepared project authority requires complete scope';
     END IF;
     PERFORM hookstride_data.commission_delivery_claim_login_internal(
-        target_project, compatible_login, legacy_login, target_workspace, target_allocation,
+        target_project, compatible_login, legacy_login, 0, target_workspace, target_allocation,
         target_grant_epoch, target_handoff_epoch
     );
 END;

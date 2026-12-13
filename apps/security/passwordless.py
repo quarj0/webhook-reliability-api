@@ -84,9 +84,9 @@ def registered_user(email):
     user = User.objects.filter(username__iexact=address, is_active=True).first()
     if user is None:
         return None
-    if not AccountMembership.objects.filter(
-        user=user, is_active=True, account__is_active=True
-    ).exists():
+    # Identity access survives retirement of an organization. Project and team
+    # access still require an active account in their own authorization checks.
+    if not AccountMembership.objects.filter(user=user, is_active=True).exists():
         return None
     return user
 
