@@ -70,5 +70,14 @@ hosted runtime is commissioned. It provides no authority removal, rollout trigge
 The restricted dispatch test enables adaptive destination limits and circuit
 breaking for a signed v2 request. The database checks the commissioned login
 on writes to circuit, permit and dispatch limit rows. Startup requires all
-three triggers. Fixed concurrency mode still takes a destination row lock
-and needs separate privilege validation before use with restricted roles.
+three triggers. Commissioned fixed concurrency uses the same coordination
+row with a constant limit of two. This avoids granting configuration writes
+to the worker. Uncommissioned fixed workers retain the original lock path.
+Drain workers before changing modes.
+
+The restricted worker increments the project sequence and inserts notices
+in the completion transaction. It cannot read notice history. The test
+drives five signed dispatches returning HTTP 503, verifies the circuit
+blocks the next claim, then completes a half-open retry with HTTP 204.
+The operator checks the ordered opening and recovery notices and the
+retained attempt records. A stale login cannot publish either change.

@@ -76,6 +76,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		store: postgresStore{pool},
 		client: client, notify: deliveryNotificationsEnabled(),
 		circuit: circuitBreakerEnabled(),
+		commissioned: os.Getenv("HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY") == "1",
 		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
 		extendedRecovery: extendedRecovery,
