@@ -182,10 +182,9 @@ class DjangoEventAdmissionFenceTests(TransactionTestCase):
 
     def test_rekeyed_pending_insert_cannot_escape_deferred_freeze(self):
         self.freeze()
-        with self.assertRaises(DatabaseError) as blocked:
-            with transaction.atomic():
-                event = self.legacy_event()
-                Event.objects.filter(pk=event.pk).update(id=uuid4())
+        with self.assertRaises(DatabaseError) as blocked, transaction.atomic():
+            event = self.legacy_event()
+            Event.objects.filter(pk=event.pk).update(id=uuid4())
         self.assertEqual(blocked.exception.__cause__.sqlstate, "HSF01")
         self.assertFalse(Event.objects.filter(endpoint=self.endpoint).exists())
 
@@ -193,9 +192,8 @@ class DjangoEventAdmissionFenceTests(TransactionTestCase):
         other = self.destination(self.sibling, "other")
         self.legacy_event(endpoint=other)
         self.freeze()
-        with self.assertRaises(DatabaseError) as blocked:
-            with transaction.atomic():
-                Endpoint.objects.filter(pk=other.pk).update(project=self.project)
+        with self.assertRaises(DatabaseError) as blocked, transaction.atomic():
+            Endpoint.objects.filter(pk=other.pk).update(project=self.project)
         self.assertEqual(blocked.exception.__cause__.sqlstate, "HSF03")
         other.refresh_from_db()
         self.assertEqual(other.project_id, self.sibling.pk)
@@ -222,6 +220,9 @@ class DjangoEventAdmissionFenceTests(TransactionTestCase):
             migration.remove_guard(Event._meta.apps, editor)
             transaction.set_rollback(True)
         self.freeze()
-        with self.assertRaisesRegex(RuntimeError, "while a project is frozen"):
-            with transaction.atomic(), connection.schema_editor(atomic=False) as editor:
-                migration.remove_guard(Event._meta.apps, editor)
+        with (
+            self.assertRaisesRegex(RuntimeError, "while a project is frozen"),
+            transaction.atomic(),
+            connection.schema_editor(atomic=False) as editor,
+        ):
+            migration.remove_guard(Event._meta.apps, editor)
