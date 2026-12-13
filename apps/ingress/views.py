@@ -24,6 +24,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
+from apps.webhooks.intake_transaction import bounded_intake_transaction
 from apps.webhooks.models import Endpoint, Event
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import consume_event_quota
@@ -397,7 +398,7 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
         except InvalidPayload as exc:
             raise ValidationError({"payload": str(exc)}) from exc
 
-        with transaction.atomic():
+        with bounded_intake_transaction():
             # Unique (source, provider event id) guarantees that duplicates
             # cannot create another fan-out, even with concurrent requests.
             # Payload-free tombstones prevent duplicate fan-out after old

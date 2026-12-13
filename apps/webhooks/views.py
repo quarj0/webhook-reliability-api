@@ -15,6 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .intake_transaction import bounded_intake_transaction
 from .log_redaction import safe_text
 from .metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
 from .models import Endpoint, Event, generate_signing_secret
@@ -171,7 +172,7 @@ class EventListView(ListCreateAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        with transaction.atomic():
+        with bounded_intake_transaction():
             if idempotency_key:
                 event, created = Event.objects.get_or_create(
                     endpoint=validated["endpoint"],
@@ -254,7 +255,7 @@ class EventReplayView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        with transaction.atomic():
+        with bounded_intake_transaction():
             consume_event_quota(request.auth.project)
             replay = Event.objects.create(
                 endpoint=source.endpoint,
