@@ -187,7 +187,7 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		"UPDATE hookstride_data.delivery_outbox SET available_at=now() WHERE event_id=$1",
 		"UPDATE hookstride_data.delivery_outbox SET payload_contract_snapshot=payload_contract_snapshot WHERE event_id=$1",
 	} {
-		if _, err := legacy.pool.Exec(ctx, query, id); !claimAuthoritySQLState(err, "42501") {
+		if _, err := legacy.db.Exec(ctx, query, id); !claimAuthoritySQLState(err, "42501") {
 			t.Fatalf("legacy login changed an owned lease: %v", err)
 		}
 	}
