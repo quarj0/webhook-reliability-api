@@ -14,7 +14,7 @@ const freeFeatures = [
 
 const planContent = {
   free: {
-    allowance: "1,000 event units / calendar month",
+    allowance: "1,000 events/month",
     terms: "Monthly allowance resets. No payment required.",
     features: ["One active project", ...freeFeatures, "7 days of completed and failed delivery history"],
   },
@@ -25,8 +25,8 @@ const planContent = {
     features: ["Additional projects", "Team collaboration with role-based workspace permissions", "30 days of completed and failed delivery history"],
   },
   team: {
-    allowance: "100,000 event units / 30-day period",
-    terms: "Unused units expire at period end.",
+    allowance: "100,000 events / 30 days",
+    terms: "Unused events expire at period end.",
     inherits: "Includes Flex features, with a prepaid Team allowance",
     features: ["90 days of completed and failed delivery history", "Optional automatic renewal (eligible cards)"],
   },
@@ -54,10 +54,10 @@ export function PlanFeatures({ code }: { code: PlanCode }) {
 export function UsageMeteringNote() {
   return (
     <>
-      New outbound events and manual replays consume one unit each; outbound
-      fan-out consumes one per destination. The incoming gateway counts each
+      New outbound events and manual replays count as one event each; outbound
+      fan-out counts one event per destination. The incoming gateway counts each
       distinct accepted notification once, regardless of matching destinations.
-      Automatic retries and idempotent duplicates consume no additional units.
+      Automatic retries and idempotent duplicates do not count as additional events.
       New intake stops when the applicable allowance is exhausted unless
       eligible Flex credits remain.
     </>

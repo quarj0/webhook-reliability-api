@@ -279,13 +279,13 @@ function BillingManagerContent({
                     ? allowance.events_remaining.toLocaleString()
                     : allowance.event_quota === null ? "Unlimited" : "Balance unavailable"}</strong>
                   {allowance.events_remaining != null && (
-                    <> {allowance.event_quota != null && <>of {allowance.event_quota.toLocaleString()} </>}event units remaining</>
+                    <> {allowance.event_quota != null && <>of {allowance.event_quota.toLocaleString()} </>}events remaining</>
                   )}
                 </p>
                 {allowance.event_quota != null && allowance.event_quota > 0 && allowance.events_remaining != null && (
                   <meter
                     className="billing-allowance-meter"
-                    aria-label="Remaining event allowance"
+                    aria-label="Events remaining"
                     min={0}
                     max={allowance.event_quota}
                     value={Math.min(allowance.events_remaining, allowance.event_quota)}
@@ -318,7 +318,7 @@ function BillingManagerContent({
               <p><strong>{allowance.flex_credits_remaining.toLocaleString()}</strong> Flex credits remaining</p>
             )}
             {(allowance.workspace_go_events_reserved ?? 0) > 0 && (
-              <p className="workspace-muted">{allowance.workspace_go_events_reserved!.toLocaleString()} units reserved (already excluded from the remaining balance).</p>
+              <p className="workspace-muted">{allowance.workspace_go_events_reserved!.toLocaleString()} events reserved (already excluded from the remaining balance).</p>
             )}
           </>
         ) : <p>Workspace allowance is unavailable. Check the project overview.</p>}
