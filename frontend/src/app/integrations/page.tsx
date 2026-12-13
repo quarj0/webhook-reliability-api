@@ -218,7 +218,7 @@ export default function IntegrationsPage() {
               Hookstride&apos;s outgoing signature is separate from the upstream
               provider&apos;s signature. The optional outbound fan-out endpoint can
               notify multiple project destinations in one atomic submission;
-              each destination consumes one event allowance unit.
+              each destination counts as one event.
               Your project determines which features and destination limits
               apply. If Shopify is available, it uses event subscriptions.
               JSON conditions are available on supported Custom connections.
