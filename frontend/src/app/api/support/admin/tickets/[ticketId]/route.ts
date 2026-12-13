@@ -59,6 +59,15 @@ export async function POST(request: NextRequest, { params }: Props) {
     !fields ||
     typeof fields !== "object" ||
     Array.isArray(fields) ||
+    Object.keys(fields).some((key) => !["status", "note", "reply", "version", "reopen_reason"].includes(key)) ||
+    ("reopen_reason" in fields && (
+      Object.keys(fields).length !== 2 ||
+      typeof fields.reopen_reason !== "string" ||
+      !fields.reopen_reason.trim() || fields.reopen_reason.length > 400 ||
+      typeof fields.version !== "string" || fields.version.length > 40 ||
+      !Number.isFinite(Date.parse(fields.version))
+    )) ||
+    ("version" in fields && !("reopen_reason" in fields)) ||
     (fields.status !== undefined &&
       !["open", "in_progress", "resolved", "closed"].includes(
         String(fields.status),
