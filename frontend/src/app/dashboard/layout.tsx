@@ -11,7 +11,7 @@ import { WorkspaceTitle } from "@/components/workspace-title";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { dashboardProfile, dashboardProjects } from "@/lib/dashboard-data";
 import { sessionToken } from "@/lib/session";
-import { DashboardUnavailable } from "@/components/dashboard-unavailable";
+import { DashboardUnavailable, ProjectInventoryUnavailable } from "@/components/dashboard-unavailable";
 import { isTransientDashboardStatus } from "@/lib/dashboard-read-retry";
 
 export const dynamic = "force-dynamic";
@@ -40,10 +40,12 @@ export default async function DashboardLayout({
   if (response.status === 401 || response.status === 403) redirect("/login");
   if (!response.data)
     return <DashboardUnavailable transient={isTransientDashboardStatus(response.status)} />;
-  if (!projectResponse || isTransientDashboardStatus(projectResponse.status))
-    return <DashboardUnavailable transient />;
+  // The profile is the authentication boundary. Inventory is an independent
+  // read: never replace the authenticated shell with an outage page for it.
+  if (projectResponse?.status === 401) redirect("/login");
+  const projectsUnavailable = !projectResponse || projectResponse.status !== 200 || !Array.isArray(projectResponse.data);
   const me = response.data;
-  const projects = projectResponse?.data ?? [];
+  const projects = projectsUnavailable ? [] : projectResponse?.data ?? [];
   return (
     <div className="console-shell hs-dashboard">
       <a className="skip" href="#main">
@@ -53,6 +55,7 @@ export default async function DashboardLayout({
         email={me.email}
         workspaceName={me.memberships?.[0]?.account_name}
         projects={projects}
+        projectsUnavailable={projectsUnavailable}
         memberships={me.memberships ?? []}
         supportStaff={Boolean(me.support_staff)}
       />
@@ -69,6 +72,7 @@ export default async function DashboardLayout({
         </header>
         <main id="main" tabIndex={-1} className="console-main">
           <CustomerAnnouncements />
+          {projectsUnavailable && <ProjectInventoryUnavailable />}
           {children}
           <footer className="console-footer">
             <span>Hookstride</span>
