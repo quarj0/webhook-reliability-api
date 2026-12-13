@@ -62,6 +62,16 @@ func TestProjectAdmissionAuthPoolExhaustionPreservesHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer second.Release()
+	// Occupy the full writer budget too. History must require neither pool.
+	writer := openPool(ctx, dsn, 12)
+	defer writer.Close()
+	for range 12 {
+		conn, err := writer.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Release()
+	}
 	gate := newProjectAdmission(4, 32, (postgresStore{auth}).resolveAdmissionProject)
 	blocked, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
@@ -69,7 +79,7 @@ func TestProjectAdmissionAuthPoolExhaustionPreservesHistory(t *testing.T) {
 		t.Fatalf("expected exhausted auth pool timeout, got %v", err)
 	}
 
-	handler := api{reads: postgresStore{history}, admission: gate, publicProjectAPI: true}.routes()
+	handler := api{writes: newGroupedIntake(postgresStore{writer}), reads: postgresStore{history}, admission: gate, publicProjectAPI: true}.routes()
 	request := func(key, path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+key)
@@ -88,6 +98,13 @@ func TestProjectAdmissionAuthPoolExhaustionPreservesHistory(t *testing.T) {
 		var page eventListPage
 		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &page) != nil || page.Count != int64(tc.want) {
 			t.Fatalf("history scope or availability failed: status=%d count=%d want=%d", out.Code, page.Count, tc.want)
+		}
+	}
+	for _, tenant := range []testTenant{owner, other} {
+		out := request(tenant.key, "/api/v1/stats/")
+		var stats eventStats
+		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &stats) != nil || stats.Project != tenant.project || stats.Events.Total != 1 {
+			t.Fatalf("stats scope or availability failed: status=%d stats=%+v", out.Code, stats)
 		}
 	}
 	if out := request("whrk_unknown", "/api/v1/events/"); out.Code != 401 {
