@@ -1,5 +1,6 @@
 """Regression coverage for the native documentation, without Swagger UI."""
 
+import re
 from html import unescape
 
 from django.contrib.staticfiles import finders
@@ -150,6 +151,19 @@ class DocumentationTests(SimpleTestCase):
         endpoints = {(entry["method"], entry["path"]) for entry in catalog["endpoints"]}
         self.assertEqual(len(endpoints), len(catalog["endpoints"]))
         self.assertIn(("POST", "/control/v1/auth/google/verify/"), endpoints)
+
+    def test_reference_operations_resolve_to_supported_runtime_methods(self):
+        fixture_id = "00000000-0000-4000-8000-000000000001"
+        for endpoint in get_catalog()["endpoints"]:
+            method = endpoint["method"].lower()
+            url = re.sub(r"\{[^}]+\}", fixture_id, endpoint["path"])
+            for urlconf in ("config.urls", "config.api_urls"):
+                with self.subTest(urlconf=urlconf, method=method, url=url):
+                    handler = resolve(url, urlconf=urlconf).func
+                    view = getattr(handler, "cls", getattr(handler, "view_class", None))
+                    self.assertIsNotNone(view)
+                    self.assertIn(method, view.http_method_names)
+                    self.assertTrue(callable(getattr(view, method, None)))
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=False)
     def test_inbound_reference_is_hidden_by_default(self):

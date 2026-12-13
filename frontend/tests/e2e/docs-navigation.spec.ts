@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
 test("documentation search does not hide a directly selected endpoint", async ({ page }) => {
@@ -32,4 +33,29 @@ test("the public quickstart distinguishes event acceptance from delivery", async
   await expect(quickstart.getByRole("link", { name: "verify the signature" })).toHaveAttribute("href", "#receive-webhooks");
   await expect(quickstart.getByRole("link", { name: "Delivery Logs" })).toBeVisible();
   await expect(quickstart).toContainText("HTTP 2xx attempt");
+});
+
+test("published catalogs agree and document the two supported routing contracts", () => {
+  const frontend = readFileSync(new URL("../../src/data/api-catalog.json", import.meta.url), "utf8");
+  const backend = readFileSync(new URL("../../../apps/webhooks/docs_catalog.json", import.meta.url), "utf8");
+  expect(frontend).toBe(backend);
+  const { endpoints } = JSON.parse(frontend) as {
+    endpoints: Array<{ method: string; path: string; body: unknown; status: number }>;
+  };
+  const byOperation = new Map(endpoints.map(op => [op.method + " " + op.path, op]));
+  expect(byOperation.size).toBe(endpoints.length);
+  expect(byOperation.has("DELETE /control/v1/projects/{project_id}/billing/renewal/")).toBe(false);
+  const path = "/control/v1/projects/{project_id}/incoming/";
+  expect(byOperation.get("GET " + path + "routes/")?.status).toBe(200);
+  expect(byOperation.get("POST " + path + "routes/")?.body).toMatchObject({ match_path: "data.status", match_value: "paid" });
+  expect(byOperation.get("POST " + path + "routes/")?.body).not.toHaveProperty("conditions");
+  expect(byOperation.get("POST " + path + "condition-routes/")?.body).toHaveProperty("conditions.mode", "all");
+});
+
+test("direct links open the documented typed routing operation", async ({ page }) => {
+  const id = "endpoint-post-control-v1-projects-project-id-incoming-condition-routes";
+  await page.goto("/docs#" + id);
+  const card = page.locator("#" + id);
+  await expect(card).toHaveJSProperty("open", true);
+  await expect(card).toContainText("advanced_conditions");
 });
