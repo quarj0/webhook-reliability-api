@@ -271,3 +271,13 @@
   .hs-support-panel, .hs-support-panel[data-expanded="true"] { height: calc(100dvh - 88px); }
   .hs-support { bottom: max(10px, env(safe-area-inset-bottom, 0px)); }
 }
+
+/* Friendly greeting stays attached to the launcher without opening the chat. */
+.hs-support-nudge { width: min(262px, calc(100vw - 36px)); padding: 14px 32px 14px 15px; margin-bottom: 12px; border-radius: 14px; pointer-events: auto; }
+.hs-support-nudge-brand { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 650; color: #52665f; margin-bottom: 8px; }
+.hs-support-nudge p { font-size: 13px; font-weight: 500; line-height: 1.5; margin-bottom: 4px; }
+.hs-support-nudge-action { font-size: 13px; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.hs-support-nudge::after { content: ""; position: absolute; bottom: -6px; right: 19px; width: 10px; height: 10px; background: inherit; border-right: 1px solid #d5e2da; border-bottom: 1px solid #d5e2da; transform: rotate(45deg); }
+[data-theme="dark"] .hs-support-nudge-brand, .dark .hs-support-nudge-brand { color: #a4b6ab; }
+[data-theme="dark"] .hs-support-nudge::after, .dark .hs-support-nudge::after { border-color: #3d5547; }
+@media (max-width: 520px) { .hs-support-nudge { width: min(262px, calc(100vw - 20px)); } }
