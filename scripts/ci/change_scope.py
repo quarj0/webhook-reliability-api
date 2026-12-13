@@ -147,7 +147,7 @@ def feature_diff_base(ref):
     return independent[0] if len(independent) == 1 else main[0]
 
 
-def successful_push_runs(ref):
+def canonical_push_runs(ref):
     """Read only this repository's canonical CI workflow, not arbitrary checks."""
     if os.environ.get("GITHUB_REPOSITORY") != "quarj0/webhook-reliability-api":
         raise ValueError("Unexpected CI repository")
@@ -156,7 +156,7 @@ def successful_push_runs(ref):
         raise ValueError("Missing read-only CI checkpoint credential")
     query = urlencode({
         "branch": ref.removeprefix("refs/heads/"),
-        "event": "push", "status": "success", "per_page": 50,
+        "event": "push", "per_page": 50,
     })
     request = Request(
         "https://api.github.com/repos/quarj0/webhook-reliability-api/"
@@ -189,9 +189,17 @@ def checkpoint_policy_matches(sha):
             ["git", "show", sha + ":scripts/ci/change_scope.py"], text=True,
             stderr=subprocess.DEVNULL,
         )
+        workflow = subprocess.check_output(
+            ["git", "show", sha + ":.github/workflows/ci.yml"], text=True,
+            stderr=subprocess.DEVNULL,
+        )
     except subprocess.CalledProcessError:
         return False
-    return f"SCOPE_BASELINE_VERSION = {SCOPE_BASELINE_VERSION}\n" in source
+    return (
+        f"SCOPE_BASELINE_VERSION = {SCOPE_BASELINE_VERSION}\n" in source
+        and "CI_SCOPE_TOKEN:" in workflow
+        and "run: python3 scripts/ci/change_scope.py" in workflow
+    )
 
 
 def verified_ci_base(ref, before):
@@ -200,15 +208,13 @@ def verified_ci_base(ref, before):
         raise ValueError("Push is not a verified fast-forward")
     branch = ref.removeprefix("refs/heads/")
     candidates = []
-    for run in successful_push_runs(ref):
+    for run in canonical_push_runs(ref):
         if not isinstance(run, dict):
             continue
         sha = run.get("head_sha")
         if (
             run.get("head_branch") == branch
             and run.get("event") == "push"
-            and run.get("status") == "completed"
-            and run.get("conclusion") == "success"
             and type(run.get("run_number")) is int
             and type(run.get("run_attempt")) is int
             and isinstance(sha, str)
@@ -216,11 +222,18 @@ def verified_ci_base(ref, before):
             and sha != "0" * 40
         ):
             candidates.append(run)
+    seen = set()
     for run in sorted(
         candidates, key=lambda row: (row["run_number"], row["run_attempt"]), reverse=True
     ):
         sha = run["head_sha"]
-        if ancestor_of(sha, before) and checkpoint_policy_matches(sha):
+        if sha in seen:
+            continue
+        seen.add(sha)
+        if (
+            run.get("status") == "completed" and run.get("conclusion") == "success"
+            and ancestor_of(sha, before) and checkpoint_policy_matches(sha)
+        ):
             return sha
     # No trusted checkpoint: both callers fall back to full validation.
     raise ValueError("No verified successful CI checkpoint")
