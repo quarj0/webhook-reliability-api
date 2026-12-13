@@ -11,6 +11,7 @@ import { WorkspaceTitle } from "@/components/workspace-title";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { dashboardProfile, dashboardProjects } from "@/lib/dashboard-data";
 import { sessionToken } from "@/lib/session";
+import { ProjectInventoryUnavailable } from "@/components/project-inventory-unavailable";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -47,7 +48,10 @@ export default async function DashboardLayout({
       </main>
     );
   const me = response.data;
-  const projects = projectResponse?.data ?? [];
+  // A project-list outage must not remove authenticated account navigation.
+  if (projectResponse?.status === 401) redirect("/login");
+  const projectsUnavailable = !projectResponse || projectResponse.status !== 200 || !Array.isArray(projectResponse.data);
+  const projects = projectsUnavailable ? [] : projectResponse?.data ?? [];
   return (
     <div className="console-shell hs-dashboard">
       <a className="skip" href="#main">
@@ -57,6 +61,7 @@ export default async function DashboardLayout({
         email={me.email}
         workspaceName={me.memberships?.[0]?.account_name}
         projects={projects}
+        projectsUnavailable={projectsUnavailable}
         supportStaff={Boolean(me.support_staff)}
       />
       <div className="console-content">
@@ -72,6 +77,7 @@ export default async function DashboardLayout({
         </header>
         <main id="main" tabIndex={-1} className="console-main">
           <CustomerAnnouncements />
+          {projectsUnavailable && <ProjectInventoryUnavailable />}
           {children}
           <footer className="console-footer">
             <span>Hookstride</span>

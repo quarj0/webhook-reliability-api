@@ -50,6 +50,8 @@ jobs:
         run: pnpm run typecheck
       - name: Project identifier UI regression tests
         run: node --test tests/runtime/project-identifier.test.mjs
+      - name: Dashboard project inventory outage regression
+        run: node --test tests/runtime/project-inventory-unavailable.test.mjs
       - name: Public status Cloudflare runtime regression tests
         run: node --test tests/runtime/public-status.test.mjs
       - name: Read-only account QA regression tests
