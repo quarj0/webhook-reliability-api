@@ -76,17 +76,6 @@ def validate(workflows, config):
     }
     if expected != {file for _, file in config["packages"].values()}:
         errors.append("Package registry does not match validation workflows")
-    # Check every validation job, including new workflows. These existing
-    # operations still require a separate release/host migration. Never exempt
-    # an entire workflow: backend-dev-ci also contains ordinary validation.
-    host_operations = {
-        ("backend-dev-ci.yml", "deploy-staging"),
-        ("coolify.yml", "deploy"),
-        ("contabo-builder-preflight.yml", "inspect"),
-        ("contabo-runner-smoke.yml", "verify"),
-        ("publish-hookstride-cli.yml", "build"),
-        ("publish-hookstride-cli.yml", "publish"),
-    }
     for file, workflow in workflows.items():
         current = None
         for line in section(workflow, "jobs").splitlines():
@@ -94,8 +83,6 @@ def validate(workflows, config):
             if match:
                 current = match[1]
             if not re.match(r"^\s*runs-on\s*:", line):
-                continue
-            if (file, current) in host_operations:
                 continue
             if not re.fullmatch(r"    runs-on: ubuntu-(?:24\.04|latest)\s*", line):
                 errors.append(f"{file}/{current} requires a disposable hosted runner")

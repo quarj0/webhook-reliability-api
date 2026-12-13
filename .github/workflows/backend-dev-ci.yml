@@ -336,7 +336,7 @@ jobs:
     uses: ./.github/workflows/organization-postgres-acceptance.yml
 
   deploy-staging:
-    name: Deploy verified backend-dev commit to Coolify
+    name: Verify staging candidate after CI
     needs: [api, docker, classify-staging-push, organization-postgres]
     # An operator can fence ordinary staging deployments during the API-slot rehearsal.
     if: >-
@@ -345,8 +345,7 @@ jobs:
       github.repository == 'quarj0/webhook-reliability-api' &&
       vars.HOOKSTRIDE_STAGING_CUTOVER_REHEARSAL != 'true' &&
       needs.classify-staging-push.outputs.kind == 'runtime'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
-    environment: staging
+    runs-on: ubuntu-24.04
     concurrency:
       group: coolify-staging
       cancel-in-progress: false
@@ -392,17 +391,6 @@ jobs:
           echo "::error::General CI did not finish within the verification window."
           exit 1
 
-      - name: Deploy the verified Django staging revision
+      - name: Record staging candidate only
         if: steps.verify.outputs.deploy == 'true'
-        env:
-          COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/deploy-coolify-staging.sh django
-
-      - name: Deploy the verified Go staging revision
-        if: steps.verify.outputs.deploy == 'true'
-        env:
-          COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
-          COOLIFY_GO_STAGING_READ_TOKEN: ${{ secrets.COOLIFY_GO_STAGING_READ_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/deploy-coolify-staging.sh go
+        run: echo "Staging candidate $GITHUB_SHA passed CI. No deployment performed." >> "$GITHUB_STEP_SUMMARY"

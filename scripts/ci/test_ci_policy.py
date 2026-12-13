@@ -57,6 +57,31 @@ class PolicyTests(unittest.TestCase):
                     )
                     self.assertTrue(validate(changed, self.config))
 
+    def test_no_persistent_runner_exceptions(self):
+        for file, job in (
+            ("backend-dev-ci.yml", "deploy-staging"),
+            ("coolify.yml", "deploy"),
+            ("contabo-builder-preflight.yml", "inspect"),
+            ("contabo-runner-smoke.yml", "verify"),
+            ("publish-hookstride-cli.yml", "build"),
+            ("publish-hookstride-cli.yml", "publish"),
+        ):
+            with self.subTest(file=file, job=job):
+                changed = dict(self.workflows)
+                changed[file] = f"jobs:\n  {job}:\n    runs-on: self-hosted\n"
+                self.assertIn(
+                    f"{file}/{job} requires a disposable hosted runner",
+                    validate(changed, self.config),
+                )
+
+    def test_public_candidate_checks_do_not_deploy(self):
+        for file, job in (("backend-dev-ci.yml", "deploy-staging"), ("coolify.yml", "deploy")):
+            steps = self.workflows[file].split(f"  {job}:\n", 1)[1]
+            self.assertIn("No deployment performed", steps)
+            self.assertIn("steps.verify.outputs.deploy == 'true'", steps)
+            self.assertNotIn("secrets.", steps)
+            self.assertNotIn("deploy-coolify", steps)
+
     def test_hosted_preflight_runs_before_checkout_from_workspace(self):
         for name in ("check-production-domain", "kubernetes-scaffold-ci",
                      "live-dev-smoke", "nextjs-staging-backend-ci"):
