@@ -19,6 +19,9 @@ jobs:
   test:
     # A dedicated, unprivileged runner handles all repository branch tests.
     if: github.repository == 'quarj0/webhook-reliability-api'
+    permissions:
+      contents: read
+      actions: read
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 30
     outputs:
@@ -54,6 +57,8 @@ jobs:
 
       - name: Determine feature-branch validation scope
         id: scope
+        env:
+          CI_SCOPE_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/change_scope.py
 
       - name: Validate CI policy and regression tests
@@ -65,6 +70,8 @@ jobs:
 
       - name: Select affected CLI, SDK and Go validation
         id: extra_scope
+        env:
+          CI_SCOPE_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/ci_extra_scope.py
 
       - name: Install uv
