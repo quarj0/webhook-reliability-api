@@ -36,7 +36,7 @@ const planContent = {
     ],
     retention: 90,
     limits: [10, 25, 25, 15, 100, 10_000, 10],
-    terms: "A fixed event allowance per paid period. Unused units expire at period end.",
+    terms: "A fixed event allowance per paid period. Unused events expire at period end.",
   },
 } as const;
 
@@ -62,8 +62,8 @@ export function PlanFeatures({
 }) {
   const plan = planContent[code];
   const primary = eventQuantity === undefined || (code === "team" && periodDays === undefined) ? undefined
-    : code === "flex" ? `${eventQuantity.toLocaleString("en-US")} prepaid event credits`
-    : `${eventQuantity.toLocaleString("en-US")} event units / ${code === "team" ? `${periodDays}-day period` : "calendar month"}`;
+    : code === "flex" ? `${eventQuantity.toLocaleString("en-US")} prepaid events`
+    : `${eventQuantity.toLocaleString("en-US")} events${code === "team" ? ` / ${periodDays} days` : "/month"}`;
 
   return (
     <>
@@ -97,10 +97,10 @@ export function PlanFeatures({
 export function UsageMeteringNote() {
   return (
     <>
-      New outbound events and manual replays consume one unit each; outbound
-      fan-out consumes one per destination. The incoming gateway counts each
+      New outbound events and manual replays count as one event each; outbound
+      fan-out counts one event per destination. The incoming gateway counts each
       distinct accepted notification once, regardless of matching destinations.
-      Automatic retries and idempotent duplicates consume no additional units.
+      Automatic retries and idempotent duplicates do not count as additional events.
       New intake stops when the applicable allowance is exhausted unless
       eligible Flex credits remain.
     </>

@@ -100,7 +100,7 @@ def _single_page(data, name):
     return entries
 
 
-def verified_candidate(client, run_id, release_bucket=None):
+def verified_candidate(client, run_id, release_bucket=None, *, require_r2=False):
     run_id = _positive(run_id)
     run = client.metadata(f"/actions/runs/{run_id}")
     if run.get("id") != run_id:
@@ -123,6 +123,8 @@ def verified_candidate(client, run_id, release_bucket=None):
             data=bucket.read(revision, run_id, attempt), log=client.job_log(job_id),
         )
     else:
+        if require_r2:
+            raise ValueError("Managed production rollout requires an R2 receipt.")
         name = f"hookstride-production-candidate-{run_id}-{attempt}"
         query = urlencode({"name": name, "per_page": 100})
         artifacts = _single_page(client.metadata(

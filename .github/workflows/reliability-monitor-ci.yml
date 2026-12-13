@@ -18,7 +18,7 @@ concurrency:
 jobs:
   monitor:
     if: github.repository == 'quarj0/webhook-reliability-api'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
       run:
@@ -26,15 +26,9 @@ jobs:
     env:
       WRANGLER_SEND_METRICS: 'false'
     steps:
-      - name: Verify separate CI runner user
+      - name: Verify disposable GitHub-hosted runner
         working-directory: ${{ github.workspace }}
-        run: |
-          set -eu
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo 'CI runner cannot have sudo or Docker-group privileges.' >&2
-            exit 1
-          fi
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false

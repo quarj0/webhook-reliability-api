@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   api:
-    # Run checks on the separate CI-only account for every repository push.
+    # Run checks on a disposable GitHub-hosted VM.
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -72,9 +72,9 @@ jobs:
         run: uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
 
   docker:
-    # Dev images run with a disposable rootless daemon on the CI-only runner.
+    # Dev images run on the disposable GitHub-hosted VM.
     if: github.event_name == 'push' && github.ref == 'refs/heads/backend-dev'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     needs: api
     env:
       COMPOSE_PROJECT_NAME: hookstride-squid-ci
