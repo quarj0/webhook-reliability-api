@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -32,6 +33,8 @@ type offeredResult struct {
 	rejection string
 	failureKind string
 	ms float64
+	queueMS float64
+	requestMS float64
 }
 
 // Fixed offered rate, independent of completion time. A full load-generator
@@ -82,7 +85,8 @@ func TestOpenLoopFailureKind(t *testing.T) {
 
 func logOpenLoopPressure(t *testing.T, phase string) {
 	t.Helper()
-	for _,path:=range []string{"/proc/pressure/cpu","/proc/pressure/io","/proc/pressure/memory","/sys/fs/cgroup/cpu.stat","/sys/fs/cgroup/memory.events"} {
+	t.Logf("resource %s runtime: num_cpu=%d gomaxprocs=%d",phase,runtime.NumCPU(),runtime.GOMAXPROCS(0))
+	for _,path:=range []string{"/proc/pressure/cpu","/proc/pressure/io","/proc/pressure/memory","/sys/fs/cgroup/cpu.stat","/sys/fs/cgroup/cpu.max","/sys/fs/cgroup/cpuset.cpus.effective","/sys/fs/cgroup/memory.events"} {
 		if raw,err:=os.ReadFile(path);err==nil {t.Logf("resource %s %s: %s",phase,path,bytes.TrimSpace(raw))}
 	}
 }
@@ -154,6 +158,7 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 	for range generatorWorkers {
 		group.Go(func(){
 			for item := range queue {
+				dequeued := time.Now()
 				tenant := tenants[item.tenant]
 				body := fmt.Appendf(nil,`{"endpoint":%q,"event_type":"fixture.open_loop","payload":{"n":%d}}`,tenant.endpoints[0],item.number)
 				req,err := http.NewRequestWithContext(ctx,http.MethodPost,server.URL+"/api/v1/events/",bytes.NewReader(body))
@@ -188,6 +193,8 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 						}
 					}
 				}
+				result.queueMS = float64(dequeued.Sub(item.due).Microseconds())/1000
+				result.requestMS = float64(time.Since(dequeued).Microseconds())/1000
 				results <- result
 			}
 		})
@@ -223,7 +230,7 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 		busyStages["auth_per_key"], busyStages["auth_global"], busyStages["auth_bounded_wait"], busyStages["project_slots"], busyStages["writer_queue"])
 	busyMu.Unlock()
 	close(results)
-	type stats struct { accepted, throttled, rateLimited, concurrencyLimited, busy, missed, errors int; latencies []float64 }
+	type stats struct { accepted, throttled, rateLimited, concurrencyLimited, busy, missed, errors int; latencies, queueLatencies, requestLatencies []float64 }
 	totals:=make([]stats,len(tenants))
 	outcomes:=make([]map[string]offeredResult,len(tenants))
 	for i:=range outcomes {outcomes[i]=make(map[string]offeredResult)}
@@ -232,6 +239,10 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 		key:=fmt.Sprintf("open-loop-%d",r.number)
 		if _,exists:=outcomes[r.tenant][key];exists {t.Errorf("duplicate generator result for %s",key)}
 		outcomes[r.tenant][key]=r
+		if r.code!="generator_saturated" {
+			s.queueLatencies=append(s.queueLatencies,r.queueMS)
+			s.requestLatencies=append(s.requestLatencies,r.requestMS)
+		}
 		switch {
 		case r.code=="generator_saturated":s.missed++
 		case r.code!="":
@@ -288,6 +299,11 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 		if capacityTest || i>=highCount {
 			if s.accepted!=want {t.Errorf("eligible project %d admitted %d/%d; require 100%%",i,s.accepted,want)}
 		} else if s.throttled+s.busy==0 {t.Error("noisy project never encountered backpressure")}
+		if len(s.queueLatencies)>0 {
+			slices.Sort(s.queueLatencies)
+			slices.Sort(s.requestLatencies)
+			t.Logf("project=%d submitted=%d generator_queue_ms p50=%.2f p99=%.2f request_execution_ms p50=%.2f p99=%.2f",i,len(s.queueLatencies),loadPercentile(s.queueLatencies,.5),loadPercentile(s.queueLatencies,.99),loadPercentile(s.requestLatencies,.5),loadPercentile(s.requestLatencies,.99))
+		}
 		if len(s.latencies)>0 {
 			slices.Sort(s.latencies)
 			t.Logf("project=%d offered=%d accepted=%d throttled=%d (rate=%d concurrency=%d) busy=%d missed=%d errors=%d scheduled-to-response p50=%.2fms p95=%.2fms p99=%.2fms",i,want,s.accepted,s.throttled,s.rateLimited,s.concurrencyLimited,s.busy,s.missed,s.errors,loadPercentile(s.latencies,.5),loadPercentile(s.latencies,.95),loadPercentile(s.latencies,.99))
