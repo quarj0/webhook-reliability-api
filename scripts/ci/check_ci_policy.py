@@ -76,6 +76,10 @@ def validate(workflows, config):
     }
     if expected != {file for _, file in config["packages"].values()}:
         errors.append("Package registry does not match validation workflows")
+    # Canonical CI validation must execute on disposable hosted VMs.
+    for file in {"ci.yml", *reusable, "dependency-security-audit.yml"}:
+        if re.search(r"(?m)^\s*runs-on:.*self-hosted", workflows.get(file, "")):
+            errors.append(file + " must not schedule CI on persistent runners")
     groups = set()
     for file, (name, output) in reusable.items():
         if file not in workflows:
