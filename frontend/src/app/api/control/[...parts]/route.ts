@@ -19,7 +19,7 @@ const allowed = [
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/resend/$", "i"),
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/revoke/$", "i"),
   /^workspaces\/invitations\/accept\/$/,
-  new RegExp("^projects/" + uuid + "/billing/(checkout|verify)/$", "i"),
+  new RegExp("^projects/" + uuid + "/billing/(checkout|verify|usd-quote|usd-checkout)/$", "i"),
   new RegExp(
     "^projects/" +
       uuid +
@@ -107,5 +107,33 @@ export async function DELETE(
     });
   } catch {
     return NextResponse.json({ detail: "Operation unavailable." }, { status: 503 });
+  }
+}
+
+export async function GET(
+  _request: NextRequest,
+  context: { params: Promise<{ parts: string[] }> },
+) {
+  const { parts } = await context.params;
+  const route = parts.join("/") + "/";
+  const headers = { "Cache-Control": "private, no-store" };
+  if (!new RegExp("^projects/" + uuid + "/billing/usd-quote/$", "i").test(route)) {
+    return NextResponse.json({ detail: "Unsupported operation." }, { status: 404, headers });
+  }
+  const token = await sessionToken();
+  if (!token) return NextResponse.json({ detail: "Not authenticated." }, { status: 401, headers });
+  try {
+    const response = await djangoFetch("/control/v1/" + route, {
+      signal: AbortSignal.timeout(5000),
+    }, token);
+    if (![200, 401, 403, 404, 429].includes(response.status)) {
+      return NextResponse.json({ detail: "Checkout unavailable." }, { status: 503, headers });
+    }
+    if (response.status === 200 && !response.headers.get("content-type")?.includes("application/json")) {
+      return NextResponse.json({ detail: "Checkout unavailable." }, { status: 503, headers });
+    }
+    return NextResponse.json(await readResponse(response), { status: response.status, headers });
+  } catch {
+    return NextResponse.json({ detail: "Checkout unavailable." }, { status: 503, headers });
   }
 }
