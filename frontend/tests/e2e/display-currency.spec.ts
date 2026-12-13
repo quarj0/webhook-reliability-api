@@ -74,7 +74,7 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(free).not.toContainText("Slack delivery alerts");
   await expect(flex).not.toContainText("Custom webhook delivery alerts");
   await expect(flex).not.toContainText("calendar month");
-  await expect(team).not.toContainText("prepaid event credits");
+  await expect(team).not.toContainText("prepaid events");
   for (const [card, projects, routes, refs] of [[free, "1", "5", "100"], [flex, "3", "25", "1,000"], [team, "10", "100", "10,000"]] as const) {
     const limits = card.locator('dl[aria-label="Standard resource limits"]');
     await expect(limits.locator("dt")).toHaveCount(7);
@@ -225,7 +225,7 @@ test("public prices and allowances change together only when the backend supplie
   await page.goto("/#pricing");
   const pricing = page.locator("#pricing");
   await expect(pricing.getByText("GHS 99.00", { exact: true })).toBeVisible();
-  await expect(pricing.getByText("100,000 event units / 30-day period", { exact: true })).toBeVisible();
+  await expect(pricing.getByText("100,000 events / 30 days", { exact: true })).toBeVisible();
   current = revisedCatalog;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(pricing.getByText("GHS 199.00", { exact: true })).toBeVisible();
@@ -234,7 +234,7 @@ test("public prices and allowances change together only when the backend supplie
   await expect(pricing.getByText("25,000 prepaid events", { exact: true })).toBeVisible();
   await expect(pricing.getByText("GHS 30.00", { exact: true })).toBeVisible();
   await expect(pricing.getByText("GHS 99.00", { exact: true })).toHaveCount(0);
-  await expect(pricing.getByText("10,000 prepaid event credits", { exact: true })).toHaveCount(0);
+  await expect(pricing.getByText("10,000 prepaid events", { exact: true })).toHaveCount(0);
 });
 
 test("a missing or invalid active catalog cannot leave a stale public price visible", async ({ page }) => {
@@ -250,7 +250,7 @@ test("a missing or invalid active catalog cannot leave a stale public price visi
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(pricing.getByText(note, { exact: false })).toBeVisible();
   await expect(pricing.getByText(/GHS (?:99|199|30)\.00/)).toHaveCount(0);
-  await expect(pricing.getByText(/\d,\d{3} (?:event units|prepaid event credits)/)).toHaveCount(0);
+  await expect(pricing.getByText(/\d,\d{3} (?:events|prepaid events)/)).toHaveCount(0);
   await page.route("**/api/public-billing-catalog", (route) => route.fulfill({
     json: { ...legacyCatalog, currency: "USD" },
   }));

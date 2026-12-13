@@ -15,7 +15,8 @@ function load(path, overrides = {}) {
   return m.exports;
 }
 const lib = load("../../src/lib/local-preview.ts");
-const { LocalPreviewGuide } = load("../../src/components/local-preview-guide.tsx", { "@/lib/local-preview": lib });
+const copy = load("../../src/components/copy-icon-button.tsx", { "react-hot-toast": { __esModule: true, default: { success() {}, error() {} } } });
+const { LocalPreviewGuide } = load("../../src/components/local-preview-guide.tsx", { "@/lib/local-preview": lib, "@/components/copy-icon-button": copy });
 const dev = "https://api-dev.hookstride.com";
 const project = "00000000-0000-0000-0000-000000000001";
 const source = { id: "00000000-0000-0000-0000-000000000002", name: "Preview source", provider: "custom", is_active: true };
@@ -41,6 +42,6 @@ test("source-scoped commands reject paused, Go-managed and invalid sources", () 
   assert.equal(lib.previewCommand(project, "invalid; echo x"), null);
   const markup = renderToStaticMarkup(React.createElement(LocalPreviewGuide, { projectId: project, sources: [source, { ...source, id: project, runtime: "go", name: "Excluded source" }] }));
   assert.match(markup, /Preview source/);
-  assert.doesNotMatch(markup, /Excluded source|Copy command/);
+  assert.doesNotMatch(markup, /Excluded source|Copy listener command/);
   assert.match(markup, /not the original provider signature/);
 });

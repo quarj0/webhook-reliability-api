@@ -51,9 +51,9 @@ export function IssueBulkReplay({projectId,groups,limit}:{projectId:string;group
       setBusy(false);
     }
   }
-  return <details className="workspace-card">
-    <summary>Bulk replay</summary>
-    <p>Select failed deliveries from the current results. Up to {limit} per request.</p>
+  return <section className="workspace-card hs-bulk-replay" aria-label="Bulk replay">
+    <h3>Bulk replay</h3>
+    <p>Select one or more failure groups or individual deliveries. Each request can queue up to {limit} deliveries. Queued deliveries are not selected again.</p>
     <div className="workspace-actions">
       <button type="button" className="workspace-button workspace-button-alt" disabled={locked || !all.length} onClick={()=>setSelected(all.slice(0,limit))}>Select up to {Math.min(limit,all.length)}</button>
       <button type="button" className="workspace-button workspace-button-alt" disabled={locked || !selected.length} onClick={()=>setSelected([])}>Clear selection</button>
@@ -65,12 +65,12 @@ export function IssueBulkReplay({projectId,groups,limit}:{projectId:string;group
       {groups.map(group=>{
         const ids=group.events.map(event=>event.id).filter(id=>!queued.includes(id));
         return <details key={group.id} className="workspace-card">
-          <summary>{group.destination} · {group.events.length} failures</summary>
+          <summary>{group.destination} · {ids.length} available of {group.events.length} failures</summary>
           <p>{group.error}</p>
           <label><input type="checkbox" disabled={locked || !ids.length || (selected.length>=limit && !ids.some(id=>selected.includes(id)))} checked={ids.length>0 && ids.every(id=>selected.includes(id))} onChange={event=>toggle(ids,event.target.checked)}/> Select group (up to remaining batch capacity)</label>
           {group.events.map(event=><div key={event.id}><label><input type="checkbox" checked={selected.includes(event.id)} disabled={locked || queued.includes(event.id) || (selected.length>=limit && !selected.includes(event.id))} onChange={change=>toggle([event.id],change.target.checked)}/> {event.event_type}</label> · <Link href={"/dashboard/projects/"+projectId+"/events/"+event.id}>Inspect</Link>{queued.includes(event.id)&&" · Replay queued"}</div>)}
         </details>;
       })}
     </div>
-  </details>;
+  </section>;
 }

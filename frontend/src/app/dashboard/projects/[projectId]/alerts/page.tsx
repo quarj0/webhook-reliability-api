@@ -91,7 +91,7 @@ export default async function AlertsPage({
           </p>
         </div>
       </header>
-      <nav className="workspace-actions" aria-label="Alert sections">
+      <nav className="workspace-actions hs-alert-tabs" aria-label="Alert sections">
         {[["settings","Settings"],["activity","Activity"],["muted","Muted issues"]].map(([id,label]) => <Link key={id} href={base+"?tab="+id} aria-current={active===id?"page":undefined} className="workspace-button workspace-button-alt">{label}</Link>)}
       </nav>
       {issueParam !== undefined && <div className="workspace-panels mb-4">

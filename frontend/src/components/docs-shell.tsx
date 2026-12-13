@@ -155,15 +155,18 @@ export function DocsShell({
           ?.querySelector<HTMLElement>("[data-snippet]:not([hidden]) code")
       : document.getElementById(button.dataset.copyTarget || "");
     if (!source) return;
-    const label = button.textContent;
+    const originalTitle = button.getAttribute("aria-label") || "Copy";
     try {
       await navigator.clipboard.writeText(source.textContent?.trim() || "");
-      button.textContent = "Copied!";
+      button.dataset.copyState = "copied";
+      button.title = "Copied!";
     } catch {
-      button.textContent = "Copy failed";
+      button.dataset.copyState = "failed";
+      button.title = "Copy failed";
     }
     window.setTimeout(() => {
-      button.textContent = label;
+      delete button.dataset.copyState;
+      button.title = originalTitle;
     }, 1500);
   }
   function filterEndpoints(event: React.FormEvent<HTMLDivElement>) {
