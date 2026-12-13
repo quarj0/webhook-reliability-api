@@ -46,7 +46,7 @@ from .diagnostics import (
 )
 from .followups import contextual_answer, followup_kind
 from .intents import canned_answer, usage_policy_answer
-from .knowledge import PROVIDERS, STORE, retrieve, reviewed_reply
+from .knowledge import PROVIDERS, STORE, direct_reviewed_reply, retrieve, reviewed_reply
 from .lifecycle import conflicting_handover, lock_staff_ticket
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .policy import (
@@ -505,7 +505,7 @@ class SupportChatView(APIView):
         if not friendly and not followup and not intent and source_list:
             # Answer broad onboarding questions without paying for generation.
             # Keep conversational follow-ups in the context-aware path.
-            guide = reviewed_reply(source_list)
+            guide = direct_reviewed_reply(source_list, question)
             if guide and (not previous or source_list[0]["title"] in (STORE, PROVIDERS)):
                 friendly = guide
                 source_list = source_list[:1]
@@ -555,7 +555,10 @@ class SupportChatView(APIView):
                         generated = "".join(answer).strip()
                     except (httpx.HTTPError, ValueError, RuntimeError):
                         logger.warning("Support provider interrupted (no content logged)")
-                        result = reviewed_reply(source_list) or (
+                        guide = reviewed_reply(source_list)
+                        result = (
+                            "I couldn't finish a tailored answer. Here is general guidance:\n\n"
+                            + guide if guide else
                             "I couldn't finish that answer. Try again or choose "
                             "**Talk to a human** to share this conversation."
                         )
