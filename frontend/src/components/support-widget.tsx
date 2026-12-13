@@ -159,7 +159,7 @@ export function SupportWidget() {
   const scope = projectId || "public";
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [showNudge, setShowNudge] = useState(false);
+  const [nudgePath, setNudgePath] = useState<string | null>(null);
   const [showTicket, setShowTicket] = useState(false);
   const [ticketError, setTicketError] = useState("");
   const [ticketContext, setTicketContext] = useState<{ conversation: string; projectId?: string } | null>(null);
@@ -167,6 +167,9 @@ export function SupportWidget() {
   const [humanTicket, setHumanTicket] = useState<string | null>(null);
   const [unreadSupport, setUnreadSupport] = useState(0);
   const dashboardPage = Boolean(pathname?.startsWith("/dashboard"));
+  // Offer assistance on public product pages as well as the dashboard, but not
+  // during sign-in, verification, checkout, or account recovery flows.
+  const greetingPage = Boolean(pathname && (dashboardPage || pathname === "/" || /^\/(?:pricing|integrations|docs|how-it-works|compare|use-cases|guides|tools)(?:\/|$)/.test(pathname)));
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -344,16 +347,25 @@ export function SupportWidget() {
   }, [scope, projectId, credentialGuardActive]);
 
   useEffect(() => {
-    if (!dashboardPage || open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY)) return;
-    const timer = window.setTimeout(() => {
-      if (document.visibilityState === "visible") setShowNudge(true);
-    }, 15000);
+    if (!greetingPage || !pathname || open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY)) return;
+    let timer: number;
+    const offerGreeting = () => {
+      if (sessionStorage.getItem(NUDGE_KEY)) return;
+      // Do not consume the session's greeting while it would be hidden.
+      if (document.visibilityState !== "visible" || document.querySelector("[data-cookie-notice]")) {
+        timer = window.setTimeout(offerGreeting, 1000);
+        return;
+      }
+      sessionStorage.setItem(NUDGE_KEY, "1");
+      setNudgePath(pathname);
+    };
+    timer = window.setTimeout(offerGreeting, 15000);
     return () => window.clearTimeout(timer);
-  }, [dashboardPage, open, messages.length]);
+  }, [greetingPage, pathname, open, messages.length]);
 
   function dismissNudge() {
     sessionStorage.setItem(NUDGE_KEY, "1");
-    setShowNudge(false);
+    setNudgePath(null);
   }
 
   async function openProjectActions(
@@ -865,7 +877,7 @@ export function SupportWidget() {
 
   return (
     <div className="hs-support" data-scope={scope} ref={widgetRef}>
-      {dashboardPage && !open && showNudge && messages.length === 0 && (
+      {greetingPage && !open && nudgePath === pathname && nudgePath !== null && messages.length === 0 && (
         <div className="hs-support-nudge" role="status" aria-label="Support suggestion">
           <button type="button" className="hs-support-nudge-dismiss" aria-label="Dismiss support suggestion" onClick={dismissNudge}>
             <X size={15} aria-hidden="true" />
