@@ -51,6 +51,8 @@ type Message = {
 };
 
 
+const NUDGE_KEY = "hookstride:support:nudge-dismissed";
+
 function parseEvent(
   raw: string,
 ): { event: string; data: Record<string, unknown> } | null {
@@ -157,6 +159,7 @@ export function SupportWidget() {
   const scope = projectId || "public";
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
   const [ticketError, setTicketError] = useState("");
   const [ticketContext, setTicketContext] = useState<{ conversation: string; projectId?: string } | null>(null);
@@ -340,6 +343,19 @@ export function SupportWidget() {
     };
   }, [scope, projectId, credentialGuardActive]);
 
+  useEffect(() => {
+    if (!dashboardPage || open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY)) return;
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === "visible") setShowNudge(true);
+    }, 15000);
+    return () => window.clearTimeout(timer);
+  }, [dashboardPage, open, messages.length]);
+
+  function dismissNudge() {
+    sessionStorage.setItem(NUDGE_KEY, "1");
+    setShowNudge(false);
+  }
+
   async function openProjectActions(
     initialAction?: "destination.update",
     suggestion = false,
@@ -400,6 +416,7 @@ export function SupportWidget() {
   }
 
   function openSupport() {
+    dismissNudge();
     setOpen(true);
   }
 
@@ -848,6 +865,16 @@ export function SupportWidget() {
 
   return (
     <div className="hs-support" data-scope={scope} ref={widgetRef}>
+      {dashboardPage && !open && showNudge && messages.length === 0 && (
+        <div className="hs-support-nudge" role="status" aria-label="Support suggestion">
+          <button type="button" className="hs-support-nudge-dismiss" aria-label="Dismiss support suggestion" onClick={dismissNudge}>
+            <X size={15} aria-hidden="true" />
+          </button>
+          <div className="hs-support-nudge-brand"><MessageCircle size={16} aria-hidden="true" /> Hookstride Support</div>
+          <p>Hi! I&apos;m your Hookstride assistant.</p>
+          <button type="button" className="hs-support-nudge-action" onClick={openSupport}>Do you need help?</button>
+        </div>
+      )}
       {open && (
         <section
           className="hs-support-panel"
