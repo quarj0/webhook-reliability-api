@@ -138,7 +138,8 @@ def service_profile(role, container, api_env, api_ca, networks):
         require(egress not in attached, "Unexpected scheduler/recovery egress attachment")
     return {
         "id": container["Id"], "image_id": container["Image"],
-        "networks": sorted(attached), "restart_policy": container["HostConfig"]["RestartPolicy"]["Name"],
+        "networks": sorted(attached),
+        "restart_policy": container["HostConfig"]["RestartPolicy"]["Name"],
     }
 
 
@@ -216,15 +217,17 @@ def main():
             plan = build_plan(candidate, api, image, services, networks)
             # Probe the actual worker network namespace without changing it.
             probe = (
-                "from pathlib import Path; from deploy.egress.start_worker import routed_interfaces; "
-                "assert not routed_interfaces(Path('/proc/net/route').read_text(), "
-                "Path('/proc/net/ipv6_route').read_text())"
+                "from pathlib import Path; "
+                "from deploy.egress.start_worker import routed_interfaces; "
+                "raise SystemExit(bool(routed_interfaces(Path('/proc/net/route').read_text(), "
+                "Path('/proc/net/ipv6_route').read_text())))"
             )
             docker("exec", services["worker"]["Id"], "python", "-B", "-c", probe)
             # Read-only check of the gateway code and client library against the new image.
             signature = (
                 "import hashlib,psycopg; from pathlib import Path; "
-                "print(hashlib.sha256(Path('deploy/egress/database_gateway.py').read_bytes()).hexdigest(),"
+                "path = Path('deploy/egress/database_gateway.py'); "
+                "print(hashlib.sha256(path.read_bytes()).hexdigest(),"
                 "psycopg.__version__,psycopg.pq.version())"
             )
             plan["gateway_implementation_matches"] = (
