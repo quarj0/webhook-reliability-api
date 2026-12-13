@@ -9,16 +9,17 @@ on:
 permissions:
   contents: read
 concurrency:
-  # Only this suite uses the acceptance port; serialize it across branches.
-  group: hookstride-isolated-frontend-port-3212
-  cancel-in-progress: false
+  # Deduplicate only within a branch. GitHub concurrency keeps just one
+  # pending run per group, so a shared group silently cancels other PRs.
+  group: hookstride-isolated-frontend-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   isolated-frontend:
     if: github.event_name == 'push' && github.repository == 'quarj0/webhook-reliability-api'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     env:
-      HOOKSTRIDE_E2E_PORT: '3212'
-    timeout-minutes: 35
+      HOOKSTRIDE_E2E_PORT: '3213'
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: frontend
@@ -48,4 +49,12 @@ jobs:
       - run: pnpm run build
       - run: pnpm run build:vinext
       - run: pnpm exec playwright install chromium
-      - run: pnpm run e2e
+      - name: Run browser acceptance under the shared host port lock
+        run: |
+          set -euo pipefail
+          umask 077
+          lock_dir="$HOME/.cache/hookstride-ci"
+          mkdir -p "$lock_dir"
+          # All runners on this host use the same isolated CI account.
+          # Port 3213 is separate from the old 3212 lane during migration.
+          flock -x -w 900 "$lock_dir/frontend-acceptance-3213.lock" pnpm run e2e
