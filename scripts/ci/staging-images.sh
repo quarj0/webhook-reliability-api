@@ -2,8 +2,13 @@
 # Called only by the disposable, verified rootless builder after dev runtime checks.
 set -Eeuo pipefail
 [[ "$GITHUB_REPOSITORY" == quarj0/webhook-reliability-api && "$GITHUB_EVENT_NAME" == push ]]
-[[ "$GITHUB_REF" == refs/heads/backend-dev || "$GITHUB_REF" == refs/heads/ops/staging-ghcr ]]
-[[ "$(id -un)" == gha-hookstride-ci && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+[[ "$GITHUB_REF" == refs/heads/backend-dev || "$GITHUB_REF" == refs/heads/ops/staging-ghcr || "$GITHUB_REF" == refs/heads/ci/github-hosted-validation-backend ]]
+[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  [[ "$DOCKER_HOST" == unix:///var/run/docker.sock && "$DOCKER_CONFIG" == "$RUNNER_TEMP"/hsd.????????/config ]]
+  docker -H "$DOCKER_HOST" info >/dev/null
+else
+[[ "$(id -un)" == gha-hookstride-ci ]]
 socket_dir="$(dirname "$XDG_RUNTIME_DIR")"
 builder_dir="$(dirname "$DOCKER_CONFIG")"
 if [[ "${socket_dir%/*}" != /tmp || "${socket_dir##*/}" != hsd.???????? ||
@@ -18,6 +23,7 @@ if [[ "$(docker info --format '{{.DockerRootDir}}')" != "$builder_dir/data" ||
       "$(docker info --format '{{json .SecurityOptions}}')" != *rootless* ]]; then
   echo "Staging image build requires the runner's verified rootless daemon." >&2
   exit 1
+fi
 fi
 prefix=ghcr.io/quarj0/hookstride-staging
 tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
