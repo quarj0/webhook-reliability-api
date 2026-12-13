@@ -39,6 +39,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     }),
   );
   const email = "integration.owner." + randomUUID() + "@example.test";
+  await page.clock.install();
   await page.goto("/login?signup=1");
   await page.getByRole("textbox", { name: "Email address" }).fill(email);
   await page
@@ -107,6 +108,14 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(
     page.getByRole("heading", { name: "Projects", exact: true }),
   ).toBeVisible();
+
+  // Authenticated dashboard suggestions remain available once per session.
+  await page.clock.runFor(16000);
+  await expect(page.getByText("Do you need help?")).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss support suggestion" }).click();
+  await expect(page.getByText("Do you need help?")).toHaveCount(0);
+  await page.clock.runFor(16000);
+  await expect(page.getByText("Do you need help?")).toHaveCount(0);
 
   const browserSession = (await page.context().cookies()).find(
     (cookie) => cookie.name === "hookstride_web_session",

@@ -325,7 +325,7 @@ test("support Markdown renders safely without script execution or external links
   await expect(answer).toContainText("<img src=x onerror=alert(1)>");
 });
 
-test("support offers help once per session and respects dismissal", async ({
+test("public pages suppress unsolicited support suggestions but retain manual support", async ({
   page,
 }) => {
   await page.clock.install();
@@ -335,17 +335,17 @@ test("support offers help once per session and respects dismissal", async ({
   ).toBeVisible();
   // runFor permits hydration effects to schedule the timer before advancing it.
   await page.clock.runFor(16000);
-  // First-visit information takes priority; the suggestion appears after acknowledgement.
+  // Public pages remain free of unsolicited suggestions, even after cookie acknowledgement.
   const notice = page.getByRole("complementary", {
     name: "Cookie information",
   });
   await expect(notice).toBeVisible();
   await expect(page.getByText("Do you need help?")).toBeHidden();
   await notice.getByRole("button", { name: "Got it" }).click();
-  await expect(page.getByText("Do you need help?")).toBeVisible();
-  await page
-    .getByRole("button", { name: "Dismiss support suggestion" })
-    .click();
+  await page.clock.runFor(16000);
+  await expect(page.getByText("Do you need help?")).toHaveCount(0);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toBeVisible();
   await expect(page.getByText("Do you need help?")).toHaveCount(0);
   await page.goto("/docs");
   await page.clock.runFor(16000);

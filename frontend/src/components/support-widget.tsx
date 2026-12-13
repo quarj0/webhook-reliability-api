@@ -341,13 +341,13 @@ export function SupportWidget() {
   }, [scope, projectId, credentialGuardActive]);
 
   useEffect(() => {
-    if (open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY))
+    if (!dashboardPage || open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY))
       return;
     const timer = window.setTimeout(() => {
       if (document.visibilityState === "visible") setShowNudge(true);
     }, 15000);
     return () => window.clearTimeout(timer);
-  }, [open, messages.length]);
+  }, [dashboardPage, open, messages.length]);
 
   function dismissNudge() {
     sessionStorage.setItem(NUDGE_KEY, "1");
@@ -859,7 +859,7 @@ export function SupportWidget() {
 
   return (
     <div className="hs-support" data-scope={scope} ref={widgetRef}>
-      {!open && showNudge && (
+      {dashboardPage && !open && showNudge && (
         <div
           className="hs-support-nudge"
           role="status"
