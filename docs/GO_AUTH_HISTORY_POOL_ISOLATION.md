@@ -25,3 +25,10 @@ tests pass. Compare baseline vs split under mixed ingestion/history workloads.
 Count all replicas, delivery workers, sync jobs, Django and administrative
 connections when budgeting a single PostgreSQL database. Do not switch the
 database DSN or increase connection count solely to pass a benchmark.
+
+With project or shared admission enabled, HOOKSTRIDE_GO_BOUNDED_AUTH_WAIT=1
+opts into the isolation benchmark's 250 ms authentication queue. It allows
+eight pending requests across credentials and four per credential. Active
+limits remain eight overall and two per credential. Unset the flag and
+restart to restore immediate rejection. Neither option changes write-time
+authorization, rate limits, billing or delivery ownership.

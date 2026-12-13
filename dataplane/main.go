@@ -134,7 +134,7 @@ func main() {
 	intake := newGroupedIntake(postgresStore{writer})
 	var admission *projectAdmission
 	if admissionEnabled {
-		admission = newProjectAdmission(4, 32, (postgresStore{ingressReader}).resolveAdmissionProject)
+		admission = newRuntimeAdmission(postgresStore{ingressReader}, os.Getenv("HOOKSTRIDE_GO_BOUNDED_AUTH_WAIT") == "1")
 		if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
 			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
 			admission.enableBoundedLocalWait()
