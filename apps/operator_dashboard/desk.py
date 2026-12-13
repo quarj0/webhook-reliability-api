@@ -30,7 +30,8 @@ from apps.support.api import (
     safe_text,
 )
 from apps.support.diagnostics import classify_delivery_attempt
-from apps.support.lifecycle import conflicting_handover, lock_staff_ticket
+from apps.support.human import staff_customer_presence
+from apps.support.lifecycle import lock_staff_ticket, reopen_staff_ticket, staff_update_problem
 from apps.support.models import SupportTicket, SupportTicketNote
 from apps.support.tasks import enqueue_notifications, new_notification, reply_notification_body
 from apps.webhooks.models import Account, DeliveryAttempt, Event, Project
@@ -207,6 +208,14 @@ class TicketUpdate(serializers.Serializer):
         choices=["awaiting_evidence", "review_required", "declined"], required=False
     )
     email_required = serializers.BooleanField(required=False)
+    reopen_reason = serializers.CharField(max_length=400, required=False)
+
+    def validate(self, data):
+        if "reopen_reason" in data and set(self.initial_data) != {"version", "reopen_reason"}:
+            raise serializers.ValidationError(
+                "Reopening cannot be combined with another ticket update."
+            )
+        return data
 
 
 class TicketView(TicketOpsView):
@@ -224,6 +233,13 @@ class TicketView(TicketOpsView):
         audit(request.user, ticket, "ticket.view")
         return Response({
             **ticket_row(ticket, request.user), "email": ticket.email,
+            "customer_presence": staff_customer_presence(ticket),
+            "can_modify_ticket": can_work_tickets(request.user) and (
+                request.user.is_staff or ticket.assigned_to_id == request.user.pk
+            ),
+            "can_claim_ticket": can_work_tickets(request.user) and ticket.assigned_to_id is None
+                and ticket.status != SupportTicket.Status.CLOSED,
+            "can_investigate": request.user.is_staff,
             "description": redact_stored_text(ticket.description),
             "operators": [
                 {"id": str(user.pk), "email": user.email} for user in eligible_operators()
@@ -245,6 +261,7 @@ class TicketView(TicketOpsView):
         form.is_valid(raise_exception=True)
         data = form.validated_data
         note = safe_text(data["note"]) if data.get("note") else ""
+        reopen_reason = safe_text(data["reopen_reason"]) if "reopen_reason" in data else None
         if data["reply"] and not note:
             raise serializers.ValidationError("A customer reply requires a message.")
         with transaction.atomic():
@@ -260,8 +277,14 @@ class TicketView(TicketOpsView):
                 raise PermissionDenied("Claim the ticket before making changes.")
             if ticket.updated_at != data["version"]:
                 return Response({"detail": "Ticket changed. Reload before saving."}, status=409)
-            if conflicting_handover(ticket, data.get("status")):
-                return Response({"detail": "Another active ticket handles this chat."}, status=409)
+            problem = staff_update_problem(
+                ticket, data.get("status"), reopening=reopen_reason is not None
+            )
+            if problem:
+                return Response({"detail": problem}, status=409)
+            if reopen_reason is not None:
+                reopen_staff_ticket(ticket, request.user, reopen_reason)
+                return Response(ticket_row(ticket, request.user))
             changes = []
             previous_status = ticket.status
             if "email_required" in data and data["email_required"] != ticket.email_required:

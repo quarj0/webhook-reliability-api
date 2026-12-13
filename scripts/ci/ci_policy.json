@@ -42,7 +42,6 @@
     ]
   },
   "go_full_refs": [
-    "refs/heads/backend-dev",
     "refs/heads/fix/go-staging-idle-projects",
     "refs/heads/feature/go-dead-letter-bulk-replay",
     "refs/heads/feature/go-destination-circuit-breaker",
