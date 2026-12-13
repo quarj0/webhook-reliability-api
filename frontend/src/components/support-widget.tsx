@@ -6,7 +6,8 @@ import toast from "react-hot-toast";
 import {
   ArrowUp,
   Check,
-  HelpCircle,
+  Maximize2,
+  Minimize2,
   History,
   MessageCircle,
   Plus,
@@ -49,7 +50,6 @@ type Message = {
   action?: SupportAction;
 };
 
-const NUDGE_KEY = "hookstride:support:nudge-dismissed";
 
 function parseEvent(
   raw: string,
@@ -156,7 +156,7 @@ export function SupportWidget() {
   const projectId = projectOnPage || linkedProject || selectedProject;
   const scope = projectId || "public";
   const [open, setOpen] = useState(false);
-  const [showNudge, setShowNudge] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
   const [ticketError, setTicketError] = useState("");
   const [ticketContext, setTicketContext] = useState<{ conversation: string; projectId?: string } | null>(null);
@@ -340,20 +340,6 @@ export function SupportWidget() {
     };
   }, [scope, projectId, credentialGuardActive]);
 
-  useEffect(() => {
-    if (!dashboardPage || open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY))
-      return;
-    const timer = window.setTimeout(() => {
-      if (document.visibilityState === "visible") setShowNudge(true);
-    }, 15000);
-    return () => window.clearTimeout(timer);
-  }, [dashboardPage, open, messages.length]);
-
-  function dismissNudge() {
-    sessionStorage.setItem(NUDGE_KEY, "1");
-    setShowNudge(false);
-  }
-
   async function openProjectActions(
     initialAction?: "destination.update",
     suggestion = false,
@@ -414,7 +400,6 @@ export function SupportWidget() {
   }
 
   function openSupport() {
-    dismissNudge();
     setOpen(true);
   }
 
@@ -648,7 +633,11 @@ export function SupportWidget() {
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const message = question.trim();
+    await sendQuestion(question);
+  }
+
+  async function sendQuestion(value: string) {
+    const message = value.trim();
     if (
       busy ||
       savedProjectStatus !== "ready" ||
@@ -859,40 +848,18 @@ export function SupportWidget() {
 
   return (
     <div className="hs-support" data-scope={scope} ref={widgetRef}>
-      {dashboardPage && !open && showNudge && (
-        <div
-          className="hs-support-nudge"
-          role="status"
-          aria-label="Support suggestion"
-        >
-          <button
-            type="button"
-            className="hs-support-nudge-dismiss"
-            aria-label="Dismiss support suggestion"
-            onClick={dismissNudge}
-          >
-            <X size={15} />
-          </button>
-          <p>Do you need help?</p>
-          <button
-            type="button"
-            className="hs-support-nudge-action"
-            onClick={openSupport}
-          >
-            Chat with support →
-          </button>
-        </div>
-      )}
       {open && (
         <section
           className="hs-support-panel"
+          data-expanded={expanded}
+          id="hs-support-panel"
           role="dialog"
           aria-label="Hookstride Support"
         >
           <header className="hs-support-header">
             <div>
               <strong>Hookstride Support</strong>
-              <span>Answers and human support</span>
+              <span>AI and human support</span>
             </div>
             <div className="hs-support-header-actions">
               {humanTicket === null && !showTicket && !showDestination && !showActions && (
@@ -916,7 +883,7 @@ export function SupportWidget() {
                   }
                 >
                   <History size={15} aria-hidden="true" />
-                  <span>{showHistory ? "Back" : "History"}</span>
+                  <span className="hs-support-sr-only">{showHistory ? "Back" : "History"}</span>
                 </button>
               )}
               {humanTicket === null && !showTicket &&
@@ -932,7 +899,7 @@ export function SupportWidget() {
                     title="Start a new conversation"
                   >
                     <Plus size={15} aria-hidden="true" />
-                    <span>New chat</span>
+                    <span className="hs-support-sr-only">New chat</span>
                   </button>
                 )}
               {humanTicket === null && !showTicket &&
@@ -949,6 +916,9 @@ export function SupportWidget() {
                     <Trash2 size={15} aria-hidden="true" />
                   </button>
                 )}
+              <button type="button" onClick={() => setExpanded((value) => !value)} aria-label={expanded ? "Restore support size" : "Expand support"} title={expanded ? "Restore size" : "Expand"}>
+                {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1142,12 +1112,13 @@ export function SupportWidget() {
               <div className="hs-support-messages" aria-live="polite">
                 {messages.length === 0 && (
                   <div className="hs-support-empty">
-                    <HelpCircle size={24} aria-hidden="true" />
                     <h3>How can we help?</h3>
-                    <p>
-                      Ask about incoming webhooks, destinations, delivery
-                      failures, integrations or billing.
-                    </p>
+                    <p className="hs-support-welcome">Hi! I can help with Hookstride, troubleshooting, billing, and connecting you with our team.</p>
+                    <div className="hs-support-suggestions" aria-label="Suggested questions">
+                      {["How do I get started?", "Why did my webhook fail?", "How does pricing work?", "Which integrations are supported?"].map((prompt) => (
+                        <button type="button" key={prompt} disabled={busy || savedProjectStatus !== "ready" || Boolean(question.trim())} onClick={() => void sendQuestion(prompt)}>{prompt}</button>
+                      ))}
+                    </div>
                     <p className="hs-support-private-note">
                       Never share API keys, signing secrets or recovery codes.
                     </p>
@@ -1283,7 +1254,7 @@ export function SupportWidget() {
                   rows={2}
                   maxLength={1200}
                   disabled={savedProjectStatus !== "ready"}
-                  placeholder="Ask a question…"
+                  placeholder="Ask anything…"
                   onChange={(e) => setQuestion(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
@@ -1330,6 +1301,7 @@ export function SupportWidget() {
                   Talk to a human
                 </button>
               </div>
+              <p className="hs-support-disclaimer">AI can make mistakes. Contact our team when needed.</p>
             </>
           )}
         </section>
@@ -1337,7 +1309,9 @@ export function SupportWidget() {
       <button
         type="button"
         className="hs-support-toggle"
-        aria-label="Open Hookstride Support"
+        aria-label={open ? "Close Hookstride Support" : "Open Hookstride Support"}
+        aria-haspopup="dialog"
+        aria-controls={open ? "hs-support-panel" : undefined}
         aria-expanded={open}
         onClick={() => {
           if (open) {
@@ -1346,7 +1320,7 @@ export function SupportWidget() {
         }}
       >
         {open ? <X size={19} /> : <MessageCircle size={19} />}
-        <span>{open ? "Close" : "Support"}</span>
+        <span className="hs-support-sr-only">{open ? "Close" : "Support"}</span>
         {!open && unreadSupport > 0 && <span aria-label={unreadSupport + " tickets with new replies"} className="hs-support-unread">{unreadSupport > 99 ? "99+" : unreadSupport}</span>}
       </button>
     </div>
