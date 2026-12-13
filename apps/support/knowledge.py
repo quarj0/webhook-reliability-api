@@ -88,22 +88,24 @@ def _catalog(path, revision):
     return sections
 
 
-def _topics(question):
+def _topics(question, *, runtime=None):
     text = question.casefold()
     if re.search(
         r"\b(?:fail(?:ed)?|failure|errors?|broken|troubleshoot|timeout|billing|refunds?|pricing|"
         r"cost|limits?|retries|retry|unavailable|not working|doesn.t work|replay|quota)\b", text,
     ):
         return []
-    if re.search(r"\b(?:node(?:js)?|express(?:js)?)\b", text) and re.search(
+    if re.search(r"\b(?:node(?:\.?js)?|express(?:\.?js)?)\b", runtime or text) and re.search(
         r"\b(?:outgoing|publish|sending|send|code example)\b", text
     ) and not re.search(r"\b(?:receive|incoming|sender|provider)\b", text):
         return [NODE, "Sending events, delivery attempts and activity"]
+    if re.search(r"\b(?:paystack|stripe|github|custom json)\b", text):
+        # A named provider is more specific evidence than the broad store topic.
+        # Supply the setup guide as additional context, not as a substitute.
+        return ["Incoming connections and provider verification",
+                "Supported native providers and delivery formatting", SETUP]
     if re.search(r"\b(?:e-?commerce|online store|shopping cart|fulfil+ment)\b", text):
         return [STORE, SETUP]
-    if re.search(r"\b(?:paystack|stripe|github|custom json)\b", text):
-        return ["Incoming connections and provider verification",
-                "Supported native providers and delivery formatting"]
     if re.search(r"\b(?:integrations?|providers?|senders?)\b", text) and re.search(
         r"\b(?:which|what|list|available|supports?|supported)\b", text
     ):
@@ -120,11 +122,11 @@ def reviewed_reply(sources):
     return None
 
 
-def retrieve(question, *, limit=4):
+def retrieve(question, *, limit=4, runtime=None):
     terms = _words(question)
     if not terms:
         return []
-    topics = _topics(question)
+    topics = _topics(question, runtime=runtime)
     # "ID" is two characters and deliberately absent from generic keyword
     # scoring. Give an explicit Project ID question its reviewed ID guidance
     # instead of the unrelated API-keys section.
