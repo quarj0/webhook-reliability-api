@@ -57,6 +57,9 @@ jobs:
         run: node --test tests/runtime/staging-billing-preview.test.mjs
       - name: Dashboard deployment retry and concurrent recovery regression
         run: node --test tests/runtime/dashboard-read-retry.test.mjs
+      - name: Delivery activity chart regressions
+        run: node --test tests/runtime/delivery-trend.test.mjs
+
       - name: Integrated frontend feature regressions
         run: |
           node --test \
