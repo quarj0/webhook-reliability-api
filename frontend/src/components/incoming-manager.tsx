@@ -1,4 +1,5 @@
 "use client";
+import { CopyIconButton } from "@/components/copy-icon-button";
 
 import toast from "react-hot-toast";
 import styles from "./incoming-connections.module.css";
@@ -192,14 +193,6 @@ export function IncomingManager({
     setCapacityLoading(false);
   }
 
-  async function copySourceId(id: string) {
-    try {
-      await navigator.clipboard.writeText(id);
-      toast.success("Source ID copied.");
-    } catch {
-      toast.error("Could not copy. Select the Source ID text manually.");
-    }
-  }
 
   function webhookURL(source: IncomingSource) {
     const origin =
@@ -571,6 +564,7 @@ export function IncomingManager({
             credentialKind === "source" && newSource && webhookURL(newSource)
               ? {
                   label: "Copy webhook URL",
+                  copyValue: webhookURL(newSource),
                   onClick: () => void copyWebhookURL(newSource),
                 }
               : undefined
@@ -732,14 +726,7 @@ export function IncomingManager({
                       <code className="select-all break-all font-mono text-xs">
                         {src.id}
                       </code>
-                      <button
-                        type="button"
-                        className="text-xs underline underline-offset-2"
-                        aria-label={`Copy Source ID for ${src.name}`}
-                        onClick={() => void copySourceId(src.id)}
-                      >
-                        Copy ID
-                      </button>
+                      <CopyIconButton value={src.id} label={`Copy Source ID for ${src.name}`}/>
                     </div>
                     <span className="muted text-xs">{src.routing}</span>
                   </td>
@@ -750,14 +737,7 @@ export function IncomingManager({
                         <code className="select-all break-all font-mono text-xs">
                           {webhookURL(src)}
                         </code>
-                        <button
-                          type="button"
-                          className="text-xs underline underline-offset-2"
-                          aria-label={`Copy webhook URL for ${src.name}`}
-                          onClick={() => void copyWebhookURL(src)}
-                        >
-                          Copy URL
-                        </button>
+                        <CopyIconButton value={webhookURL(src)} label={`Copy webhook URL for ${src.name}`}/>
                       </div>
                     ) : (
                       <span className="workspace-muted">

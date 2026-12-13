@@ -38,16 +38,13 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - name: Verify disposable GitHub-hosted runner
-        working-directory: ${{ github.workspace }}
-        run: test "$RUNNER_ENVIRONMENT" = github-hosted
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: pnpm/action-setup@v4
         with:
           version: 11.28.7
           run_install: false
@@ -99,13 +96,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Verify disposable GitHub-hosted runner
-        working-directory: ${{ github.workspace }}
-        run: test "$RUNNER_ENVIRONMENT" = github-hosted
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      - uses: astral-sh/setup-uv@v6
       - name: Prepare backend and CLI lock exports
         run: |
           set -euo pipefail

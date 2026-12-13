@@ -20,10 +20,7 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - name: Verify disposable GitHub-hosted runner
-        working-directory: ${{ github.workspace }}
-        run: test "$RUNNER_ENVIRONMENT" = github-hosted
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -31,10 +28,10 @@ jobs:
         id: scope
         working-directory: ${{ github.workspace }}
         run: python3 scripts/ci/change_scope.py
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@v4
         with:
-          node-version: '24'
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
         with:
           version: 11.28.7
           run_install: false

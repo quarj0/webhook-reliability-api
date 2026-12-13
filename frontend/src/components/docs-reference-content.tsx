@@ -1,3 +1,4 @@
+import { DocsCopyGlyph } from "@/components/docs-copy-glyph";
 import Link from "next/link";
 import catalog from "@/data/api-catalog.json";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
@@ -212,10 +213,8 @@ export async function ReferenceContent({
                           <button
                             type="button"
                             data-copy-snippet="true"
-                            className="mini-copy"
-                          >
-                            Copy
-                          </button>
+                            className="mini-copy docs-copy-icon"
+                           aria-label="Copy code"><DocsCopyGlyph /></button>
                         </div>
                         <pre className="snippet-preview" data-snippet="curl">
                           <code

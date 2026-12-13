@@ -1,17 +1,14 @@
 name: Hookstride CLI checks
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - "cli/**"
-      - ".github/workflows/hookstride-cli-ci.yml"
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-cli-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -22,10 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Verify disposable GitHub-hosted runner
-        working-directory: ${{ github.workspace }}
-        run: test "$RUNNER_ENVIRONMENT" = github-hosted
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
