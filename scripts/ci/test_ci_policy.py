@@ -112,9 +112,17 @@ class PolicyTests(unittest.TestCase):
                 "go_data_plane",
                 select([("M", path)], "refs/heads/feature/go", "push", self.config),
             )
-        self.assertIn(
+        self.assertNotIn(
             "go_data_plane",
             select([("M", "docs/example.md")], "refs/heads/backend-dev", "push", self.config),
+        )
+        self.assertIn(
+            "go_data_plane",
+            select([("M", "apps/controlplane/models.py")], "refs/heads/backend-dev", "push", self.config),
+        )
+        self.assertEqual(
+            select([("M", "sdk/python/client.py")], "refs/heads/backend-dev", "push", self.config),
+            {"sdk_python"},
         )
 
     def test_production_gate_rejected_when_missing(self):
