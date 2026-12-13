@@ -179,3 +179,49 @@ class DjangoEventAdmissionFenceTests(TransactionTestCase):
                     "ALTER TABLE webhooks_event ENABLE TRIGGER "
                     "hookstride_django_event_admission_guard"
                 )
+
+    def test_rekeyed_pending_insert_cannot_escape_deferred_freeze(self):
+        self.freeze()
+        with self.assertRaises(DatabaseError) as blocked:
+            with transaction.atomic():
+                event = self.legacy_event()
+                Event.objects.filter(pk=event.pk).update(id=uuid4())
+        self.assertEqual(blocked.exception.__cause__.sqlstate, "HSF01")
+        self.assertFalse(Event.objects.filter(endpoint=self.endpoint).exists())
+
+    def test_endpoint_cannot_reparent_pending_work_into_frozen_project(self):
+        other = self.destination(self.sibling, "other")
+        self.legacy_event(endpoint=other)
+        self.freeze()
+        with self.assertRaises(DatabaseError) as blocked:
+            with transaction.atomic():
+                Endpoint.objects.filter(pk=other.pk).update(project=self.project)
+        self.assertEqual(blocked.exception.__cause__.sqlstate, "HSF03")
+        other.refresh_from_db()
+        self.assertEqual(other.project_id, self.sibling.pk)
+
+    def test_disabled_endpoint_guard_blocks_freeze(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "ALTER TABLE webhooks_endpoint DISABLE TRIGGER hookstride_endpoint_scope_guard"
+            )
+        try:
+            with self.assertRaises(AdmissionFreezeConflict):
+                self.freeze()
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "ALTER TABLE webhooks_endpoint ENABLE TRIGGER hookstride_endpoint_scope_guard"
+                )
+
+    def test_rollback_refuses_frozen_scope_then_restores_guards_after_dry_run(self):
+        from importlib import import_module
+
+        migration = import_module("apps.webhooks.migrations.0017_django_event_admission_fence")
+        with transaction.atomic(), connection.schema_editor(atomic=False) as editor:
+            migration.remove_guard(Event._meta.apps, editor)
+            transaction.set_rollback(True)
+        self.freeze()
+        with self.assertRaisesRegex(RuntimeError, "while a project is frozen"):
+            with transaction.atomic(), connection.schema_editor(atomic=False) as editor:
+                migration.remove_guard(Event._meta.apps, editor)

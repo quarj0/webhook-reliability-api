@@ -3,6 +3,21 @@
 from django.db import migrations
 
 INSTALL = """
+-- Moving a destination silently moves all of its pending events without
+-- firing the event trigger. Signing material is also bound to project scope.
+CREATE FUNCTION hookstride_endpoint_scope_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.project_id IS DISTINCT FROM NEW.project_id THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSF03', MESSAGE = 'endpoint project is immutable';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER hookstride_endpoint_scope_guard
+BEFORE UPDATE ON webhooks_endpoint
+FOR EACH ROW EXECUTE FUNCTION hookstride_endpoint_scope_guard();
+
 CREATE FUNCTION hookstride_django_event_admission_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -10,7 +25,8 @@ DECLARE
 BEGIN
     IF TG_OP = 'UPDATE' THEN
         -- An existing pending or leased event may still finish or retry.
-        IF OLD.endpoint_id = NEW.endpoint_id AND OLD.status NOT IN ('delivered', 'failed') THEN
+        IF OLD.id = NEW.id AND OLD.endpoint_id = NEW.endpoint_id
+           AND OLD.status NOT IN ('delivered', 'failed') THEN
             RETURN NEW;
         END IF;
     END IF;
@@ -56,6 +72,7 @@ def install_guard(apps, schema_editor):
 def remove_guard(apps, schema_editor):
     if schema_editor.connection.vendor == "postgresql":
         schema_editor.execute("LOCK TABLE webhooks_event IN SHARE ROW EXCLUSIVE MODE")
+        schema_editor.execute("LOCK TABLE webhooks_endpoint IN SHARE ROW EXCLUSIVE MODE")
         schema_editor.execute("LOCK TABLE webhooks_project IN SHARE ROW EXCLUSIVE MODE")
     Project = apps.get_model("webhooks", "Project")
     if Project.objects.using(schema_editor.connection.alias).filter(
@@ -67,6 +84,8 @@ def remove_guard(apps, schema_editor):
             "DROP TRIGGER hookstride_django_event_admission_guard ON webhooks_event"
         )
         schema_editor.execute("DROP FUNCTION hookstride_django_event_admission_guard()")
+        schema_editor.execute("DROP TRIGGER hookstride_endpoint_scope_guard ON webhooks_endpoint")
+        schema_editor.execute("DROP FUNCTION hookstride_endpoint_scope_guard()")
 
 
 class Migration(migrations.Migration):

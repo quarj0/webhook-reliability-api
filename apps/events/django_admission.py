@@ -48,6 +48,7 @@ def freeze_django_admission(*, workspace_id, project_id, epoch: UUID):
         # if an operator removed or disabled the deployed database guard.
         cursor.execute("LOCK TABLE webhooks_usagemonthly IN ROW EXCLUSIVE MODE")
         cursor.execute("LOCK TABLE webhooks_event IN ROW EXCLUSIVE MODE")
+        cursor.execute("LOCK TABLE webhooks_endpoint IN ROW EXCLUSIVE MODE")
         cursor.execute("LOCK TABLE webhooks_project IN ROW EXCLUSIVE MODE")
         cursor.execute(
             """SELECT EXISTS (
@@ -61,6 +62,12 @@ def freeze_django_admission(*, workspace_id, project_id, epoch: UUID):
                    WHERE tgrelid = 'webhooks_project'::regclass
                      AND tgname = 'hookstride_django_admission_epoch_guard'
                      AND tgfoid = to_regprocedure('hookstride_django_admission_epoch_guard()')
+                     AND tgenabled IN ('O', 'A')
+               ) AND EXISTS (
+                   SELECT 1 FROM pg_trigger
+                   WHERE tgrelid = 'webhooks_endpoint'::regclass
+                     AND tgname = 'hookstride_endpoint_scope_guard'
+                     AND tgfoid = to_regprocedure('hookstride_endpoint_scope_guard()')
                      AND tgenabled IN ('O', 'A')
                ) AND EXISTS (
                    SELECT 1 FROM pg_trigger
