@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,6 +63,8 @@ func claimFixtureRole(t *testing.T, ctx context.Context, admin *pgxpool.Pool, na
 		exec("GRANT SELECT, INSERT, UPDATE ON hookstride_data.destination_circuits TO " + role)
 		exec("GRANT SELECT, INSERT, UPDATE ON hookstride_data.destination_dispatch_limits TO " + role)
 		exec("GRANT SELECT, INSERT, DELETE ON hookstride_data.destination_permits TO " + role)
+		exec("GRANT INSERT(project_id,last_sequence), UPDATE(last_sequence), SELECT(last_sequence,project_id) ON hookstride_data.recovery_notice_sequences TO " + role)
+		exec("GRANT INSERT(project_id,sequence,destination_id,generation,kind,event_id) ON hookstride_data.recovery_notices TO " + role)
 		exec("GRANT INSERT ON hookstride_data.delivery_attempts TO " + role)
 		exec("GRANT UPDATE (status) ON hookstride_data.events TO " + role)
 	}
@@ -96,6 +99,8 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, err := admin.Exec(end, `
+			DROP TRIGGER recovery_notice_sequences_delivery_login ON hookstride_data.recovery_notice_sequences;
+			DROP TRIGGER recovery_notices_delivery_login ON hookstride_data.recovery_notices;
 			DROP TRIGGER circuits_delivery_login ON hookstride_data.destination_circuits;
 			DROP TRIGGER dispatch_limits_delivery_login ON hookstride_data.destination_dispatch_limits;
 			DROP TRIGGER permits_delivery_login ON hookstride_data.destination_permits;
@@ -168,6 +173,10 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		for _, privilege := range []string{
 			"UPDATE (delivery_authority_login) ON hookstride_data.projects",
 			"INSERT (delivery_authority_login) ON hookstride_data.projects",
+			"DELETE ON hookstride_data.recovery_notices",
+			"UPDATE (kind) ON hookstride_data.recovery_notices",
+			"SELECT (event_id) ON hookstride_data.recovery_notices",
+			"UPDATE (project_id) ON hookstride_data.recovery_notice_sequences",
 			"TRUNCATE ON hookstride_data.destination_circuits",
 			"TRUNCATE ON hookstride_data.destination_dispatch_limits",
 			"TRUNCATE ON hookstride_data.destination_permits",
@@ -322,6 +331,10 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	if err != nil || next == nil || next.attempt != 2 {
 		t.Fatalf("lost retry state: %v", err)
 	}
+	if ok, err := previous.acquireCoordinatedPermit(ctx, tenant.project, *next, false); !ok || err != nil {
+		t.Fatalf("restricted fixed permit after rollback: ok=%v err=%v", ok, err)
+	}
+	result.destinationPermit = true
 	if ok, err := previous.finishDelivery(ctx, *next, result); !ok || err != nil {
 		t.Fatalf("finish: ok=%v err=%v", ok, err)
 	}
@@ -342,14 +355,20 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		t.Fatalf("worker unexpectedly has recovery notice access: %v", err)
 	}
 	signedID := seedDelivery(t, ctx, postgresStore{admin}, tenant)
+	var calls atomic.Int32
 	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if n > 1 && n <= circuitFailureThreshold+1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 8192))
 		mac := hmac.New(sha256.New, []byte("synthetic"))
 		mac.Write([]byte(r.Header.Get("X-Webhook-Timestamp") + "."))
 		mac.Write(raw)
 		var payload struct{ Sequence int }
 		if err != nil || json.Unmarshal(raw, &payload) != nil || payload.Sequence != 1 ||
-			r.Header.Get("X-Webhook-Id") != signedID || r.Header.Get("X-Webhook-Destination") != scope.destination ||
+			(n == 1 && r.Header.Get("X-Webhook-Id") != signedID) || r.Header.Get("X-Webhook-Destination") != scope.destination ||
 			!hmac.Equal([]byte(r.Header.Get("X-Webhook-Signature")), []byte("v1="+hex.EncodeToString(mac.Sum(nil)))) {
 			t.Error("invalid v2 payload, signature or scope")
 		}
@@ -365,7 +384,27 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		client: &http.Client{Transport: transport}, resolveTarget: resolve}
 	runClaim(t, ctx, worker, true)
 	checkAttempt(t, ctx, admin, signedID, 1, http.StatusNoContent, "delivered", "delivered")
+	worker.adaptiveDestination = false
+	worker.commissioned = true
+	var retryID string
+	for range circuitFailureThreshold {
+		retryID = seedDelivery(t, ctx, postgresStore{admin}, tenant)
+		runClaim(t, ctx, worker, true)
+		checkAttempt(t, ctx, admin, retryID, 1, http.StatusServiceUnavailable, "retry", "pending")
+		exec("UPDATE hookstride_data.delivery_outbox SET available_at=now()+interval '1 hour' WHERE event_id=$1", retryID)
+	}
+	makeDue(t, ctx, admin, retryID)
+	runClaim(t, ctx, worker, false)
+	exec("UPDATE hookstride_data.destination_circuits SET open_until=now()-interval '1 second' WHERE project_id=$1", tenant.project)
+	runClaim(t, ctx, worker, true)
+	checkAttempt(t, ctx, admin, retryID, 2, http.StatusNoContent, "delivered", "delivered")
+	var notices string
+	if err := admin.QueryRow(ctx, "SELECT string_agg(kind,',' ORDER BY sequence) FROM hookstride_data.recovery_notices WHERE project_id=$1", tenant.project).Scan(&notices); err != nil || notices != "circuit_opened,delivery_recovered" {
+		t.Fatalf("unexpected circuit notices %q: %v", notices, err)
+	}
 	for _, query := range []string{
+		"UPDATE hookstride_data.recovery_notice_sequences SET last_sequence=1 WHERE project_id=$1 AND $2::uuid IS NOT NULL",
+		"INSERT INTO hookstride_data.recovery_notices(project_id,sequence,destination_id,generation,kind) VALUES ($1,3,$2,3,'circuit_opened')",
 		"UPDATE hookstride_data.destination_circuits SET failures=1 WHERE project_id=$1 AND destination_id=$2",
 		"UPDATE hookstride_data.destination_dispatch_limits SET concurrency=1 WHERE project_id=$1 AND destination_id=$2",
 		"INSERT INTO hookstride_data.destination_permits(project_id,destination_id,lease_token,expires_at) VALUES ($1,$2,gen_random_uuid(),now())",

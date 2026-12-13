@@ -11,6 +11,12 @@ import (
 // All workers for the destination must use the same permit mode. Adaptive
 // workers lock a separate row rather than contending with intake's FOR SHARE.
 func (s postgresStore) acquireAdaptivePermit(ctx context.Context, project string, job deliveryJob) (bool,error) {
+	return s.acquireCoordinatedPermit(ctx, project, job, true)
+}
+
+// Commissioned workers have read-only destination configuration. Serialize
+// both modes on the dispatch row, without taking a configuration write lock.
+func (s postgresStore) acquireCoordinatedPermit(ctx context.Context, project string, job deliveryJob, adaptive bool) (bool, error) {
 	tx,err:=s.db.Begin(ctx)
 	if err!=nil {return false,err}
 	defer tx.Rollback(ctx)
@@ -28,6 +34,10 @@ func (s postgresStore) acquireAdaptivePermit(ctx context.Context, project string
 		JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(l.project_id,l.destination_id)
 		WHERE l.project_id=$1::uuid AND l.destination_id=$2::uuid AND d.active
 		FOR UPDATE OF l`,project,job.destination).Scan(&capacity,&generation,&blocked)
+	if !adaptive {
+		capacity = destinationConcurrency
+		blocked = false
+	}
 	if errors.Is(err,pgx.ErrNoRows) || (err==nil && blocked) {return false,nil}
 	if err!=nil {return false,err}
 	if _,err=tx.Exec(ctx,`

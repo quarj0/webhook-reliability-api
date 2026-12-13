@@ -28,6 +28,7 @@ type deliveryWorker struct {
 	circuit       bool
 	limitDestination bool
 	adaptiveDestination bool
+	commissioned bool
 	extendedRecovery bool
 	terminalNotices bool
 	observe       func(deliveryObservation)
@@ -103,6 +104,8 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
 		if w.adaptiveDestination {
 			allowed, err = w.store.acquireAdaptivePermit(gateCtx, w.target.scope.project, *job)
+		} else if w.commissioned {
+			allowed, err = w.store.acquireCoordinatedPermit(gateCtx, w.target.scope.project, *job, false)
 		} else {
 			allowed, err = w.store.acquireDestinationPermit(gateCtx, w.target.scope.project, *job)
 		}

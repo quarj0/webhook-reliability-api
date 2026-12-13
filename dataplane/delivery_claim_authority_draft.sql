@@ -41,6 +41,11 @@ BEGIN
             RAISE insufficient_privilege USING MESSAGE = 'Destination scope is immutable';
         END IF;
         target_project := CASE WHEN TG_OP = 'DELETE' THEN OLD.project_id ELSE NEW.project_id END;
+    ELSIF TG_TABLE_NAME IN ('recovery_notice_sequences','recovery_notices') THEN
+        IF TG_OP = 'UPDATE' AND OLD.project_id IS DISTINCT FROM NEW.project_id THEN
+            RAISE insufficient_privilege USING MESSAGE = 'Notice scope is immutable';
+        END IF;
+        target_project := NEW.project_id;
     ELSIF TG_TABLE_NAME = 'events' THEN
         target_project := OLD.project_id;
     ELSIF TG_TABLE_NAME = 'delivery_attempts' THEN
@@ -84,6 +89,14 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.check_delivery_claim_login() FROM PUBLIC;
+
+CREATE TRIGGER recovery_notice_sequences_delivery_login
+BEFORE INSERT OR UPDATE ON hookstride_data.recovery_notice_sequences
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
+
+CREATE TRIGGER recovery_notices_delivery_login
+BEFORE INSERT ON hookstride_data.recovery_notices
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
 
 CREATE TRIGGER circuits_delivery_login
 BEFORE INSERT OR UPDATE OR DELETE ON hookstride_data.destination_circuits
@@ -144,6 +157,10 @@ BEGIN
         SELECT 1 FROM pg_roles r WHERE r.oid IN (selected, old) AND (
             r.rolbypassrls OR r.rolcreatedb
             OR EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid)
+            OR has_table_privilege(r.oid, 'hookstride_data.recovery_notices', 'DELETE,TRUNCATE')
+            OR has_any_column_privilege(r.oid, 'hookstride_data.recovery_notices', 'UPDATE,SELECT')
+            OR has_table_privilege(r.oid, 'hookstride_data.recovery_notice_sequences', 'DELETE,TRUNCATE')
+            OR has_column_privilege(r.oid, 'hookstride_data.recovery_notice_sequences', 'project_id', 'UPDATE')
             OR has_table_privilege(r.oid, 'hookstride_data.destination_circuits', 'TRUNCATE')
             OR has_table_privilege(r.oid, 'hookstride_data.destination_dispatch_limits', 'TRUNCATE')
             OR has_table_privilege(r.oid, 'hookstride_data.destination_permits', 'TRUNCATE')
