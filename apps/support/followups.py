@@ -8,13 +8,21 @@ _THANKS = re.compile(r"(?:thank(?:s| you)(?: so much| very much| a lot)?|cheers|
 _ACK = re.compile(r"(?:ok(?:ay)?|got it|understood|noted|makes sense|all right|alright|cool)")
 _YES = re.compile(r"(?:y|yes|yeah|yep|yup|sure|please do|yes please|yes,? please do)")
 _NO = re.compile(r"(?:no|nope|nah|no thanks|no,? thank you|not now|no,? not now)")
+# A short language/framework declaration is a clarification, not a new
+# task. The newest declared runtime wins for example selection.
+_RUNTIME = re.compile(
+    r"(?:i (?:use|am using)|i'm using|we (?:use|are using)|we're using)"
+    r"\s+(express(?:\.js)?|node(?:\.js|js)?|javascript|typescript|"
+    r"nestjs|next\.js|python|php|django|laravel|fastapi|flask|go|golang|"
+    r"java|spring boot|ruby(?: on rails)?|rails|rust|c#|\.net|asp\.net)"
+    r"(?:\s+(?:as|for|on) (?:my|our|the) (?:backend|server))?"
+)
 _DEPENDENT = re.compile(
     r"(?:it|that|this) (?:still )?(?:doesn\x27t|does not|didn\x27t|did not|won\x27t) work"
     r"|(?:same|still the same)(?: error| issue| problem)?"
     r"|still (?:failing|not working)"
     r"|(?:ok(?:ay)?[, ]+)?(?:but )?i (?:don\x27t understand|am not getting you|am confused)"
     r"|(?:can you )?(?:simplify it|show me|show me the complete example|explain again)"
-    r"|(?:i (?:use|am using)|i'm using) (?:express|node(?:\.js)?|python|php|django|laravel)"
     r"|(?:how do i (?:start|test it)|where do i put (?:that|the) code|"
     r"what if my server goes offline)"
     r"|(?:what|and what) (?:next|now)"
@@ -28,6 +36,8 @@ def followup_kind(question):
     text = " ".join(question.casefold().replace("’", "'").split()).rstrip(".!?")
     if len(text) > 80:
         return None
+    if _RUNTIME.fullmatch(text):
+        return "dependent"
     for pattern, kind in (
         (_THANKS, "thanks"), (_ACK, "ack"), (_YES, "yes"), (_NO, "no"),
         (_DEPENDENT, "dependent"),
@@ -84,7 +94,14 @@ def contextual_answer(kind, previous, question=""):
         # newly stated runtime or request for code), but never older topics or
         # model-generated claims. This context is used only for public retrieval.
         topic = " ".join([topic, *reversed(clarifications), question])
-    references = retrieve(topic) if topic else []
+    runtime = None
+    for clarification in [question, *clarifications]:
+        normalized = " ".join(clarification.casefold().replace("’", "'").split()).rstrip(".!?")
+        match = _RUNTIME.fullmatch(normalized)
+        if match:
+            runtime = match.group(1)
+            break
+    references = retrieve(topic, runtime=runtime) if topic else []
     if references:
         return None, references
     if kind == "dependent":
