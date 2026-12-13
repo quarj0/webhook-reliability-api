@@ -1073,3 +1073,14 @@ test("API reference explains request throttling, allowance and recovery", async 
   await expect(errors.getByText(/reuse its original idempotency key/)).toBeVisible();
   await expect(errors.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
 });
+
+test("pricing links to platform limits without promising production configuration", async ({ page }) => {
+  await page.goto("/#pricing");
+  await page.getByRole("link", { name: "Read platform limits and delivery behavior" }).click();
+  await expect(page).toHaveURL(/\/docs\/platform-limits$/);
+  await expect(page.getByRole("heading", { name: "Platform limits and delivery behavior" })).toBeVisible();
+  await expect(page.getByText("256 KiB by default.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/not guaranteed limits for every deployment or project/)).toBeVisible();
+  await expect(page.getByText(/Delivery is asynchronous and at least once/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "service status", exact: true })).toBeVisible();
+});
