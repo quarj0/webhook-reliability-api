@@ -32,6 +32,7 @@ jobs:
       HOOKSTRIDE_LIVE_BACKEND_URL: https://api-dev.hookstride.com
     steps:
       - name: Verify disposable GitHub-hosted runner
+        working-directory: ${{ github.workspace }}
         run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@v4
         with:
