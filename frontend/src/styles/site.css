@@ -1113,3 +1113,24 @@ a:focus-visible {
     font-size: 11px;
   }
 }
+
+/* Public pricing resource limits. */
+#pricing .pricing-plan-limits {
+  margin: auto 0 4px;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.45;
+}
+/* Give all spare card height to the space above the limits. A second auto
+   margin on the CTA otherwise shares that space and staggers the dividers. */
+#pricing .pricing-grid .feature > .pricing-plan-limits + .text-link { margin-top: 0; }
+#pricing .pricing-plan-limits > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 3px 0;
+}
+#pricing .pricing-plan-limits dt { color: var(--muted); }
+#pricing .pricing-plan-limits dt::first-letter { text-transform: uppercase; }
+#pricing .pricing-plan-limits dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
