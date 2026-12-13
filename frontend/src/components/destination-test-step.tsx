@@ -212,7 +212,7 @@ export function DestinationTestStep({
           </h2>
           <p>
             Verify that your receiver accepts a signed request. A test uses one
-            event unit.
+            event from your allowance.
           </p>
         </div>
         <button
