@@ -2,7 +2,7 @@ name: Backend dev API + Docker Compose checks
 
 on:
   push:
-    branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr, feat/team-prepaid-period-renewal, fix/shared-usage-allowance, perf/delivery-latency]
+    branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr, feat/team-prepaid-period-renewal, fix/shared-usage-allowance, perf/delivery-latency, ci/github-hosted-validation-backend]
   workflow_dispatch:
     inputs:
       isolated_go_load:
@@ -219,7 +219,7 @@ jobs:
 
   docker:
     # Dev images run with a disposable rootless daemon on the CI-only runner.
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/ops/staging-ci-optimization' || github.ref == 'refs/heads/ops/staging-ghcr')
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/ops/staging-ci-optimization' || github.ref == 'refs/heads/ops/staging-ghcr' || github.ref == 'refs/heads/ci/github-hosted-validation-backend')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:

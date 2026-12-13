@@ -13,7 +13,7 @@ esac
 expected_event=push
 if [[ "$mode" == organization-ci ]]; then
   case "${GITHUB_REF:-}" in
-    refs/heads/backend-dev|refs/heads/fix/organization-lifecycle-20261211|refs/heads/fix/staging-ci-recovery-20261211|refs/heads/fix/organization-postgres-dynamic-port-20261211) ;;
+    refs/heads/backend-dev|refs/heads/fix/organization-lifecycle-20261211|refs/heads/fix/staging-ci-recovery-20261211|refs/heads/fix/organization-postgres-dynamic-port-20261211|refs/heads/ci/github-hosted-validation-backend) ;;
     *) echo "Refusing organization acceptance outside its trusted branches." >&2; exit 1 ;;
   esac
 fi
@@ -35,7 +35,7 @@ fi
 if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
    [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
       "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization &&
-      "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]] ||
+      "$GITHUB_REF" != refs/heads/ops/staging-ghcr && "$GITHUB_REF" != refs/heads/ci/github-hosted-validation-backend ]] ||
    [[ ( "$mode" == go-load || "$mode" == go-diagnostics ) && "$GITHUB_REF" != refs/heads/backend-dev ]] ||
    [[ "$mode" == go-delivery-load && "$GITHUB_REF" != refs/heads/backend-dev && "$GITHUB_REF" != refs/heads/perf/delivery-latency ]] ||
    [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/fix/go-staging-idle-projects && "$GITHUB_REF" != refs/heads/feature/go-dead-letter-bulk-replay && "$GITHUB_REF" != refs/heads/feature/go-destination-circuit-breaker && "$GITHUB_REF" != refs/heads/feature/go-conditional-routing && "$GITHUB_REF" != refs/heads/feature/go-payload-transformations && "$GITHUB_REF" != refs/heads/feature/go-durability-gates && "$GITHUB_REF" != refs/heads/feature/go-project-admission && "$GITHUB_REF" != refs/heads/feature/go-shared-fairness && "$GITHUB_REF" != refs/heads/feature/go-reliability-hardening && "$GITHUB_REF" != refs/heads/feature/go-open-loop-validation && "$GITHUB_REF" != refs/heads/feature/go-delivery-hardening-tests && "$GITHUB_REF" != refs/heads/feature/go-delivery-timing-hardening && "$GITHUB_REF" != refs/heads/feature/go-seven-project-capacity && "$GITHUB_REF" != refs/heads/feature/go-adaptive-destination && "$GITHUB_REF" != refs/heads/feature/go-recovery-replay-hardening && "$GITHUB_REF" != refs/heads/feature/go-extended-outage-recovery && "$GITHUB_REF" != refs/heads/feature/go-destination-recovery-health && "$GITHUB_REF" != refs/heads/feature/go-workspace-budget-foundation && "$GITHUB_REF" != refs/heads/feature/go-recovery-notice-feed && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
@@ -421,7 +421,7 @@ case "$mode" in
     docker -H "$DOCKER_HOST" stop --time 2 "$hook_worker" >/dev/null
     docker -H "$DOCKER_HOST" rm "$hook_worker" >/dev/null
     hook_worker=""
-    if [[ "${HOOKSTRIDE_STAGE_GHCR_ENABLED:-false}" == true || "$GITHUB_REF" == refs/heads/ops/staging-ghcr ]]; then
+    if [[ "${HOOKSTRIDE_STAGE_GHCR_ENABLED:-false}" == true || "$GITHUB_REF" == refs/heads/ops/staging-ghcr || "$GITHUB_REF" == refs/heads/ci/github-hosted-validation-backend ]]; then
       bash scripts/ci/staging-images.sh
     fi
     ;;

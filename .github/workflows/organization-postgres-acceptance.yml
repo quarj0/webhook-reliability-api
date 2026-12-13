@@ -5,6 +5,7 @@ on:
       - fix/organization-lifecycle-20261211
       - fix/staging-ci-recovery-20261211
       - fix/organization-postgres-dynamic-port-20261211
+      - ci/github-hosted-validation-backend
   workflow_call:
 permissions:
   contents: read
@@ -19,7 +20,8 @@ jobs:
       (github.ref == 'refs/heads/backend-dev' ||
        github.ref == 'refs/heads/fix/organization-lifecycle-20261211' ||
        github.ref == 'refs/heads/fix/staging-ci-recovery-20261211' ||
-       github.ref == 'refs/heads/fix/organization-postgres-dynamic-port-20261211')
+       github.ref == 'refs/heads/fix/organization-postgres-dynamic-port-20261211' ||
+       github.ref == 'refs/heads/ci/github-hosted-validation-backend')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
