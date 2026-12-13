@@ -5,15 +5,16 @@ Admission credential lookups and event history reads share the reader pool.
 Introduce a candidate process-start configuration:
 HOOKSTRIDE_GO_AUTH_POOL_MAX_CONNS=2 with existing project/shared admission
 enabled. This splits the four existing reader connections into two admission
-and two general-reader connections; the overall maximum remains 18 per API
+and two history connections; the overall maximum remains 18 per API
 process. Zero or unset preserves the existing deployment. Values 1 through 3
 are allowed with admission enabled. Invalid values fail startup.
 
-Only admission credential lookups use the dedicated pool. Transaction-time
-authorization, history authorization, managed ingress, preview and metrics
+Admission credential lookups, managed inbound configuration reads and payload
+preview authorization use the ingress pool. Transaction-time
+authorization, history authorization and metrics
 queries retain their current behavior. No credential caching or extra DB
 privileges. Both pools connect to the same DSN. A regression exhausts the
-auth pool, verifies timeout and checks scoped event-history HTTP reads.
+ingress and writer pools, verifies timeout and checks scoped history and stats HTTP reads.
 The readiness probe continues checking the writer and general-reader pools;
 auth pool exhaustion alone must not make healthy history unavailable.
 
