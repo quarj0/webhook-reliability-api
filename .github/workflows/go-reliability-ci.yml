@@ -11,17 +11,11 @@ concurrency:
 jobs:
   reliability:
     if: github.repository == 'quarj0/webhook-reliability-api' && github.ref_type == 'branch' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - name: Verify separate CI runner user
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo "::error::CI runner cannot have sudo or Docker-group privileges."
-            exit 1
-          fi
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -41,23 +35,13 @@ jobs:
           bash scripts/ci/rootless-docker.sh go-ci-reliability
 
   open-loop-capacity:
-    # Same capacity gates, in a disposable network namespace. Serialize on this
-    # runner pool so two open-loop generators do not compete for the same CPU.
+    # Each hosted job has a separate VM and disposable network namespace.
     if: github.repository == 'quarj0/webhook-reliability-api' && github.ref_type == 'branch' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    concurrency:
-      group: hookstride-private-open-loop-capacity
-      cancel-in-progress: false
     steps:
-      - name: Verify separate CI runner user
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo "::error::CI runner cannot have sudo or Docker-group privileges."
-            exit 1
-          fi
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false

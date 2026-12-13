@@ -41,8 +41,11 @@ def test_restore_both_pre_erasure_snapshots(settings):
     # the fixed-port guard on the GitHub-hosted service-container lane.
     if os.getenv("DOCKER_HOST"):
         socket = os.environ["DOCKER_HOST"]
-        assert re.fullmatch(r"unix:///tmp/hsd\.[A-Za-z0-9]+/run/docker\.sock", socket)
-        assert socket == f'unix://{os.environ["XDG_RUNTIME_DIR"]}/docker.sock'
+        if os.getenv("RUNNER_ENVIRONMENT") == "github-hosted":
+            assert socket == "unix:///var/run/docker.sock"
+        else:
+            assert re.fullmatch(r"unix:///tmp/hsd\.[A-Za-z0-9]+/run/docker\.sock", socket)
+            assert socket == f'unix://{os.environ["XDG_RUNTIME_DIR"]}/docker.sock'
         assert source.port is not None and 1 <= source.port <= 65535
         binding = subprocess.check_output(
             ["docker", "-H", socket, "port", container, "5432/tcp"],

@@ -27,6 +27,13 @@ class PolicyTests(unittest.TestCase):
     def test_real_workflows(self):
         self.assertEqual(validate(self.workflows, self.config), [])
 
+    def test_persistent_ci_runner_rejected(self):
+        mutated = dict(self.workflows)
+        mutated["frontend-ci.yml"] = mutated["frontend-ci.yml"].replace(
+            "runs-on: ubuntu-24.04", "runs-on: [self-hosted, Linux, X64]"
+        )
+        self.assertTrue(validate(mutated, self.config))
+
     def test_duplicate_trigger_rejected(self):
         mutated = dict(self.workflows)
         mutated["frontend-ci.yml"] = mutated["frontend-ci.yml"].replace(

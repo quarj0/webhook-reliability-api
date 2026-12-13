@@ -14,16 +14,11 @@ concurrency:
 jobs:
   package:
     if: github.repository == 'quarj0/webhook-reliability-api'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Verify isolated runner
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = gha-hookstride-ci
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            exit 1
-          fi
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
