@@ -248,10 +248,7 @@ def changed_files():
     before = event.get("before", "")
     if not isinstance(before, str) or not re.fullmatch(r"[a-f0-9]{40}", before):
         raise ValueError("Missing push base")
-    if ref in INTEGRATION_REFS:
-        base = verified_ci_base(ref, before)
-    else:
-        base = feature_diff_base(ref)
+    base = verified_ci_base(ref, before) if ref in INTEGRATION_REFS else feature_diff_base(ref)
     changes = diff_paths(base)
     # Retain the actual push delta as well as all unvalidated accumulated
     # changes, so a revert or a failed earlier push cannot hide work.
