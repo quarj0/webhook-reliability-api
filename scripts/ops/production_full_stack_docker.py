@@ -70,7 +70,9 @@ def _config(obj):
 def _labels(old, revision):
     labels = dict(old["Config"]["Labels"])
     labels.update({"traefik.enable": "false", MANAGED: "true",
-                   "org.opencontainers.image.revision": revision})
+                   "org.opencontainers.image.revision": revision,
+                   "org.opencontainers.image.source":
+                       "https://github.com/quarj0/webhook-reliability-api"})
     return labels
 
 

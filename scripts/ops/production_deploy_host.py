@@ -57,6 +57,8 @@ class ProductionHost(ShadowHost):
         return self.journal.with_name(f"managed-rollout-{outcome}-{slot}")
 
     def reconcile(self, *, apply):
+        if os.path.lexists(HOST_HOME / "pending-full-stack-rollout.json"):
+            raise RuntimeError("Full-stack journal requires coordinated recovery")
         if not os.path.lexists(self.journal):
             return None
         if not apply:
