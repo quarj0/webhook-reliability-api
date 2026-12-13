@@ -120,16 +120,20 @@ def _rehearse_one(project, image, folder, api, gateway, old, socket, image_id,
 
         def validate_prepared(self, spec):
             self.validate_recovery(spec)
-            return self.verify_restored(spec)
+            wait(lambda: self.verify_restored(spec))
+            return True
 
         def ensure_stopped(self, role, identity):
+            print("Disposable drain: " + role, flush=True)
             engine.stop(role, identity)
+            print("Disposable drain complete: " + role, flush=True)
             if role == "worker":
                 self.queued = task_id(api)
 
         def healthy(self, role, identity):
             running = engine.containers(role)
-            if [obj["Id"] for obj in running] != [identity]:
+            if ([obj["Id"] for obj in running] != [identity]
+                    or not engine.term_ready(identity)):
                 return False
             if role == "worker":
                 obj = engine.inspect(identity)
@@ -146,6 +150,7 @@ def _rehearse_one(project, image, folder, api, gateway, old, socket, image_id,
             return True
 
         def ensure_running(self, role, identity, peer):
+            print("Disposable start: " + role, flush=True)
             engine.start(role, identity, peer)
             wait(lambda: self.healthy(role, identity))
             if role == "worker" and self.queued:

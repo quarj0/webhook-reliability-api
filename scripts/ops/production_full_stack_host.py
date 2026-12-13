@@ -261,7 +261,8 @@ class FullStackHost:
 
     def _healthy(self, role, identity):
         obj = self.engine.inspect(identity)
-        if obj["State"]["Running"] is not True or _exact_service(role) != identity:
+        if (obj["State"]["Running"] is not True or _exact_service(role) != identity
+                or not self.engine.term_ready(identity)):
             return False
         if role == "worker":
             networks = obj["NetworkSettings"]["Networks"]

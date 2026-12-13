@@ -11,6 +11,8 @@ import os
 import re
 import socket
 import stat
+import subprocess
+import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -21,6 +23,14 @@ ID = re.compile(r"[0-9a-f]{64}")
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
 MANAGED = "io.hookstride.full-stack-rollout"
 ROLES = frozenset({"worker", "beat", "delivery-recovery"})
+TERM_PROBE = (
+    "from pathlib import Path; "
+    "fields=dict(line.split(\":\",1) for line in "
+    "Path(\"/proc/1/status\").read_text().splitlines() if \":\" in line); "
+    "raise SystemExit(not (int(fields[\"SigCgt\"],16)&(1<<14)) "
+    "or bool(int(fields[\"SigIgn\"],16)&(1<<14)))"
+)
+
 
 
 def require(condition, message):
@@ -251,5 +261,29 @@ class DockerEngine:
         require_stopped_peer(self, role, identity)
         self.request("POST", "/containers/" + identity + "/start", expected=(204,))
 
+    def term_ready(self, identity):
+        require(ID.fullmatch(identity), "Invalid drain identity")
+        result = subprocess.run(
+            ["docker", "--host", "unix://" + self.socket_path, "exec", identity,
+             "python", "-B", "-c", TERM_PROBE],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": os.environ.get("HOME", "/root")},
+        )
+        return result.returncode == 0
+
     def stop(self, role, identity):
-        graceful_stop(self, role, identity)
+        require(role in ROLES and ID.fullmatch(identity), "Invalid drain target")
+        obj = self.inspect(identity)
+        marker = self.signal_dir / identity if self.signal_dir is not None else None
+        if obj["State"]["Running"] and (marker is None or not marker.exists()):
+            # PID 1 ignores an unhandled TERM. Do not fence or send a signal
+            # until the application has installed its own graceful handler.
+            deadline = time.monotonic() + 30
+            while not self.term_ready(identity):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Graceful shutdown handler unavailable: " + role)
+                time.sleep(1)
+        try:
+            graceful_stop(self, role, identity)
+        except (ValueError, RuntimeError, TimeoutError) as exc:
+            raise type(exc)(role + ": " + str(exc)) from None
