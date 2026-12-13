@@ -103,10 +103,47 @@ def diff_paths(base):
     return list(zip(fields[0:-1:2], fields[1:-1:2], strict=True))
 
 
+def merge_bases(remote):
+    return subprocess.check_output(
+        ["git", "merge-base", "--all", "HEAD", remote], text=True
+    ).split()
+
+
+def feature_diff_base(ref):
+    """Use the closest unambiguous integration ancestor for feature pushes.
+
+    Keep the production baseline for long-lived branches and release candidates.
+    Never use a moving branch tip directly: unmerged target changes are not
+    feature changes. Incomparable or ambiguous ancestors fall back to main.
+    """
+    main = merge_bases("refs/remotes/origin/main")
+    if len(main) != 1:
+        raise ValueError("Ambiguous production merge base")
+    if (
+        not ref.startswith("refs/heads/")
+        or ref in FULL_BRANCHES
+        or ref.startswith(("refs/heads/release/", "refs/heads/ops/", "refs/heads/qa/"))
+    ):
+        return main[0]
+    candidates = main[:]
+    for name in ("backend-dev", "frontend-dev"):
+        remote = "refs/remotes/origin/" + name
+        if subprocess.run(
+            ["git", "show-ref", "--verify", "--quiet", remote], check=False
+        ).returncode:
+            return main[0]
+        bases = merge_bases(remote)
+        if len(bases) != 1:
+            return main[0]
+        candidates.extend(bases)
+    independent = subprocess.check_output(
+        ["git", "merge-base", "--independent", *dict.fromkeys(candidates)], text=True
+    ).split()
+    return independent[0] if len(independent) == 1 else main[0]
+
+
 def changed_files():
-    base = subprocess.check_output(
-        ["git", "merge-base", "HEAD", "refs/remotes/origin/main"], text=True
-    ).strip()
+    base = feature_diff_base(os.environ.get("GITHUB_REF", ""))
     changes = diff_paths(base)
     # A revert can disappear from the cumulative diff against main. Include
     # the actual push delta too, and fall back to full CI if it is unavailable.
