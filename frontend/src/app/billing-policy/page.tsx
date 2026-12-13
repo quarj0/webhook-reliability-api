@@ -235,6 +235,18 @@ export default function BillingPolicyPage() {
           substitute for requesting an eligible refund.
         </p>
       </LegalSection>
+      <LegalSection title="Frequently asked billing questions">
+        <dl>
+          <dt><strong>How do I find my current allowance?</strong></dt>
+          <dd>Open Billing or Usage for your selected project. Use the balance and applicable metering period shown there, rather than calculating an entitlement from the public pricing table.</dd>
+          <dt><strong>Does a limit rejection mean I have been charged?</strong></dt>
+          <dd>No payment is implied by an intake rejection. Check the returned error and your remaining allowance or credits before submitting again. There are no automatic postpaid overage charges.</dd>
+          <dt><strong>What if I close Paystack or return without completing payment?</strong></dt>
+          <dd>Returning to Billing does not confirm a charge. Check payment history and verify any outstanding payment reference before attempting another purchase. If a debit remains unresolved, contact billing support.</dd>
+          <dt><strong>Will a new price change my existing purchase?</strong></dt>
+          <dd>No. Confirm the exact settlement amount and terms shown at checkout for each new purchase. A displayed estimate or proposed offer is not a confirmed charge.</dd>
+        </dl>
+      </LegalSection>
       <LegalSection title="11. Changes to this policy">
         <p>
           We may change this policy for new purchases by publishing an updated
