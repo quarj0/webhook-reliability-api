@@ -113,7 +113,7 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 	if capacityTest {projectCount,highCount=7,5}
 	tenants:=make([]testTenant,projectCount)
 	for i:=range tenants {tenants[i]=seedTenant(t,ctx,pool,seconds*100+1200)}
-	admission := newProjectAdmission(4,32,(postgresStore{reader}).resolveAdmissionProject)
+	admission := newRuntimeAdmission(postgresStore{reader}, authWait)
 	admission.fair = &fairWriter{capacity:12,maxWaiting:32}
 	admission.enableBoundedLocalWait()
 	admission.rateRetryAfter = "1"
@@ -136,11 +136,6 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 	if capacityTest {
 		admission.rate=newGroupedProjectRate(postgresStore{writer},spacing,burst).take
 	}
-	if authWait {
-		// Retain the default 8 active slots, 2 active per key and
-		// existing project/rate limits. Only absorb short credential bursts.
-		admission.enableBoundedAuthWait(250*time.Millisecond, 8, 4)
-	}
 	var busyMu sync.Mutex
 	busyStages := map[string]int{}
 	admission.observeBusy = func(stage string) {
@@ -148,7 +143,10 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 		defer busyMu.Unlock()
 		busyStages[stage]++
 	}
-	server := httptest.NewServer(api{writes:newGroupedIntake(postgresStore{writer}),reads:postgresStore{reader},admission:admission}.routes())
+	store := &openLoopStore{ingressStore: newGroupedIntake(postgresStore{writer})}
+	store.observe(admission)
+	defer store.report(t, reader, writer)
+	server := httptest.NewServer(api{writes:store,reads:postgresStore{reader},admission:admission}.routes())
 	defer server.Close()
 	client := server.Client()
 	client.Timeout = 6*time.Second

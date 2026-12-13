@@ -93,8 +93,13 @@ def validate(workflows, config):
         if group:
             groups.add(group[1])
         routed = job(ci, name)
+        route = "needs: test"
+        if name == "validate-go-data-plane":
+            route = "needs: [test, frontend, cross-stack]"
+            if "!cancelled() && needs.test.result == 'success' &&" not in routed:
+                errors.append("Go validation must run after skipped or failed browser jobs")
         if (
-            "needs: test" not in routed
+            route not in routed
             or f"needs.test.outputs.{output} == 'true'" not in routed
             or f"uses: ./.github/workflows/{file}" not in routed
         ):
