@@ -1,0 +1,74 @@
+name: Pre-merge Python dependency audit
+on:
+  pull_request:
+    branches: [main, backend-dev]
+    paths:
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - 'cli/uv.lock'
+      - 'cli/pyproject.toml'
+      - 'scripts/ci/retry_python_dependency_audit.py'
+      - '.github/workflows/premerge-python-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit-python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - name: Validate dependency locks
+        run: |
+          uv python install 3.14.6
+          uv lock --check
+          (cd cli && uv lock --check)
+      - name: Prepare backend and CLI lock exports
+        run: |
+          set -euo pipefail
+          reports="$RUNNER_TEMP/hookstride-security-python-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$reports"
+          uv python install 3.14.6
+          uv export --frozen --all-groups --format requirements-txt --no-emit-project --no-hashes -o "$reports/backend-requirements.txt"
+          (cd cli && uv export --frozen --all-groups --format requirements-txt --no-emit-project --no-hashes -o "$reports/cli-requirements.txt")
+      - name: Check Python advisory database
+        run: |
+          set -euo pipefail
+          reports="$RUNNER_TEMP/hookstride-security-python-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          backend_code=0
+          cli_code=0
+          python3 scripts/ci/retry_python_dependency_audit.py "$reports" backend || backend_code=$?
+          python3 scripts/ci/retry_python_dependency_audit.py "$reports" cli || cli_code=$?
+          python3 - "$reports" "$backend_code" "$cli_code" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          reports = pathlib.Path(sys.argv[1])
+          failed = False
+          for name, code in zip(("backend", "cli"), sys.argv[2:], strict=True):
+              failed |= int(code) != 0
+              try:
+                  data = json.loads((reports / f"{name}.json").read_text())
+                  dependencies = data["dependencies"]
+                  if not isinstance(dependencies, list) or not dependencies:
+                      raise ValueError("Missing dependency results")
+              except (OSError, ValueError, KeyError, TypeError) as exc:
+                  print(f"AUDIT_ERROR {name}: {exc}")
+                  failed = True
+                  continue
+              affected = [dep for dep in dependencies if dep.get("vulns")]
+              skipped = [dep for dep in dependencies if "skip_reason" in dep]
+              print(f"PYTHON_AUDIT {name} checked={len(dependencies)} vulnerable={len(affected)} skipped={len(skipped)}")
+              for dep in affected:
+                  print("VULN", json.dumps({
+                      "ecosystem": name, "name": dep.get("name"), "version": dep.get("version"),
+                      "vulns": dep.get("vulns"),
+                  }))
+              for dep in skipped:
+                  print("AUDIT_SKIPPED", json.dumps(dep))
+              failed |= bool(affected or skipped)
+          sys.exit(int(failed))
+          PY
