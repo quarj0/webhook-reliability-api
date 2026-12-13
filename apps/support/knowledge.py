@@ -122,6 +122,22 @@ def reviewed_reply(sources):
     return None
 
 
+def direct_reviewed_reply(sources, question):
+    """Do not substitute broad onboarding prose for a specific technical task."""
+    guide = reviewed_reply(sources)
+    if not guide:
+        return None
+    title = sources[0]["title"]
+    if title in (STORE, SETUP) and re.search(
+        r"\b(?:send|sending|publish|receive|receiving|verify|verification|"
+        r"signature|signatures|code|example|payload|handler|endpoint|"
+        r"route|routing|configure|configuration)\b",
+        question, re.I,
+    ):
+        return None
+    return guide
+
+
 def retrieve(question, *, limit=4, runtime=None):
     terms = _words(question)
     if not terms:
