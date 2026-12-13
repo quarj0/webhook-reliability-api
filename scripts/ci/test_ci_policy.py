@@ -11,7 +11,9 @@ from ci_extra_scope import select
 class PolicyTests(unittest.TestCase):
     def setUp(self):
         self.config = json.loads(Path(__file__).with_name("ci_policy.json").read_text())
-        self.workflows = {p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.yml")}
+        self.workflows = {
+            p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.y*ml")
+        }
 
     def test_helpers_support_system_python(self):
         for name in (
@@ -37,6 +39,31 @@ class PolicyTests(unittest.TestCase):
                 self.assertIn(before, mutated["ci.yml"])
                 mutated["ci.yml"] = mutated["ci.yml"].replace(before, after)
                 self.assertTrue(validate(mutated, self.config))
+
+    def test_persistent_ci_runner_rejected(self):
+        mutated = dict(self.workflows)
+        mutated["frontend-ci.yml"] = mutated["frontend-ci.yml"].replace(
+            "runs-on: ubuntu-24.04", "runs-on: [self-hosted, Linux, X64]"
+        )
+        self.assertTrue(validate(mutated, self.config))
+
+    def test_new_and_noncanonical_validation_cannot_use_persistent_runners(self):
+        for file in ("extra.yaml", "backend-dev-ci.yml", "check-production-domain.yml"):
+            for target in ("self-hosted", "[self-hosted, Linux]", "\n      - self-hosted"):
+                with self.subTest(file=file, target=target):
+                    changed = dict(self.workflows)
+                    changed[file] = changed.get(file, "jobs:") + (
+                        f"\n  added-validation:\n    runs-on: {target}\n"
+                    )
+                    self.assertTrue(validate(changed, self.config))
+
+    def test_hosted_preflight_runs_before_checkout_from_workspace(self):
+        for name in ("check-production-domain", "kubernetes-scaffold-ci",
+                     "live-dev-smoke", "nextjs-staging-backend-ci"):
+            before = self.workflows[name + ".yml"].split("uses: actions/checkout")[0]
+            self.assertIn("runs-on: ubuntu-24.04", before)
+            self.assertIn("working-directory: ${{ github.workspace }}", before)
+            self.assertIn('test "$RUNNER_ENVIRONMENT" = github-hosted', before)
 
     def test_duplicate_trigger_rejected(self):
         mutated = dict(self.workflows)
@@ -103,6 +130,14 @@ class PolicyTests(unittest.TestCase):
                     expected | extra,
                 )
 
+    def test_support_changes_do_not_select_independent_packages(self):
+        changes = [("M", "apps/support/human.py"), ("M", "ops/operator/public/desk.mjs")]
+        self.assertEqual(select(changes, "refs/heads/fix/support", "push", self.config), set())
+        self.assertEqual(
+            select([("M", "frontend/src/app/page.tsx")], "refs/heads/main", "push", self.config),
+            set(),
+        )
+
     def test_go_scope(self):
         if "go_data_plane" not in self.config["packages"]:
             self.skipTest("No Go data plane on this branch")
@@ -115,9 +150,20 @@ class PolicyTests(unittest.TestCase):
                 "go_data_plane",
                 select([("M", path)], "refs/heads/feature/go", "push", self.config),
             )
-        self.assertIn(
+        self.assertNotIn(
             "go_data_plane",
             select([("M", "docs/example.md")], "refs/heads/backend-dev", "push", self.config),
+        )
+        self.assertIn(
+            "go_data_plane",
+            select(
+                [("M", "apps/controlplane/models.py")],
+                "refs/heads/backend-dev", "push", self.config,
+            ),
+        )
+        self.assertEqual(
+            select([("M", "sdk/python/client.py")], "refs/heads/backend-dev", "push", self.config),
+            {"sdk_python"},
         )
 
     def test_production_gate_rejected_when_missing(self):

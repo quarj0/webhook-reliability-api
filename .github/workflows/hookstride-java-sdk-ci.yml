@@ -14,27 +14,34 @@ concurrency:
 jobs:
   package:
     if: github.repository == 'quarj0/webhook-reliability-api' && github.ref_type == 'branch' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         java: ["17", "21"]
     steps:
-      - name: Verify separate CI runner user
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo "::error::CI runner cannot have sudo or Docker-group privileges."
-            exit 1
-          fi
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Run packaging, transport and consumer checks in a disposable container
-        env:
-          SDK_JAVA_VERSION: ${{ matrix.java }}
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+          cache-dependency-path: sdk/java/pom.xml
+      - name: Run contract tests and package SDK on the disposable hosted VM
+        working-directory: sdk/java
         run: |
-          for script in rootless-docker sdk-native-container sdk-native-contracts; do bash -n "scripts/ci/$script.sh" || exit 1; done
-          bash scripts/ci/rootless-docker.sh sdk-native-check java "$SDK_JAVA_VERSION"
+          java -version
+          mvn --batch-mode --no-transfer-progress verify
+      - name: Compile and run an independent consumer of the packaged SDK
+        working-directory: sdk/java
+        run: |
+          set -euo pipefail
+          mvn --batch-mode --no-transfer-progress org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath -DincludeScope=runtime -Dmdep.outputFile=target/runtime-classpath
+          classpath="target/hookstride-java-0.1.0-SNAPSHOT.jar:$(cat target/runtime-classpath)"
+          javac --release 17 -encoding UTF-8 -cp "$classpath" -d target consumer/ConsumerSmoke.java
+          java -cp "$classpath:target" ConsumerSmoke
