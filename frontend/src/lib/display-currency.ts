@@ -76,3 +76,21 @@ export function parseDisplayRates(
     updatedAt: new Date(stamp).toISOString(),
   };
 }
+
+/** Convert a USD list price for display only; checkout does not use this feed. */
+export function displayUsdListPrice(
+  major: number, selected: DisplayCurrency, rates: DisplayRates | null,
+) {
+  if (major === 0) return { amount: 0, currency: selected, estimated: false };
+  if (selected === "USD" || !rates || rates.USD <= 0 || !Number.isFinite(rates.USD)) {
+    return { amount: major, currency: "USD", estimated: false };
+  }
+  const equivalent = (major / rates.USD) * (selected === "GHS" ? 1 : rates.EUR);
+  // Offer display is in minor units. Avoid falling below an exact half cent
+  // solely through binary floating-point division (e.g. 16.99 / 0.08).
+  const minor = Math.round((equivalent + Number.EPSILON * equivalent) * 100);
+  return Number.isSafeInteger(minor) && minor > 0
+    ? { amount: minor / 100, currency: selected, estimated: true }
+    : { amount: major, currency: "USD", estimated: false };
+}
+
