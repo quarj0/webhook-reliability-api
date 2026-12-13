@@ -136,6 +136,16 @@ jobs:
         if: steps.scope.outputs.backend_required == 'true'
         run: uv run pytest
 
+      - name: Install Node for operator regression tests
+        if: steps.scope.outputs.backend_required == 'true' && hashFiles('ops/operator/frontend.test.mjs') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test private operator Worker and desk
+        if: steps.scope.outputs.backend_required == 'true' && hashFiles('ops/operator/frontend.test.mjs') != ''
+        run: node --test ops/operator/worker.test.mjs ops/operator/frontend.test.mjs ops/operator/stress.test.mjs
+
   frontend:
     needs: test
     if: needs.test.outputs.frontend_required == 'true'
