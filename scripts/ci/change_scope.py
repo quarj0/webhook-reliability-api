@@ -1,15 +1,19 @@
-"""Conservative feature-branch scope; main/manual runs always validate fully."""
+"""Dependency-aware scope with verified integration-branch CI checkpoints."""
 
 import json
 import os
 import re
 import subprocess
 from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+INTEGRATION_REFS = {"refs/heads/main", "refs/heads/backend-dev", "refs/heads/frontend-dev"}
+SCOPE_BASELINE_VERSION = 1
 
 FULL_BRANCHES = {
     "refs/heads/main",
     "refs/heads/backend-dev",
-    "refs/heads/frontend-dev",
     "refs/heads/release/production-dependency-gate",
     "refs/heads/feature/ops-console-resilience",
     "refs/heads/fix/production-redis-dns",
@@ -35,8 +39,7 @@ def classify(changes, ref, event):
         for status, path in changes
     ):
         patterns = [
-            r"(?:^|/)" + re.escape(path.removeprefix("frontend/")) + "$"
-            for _, path in changes
+            r"(?:^|/)" + re.escape(path.removeprefix("frontend/")) + "$" for _, path in changes
         ]
         return False, True, patterns
     return False, False, []
@@ -67,6 +70,13 @@ def validation_scope(changes, ref, event):
             and (path == "README.md" or re.fullmatch(r"docs/[A-Za-z0-9_./-]+\.md", path))
         )
     ]
+    policy = Path(__file__).with_name("ci_policy.json")
+    if policy.is_file():
+        packages = json.loads(policy.read_text())["packages"]
+        prefixes = tuple(prefix for key, (prefix, _) in packages.items() if key != "go_data_plane")
+        # Independent packages have their own consumer suites. In a mixed
+        # change they must not force the otherwise unrelated core suites.
+        code = [(status, path) for status, path in code if not path.startswith(prefixes)]
     if not code:
         return False, False, False, False, []
     if any(path == "apps/webhooks/docs_catalog.json" for _, path in code):
@@ -80,8 +90,7 @@ def validation_scope(changes, ref, event):
         for _, path in code
     ):
         integration = any(
-            not path.startswith("tests/") or path == "tests/e2e_devserver.py"
-            for _, path in code
+            not path.startswith("tests/") or path == "tests/e2e_devserver.py" for _, path in code
         )
         return True, False, integration, False, []
     return full
@@ -99,20 +108,154 @@ def diff_paths(base):
     return list(zip(fields[0:-1:2], fields[1:-1:2], strict=True))
 
 
+def merge_bases(remote):
+    return subprocess.check_output(
+        ["git", "merge-base", "--all", "HEAD", remote], text=True
+    ).split()
+
+
+def feature_diff_base(ref):
+    """Use the closest unambiguous integration ancestor for feature pushes.
+
+    Keep the production baseline for long-lived branches and release candidates.
+    Never use a moving branch tip directly: unmerged target changes are not
+    feature changes. Incomparable or ambiguous ancestors fall back to main.
+    """
+    main = merge_bases("refs/remotes/origin/main")
+    if len(main) != 1:
+        raise ValueError("Ambiguous production merge base")
+    if (
+        not ref.startswith("refs/heads/")
+        or ref in FULL_BRANCHES | INTEGRATION_REFS
+        or ref.startswith(("refs/heads/release/", "refs/heads/ops/", "refs/heads/qa/"))
+    ):
+        return main[0]
+    candidates = main[:]
+    for name in ("backend-dev", "frontend-dev"):
+        remote = "refs/remotes/origin/" + name
+        if subprocess.run(
+            ["git", "show-ref", "--verify", "--quiet", remote], check=False
+        ).returncode:
+            return main[0]
+        bases = merge_bases(remote)
+        if len(bases) != 1:
+            return main[0]
+        candidates.extend(bases)
+    independent = subprocess.check_output(
+        ["git", "merge-base", "--independent", *dict.fromkeys(candidates)], text=True
+    ).split()
+    return independent[0] if len(independent) == 1 else main[0]
+
+
+def canonical_push_runs(ref):
+    """Read only this repository's canonical CI workflow, not arbitrary checks."""
+    if os.environ.get("GITHUB_REPOSITORY") != "quarj0/webhook-reliability-api":
+        raise ValueError("Unexpected CI repository")
+    token = os.environ.get("CI_SCOPE_TOKEN", "")
+    if not token:
+        raise ValueError("Missing read-only CI checkpoint credential")
+    query = urlencode({
+        "branch": ref.removeprefix("refs/heads/"),
+        "event": "push", "per_page": 50,
+    })
+    request = Request(
+        "https://api.github.com/repos/quarj0/webhook-reliability-api/"
+        "actions/workflows/ci.yml/runs?" + query,
+        headers={
+            "Authorization": "Bearer " + token,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    with urlopen(request, timeout=10) as response:
+        data = json.load(response)
+    runs = data.get("workflow_runs") if isinstance(data, dict) else None
+    if not isinstance(runs, list):
+        raise ValueError("Missing CI checkpoint history")
+    return runs
+
+
+def ancestor_of(older, newer):
+    return subprocess.run(
+        ["git", "merge-base", "--is-ancestor", older, newer], check=False
+    ).returncode == 0
+
+
+def checkpoint_policy_matches(sha):
+    # Bootstrap requires a green run under this policy; a legacy green run
+    # may have omitted changes from a preceding failed or cancelled push.
+    try:
+        source = subprocess.check_output(
+            ["git", "show", sha + ":scripts/ci/change_scope.py"], text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        workflow = subprocess.check_output(
+            ["git", "show", sha + ":.github/workflows/ci.yml"], text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.CalledProcessError:
+        return False
+    return (
+        f"SCOPE_BASELINE_VERSION = {SCOPE_BASELINE_VERSION}\n" in source
+        and "CI_SCOPE_TOKEN:" in workflow
+        and "run: python3 scripts/ci/change_scope.py" in workflow
+    )
+
+
+def verified_ci_base(ref, before):
+    """Find a successful same-branch ancestor at or before the push base."""
+    if before == "0" * 40 or not ancestor_of(before, "HEAD"):
+        raise ValueError("Push is not a verified fast-forward")
+    branch = ref.removeprefix("refs/heads/")
+    candidates = []
+    for run in canonical_push_runs(ref):
+        if not isinstance(run, dict):
+            continue
+        sha = run.get("head_sha")
+        if (
+            run.get("head_branch") == branch
+            and run.get("event") == "push"
+            and type(run.get("run_number")) is int
+            and type(run.get("run_attempt")) is int
+            and isinstance(sha, str)
+            and re.fullmatch(r"[a-f0-9]{40}", sha)
+            and sha != "0" * 40
+        ):
+            candidates.append(run)
+    seen = set()
+    for run in sorted(
+        candidates, key=lambda row: (row["run_number"], row["run_attempt"]), reverse=True
+    ):
+        sha = run["head_sha"]
+        if sha in seen:
+            continue
+        seen.add(sha)
+        if (
+            run.get("status") == "completed" and run.get("conclusion") == "success"
+            and ancestor_of(sha, before) and checkpoint_policy_matches(sha)
+        ):
+            return sha
+    # No trusted checkpoint: both callers fall back to full validation.
+    raise ValueError("No verified successful CI checkpoint")
+
+
 def changed_files():
-    base = subprocess.check_output(
-        ["git", "merge-base", "HEAD", "refs/remotes/origin/main"], text=True
-    ).strip()
+    ref = os.environ.get("GITHUB_REF", "")
+    if os.environ.get("GITHUB_EVENT_NAME") != "push":
+        return diff_paths(feature_diff_base(ref))
+    event = json.loads(Path(os.environ.get("GITHUB_EVENT_PATH", "")).read_text())
+    before = event.get("before", "")
+    if not isinstance(before, str) or not re.fullmatch(r"[a-f0-9]{40}", before):
+        raise ValueError("Missing push base")
+    if ref in INTEGRATION_REFS:
+        base = verified_ci_base(ref, before)
+    else:
+        base = feature_diff_base(ref)
     changes = diff_paths(base)
-    # A revert can disappear from the cumulative diff against main. Include
-    # the actual push delta too, and fall back to full CI if it is unavailable.
-    if os.environ.get("GITHUB_EVENT_NAME") == "push":
-        event = json.loads(Path(os.environ.get("GITHUB_EVENT_PATH", "")).read_text())
-        before = event.get("before", "")
-        if not isinstance(before, str) or not re.fullmatch(r"[a-f0-9]{40}", before):
-            raise ValueError("Missing push base")
-        if before != "0" * 40:
-            changes.extend(diff_paths(before))
+    # Retain the actual push delta as well as all unvalidated accumulated
+    # changes, so a revert or a failed earlier push cannot hide work.
+    if before != "0" * 40:
+        changes.extend(diff_paths(before))
     return list(dict.fromkeys(changes))
 
 
