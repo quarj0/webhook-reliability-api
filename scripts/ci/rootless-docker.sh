@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A disposable rootless Docker daemon for trusted CI. Never use /var/run/docker.sock.
+# Trusted CI: isolated rootless Docker or the local engine of a disposable hosted VM.
 set -Eeuo pipefail
 
 mode="$1"
@@ -26,6 +26,23 @@ if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
       "$GITHUB_REF" != refs/heads/ops/ci-optimization ]]; then
   echo "Refusing production isolation tests from an unexpected branch." >&2
   exit 1
+fi
+# A hosted VM has no persistent Hookstride credentials or production Docker
+# socket. Use its own local engine only for the same isolation rehearsal.
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  if [[ "${GITHUB_ACTIONS:-}" != true || "$mode" != production-isolation ]]; then
+    echo "Refusing an unexpected hosted container build." >&2
+    exit 1
+  fi
+  unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+  export DOCKER_HOST=unix:///var/run/docker.sock
+  docker -H "$DOCKER_HOST" info >/dev/null
+  docker -H "$DOCKER_HOST" build -t hookstride-production-isolation:ci .
+  docker -H "$DOCKER_HOST" build -f deploy/database/Dockerfile \
+    --build-arg APP_IMAGE=hookstride-production-isolation:ci -t hookstride-database-ops:ci .
+  python3 scripts/ci/production-isolation-runtime.py \
+    --image hookstride-production-isolation:ci --ops-image hookstride-database-ops:ci
+  exit 0
 fi
 expected_user=gha-hookstride
 if [[ "$mode" != main ]]; then

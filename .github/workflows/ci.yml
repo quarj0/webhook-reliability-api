@@ -28,9 +28,6 @@ jobs:
       integration_required: ${{ steps.scope.outputs.integration_required }}
       cli_required: ${{ steps.extra_scope.outputs.cli_required }}
     steps:
-      - name: Verify disposable GitHub-hosted runner
-        working-directory: ${{ github.workspace }}
-        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -166,7 +163,7 @@ jobs:
        github.ref == 'refs/heads/fix/production-worker-isolation' ||
        github.ref == 'refs/heads/ops/neon-primary-migration' ||
        github.ref == 'refs/heads/ops/neon-idle-mode')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: [test, frontend, cross-stack]
     steps:
@@ -178,5 +175,5 @@ jobs:
       - name: Verify rootless builder script syntax
         run: bash -n scripts/ci/rootless-docker.sh
 
-      - name: Build and rehearse production isolation on disposable rootless engine
+      - name: Build and rehearse production isolation on disposable hosted VM
         run: bash scripts/ci/rootless-docker.sh production-isolation

@@ -16,7 +16,7 @@ concurrency:
 jobs:
   isolated-frontend:
     if: github.event_name == 'push' && github.repository == 'quarj0/webhook-reliability-api'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     env:
       HOOKSTRIDE_E2E_PORT: '3213'
     timeout-minutes: 50
@@ -24,15 +24,6 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - name: Verify separate CI runner user
-        working-directory: ${{ github.workspace }}
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo "::error::CI runner cannot have sudo or Docker-group privileges."
-            exit 1
-          fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -48,13 +39,6 @@ jobs:
       - run: node --test tests/runtime/payment-status.test.mjs tests/runtime/workspace-allowance.test.mjs tests/runtime/activity-read.test.mjs tests/runtime/api-key-capacity.test.mjs
       - run: pnpm run build
       - run: pnpm run build:vinext
-      - run: pnpm exec playwright install chromium
-      - name: Run browser acceptance under the shared host port lock
-        run: |
-          set -euo pipefail
-          umask 077
-          lock_dir="$HOME/.cache/hookstride-ci"
-          mkdir -p "$lock_dir"
-          # All runners on this host use the same isolated CI account.
-          # Port 3213 is separate from the old 3212 lane during migration.
-          flock -x -w 900 "$lock_dir/frontend-acceptance-3213.lock" pnpm run e2e
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Run browser acceptance on the isolated VM
+        run: pnpm run e2e
