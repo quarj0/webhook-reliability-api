@@ -338,6 +338,10 @@ for (const [group, policies] of [
           await expect(
             page.getByText("14 calendar days", { exact: false }),
           ).toBeVisible();
+          await expect(page.getByRole("heading", { name: "Frequently asked billing questions" })).toBeVisible();
+          await expect(page.getByText("Returning to Billing does not confirm a charge.", { exact: false })).toBeVisible();
+          await expect(page.getByText("There are no automatic postpaid overage charges.", { exact: false })).toBeVisible();
+          await expect(page.getByText("A displayed estimate or proposed offer is not a confirmed charge.", { exact: false })).toBeVisible();
         }
       }
     },
