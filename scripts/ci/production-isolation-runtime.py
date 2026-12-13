@@ -97,6 +97,7 @@ def main():
                 restart=False,
                 ca_path=None,
                 recovery_tmpfs=False,
+                tls_ca=False,
             ):
                 flags = [
                     "--name",
@@ -125,6 +126,9 @@ def main():
                         "type=bind,src=/etc/ssl/certs/ca-certificates.crt,"
                         "dst=" + ca_path + ",readonly",
                     ]
+                if tls_ca:
+                    flags += ["--mount", "type=bind,src=" + str(folder / "server.crt")
+                              + ",dst=/tmp/gateway-lab-ca.crt,readonly"]
                 for key, value in (env or {}).items():
                     flags += ["--env", key + "=" + value]
                 cid = docker("create", *flags, image, *command).stdout.strip()
@@ -579,10 +583,10 @@ def main():
                 env=env,
                 restart=True,
                 ca_path=ca_path,
+                tls_ca=True,
             )
             docker("network", "connect", names["backend"], worker)
             docker("network", "connect", names["uplink"], worker)
-            docker("cp", folder / "server.crt", worker + ":/tmp/gateway-lab-ca.crt")
             # httpx trust_env=False intentionally ignores SSL_CERT_FILE. The
             # test-only read-only certifi mount supplies session trust instead.
             docker("start", worker)
@@ -629,7 +633,7 @@ def main():
                 }
             }
             api_env["WEBHOOK_INDEPENDENT_RECOVERY"] = "1"
-            api = create("api-check", args.image, ["sleep", "300"], network="uplink", env=api_env)
+            api = create("api-check", args.image, ["sleep", "900"], network="uplink", env=api_env)
             docker("network", "connect", names["shared"], api)
             docker("cp", folder / "server.crt", api + ":/tmp/gateway-lab-ca.crt")
             docker("start", api)
@@ -665,8 +669,9 @@ def main():
                 ["python", "manage.py", "run_delivery_recovery"],
                 network="uplink",
                 env={**api_env, "WEBHOOK_DATABASE_IDLE_MODE": "1"},
+                restart=True,
+                tls_ca=True,
             )
-            docker("cp", folder / "server.crt", recovery + ":/tmp/gateway-lab-ca.crt")
             docker("start", recovery)
             repaired = (
                 "from apps.webhooks.models import Event; "
@@ -778,6 +783,18 @@ def main():
             failed = docker("exec", worker, "python", "-c", bad, check=False)
             assert failed.returncode != 0 and "certificate" in failed.stderr.lower()
             summary["wrong_tls_hostname_rejected"] = True
+            from full_stack_rollout_lab import rehearse
+
+            beat = create(
+                "beat", args.image,
+                ["celery", "-A", "config", "beat", "-l", "warning", "--schedule",
+                 "/tmp/webhook-celerybeat-schedule"],
+                network="uplink", env=api_env, restart=True, tls_ca=True,
+            )
+            docker("start", beat)
+            rehearse(project, args.image, folder, api, gateway,
+                     {"worker": worker, "delivery-recovery": recovery, "beat": beat})
+            summary["full_stack_worker_scheduler_replacement_and_interrupted_rollback"] = True
             print(
                 json.dumps(
                     {
