@@ -3,6 +3,7 @@
 import toast from "react-hot-toast";
 
 import { FormEvent, useRef, useState } from "react";
+import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 import { useRouter } from "next/navigation";
 
 import { parseProjectAllowance, projectAllowanceText, selectedWorkspace } from "@/lib/project-allowance";
@@ -15,6 +16,7 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
   const [name, setName] = useState("");
   const [account, setAccount] = useState(workspaces[0]?.account_id ?? "");
 
+  const [starter, setStarter] = useState<{id:string;key:string} | null>(null);
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const pending = useRef(false);
@@ -25,12 +27,12 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
   if (!workspaces.length) return null;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending.current || blocked || unconfirmed) return;
+    if (pending.current || blocked || unconfirmed || starter) return;
     pending.current = true;
     setBusy(true);
 
     try {
-      const response = await boundedBackendRead<{ id?: string }>(signal => fetch("/api/control/projects", {
+      const response = await boundedBackendRead<{ id?: string; initial_api_key?: string }>(signal => fetch("/api/control/projects", {
         signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -44,6 +46,10 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
       const data = response?.data;
       if (!response?.ok || typeof data?.id !== "string" ||
           !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(data.id)) throw new Error("unconfirmed");
+      if (typeof data.initial_api_key === "string" && data.initial_api_key) {
+        setStarter({id:data.id,key:data.initial_api_key});
+        return;
+      }
       router.push("/dashboard/projects/" + data.id);
       router.refresh();
     } catch {
@@ -67,6 +73,7 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
         <span className="workspace-badge">Project isolation</span>
       </div>
 
+      {starter && <OneTimeSecretModal secret={starter.key} title="Save your default API key" description="Your project is ready. This key is shown only once; store it securely." copyLabel="Copy API key" onDone={()=>{const id=starter.id;setStarter(null);router.push("/dashboard/projects/"+id+"/settings?tab=keys");router.refresh();}}/>}
       <form onSubmit={submit}>
         <div className="workspace-form-grid">
           <label className="workspace-field">
@@ -99,7 +106,7 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
         {allowance && <p className="workspace-muted" role="status">{projectAllowanceText(allowance)}</p>}
         {unconfirmed && <p role="alert">Creation unconfirmed. <button type="button" className="workspace-back" onClick={() => window.location.reload()}>Reload projects</button> before trying again.</p>}
         <div className="workspace-actions">
-          <button disabled={busy || blocked || unconfirmed} type="submit" className="workspace-button">
+          <button disabled={busy || blocked || unconfirmed || Boolean(starter)} type="submit" className="workspace-button">
             {busy ? "Creating…" : "Create project →"}
           </button>
         </div>

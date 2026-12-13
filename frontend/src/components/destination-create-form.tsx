@@ -56,6 +56,8 @@ export function DestinationCreateForm({
   onCreated,
   onCancel,
   onBusyChange,
+  beginCreate,
+  onCreateSettled,
   interactionLocked = false,
 }: {
   projectId: string;
@@ -66,6 +68,8 @@ export function DestinationCreateForm({
   onCreated: (destination: Destination, signingSecret: string, contractReady?: boolean) => void;
   onCancel?: () => void;
   onBusyChange?: (busy: boolean) => void;
+  beginCreate?: () => boolean;
+  onCreateSettled?: (knownOutcome: boolean) => void;
   interactionLocked?: boolean;
 }) {
   const [mode, setMode] = useState<"https" | "local">("https");
@@ -200,7 +204,9 @@ export function DestinationCreateForm({
         return;
       }
     }
+    if (beginCreate && !beginCreate()) return;
     pending.current = true;
+    let knownOutcome = false;
     setBusy(true);
     onBusyChange?.(true);
     try {
@@ -211,6 +217,8 @@ export function DestinationCreateForm({
           ...(contract ? { delivery_contract: contract } : {}) }),
       }), response => response.json(), 12000);
       if (response && [400, 401, 403, 404, 409, 429].includes(response.status)) {
+        knownOutcome = ![409, 429].includes(response.status);
+        if (!knownOutcome && onCreateSettled) throw new Error("unconfirmed");
         toast.error("Destination creation rejected. Check the receiver and delivery settings.");
         return;
       }
@@ -225,6 +233,7 @@ export function DestinationCreateForm({
         saved.payload_format === contract.payload_format && saved.auth_mode === contract.auth_mode &&
         saved.credential_configured === (contract.auth_mode !== "signed") &&
         mappingMatches(saved.field_map, contract.field_map));
+      knownOutcome = true;
       onCreated(data.destination, data.signing_secret, confirmed);
       setCredential("");
       setName("");
@@ -239,6 +248,7 @@ export function DestinationCreateForm({
       pending.current = false;
       setBusy(false);
       onBusyChange?.(false);
+      onCreateSettled?.(knownOutcome);
     }
   }
 

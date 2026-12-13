@@ -229,13 +229,20 @@
         ? copyButton.closest(".endpoint-card")?.querySelector("[data-snippet]:not([hidden]) code")
         : document.getElementById(copyButton.dataset.copyTarget || "");
       if (!source) return;
-      const original = copyButton.textContent;
+      const originalTitle = copyButton.getAttribute("aria-label") || "Copy";
       void copyText((source.textContent || "").trim()).then(() => {
-        copyButton.textContent = "Copied!";
+        copyButton.dataset.copyState = "copied";
+        copyButton.title = "Copied!";
       }).catch(() => {
-        copyButton.textContent = "Copy failed";
+        copyButton.dataset.copyState = "failed";
+        copyButton.title = "Copy failed";
       }).finally(() => {
-        window.setTimeout(() => { if (copyButton.isConnected) copyButton.textContent = original; }, 1500);
+        window.setTimeout(() => {
+          if (copyButton.isConnected) {
+            delete copyButton.dataset.copyState;
+            copyButton.title = originalTitle;
+          }
+        }, 1500);
       });
       return;
     }

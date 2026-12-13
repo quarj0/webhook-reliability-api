@@ -57,6 +57,7 @@ export function AccountDeletion({ confirm = false }: { confirm?: boolean }) {
       setError("Open the deletion link from your email to continue.");
       return;
     }
+    if (!window.confirm(confirm ? "Permanently delete your account? This cannot be undone." : "Request account deletion? A confirmation link will be sent to your email.")) return;
     inFlight.current = true;
     setBusy(true);
     setError("");

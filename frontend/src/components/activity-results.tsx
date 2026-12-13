@@ -35,6 +35,7 @@ export function ActivityResults({
   initialFilters,
   initialPage,
   canExport,
+  canStartFirstWebhook = false,
   fields,
 }: {
   projectId: string;
@@ -42,6 +43,7 @@ export function ActivityResults({
   initialFilters: Filters;
   initialPage: number;
   canExport: boolean;
+  canStartFirstWebhook?: boolean;
   fields: InspectorField[];
 }) {
   const [events, setEvents] = useState(() => parseEventPage(initialEvents));
@@ -58,7 +60,8 @@ export function ActivityResults({
   const inspectedId = inspection?.id;
 
   const inflight = useRef<AbortController | null>(null);
-  const baseLink = "/dashboard/projects/" + projectId + "/events";
+  const projectLink = "/dashboard/projects/" + projectId;
+  const baseLink = projectLink + "/events";
 
   async function load(
     nextFilters: Filters,
@@ -412,11 +415,24 @@ export function ActivityResults({
           </table>
         </div>
       ) : (
-        <p className="workspace-empty">
-          {hasFilters
-            ? "No deliveries match the selected filters."
-            : "No deliveries yet. Send a test event to see it here."}
-        </p>
+        <div className="workspace-empty">
+          {hasFilters ? (
+            <p>No deliveries match the selected filters.</p>
+          ) : refreshFailed ? (
+            <p>No deliveries in the last available results.</p>
+          ) : page === 1 && events.count === 0 ? (
+            <>
+              <p>No deliveries yet. Send a test event to see it here.</p>
+              {canStartFirstWebhook && !busy && (
+                <Link href={projectLink + "#first-webhook"} className="workspace-back">
+                  Set up your first webhook
+                </Link>
+              )}
+            </>
+          ) : (
+            <p>No deliveries on this page.</p>
+          )}
+        </div>
       )}
       <footer className="inspector-list-footer">
         <div className="inspector-export">

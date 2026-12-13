@@ -8,6 +8,7 @@ const signIn = "/login?next=" + encodeURIComponent(path);
 test("wrong invite email is not expired and offers account switching", async ({
   page,
   context,
+  baseURL,
 }) => {
   // Matches the synthetic Playwright server only, never a real session.
   const key = createHash("sha256")
@@ -31,7 +32,7 @@ test("wrong invite email is not expired and offers account switching", async ({
       value: Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString(
         "base64url",
       ),
-      url: "http://127.0.0.1:3211",
+      url: baseURL!,
       httpOnly: true,
     },
   ]);
@@ -60,6 +61,6 @@ test("wrong invite email is not expired and offers account switching", async ({
   await page
     .getByRole("button", { name: "Sign out and use the invited email" })
     .click();
-  await expect(page).toHaveURL("http://127.0.0.1:3211" + signIn);
+  await expect(page).toHaveURL(new URL(signIn, baseURL).href);
   expect(logout).toBe(1);
 });

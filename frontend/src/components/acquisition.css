@@ -31,3 +31,34 @@
 @media (max-width: 760px) {
  .public-site .acq-delivery-grid {grid-template-columns:minmax(0,1fr); gap:24px;}
 }
+
+/* Keep the acquisition index cards clear of the hero divider. */
+.public-site .acq-body > .intro-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: clamp(16px, 2vw, 24px);
+  margin-block: 0;
+  padding-block-start: clamp(20px, 4vw, 40px);
+}
+
+.public-site .acq-body > .intro-cards > article {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.public-site .acq-body > .intro-cards > article > :is(h2, p) {
+  margin: 0;
+}
+
+.public-site .acq-body > .intro-cards > article > .text-link {
+  align-self: flex-start;
+  margin-top: auto;
+}
+
+@media (max-width: 600px) {
+  .public-site .acq-body > .intro-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

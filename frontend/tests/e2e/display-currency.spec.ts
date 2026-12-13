@@ -170,10 +170,9 @@ test("existing plan links land on the cards without phone overflow", async ({ pa
 });
 
 
-test("pricing anchor clears the header and price units stay adjacent in each currency", async ({ page }) => {
-  test.setTimeout(60_000);
-  await page.route("**/api/display-currency", (route) => route.fulfill({ json: feed }));
-  for (const width of [320, 390, 768, 1024, 1366]) {
+for (const width of [320, 390, 768, 1024, 1366]) {
+  test(`pricing anchor clears the header and price units stay adjacent in each currency at ${width}px`, async ({ page }) => {
+    await page.route("**/api/display-currency", (route) => route.fulfill({ json: feed }));
     await page.setViewportSize({ width, height: 768 });
     await page.goto("/");
     await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Pricing", exact: true }).click();
@@ -189,9 +188,13 @@ test("pricing anchor clears the header and price units stay adjacent in each cur
       return rect.top >= Math.max(0, header.getBoundingClientRect().bottom) - 1
         && rect.bottom <= innerHeight;
     })).toBe(true);
-    for (const currency of ["USD", "EUR", "GHS"]) {
+    // A converted catalog price proves that both client effects (catalog and
+    // exchange rates) have settled before interacting with the SSR controls.
+    const teamPrice = pricing.locator(".featured-price .pricing-price");
+    await expect(teamPrice).toContainText(/≈ USD/);
+    for (const currency of ["EUR", "GHS", "USD"]) {
       await pricing.locator(".currency-option", { hasText: currency }).click();
-      await expect(pricing.locator(".featured-price .pricing-price")).toContainText(
+      await expect(teamPrice).toContainText(
         currency === "GHS" ? "GHS 199.00" : new RegExp("≈ " + currency),
       );
       const pairs = await pricing.locator(".pricing-price").evaluateAll((prices) => prices.flatMap((price) => {
@@ -212,8 +215,8 @@ test("pricing anchor clears the header and price units stay adjacent in each cur
         expect(pair.fits, width + "px " + currency).toBe(true);
       }
     }
-  }
-});
+  });
+}
 
 test("public prices and allowances change together only when the backend supplies a valid catalog", async ({ page }) => {
   let current = legacyCatalog;

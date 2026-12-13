@@ -1,0 +1,13 @@
+.list { list-style: none; display: grid; gap: .75rem; padding: 0; }
+.row { border: 1px solid currentColor; border-color: color-mix(in srgb, currentColor 24%, transparent);
+  border-radius: .75rem; padding: 1rem; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  gap: .75rem; align-items: start; }
+.row > * { min-width: 0; overflow-wrap: anywhere; }
+.row small { display: block; font-size: .875rem; }
+.row a { text-decoration: underline; text-underline-offset: .2em; }
+.rule { grid-column: 1 / -1; }
+.url { overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .row { grid-template-columns: 1fr; gap: .5rem; }
+  .arrow { display: none; }
+}

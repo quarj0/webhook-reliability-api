@@ -1,7 +1,8 @@
 "use client";
+import { CopyIconButton } from "@/components/copy-icon-button";
 
 import { useEffect, useId, useRef } from "react";
-import toast from "react-hot-toast";
+
 
 export function OneTimeSecretModal({
   secret,
@@ -15,7 +16,7 @@ export function OneTimeSecretModal({
   title: string;
   description: string;
   copyLabel?: string;
-  extraAction?: { label: string; onClick: () => void };
+  extraAction?: { label: string; onClick: () => void; copyValue?: string };
   onDone: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -33,17 +34,6 @@ export function OneTimeSecretModal({
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, []);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(secret);
-      toast.success("Copied to clipboard.");
-    } catch {
-      toast.error(
-        "Could not copy automatically. Select the credential to copy it.",
-      );
-    }
-  }
 
   return (
     <dialog
@@ -63,19 +53,12 @@ export function OneTimeSecretModal({
           {secret}
         </code>
         <div className="hs-secret-dialog-actions">
-          {extraAction && (
+          {extraAction && (extraAction.copyValue !== undefined ? <CopyIconButton value={extraAction.copyValue} label={extraAction.label}/> : (
             <button type="button" onClick={extraAction.onClick}>
               {extraAction.label}
             </button>
-          )}
-          <button
-            type="button"
-            className="hs-secret-dialog-copy"
-            onClick={() => void copy()}
-            autoFocus
-          >
-            {copyLabel}
-          </button>
+          ))}
+          <CopyIconButton value={secret} label={copyLabel} autoFocus/>
           <button type="button" onClick={() => {
             if (completing.current) return;
             completing.current = true;

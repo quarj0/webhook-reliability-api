@@ -71,8 +71,8 @@ export function MutedAlertIssues({ projectId, initial }: {
 
   return (
     <section className="integration-card" aria-label="Muted issues" aria-busy={busy}>
-      <details className="delivery-alerts-details">
-        <summary className="cursor-pointer font-medium">Muted issues</summary>
+      <div className="hs-alert-section">
+        <h2>Muted issues</h2>
         {!page.results.length && <p className="muted">No ignored or snoozed issues.</p>}
         {page.results.length > 0 && <ul className="my-2 space-y-3">
           {page.results.map(item => (
@@ -94,7 +94,7 @@ export function MutedAlertIssues({ projectId, initial }: {
         {page.next_before !== null && <button type="button" className="workspace-button workspace-button-alt"
           disabled={busy} onClick={() => void loadMore()}>Load more</button>}
         {status && <p className="muted" role="status">{status}</p>}
-      </details>
+      </div>
     </section>
   );
 }

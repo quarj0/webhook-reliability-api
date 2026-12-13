@@ -136,6 +136,10 @@ export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
 
   return (
     <div aria-label="USD test checkout">
+      <p className="workspace-muted mb-3">
+        <strong>Upgrading from Free?</strong> Your 50,000 monthly Free events do not carry over.
+        Flex uses purchased credits, and Team has its own prepaid allowance.
+      </p>
       <div className="workspace-plan-grid billing-plan-options">
         {available.filter(offer => !activeTeam || offer.plan_code === "team").map(offer => (
           <article className="workspace-plan billing-plan-row" key={offer.plan_code}>
@@ -180,15 +184,19 @@ export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
           <p className="workspace-muted">This checkout does not enable automatic renewal.</p>
         )}
         <p className="workspace-muted">
-          Quote expires {new Date(quote.details.expires_at).toLocaleTimeString()}.{" "}
+          Quote expires {new Date(quote.details.expires_at).toLocaleTimeString()}.
+        </p>
+        <div className="mt-4 grid gap-3">
+          <button type="button" className="workspace-button" disabled={busy || blocked || unknown}
+            onClick={() => void confirm()}>Confirm and continue to Paystack</button>
+          <button type="button" className="workspace-button workspace-button-alt" disabled={busy}
+            onClick={() => setQuote(null)}>Cancel</button>
+        </div>
+        <p className="workspace-muted mt-3">
           <a className="underline" href={FX_ATTRIBUTION} target="_blank" rel="noopener noreferrer">
             Rates by ExchangeRate-API
           </a>
         </p>
-        <button type="button" className="workspace-button" disabled={busy || blocked || unknown}
-          onClick={() => void confirm()}>Confirm and continue to Paystack</button>
-        <button type="button" className="workspace-button workspace-button-alt" disabled={busy}
-          onClick={() => setQuote(null)}>Cancel</button>
       </section>}
       {notice && <p role="status">{notice}</p>}
     </div>

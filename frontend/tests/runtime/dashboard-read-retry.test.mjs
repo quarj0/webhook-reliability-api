@@ -156,3 +156,25 @@ test("overview preserves access decisions and offers a manual refresh in the pro
   assert.match(fallback, /automatic = scope === "console" && transient/);
   assert.match(fallback, /scope === "project"[\s\S]*?router\.refresh\(\)/);
 });
+
+
+test("project inventory failure keeps authenticated account navigation and independently authorized pages", () => {
+  const layout = readFileSync(new URL("../../src/app/dashboard/layout.tsx", import.meta.url), "utf8");
+  const sidebar = readFileSync(new URL("../../src/components/dashboard-sidebar.tsx", import.meta.url), "utf8");
+  const fallback = readFileSync(new URL("../../src/components/dashboard-unavailable.tsx", import.meta.url), "utf8");
+  // Preserve the profile authentication boundary and handle explicit session failure.
+  assert.ok(layout.includes('response.status === 401 || response.status === 403) redirect("/login")'));
+  assert.ok(layout.includes('projectResponse?.status === 401) redirect("/login")'));
+  assert.ok(layout.includes("!Array.isArray(projectResponse.data)"));
+  assert.ok(layout.includes("const projects = projectsUnavailable ? []"));
+  assert.ok(layout.includes("projectsUnavailable={projectsUnavailable}"));
+  assert.ok(layout.includes("{projectsUnavailable && <ProjectInventoryUnavailable />}"));
+  assert.ok(layout.includes("{children}"));
+  assert.ok(!layout.includes("if (!projectResponse || isTransientDashboardStatus(projectResponse.status))"));
+  assert.ok(sidebar.includes('projectsUnavailable ? "Projects unavailable"'));
+  assert.ok(sidebar.includes('href: "/dashboard/account"'));
+  const partial = fallback.slice(fallback.indexOf("export function ProjectInventoryUnavailable"));
+  assert.ok(partial.includes("router.refresh()"));
+  assert.ok(!partial.includes("setTimeout"));
+  assert.ok(!partial.includes("useEffect"));
+});
