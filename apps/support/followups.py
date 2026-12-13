@@ -58,11 +58,18 @@ def contextual_answer(kind, previous, question=""):
     # Use the most recent substantive customer message from this authorized
     # transcript. Never use an assistant-generated topic or stale unrelated turn
     # as an authority for retrieval, and don't reauthorize diagnostics here.
-    topic = next(
-        (message["content"] for message in reversed(previous)
-         if message["role"] == "user" and not followup_kind(message["content"])),
-        "",
-    )
+    topic = ""
+    clarifications = []
+    for message in reversed(previous):
+        if message["role"] != "user":
+            continue
+        prior = message["content"]
+        prior_kind = followup_kind(prior)
+        if not prior_kind:
+            topic = prior
+            break
+        if prior_kind == "dependent":
+            clarifications.append(prior)
     if not topic and question.casefold().startswith("how do i start"):
         topic = "integrate my application"
     if topic and "offline" in question.casefold():
@@ -71,8 +78,12 @@ def contextual_answer(kind, previous, question=""):
         r"\b(?:integrations?|providers?)\b", topic, re.I
     ):
         topic = "integrate my application"
-    elif topic and re.search(r"\b(?:code|example)\b", question, re.I):
-        topic += " code example"
+    elif topic and kind == "dependent":
+        # Retrieval must see the current clarification as well as the latest
+        # substantive user topic. Retain intervening dependent turns (e.g. a
+        # newly stated runtime or request for code), but never older topics or
+        # model-generated claims. This context is used only for public retrieval.
+        topic = " ".join([topic, *reversed(clarifications), question])
     references = retrieve(topic) if topic else []
     if references:
         return None, references
