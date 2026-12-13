@@ -118,7 +118,10 @@ class PolicyTests(unittest.TestCase):
         )
         self.assertIn(
             "go_data_plane",
-            select([("M", "apps/controlplane/models.py")], "refs/heads/backend-dev", "push", self.config),
+            select(
+                [("M", "apps/controlplane/models.py")],
+                "refs/heads/backend-dev", "push", self.config,
+            ),
         )
         self.assertEqual(
             select([("M", "sdk/python/client.py")], "refs/heads/backend-dev", "push", self.config),
