@@ -11,7 +11,9 @@ from ci_extra_scope import select
 class PolicyTests(unittest.TestCase):
     def setUp(self):
         self.config = json.loads(Path(__file__).with_name("ci_policy.json").read_text())
-        self.workflows = {p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.yml")}
+        self.workflows = {
+            p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.y*ml")
+        }
 
     def test_helpers_support_system_python(self):
         for name in (
@@ -44,6 +46,24 @@ class PolicyTests(unittest.TestCase):
             "runs-on: ubuntu-24.04", "runs-on: [self-hosted, Linux, X64]"
         )
         self.assertTrue(validate(mutated, self.config))
+
+    def test_new_and_noncanonical_validation_cannot_use_persistent_runners(self):
+        for file in ("extra.yaml", "backend-dev-ci.yml", "check-production-domain.yml"):
+            for target in ("self-hosted", "[self-hosted, Linux]", "\n      - self-hosted"):
+                with self.subTest(file=file, target=target):
+                    changed = dict(self.workflows)
+                    changed[file] = changed.get(file, "jobs:") + (
+                        f"\n  added-validation:\n    runs-on: {target}\n"
+                    )
+                    self.assertTrue(validate(changed, self.config))
+
+    def test_hosted_preflight_runs_before_checkout_from_workspace(self):
+        for name in ("check-production-domain", "kubernetes-scaffold-ci",
+                     "live-dev-smoke", "nextjs-staging-backend-ci"):
+            before = self.workflows[name + ".yml"].split("uses: actions/checkout")[0]
+            self.assertIn("runs-on: ubuntu-24.04", before)
+            self.assertIn("working-directory: ${{ github.workspace }}", before)
+            self.assertIn('test "$RUNNER_ENVIRONMENT" = github-hosted', before)
 
     def test_duplicate_trigger_rejected(self):
         mutated = dict(self.workflows)
