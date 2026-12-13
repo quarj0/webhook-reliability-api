@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   test:
-    # A dedicated, unprivileged runner handles all repository branch tests.
+    # A fresh GitHub-hosted VM handles repository branch tests.
     if: github.repository == 'quarj0/webhook-reliability-api'
     permissions:
       contents: read
@@ -39,7 +39,6 @@ jobs:
       go_data_plane_required: ${{ steps.extra_scope.outputs.go_data_plane_required }}
     steps:
       - name: Verify disposable GitHub-hosted runner
-        working-directory: ${{ github.workspace }}
         run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -194,8 +193,10 @@ jobs:
     uses: ./.github/workflows/hookstride-rust-sdk-ci.yml
 
   validate-go-data-plane:
-    needs: test
-    if: needs.test.outputs.go_data_plane_required == 'true'
+    # Do not share the runner CPU budget with this run's browser suites.
+    # Still validate Go if a browser job was skipped or failed.
+    needs: [test, frontend, cross-stack]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test.outputs.go_data_plane_required == 'true' }}
     uses: ./.github/workflows/go-reliability-ci.yml
 
   docker:

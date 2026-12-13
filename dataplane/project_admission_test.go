@@ -267,3 +267,30 @@ func TestProjectAdmissionCandidateAuthWaitIsBounded(t *testing.T) {
 	defer a.authQueue.mu.Unlock()
 	if a.authQueue.active!=0 || len(a.authQueue.waiting)!=0 || len(a.authQueue.projects)!=0 {t.Fatal("auth state leaked")}
 }
+
+func TestRuntimeAdmissionWaitBudget(t *testing.T) {
+	if newRuntimeAdmission(postgresStore{}, false).authQueue != nil {
+		t.Fatal("default admission must remain immediate")
+	}
+	a := newRuntimeAdmission(postgresStore{}, true)
+	q := a.authQueue
+	if q == nil || q.capacity != 8 || q.perProject != 2 || q.maxWaiting != 8 || q.maxWaitingPerProject != 4 || a.authWait != 250*time.Millisecond {
+		t.Fatal("unexpected runtime authentication limits")
+	}
+	key := [32]byte{1}
+	for range 2 {
+		release, _ := a.acquireAuthContext(t.Context(), key)
+		if release == nil {
+			t.Fatal("missing active slot")
+		}
+		defer release()
+	}
+	if release, reason := a.acquireAuthContext(t.Context(), key); release != nil || reason != "auth_bounded_wait" {
+		t.Fatal("saturated credential did not time out")
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.waiting) != 0 || q.active != 2 {
+		t.Fatal("expired wait changed active budget or leaked queue state")
+	}
+}
