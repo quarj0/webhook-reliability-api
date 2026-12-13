@@ -1134,3 +1134,38 @@ a:focus-visible {
 #pricing .pricing-plan-limits dt { color: var(--muted); }
 #pricing .pricing-plan-limits dt::first-letter { text-transform: uppercase; }
 #pricing .pricing-plan-limits dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Public hero rotation: every message participates in sizing the stack. */
+.hero-headline-stack {
+  display: grid;
+  min-width: 0;
+}
+.hero-headline-slide {
+  grid-area: 1 / 1;
+  min-width: 0;
+  align-self: center;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(8px);
+  transition: opacity 300ms ease, transform 300ms ease, visibility 300ms;
+}
+.hero-headline-slide[data-active="true"] {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-headline-slide {
+    transition: none;
+    transform: none;
+    opacity: 0;
+    visibility: hidden;
+  }
+  .hero-headline-slide:first-child {
+    opacity: 1;
+    visibility: visible;
+  }
+  .hero-headline-slide:not(:first-child) {
+    display: none;
+  }
+}

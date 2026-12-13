@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { publicMetadata, siteDescription } from "@/lib/public-metadata";
+import { HeroHeadlines } from "@/components/hero-headlines";
 import { PricingPlans } from "@/components/pricing-plans";
 import { PublicShell } from "@/components/public-shell";
 import { ProductStructuredData } from "@/components/product-structured-data";
@@ -26,11 +27,7 @@ export default function HomePage() {
                 <span className="signal" aria-hidden="true"></span> INFRASTRUCTURE FOR
                 EVENT-DRIVEN SYSTEMS
               </span>
-              <h1>
-                Webhook infrastructure
-                <br />
-                <em>for both directions.</em>
-              </h1>
+              <HeroHeadlines />
               <p>
                 Send, receive, verify, route and monitor webhooks without maintaining
                 your own delivery infrastructure. Hookstride handles signed deliveries,
@@ -50,7 +47,6 @@ export default function HomePage() {
                 <span>✓ Automatic retries</span>
                 <span>✓ Incoming and outgoing webhooks</span>
               </div>
-              <p><a className="text-link" href="#pricing">Start free · Explore flexible pricing →</a></p>
             </div>
             <AcquisitionCode label="Send your first event · cURL"
               code={sendExample("order.paid", { order_id: "1042", status: "paid" }, "order-1042-paid")} />
