@@ -11,6 +11,7 @@ func (s postgresStore) requireDeliveryAuthority(ctx context.Context, projects []
 	var ready bool
 	err := s.db.QueryRow(ctx, `
 		SELECT current_user = session_user
+		AND has_function_privilege(session_user, 'hookstride_data.prune_commissioned_history(uuid)', 'EXECUTE')
 		AND current_setting('session_replication_role') = 'origin'
 		AND EXISTS (
 			SELECT FROM pg_roles WHERE rolname=session_user

@@ -30,6 +30,9 @@ import (
 //go:embed delivery_claim_authority_draft.sql
 var deliveryClaimAuthorityDraftSQL string
 
+//go:embed delivery_retention_authority.sql
+var retentionSQL string
+
 func claimFixtureRole(t *testing.T, ctx context.Context, admin *pgxpool.Pool, name string, publisher bool) *pgxpool.Pool {
 	t.Helper()
 	role := pgx.Identifier{name}.Sanitize()
@@ -54,6 +57,7 @@ func claimFixtureRole(t *testing.T, ctx context.Context, admin *pgxpool.Pool, na
 	if publisher {
 		exec("GRANT INSERT, SELECT, UPDATE ON hookstride_data.destination_delivery TO " + role)
 	} else {
+		exec("GRANT EXECUTE ON FUNCTION hookstride_data.prune_commissioned_history(uuid) TO " + role)
 		exec("GRANT SELECT ON hookstride_data.projects, hookstride_data.destinations, " +
 			"hookstride_data.destination_delivery, hookstride_data.delivery_outbox, " +
 			"hookstride_data.events TO " + role)
@@ -95,10 +99,12 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		}
 	}
 	exec(deliveryClaimAuthorityDraftSQL, pgx.QueryExecModeSimpleProtocol)
+	exec(retentionSQL, pgx.QueryExecModeSimpleProtocol)
 	t.Cleanup(func() {
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, err := admin.Exec(end, `
+			DROP FUNCTION hookstride_data.prune_commissioned_history(uuid);
 			DROP TRIGGER recovery_notice_sequences_delivery_login ON hookstride_data.recovery_notice_sequences;
 			DROP TRIGGER recovery_notices_delivery_login ON hookstride_data.recovery_notices;
 			DROP TRIGGER circuits_delivery_login ON hookstride_data.destination_circuits;
@@ -419,6 +425,39 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		}
 	}
 	other := seedDelivery(t, ctx, postgresStore{admin}, spare)
+	for _, tc := range []struct {
+		pool    *pgxpool.Pool
+		project string
+	}{{legacy.db, tenant.project}, {previous.db, tenant.project}, {compatible.db, spare.project}} {
+		if _, _, err := pruneCommissionedHistory(ctx, tc.pool, tc.project); !claimAuthoritySQLState(err, "42501") {
+			t.Fatalf("unexpected retention authority: %v", err)
+		}
+	}
+	input := acceptance{Key: "retention", Scope: scope.destination, WithDetail: true,
+		Fingerprint: sha256.Sum256([]byte("retention")),
+		Deliveries:  []delivery{{scope.destination, "booking.confirmed", json.RawMessage(`{}`)}}}
+	digest := sha256.Sum256([]byte(tenant.key))
+	store := postgresStore{admin}
+	rows, _, err := store.accept(ctx, digest, input)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("receipt seed: %v", err)
+	}
+	expired := rows[0].ID
+	exec("DELETE FROM hookstride_data.delivery_outbox WHERE event_id=$1", expired)
+	exec("UPDATE hookstride_data.events SET status='failed' WHERE id=$1", expired)
+	exec("UPDATE hookstride_data.events SET created_at=now()-interval '8 days' WHERE project_id IN ($1,$2)", tenant.project, spare.project)
+	exec("UPDATE hookstride_data.delivery_attempts SET finished_at=now()-interval '8 days' WHERE event_id=$1", signedID)
+	if n, _, err := pruneCommissionedHistory(ctx, compatible.db, tenant.project); err != nil || n != 2 {
+		t.Fatalf("expected exactly two expired events, got %d: %v", n, err)
+	}
+	repeated, duplicate, err := store.accept(ctx, digest, input)
+	if err != nil || !duplicate || len(repeated) != 1 || repeated[0].ID != expired {
+		t.Fatalf("lost compact receipt: %v", err)
+	}
+	var pending int
+	if err := admin.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project=$1", tenant.project).Scan(&pending); err != nil || pending != circuitFailureThreshold-1 {
+		t.Fatalf("retention changed pending retries: %d %v", pending, err)
+	}
 	got, err := legacy.claimDelivery(ctx,
 		destinationScope{project: spare.project, destination: spare.endpoints[0]}, deliveryLease)
 	if err != nil || got == nil || got.id != other {

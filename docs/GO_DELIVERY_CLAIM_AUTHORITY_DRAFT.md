@@ -3,7 +3,7 @@
 This draft is a **disposable PostgreSQL test**, not a staging or production
 migration. Normal schema initialization does not read the draft SQL. The project worker can opt into startup validation with
 HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY=1. It verifies the authenticated
-login, all selected active projects, unexpired configuration and five
+login, all selected active projects, unexpired configuration and ten
 enabled triggers. A missing schema fails closed. Leave this disabled on
 deployed workers. The startup check cannot replace database enforcement.
 
@@ -44,7 +44,7 @@ checks the previous login and expected generation under a project lock
 and advances the generation, preventing reuse of a stale transfer request.
 
 Real grants and subsequent grant drift, Django configuration sync,
-retention under a separate maintenance role,
+retention function ownership and grant review,
 notification and replay rights, history access
 and tenant-specific reads still require independent controls. Legacy workers
 retain their behavior on an unrelated uncommissioned project.
@@ -81,3 +81,12 @@ drives five signed dispatches returning HTTP 503, verifies the circuit
 blocks the next claim, then completes a half-open retry with HTTP 204.
 The operator checks the ordered opening and recovery notices and the
 retained attempt records. A stale login cannot publish either change.
+
+Commissioned workers run retention through the bounded function in
+`delivery_retention_authority.sql`. The disposable fixture installs the
+function and revokes public execution in the same transaction. Its owner
+performs cleanup. Worker logins receive EXECUTE without direct history
+deletion grants. The function checks the active project and authenticated
+login under a shared project lock on each sweep. Noncommissioned workers
+retain their existing cleanup path. Test both paths whenever changing
+retention policy. The routine is excluded from normal schema initialization.
