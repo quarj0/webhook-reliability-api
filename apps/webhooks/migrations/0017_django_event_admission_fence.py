@@ -17,9 +17,22 @@ BEGIN
 
     -- Defer this lock until commit. Older, unkeyed admissions INSERT the
     -- event before acquiring the workspace and project locks for metering.
-    SELECT p.django_admission_epoch INTO STRICT frozen_epoch
-      FROM webhooks_endpoint e JOIN webhooks_project p ON p.id = e.project_id
-     WHERE e.id = NEW.endpoint_id FOR SHARE OF p;
+    -- Deferred events may have been deleted in this transaction (including
+    -- account erasure). Inspect the surviving row and its current scope,
+    -- rather than an endpoint from a queued historical trigger invocation.
+    SELECT p.django_admission_epoch INTO frozen_epoch
+      FROM webhooks_event ev
+      JOIN webhooks_endpoint e ON e.id = ev.endpoint_id
+      JOIN webhooks_project p ON p.id = e.project_id
+     WHERE ev.id = NEW.id FOR SHARE OF p;
+    IF NOT FOUND THEN
+        -- A deleted event cannot be delivered. A surviving event with a
+        -- missing parent is invalid and must not bypass the fence.
+        IF EXISTS (SELECT 1 FROM webhooks_event WHERE id = NEW.id) THEN
+            RAISE foreign_key_violation USING MESSAGE = 'event admission scope is unavailable';
+        END IF;
+        RETURN NEW;
+    END IF;
     IF frozen_epoch IS NOT NULL THEN
         RAISE EXCEPTION USING ERRCODE = 'HSF01', MESSAGE = 'project admission is frozen';
     END IF;

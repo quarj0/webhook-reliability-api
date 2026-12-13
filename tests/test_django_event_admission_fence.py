@@ -151,6 +151,17 @@ class DjangoEventAdmissionFenceTests(TransactionTestCase):
         self.project.refresh_from_db()
         self.assertEqual(self.project.django_admission_epoch, self.epoch)
 
+    def test_deleted_event_does_not_prevent_same_transaction_erasure(self):
+        self.freeze()
+        with transaction.atomic():
+            temporary = self.legacy_event()
+            event_id = temporary.pk
+            temporary.delete()
+        self.assertFalse(Event.objects.filter(pk=event_id).exists())
+        with self.assertRaises(DatabaseError) as blocked:
+            self.legacy_event()
+        self.assertEqual(blocked.exception.__cause__.sqlstate, "HSF01")
+
     def test_freeze_refuses_when_event_guard_is_disabled(self):
         with connection.cursor() as cursor:
             cursor.execute(
