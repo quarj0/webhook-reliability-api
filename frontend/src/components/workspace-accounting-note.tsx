@@ -11,7 +11,7 @@ export function WorkspaceAccountingNote({ allowance }: { allowance?: Usage["allo
     <div className="workspace-muted text-sm mt-2" aria-label="Workspace accounting">
       <p>Recorded workspace acceptance this UTC month: {format(state.workspace_events_accepted)} events.
         This includes {format(state.workspace_go_events_reconciled)} reconciled events.</p>
-      <p>{format(state.workspace_go_events_reserved)} event units reserved for outstanding processing allocations.
+      <p>{format(state.workspace_go_events_reserved)} events reserved for outstanding processing allocations.
         Some may already have been used but not yet reconciled. Remaining balances already exclude reserved units;
         do not subtract them again. Recorded acceptance is not a live count of unreconciled activity.</p>
     </div>
