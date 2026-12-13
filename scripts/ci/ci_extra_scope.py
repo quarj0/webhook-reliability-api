@@ -39,17 +39,29 @@ def select(changes, ref, event, config):
     }
     # Shared SDK packaging and source tooling can affect all language packages.
     if any(
-        p.startswith("sdk/")
-        and not any(
-            p.startswith(prefix) for key, (prefix, _) in packages.items() if key.startswith("sdk_")
+        (
+            p.startswith("sdk/")
+            and not any(
+                p.startswith(prefix)
+                for key, (prefix, _) in packages.items()
+                if key.startswith("sdk_")
+            )
         )
+        or p in {
+            "scripts/ci/sdk-native-container.sh",
+            "scripts/ci/sdk-native-contracts.sh",
+            "scripts/ci/rootless-docker.sh",
+        }
         for p in paths
     ):
         selected.update(key for key in packages if key.startswith("sdk_"))
     if "go_data_plane" in packages and (
         ref in config["go_full_refs"]
         or any(
-            p.startswith(("apps/", "config/")) or p.startswith("docker-compose.go-") for p in paths
+            (p.startswith("apps/") and not p.startswith(("apps/support/", "apps/operator_dashboard/")))
+            or p.startswith(("config/", "docker-compose.go-"))
+            or p in {"scripts/ci/rootless-docker.sh", "scripts/ci/go-reliability-fixture.sh"}
+            for p in paths
         )
     ):
         selected.add("go_data_plane")
