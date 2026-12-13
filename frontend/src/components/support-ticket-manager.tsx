@@ -131,8 +131,9 @@ export function SupportTicketManager({ tickets, initialNextPage }: {
           ? { version: detail.updated_at, reopen_reason: reason }
           : { status, ...(note.trim() ? { note: note.trim(), reply } : {}) }),
       });
-      const data = await response.json() as { detail?: string };
+      const data = await response.json() as { detail?: string; status?: string };
       if (!response.ok) throw new Error(data.detail || "Could not save ticket.");
+      if (reopen && data.status !== "open") throw new Error("Ticket reopening was not confirmed. Reload the ticket.");
       toast.success(reopen ? "Ticket reopened" : "Ticket updated");
       // Don't replace a newer selection or filter with an older save response.
       if (detailVersionAtSave === latestRequest.current) await inspect(selected);
