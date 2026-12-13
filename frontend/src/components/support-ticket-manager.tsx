@@ -9,7 +9,7 @@ type Note = { content: string; public: boolean; created_at: string };
 type ConversationMessage = { role: string; content: string };
 type TicketDetail = {
   reference: string; email: string; subject: string; description: string;
-  category: string; priority: string; status: string;
+  category: string; priority: string; status: string; updated_at?: string;
   notes: Note[]; conversation: ConversationMessage[];
 };
 
@@ -37,7 +37,11 @@ export function SupportTicketManager({ tickets, initialNextPage }: {
   const [status, setStatus] = useState("open");
   const [note, setNote] = useState("");
   const [reply, setReply] = useState(false);
+  const [reopenReason, setReopenReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const closed = detail?.status === "closed";
+  const resolved = detail?.status === "resolved";
+  const canReopen = Boolean((closed || resolved) && detail?.updated_at);
   const visible = useMemo(
     () => filter === "all" ? items : items.filter(ticket => ticket.status === filter),
     [filter, items],
@@ -101,6 +105,7 @@ export function SupportTicketManager({ tickets, initialNextPage }: {
       setStatus(body.status);
       setNote("");
       setReply(false);
+      setReopenReason("");
     } catch (error) {
       if (version !== latestRequest.current) return;
       setSelected("");
@@ -109,28 +114,30 @@ export function SupportTicketManager({ tickets, initialNextPage }: {
     }
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
+  async function save(event: FormEvent<HTMLFormElement>, reopen = false) {
     event.preventDefault();
     if (!selected || busy || !detail || selected !== detailFor) return;
+    const reason = reopenReason.trim();
+    if (reopen && (!canReopen || !reason)) return;
+    if (!reopen && (closed || (resolved && status !== "resolved" && status !== "closed"))) return;
     const listVersionAtSave = listVersion.current;
+    const detailVersionAtSave = latestRequest.current;
     setBusy(true);
     try {
       const response = await fetch("/api/support/admin/tickets/" + selected, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status, ...(note.trim() ? { note: note.trim(), reply } : {}) }),
+        body: JSON.stringify(reopen
+          ? { version: detail.updated_at, reopen_reason: reason }
+          : { status, ...(note.trim() ? { note: note.trim(), reply } : {}) }),
       });
       const data = await response.json() as { detail?: string };
       if (!response.ok) throw new Error(data.detail || "Could not save ticket.");
-      toast.success("Ticket updated");
-      setNote("");
-      // Do not overwrite a newer filter selection or another ticket with the
-      // older save response. The selected filter starts its own list request.
+      toast.success(reopen ? "Ticket reopened" : "Ticket updated");
+      // Don't replace a newer selection or filter with an older save response.
+      if (detailVersionAtSave === latestRequest.current) await inspect(selected);
       if (listVersionAtSave === listVersion.current) {
-        await inspect(selected);
-        if (listVersionAtSave === listVersion.current) {
-          await loadTickets(filter, 1, true);
-        }
+        await loadTickets(filter, 1, true);
       }
       router.refresh();
     } catch (error) {
@@ -204,11 +211,24 @@ export function SupportTicketManager({ tickets, initialNextPage }: {
                   ))}
                 </section>
               )}
-              <form className="support-inbox-form" onSubmit={save}>
+              {closed && <p>Closed tickets are read-only until reopened.</p>}
+              {canReopen && (
+                <form className="support-inbox-form" onSubmit={(event) => void save(event, true)}>
+                  <label>Private reason for reopening
+                    <textarea value={reopenReason} maxLength={400} required rows={2}
+                      onChange={(event) => setReopenReason(event.target.value)} />
+                  </label>
+                  <button type="submit" disabled={busy || !reopenReason.trim()}>
+                    Reopen ticket
+                  </button>
+                </form>
+              )}
+              {!closed && <form className="support-inbox-form" onSubmit={save}>
                 <label>Ticket status
                   <select value={status} onChange={(e) => setStatus(e.target.value)}>
-                    {Object.entries(statusNames).map(([code, label]) =>
-                      <option key={code} value={code}>{label}</option>)}
+                    {Object.entries(statusNames)
+                      .filter(([code]) => !resolved || code === "resolved" || code === "closed")
+                      .map(([code, label]) => <option key={code} value={code}>{label}</option>)}
                   </select>
                 </label>
                 <label>Message or internal note
@@ -222,7 +242,7 @@ export function SupportTicketManager({ tickets, initialNextPage }: {
                 <button type="submit" disabled={busy || (reply && !note.trim())}>
                   {busy ? "Saving…" : "Save update"}
                 </button>
-              </form>
+              </form>}
             </>
           )}
         </div>
