@@ -439,7 +439,12 @@ def verified_reply(question, previous_user_question, project, user=None):
         r"(?:can|could|would) someone (?:look into|check|investigate) (?:this|it)|"
         r"(?:this|that) (?:isn\x27t|is not) helping)\b", text,
     ):
-        return ("Choose Contact a person to send a message to the support team.", "ticket")
+        return (
+            "Use **Talk to a human** to open the **Contact a person** form. "
+            "Describe the last step you tried and any error code. You can choose "
+            "whether to attach this chat. Nothing is sent until you submit the form.",
+            "ticket",
+        )
 
     if re.search(
         r"\b(?:refund|chargeback|payment\s+dispute|disputed\s+charge)\b", text,

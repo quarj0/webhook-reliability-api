@@ -281,3 +281,7 @@
 [data-theme="dark"] .hs-support-nudge-brand, .dark .hs-support-nudge-brand { color: #a4b6ab; }
 [data-theme="dark"] .hs-support-nudge::after, .dark .hs-support-nudge::after { border-color: #3d5547; }
 @media (max-width: 520px) { .hs-support-nudge { width: min(262px, calc(100vw - 20px)); } }
+
+.hs-support-example { min-width: 0; max-width: 100%; }
+.hs-support-example button { color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+.hs-support-example [role="status"] { margin-inline-start: 8px; font-size: 0.85em; }

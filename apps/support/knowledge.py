@@ -6,10 +6,19 @@ file can be loaded into a public conversation.
 """
 
 import re
+from functools import lru_cache
 from pathlib import Path
 
 KNOWLEDGE_FILE = Path(__file__).with_name("customer_knowledge.md")
+PROVIDERS = "Integration options and supported providers"
+SETUP = "Connecting an application"
+STORE = "Online store payment and order events"
+NODE = "Server example for sending an order event"
 PUBLIC_DOC_LINKS = {
+    PROVIDERS: "/integrations",
+    SETUP: "/docs#quickstart",
+    STORE: "/integrations",
+    NODE: "/docs#quickstart",
     "What Hookstride does": "/how-it-works",
     "Hookstride capabilities and workflows": "/how-it-works",
     "Current service status and incident reporting": "/status",
@@ -67,11 +76,55 @@ def _words(value):
     return words
 
 
+@lru_cache(maxsize=1)
+def _catalog(path, revision):
+    # Version by file timestamp so a replaced knowledge file invalidates the cache.
+    sections = {}
+    for section in re.split(r"(?=^## )", path.read_text(encoding="utf-8"), flags=re.MULTILINE):
+        heading, _, body = section.partition("\n")
+        title = heading.removeprefix("## ").strip()
+        if heading.startswith("## ") and title in PUBLIC_DOC_LINKS:
+            sections[title] = (body.strip(), _words(title), _words(body))
+    return sections
+
+
+def _topics(question):
+    text = question.casefold()
+    if re.search(
+        r"\b(?:fail(?:ed)?|failure|errors?|broken|troubleshoot|timeout|billing|refunds?|pricing|"
+        r"cost|limits?|retries|retry|unavailable|not working|doesn.t work|replay|quota)\b", text,
+    ):
+        return []
+    if re.search(r"\b(?:node(?:js)?|express(?:js)?)\b", text) and re.search(
+        r"\b(?:outgoing|publish|sending|send|code example)\b", text
+    ) and not re.search(r"\b(?:receive|incoming|sender|provider)\b", text):
+        return [NODE, "Sending events, delivery attempts and activity"]
+    if re.search(r"\b(?:e-?commerce|online store|shopping cart|fulfil+ment)\b", text):
+        return [STORE, SETUP]
+    if re.search(r"\b(?:paystack|stripe|github|custom json)\b", text):
+        return ["Incoming connections and provider verification",
+                "Supported native providers and delivery formatting"]
+    if re.search(r"\b(?:integrations?|providers?|senders?)\b", text) and re.search(
+        r"\b(?:which|what|list|available|supports?|supported)\b", text
+    ):
+        return [PROVIDERS]
+    if re.search(r"\b(?:integrate|integrating|integration|connect my app)\b", text):
+        return [SETUP, "SDK releases and browser JavaScript"]
+    return []
+
+
+def reviewed_reply(sources):
+    """Only complete, customer-ready guides may be served without generation."""
+    if sources and sources[0]["title"] in (PROVIDERS, STORE, NODE, SETUP):
+        return sources[0]["excerpt"]
+    return None
+
+
 def retrieve(question, *, limit=4):
     terms = _words(question)
     if not terms:
         return []
-    content = KNOWLEDGE_FILE.read_text(encoding="utf-8")
+    topics = _topics(question)
     # "ID" is two characters and deliberately absent from generic keyword
     # scoring. Give an explicit Project ID question its reviewed ID guidance
     # instead of the unrelated API-keys section.
@@ -80,22 +133,25 @@ def retrieve(question, *, limit=4):
         question, re.I,
     ))
     candidates = []
-    # The file preamble is editorial instructions, never model input.
-    for section in re.split(r"(?=^## )", content, flags=re.MULTILINE):
-        if not section.startswith("## "):
+    catalog = _catalog(KNOWLEDGE_FILE, KNOWLEDGE_FILE.stat().st_mtime_ns)
+    for title, (body, heading_terms, body_terms) in catalog.items():
+        url = PUBLIC_DOC_LINKS[title]
+        if title in (SETUP, NODE, STORE, PROVIDERS) and title not in topics:
             continue
-        heading, _, body = section.partition("\n")
-        title = heading.removeprefix("## ").strip()
-        url = PUBLIC_DOC_LINKS.get(title)
-        if not url:
-            continue  # Unreviewed headings are not public support knowledge.
-        # Topic headings are deliberate editorial tags and rank above
-        # incidental mentions in a broad how-to paragraph.
-        score = 4 * len(terms & _words(title)) + len(terms & _words(body))
+        score = 4 * len(terms & heading_terms) + len(terms & body_terms)
+        if title in topics:
+            score = 100 - topics.index(title)
         if project_id_question and title == "Project ID and project overview":
             score += 12
-        if score:
-            candidates.append((score, title, url, body.strip()[:1400]))
+        if score and (not topics or title in topics or score >= 6):
+            # Never cut a code example or publish a partial instruction.
+            if len(body) > 1400:
+                if title in (SETUP, NODE, STORE, PROVIDERS):
+                    continue
+                end = body.rfind(". ", 0, 1400)
+                body = body[:end + 1]
+            if body:
+                candidates.append((score, title, url, body))
     candidates.sort(key=lambda candidate: (-candidate[0], candidate[1]))
     return [
         {"title": title, "url": url, "excerpt": excerpt}

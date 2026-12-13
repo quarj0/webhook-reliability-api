@@ -46,7 +46,7 @@ from .diagnostics import (
 )
 from .followups import contextual_answer, followup_kind
 from .intents import canned_answer, usage_policy_answer
-from .knowledge import retrieve
+from .knowledge import PROVIDERS, STORE, retrieve, reviewed_reply
 from .lifecycle import conflicting_handover, lock_staff_ticket
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .policy import (
@@ -501,7 +501,14 @@ class SupportChatView(APIView):
             )
         ]
         if followup and not intent and not friendly and not safe_diagnostics:
-            friendly, source_list = contextual_answer(followup, previous)
+            friendly, source_list = contextual_answer(followup, previous, question)
+        if not friendly and not followup and not intent and source_list:
+            # Answer broad onboarding questions without paying for generation.
+            # Keep conversational follow-ups in the context-aware path.
+            guide = reviewed_reply(source_list)
+            if guide and (not previous or source_list[0]["title"] in (STORE, PROVIDERS)):
+                friendly = guide
+                source_list = source_list[:1]
         SupportMessage.objects.create(
             conversation=conv, role=SupportMessage.Role.USER, content=question
         )
@@ -534,18 +541,28 @@ class SupportChatView(APIView):
                 else:
                     # Never forward model deltas as they arrive. A bad answer
                     # cannot be retracted after a streamed token is disclosed.
-                    for kind, value in stream_answer(
-                        messages=message_list,
-                        references=source_list,
-                        project_status=project_status,
-                        mode="summary" if summary_mode else "support",
-                    ):
-                        if kind == "usage":
-                            usage = value
-                        elif kind == "delta" and isinstance(value, str):
-                            answer.append(value)
-                    generated = "".join(answer).strip()
-                    result = generated if is_safe_answer(generated) else PRIVATE_REPLY
+                    try:
+                        for kind, value in stream_answer(
+                            messages=message_list,
+                            references=source_list,
+                            project_status=project_status,
+                            mode="summary" if summary_mode else "support",
+                        ):
+                            if kind == "usage":
+                                usage = value
+                            elif kind == "delta" and isinstance(value, str):
+                                answer.append(value)
+                        generated = "".join(answer).strip()
+                    except (httpx.HTTPError, ValueError, RuntimeError):
+                        logger.warning("Support provider interrupted (no content logged)")
+                        result = reviewed_reply(source_list) or (
+                            "I couldn't finish that answer. Try again or choose "
+                            "**Talk to a human** to share this conversation."
+                        )
+                    else:
+                        result = generated if is_safe_answer(generated) else (
+                            reviewed_reply(source_list) or PRIVATE_REPLY
+                        )
                 if not is_safe_answer(result):
                     result, ui_action = PRIVATE_REPLY, None
                 with transaction.atomic():

@@ -1851,3 +1851,30 @@ test("support is an unobtrusive fixed circular launcher with an expandable respo
   await panel.getByRole("button", { name: "Close support" }).click();
   await expect(panel).toHaveCount(0);
 });
+
+for (const complete of [false, true]) {
+  test("support code block completion " + complete, async ({ page }) => {
+    await page.route("**/api/support/ai", async (route) => {
+      const answer = "```js\nconst order = 42;\n```";
+      const frames =
+        'event: start\ndata: {"conversation":"code","references":[]}\n\n' +
+        "event: delta\ndata: " + JSON.stringify({ text: answer }) + "\n\n" +
+        (complete ? 'event: done\ndata: {"id":"saved"}\n\n' : "");
+      await route.fulfill({ contentType: "text/event-stream", body: frames });
+    });
+    await page.goto("/support");
+    await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+    await page.getByRole("textbox", { name: "Your support question" }).fill("Show a code example");
+    await page.getByRole("button", { name: "Send question" }).click();
+    const copy = page.getByRole("button", { name: "Copy code" });
+    if (complete) {
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await copy.click();
+      await expect(page.locator(".hs-support-example [role=status]")).toHaveText("Copied");
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("const order = 42;");
+    } else {
+      await expect(page.locator(".hs-support-markdown").last()).toContainText("interrupted");
+      await expect(copy).toHaveCount(0);
+    }
+  });
+}
