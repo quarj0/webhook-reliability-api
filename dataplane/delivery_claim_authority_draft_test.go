@@ -59,6 +59,9 @@ func claimFixtureRole(t *testing.T, ctx context.Context, admin *pgxpool.Pool, na
 		exec("GRANT UPDATE (lease_token, available_at, payload_contract_snapshot) ON " +
 			"hookstride_data.delivery_outbox TO " + role)
 		exec("GRANT DELETE, UPDATE (completed_attempts) ON hookstride_data.delivery_outbox TO " + role)
+		exec("GRANT SELECT, INSERT, UPDATE ON hookstride_data.destination_circuits TO " + role)
+		exec("GRANT SELECT, INSERT, UPDATE ON hookstride_data.destination_dispatch_limits TO " + role)
+		exec("GRANT SELECT, INSERT, DELETE ON hookstride_data.destination_permits TO " + role)
 		exec("GRANT INSERT ON hookstride_data.delivery_attempts TO " + role)
 		exec("GRANT UPDATE (status) ON hookstride_data.events TO " + role)
 	}
@@ -93,6 +96,9 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, err := admin.Exec(end, `
+			DROP TRIGGER circuits_delivery_login ON hookstride_data.destination_circuits;
+			DROP TRIGGER dispatch_limits_delivery_login ON hookstride_data.destination_dispatch_limits;
+			DROP TRIGGER permits_delivery_login ON hookstride_data.destination_permits;
 			DROP TRIGGER destination_publisher_login ON hookstride_data.destination_delivery;
 			DROP TRIGGER event_delivery_login ON hookstride_data.events;
 			DROP TRIGGER attempt_delivery_login ON hookstride_data.delivery_attempts;
@@ -167,6 +173,9 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		for _, privilege := range []string{
 			"UPDATE (delivery_authority_login) ON hookstride_data.projects",
 			"INSERT (delivery_authority_login) ON hookstride_data.projects",
+			"TRUNCATE ON hookstride_data.destination_circuits",
+			"TRUNCATE ON hookstride_data.destination_dispatch_limits",
+			"TRUNCATE ON hookstride_data.destination_permits",
 			"TRUNCATE ON hookstride_data.delivery_outbox",
 			"INSERT (event_id) ON hookstride_data.delivery_outbox",
 			"UPDATE (event_id) ON hookstride_data.delivery_outbox",
@@ -357,10 +366,19 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, receiver.Listener.Addr().String())
 	}
-	worker := deliveryWorker{store: compatible, target: deliveryTarget{scope: managed},
+	worker := deliveryWorker{store: compatible, circuit: true, limitDestination: true, adaptiveDestination: true, target: deliveryTarget{scope: managed},
 		client: &http.Client{Transport: transport}, resolveTarget: resolve}
 	runClaim(t, ctx, worker, true)
 	checkAttempt(t, ctx, admin, signedID, 1, http.StatusNoContent, "delivered", "delivered")
+	for _, query := range []string{
+		"UPDATE hookstride_data.destination_circuits SET failures=1 WHERE project_id=$1 AND destination_id=$2",
+		"UPDATE hookstride_data.destination_dispatch_limits SET concurrency=1 WHERE project_id=$1 AND destination_id=$2",
+		"INSERT INTO hookstride_data.destination_permits(project_id,destination_id,lease_token,expires_at) VALUES ($1,$2,gen_random_uuid(),now())",
+	} {
+		if _, err := legacy.db.Exec(ctx, query, scope.project, scope.destination); !claimAuthoritySQLState(err, "42501") {
+			t.Fatalf("legacy worker could change dispatch coordination: %s: %v", query, err)
+		}
+	}
 	other := seedDelivery(t, ctx, postgresStore{admin}, spare)
 	got, err := legacy.claimDelivery(ctx,
 		destinationScope{project: spare.project, destination: spare.endpoints[0]}, deliveryLease)

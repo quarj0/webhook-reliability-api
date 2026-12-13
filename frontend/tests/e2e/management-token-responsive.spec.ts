@@ -5,8 +5,11 @@ import { expect, test } from "@playwright/test";
 // the Control API access screen while keeping all test data synthetic.
 test("management-token table adapts to sidebar and mobile without splitting status/actions", async ({ page }) => {
   await page.goto("/login");
-  await page.evaluate(() => {
-    const html = `
+  // Isolate the CSS fixture from late React hydration.
+  const styles = await page.locator('link[rel="stylesheet"]').evaluateAll(nodes =>
+    nodes.map(node => (node as HTMLLinkElement).href));
+  await page.setContent(`<head>${styles.map(href =>
+    '<link rel="stylesheet" href="' + href + '">').join("")}</head><body>
       <div class="console-shell">
         <aside class="console-sidebar">
           <div class="console-brand">HOOKSTRIDE</div>
@@ -63,9 +66,7 @@ test("management-token table adapts to sidebar and mobile without splitting stat
             </div>
           </main>
         </div>
-      </div>`;
-    document.body.innerHTML = html;
-  });
+      </div></body>`);
 
   for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });

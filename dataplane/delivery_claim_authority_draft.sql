@@ -51,10 +51,10 @@ DECLARE
     target_project uuid;
     dormant boolean;
 BEGIN
-    IF TG_TABLE_NAME = 'destination_delivery' THEN
+    IF TG_TABLE_NAME IN ('destination_delivery','destination_circuits','destination_permits','destination_dispatch_limits') THEN
         IF TG_OP = 'UPDATE' AND (OLD.project_id, OLD.destination_id)
             IS DISTINCT FROM (NEW.project_id, NEW.destination_id) THEN
-            RAISE insufficient_privilege USING MESSAGE = 'Configuration scope is immutable';
+            RAISE insufficient_privilege USING MESSAGE = 'Destination scope is immutable';
         END IF;
         target_project := CASE WHEN TG_OP = 'DELETE' THEN OLD.project_id ELSE NEW.project_id END;
     ELSIF TG_TABLE_NAME = 'events' THEN
@@ -105,6 +105,18 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.check_delivery_claim_login() FROM PUBLIC;
+
+CREATE TRIGGER circuits_delivery_login
+BEFORE INSERT OR UPDATE OR DELETE ON hookstride_data.destination_circuits
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
+
+CREATE TRIGGER dispatch_limits_delivery_login
+BEFORE INSERT OR UPDATE OR DELETE ON hookstride_data.destination_dispatch_limits
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
+
+CREATE TRIGGER permits_delivery_login
+BEFORE INSERT OR UPDATE OR DELETE ON hookstride_data.destination_permits
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
 
 CREATE TRIGGER destination_publisher_login
 BEFORE INSERT OR UPDATE OR DELETE ON hookstride_data.destination_delivery
@@ -157,6 +169,9 @@ BEGIN
         SELECT 1 FROM pg_roles r WHERE r.oid IN (selected, old) AND (
             r.rolbypassrls OR r.rolcreatedb
             OR EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid)
+            OR has_table_privilege(r.oid, 'hookstride_data.destination_circuits', 'TRUNCATE')
+            OR has_table_privilege(r.oid, 'hookstride_data.destination_dispatch_limits', 'TRUNCATE')
+            OR has_table_privilege(r.oid, 'hookstride_data.destination_permits', 'TRUNCATE')
             OR has_any_column_privilege(r.oid, 'hookstride_data.delivery_outbox', 'INSERT')
             OR has_any_column_privilege(r.oid, 'hookstride_data.events', 'INSERT')
             OR has_table_privilege(r.oid, 'hookstride_data.events', 'DELETE,TRUNCATE')

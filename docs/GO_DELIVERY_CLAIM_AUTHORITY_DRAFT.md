@@ -45,7 +45,7 @@ and advances the generation, preventing reuse of a stale transfer request.
 
 Real grants and subsequent grant drift, Django configuration sync,
 retention under a separate maintenance role,
-circuit/permit mutations, notification and replay rights, history access
+notification and replay rights, history access
 and tenant-specific reads still require independent controls. Legacy workers
 retain their behavior on an unrelated uncommissioned project.
 
@@ -66,3 +66,9 @@ configuration-sync interactions, rehearse old dispatch drain plus safe
 rollback, and prove the scoped API/worker/config publisher ownership and
 metering contract independently. Passing the fixture is not evidence a
 hosted runtime is commissioned. It provides no authority removal, rollout trigger or provider claim.
+
+The restricted dispatch test enables adaptive destination limits and circuit
+breaking for a signed v2 request. The database checks the commissioned login
+on writes to circuit, permit and dispatch limit rows. Startup requires all
+three triggers. Fixed concurrency mode still takes a destination row lock
+and needs separate privilege validation before use with restricted roles.

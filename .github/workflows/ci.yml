@@ -192,8 +192,10 @@ jobs:
     uses: ./.github/workflows/hookstride-rust-sdk-ci.yml
 
   validate-go-data-plane:
-    needs: test
-    if: needs.test.outputs.go_data_plane_required == 'true'
+    # Do not share the runner CPU budget with this run's browser suites.
+    # Still validate Go if a browser job was skipped or failed.
+    needs: [test, frontend, cross-stack]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test.outputs.go_data_plane_required == 'true' }}
     uses: ./.github/workflows/go-reliability-ci.yml
 
   docker:

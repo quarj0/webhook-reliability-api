@@ -23,6 +23,9 @@ func (s postgresStore) requireDeliveryAuthority(ctx context.Context, projects []
 			AND delivery_authority_login = session_user::regrole::oid) = cardinality($1::text[])
 		AND NOT EXISTS (
 			SELECT FROM (VALUES
+				('hookstride_data.destination_circuits'::regclass, 'circuits_delivery_login', 31),
+				('hookstride_data.destination_dispatch_limits'::regclass, 'dispatch_limits_delivery_login', 31),
+				('hookstride_data.destination_permits'::regclass, 'permits_delivery_login', 31),
 				('hookstride_data.destination_delivery'::regclass, 'destination_publisher_login', 31),
 				('hookstride_data.delivery_outbox'::regclass, 'outbox_delivery_claim_login', 31),
 				('hookstride_data.events'::regclass, 'event_delivery_login', 27),
