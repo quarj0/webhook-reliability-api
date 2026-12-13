@@ -9,8 +9,8 @@ from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ProjectSubscription
 from apps.projects.creation import create_project
-from apps.webhooks.models import Account, APIKey, Project
-from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota
+from apps.webhooks.models import Account, APIKey, Project, UsageMonthly
+from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota, current_period_start
 from tests.project_fixtures import grant_test_team
 
 
@@ -130,3 +130,54 @@ class UsageAllowanceAPITests(TestCase):
             self.assertEqual(data["plan_events_remaining"], 0)
             self.assertEqual(data["flex_credits_remaining"], 3)
             self.assertEqual(data["events_remaining"], 3)
+
+
+    def test_two_owned_free_workspaces_share_one_monthly_allowance(self):
+        sibling = Account.objects.create(name="Second workspace", slug="second-workspace")
+        AccountMembership.objects.create(account=sibling, user=self.user, role="owner")
+        second = create_project(account_id=sibling.pk, name="Default", slug="default")
+        limit = settings.CONTROL_DEFAULT_EVENT_QUOTA
+        consume_event_quota(self.project, quantity=limit - 1)
+        reported, _ = self.reports(second)
+        self.assertEqual(reported["events_remaining"], 1)
+        consume_event_quota(second)
+        self.account.is_active = False
+        self.account.save(update_fields=["is_active"])
+        with self.assertRaisesRegex(EventQuotaExceeded, "shared monthly"):
+            consume_event_quota(second)
+        reported, _ = self.reports(second)
+        self.assertEqual(reported["events_remaining"], 0)
+
+    def test_first_pool_debit_preserves_existing_free_usage(self):
+        sibling = Account.objects.create(name="Second workspace", slug="second-workspace")
+        AccountMembership.objects.create(account=sibling, user=self.user, role="owner")
+        second = create_project(account_id=sibling.pk, name="Default", slug="default")
+        limit = settings.CONTROL_DEFAULT_EVENT_QUOTA
+        UsageMonthly.objects.create(
+            project=self.project, period_start=current_period_start(),
+            events_ingested=limit - 1, monthly_plan_events=limit - 1,
+        )
+        consume_event_quota(second)
+        with self.assertRaises(EventQuotaExceeded):
+            consume_event_quota(second)
+
+    def test_membership_does_not_share_another_owners_free_allowance(self):
+        sibling = Account.objects.create(name="Second workspace", slug="second-workspace")
+        other = get_user_model().objects.create_user(username="other-workspace-owner")
+        AccountMembership.objects.create(account=sibling, user=other, role="owner")
+        AccountMembership.objects.create(account=sibling, user=self.user, role="admin")
+        second = create_project(account_id=sibling.pk, name="Default", slug="default")
+        consume_event_quota(self.project, quantity=settings.CONTROL_DEFAULT_EVENT_QUOTA)
+        consume_event_quota(second)
+        reported, _ = self.reports(second)
+        self.assertEqual(reported["events_remaining"], settings.CONTROL_DEFAULT_EVENT_QUOTA - 1)
+
+    def test_paid_usage_does_not_consume_the_owners_free_pool(self):
+        team = Account.objects.create(name="Team workspace", slug="team-workspace")
+        AccountMembership.objects.create(account=team, user=self.user, role="owner")
+        paid = create_project(account_id=team.pk, name="Default", slug="default")
+        grant_test_team(team, paid)
+        consume_event_quota(paid)
+        consume_event_quota(self.project)
+        reported, _ = self.reports(self.project)
+        self.assertEqual(reported["events_remaining"], settings.CONTROL_DEFAULT_EVENT_QUOTA - 1)
