@@ -64,6 +64,19 @@ class PolicyTests(unittest.TestCase):
             set(self.config["packages"]),
         )
 
+    def test_support_and_frontend_do_not_select_independent_packages(self):
+        for ref in ("refs/heads/main", "refs/heads/fix/support"):
+            self.assertEqual(
+                select([("M", "frontend/src/app/page.tsx")], ref, "push", self.config), set(),
+            )
+            self.assertEqual(
+                select([("M", "apps/support/human.py")], ref, "push", self.config), set(),
+            )
+        self.assertEqual(
+            select([("M", "sdk/python/client.py")], "refs/heads/main", "push", self.config),
+            {"sdk_python"},
+        )
+
     def test_go_scope(self):
         if "go_data_plane" not in self.config["packages"]:
             self.skipTest("No Go data plane on this branch")
