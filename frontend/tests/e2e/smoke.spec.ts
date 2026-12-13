@@ -100,7 +100,7 @@ test(
 test("landing page and sign-in are accessible", async ({ page }) => {
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: /Webhook delivery\s*you can trace\./i, level: 1 }),
+    page.getByRole("heading", { name: /Webhook infrastructure\s*for both directions\./i, level: 1 }),
   ).toBeVisible();
   await page
     .getByRole("link", { name: /Get started for free/i })

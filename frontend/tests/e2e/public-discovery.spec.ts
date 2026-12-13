@@ -47,7 +47,7 @@ test("public pages have distinct search and share metadata", { tag: "@device-ind
 
 test("home and docs explain the product without requiring sign-in", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText(/Webhook delivery/i);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(/Webhook infrastructure/i);
   await expect(page.getByRole("link", { name: "Explore documentation" })).toHaveAttribute("href", "/docs");
   await page.goto("/docs");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Webhook documentation");
