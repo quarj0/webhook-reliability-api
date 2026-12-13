@@ -143,7 +143,10 @@ func runOpenLoopProjectsWithAuthWait(t *testing.T, capacityTest bool, seconds in
 		defer busyMu.Unlock()
 		busyStages[stage]++
 	}
-	server := httptest.NewServer(api{writes:newGroupedIntake(postgresStore{writer}),reads:postgresStore{reader},admission:admission}.routes())
+	store := &openLoopStore{ingressStore: newGroupedIntake(postgresStore{writer})}
+	store.observe(admission)
+	defer store.report(t, reader, writer)
+	server := httptest.NewServer(api{writes:store,reads:postgresStore{reader},admission:admission}.routes())
 	defer server.Close()
 	client := server.Client()
 	client.Timeout = 6*time.Second

@@ -282,8 +282,10 @@ case "$mode" in
     unset POSTGRES_PASSWORD
     docker -H "$DOCKER_HOST" cp "$base/go-intake.test" "$go_load_db:/tmp/go-intake.test"
     if [[ "$mode" == go-ci-open-loop ]]; then
+      # The nested container reports all six host CPUs. Keep Go within the
+      # three-CPU runner budget with headroom for the fixture PostgreSQL.
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        -e HOOKSTRIDE_OPEN_LOOP=1 "$go_load_db" /tmp/go-intake.test \
+        -e GOMAXPROCS=2 -e HOOKSTRIDE_OPEN_LOOP=1 "$go_load_db" /tmp/go-intake.test \
         -test.count=1 -test.timeout=90s -test.run '^TestOpenLoop(ProjectIsolation|SevenProjectCapacity)$' -test.v \
         | tee "$base/open-loop.log"
       grep -F -- '--- PASS: TestOpenLoopProjectIsolation' "$base/open-loop.log"
