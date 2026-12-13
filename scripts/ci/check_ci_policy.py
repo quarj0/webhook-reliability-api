@@ -89,6 +89,18 @@ def validate(workflows, config):
         errors.append("Monitor dependency audit is missing")
     if config["production"] or os.environ.get("GITHUB_REF") == "refs/heads/main":
         docker = job(ci, "docker")
+        if (
+            not re.search(r"(?m)^    runs-on: ubuntu-24\\.04$", docker)
+            or 'run: test "$RUNNER_ENVIRONMENT" = github-hosted' not in docker
+            or "github.event_name == 'push'" not in docker
+            or "github.ref == 'refs/heads/main'" not in docker
+            or "packages: write" not in docker
+            or "HOOKSTRIDE_PROD_IMAGE_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}" not in docker
+        ):
+            errors.append("Production publication must use the hosted main-push lane")
+        rehearsal = job(ci, "docker-branch-rehearsal")
+        if "packages: write" in rehearsal or "HOOKSTRIDE_PROD_IMAGE_TOKEN" in rehearsal:
+            errors.append("Branch rehearsal must not receive publication permissions")
         if "Require successful release validation before building" not in docker or any(
             marker not in docker
             for marker in (

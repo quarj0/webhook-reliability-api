@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# A disposable rootless Docker daemon for trusted CI. Never use /var/run/docker.sock.
+# Trusted CI: private rootless Docker or the local engine of a disposable GitHub-hosted VM.
+# Never access the production Docker daemon.
 set -Eeuo pipefail
 
 mode="$1"
@@ -57,7 +58,25 @@ if [[ "$mode" == ops-postgres && "$GITHUB_REF" != refs/heads/feature/ops-console
 fi
 hosted_rehearsal=0
 if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
-  [[ "${GITHUB_ACTIONS:-}" == true && "$mode" == production-isolation && "$GITHUB_REF" == refs/heads/release/backend-intake-stability && -z "$production_registry_token" ]] || { echo "Hosted rehearsal is limited to this nonpublishing release branch." >&2; exit 1; }
+  # The hosted VM has no production Docker access. Branch rehearsal is
+  # nonpublishing; only an exact main push may carry the scoped registry token.
+  if [[ "${GITHUB_ACTIONS:-}" != true || "$mode" != production-isolation ||
+        ! "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ ||
+        ! "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,19}$ ||
+        ! "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,19}$ ||
+        "$(git rev-parse --verify HEAD)" != "$GITHUB_SHA" ]]; then
+    echo "Refusing hosted production build without exact CI identity." >&2
+    exit 1
+  fi
+  case "$GITHUB_REF" in
+    refs/heads/main)
+      [[ -n "$production_registry_token" ]] || { echo "Main requires a scoped registry token." >&2; exit 1; }
+      ;;
+    refs/heads/release/backend-intake-stability)
+      [[ -z "$production_registry_token" ]] || { echo "Branch rehearsal cannot publish." >&2; exit 1; }
+      ;;
+    *) echo "Hosted production build is not authorized for this branch." >&2; exit 1 ;;
+  esac
   hosted_rehearsal=1
 else
 expected_user=gha-hookstride
@@ -205,6 +224,7 @@ trap cleanup EXIT
 if (( hosted_rehearsal == 1 )); then
   mkdir -m 700 -p "$runtime_base/run" "$base/config"
   export DOCKER_HOST=unix:///var/run/docker.sock
+  unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
   docker -H "$DOCKER_HOST" info >/dev/null
   echo "Verified local Docker engine on disposable hosted rehearsal VM."
 else
@@ -347,4 +367,4 @@ case "$mode" in
     hook_worker=""
     ;;
 esac
-echo "Hookstride $mode image and runtime checks passed on rootless Docker."
+echo "Hookstride $mode image and runtime checks passed."

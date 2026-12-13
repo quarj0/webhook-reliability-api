@@ -388,9 +388,12 @@ jobs:
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - name: Verify disposable GitHub-hosted release runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+
       - name: Validate release receipt transport
         env:
           TRANSPORT: ${{ vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT }}
@@ -493,6 +496,8 @@ jobs:
       - name: Verify rootless builder script syntax
         run: bash -n scripts/ci/rootless-docker.sh
 
+      # Keep the historical step name: the installed host verifier authenticates it.
+      # The hosted builder uses only its ephemeral VM Docker engine.
       - name: Build and rehearse production isolation on disposable rootless engine
         env:
           HOOKSTRIDE_PROD_IMAGE_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}

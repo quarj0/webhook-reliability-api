@@ -53,6 +53,29 @@ class PolicyTests(unittest.TestCase):
                 mutated["dependency-security-audit.yml"] = audit.replace(old, new, 1)
                 self.assertTrue(validate(mutated, self.config))
 
+    def test_production_publication_remains_main_only(self):
+        if not self.config["production"]:
+            self.skipTest("Not the production workflow variant")
+        for old, new in (
+            ("    runs-on: ubuntu-24.04", "    runs-on: self-hosted"),
+            ('run: test "$RUNNER_ENVIRONMENT" = github-hosted', "run: true"),
+            ("github.ref == 'refs/heads/main'", "true"),
+            ("github.event_name == 'push'", "true"),
+            ("HOOKSTRIDE_PROD_IMAGE_TOKEN:", "UNSCOPED_TOKEN:"),
+        ):
+            with self.subTest(marker=old):
+                changed = dict(self.workflows)
+                prefix, lane = changed["ci.yml"].split("\n  docker:\n", 1)
+                self.assertIn(old, lane)
+                changed["ci.yml"] = prefix + "\n  docker:\n" + lane.replace(old, new, 1)
+                self.assertTrue(validate(changed, self.config))
+        changed = dict(self.workflows)
+        changed["ci.yml"] = changed["ci.yml"].replace(
+            "  docker-branch-rehearsal:\n    permissions:\n      contents: read",
+            "  docker-branch-rehearsal:\n    permissions:\n      contents: read\n      packages: write",
+        )
+        self.assertTrue(validate(changed, self.config))
+
     def test_postgres_gate_cannot_silently_skip(self):
         self.assertIn(
             "refs/heads/release/backend-intake-stability",
