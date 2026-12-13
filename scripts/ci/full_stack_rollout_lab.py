@@ -91,9 +91,13 @@ def _rehearse_one(project, image, folder, api, gateway, old, socket, image_id,
         "image": "ghcr.io/quarj0/hookstride-production-django@sha256:" + "d" * 64,
         "run_id": 1, "run_attempt": 1, "old": old, "new": new, "gateway": gateway,
     }
-    route = root / "route.json"
+    proxy = root / "proxy"
+    proxy.mkdir(mode=0o700)
+    route = proxy / "route.json"
     route.write_bytes(encode(plan["old_slot"]))
     route_journal = root / "route-journal"
+    if route_journal.resolve().is_relative_to(route.parent.resolve()):
+        raise RuntimeError("Disposable journal must be outside proxy configuration")
     journal = Journal(root / "transaction.json")
 
     class LabHost:

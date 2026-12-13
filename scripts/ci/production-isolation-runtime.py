@@ -633,7 +633,7 @@ def main():
                 }
             }
             api_env["WEBHOOK_INDEPENDENT_RECOVERY"] = "1"
-            api = create("api-check", args.image, ["sleep", "300"], network="uplink", env=api_env)
+            api = create("api-check", args.image, ["sleep", "900"], network="uplink", env=api_env)
             docker("network", "connect", names["shared"], api)
             docker("cp", folder / "server.crt", api + ":/tmp/gateway-lab-ca.crt")
             docker("start", api)
