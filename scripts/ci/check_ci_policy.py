@@ -92,8 +92,8 @@ def validate(workflows, config):
         if (
             not re.search(r"(?m)^    runs-on: ubuntu-24\\.04$", docker)
             or 'run: test "$RUNNER_ENVIRONMENT" = github-hosted' not in docker
-            or "github.event_name == 'push'" not in docker
-            or "github.ref == 'refs/heads/main'" not in docker
+            or not re.search(r"(?m)^      github.event_name == 'push' &&$", docker)
+            or not re.search(r"(?m)^      github.ref == 'refs/heads/main'$", docker)
             or "packages: write" not in docker
             or "HOOKSTRIDE_PROD_IMAGE_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}" not in docker
         ):
