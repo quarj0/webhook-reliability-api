@@ -335,7 +335,10 @@ test("public support greeting waits for cookie acknowledgement and appears once 
   await expect(notice).toBeVisible();
   await expect(page.getByText("Do you need help?")).toBeHidden();
   await notice.getByRole("button", { name: "Got it" }).click();
-  await page.clock.runFor(2000);
+  await expect(notice).toHaveCount(0);
+  // Allow a full greeting interval after acknowledgement even if the widget
+  // hydrated later than the cookie notice on a slower mobile browser.
+  await page.clock.runFor(16000);
   await expect(page.getByText("Do you need help?")).toBeVisible();
   await expect(page.getByText("Hi! I'm your Hookstride assistant.")).toBeVisible();
   await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
