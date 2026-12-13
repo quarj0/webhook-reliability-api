@@ -824,6 +824,18 @@ class WorkspaceAlertConcurrencyTests(TransactionTestCase):
     )
     def test_paid_pack_contention_across_six_projects_and_duplicate_events(self):
         """192 admission attempts cannot spend a seven-credit pack twice."""
+        self._exercise_credit_contention("team")
+
+    @override_settings(
+        HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR=4,
+        HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH=100,
+        HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR=3,
+        HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR=12,
+    )
+    def test_free_workspace_cannot_spend_pack_under_contention(self):
+        self._exercise_credit_contention("free")
+
+    def _exercise_credit_contention(self, plan):
         if connection.vendor != "postgresql":
             self.skipTest("Paid admission contention requires PostgreSQL.")
         from apps.alerts.models import (
@@ -844,8 +856,9 @@ class WorkspaceAlertConcurrencyTests(TransactionTestCase):
             Project.objects.create(account=account, name=f"Project {i}", slug=f"project-{i}")
             for i in range(6)
         ]
-        subscription, _ = ProjectSubscription.objects.get_or_create(
-            project=projects[0], defaults={"provider": "direct", "plan_code": "free"},
+        # A credit pack alone cannot upgrade a Free workspace.
+        subscription, _ = ProjectSubscription.objects.update_or_create(
+            project=projects[0], defaults={"provider": "direct", "plan_code": plan},
         )
         original_plan = (subscription.plan_code, subscription.metadata)
         charge = BillingRecord.objects.create(
@@ -880,7 +893,7 @@ class WorkspaceAlertConcurrencyTests(TransactionTestCase):
                     barrier.wait(timeout=15)
                 queue_failure(event_id)
             finally:
-                close_old_connections()
+                connection.close()
 
         now = datetime(2026, 11, 20, 10, tzinfo=UTC)
         with (
@@ -891,6 +904,14 @@ class WorkspaceAlertConcurrencyTests(TransactionTestCase):
 
         pack.refresh_from_db()
         subscription.refresh_from_db()
+        if plan == "free":
+            self.assertEqual(pack.remaining, 7)
+            self.assertFalse(NotificationCreditReservation.objects.filter(pack=pack).exists())
+            outbox = FailureAlertOutbox.objects.filter(project__account=account)
+            self.assertEqual(outbox.count(), 96)
+            self.assertEqual(outbox.filter(status=FailureAlertOutbox.Status.PENDING).count(), 1)
+            self.assertEqual(outbox.filter(status=FailureAlertOutbox.Status.SUPPRESSED).count(), 95)
+            return
         self.assertEqual(pack.remaining, 0)
         self.assertEqual((subscription.plan_code, subscription.metadata), original_plan)
         reservations = NotificationCreditReservation.objects.filter(pack=pack)
