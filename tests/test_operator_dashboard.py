@@ -1084,7 +1084,6 @@ def test_staff_reopen_is_explicit_private_and_audited(client, access_assertion, 
     from apps.controlplane.models import ControlToken
 
     cache.clear()
-    settings.SUPPORT_HUMAN_INBOX_ENABLED = True
     staff = get_user_model().objects.create_user(
         username="reopen-staff", email=EMAIL, is_staff=True,
     )
@@ -1167,7 +1166,6 @@ def test_customer_presence_is_opt_in_scoped_ephemeral_and_staff_only(
     from apps.support.human import presence_cache_key
 
     cache.clear()
-    settings.SUPPORT_HUMAN_INBOX_ENABLED = True
     get_user_model().objects.create_user(username="presence-staff", email=EMAIL, is_staff=True)
     owner = get_user_model().objects.create_user(username="presence-owner")
     other = get_user_model().objects.create_user(username="presence-other")
@@ -1262,8 +1260,11 @@ def test_customer_presence_is_opt_in_scoped_ephemeral_and_staff_only(
     monkeypatch.setattr("apps.support.human.cache.set", unavailable_cache)
     assert signal(url, owner_auth).status_code == 200
     assert staff_presence() == "unknown"
-    settings.SUPPORT_HUMAN_INBOX_ENABLED = False
+    ticket.status = SupportTicket.Status.CLOSED
+    ticket.save(update_fields=["status", "updated_at"])
+    assert "presence_version" not in client.get(url, headers=owner_auth).json()
     assert signal(url, owner_auth).status_code == 404
+    assert staff_presence() == "unknown"
 
 
 @pytest.mark.django_db
