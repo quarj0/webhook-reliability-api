@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { destinationReachabilityCapabilities } from "@/lib/destination-reachability";
 import { notFound, redirect } from "next/navigation";
 
 import { DestinationManager } from "@/components/destination-manager";
@@ -69,7 +70,7 @@ export default async function DestinationsPage({
         projectId={projectId}
         initial={destinations.results}
         canManage={canManage}
-        reachabilityRequired={project.destination_reachability}
+        {...destinationReachabilityCapabilities(project)}
         apiOrigin={project.event_api_origin || (await apiOrigin)}
       />
       {destinations.next && (
