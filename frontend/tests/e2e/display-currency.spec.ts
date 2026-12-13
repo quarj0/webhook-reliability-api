@@ -55,7 +55,7 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(pricing.locator("article").getByRole("heading", { level: 3 })).toHaveText(["Free", "Flex", "Team"]);
   await expect(pricing.getByText(/Up to (3|10) active projects/)).toHaveCount(0);
   await expect(flex).not.toContainText("calendar month");
-  await expect(team).not.toContainText("prepaid event credits");
+  await expect(team).not.toContainText("prepaid events");
   await expect(flex).toContainText("Advanced routing conditions");
   await expect(team).toContainText("Custom webhook delivery alerts");
   await expect(pricing.getByText("Compare plan features", { exact: true })).toHaveCount(0);
@@ -72,7 +72,7 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await option("USD").click();
   await expect(team.getByText("USD 16.99", { exact: true })).toBeVisible();
   await expect(flex.getByText("USD 2.99", { exact: true })).toBeVisible();
-  await expect(pricing.getByText(/Choose GHS or EUR to see estimated equivalents/)).toBeVisible();
+  await expect(page.getByText("Choose GHS or EUR to see estimated equivalents.")).toBeVisible();
   for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(

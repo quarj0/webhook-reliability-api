@@ -27,6 +27,69 @@ class PolicyTests(unittest.TestCase):
     def test_real_workflows(self):
         self.assertEqual(validate(self.workflows, self.config), [])
 
+    def test_release_intake_runs_full_validation_and_isolates_pr_audits(self):
+        ref = "refs/heads/release/backend-intake-stability"
+        self.assertEqual(
+            validation_scope([("M", "docs/example.md")], ref, "push")[:3], (True, True, True)
+        )
+        audit = self.workflows["dependency-security-audit.yml"]
+        self.assertIn("  pull_request:", audit)
+        self.assertEqual(audit.count("    runs-on: ubuntu-24.04"), 2)
+        self.assertEqual(audit.count('run: test "$RUNNER_ENVIRONMENT" = github-hosted'), 2)
+        self.assertEqual(audit.count(ref), 2)
+        self.assertIn(ref, self.workflows["ci.yml"])
+
+    def test_pr_dependency_audit_host_isolation_cannot_be_removed(self):
+        audit = self.workflows["dependency-security-audit.yml"]
+        for old, new in (
+            ("runs-on: ubuntu-24.04", "runs-on: self-hosted"),
+            ('run: test "$RUNNER_ENVIRONMENT" = github-hosted', "run: true"),
+            ("github.event_name == 'pull_request'", "false"),
+            ("contents: read", "contents: write"),
+        ):
+            with self.subTest(marker=old):
+                self.assertIn(old, audit)
+                mutated = dict(self.workflows)
+                mutated["dependency-security-audit.yml"] = audit.replace(old, new, 1)
+                self.assertTrue(validate(mutated, self.config))
+
+    def test_production_publication_remains_main_only(self):
+        if not self.config["production"]:
+            self.skipTest("Not the production workflow variant")
+        for old, new in (
+            ("    runs-on: ubuntu-24.04", "    runs-on: self-hosted"),
+            ('run: test "$RUNNER_ENVIRONMENT" = github-hosted', "run: true"),
+            ("github.ref == 'refs/heads/main'", "true"),
+            ("github.event_name == 'push'", "true"),
+            ("HOOKSTRIDE_PROD_IMAGE_TOKEN:", "UNSCOPED_TOKEN:"),
+        ):
+            with self.subTest(marker=old):
+                changed = dict(self.workflows)
+                prefix, lane = changed["ci.yml"].split("\n  docker:\n", 1)
+                self.assertIn(old, lane)
+                changed["ci.yml"] = prefix + "\n  docker:\n" + lane.replace(old, new, 1)
+                self.assertTrue(validate(changed, self.config))
+        changed = dict(self.workflows)
+        changed["ci.yml"] = changed["ci.yml"].replace(
+            "  docker-branch-rehearsal:\n    permissions:\n      contents: read",
+            "  docker-branch-rehearsal:\n    permissions:\n      contents: read"
+            "\n      packages: write",
+        )
+        self.assertTrue(validate(changed, self.config))
+
+    def test_postgres_gate_cannot_silently_skip(self):
+        self.assertIn(
+            "refs/heads/release/backend-intake-stability",
+            (ROOT / "scripts/ci/rootless-docker.sh").read_text(),
+        )
+        for marker in (", intake-postgres,", "needs.intake-postgres.result",
+                       '"$INTAKE_RESULT" != success'):
+            with self.subTest(marker=marker):
+                changed = dict(self.workflows)
+                self.assertEqual(changed["ci.yml"].count(marker), 2)
+                changed["ci.yml"] = changed["ci.yml"].replace(marker, "")
+                self.assertTrue(validate(changed, self.config))
+
     def test_duplicate_trigger_rejected(self):
         mutated = dict(self.workflows)
         mutated["frontend-ci.yml"] = mutated["frontend-ci.yml"].replace(
@@ -88,3 +151,4 @@ class PolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
