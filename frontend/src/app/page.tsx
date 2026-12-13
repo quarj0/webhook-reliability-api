@@ -47,7 +47,6 @@ export default function HomePage() {
                 <span>✓ Automatic retries</span>
                 <span>✓ Incoming and outgoing webhooks</span>
               </div>
-              <p><a className="text-link" href="#pricing">Start free · Explore flexible pricing →</a></p>
             </div>
             <AcquisitionCode label="Send your first event · cURL"
               code={sendExample("order.paid", { order_id: "1042", status: "paid" }, "order-1042-paid")} />
