@@ -56,7 +56,8 @@ function clearAccess() {
   detail.replaceChildren();
   $("desk-content").hidden = true;
   for (const button of document.querySelectorAll("[data-view]")) button.disabled = true;
-  notice("Staff access required. Sign out and sign in with your authorized operator account.", true);
+  $("desk-access-retry").hidden = false;
+  notice("Staff access could not be verified. Check your sign-in to continue with your authorized operator account.", true);
 }
 async function api(path, options = {}) {
   if (denied) throw new Error("Access denied.");
