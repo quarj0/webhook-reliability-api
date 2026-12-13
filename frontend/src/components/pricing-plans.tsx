@@ -24,9 +24,6 @@ export function PricingPlans() {
           </div>
           <CurrencyControls usdList />
           <CurrencySettlementNote className="pricing-currency-note" />
-          <p className="pricing-catalog-note">
-            Revised plan offers shown. Until the rollout is complete, your workspace’s verified checkout shows the currently available prices and allowances. Existing purchases keep their terms.
-          </p>
           <section id="plan-comparison" className="feature-grid pricing-grid" aria-label="Plan benefits and limits">
             <article className="feature">
               <span className="eyebrow">FOR DEVELOPERS</span>
