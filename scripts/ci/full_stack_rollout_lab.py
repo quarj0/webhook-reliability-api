@@ -70,141 +70,147 @@ def rehearse(project, image, folder, api, gateway, old):
     image_id = docker("image", "inspect", image, "--format", "{{.Id}}")
     old_revision = "a" * 40
     for revision, crash in (("b" * 40, True), ("c" * 40, False)):
-        root = folder / ("full-stack-" + revision[:7])
-        root.mkdir(mode=0o700)
-        signals = root / "signals"
-        signals.mkdir(mode=0o700)
-        engine = DockerEngine(project, socket_path=socket[7:], signal_dir=signals)
-        new = {role: engine.create_peer(role, engine.inspect(identity), image,
-                                        image_id, revision)
-               for role, identity in old.items()}
-        plan = {
-            "revision": revision, "old_revision": old_revision,
-            "old_slot": "hookstride-prod-private-api-" + old_revision[:7],
-            "new_slot": "hookstride-prod-private-candidate-" + revision[:7],
-            "image": "ghcr.io/quarj0/hookstride-production-django@sha256:" + "d" * 64,
-            "run_id": 1, "run_attempt": 1, "old": old, "new": new, "gateway": gateway,
-        }
-        route = root / "route.json"
-        route.write_bytes(encode(plan["old_slot"]))
-        route_journal = root / "route-journal"
-        journal = Journal(root / "transaction.json")
+        _rehearse_one(project, image, folder, api, gateway, old, socket, image_id,
+                     old_revision, revision, crash)
 
-        class LabHost:
-            lease = None
-            queued = None
 
-            def lock(self):
-                from contextlib import contextmanager
+def _rehearse_one(project, image, folder, api, gateway, old, socket, image_id,
+                  old_revision, revision, crash):
+    root = folder / ("full-stack-" + revision[:7])
+    root.mkdir(mode=0o700)
+    signals = root / "signals"
+    signals.mkdir(mode=0o700)
+    engine = DockerEngine(project, socket_path=socket[7:], signal_dir=signals)
+    new = {role: engine.create_peer(role, engine.inspect(identity), image,
+                                    image_id, revision)
+           for role, identity in old.items()}
+    plan = {
+        "revision": revision, "old_revision": old_revision,
+        "old_slot": "hookstride-prod-private-api-" + old_revision[:7],
+        "new_slot": "hookstride-prod-private-candidate-" + revision[:7],
+        "image": "ghcr.io/quarj0/hookstride-production-django@sha256:" + "d" * 64,
+        "run_id": 1, "run_attempt": 1, "old": old, "new": new, "gateway": gateway,
+    }
+    route = root / "route.json"
+    route.write_bytes(encode(plan["old_slot"]))
+    route_journal = root / "route-journal"
+    journal = Journal(root / "transaction.json")
 
-                @contextmanager
-                def locked():
-                    with writer_lease(route, root / "lock") as lease:
-                        self.lease = lease
-                        yield lease
-                return locked()
+    class LabHost:
+        lease = None
+        queued = None
 
-            def require_recovery_fence(self):
-                return True  # test-only: no external route writer in this lab
+        def lock(self):
+            from contextlib import contextmanager
 
-            def validate_recovery(self, spec):
-                for role in old:
-                    verify_peer(engine.inspect(old[role]), engine.inspect(new[role]),
-                                image_id, revision)
+            @contextmanager
+            def locked():
+                with writer_lease(route, root / "lock") as lease:
+                    self.lease = lease
+                    yield lease
+            return locked()
 
-            def validate_prepared(self, spec):
-                self.validate_recovery(spec)
-                return self.verify_restored(spec)
+        def require_recovery_fence(self):
+            return True  # test-only: no external route writer in this lab
 
-            def ensure_stopped(self, role, identity):
-                engine.stop(role, identity)
-                if role == "worker":
-                    self.queued = task_id(api)
+        def validate_recovery(self, spec):
+            for role in old:
+                verify_peer(engine.inspect(old[role]), engine.inspect(new[role]),
+                            image_id, revision)
 
-            def healthy(self, role, identity):
-                running = engine.containers(role)
-                if [obj["Id"] for obj in running] != [identity]:
-                    return False
-                if role == "worker":
-                    obj = engine.inspect(identity)
-                    egress = obj["NetworkSettings"]["Networks"][project + "-egress"]
-                    assert egress["IPAddress"] == "10.240.242.2"
-                    docker("exec", identity, "python", "-c",
-                           "from pathlib import Path; "
-                           "from deploy.egress.start_worker import routed_interfaces; "
-                           "assert not routed_interfaces(Path('/proc/net/route').read_text(),"
-                           "Path('/proc/net/ipv6_route').read_text())")
-                    docker("exec", identity, "python", "manage.py", "shell", "-c",
-                           "from django.db import connection; connection.ensure_connection(); "
-                           "assert connection.connection.pgconn.ssl_in_use")
-                return True
+        def validate_prepared(self, spec):
+            self.validate_recovery(spec)
+            return self.verify_restored(spec)
 
-            def ensure_running(self, role, identity, peer):
-                engine.start(role, identity, peer)
-                wait(lambda: self.healthy(role, identity))
-                if role == "worker" and self.queued:
-                    check_task(api, self.queued)
-                    self.queued = None
-                engine.set_restart_policy(identity, "unless-stopped")
+        def ensure_stopped(self, role, identity):
+            engine.stop(role, identity)
+            if role == "worker":
+                self.queued = task_id(api)
 
-            def verify_new_services(self, spec):
-                return all(self.healthy(role, identity) for role, identity in new.items())
+        def healthy(self, role, identity):
+            running = engine.containers(role)
+            if [obj["Id"] for obj in running] != [identity]:
+                return False
+            if role == "worker":
+                obj = engine.inspect(identity)
+                egress = obj["NetworkSettings"]["Networks"][project + "-egress"]
+                assert egress["IPAddress"] == "10.240.242.2"
+                docker("exec", identity, "python", "-c",
+                       "from pathlib import Path; "
+                       "from deploy.egress.start_worker import routed_interfaces; "
+                       "assert not routed_interfaces(Path('/proc/net/route').read_text(),"
+                       "Path('/proc/net/ipv6_route').read_text())")
+                docker("exec", identity, "python", "manage.py", "shell", "-c",
+                       "from django.db import connection; connection.ensure_connection(); "
+                       "assert connection.connection.pgconn.ssl_in_use")
+            return True
 
-            def observe(self, slot):
-                return identify(route.read_bytes()) == slot
+        def ensure_running(self, role, identity, peer):
+            engine.start(role, identity, peer)
+            wait(lambda: self.healthy(role, identity))
+            if role == "worker" and self.queued:
+                check_task(api, self.queued)
+                self.queued = None
+            engine.set_restart_policy(identity, "unless-stopped")
 
-            def switch_route(self, spec):
-                cutover(route, route_journal, spec["old_slot"], spec["new_slot"],
-                        self.observe, lease=self.lease)
-                if crash:
-                    raise Interrupted()
+        def verify_new_services(self, spec):
+            return all(self.healthy(role, identity) for role, identity in new.items())
 
-            def restore_route(self, spec):
-                if route_journal.exists():
-                    before, _ = _read_route(route_journal / "before.json")
-                    after, _ = _read_route(route_journal / "candidate.json")
-                    current, _ = _read_route(route)
-                    if current == after:
-                        _atomic_route(route, after, before, self.lease)
-                    elif current != before:
-                        raise RuntimeError("Unexpected lab route")
+        def observe(self, slot):
+            return identify(route.read_bytes()) == slot
 
-            def verify_release(self, spec):
-                return self.observe(spec["new_slot"]) and self.verify_new_services(spec)
+        def switch_route(self, spec):
+            cutover(route, route_journal, spec["old_slot"], spec["new_slot"],
+                    self.observe, lease=self.lease)
+            if crash:
+                raise Interrupted()
 
-            def verify_restored(self, spec):
-                return self.observe(spec["old_slot"]) and all(
-                    self.healthy(role, identity) for role, identity in old.items()
-                )
+        def restore_route(self, spec):
+            if route_journal.exists():
+                before, _ = _read_route(route_journal / "before.json")
+                after, _ = _read_route(route_journal / "candidate.json")
+                current, _ = _read_route(route)
+                if current == after:
+                    _atomic_route(route, after, before, self.lease)
+                elif current != before:
+                    raise RuntimeError("Unexpected lab route")
 
-        host = LabHost()
-        if crash:
-            try:
-                apply(host, journal, plan, approved_revision=revision)
-            except Interrupted:
-                pass
-            else:
-                raise AssertionError("Expected interrupted full-stack route switch")
-            assert journal.read()["state"] == "pending"
-            assert recover(host, journal) == "rolled-back"
-            assert host.verify_restored(plan)
+        def verify_release(self, spec):
+            return self.observe(spec["new_slot"]) and self.verify_new_services(spec)
+
+        def verify_restored(self, spec):
+            return self.observe(spec["old_slot"]) and all(
+                self.healthy(role, identity) for role, identity in old.items()
+            )
+
+    host = LabHost()
+    if crash:
+        try:
+            apply(host, journal, plan, approved_revision=revision)
+        except Interrupted:
+            pass
         else:
-            assert apply(host, journal, plan, approved_revision=revision) == "committed"
-            assert host.verify_release(plan)
-            # Confirm a durable acknowledged receipt is finalized by the new
-            # real recovery worker without an extra attempt.
+            raise AssertionError("Expected interrupted full-stack route switch")
+        assert journal.read()["state"] == "pending"
+        assert recover(host, journal) == "rolled-back"
+        assert host.verify_restored(plan)
+    else:
+        assert apply(host, journal, plan, approved_revision=revision) == "committed"
+        assert host.verify_release(plan)
+        # Confirm a durable acknowledged receipt is finalized by the new
+        # real recovery worker without an extra attempt.
+        docker("exec", api, "python", "manage.py", "shell", "-c",
+               "from apps.webhooks.models import Event,Endpoint,DeliveryAttempt; "
+               "e=Event.objects.create(endpoint=Endpoint.objects.get(),"
+               "event_type='synthetic.fullstack',payload={},status='delivering'); "
+               "DeliveryAttempt.objects.create(event=e,attempt_number=1,status_code=204)")
+
+        def repaired():
             docker("exec", api, "python", "manage.py", "shell", "-c",
-                   "from apps.webhooks.models import Event,Endpoint,DeliveryAttempt; "
-                   "e=Event.objects.create(endpoint=Endpoint.objects.get(),"
-                   "event_type='synthetic.fullstack',payload={},status='delivering'); "
-                   "DeliveryAttempt.objects.create(event=e,attempt_number=1,status_code=204)")
+                   "from apps.webhooks.models import Event; "
+                   "e=Event.objects.get(event_type='synthetic.fullstack'); "
+                   "assert e.status=='delivered' and e.attempts.count()==e.attempt_count==1")
+            return True
 
-            def repaired():
-                docker("exec", api, "python", "manage.py", "shell", "-c",
-                       "from apps.webhooks.models import Event; "
-                       "e=Event.objects.get(event_type='synthetic.fullstack'); "
-                       "assert e.status=='delivered' and e.attempts.count()==e.attempt_count==1")
-                return True
-
-            wait(repaired)
-        print("PASS: disposable full-stack " + ("interrupted rollback" if crash else "commit"))
+        wait(repaired)
+    print("PASS: disposable full-stack " + ("interrupted rollback" if crash else "commit"))
