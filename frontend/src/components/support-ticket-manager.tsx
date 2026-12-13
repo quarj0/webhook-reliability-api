@@ -53,7 +53,11 @@ export function SupportTicketManager({
   const [status, setStatus] = useState(initialDetail?.status ?? "open");
   const [note, setNote] = useState("");
   const [reply, setReply] = useState(false);
+  const [reopenReason, setReopenReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const closed = detail?.status === "closed";
+  const resolved = detail?.status === "resolved";
+  const canReopen = Boolean((closed || resolved) && detail?.updated_at);
   const visible = useMemo(
     () =>
       filter === "all"
@@ -139,6 +143,7 @@ export function SupportTicketManager({
       setStatus(body.status);
       setNote("");
       setReply(false);
+      setReopenReason("");
     } catch (error) {
       if (version !== latestRequest.current) return;
       setSelected("");
@@ -149,9 +154,12 @@ export function SupportTicketManager({
     }
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
+  async function save(event: FormEvent<HTMLFormElement>, reopen = false) {
     event.preventDefault();
     if (!selected || busy || !detail || selected !== detailFor) return;
+    const reason = reopenReason.trim();
+    if (reopen && (!canReopen || !reason)) return;
+    if (!reopen && (closed || (resolved && status !== "resolved" && status !== "closed"))) return;
     const listVersionAtSave = listVersion.current;
     const ticketVersionAtSave = latestRequest.current;
     setBusy(true);
@@ -159,15 +167,16 @@ export function SupportTicketManager({
       const response = await fetch("/api/support/admin/tickets/" + selected, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          status,
-          ...(note.trim() ? { note: note.trim(), reply } : {}),
-        }),
+        body: JSON.stringify(reopen
+          ? { version: detail.updated_at, reopen_reason: reason }
+          : { status, ...(note.trim() ? { note: note.trim(), reply } : {}) }),
       });
-      const data = (await response.json()) as { detail?: string };
+      const data = (await response.json()) as { detail?: string; status?: string };
       if (!response.ok)
         throw new Error(data.detail || "Could not save ticket.");
-      toast.success("Ticket updated");
+      if (reopen && data.status !== "open")
+        throw new Error("Ticket reopening was not confirmed. Reload the ticket.");
+      toast.success(reopen ? "Ticket reopened" : "Ticket updated");
       // Do not overwrite a newer filter selection or another ticket with the
       // older save response. The selected filter starts its own list request.
       if (
@@ -334,14 +343,29 @@ export function SupportTicketManager({
                   ))}
                 </section>
               )}
-              <form className="support-inbox-form" onSubmit={save}>
+              {closed && <p>Closed tickets are read-only until reopened.</p>}
+              {canReopen && (
+                <form className="support-inbox-form" onSubmit={(event) => void save(event, true)}>
+                  <label>
+                    Private reason for reopening
+                    <textarea value={reopenReason} maxLength={400} required rows={2}
+                      onChange={(event) => setReopenReason(event.target.value)} />
+                  </label>
+                  <button type="submit" disabled={busy || !reopenReason.trim()}>
+                    Reopen ticket
+                  </button>
+                </form>
+              )}
+              {!closed && <form className="support-inbox-form" onSubmit={save}>
                 <label>
                   Ticket status
                   <select
                     value={status}
                     onChange={(e) => setStatus(e.target.value)}
                   >
-                    {Object.entries(statusNames).map(([code, label]) => (
+                    {Object.entries(statusNames)
+                      .filter(([code]) => !resolved || code === "resolved" || code === "closed")
+                      .map(([code, label]) => (
                       <option key={code} value={code}>
                         {label}
                       </option>
@@ -372,7 +396,7 @@ export function SupportTicketManager({
                 >
                   {busy ? "Saving…" : "Save update"}
                 </button>
-              </form>
+              </form>}
             </>
           )}
         </div>
