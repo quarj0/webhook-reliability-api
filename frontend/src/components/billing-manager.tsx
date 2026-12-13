@@ -54,9 +54,15 @@ function BillingManagerContent({
   const router = useRouter();
   const checkoutReturnKey = "hookstride:billing:checkout:" + projectId;
   useEffect(() => {
-    const refreshAfterCheckout = () => {
+    const refreshAfterCheckout = (event?: PageTransitionEvent) => {
       if (sessionStorage.getItem(checkoutReturnKey) === "1") {
         sessionStorage.removeItem(checkoutReturnKey);
+        if (event?.persisted) {
+          // A cached document retains checkout locks and stale plan data.
+          // Start a fresh authenticated Billing load before another purchase.
+          window.location.reload();
+          return;
+        }
         router.refresh();
       }
     };
