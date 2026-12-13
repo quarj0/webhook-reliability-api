@@ -1,17 +1,14 @@
 name: Hookstride CLI checks
 
 on:
-  push:
-    branches: ['**']
-    paths:
-      - "cli/**"
-      - ".github/workflows/hookstride-cli-ci.yml"
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-cli-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
