@@ -4,8 +4,16 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -219,6 +227,9 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	if err := compatible.requireDeliveryAuthority(ctx, projects); err != nil {
 		t.Fatal(err)
 	}
+	if !compatible.projectWorkerReady(ctx, projects, false) {
+		t.Fatal("restricted worker rejected by project startup schema check")
+	}
 	managed := destinationScope{project: tenant.project}
 
 	if got, err := legacy.claimDelivery(ctx, managed, deliveryLease); got != nil || !claimAuthoritySQLState(err, "42501") {
@@ -321,6 +332,35 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	if _, err := admin.Exec(ctx, transfer, tenant.project, rollbackName, newName, 1); !claimAuthoritySQLState(err, "23514") {
 		t.Fatalf("stale transfer succeeded after login rotation: %v", err)
 	}
+	// Run the actual claim, v2 dispatch, and completion path under the
+	// restricted login. Route only to the local TLS fixture.
+	if _, err := compatible.db.Exec(ctx, "SELECT event_id FROM hookstride_data.recovery_notices LIMIT 0"); !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("worker unexpectedly has recovery notice access: %v", err)
+	}
+	signedID := seedDelivery(t, ctx, postgresStore{admin}, tenant)
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 8192))
+		mac := hmac.New(sha256.New, []byte("synthetic"))
+		mac.Write([]byte(r.Header.Get("X-Webhook-Timestamp") + "."))
+		mac.Write(raw)
+		var payload struct{ Sequence int }
+		if err != nil || json.Unmarshal(raw, &payload) != nil || payload.Sequence != 1 ||
+			r.Header.Get("X-Webhook-Id") != signedID || r.Header.Get("X-Webhook-Destination") != scope.destination ||
+			!hmac.Equal([]byte(r.Header.Get("X-Webhook-Signature")), []byte("v1="+hex.EncodeToString(mac.Sum(nil)))) {
+			t.Error("invalid v2 payload, signature or scope")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+	transport := receiver.Client().Transport.(*http.Transport).Clone()
+	defer transport.CloseIdleConnections()
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, receiver.Listener.Addr().String())
+	}
+	worker := deliveryWorker{store: compatible, target: deliveryTarget{scope: managed},
+		client: &http.Client{Transport: transport}, resolveTarget: resolve}
+	runClaim(t, ctx, worker, true)
+	checkAttempt(t, ctx, admin, signedID, 1, http.StatusNoContent, "delivered", "delivered")
 	other := seedDelivery(t, ctx, postgresStore{admin}, spare)
 	got, err := legacy.claimDelivery(ctx,
 		destinationScope{project: spare.project, destination: spare.endpoints[0]}, deliveryLease)

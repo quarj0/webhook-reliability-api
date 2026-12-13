@@ -39,27 +39,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	}
 	pool := openPool(startup, dsn, int32(parallelism))
 	defer pool.Close()
-	var ready bool
-	if err := pool.QueryRow(startup, `
-		SELECT to_regclass('hookstride_data.destination_delivery') IS NOT NULL
-		  AND to_regclass('hookstride_data.recovery_notice_sequences') IS NOT NULL
-		  AND EXISTS (SELECT 1 FROM information_schema.columns
-		    WHERE table_schema = 'hookstride_data' AND table_name = 'delivery_outbox'
-		      AND column_name = 'payload_contract_snapshot')
-		  AND EXISTS (
-		    SELECT 1 FROM information_schema.columns
-		    WHERE table_schema = 'hookstride_data' AND table_name = 'recovery_notices'
-		      AND column_name = 'event_id'
-		  )
-		  AND EXISTS (
-		    SELECT 1 FROM information_schema.columns
-		    WHERE table_schema = 'hookstride_data' AND table_name = 'projects'
-		      AND column_name = 'config_expires_at'
-		  )
-		  AND ($2::boolean OR EXISTS (
-		    SELECT 1 FROM hookstride_data.projects
-		    WHERE id = ANY($1::text[]::uuid[]) AND config_expires_at IS NOT NULL
-		  ))`, projects, allowIdle).Scan(&ready); err != nil || !ready {
+	if !(postgresStore{pool}).projectWorkerReady(startup, projects, allowIdle) {
 		log.Fatal("delivery schema or synced project is unavailable")
 	}
 
@@ -184,4 +164,31 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 			authMode: config.AuthMode, credential: config.Credential, autoReplayPolicy: policy,
 		}, nil
 	}, nil
+}
+
+func (s postgresStore) projectWorkerReady(ctx context.Context, projects []string, allowIdle bool) bool {
+	var ready bool
+	err := s.db.QueryRow(ctx, `
+		SELECT to_regclass('hookstride_data.destination_delivery') IS NOT NULL
+		  AND to_regclass('hookstride_data.recovery_notice_sequences') IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM information_schema.columns
+		    WHERE table_schema = 'hookstride_data' AND table_name = 'delivery_outbox'
+		      AND column_name = 'payload_contract_snapshot')
+		  AND EXISTS (
+		    -- A delivery-only login does not read recovery notices. Inspect
+		    -- the schema without requiring access to another role's data.
+		    SELECT 1 FROM pg_catalog.pg_attribute
+		    WHERE attrelid = to_regclass('hookstride_data.recovery_notices')
+		      AND attname = 'event_id' AND attnum > 0 AND NOT attisdropped
+		  )
+		  AND EXISTS (
+		    SELECT 1 FROM information_schema.columns
+		    WHERE table_schema = 'hookstride_data' AND table_name = 'projects'
+		      AND column_name = 'config_expires_at'
+		  )
+		  AND ($2::boolean OR EXISTS (
+		    SELECT 1 FROM hookstride_data.projects
+		    WHERE id = ANY($1::text[]::uuid[]) AND config_expires_at IS NOT NULL
+		  ))`, projects, allowIdle).Scan(&ready)
+	return err == nil && ready
 }
