@@ -2,11 +2,11 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import Link from "next/link";
 import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
-import { advancedRouteAvailable, parseRouteConditions, routeConditionsMatch, routeSubmission } from "@/lib/incoming-route-capabilities";
+import { advancedRouteAvailable, canEditRouteConditions, editRouteSubmission, parseRouteConditions, routeConditionsMatch, routeSubmission } from "@/lib/incoming-route-capabilities";
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -61,6 +61,7 @@ type Reply = {
   ingest_origin?: string;
   runtime?: IncomingSource["runtime"];
   advanced_conditions?: boolean;
+  edit_advanced_conditions?: boolean;
   conditions?: unknown;
 };
 function responseError(body: Reply): string {
@@ -113,6 +114,9 @@ export function IncomingManager({
   const [advancedSource, setAdvancedSource] = useState("");
   const [conditionText, setConditionText] = useState('{"mode":"all","rules":[{"path":"data.status","op":"eq","value":"confirmed"}]}');
   const [routeUnconfirmed, setRouteUnconfirmed] = useState(false);
+  const [editingConditions, setEditingConditions] = useState<{ routeId: string; text: string } | null>(null);
+  const [unknownConditionSave, setUnknownConditionSave] = useState<string | null>(null);
+  const conditionSavePending = useRef(false);
   const advanced = sources.some(source => source.id === sourceId && advancedSource === source.id && advancedRouteAvailable(source));
   const conditions = advanced ? parseRouteConditions(conditionText) : null;
   const [reference, setReference] = useState("");
@@ -165,9 +169,10 @@ export function IncomingManager({
   async function act(
     route: string,
     payload: Record<string, unknown>,
+    method: "POST" | "PATCH" = "POST",
   ): Promise<Reply> {
     const response = await fetch(root + route, {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
@@ -205,6 +210,7 @@ export function IncomingManager({
         ingest_origin: response.ingest_origin,
         runtime: response.runtime,
         advanced_conditions: response.advanced_conditions === true,
+        edit_advanced_conditions: response.edit_advanced_conditions === true,
       };
       setSources((old) => [connection, ...old]);
       setNewSource(connection);
@@ -290,6 +296,32 @@ export function IncomingManager({
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateRouteConditions(event: FormEvent<HTMLFormElement>, route: IncomingRoute) {
+    event.preventDefault();
+    if (busy || conditionSavePending.current || unknownConditionSave === route.id ||
+        editingConditions?.routeId !== route.id) return;
+    const source = sources.find(item => item.id === route.source);
+    const submission = editRouteSubmission(canManage, source, route, editingConditions.text);
+    if (!submission) return;
+    conditionSavePending.current = true;
+    setBusy(true);
+    try {
+      const result = await act(submission.path, { conditions: submission.conditions }, "PATCH");
+      if (result.id !== route.id || !routeConditionsMatch(submission.conditions, result.conditions)) {
+        setUnknownConditionSave(route.id);
+        throw new Error("Could not confirm the update. Refresh before editing again.");
+      }
+      setRoutes(items => items.map(item => item.id === route.id ? { ...item, conditions: result.conditions } : item));
+      setEditingConditions(null);
+      toast.success("Route conditions saved.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save route conditions.");
+    } finally {
+      conditionSavePending.current = false;
       setBusy(false);
     }
   }
@@ -986,6 +1018,39 @@ export function IncomingManager({
                         <pre className="whitespace-pre-wrap break-all">{JSON.stringify(r.conditions, null, 2)}</pre>
                       </details>
                     ) : null}
+                    {canEditRouteConditions(canManage, sources.find(source => source.id === r.source), r) && (
+                      editingConditions?.routeId === r.id ? (
+                        <form onSubmit={event => void updateRouteConditions(event, r)} className="mt-3 space-y-2">
+                          <label className="workspace-field">
+                            <span>Conditions (JSON)</span>
+                            <textarea
+                              className="workspace-contract-json"
+                              rows={5}
+                              maxLength={4096}
+                              spellCheck={false}
+                              disabled={busy || unknownConditionSave === r.id}
+                              value={editingConditions.text}
+                              onChange={event => setEditingConditions({ routeId: r.id, text: event.target.value })}
+                            />
+                          </label>
+                          {unknownConditionSave === r.id && <p role="alert">Refresh to check what was saved.</p>}
+                          <div className="workspace-actions">
+                            <button className="workspace-button" type="submit"
+                              disabled={busy || unknownConditionSave === r.id || !parseRouteConditions(editingConditions.text)}>
+                              Save conditions
+                            </button>
+                            <button className="workspace-button workspace-button-alt" type="button" disabled={busy}
+                              onClick={() => setEditingConditions(null)}>Cancel</button>
+                          </div>
+                        </form>
+                      ) : (
+                        <button className="workspace-button workspace-button-alt" type="button"
+                          disabled={busy || unknownConditionSave === r.id}
+                          onClick={() => setEditingConditions({ routeId: r.id, text: JSON.stringify(r.conditions, null, 2) })}>
+                          Edit conditions
+                        </button>
+                      )
+                    )}
                   </td>
                 </tr>
               ))}

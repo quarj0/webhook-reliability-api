@@ -135,8 +135,10 @@ def _project(request, project_id, *, write=False):
 
 
 def _source_dict(source):
+    advanced_available = advanced_route_available(source)
     return {
-        "advanced_conditions": advanced_route_available(source),
+        "advanced_conditions": advanced_available,
+        "edit_advanced_conditions": advanced_available,
         "id": str(source.pk),
         "name": source.name,
         "provider": source.provider,
@@ -324,6 +326,56 @@ class IncomingConditionRoutesView(ControlPlaneAuthenticatedView):
             {"id": str(route.pk), "conditions": route.conditions},
             status=status.HTTP_201_CREATED,
         )
+
+
+class ConditionRouteEditInput(serializers.Serializer):
+    conditions = serializers.JSONField()
+
+    def validate(self, attrs):
+        if not isinstance(self.initial_data, dict) or set(self.initial_data) != {"conditions"}:
+            raise ValidationError("Provide only conditions.")
+        try:
+            conditions = validate_conditions(attrs["conditions"])
+        except ValueError as exc:
+            raise ValidationError({"conditions": str(exc)}) from None
+        if not conditions:
+            raise ValidationError({"conditions": "A typed route must retain its conditions."})
+        return {"conditions": conditions}
+
+
+class IncomingConditionRouteEditView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=ConditionRouteEditInput, responses={200: dict})
+    def patch(self, request, project_id, route_id):
+        project = _project(request, project_id, write=True)
+        serializer = ConditionRouteEditInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        conditions = serializer.validated_data["conditions"]
+        try:
+            with transaction.atomic():
+                scope = EventRoute.objects.filter(
+                    pk=route_id, source__project=project, endpoint__project=project,
+                    endpoint__is_active=True, is_active=True,
+                ).exclude(condition_pattern="")
+                source_id = get_object_or_404(scope.only("source_id")).source_id
+                # Same source-then-route order as creation/unique-index writes.
+                source = get_object_or_404(
+                    IncomingSource.objects.select_for_update(of=("self",)),
+                    pk=source_id, project=project, is_active=True, routing="rules",
+                )
+                route = get_object_or_404(
+                    scope.select_for_update(of=("self",)), source_id=source.pk,
+                )
+                if not advanced_route_available(source):
+                    raise PermissionDenied({
+                        "conditions": "Advanced routing requires Flex or Team.",
+                    })
+                route.conditions = conditions
+                route.save(update_fields=["conditions"])
+        except IntegrityError:
+            raise ValidationError("This route already exists.") from None
+        except DjangoValidationError as exc:
+            raise ValidationError({"conditions": exc.messages}) from None
+        return Response({"id": str(route.pk), "conditions": route.conditions})
 
 
 class IncomingBindingsView(ControlPlaneAuthenticatedView):

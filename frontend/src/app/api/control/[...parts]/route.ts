@@ -109,3 +109,41 @@ export async function DELETE(
     return NextResponse.json({ detail: "Operation unavailable." }, { status: 503 });
   }
 }
+
+const exactUUID = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
+const conditionRoute = new RegExp(
+  "^projects/" + exactUUID + "/incoming/condition-routes/" + exactUUID + "/$",
+  "i",
+);
+
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ parts: string[] }> },
+) {
+  const reply = (data: unknown, status: number) => NextResponse.json(data, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+  if (!validRequestOrigin(request)) return reply({ detail: "Invalid origin." }, 403);
+  const route = (await params).parts.join("/") + "/";
+  if (!conditionRoute.test(route)) return reply({ detail: "Unsupported operation." }, 404);
+  const token = await sessionToken();
+  if (!token) return reply({ detail: "Not authenticated." }, 401);
+  let raw: string;
+  try {
+    raw = await request.text();
+    if (new TextEncoder().encode(raw).length > 16384) return reply({ detail: "Conditions are too large." }, 413);
+    const payload = JSON.parse(raw);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+        Object.keys(payload).length !== 1 || !Object.hasOwn(payload, "conditions"))
+      return reply({ detail: "Send only the conditions to edit." }, 400);
+  } catch {
+    return reply({ detail: "Invalid JSON." }, 400);
+  }
+  try {
+    const response = await djangoFetch("/control/v1/" + route, { method: "PATCH", body: raw }, token);
+    return reply(await readResponse(response), response.status === 204 ? 200 : response.status);
+  } catch {
+    return reply({ detail: "Operation unavailable." }, 503);
+  }
+}
