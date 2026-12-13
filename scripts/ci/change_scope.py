@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 INTEGRATION_REFS = {"refs/heads/main", "refs/heads/backend-dev", "refs/heads/frontend-dev"}
-SCOPE_BASELINE_VERSION = 1
+SCOPE_BASELINE_VERSION = 2
 
 FULL_BRANCHES = {
     "refs/heads/main",
@@ -115,36 +115,50 @@ def merge_bases(remote):
 
 
 def feature_diff_base(ref):
-    """Use the closest unambiguous integration ancestor for feature pushes.
-
-    Keep the production baseline for long-lived branches and release candidates.
-    Never use a moving branch tip directly: unmerged target changes are not
-    feature changes. Incomparable or ambiguous ancestors fall back to main.
-    """
+    """Exclude only integration history covered by a verified CI checkpoint."""
+    main_ref = "refs/heads/main"
     main = merge_bases("refs/remotes/origin/main")
     if len(main) != 1:
         raise ValueError("Ambiguous production merge base")
+    try:
+        main_checkpoint = verified_ci_base(main_ref, main[0])
+    except ValueError:
+        main_checkpoint = None
     if (
         not ref.startswith("refs/heads/")
         or ref in FULL_BRANCHES | INTEGRATION_REFS
         or ref.startswith(("refs/heads/release/", "refs/heads/ops/", "refs/heads/qa/"))
     ):
-        return main[0]
-    candidates = main[:]
+        if main_checkpoint is None:
+            raise ValueError("No verified production checkpoint")
+        return main_checkpoint
+
+    candidates = [main_checkpoint] if main_checkpoint else []
     for name in ("backend-dev", "frontend-dev"):
         remote = "refs/remotes/origin/" + name
         if subprocess.run(
             ["git", "show-ref", "--verify", "--quiet", remote], check=False
         ).returncode:
-            return main[0]
+            continue
         bases = merge_bases(remote)
         if len(bases) != 1:
-            return main[0]
-        candidates.extend(bases)
+            continue
+        try:
+            candidates.append(verified_ci_base("refs/heads/" + name, bases[0]))
+        except ValueError:
+            # Inherited changes since the last successful checkpoint remain in
+            # the diff; an unverified development ancestor is never a baseline.
+            continue
+    if not candidates:
+        raise ValueError("No verified integration checkpoint")
     independent = subprocess.check_output(
         ["git", "merge-base", "--independent", *dict.fromkeys(candidates)], text=True
     ).split()
-    return independent[0] if len(independent) == 1 else main[0]
+    if len(independent) == 1:
+        return independent[0]
+    if main_checkpoint:
+        return main_checkpoint
+    raise ValueError("Incomparable verified integration checkpoints")
 
 
 def canonical_push_runs(ref):
@@ -193,7 +207,16 @@ def checkpoint_policy_matches(sha):
             ["git", "show", sha + ":.github/workflows/ci.yml"], text=True,
             stderr=subprocess.DEVNULL,
         )
-    except subprocess.CalledProcessError:
+        registry = json.loads(subprocess.check_output(
+            ["git", "show", sha + ":scripts/ci/ci_policy.json"], text=True,
+            stderr=subprocess.DEVNULL,
+        ))["packages"]
+        required = json.loads(Path(__file__).with_name("ci_policy.json").read_text())["packages"]
+        if not all(registry.get(key) == value for key, value in required.items()):
+            return False
+    except (
+        OSError, KeyError, TypeError, ValueError, AttributeError, subprocess.CalledProcessError,
+    ):
         return False
     return (
         f"SCOPE_BASELINE_VERSION = {SCOPE_BASELINE_VERSION}\n" in source
@@ -242,7 +265,7 @@ def verified_ci_base(ref, before):
 def changed_files():
     ref = os.environ.get("GITHUB_REF", "")
     if os.environ.get("GITHUB_EVENT_NAME") != "push":
-        return diff_paths(feature_diff_base(ref))
+        return []
     event = json.loads(Path(os.environ.get("GITHUB_EVENT_PATH", "")).read_text())
     before = event.get("before", "")
     if not isinstance(before, str) or not re.fullmatch(r"[a-f0-9]{40}", before):
