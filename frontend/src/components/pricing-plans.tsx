@@ -67,6 +67,7 @@ export function PricingPlans() {
           </section>
           <section className="feature" aria-labelledby="resource-comparison-heading">
             <h3 id="resource-comparison-heading">Planned resource limits</h3>
+            <p><a className="text-link" href="/docs/platform-limits">Read platform limits and delivery behavior →</a></p>
             <p>These are proposed limits for the revised offers, not current workspace entitlements.</p>
             <div style={{ overflowX: "auto" }} tabIndex={0} role="region" aria-label="Planned plan comparison">
               <table style={{ width: "100%", textAlign: "left" }}>
