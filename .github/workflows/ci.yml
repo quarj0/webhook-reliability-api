@@ -137,6 +137,9 @@ jobs:
   frontend:
     needs: test
     if: needs.test.outputs.frontend_required == 'true'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/frontend-ci.yml
 
   cross-stack:
