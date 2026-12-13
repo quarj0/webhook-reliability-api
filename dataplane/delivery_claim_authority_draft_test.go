@@ -180,6 +180,21 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	if err != nil || frozen.Contract == nil || frozen.Contract.Format != "raw" {
 		t.Fatalf("compatible worker could not pin the versioned contract: %v", err)
 	}
+	// Even with the fixture's ordinary UPDATE grants, the old login cannot
+	// clear a compatible lease or change its due time without changing the token.
+	for _, query := range []string{
+		"UPDATE hookstride_data.delivery_outbox SET lease_token=NULL WHERE event_id=$1",
+		"UPDATE hookstride_data.delivery_outbox SET available_at=now() WHERE event_id=$1",
+		"UPDATE hookstride_data.delivery_outbox SET payload_contract_snapshot=payload_contract_snapshot WHERE event_id=$1",
+	} {
+		if _, err := legacy.pool.Exec(ctx, query, id); !claimAuthoritySQLState(err, "42501") {
+			t.Fatalf("legacy login changed an owned lease: %v", err)
+		}
+	}
+	var stillLeased bool
+	if err := admin.QueryRow(ctx, "SELECT lease_token IS NOT NULL FROM hookstride_data.delivery_outbox WHERE event_id=$1", id).Scan(&stillLeased); err != nil || !stillLeased {
+		t.Fatalf("rejected legacy updates removed the compatible lease: %v", err)
+	}
 	// Expiring the lease must not allow any version of the old login to reclaim it.
 	makeDue(t, ctx, admin, id)
 	if got, err := legacy.claimDelivery(ctx, managed, deliveryLease); got != nil || !claimAuthoritySQLState(err, "42501") {

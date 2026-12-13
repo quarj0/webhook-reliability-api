@@ -20,7 +20,7 @@ another connection cannot be hidden by an older transaction snapshot.
 The test uses separate fixture logins and the actual Go claim SQL. It first
 proves the old login can take a lease, proves an undrained lease or unsafe
 project privilege blocks commissioning, then installs a scoped v2
-ciphertext after authorization. The old login cannot lease or reclaim it.
+ciphertext after authorization. The old login cannot lease or reclaim it, clear the compatible lease, or modify a leased row while leaving its token unchanged. The authenticated outbox table owner retains explicit maintenance authority. This is a claim/leased-row UPDATE contract, not a complete database authorization boundary: real role grants, unleased rows, deletion, completion, and configuration publishing still need separate validation.
 The compatible worker can claim, resolve and pin the raw JSON
 contract, and recovery stays possible with the same login. Legacy workers
 retain their behavior on an unrelated uncommissioned project.

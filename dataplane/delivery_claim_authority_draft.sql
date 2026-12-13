@@ -30,11 +30,12 @@ BEGIN
         IF NEW.scope_project IS DISTINCT FROM OLD.scope_project THEN
             RAISE insufficient_privilege USING MESSAGE = 'Delivery project scope is immutable';
         END IF;
-        IF NEW.lease_token IS NOT DISTINCT FROM OLD.lease_token THEN
+        -- A legacy login must not clear or mutate an already-owned lease,
+        -- including updates that leave the token unchanged.
+        IF OLD.lease_token IS NULL AND NEW.lease_token IS NULL THEN
             RETURN NEW;
         END IF;
-    END IF;
-    IF NEW.lease_token IS NULL THEN
+    ELSIF NEW.lease_token IS NULL THEN
         RETURN NEW;
     END IF;
 
@@ -44,7 +45,13 @@ BEGIN
     FROM hookstride_data.projects WHERE id = NEW.scope_project FOR SHARE;
     IF allowed_login IS NOT NULL THEN
         SELECT oid INTO STRICT claimant FROM pg_roles WHERE rolname = session_user;
-        IF allowed_login <> claimant THEN
+        -- The authenticated table owner already controls this schema and may
+        -- perform explicit operator maintenance. Do not use current_user in
+        -- this SECURITY DEFINER function to authorize a worker.
+        IF allowed_login <> claimant AND claimant <> (
+            SELECT relowner FROM pg_class
+            WHERE oid = 'hookstride_data.delivery_outbox'::regclass
+        ) THEN
             RAISE insufficient_privilege USING MESSAGE = 'Delivery claim authority is unavailable';
         END IF;
     END IF;
@@ -54,7 +61,7 @@ $$;
 REVOKE ALL ON FUNCTION hookstride_data.check_delivery_claim_login() FROM PUBLIC;
 
 CREATE TRIGGER outbox_delivery_claim_login
-BEFORE INSERT OR UPDATE OF lease_token, scope_project ON hookstride_data.delivery_outbox
+BEFORE INSERT OR UPDATE ON hookstride_data.delivery_outbox
 FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
 
 CREATE FUNCTION hookstride_data.commission_delivery_claim_login(
