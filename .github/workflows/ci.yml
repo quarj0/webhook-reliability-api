@@ -18,20 +18,16 @@ jobs:
   test:
     # A dedicated, unprivileged runner handles all repository branch tests.
     if: github.repository == 'quarj0/webhook-reliability-api'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
       frontend_required: ${{ steps.scope.outputs.frontend_required }}
       integration_required: ${{ steps.scope.outputs.integration_required }}
+      cli_required: ${{ steps.extra_scope.outputs.cli_required }}
     steps:
-      - name: Verify separate CI runner user
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo "::error::CI runner cannot have sudo or Docker-group privileges."
-            exit 1
-          fi
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -43,7 +39,15 @@ jobs:
 
       - name: Determine feature-branch validation scope
         id: scope
+        env:
+          CI_SCOPE_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/change_scope.py
+
+      - name: Select affected CLI validation
+        id: extra_scope
+        env:
+          CI_SCOPE_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/ci_extra_scope.py
 
       - name: Install uv
         if: steps.scope.outputs.backend_required == 'true'
@@ -140,6 +144,11 @@ jobs:
     if: needs.test.outputs.integration_required == 'true'
     uses: ./.github/workflows/integration-ci.yml
 
+  validate-cli:
+    needs: test
+    if: needs.test.outputs.cli_required == 'true'
+    uses: ./.github/workflows/hookstride-cli-ci.yml
+
   docker:
     # The exact candidate topology is rehearsed before main can deploy. Neither
     # fork/PR code nor the production Docker socket is used on this CI account.
@@ -154,7 +163,7 @@ jobs:
        github.ref == 'refs/heads/fix/production-worker-isolation' ||
        github.ref == 'refs/heads/ops/neon-primary-migration' ||
        github.ref == 'refs/heads/ops/neon-idle-mode')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: [test, frontend, cross-stack]
     steps:
@@ -166,5 +175,5 @@ jobs:
       - name: Verify rootless builder script syntax
         run: bash -n scripts/ci/rootless-docker.sh
 
-      - name: Build and rehearse production isolation on disposable rootless engine
+      - name: Build and rehearse production isolation on disposable hosted VM
         run: bash scripts/ci/rootless-docker.sh production-isolation
