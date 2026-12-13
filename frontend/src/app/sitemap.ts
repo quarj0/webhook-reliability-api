@@ -9,6 +9,7 @@ const publicPaths = [
   "/compare/svix",
   "/docs",
   "/docs/reference",
+  "/docs/platform-limits",
   "/how-it-works",
   "/support",
   "/integrations",
