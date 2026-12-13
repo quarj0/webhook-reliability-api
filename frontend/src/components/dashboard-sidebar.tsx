@@ -27,6 +27,7 @@ type Props = {
   email?: string;
   workspaceName?: string;
   projects?: Project[];
+  projectsUnavailable?: boolean;
   supportStaff?: boolean;
 };
 type NavItem = {
@@ -40,6 +41,7 @@ export function DashboardSidebar({
   email,
   workspaceName,
   projects = [],
+  projectsUnavailable = false,
   supportStaff = false,
 }: Props) {
   const pathname = usePathname();
@@ -61,7 +63,7 @@ export function DashboardSidebar({
   const projectPath = match ? "/dashboard/projects/" + match[1] : "";
   const accountName =
     activeProject?.account_name || workspaceName || "Hookstride";
-  const projectName = activeProject?.name || "All projects";
+  const projectName = projectsUnavailable ? "Projects unavailable" : activeProject?.name || "All projects";
   const role = activeProject?.role ?? "";
 
   // Django's production sidebar uses real project anchors and only exposes

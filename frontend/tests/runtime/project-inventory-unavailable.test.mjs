@@ -1,0 +1,20 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
+test("project inventory failure retains the authenticated dashboard shell", () => {
+  const layout = read("../../src/app/dashboard/layout.tsx");
+  const sidebar = read("../../src/components/dashboard-sidebar.tsx");
+  const notice = read("../../src/components/project-inventory-unavailable.tsx");
+  assert.ok(layout.includes('response.status === 401 || response.status === 403) redirect("/login")'));
+  assert.ok(layout.includes('projectResponse?.status === 401) redirect("/login")'));
+  assert.ok(layout.includes("!Array.isArray(projectResponse.data)"));
+  assert.ok(layout.includes("const projects = projectsUnavailable ? []"));
+  assert.ok(layout.includes("projectsUnavailable={projectsUnavailable}"));
+  assert.ok(layout.includes("{projectsUnavailable && <ProjectInventoryUnavailable />}"));
+  assert.ok(layout.includes("{children}"));
+  assert.ok(sidebar.includes('projectsUnavailable ? "Projects unavailable"'));
+  assert.ok(notice.includes("router.refresh()"));
+  assert.ok(!notice.includes("setTimeout"));
+  assert.ok(!notice.includes("useEffect"));
+});
