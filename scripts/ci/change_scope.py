@@ -214,7 +214,9 @@ def checkpoint_policy_matches(sha):
         required = json.loads(Path(__file__).with_name("ci_policy.json").read_text())["packages"]
         if not all(registry.get(key) == value for key, value in required.items()):
             return False
-    except (OSError, KeyError, TypeError, ValueError, AttributeError, subprocess.CalledProcessError):
+    except (
+        OSError, KeyError, TypeError, ValueError, AttributeError, subprocess.CalledProcessError,
+    ):
         return False
     return (
         f"SCOPE_BASELINE_VERSION = {SCOPE_BASELINE_VERSION}\n" in source
