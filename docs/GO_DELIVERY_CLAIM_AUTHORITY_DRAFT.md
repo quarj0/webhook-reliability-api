@@ -12,7 +12,9 @@ new leases in PostgreSQL using the database connection's authenticated
 `session_user`, not a caller-reported version or an application header.
 A reviewed compatible login and the known old login must be distinct,
 unprivileged, and unable to write the project authority. Table or schema
-ownership must not be shared with worker logins. Do not commission while any
+ownership must not be shared with worker logins. Reject table-level and
+column-level project writes and outbox TRUNCATE grants for either login;
+TRUNCATE bypasses row-level triggers. Do not commission while any
 existing lease token remains, even if its expiration has passed. The
 commissioning transaction must use READ COMMITTED so a committed lease from
 another connection cannot be hidden by an older transaction snapshot.

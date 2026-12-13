@@ -97,7 +97,11 @@ BEGIN
         SELECT 1 FROM pg_namespace WHERE nspname = 'hookstride_data'
           AND (pg_has_role(selected, nspowner, 'MEMBER') OR pg_has_role(old, nspowner, 'MEMBER'))
     ) OR has_table_privilege(selected, 'hookstride_data.projects', 'INSERT,UPDATE,DELETE,TRUNCATE')
-      OR has_table_privilege(old, 'hookstride_data.projects', 'INSERT,UPDATE,DELETE,TRUNCATE') THEN
+      OR has_table_privilege(old, 'hookstride_data.projects', 'INSERT,UPDATE,DELETE,TRUNCATE')
+      OR has_any_column_privilege(selected, 'hookstride_data.projects', 'INSERT,UPDATE')
+      OR has_any_column_privilege(old, 'hookstride_data.projects', 'INSERT,UPDATE')
+      OR has_table_privilege(selected, 'hookstride_data.delivery_outbox', 'TRUNCATE')
+      OR has_table_privilege(old, 'hookstride_data.delivery_outbox', 'TRUNCATE') THEN
         RAISE check_violation USING MESSAGE = 'Distinct unprivileged worker logins are required';
     END IF;
     -- Take this lock before checking lease state. Do not take outbox row locks:

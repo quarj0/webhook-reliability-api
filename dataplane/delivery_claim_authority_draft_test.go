@@ -130,6 +130,21 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		t.Fatalf("commissioning accepted a legacy role that could rewrite project state: %v", err)
 	}
 	exec("REVOKE UPDATE ON hookstride_data.projects FROM " + oldRole)
+	// Table-level checks alone miss column-level project privileges. TRUNCATE
+	// also bypasses row triggers, so neither worker may have that grant.
+	for _, role := range []string{oldRole, pgx.Identifier{newName}.Sanitize()} {
+		for _, privilege := range []struct{ grant, revoke string }{
+			{"UPDATE (delivery_authority_login) ON hookstride_data.projects", "UPDATE (delivery_authority_login) ON hookstride_data.projects"},
+			{"INSERT (delivery_authority_login) ON hookstride_data.projects", "INSERT (delivery_authority_login) ON hookstride_data.projects"},
+			{"TRUNCATE ON hookstride_data.delivery_outbox", "TRUNCATE ON hookstride_data.delivery_outbox"},
+		} {
+			exec("GRANT " + privilege.grant + " TO " + role)
+			if _, err := admin.Exec(ctx, commission, tenant.project, newName, oldName); !claimAuthoritySQLState(err, "23514") {
+				t.Fatalf("commissioning accepted unsafe privilege %s: %v", privilege.grant, err)
+			}
+			exec("REVOKE " + privilege.revoke + " FROM " + role)
+		}
+	}
 	exec(commission, tenant.project, newName, oldName)
 	if _, err := admin.Exec(ctx, commission, tenant.project, oldName, newName); !claimAuthoritySQLState(err, "23514") {
 		t.Fatalf("commissioning unexpectedly replaced an existing authority: %v", err)
