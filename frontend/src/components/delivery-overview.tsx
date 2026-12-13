@@ -177,8 +177,8 @@ export function DeliveryOverview({
               {isFlex
                 ? "Prepaid workspace credits"
                 : quota != null
-                  ? `${quota.toLocaleString()} ${allowance?.workspace_monthly_events != null ? "workspace" : "configured"} event units per ${prepaid ? "paid 30-day period" : "calendar month"}`
-                  : "Accepted-event allowance"}
+                  ? `${quota.toLocaleString()} ${allowance?.workspace_monthly_events != null ? "workspace" : "configured"} events per ${prepaid ? "paid 30-day period" : "calendar month"}`
+                  : "Event allowance"}
             </small>
           </div>
         </dl>
@@ -187,7 +187,7 @@ export function DeliveryOverview({
           <div>
             <p className="workspace-muted dashboard-usage-note">
               Project activity is shown separately from the shared workspace
-              allowance. Automatic retries do not consume additional units.
+              allowance. Automatic retries do not count as additional events.
               An accepted event may produce zero, one, or several deliveries.
               Delivery outcomes may include events accepted in an earlier month.
               {prepaid &&
