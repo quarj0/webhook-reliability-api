@@ -4,6 +4,7 @@ on:
   workflow_call:
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: hookstride-frontend-${{ github.event_name }}-${{ github.ref }}
@@ -12,7 +13,7 @@ concurrency:
 jobs:
   frontend:
     # Owner pushes and manual runs on trusted environment branches only.
-    # Repository pushes use a separate CI-only runner (never the deploy runner).
+    # Validation runs on a disposable GitHub-hosted runner.
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -27,6 +28,8 @@ jobs:
       - name: Determine feature-branch validation scope
         id: scope
         working-directory: ${{ github.workspace }}
+        env:
+          CI_SCOPE_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/change_scope.py
       - uses: actions/setup-node@v4
         with:
