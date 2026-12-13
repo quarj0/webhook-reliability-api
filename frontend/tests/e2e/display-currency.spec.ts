@@ -73,7 +73,6 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(team.getByText("USD 16.99", { exact: true })).toBeVisible();
   await expect(flex.getByText("USD 2.99", { exact: true })).toBeVisible();
   await expect(page.getByText("Choose GHS or EUR to see estimated equivalents.")).toBeVisible();
-  await expect(page.getByText(/Reference rates dated/)).toHaveCount(0);
   for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(

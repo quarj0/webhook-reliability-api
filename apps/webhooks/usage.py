@@ -1,9 +1,9 @@
 from django.conf import settings
-from django.db import models, transaction
+from django.db import connection, models, transaction
 from django.utils import timezone
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, PermissionDenied
 
-from .models import Project, UsageMonthly
+from .models import Account, Project, UsageMonthly
 
 
 class EventQuotaExceeded(APIException):
@@ -45,6 +45,22 @@ def consume_event_quota(project: Project) -> UsageMonthly:
     # Acquire locks in subscription -> usage order. The same order is
     # used by Paystack settlement to avoid double-spend of Flex credits.
     from apps.controlplane.models import ProjectSubscription
+
+    # Share the active-account lock across writers but serialize with deactivation.
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT is_active FROM webhooks_account WHERE id = %s FOR SHARE",
+                [project.account_id],
+            )
+            row = cursor.fetchone()
+            active = row and row[0]
+    else:
+        active = Account.objects.select_for_update().filter(
+            pk=project.account_id, is_active=True
+        ).exists()
+    if not active:
+        raise PermissionDenied({"detail": "Workspace is inactive.", "code": "WORKSPACE_INACTIVE"})
 
     subscription = (
         ProjectSubscription.objects.select_for_update()
