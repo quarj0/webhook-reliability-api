@@ -338,6 +338,10 @@ for (const [group, policies] of [
           await expect(
             page.getByText("14 calendar days", { exact: false }),
           ).toBeVisible();
+          await expect(page.getByRole("heading", { name: "Frequently asked billing questions" })).toBeVisible();
+          await expect(page.getByText("Returning to Billing does not confirm a charge.", { exact: false })).toBeVisible();
+          await expect(page.getByText("There are no automatic postpaid overage charges.", { exact: false })).toBeVisible();
+          await expect(page.getByText("A displayed estimate or proposed offer is not a confirmed charge.", { exact: false })).toBeVisible();
         }
       }
     },
@@ -1068,4 +1072,15 @@ test("API reference explains request throttling, allowance and recovery", async 
   await expect(errors.getByText(/EVENT_QUOTA_EXCEEDED/)).toBeVisible();
   await expect(errors.getByText(/reuse its original idempotency key/)).toBeVisible();
   await expect(errors.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
+});
+
+test("pricing links to platform limits without promising production configuration", async ({ page }) => {
+  await page.goto("/#pricing");
+  await page.getByRole("link", { name: "Read platform limits and delivery behavior" }).click();
+  await expect(page).toHaveURL(/\/docs\/platform-limits$/);
+  await expect(page.getByRole("heading", { name: "Platform limits and delivery behavior" })).toBeVisible();
+  await expect(page.getByText("256 KiB by default.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/not guaranteed limits for every deployment or project/)).toBeVisible();
+  await expect(page.getByText(/Delivery is asynchronous and at least once/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "service status", exact: true })).toBeVisible();
 });
