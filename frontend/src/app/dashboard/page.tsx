@@ -84,7 +84,7 @@ export default async function DashboardPage({ searchParams }: {
   if (unauthorized) redirect("/login");
   const needsFirstWorkspace = memberships.length === 0 && projects.length === 0;
   const { workspace } = await searchParams;
-  const selectedWorkspace = memberships.find(member => member.account_id === workspace);
+  const selectedWorkspace = memberships.find(member => member.account_id === workspace) ?? (memberships.length === 1 ? memberships[0] : undefined);
   const visibleProjects = selectedWorkspace
     ? projects.filter(project => project.account_id === selectedWorkspace.account_id)
     : projects;
@@ -126,7 +126,7 @@ export default async function DashboardPage({ searchParams }: {
               <a className="workspace-button" href="#new-project">Add project</a>
             )}
           </div>
-          {memberships.length > 0 && (
+          {memberships.length > 1 && (
             <nav aria-labelledby="workspace-switcher-label" className="hs-workspace-switcher mb-4">
               <h2 id="workspace-switcher-label">Switch workspace</h2>
               <ul className="workspace-actions">

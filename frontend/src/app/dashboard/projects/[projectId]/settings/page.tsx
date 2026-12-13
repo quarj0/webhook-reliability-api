@@ -7,7 +7,7 @@ import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { sessionToken } from "@/lib/session";
 import type { ApiKey, Project, Usage } from "@/lib/types";
 import { ProjectRecoverySettings, type RecoverySettings } from "@/components/project-recovery-settings";
-import { ProjectGeneralSettings } from "@/components/project-general-settings";
+import { SettingsIdentity } from "@/components/project-general-settings";
 import { TeamManager } from "@/components/team-manager";
 import type { TeamResponse } from "@/lib/console-entities";
 import { KeyManager } from "@/components/key-manager";
@@ -57,6 +57,7 @@ export default async function ProjectSettings({ params, searchParams }: {
   const canManageTeam = owner || role === "admin";
   const canDelete = owner && response?.headers.get("allow")?.split(",").some(method => method.trim() === "DELETE");
   const root = "/control/v1/projects/" + projectId + "/";
+  const workspace = active === "general" && owner ? await boundedBackendRead<{id:string;role:string}>(signal=>djangoFetch("/control/v1/workspaces/"+project.account_id+"/",{signal},token),result=>result.json()) : null;
   const keys = active === "keys" ? await boundedBackendRead(
     signal => djangoFetch(root + "api-keys/", { signal }, token),
     async result => {
@@ -92,13 +93,7 @@ export default async function ProjectSettings({ params, searchParams }: {
         <h2 id="project-settings-section">{tabs.find(item => item.id === active)?.label}</h2>
         {active === "general" && (
           <>
-            {canManageTeam && <ProjectGeneralSettings key={project.name + ":" + project.slug} id={project.id} name={project.name} slug={project.slug}/>}
-            <dl className={styles.details}>
-              {!canManageTeam && <><dt>Project</dt><dd>{project.name}</dd><dt>Project slug</dt><dd>{project.slug}</dd></>}
-              <dt>Workspace</dt><dd>{project.account_name}</dd>
-              <dt>Project ID</dt><dd><code>{project.id}</code></dd>
-              <dt>Status</dt><dd>{project.is_active ? "Active" : "Inactive"}</dd>
-            </dl>
+            <SettingsIdentity key={project.name+":"+project.slug+":"+project.account_name} id={project.id} name={project.name} slug={project.slug} workspaceId={project.account_id} workspaceName={project.account_name} active={project.is_active} canEditProject={canManageTeam} canEditWorkspace={owner&&workspace?.ok===true&&workspace.data?.role==="owner"&&workspace.data.id===project.account_id}/>
 
           </>
         )}
