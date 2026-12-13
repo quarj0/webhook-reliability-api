@@ -160,6 +160,8 @@ export function SupportWidget() {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [nudgePath, setNudgePath] = useState<string | null>(null);
+  // Clear the visible greeting when leaving its page; the session flag remains.
+  if (nudgePath !== null && nudgePath !== pathname) setNudgePath(null);
   const [showTicket, setShowTicket] = useState(false);
   const [ticketError, setTicketError] = useState("");
   const [ticketContext, setTicketContext] = useState<{ conversation: string; projectId?: string } | null>(null);
