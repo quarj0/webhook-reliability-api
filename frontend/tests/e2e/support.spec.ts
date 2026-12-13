@@ -325,31 +325,29 @@ test("support Markdown renders safely without script execution or external links
   await expect(answer).toContainText("<img src=x onerror=alert(1)>");
 });
 
-test("public pages suppress unsolicited support suggestions but retain manual support", async ({
-  page,
-}) => {
+test("public support greeting waits for cookie acknowledgement and appears once per session", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
-  await expect(
-    page.getByRole("button", { name: "Open Hookstride Support" }),
-  ).toBeVisible();
-  // runFor permits hydration effects to schedule the timer before advancing it.
+  const launcher = page.getByRole("button", { name: "Open Hookstride Support" });
+  await expect(launcher).toBeVisible();
   await page.clock.runFor(16000);
-  // Public pages remain free of unsolicited suggestions, even after cookie acknowledgement.
-  const notice = page.getByRole("complementary", {
-    name: "Cookie information",
-  });
+  const notice = page.getByRole("complementary", { name: "Cookie information" });
   await expect(notice).toBeVisible();
   await expect(page.getByText("Do you need help?")).toBeHidden();
   await notice.getByRole("button", { name: "Got it" }).click();
-  await page.clock.runFor(16000);
-  await expect(page.getByText("Do you need help?")).toHaveCount(0);
-  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.clock.runFor(2000);
+  await expect(page.getByText("Do you need help?")).toBeVisible();
+  await expect(page.getByText("Hi! I'm your Hookstride assistant.")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Do you need help?" }).click();
   await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toBeVisible();
   await expect(page.getByText("Do you need help?")).toHaveCount(0);
-  await page.goto("/docs");
-  await page.clock.runFor(16000);
-  await expect(page.getByText("Do you need help?")).toHaveCount(0);
+  for (const path of ["/docs", "/integrations", "/"]) {
+    await page.goto(path);
+    await page.clock.runFor(16000);
+    await expect(page.getByText("Do you need help?")).toHaveCount(0);
+    await expect(launcher).toBeVisible();
+  }
 });
 
 test("support can start a new chat after the current conversation reaches its limit", async ({
