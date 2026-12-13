@@ -55,6 +55,11 @@ if [[ "$mode" == ops-postgres && "$GITHUB_REF" != refs/heads/feature/ops-console
   echo "Refusing PostgreSQL stress tests from an unexpected branch." >&2
   exit 1
 fi
+hosted_rehearsal=0
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  [[ "${GITHUB_ACTIONS:-}" == true && "$mode" == production-isolation && "$GITHUB_REF" == refs/heads/release/backend-intake-stability && -z "$production_registry_token" ]] || { echo "Hosted rehearsal is limited to this nonpublishing release branch." >&2; exit 1; }
+  hosted_rehearsal=1
+else
 expected_user=gha-hookstride
 if [[ "$mode" != main ]]; then
   expected_user=gha-hookstride-ci
@@ -119,6 +124,8 @@ if [[ "$mode" != main ]]; then
   fi
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus_path"
 fi
+
+fi # persistent rootless runner prerequisites
 
 umask 077
 base="$(mktemp -d "$RUNNER_TEMP/hsd.XXXXXXXX")"
@@ -195,6 +202,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if (( hosted_rehearsal == 1 )); then
+  mkdir -m 700 -p "$runtime_base/run" "$base/config"
+  export DOCKER_HOST=unix:///var/run/docker.sock
+  docker -H "$DOCKER_HOST" info >/dev/null
+  echo "Verified local Docker engine on disposable hosted rehearsal VM."
+else
 mkdir -m 700 -p "$runtime_base/run" "$runtime_base/exec" "$base/data" "$base/config"
 
 echo "Starting disposable rootless Docker daemon."
@@ -228,6 +241,7 @@ if [[ "$security_options" != *rootless* || "$data_root" != "$base/data" ]]; then
 fi
 
 echo "Verified rootless Docker with private socket and image storage."
+fi
 case "$mode" in
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
