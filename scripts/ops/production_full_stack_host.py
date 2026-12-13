@@ -16,7 +16,7 @@ from discover_production_candidate import main_revision
 from production_deploy_host import ProductionHost, discover_release
 from production_deploy_orchestration import HOST_CONTROL, changed_paths, run_once
 from production_deploy_private import _docker
-from production_deploy_shadow import HOST_HOME, _active_revision
+from production_deploy_shadow import HOST_HOME
 from production_full_stack_docker import DockerEngine, verify_peer
 from production_full_stack_preflight import PROJECT, build_plan
 from production_full_stack_transaction import ROLES, Journal, apply, recover
@@ -180,8 +180,10 @@ class FullStackHost:
         require(plan["image"] in image["RepoDigests"]
                 and image["Config"]["Labels"]["org.opencontainers.image.revision"] == self.revision,
                 "Candidate image identity changed")
-        require(_active_revision(plan["new_slot"]) == self.revision,
-                "Private API identity changed")
+        api = self.engine.inspect(plan["new_slot"])
+        require(api["Image"] == image["Id"] and api["Config"]["Labels"].get(
+            "org.opencontainers.image.revision") == self.revision,
+            "Private API identity changed")
         for role in ROLES:
             old, new = (self.engine.inspect(plan[side][role]) for side in ("old", "new"))
             require(old["Id"] == plan["old"][role] and new["Id"] == plan["new"][role],
@@ -249,7 +251,8 @@ class FullStackHost:
 
     def validate_recovery(self, plan):
         self._pairs(plan)
-        require(self.host.active()["slot"] in (plan["old_slot"], plan["new_slot"]),
+        route, _ = _read_route(self.host.route)
+        require(identify(route) in (plan["old_slot"], plan["new_slot"]),
                 "Unknown managed route during recovery")
         require(_exact_service(GATEWAY) == plan["gateway"], "Gateway identity changed")
 
@@ -368,6 +371,8 @@ def main():
     require(os.geteuid() == 0, "Run only as the trusted root controller")
     try:
         if os.path.lexists(PENDING):
+            require(args.apply or args.recover or args.full_stack,
+                    "Read-only invocation cannot recover a pending transaction")
             outcome = finish(ProductionHost())
         elif args.recover:
             host = ProductionHost()
