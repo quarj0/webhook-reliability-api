@@ -27,6 +27,19 @@ class PolicyTests(unittest.TestCase):
     def test_real_workflows(self):
         self.assertEqual(validate(self.workflows, self.config), [])
 
+    def test_release_intake_runs_full_validation_and_isolates_pr_audits(self):
+        ref = "refs/heads/release/backend-intake-stability"
+        self.assertEqual(
+            validation_scope([("M", "docs/example.md")], ref, "push")[:3], (True, True, True)
+        )
+        audit = self.workflows["dependency-security-audit.yml"]
+        self.assertIn("  pull_request:", audit)
+        self.assertEqual(
+            audit.count("github.event_name == 'pull_request' && '[\"ubuntu-latest\"]'"), 2
+        )
+        self.assertEqual(audit.count(ref), 2)
+        self.assertIn(ref, self.workflows["ci.yml"])
+
     def test_duplicate_trigger_rejected(self):
         mutated = dict(self.workflows)
         mutated["frontend-ci.yml"] = mutated["frontend-ci.yml"].replace(
