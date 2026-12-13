@@ -75,8 +75,7 @@ PRESENCE_TTL_SECONDS = 45
 
 def presence_eligible(ticket):
     return (
-        settings.SUPPORT_HUMAN_INBOX_ENABLED
-        and ticket.in_app
+        ticket.in_app
         and not ticket.email_required
         and ticket.status in ACTIVE
         and ticket.user_id is not None
