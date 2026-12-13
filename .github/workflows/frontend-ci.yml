@@ -12,22 +12,15 @@ concurrency:
 jobs:
   frontend:
     # Owner pushes and manual runs on trusted environment branches only.
-    # Repository pushes use a separate CI-only runner (never the deploy runner).
+    # Repository pushes use disposable GitHub-hosted runners.
     if: github.repository == 'quarj0/webhook-reliability-api'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
     steps:
-      - name: Verify separate CI runner user
-        working-directory: ${{ github.workspace }}
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo "::error::CI runner cannot have sudo or Docker-group privileges."
-            exit 1
-          fi
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -63,6 +56,6 @@ jobs:
       - name: Build Cloudflare Vinext Worker
         run: pnpm run build:vinext
       - name: Install Chromium
-        run: pnpm exec playwright install chromium
+        run: pnpm exec playwright install --with-deps chromium
       - name: Browser smoke tests (desktop and mobile)
         run: pnpm run e2e

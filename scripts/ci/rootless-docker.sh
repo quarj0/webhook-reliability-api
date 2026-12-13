@@ -42,6 +42,10 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
+hosted=0
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  hosted=1
+else
 expected_user=gha-hookstride
 if [[ "$mode" != main ]]; then
   expected_user=gha-hookstride-ci
@@ -127,6 +131,8 @@ if [[ "$mode" != main ]]; then
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus_path"
 fi
 
+fi # persistent runner prerequisites
+
 umask 077
 base="$(mktemp -d "$RUNNER_TEMP/hsd.XXXXXXXX")"
 socket_base=""
@@ -193,6 +199,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if (( hosted == 1 )); then
+  # Use only the local Docker engine on the disposable hosted VM.
+  export DOCKER_HOST=unix:///var/run/docker.sock
+  export DOCKER_CONFIG="$base/config"
+  mkdir -m 700 "$DOCKER_CONFIG"
+  export DOCKER_BUILDKIT=1 BUILDKIT_PROGRESS=plain
+  unset DOCKER_CONTEXT
+  docker -H "$DOCKER_HOST" info >/dev/null
+  echo "Verified disposable GitHub-hosted Docker engine."
+else
 # Containerd creates nested Unix sockets under the exec root. Deep runner
 # paths can exceed the socket path limit, so keep runtime files under /tmp.
 socket_base="$(mktemp -d /tmp/hsd.XXXXXXXX)"
@@ -235,6 +251,7 @@ if [[ "$security_options" != *rootless* || "$data_root" != "$base/data" ]]; then
 fi
 
 echo "Verified rootless Docker with private socket and image storage."
+fi
 case "$mode" in
   organization-ci)
     # Run the original PostgreSQL acceptance commands on a trusted push, using
@@ -409,4 +426,4 @@ case "$mode" in
     fi
     ;;
 esac
-echo "Hookstride $mode image and runtime checks passed on rootless Docker."
+echo "Hookstride $mode image and runtime checks passed."
