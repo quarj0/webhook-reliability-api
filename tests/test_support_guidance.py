@@ -12,7 +12,13 @@ from apps.support.ai import stream_answer
 from apps.support.api import conversation_token, stored_text_has_credentials
 from apps.support.followups import contextual_answer
 from apps.support.knowledge import (
-    NODE, PROVIDERS, SETUP, STORE, direct_reviewed_reply, retrieve, reviewed_reply,
+    NODE,
+    PROVIDERS,
+    SETUP,
+    STORE,
+    direct_reviewed_reply,
+    retrieve,
+    reviewed_reply,
 )
 from apps.support.models import SupportConversation, SupportMessage, SupportTicket
 from apps.support.policy import (
