@@ -160,7 +160,10 @@ class DashboardResourceContractTests(TestCase):
         rule.delete()
         migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
 
-    @override_settings(HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=7)
+    @override_settings(
+        HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=7,
+        CONTROL_DEFAULT_EVENT_QUOTA=50_000,
+    )
     def test_billing_catalog_reports_only_configured_resource_limits(self):
         from apps.billing.control_api import _resource_limits_catalog
 
@@ -173,6 +176,15 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["resource_limits"], catalog)
         self.assertIs(response.data["plan_quote_verification"], True)
+        self.assertEqual(response.data["free_monthly_event_quota"], 50_000)
+        features = response.data["plan_feature_catalog"]
+        for plan in ("free", "flex", "team"):
+            self.assertIs(features[plan]["manual_replay"], True)
+            self.assertIs(features[plan]["automatic_replay"], plan != "free")
+            self.assertIs(features[plan]["bulk_replay"], plan != "free")
+            self.assertIs(features[plan]["payload_transformations"], plan != "free")
+            self.assertIs(features[plan]["team_invitations"], plan != "free")
+            self.assertIs(features[plan]["automatic_renewal"], plan == "team")
 
     @override_settings(
         HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=True,
