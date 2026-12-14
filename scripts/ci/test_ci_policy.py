@@ -196,14 +196,23 @@ class PolicyTests(unittest.TestCase):
             select([("M", "docs/example.md")], "refs/heads/backend-dev", "push", self.config),
         )
 
-    def test_production_gate_rejected_when_missing(self):
-        if not self.config["production"]:
-            self.skipTest("Not the production workflow variant")
-        mutated = dict(self.workflows)
-        mutated["ci.yml"] = mutated["ci.yml"].replace(
-            "Require successful release validation before building", "Build anyway"
-        )
-        self.assertTrue(validate(mutated, self.config))
+    def test_production_dependency_audit_gate_rejected_when_missing(self):
+        for workflow, before, after, message in (
+            ("ci.yml", "Require successful release validation before building",
+             "Build anyway", "Production fail-closed gate missing"),
+            ("ci.yml", "[test, frontend, cross-stack, dependency-audit]",
+             "[test, frontend, cross-stack]",
+             "Production image build must depend on the dependency audit"),
+            ("dependency-security-audit.yml", "  pull_request:\n", "  push:\n",
+             "Pre-merge and reusable dependency audit triggers are required"),
+            ("dependency-security-audit.yml", "  workflow_call:\n", "",
+             "Pre-merge and reusable dependency audit triggers are required"),
+        ):
+            with self.subTest(before=before):
+                changed = dict(self.workflows)
+                self.assertIn(before, changed[workflow])
+                changed[workflow] = changed[workflow].replace(before, after)
+                self.assertIn(message, validate(changed, self.config))
 
 
 if __name__ == "__main__":

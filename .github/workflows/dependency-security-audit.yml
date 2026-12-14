@@ -1,7 +1,8 @@
 name: Dependency security audit
 on:
   push:
-    branches: [main, backend-dev, frontend-dev, security/dependency-audit-and-fixes, security/audit-backend-dev, security/audit-frontend-dev]
+    # main is audited by CI before deployment; avoid running it twice.
+    branches: [backend-dev, frontend-dev, security/dependency-audit-and-fixes, security/audit-backend-dev, security/audit-frontend-dev]
     paths:
       - 'frontend/package.json'
       - 'frontend/pnpm-lock.yaml'
@@ -10,28 +11,42 @@ on:
       - 'uv.lock'
       - 'pyproject.toml'
       - 'cli/uv.lock'
+      - 'scripts/ci/retry_python_dependency_audit.py'
+      - 'cli/pyproject.toml'
+      - '.github/workflows/dependency-security-audit.yml'
+  pull_request:
+    paths:
+      - 'frontend/package.json'
+      - 'frontend/pnpm-lock.yaml'
+      - 'frontend/pnpm-workspace.yaml'
+      - 'frontend/eslint.config.mjs'
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - 'cli/uv.lock'
+      - 'scripts/ci/retry_python_dependency_audit.py'
       - 'cli/pyproject.toml'
       - '.github/workflows/dependency-security-audit.yml'
   schedule:
     - cron: '21 6 * * 1'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-dependency-audit-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   audit-frontend:
     name: Audit locked frontend dependencies
-    # Never run fork/PR code on the persistent CI host. Audit trusted pushes,
-    # scheduled main and manual runs on these explicit branches only.
+    # Pull requests always use disposable hosted runners with read-only permissions.
     if: >-
       github.repository == 'quarj0/webhook-reliability-api' &&
-      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/frontend-dev' || github.ref == 'refs/heads/security/dependency-audit-and-fixes' || github.ref == 'refs/heads/security/audit-backend-dev' || github.ref == 'refs/heads/security/audit-frontend-dev')
+      (github.event_name == 'pull_request' ||
+      ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/frontend-dev' || github.ref == 'refs/heads/security/dependency-audit-and-fixes' || github.ref == 'refs/heads/security/audit-backend-dev' || github.ref == 'refs/heads/security/audit-frontend-dev' || github.ref == 'refs/heads/release/backend-intake-stability' || github.ref == 'refs/heads/ops/full-stack-graceful-drain' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate')))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -94,8 +109,9 @@ jobs:
     name: Audit locked backend and CLI dependencies
     if: >-
       github.repository == 'quarj0/webhook-reliability-api' &&
-      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/frontend-dev' || github.ref == 'refs/heads/security/dependency-audit-and-fixes' || github.ref == 'refs/heads/security/audit-backend-dev' || github.ref == 'refs/heads/security/audit-frontend-dev')
+      (github.event_name == 'pull_request' ||
+      ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/frontend-dev' || github.ref == 'refs/heads/security/dependency-audit-and-fixes' || github.ref == 'refs/heads/security/audit-backend-dev' || github.ref == 'refs/heads/security/audit-frontend-dev' || github.ref == 'refs/heads/release/backend-intake-stability' || github.ref == 'refs/heads/ops/full-stack-graceful-drain' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate')))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -120,8 +136,8 @@ jobs:
           reports="$RUNNER_TEMP/hookstride-security-python-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           backend_code=0
           cli_code=0
-          uvx --python 3.14.6 pip-audit --no-deps --disable-pip --strict --format json -r "$reports/backend-requirements.txt" -o "$reports/backend.json" || backend_code=$?
-          uvx --python 3.14.6 pip-audit --no-deps --disable-pip --strict --format json -r "$reports/cli-requirements.txt" -o "$reports/cli.json" || cli_code=$?
+          python3 scripts/ci/retry_python_dependency_audit.py "$reports" backend || backend_code=$?
+          python3 scripts/ci/retry_python_dependency_audit.py "$reports" cli || cli_code=$?
           python3 - "$reports" "$backend_code" "$cli_code" <<'PY'
           import json
           import pathlib
