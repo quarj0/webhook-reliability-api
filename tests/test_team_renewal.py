@@ -18,6 +18,7 @@ from apps.projects.creation import create_project
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Account
 from apps.webhooks.usage import consume_event_quota
+from config.billing_catalog import catalog_defaults
 
 
 @override_settings(
@@ -152,6 +153,7 @@ class TeamRenewalTests(TestCase):
             self.assertIsNone(reserve_renewal(self.sub.pk))
         self.assertIsNotNone(reserve_renewal(self.sub.pk))
 
+    @override_settings(HOOKSTRIDE_DIRECT_PLANS=catalog_defaults(revised=True)[1])
     def test_revised_quota_cannot_refill_an_existing_team_pass(self):
         from django.conf import settings
 
@@ -162,7 +164,7 @@ class TeamRenewalTests(TestCase):
                 "amount_minor": 9900, "monthly_event_quota": 100000,
             },
         }
-        new_plan = self.plan
+        new_plan = _plan_catalog()["team"]
         with override_settings(HOOKSTRIDE_DIRECT_PLANS=old_catalog):
             self.plan = _plan_catalog()["team"]
             self.assertEqual(self.verify(self.checkout()), "succeeded")
@@ -188,9 +190,11 @@ class TeamRenewalTests(TestCase):
         self.assertIsNone(reserve_renewal(self.sub.pk))
         self.assertEqual(BillingRecord.objects.count(), 1)
 
+    @override_settings(HOOKSTRIDE_DIRECT_PLANS=catalog_defaults(revised=True)[1])
     def test_early_checkout_cannot_replace_existing_purchased_team_quota(self):
         from apps.webhooks.models import Project
 
+        self.plan = _plan_catalog()["team"]
         self.assertEqual(self.verify(self.checkout()), "succeeded")
         Project.objects.filter(pk=self.project.pk).update(monthly_event_quota=100_000)
         consume_event_quota(self.project, quantity=100_000)

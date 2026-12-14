@@ -19,6 +19,7 @@ from apps.controlplane.models import (
 )
 from apps.ingress.models import EventRoute, IncomingSource, ReferenceBinding
 from apps.webhooks.models import Account, Endpoint, Project
+from config.billing_catalog import catalog_defaults
 from tests.project_fixtures import grant_test_team
 
 
@@ -510,6 +511,7 @@ class DashboardResourceContractTests(TestCase):
         viewer_membership.refresh_from_db()
         self.assertFalse(viewer_membership.is_active)
 
+    @override_settings(HOOKSTRIDE_DIRECT_PLANS=catalog_defaults(revised=True)[1])
     @patch("apps.billing.control_api._paystack")
     def test_billing_checkout_is_project_scoped(self, provider):
         provider.return_value = {
@@ -546,6 +548,7 @@ class DashboardResourceContractTests(TestCase):
             404,
         )
 
+    @override_settings(HOOKSTRIDE_DIRECT_PLANS=catalog_defaults(revised=True)[1])
     @patch("apps.billing.control_api._paystack")
     def test_plan_checkout_validates_displayed_quote_before_reserving_payment(self, provider):
         overview = self.client.get(self.url("billing/"))

@@ -4,11 +4,13 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from apps.billing.purchase_terms import snapshot_plan
 from apps.billing.tasks import reconcile_unresolved_payments
 from apps.billing.views import _reconcile_verified_payment
 from apps.controlplane.models import BillingRecord, ProjectSubscription
 from apps.projects.creation import create_project
 from apps.webhooks.models import Account
+from config.billing_catalog import catalog_defaults
 
 
 @override_settings(PAYSTACK_SECRET_KEY="sk_test_fixture")
@@ -21,6 +23,7 @@ class ProviderPaymentStatusTests(TestCase):
             external_id="whr_provider_status_fixture", plan_code="flex",
             amount_minor=3000, currency="GHS", status="unverified",
             occurred_at=timezone.now(),
+            reserved_plan=snapshot_plan(catalog_defaults(revised=True)[1]["flex"]),
         )
         BillingRecord.objects.filter(pk=self.record.pk).update(
             created_at=timezone.now() - timedelta(minutes=3),
