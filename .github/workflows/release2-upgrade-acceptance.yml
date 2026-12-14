@@ -33,14 +33,19 @@ jobs:
       DJANGO_DEBUG: '1'
       DJANGO_SETTINGS_MODULE: config.settings
       HOOKSTRIDE_API_DEV: '0'
-      DATABASE_URL: postgresql://ci:disposable-upgrade-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/hookstride_upgrade
       WEBHOOK_SIGNING_KEYS: '{"k1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
       WEBHOOK_SIGNING_ACTIVE_KEY_ID: k1
       PYTHONPATH: .
-      PG_CONTAINER: ${{ job.services.postgres.id }}
     steps:
-      - name: Require disposable hosted runner
-        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - name: Require disposable hosted runner and bind fixture database
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$FIXTURE_PORT" =~ ^[0-9]+$ && "$FIXTURE_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          echo "DATABASE_URL=postgresql://ci:disposable-upgrade-fixture@127.0.0.1:$FIXTURE_PORT/hookstride_upgrade" >> "$GITHUB_ENV"
+          echo "PG_CONTAINER=$FIXTURE_CONTAINER" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
@@ -106,10 +111,16 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       DJANGO_DEBUG: '1'
-      DATABASE_URL: postgresql://ci:disposable-django-fixture@127.0.0.1:${{ job.services.django-postgres.ports[5432] }}/hookstride_ci
-      HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL: postgresql://postgres:disposable-go-fixture@127.0.0.1:${{ job.services.go-postgres.ports[5432] }}/hookstride_data_plane_test?sslmode=disable
     steps:
-      - run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - name: Require disposable hosted runner and bind both fixture databases
+        env:
+          DJANGO_PORT: ${{ job.services.django-postgres.ports[5432] }}
+          GO_PORT: ${{ job.services.go-postgres.ports[5432] }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$DJANGO_PORT" =~ ^[0-9]+$ && "$GO_PORT" =~ ^[0-9]+$ ]]
+          echo "DATABASE_URL=postgresql://ci:disposable-django-fixture@127.0.0.1:$DJANGO_PORT/hookstride_ci" >> "$GITHUB_ENV"
+          echo "HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL=postgresql://postgres:disposable-go-fixture@127.0.0.1:$GO_PORT/hookstride_data_plane_test?sslmode=disable" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
