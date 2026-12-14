@@ -932,7 +932,7 @@ def events_send(
     token = _delivery_key(session)
     data = _request(
         session,
-        "/api/v1/events/",
+        "/api/v2/events/",
         method="POST",
         json_body={"endpoint": destination_id, "event_type": event_type, "payload": payload},
         auth_token=token,
@@ -946,7 +946,7 @@ def events_send(
         deadline = time.monotonic() + timeout
         previous = None
         while True:
-            data = _request(session, f"/api/v1/events/{event_id}/", auth_token=token)
+            data = _request(session, f"/api/v2/events/{event_id}/", auth_token=token)
             if not isinstance(data, dict):
                 raise CLIError("Unexpected event status response.")
             status = data.get("status")
