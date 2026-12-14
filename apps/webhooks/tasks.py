@@ -434,7 +434,8 @@ def _deliver_event(event_id: str) -> None:
                         unavailable=not succeeded,
                     )
             except DatabaseError:
-                logger.warning("Django recovery observation deferred")
+                log_recovery(logging.WARNING, "django_recovery_observation_deferred",
+                             event_id=event_id)
         record_delivery_attempt(project_id)
         event.attempt_count = attempt_number
         event.delivery_lease_id = None

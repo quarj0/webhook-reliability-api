@@ -15,6 +15,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.billing.workspace_entitlements import lock_workspace
+from apps.events.delivery_plane import require_django_delivery
+
+from .acceptance_receipts import active_receipts, compact_receipt, payload_digest
 from .allowances import usage_snapshot
 from .intake_transaction import bounded_intake_transaction
 from .log_redaction import safe_text
@@ -176,7 +180,21 @@ class EventListView(ListCreateAPIView):
             )
 
         with bounded_intake_transaction():
+            lock_workspace(request.auth.project.account_id, require_active=True)
+            require_django_delivery(request.auth.project.pk)
             if idempotency_key:
+                receipt = active_receipts(request.auth.project.pk, idempotency_key).filter(
+                    destination_id=validated["endpoint"].pk,
+                ).first()
+                if receipt:
+                    if receipt.payload_digest != payload_digest(
+                        validated["event_type"], validated["payload"],
+                    ):
+                        return Response({
+                            "detail": "Idempotency-Key was already used with different data.",
+                            "code": "IDEMPOTENCY_KEY_CONFLICT",
+                        }, status=status.HTTP_409_CONFLICT)
+                    return Response(compact_receipt(receipt), status=status.HTTP_200_OK)
                 event, created = Event.objects.get_or_create(
                     endpoint=validated["endpoint"],
                     idempotency_key=idempotency_key,
