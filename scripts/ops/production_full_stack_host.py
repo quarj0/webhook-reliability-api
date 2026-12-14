@@ -1,0 +1,403 @@
+"""Managed Django full-stack rollout; schema-neutral releases only.
+
+The root-owned controller, credentials and systemd recovery entrypoint must
+be installed and reviewed separately from the application image. This module
+never activates Go ownership, migrates data, or replaces Redis/PostgreSQL.
+"""
+import argparse
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+
+from discover_production_candidate import main_revision
+from production_deploy_host import ProductionHost, discover_release
+from production_deploy_orchestration import HOST_CONTROL, changed_paths, run_once
+from production_deploy_private import _docker
+from production_deploy_shadow import HOST_HOME
+from production_full_stack_docker import DockerEngine, verify_peer
+from production_full_stack_preflight import PROJECT, build_plan
+from production_full_stack_transaction import ROLES, Journal, apply, recover
+from production_route_transaction import _atomic_route, _dirsync, _read_route, cutover, identify
+from verify_production_candidate import GitHub
+
+PENDING = HOST_HOME / "pending-full-stack-rollout.json"
+ROOT_SCRIPT = "/opt/hookstride-api-rollout/production_full_stack_host.py"
+GATEWAY = "database-gateway"
+SIGNATURE = (
+    "import hashlib,psycopg; from pathlib import Path; "
+    "p=Path('deploy/egress/database_gateway.py'); "
+    "print(hashlib.sha256(p.read_bytes()).hexdigest(),psycopg.__version__,psycopg.pq.version())"
+)
+ROUTE_PROBE = (
+    "from pathlib import Path; from deploy.egress.start_worker import routed_interfaces; "
+    "raise SystemExit(bool(routed_interfaces(Path('/proc/net/route').read_text(),"
+    "Path('/proc/net/ipv6_route').read_text())))"
+)
+WORKER_PROBE = (
+    "import os,socket; os.environ.setdefault('DJANGO_SETTINGS_MODULE','config.settings'); "
+    "import django; django.setup(); from django.db import connection; "
+    "from config.celery import app; node='celery@'+socket.gethostname(); "
+    "connection.ensure_connection(); "
+    "assert connection.connection.pgconn.ssl_in_use; "
+    "assert app.control.ping(destination=[node],timeout=5)==[{node:{'ok':'pong'}}]; "
+    "queues=app.control.inspect(destination=[node],timeout=5).active_queues(); "
+    "assert queues and queues.get(node)"
+)
+RECOVERY_PROBE = (
+    "import os,sys; os.environ.setdefault('DJANGO_SETTINGS_MODULE','config.settings'); "
+    "import django; django.setup(); from django.core.cache import caches; "
+    "from django.utils.dateparse import parse_datetime; "
+    "from apps.webhooks.delivery_recovery import RECOVERY_HEARTBEAT; "
+    "value=caches['delivery_recovery'].get(RECOVERY_HEARTBEAT); "
+    "assert value and parse_datetime(value)>=parse_datetime(sys.argv[1])"
+)
+BEAT_PROBE = (
+    "from pathlib import Path; "
+    "raise SystemExit(not any(Path('/tmp').glob('webhook-celerybeat-schedule*')))"
+)
+HOST_FILES = frozenset({
+    "scripts/ops/production_full_stack_host.py",
+    "scripts/ops/production_full_stack_docker.py",
+    "scripts/ops/production_full_stack_preflight.py",
+    "scripts/ops/production_full_stack_transaction.py",
+    "scripts/ops/production_full_stack_drain.py",
+    "scripts/ops/test_production_full_stack_host.py",
+    "scripts/ops/test_production_full_stack_docker.py",
+    "scripts/ops/test_production_full_stack_preflight.py",
+    "scripts/ops/test_production_full_stack_transaction.py",
+    "scripts/ops/test_production_full_stack_drain.py",
+})
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def supported_paths(paths):
+    """Block new migrations, infrastructure, Go authority and settings changes."""
+    for path in paths:
+        if path in HOST_CONTROL or path in HOST_FILES:
+            continue
+        if path.startswith(("frontend/", ".github/", "scripts/ci/", "tests/", "docs/")):
+            continue
+        if path in ("pyproject.toml", "uv.lock"):
+            continue
+        forbidden = ("authority", "handoff", "cutover", "go_managed")
+        if path.startswith(("apps/", "config/")) and not (
+            "/migrations/" in path or path.startswith("config/settings")
+            or any(part in path.lower() for part in forbidden)
+        ):
+            continue
+        return False
+    return bool(paths)
+
+
+def _private_dir(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+            and not info.st_mode & 0o077 and path.resolve() == path.absolute(),
+            "Untrusted full-stack state directory")
+    _dirsync(path.parent)
+    return path
+
+
+def _candidate_record(plan):
+    return {key: plan[key] for key in ("revision", "image", "run_id", "run_attempt")}
+
+
+def _old_active(plan):
+    return {"slot": plan["old_slot"], "revision": plan["old_revision"]}
+
+
+def _exact_service(role):
+    output = _docker(["ps", "-q", "--no-trunc", "--filter",
+                      "label=com.docker.compose.project=" + PROJECT, "--filter",
+                      "label=com.docker.compose.service=" + role])
+    ids = output.decode().splitlines()
+    require(len(ids) == 1 and re.fullmatch(r"[a-f0-9]{64}", ids[0]),
+            "Expected exactly one running production service")
+    return ids[0]
+
+
+def _retry(check, timeout=60):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            if check():
+                return True
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(2)
+
+
+class FullStackHost:
+    def __init__(self, host, revision):
+        require(re.fullmatch(r"[a-f0-9]{40}", revision), "Exact revision required")
+        self.host = host
+        self.revision = revision
+        self.route_journal = HOST_HOME / ("full-stack-route-" + revision)
+        signal_dir = HOST_HOME / ("full-stack-signals-" + revision)
+        self.engine = DockerEngine(PROJECT, signal_dir=_private_dir(signal_dir))
+
+    def lock(self):
+        return self.host.lock()
+
+    def require_recovery_fence(self):
+        proc = subprocess.run(
+            ["/usr/bin/systemctl", "show", "hookstride-api-rollout.service",
+             "-p", "ExecStart", "-p", "ExecStopPost"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10, check=False,
+        )
+        lines = proc.stdout.decode().splitlines()
+        return proc.returncode == 0 and all(
+            any(line.startswith(key + "=") and ROOT_SCRIPT + " " + flag in line
+                for line in lines)
+            for key, flag in (("ExecStart", "--apply"), ("ExecStopPost", "--recover"))
+        )
+
+    def _fresh(self, plan):
+        found = discover_release(self.host.github, plan["old_revision"])
+        return found == {"status": "verified", **_candidate_record(plan)}
+
+    def _gateway(self, plan):
+        gateway = self.engine.inspect(plan["gateway"])
+        return (
+            _exact_service(GATEWAY) == plan["gateway"]
+            and gateway["State"].get("Health", {}).get("Status") == "healthy"
+            and _docker(["exec", plan["gateway"], "python", "-B", "-c", SIGNATURE])
+            == _docker(["exec", plan["new_slot"], "python", "-B", "-c", SIGNATURE])
+        )
+
+    def _pairs(self, plan):
+        image = self.engine.image(plan["image"])
+        require(plan["image"] in image["RepoDigests"]
+                and image["Config"]["Labels"]["org.opencontainers.image.revision"] == self.revision,
+                "Candidate image identity changed")
+        api = self.engine.inspect(plan["new_slot"])
+        require(api["Image"] == image["Id"] and api["Config"]["Labels"].get(
+            "org.opencontainers.image.revision") == self.revision,
+            "Private API identity changed")
+        for role in ROLES:
+            old, new = (self.engine.inspect(plan[side][role]) for side in ("old", "new"))
+            require(old["Id"] == plan["old"][role] and new["Id"] == plan["new"][role],
+                    "Service identity changed")
+            require(all(obj["Config"]["Labels"].get("com.docker.compose.project") == PROJECT
+                        and obj["Config"]["Labels"].get("com.docker.compose.service") == role
+                        for obj in (old, new)), "Service labels changed")
+            verify_peer(old, new, image["Id"], self.revision)
+            allowed = {old["Id"], new["Id"]}
+            require(all(item["Id"] in allowed for item in self.engine.containers(role)),
+                    "Unexpected third consumer")
+
+    def _preflight(self, candidate, slot):
+        services = {role: self.engine.inspect(_exact_service(role))
+                    for role in (*ROLES, GATEWAY)}
+        names = {name for obj in services.values()
+                 for name in obj["NetworkSettings"]["Networks"]}
+        networks = {name: self.engine.network(name) for name in names}
+        api = self.engine.inspect(slot)
+        image = self.engine.image(candidate["image"])
+        build_plan(candidate, api, image, services, networks)
+        worker = services["worker"]
+        endpoint = worker["NetworkSettings"]["Networks"][PROJECT + "_egress"]
+        require((endpoint.get("IPAMConfig") or {}).get("IPv4Address") == "10.240.242.2",
+                "Worker fixed address not explicitly configured")
+        _docker(["exec", worker["Id"], "python", "-B", "-c", ROUTE_PROBE])
+        require(_docker(["exec", services[GATEWAY]["Id"], "python", "-B", "-c", SIGNATURE])
+                == _docker(["exec", slot, "python", "-B", "-c", SIGNATURE]),
+                "Gateway compatibility requires separate review")
+        return services, image
+
+    def prepare(self, active, candidate):
+        """Prepare stopped peers under the existing writer lock."""
+        require(self.require_recovery_fence(), "Install and verify the recovery unit first")
+        require(not os.path.lexists(PENDING) and not os.path.lexists(self.route_journal),
+                "Existing full-stack journal or receipt requires review")
+        require(not any(HOST_HOME.glob("full-stack-" + self.revision + "-*.json")),
+                "This release already has a terminal receipt")
+        slot = "hookstride-prod-private-candidate-" + self.revision[:7]
+        self.host.stage_private(active, candidate, slot)
+        require(self.host.compatible(active, candidate, slot), "Schema parity failed")
+        services, image = self._preflight(candidate, slot)
+        old = {role: services[role]["Id"] for role in ROLES}
+        new = {role: self.engine.create_peer(role, services[role], candidate["image"],
+                                             image["Id"], self.revision)
+               for role in ROLES}
+        return {**candidate, "old_revision": active["revision"], "old_slot": active["slot"],
+                "new_slot": slot, "old": old, "new": new, "gateway": services[GATEWAY]["Id"]}
+
+    def validate_prepared(self, plan):
+        if not self._fresh(plan) or self.host.active() != _old_active(plan):
+            return False
+        candidate = _candidate_record(plan)
+        if not self.host.compatible(_old_active(plan), candidate, plan["new_slot"]):
+            return False
+        services, _ = self._preflight(candidate, plan["new_slot"])
+        self._pairs(plan)
+        return (
+            all(services[role]["Id"] == plan["old"][role] for role in ROLES)
+            and services[GATEWAY]["Id"] == plan["gateway"]
+            and all(self.engine.inspect(plan["new"][role])["State"]["Status"] == "created"
+                    for role in ROLES)
+            and self.host.public_healthy(plan["old_slot"])
+        )
+
+    def validate_recovery(self, plan):
+        self._pairs(plan)
+        route, _ = _read_route(self.host.route)
+        require(identify(route) in (plan["old_slot"], plan["new_slot"]),
+                "Unknown managed route during recovery")
+        require(_exact_service(GATEWAY) == plan["gateway"], "Gateway identity changed")
+
+    def ensure_stopped(self, role, identity):
+        self.engine.stop(role, identity)
+
+    def _healthy(self, role, identity):
+        obj = self.engine.inspect(identity)
+        if (obj["State"]["Running"] is not True or _exact_service(role) != identity
+                or not self.engine.term_ready(identity)):
+            return False
+        if role == "worker":
+            networks = obj["NetworkSettings"]["Networks"]
+            expected = {PROJECT + "_backend", PROJECT + "_egress"}
+            if (set(networks) != expected or networks[PROJECT + "_egress"]["IPAddress"]
+                    != "10.240.242.2" or not all(
+                        self.engine.network(name)["Internal"] is True for name in expected)):
+                return False
+            _docker(["exec", identity, "python", "-B", "-c", ROUTE_PROBE])
+            _docker(["exec", identity, "python", "-B", "-c", WORKER_PROBE], 25)
+        elif role == "delivery-recovery":
+            _docker(["exec", identity, "python", "-B", "-c", RECOVERY_PROBE,
+                     obj["State"]["StartedAt"]], 15)
+        elif role == "beat":
+            _docker(["exec", identity, "python", "-B", "-c", BEAT_PROBE], 15)
+        else:
+            return False
+        return True
+
+    def ensure_running(self, role, identity, peer):
+        self.engine.start(role, identity, peer)
+        require(_retry(lambda: self._healthy(role, identity), 75),
+                "Service failed identity-specific readiness")
+        self.engine.set_restart_policy(identity, "unless-stopped")
+
+    def _services_healthy(self, plan, side):
+        return all(self._healthy(role, plan[side][role]) for role in ROLES)
+
+    def verify_new_services(self, plan):
+        return self._gateway(plan) and self._services_healthy(plan, "new")
+
+    def switch_route(self, plan):
+        def verify():
+            require(self._fresh(plan) and main_revision(self.host.github) == self.revision,
+                    "Release changed before route switch")
+            require(self.verify_new_services(plan), "New service health changed")
+        cutover(self.host.route, self.route_journal, plan["old_slot"], plan["new_slot"],
+                self.host._observe, lease=self.host.lease, before_switch=verify)
+
+    def restore_route(self, plan):
+        current, _ = _read_route(self.host.route)
+        if not os.path.lexists(self.route_journal):
+            require(identify(current) == plan["old_slot"], "Unknown route before rollback")
+        else:
+            before, _ = _read_route(self.route_journal / "before.json")
+            after, _ = _read_route(self.route_journal / "candidate.json")
+            require(identify(before) == plan["old_slot"] and identify(after) == plan["new_slot"]
+                    and current in (before, after), "Unknown route journal state")
+            if current == after:
+                _atomic_route(self.host.route, after, before, self.host.lease)
+        require(self.host._observe(plan["old_slot"]), "Old API route restoration unverified")
+
+    def verify_release(self, plan):
+        return (self.host.active()["slot"] == plan["new_slot"]
+                and self.host.public_healthy(plan["new_slot"])
+                and self.verify_new_services(plan))
+
+    def verify_restored(self, plan):
+        return (self.host.active() == _old_active(plan)
+                and self.host.public_healthy(plan["old_slot"])
+                and self._services_healthy(plan, "old"))
+
+
+def finish(host):
+    journal = Journal(PENDING)
+    record = journal.read()
+    adapter = FullStackHost(host, record["plan"]["revision"])
+    result = recover(adapter, journal)
+    with host.lock():
+        record = journal.read()
+        require(record["state"] == result, "Full-stack journal changed")
+        terminal = HOST_HOME / ("full-stack-" + adapter.revision + "-" + result + ".json")
+        require(not os.path.lexists(terminal), "Existing full-stack receipt")
+        os.rename(PENDING, terminal)
+        _dirsync(HOST_HOME)
+    return result
+
+
+def run_full_stack(host, github, explicit=None):
+    with host.lock():
+        host.reconcile(apply=False)
+        active = host.active()
+        require(host.public_healthy(active["slot"]), "Current production route unhealthy")
+        found = discover_release(github, active["revision"])
+        if found["status"] != "verified":
+            return found["status"]
+        candidate = {key: value for key, value in found.items() if key != "status"}
+        revision = candidate["revision"]
+        if explicit is not None:
+            require(explicit == revision, "Operator approval is not current main")
+        require(supported_paths(changed_paths(github, active["revision"], revision)),
+                "Runtime diff requires manual release planning")
+        adapter = FullStackHost(host, revision)
+        plan = adapter.prepare(active, candidate)
+    result = apply(adapter, Journal(PENDING), plan, approved_revision=revision)
+    require(finish(host) == result, "Terminal full-stack reconciliation failed")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true")
+    mode.add_argument("--recover", action="store_true")
+    mode.add_argument("--full-stack", metavar="SHA")
+    args = parser.parse_args()
+    require(os.geteuid() == 0, "Run only as the trusted root controller")
+    try:
+        if os.path.lexists(PENDING):
+            require(args.apply or args.recover or args.full_stack,
+                    "Read-only invocation cannot recover a pending transaction")
+            outcome = finish(ProductionHost())
+        elif args.recover:
+            host = ProductionHost()
+            with host.lock():
+                outcome = host.reconcile(apply=True) or "current"
+        else:
+            github = GitHub(os.environ["HOOKSTRIDE_GITHUB_READ_TOKEN"])
+            host = ProductionHost(github)
+            if args.full_stack:
+                outcome = run_full_stack(host, github, args.full_stack)
+            else:
+                status, revision = run_once(host, github, discover_release, apply=args.apply)
+                outcome = status
+                if (status == "full-stack-review" and args.apply
+                        and os.environ.get("HOOKSTRIDE_FULL_STACK_AUTOMATIC") == "1"):
+                    outcome = run_full_stack(host, github)
+                print("Managed API observed revision=" + revision, flush=True)
+        print("Managed production rollout result=" + outcome, flush=True)
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError,
+            subprocess.SubprocessError):
+        print("Managed full-stack rollout refused; inspect private journal.", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

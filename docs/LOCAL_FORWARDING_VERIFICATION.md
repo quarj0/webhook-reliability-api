@@ -104,6 +104,19 @@ No production/customer source or destination received synthetic traffic.
   checkout of base `d8fa355` (**1 failed**). No authentication/frontend code or
   that unrelated test was changed to hide the existing failure.
 
+## Automatic cleanup and production configuration
+
+Celery Beat schedules local-forwarding cleanup once a minute when both
+`WEBHOOK_INGRESS_ENABLED` and `WEBHOOK_LOCAL_FORWARDING_ENABLED` are set.
+The worker rechecks both flags before cleanup. Each run removes up to 500
+stopped or expired sessions and their preview entries, skipping rows held by
+other transactions on PostgreSQL. The management command remains available
+for manual cleanup, including after forwarding is turned off.
+
+Production Compose passes the forwarding flag to the API, worker and
+scheduler. It defaults to off. Keep it off until the release gates below
+have been met.
+
 ## Remaining manual release gates
 
 - **No Coolify staging credentials or external development token were attached**,

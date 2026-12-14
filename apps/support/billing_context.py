@@ -43,17 +43,14 @@ def verified_read_reply(question, project, user):
     facts = usage_snapshot(project)
     label = facts["effective_plan"]
     if facts["allowance_type"] == "credits":
-        summary = (f"Your workspace has **{facts['flex_credits_remaining']:,} "
+        summary = (f"Your selected project has **{facts['flex_credits_remaining']:,} "
                    "Flex event credits remaining**.")
     elif facts["events_remaining"] is None:
-        summary = "Your workspace has no configured event cap."
+        summary = "Your selected project has no configured monthly event cap."
     else:
-        window = ("active prepaid Team period(s)"
-                  if facts.get("allowance_window") == "prepaid_period"
-                  else "current calendar month")
         summary = (
-            f"Your workspace has **{facts['events_remaining']:,} event units remaining** "
-            f"out of **{facts['event_quota']:,}** for the {window}."
+            f"Your selected project has **{facts['events_remaining']:,} event units remaining** "
+            f"out of **{facts['event_quota']:,}** for the current calendar month."
         )
     summary += (
         f" **{facts['events_accepted']:,} events accepted** this month. "
@@ -65,8 +62,8 @@ def verified_read_reply(question, project, user):
     ).first()
     if re.search(r"\b(?:payment|transaction|receipt|refund)\w*\b", text):
         summary += (
-            " The workspace owner can review recorded payments in Billing."
+            " The workspace owner can review recorded payments in Project assistance."
             if membership and membership.role == AccountMembership.Role.OWNER
             else " Payment history is restricted to the workspace owner."
         )
-    return summary, None
+    return summary, "project_actions"

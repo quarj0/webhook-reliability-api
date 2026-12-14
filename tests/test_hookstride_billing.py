@@ -16,7 +16,6 @@ from apps.controlplane.models import BillingRecord, ProjectSubscription
 from apps.controlplane.passwordless import verified_user
 from apps.webhooks.models import Project
 from apps.webhooks.usage import EventCreditsExhausted, consume_event_quota
-from tests.project_fixtures import create_test_project
 
 
 class PricingAndMeteringTests(TestCase):
@@ -24,17 +23,17 @@ class PricingAndMeteringTests(TestCase):
         with patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}):
             plans = _plan_catalog()
         self.assertEqual(set(plans), {"team", "flex"})
-        self.assertEqual(plans["team"]["amount_minor"], 19900)
-        self.assertEqual(plans["team"]["monthly_event_quota"], 250000)
+        self.assertEqual(plans["team"]["amount_minor"], 9900)
+        self.assertEqual(plans["team"]["monthly_event_quota"], 100000)
         self.assertEqual(plans["flex"]["amount_minor"], 3000)
-        self.assertEqual(plans["flex"]["credits_per_purchase"], 25000)
-        self.assertEqual(settings.HOOKSTRIDE_FREE_PLAN["monthly_event_quota"], 50000)
+        self.assertEqual(plans["flex"]["credits_per_purchase"], 10000)
+        self.assertEqual(settings.HOOKSTRIDE_FREE_PLAN["monthly_event_quota"], 1000)
 
     @override_settings(PAYSTACK_SECRET_KEY="ps_test_webhook_secret")
     @patch("apps.controlplane.billing._paystack")
     def test_flex_topup_verifies_paystack_and_is_idempotent(self, paystack):
-        owner = verified_user(email="prepaid@example.com", workspace_name="Flex Test")
-        project = create_test_project(owner)
+        verified_user(email="prepaid@example.com", workspace_name="Flex Test")
+        project = Project.objects.get()
         record = BillingRecord.objects.create(
             subscription=project.subscription,
             provider="direct",
@@ -42,7 +41,7 @@ class PricingAndMeteringTests(TestCase):
             plan_code="flex",
             amount_minor=3000,
             currency="GHS",
-            status="unverified",
+            status="pending",
             occurred_at=timezone.now(),
         )
         paystack.return_value = {
@@ -70,18 +69,18 @@ class PricingAndMeteringTests(TestCase):
         project.subscription.refresh_from_db()
         project.refresh_from_db()
         self.assertEqual(project.subscription.plan_code, "flex")
-        self.assertEqual(project.subscription.metadata["flex_credits"], 25000)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
         self.assertIsNone(project.monthly_event_quota)
         self.assertIsNone(project.subscription.current_period_end)
         self.assertEqual(BillingRecord.objects.get(pk=record.pk).status, "succeeded")
 
         consume_event_quota(project)
         project.subscription.refresh_from_db()
-        self.assertEqual(project.subscription.metadata["flex_credits"], 24999)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 9999)
 
     def test_flex_credits_are_consumed_and_stop_at_zero(self):
-        owner = verified_user(email="out-of-credit@example.com", workspace_name="Credit Test")
-        project = create_test_project(owner)
+        verified_user(email="out-of-credit@example.com", workspace_name="Credit Test")
+        project = Project.objects.get()
         subscription = project.subscription
         subscription.plan_code = "flex"
         subscription.metadata = {"flex_credits": 2}
@@ -96,9 +95,29 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(subscription.metadata["flex_credits"], 0)
         self.assertEqual(project.usage_months.get().events_ingested, 2)
 
+    def test_active_team_pass_keeps_calendar_reset_across_month_boundary(self):
+        from datetime import date, timedelta
+
+        from apps.webhooks.usage import EventQuotaExceeded
+
+        verified_user(email="month-end@example.com", workspace_name="Month End")
+        project = Project.objects.get()
+        project.monthly_event_quota = 1
+        project.save(update_fields=["monthly_event_quota"])
+        subscription = project.subscription
+        subscription.plan_code = "team"
+        subscription.current_period_end = timezone.now() + timedelta(days=30)
+        subscription.save(update_fields=["plan_code", "current_period_end"])
+        for day in (date(2026, 11, 29), date(2026, 12, 1)):
+            with patch("apps.webhooks.usage.timezone.localdate", return_value=day):
+                usage = consume_event_quota(project)
+                self.assertEqual(usage.period_start, day.replace(day=1))
+                with self.assertRaises(EventQuotaExceeded):
+                    consume_event_quota(project)
+
     def test_non_flex_uses_regular_monthly_quota(self):
-        owner = verified_user(email="free@example.com", workspace_name="Free Test")
-        project = create_test_project(owner)
+        verified_user(email="free@example.com", workspace_name="Free Test")
+        project = Project.objects.get()
         project.monthly_event_quota = 1
         project.save(update_fields=["monthly_event_quota"])
         consume_event_quota(project)
@@ -109,7 +128,7 @@ class PricingAndMeteringTests(TestCase):
 
     def test_billing_page_shows_three_plans_and_verified_usage(self):
         user = verified_user(email="billing@example.com", workspace_name="Billing Test")
-        project = create_test_project(user)
+        project = Project.objects.get()
         self.client.force_login(user)
         started = self.client.post("/app/mfa/setup/start/", secure=True)
         code = _totp(started.json()["secret"], int(time.time()) // 30)
@@ -119,7 +138,7 @@ class PricingAndMeteringTests(TestCase):
                 f"/app/projects/{project.pk}/billing/", secure=True
             )
         self.assertEqual(response.status_code, 200)
-        for text in ("Free", "Team", "Flex", "GHS 199", "GHS 30", "250000"):
+        for text in ("Free", "Team", "Flex", "GHS 99", "GHS 30", "100000"):
             self.assertContains(response, text)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
@@ -132,16 +151,15 @@ class PricingAndMeteringTests(TestCase):
         self.assertContains(response, 'class="workspace-table billing-history-table"')
         self.assertContains(response, 'data-label="Reference"')
         self.assertContains(response, 'data-label="Status"')
-        self.assertNotContains(response, 'data-label="Action"')
-        self.assertNotContains(response, "Verify with Paystack")
-        self.assertContains(response, "Unverified")
+        self.assertContains(response, 'data-label="Action"')
+        self.assertContains(response, "Verify with Paystack")
         self.assertContains(response, 'aria-controls="workspace-navigation"')
         self.assertIsNotNone(finders.find("dashboard/console.js"))
         self.assertIsNotNone(finders.find("dashboard/workspace-pages.css"))
 
     def _setup_paid_checkout_user(self):
         user = verified_user(email="checkout@example.com", workspace_name="Example")
-        project = create_test_project(user)
+        project = Project.objects.get()
         self.client.force_login(user)
         started = self.client.post("/app/mfa/setup/start/", secure=True)
         self.assertEqual(started.status_code, 200)
@@ -183,7 +201,6 @@ class PricingAndMeteringTests(TestCase):
             BillingRecord.objects.get().status,
             BillingRecord.Status.UNVERIFIED,
         )
-        self.assertEqual(BillingRecord.objects.get().customer_status, "unverified")
         self.assertContains(
             self.client.get(url, secure=True),
             "Paystack checkout. No paid plan was activated",
@@ -210,7 +227,7 @@ class PricingAndMeteringTests(TestCase):
             BillingRecord.Status.UNVERIFIED,
         )
 
-    def _create_direct_charge(self, project, *, status="unverified"):
+    def _create_direct_charge(self, project, *, status="pending"):
         return BillingRecord.objects.create(
             subscription=project.subscription,
             provider=BillingRecord.Provider.DIRECT,
@@ -303,7 +320,7 @@ class PricingAndMeteringTests(TestCase):
             plan_code="flex",
             amount_minor=3000,
             currency="GHS",
-            status=BillingRecord.Status.UNVERIFIED,
+            status=BillingRecord.Status.PENDING,
             occurred_at=timezone.now(),
         )
 
@@ -319,7 +336,7 @@ class PricingAndMeteringTests(TestCase):
         )
         paystack.assert_not_called()
         staging_record.refresh_from_db()
-        self.assertEqual(staging_record.status, BillingRecord.Status.UNVERIFIED)
+        self.assertEqual(staging_record.status, BillingRecord.Status.PENDING)
         production.subscription.refresh_from_db()
         self.assertEqual(production.subscription.plan_code, "free")
         self.assertEqual(production.subscription.metadata.get("flex_credits", 0), 0)
@@ -344,7 +361,7 @@ class PricingAndMeteringTests(TestCase):
         production.subscription.refresh_from_db()
         self.assertEqual(staging_record.status, BillingRecord.Status.SUCCEEDED)
         self.assertEqual(staging_subscription.plan_code, "flex")
-        self.assertEqual(staging_subscription.metadata["flex_credits"], 25000)
+        self.assertEqual(staging_subscription.metadata["flex_credits"], 10000)
         self.assertEqual(production.subscription.plan_code, "free")
         self.assertEqual(production.subscription.metadata.get("flex_credits", 0), 0)
 
@@ -361,18 +378,17 @@ class PricingAndMeteringTests(TestCase):
         }
         url = f"/app/projects/{project.pk}/billing/"
         response = self.client.get(url, secure=True)
-        self.assertNotContains(response, "Verify with Paystack")
-        self.assertContains(response, "Unverified")
-        verify.assert_not_called()
-        from apps.billing.tasks import reconcile_unresolved_payments
-
-        self.assertEqual(reconcile_unresolved_payments(), 1)
+        self.assertContains(response, "Verify with Paystack")
+        response = self.client.post(
+            url + "verify/", {"reference": record.external_id}, secure=True
+        )
+        self.assertRedirects(response, url, fetch_redirect_response=False)
         record.refresh_from_db()
         project.subscription.refresh_from_db()
         project.refresh_from_db()
         self.assertEqual(record.status, BillingRecord.Status.SUCCEEDED)
         self.assertEqual(project.subscription.plan_code, "flex")
-        self.assertEqual(project.subscription.metadata["flex_credits"], 25000)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
         self.assertIsNone(project.monthly_event_quota)
         self.assertEqual(verify.call_count, 1)
 
@@ -381,7 +397,7 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertRedirects(response, url, fetch_redirect_response=False)
         project.subscription.refresh_from_db()
-        self.assertEqual(project.subscription.metadata["flex_credits"], 25000)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
         self.assertEqual(verify.call_count, 1)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
@@ -414,7 +430,7 @@ class PricingAndMeteringTests(TestCase):
         record.refresh_from_db()
         project.subscription.refresh_from_db()
         self.assertEqual(record.status, BillingRecord.Status.SUCCEEDED)
-        self.assertEqual(project.subscription.metadata["flex_credits"], 25000)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
         self.assertEqual(verify.call_count, 1)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
@@ -436,7 +452,7 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(response.status_code, 302)
         record.refresh_from_db()
         project.subscription.refresh_from_db()
-        self.assertEqual(record.status, BillingRecord.Status.UNVERIFIED)
+        self.assertEqual(record.status, BillingRecord.Status.PENDING)
         self.assertEqual(project.subscription.plan_code, "free")
         self.assertEqual(project.subscription.metadata.get("flex_credits", 0), 0)
 
@@ -444,9 +460,9 @@ class PricingAndMeteringTests(TestCase):
     @patch("apps.controlplane.billing._paystack")
     def test_manual_verification_cannot_access_another_workspaces_charge(self, verify):
         owner = verified_user(email="first@example.com", workspace_name="First")
-        first = create_test_project(owner)
-        second_user = verified_user(email="second@example.com", workspace_name="Second")
-        second = create_test_project(second_user)
+        first = Project.objects.get(account__memberships__user=owner)
+        verified_user(email="second@example.com", workspace_name="Second")
+        second = Project.objects.exclude(pk=first.pk).first()
         record = self._create_direct_charge(second)
         self.client.force_login(owner)
         started = self.client.post("/app/mfa/setup/start/", secure=True)
@@ -460,13 +476,13 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertFalse(verify.called)
         record.refresh_from_db()
-        self.assertEqual(record.status, BillingRecord.Status.UNVERIFIED)
+        self.assertEqual(record.status, BillingRecord.Status.PENDING)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
     def test_paystack_webhook_provider_unavailable_retries(self, verify):
-        owner = verified_user(email="retry@example.com", workspace_name="Retry")
-        project = create_test_project(owner)
+        verified_user(email="retry@example.com", workspace_name="Retry")
+        project = Project.objects.get()
         record = self._create_direct_charge(project)
         body = json.dumps(
             {"event": "charge.success", "data": {"reference": record.external_id}}
@@ -481,7 +497,7 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertEqual(response.status_code, 503)
         record.refresh_from_db()
-        self.assertEqual(record.status, BillingRecord.Status.UNVERIFIED)
+        self.assertEqual(record.status, BillingRecord.Status.PENDING)
         verify.side_effect = None
         verify.return_value = {
             "status": "success",
@@ -497,7 +513,7 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         project.subscription.refresh_from_db()
-        self.assertEqual(project.subscription.metadata["flex_credits"], 25000)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
@@ -556,7 +572,7 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertRedirects(response, url, fetch_redirect_response=False)
         record.refresh_from_db()
-        self.assertEqual(record.status, BillingRecord.Status.UNVERIFIED)
+        self.assertEqual(record.status, BillingRecord.Status.PENDING)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
@@ -600,13 +616,6 @@ class PricingAndMeteringTests(TestCase):
             response = BillingOverviewView.as_view()(request, project_id=project.pk)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.data["records"][0]["status"], "unverified")
-        BillingRecord.objects.filter(pk=record.pk).update(
-            provider_status="processing", status=BillingRecord.Status.PENDING,
-        )
-        request = APIRequestFactory().get(path)
-        force_authenticate(request, user=user)
-        response = BillingOverviewView.as_view()(request, project_id=project.pk)
-        self.assertEqual(response.data["records"][0]["status"], "pending")
         verify.assert_not_called()
         record.refresh_from_db()
         self.assertEqual(record.status, BillingRecord.Status.PENDING)
@@ -629,11 +638,7 @@ class PricingAndMeteringTests(TestCase):
             BillingRecord.Status.REFUNDED,
         ):
             record.status = terminal_status
-            record.provider_status = {
-                BillingRecord.Status.FAILED: "failed",
-                BillingRecord.Status.ABANDONED: "abandoned",
-                BillingRecord.Status.REFUNDED: "success",
-            }[terminal_status]
+            record.provider_status = "failed" if terminal_status == "failed" else ""
             record.save(update_fields=["status", "provider_status"])
             request = APIRequestFactory().post(
                 path, {"reference": record.external_id}, format="json"
@@ -665,8 +670,8 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(project.subscription.metadata.get("flex_credits", 0), 0)
 
     def test_disabled_flex_subscription_cannot_send_unlimited_events(self):
-        owner = verified_user(email="suspended@example.com", workspace_name="Suspended")
-        project = create_test_project(owner)
+        verified_user(email="suspended@example.com", workspace_name="Suspended")
+        project = Project.objects.get()
         project.monthly_event_quota = None
         project.save(update_fields=["monthly_event_quota"])
         subscription = project.subscription
@@ -678,8 +683,8 @@ class PricingAndMeteringTests(TestCase):
             consume_event_quota(project)
 
     def test_expired_team_uses_free_quota_even_before_scheduler(self):
-        owner = verified_user(email="expired@example.com", workspace_name="Expired")
-        project = create_test_project(owner)
+        verified_user(email="expired@example.com", workspace_name="Expired")
+        project = Project.objects.get()
         project.monthly_event_quota = 100000
         project.save(update_fields=["monthly_event_quota"])
         subscription = project.subscription

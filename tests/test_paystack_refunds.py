@@ -4,21 +4,20 @@ import hashlib
 import hmac
 import json
 import time
-from datetime import UTC, datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from threading import Event as ThreadEvent
 from unittest.mock import patch
-from uuid import uuid4
 
-from django.test import TestCase, override_settings
+from django.db import close_old_connections, connection
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
-from apps.billing.go_escrow import GoEscrowConflict, _settle, reserve
-from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.refunds import reconcile_paystack_refund
 from apps.billing.signatures import verify_paystack_signature
 from apps.controlplane.models import BillingRecord, BillingRefund
 from apps.controlplane.passwordless import verified_user
-from apps.webhooks.models import Project, UsageMonthly
-from tests.project_fixtures import create_test_project
+from apps.webhooks.models import Project
 
 
 def signed_header(raw, secret, timestamp):
@@ -100,8 +99,8 @@ class RefundWebhookTests(TestCase):
 
 class RefundReconciliationTests(TestCase):
     def setUp(self):
-        owner = verified_user(email="refund-owner@example.com", workspace_name="Refund test")
-        self.project = create_test_project(owner)
+        verified_user(email="refund-owner@example.com", workspace_name="Refund test")
+        self.project = Project.objects.get()
         self.subscription = self.project.subscription
         self.subscription.provider = "direct"
         self.subscription.plan_code = "flex"
@@ -145,19 +144,6 @@ class RefundReconciliationTests(TestCase):
         )
 
     @patch("apps.billing.views._paystack")
-    def test_sibling_usage_survives_log_retention_for_refund_review(self, paystack):
-        paystack.side_effect = self.provider
-        sibling = Project.objects.create(account=self.project.account, name="Sibling")
-        UsageMonthly.objects.create(
-            project=sibling, period_start=self.record.occurred_at.date().replace(day=1),
-            events_ingested=1,
-        )
-        self.assertEqual(self.reconcile(), "processed")
-        refund = BillingRefund.objects.get()
-        self.assertTrue(refund.requires_review)
-        self.assertFalse(refund.entitlement_adjusted)
-
-    @patch("apps.billing.views._paystack")
     def test_full_unused_flex_refund_deducts_once_and_is_project_scoped(self, paystack):
         paystack.side_effect = self.provider
         with patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}):
@@ -169,122 +155,11 @@ class RefundReconciliationTests(TestCase):
         self.assertEqual(self.record.status, "refunded")
         self.assertEqual(self.subscription.plan_code, "free")
         self.assertEqual(self.subscription.metadata["flex_credits"], 0)
-        self.assertEqual(self.project.monthly_event_quota, 50000)
+        self.assertEqual(self.project.monthly_event_quota, 1000)
         refund = BillingRefund.objects.get()
         self.assertTrue(refund.entitlement_adjusted)
         self.assertFalse(refund.requires_review)
         self.assertEqual(refund.billing_record_id, self.record.pk)
-
-    @override_settings(HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG=True)
-    @patch("apps.billing.views._paystack")
-    def test_revised_catalog_refunds_verified_legacy_flex_using_only_recorded_grant(self, paystack):
-        paystack.side_effect = self.provider
-        self.assertIsNone(self.record.reserved_plan)
-        self.subscription.metadata = {"flex_credits": 28_000}
-        self.subscription.save(update_fields=["metadata"])
-        self.assertEqual(self.reconcile(), "processed")
-        self.assertEqual(self.reconcile(), "already")
-        self.subscription.refresh_from_db()
-        self.assertEqual(self.subscription.metadata["flex_credits"], 18_000)
-        refund = BillingRefund.objects.get()
-        self.assertTrue(refund.entitlement_adjusted)
-        self.assertFalse(refund.requires_review)
-
-    def test_staging_preflight_only_marks_persisted_flex_grants_provable(self):
-        from apps.controlplane.management.commands.preview_staging_billing import (
-            _legacy_settled_refund_counts,
-        )
-
-        self.assertEqual(_legacy_settled_refund_counts(), {
-            "flex_with_recorded_grant": 1,
-            "without_authoritative_refund_terms": 0,
-        })
-        self.record.credits_granted = None
-        self.record.save(update_fields=["credits_granted"])
-        self.assertEqual(_legacy_settled_refund_counts(), {
-            "flex_with_recorded_grant": 0,
-            "without_authoritative_refund_terms": 1,
-        })
-
-    @override_settings(HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG=True)
-    @patch("apps.billing.views._paystack")
-    def test_revised_catalog_refund_does_not_guess_unrecorded_flex_grant(self, paystack):
-        paystack.side_effect = self.provider
-        self.record.credits_granted = None
-        self.record.save(update_fields=["credits_granted"])
-        self.assertEqual(self.reconcile(), "processed")
-        self.subscription.refresh_from_db()
-        self.assertEqual(self.subscription.metadata["flex_credits"], 10_000)
-        self.assertTrue(BillingRefund.objects.get().requires_review)
-
-    @patch("apps.billing.views._paystack")
-    def test_full_flex_bulk_refund_reverses_only_its_original_grant(self, paystack):
-        from apps.billing.purchase_terms import flex_purchase_terms, snapshot_plan
-        from apps.billing.views import _plan_catalog
-
-        with patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}):
-            terms = flex_purchase_terms(_plan_catalog()["flex"], 10)
-        grant = terms["credits_per_purchase"]
-        self.record.reserved_plan = snapshot_plan(terms)
-        self.record.amount_minor = terms["amount_minor"]
-        self.record.credits_granted = grant
-        self.record.save(update_fields=["reserved_plan", "amount_minor", "credits_granted"])
-        self.subscription.metadata = {"flex_credits": grant + 100}
-        self.subscription.save(update_fields=["metadata"])
-        self.refund_amount = terms["amount_minor"]
-
-        def provider(path, **kwargs):
-            result = self.provider(path, **kwargs)
-            if path.startswith("/transaction/verify/"):
-                return {**result, "amount": self.refund_amount}
-            return result
-
-        paystack.side_effect = provider
-        self.assertEqual(self.reconcile(self.refund_amount), "processed")
-        self.assertEqual(self.reconcile(self.refund_amount), "already")
-        self.subscription.refresh_from_db()
-        self.assertEqual(self.subscription.metadata["flex_credits"], 100)
-        self.assertTrue(BillingRefund.objects.get().entitlement_adjusted)
-
-    @patch("apps.billing.views._paystack")
-    def test_pending_go_allocation_requires_review_before_revoking_flex(self, paystack):
-        paystack.side_effect = self.provider
-        now = datetime(2026, 11, 15, tzinfo=UTC)
-        self.record.occurred_at = now
-        self.record.save(update_fields=["occurred_at"])
-        with patch("django.utils.timezone.now", return_value=now):
-            grant = reserve(
-                allocation_id=uuid4(), workspace_id=self.project.account_id,
-                subscription_id=self.subscription.pk, units=1, expires_at=now + timedelta(days=1),
-            )
-            self.provider_status = "pending"
-            self.assertEqual(self.reconcile(), "pending")
-            grant.refresh_from_db()
-            self.assertIsNone(grant.refund_seal_requested_at)
-            self.provider_status = "processed"
-            self.assertEqual(self.reconcile(), "processed")
-            self.assertEqual(self.reconcile(), "already")
-        self.subscription.refresh_from_db()
-        self.assertEqual(self.subscription.metadata["flex_credits"], 10000)
-        grant.refresh_from_db()
-        self.assertEqual(grant.refund_seal_requested_at, now)
-        self.assertIsNone(grant.consumed)
-        _settle(self.project.account_id, grant.pk, 0, {})
-        self.assertEqual(outstanding_flex_credits(self.subscription.pk), 1)
-        with (
-            patch("django.utils.timezone.now", return_value=now + timedelta(days=20)),
-            self.assertRaisesMessage(GoEscrowConflict, "confirmed refund requires review"),
-        ):
-            reserve(
-                allocation_id=uuid4(), workspace_id=self.project.account_id,
-                subscription_id=self.subscription.pk, units=1, expires_at=now + timedelta(days=21),
-            )
-        refund = BillingRefund.objects.get()
-        self.assertTrue(refund.requires_review)
-        self.assertFalse(refund.entitlement_adjusted)
-        refund.requires_review = False
-        refund.save(update_fields=["requires_review"])
-        self.assertEqual(outstanding_flex_credits(self.subscription.pk), 0)
 
     @patch("apps.billing.views._paystack")
     def test_pending_and_failed_refunds_do_not_change_credits(self, paystack):
@@ -320,7 +195,7 @@ class RefundReconciliationTests(TestCase):
         plan_catalog.return_value = {
             "flex": {
                 "credits_per_purchase": 20000,
-                "amount_minor": 3000,
+                "amount_minor": 6000,
                 "currency": "GHS",
             },
         }
@@ -398,6 +273,21 @@ class RefundReconciliationTests(TestCase):
     @patch("apps.billing.views._paystack")
     def test_refund_before_charge_confirmation_never_deducts_old_credits(self, paystack):
         paystack.side_effect = self.provider
+        self.record.status = "pending"
+        self.record.save(update_fields=["status"])
+        self.assertEqual(self.reconcile(), "processed")
+        self.assertEqual(self.reconcile(), "already")
+        self.subscription.refresh_from_db()
+        self.record.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(self.record.status, "refunded")
+        refund = BillingRefund.objects.get()
+        self.assertTrue(refund.reconciled)
+        self.assertFalse(refund.entitlement_adjusted)
+
+    @patch("apps.billing.views._paystack")
+    def test_unverified_refund_prevents_late_payment_settlement(self, paystack):
+        paystack.side_effect = self.provider
         self.record.status = BillingRecord.Status.UNVERIFIED
         self.record.save(update_fields=["status"])
         self.assertEqual(self.reconcile(), "processed")
@@ -406,6 +296,9 @@ class RefundReconciliationTests(TestCase):
         self.record.refresh_from_db()
         self.assertEqual(self.subscription.metadata["flex_credits"], 10000)
         self.assertEqual(self.record.status, "refunded")
+        from apps.billing.views import _reconcile_verified_payment
+
+        self.assertEqual(_reconcile_verified_payment(self.record.external_id), "conflict")
         refund = BillingRefund.objects.get()
         self.assertTrue(refund.reconciled)
         self.assertFalse(refund.entitlement_adjusted)
@@ -449,6 +342,41 @@ class RefundReconciliationTests(TestCase):
     def test_ambiguous_processed_refund_prevents_late_payment_settlement(self, paystack):
         from apps.billing.views import _reconcile_verified_payment
 
+        self.record.status = BillingRecord.Status.PENDING
+        self.record.save(update_fields=["status"])
+
+        def provider_with_multiple_refunds(path, **kwargs):
+            if path == "/refund?transaction=12345":
+                return [
+                    {
+                        "id": 11, "transaction": 12345, "reference": None,
+                        "amount": 3000, "currency": "GHS", "status": "failed",
+                    },
+                    {
+                        "id": 12, "transaction": 12345, "reference": None,
+                        "amount": 3000, "currency": "GHS", "status": "processed",
+                    },
+                ]
+            return self.provider(path, **kwargs)
+
+        paystack.side_effect = provider_with_multiple_refunds
+        self.assertEqual(self.reconcile(), "ambiguous")
+        self.record.refresh_from_db()
+        self.assertEqual(self.record.status, BillingRecord.Status.REFUNDED)
+        self.assertEqual(
+            _reconcile_verified_payment(self.record.external_id), "conflict"
+        )
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(BillingRefund.objects.count(), 2)
+        self.assertTrue(
+            all(refund.requires_review for refund in BillingRefund.objects.all())
+        )
+
+    @patch("apps.billing.views._paystack")
+    def test_ambiguous_refund_fences_unverified_purchase(self, paystack):
+        from apps.billing.views import _reconcile_verified_payment
+
         self.record.status = BillingRecord.Status.UNVERIFIED
         self.record.save(update_fields=["status"])
 
@@ -488,3 +416,67 @@ class RefundReconciliationTests(TestCase):
         )
         self.assertEqual(result, "unknown")
         paystack.assert_not_called()
+
+
+class RefundIntakeConcurrencyTests(TransactionTestCase):
+    def test_workspace_refund_cannot_race_sibling_flex_intake(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires PostgreSQL row locks.")
+        from apps.billing.workspace_entitlements import lock_workspace
+        from apps.webhooks.usage import consume_event_quota, workspace_entitlement
+
+        RefundReconciliationTests.setUp(self)
+        sibling = Project.objects.create(
+            account=self.project.account, name="Sibling", slug="sibling",
+        )
+        intake_read = ThreadEvent()
+        release_intake = ThreadEvent()
+        refund_lock_attempted = ThreadEvent()
+
+        def pause_after_read(project):
+            entitlement = workspace_entitlement(project)
+            intake_read.set()
+            if not release_intake.wait(10):
+                raise RuntimeError("Timed out waiting for refund worker.")
+            return entitlement
+
+        def observed_lock(account_id):
+            refund_lock_attempted.set()
+            return lock_workspace(account_id)
+
+        def intake():
+            close_old_connections()
+            try:
+                consume_event_quota(Project.objects.get(pk=sibling.pk))
+            finally:
+                close_old_connections()
+
+        def refund():
+            close_old_connections()
+            try:
+                return RefundReconciliationTests.reconcile(self)
+            finally:
+                close_old_connections()
+
+        with (
+            patch("apps.billing.views._paystack", side_effect=self.provider),
+            patch("apps.webhooks.usage.workspace_entitlement", side_effect=pause_after_read),
+            patch("apps.billing.refunds.lock_workspace", side_effect=observed_lock),
+            ThreadPoolExecutor(2) as pool,
+        ):
+            pending_intake = pool.submit(intake)
+            try:
+                self.assertTrue(intake_read.wait(10))
+                pending_refund = pool.submit(refund)
+                self.assertTrue(refund_lock_attempted.wait(10))
+            finally:
+                release_intake.set()
+            pending_intake.result(timeout=10)
+            self.assertEqual(pending_refund.result(timeout=10), "processed")
+        self.subscription.refresh_from_db()
+        self.record.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 9999)
+        self.assertEqual(self.record.status, "refunded")
+        self.assertTrue(BillingRefund.objects.get().requires_review)
+
+    provider = RefundReconciliationTests.provider

@@ -120,6 +120,7 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
 class EndpointSerializer(serializers.ModelSerializer):
     auto_replay_enabled = serializers.BooleanField(required=False)
     auto_replay_available = serializers.SerializerMethodField()
+
     class Meta:
         model = Endpoint
         fields = [
@@ -159,7 +160,6 @@ class EndpointSerializer(serializers.ModelSerializer):
     def validate_url(self, value: str) -> str:
         validate_public_webhook_url(value)
         return value
-
 
     @transaction.atomic
     def create(self, validated_data):

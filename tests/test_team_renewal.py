@@ -1,3 +1,4 @@
+import hashlib
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
@@ -13,11 +14,12 @@ from rest_framework.exceptions import ValidationError
 from apps.billing.go_escrow import reserve
 from apps.billing.renewal import cancel_renewal, reserve_checkout, reserve_renewal, run_renewals
 from apps.billing.views import _plan_catalog, _reconcile_verified_payment
-from apps.controlplane.models import AccountMembership, BillingRecord
+from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
 from apps.projects.creation import create_project
 from apps.webhooks.allowances import usage_snapshot
-from apps.webhooks.models import Account
+from apps.webhooks.models import Account, Project
 from apps.webhooks.usage import consume_event_quota
+from config.billing_catalog import catalog_defaults
 
 
 @override_settings(
@@ -152,6 +154,7 @@ class TeamRenewalTests(TestCase):
             self.assertIsNone(reserve_renewal(self.sub.pk))
         self.assertIsNotNone(reserve_renewal(self.sub.pk))
 
+    @override_settings(HOOKSTRIDE_DIRECT_PLANS=catalog_defaults(revised=True)[1])
     def test_revised_quota_cannot_refill_an_existing_team_pass(self):
         from django.conf import settings
 
@@ -162,7 +165,7 @@ class TeamRenewalTests(TestCase):
                 "amount_minor": 9900, "monthly_event_quota": 100000,
             },
         }
-        new_plan = self.plan
+        new_plan = _plan_catalog()["team"]
         with override_settings(HOOKSTRIDE_DIRECT_PLANS=old_catalog):
             self.plan = _plan_catalog()["team"]
             self.assertEqual(self.verify(self.checkout()), "succeeded")
@@ -188,9 +191,9 @@ class TeamRenewalTests(TestCase):
         self.assertIsNone(reserve_renewal(self.sub.pk))
         self.assertEqual(BillingRecord.objects.count(), 1)
 
+    @override_settings(HOOKSTRIDE_DIRECT_PLANS=catalog_defaults(revised=True)[1])
     def test_early_checkout_cannot_replace_existing_purchased_team_quota(self):
-        from apps.webhooks.models import Project
-
+        self.plan = _plan_catalog()["team"]
         self.assertEqual(self.verify(self.checkout()), "succeeded")
         Project.objects.filter(pk=self.project.pk).update(monthly_event_quota=100_000)
         consume_event_quota(self.project, quantity=100_000)
@@ -254,6 +257,101 @@ class TeamRenewalTests(TestCase):
             sum(call.args[0] == "/transaction/charge_authorization"
                 for call in provider.call_args_list), 1,
         )
+
+    def test_renewal_verification_rotates_past_uncertain_older_references(self):
+        self.assertEqual(self.verify(self.checkout(True)), "succeeded")
+        self.expire()
+        payload = reserve_renewal(self.sub.pk)
+        later = BillingRecord.objects.get(external_id=payload["reference"])
+        other = Account.objects.create(name="Old renewal queue", slug="old-renewal-queue")
+        project = Project.objects.create(account=other, name="Old", slug="old")
+        sub = ProjectSubscription.objects.create(
+            project=project, provider="direct", plan_code="team",
+        )
+        BillingRecord.objects.bulk_create([
+            BillingRecord(
+                subscription=sub, provider="direct", external_id=f"whr_renew_older_{i}",
+                plan_code="team", amount_minor=later.amount_minor, currency=later.currency,
+                occurred_at=later.occurred_at - timedelta(days=1), status="unverified",
+            )
+            for i in range(100)
+        ])
+        sub.billing_records.update(created_at=later.created_at - timedelta(days=1))
+        payment = {
+            "reference": later.external_id, "status": "success",
+            "amount": later.amount_minor, "currency": later.currency,
+        }
+
+        def provider(path, **kwargs):
+            self.assertTrue(path.startswith("/transaction/verify/"))
+            if path.endswith(later.external_id):
+                return payment
+            raise ValueError("Unknown outcome")
+
+        with patch("apps.billing.views._paystack", side_effect=provider) as verify:
+            self.assertEqual(run_renewals(), 0)
+            later.refresh_from_db()
+            self.assertEqual(later.status, BillingRecord.Status.UNVERIFIED)
+            self.assertEqual(verify.call_count, 100)
+            # The first page remains unresolved, but the next reference is due.
+            self.assertEqual(run_renewals(), 0)
+            self.assertEqual(verify.call_count, 101)
+        later.refresh_from_db()
+        self.assertEqual(later.status, BillingRecord.Status.SUCCEEDED)
+        self.sub.refresh_from_db()
+        self.assertGreater(self.sub.current_period_end, timezone.now())
+        self.assertEqual(sub.billing_records.filter(status="unverified").count(), 100)
+
+    def test_blocked_older_subscriptions_do_not_starve_eligible_renewal(self):
+        self.assertEqual(self.verify(self.checkout(True)), "succeeded")
+        self.expire()
+        self.sub.refresh_from_db()
+        older = self.sub.current_period_end - timedelta(days=1)
+        # More than one page of permanently ineligible and uncertain rows, plus
+        # a full page of active rows with an already-reserved renewal reference.
+        projects = Project.objects.bulk_create([
+            Project(
+                account=self.project.account, name=f"Older {i}", slug=f"older-{i}",
+                monthly_event_quota=self.plan["monthly_event_quota"], is_active=i >= 101,
+            )
+            for i in range(303)
+        ])
+        subscriptions = ProjectSubscription.objects.bulk_create([
+            ProjectSubscription(
+                project=project, provider="direct", plan_code="team",
+                status="active", current_period_end=older, metadata=self.sub.metadata,
+            )
+            for project in projects
+        ])
+        records = []
+        for i, sub in enumerate(subscriptions[101:], start=101):
+            existing = i >= 202
+            reference = (
+                "whr_renew_" + hashlib.sha256(
+                    f"{sub.pk}:{older.isoformat()}".encode()
+                ).hexdigest()[:40]
+                if existing else f"whr_uncertain_{i}"
+            )
+            records.append(BillingRecord(
+                subscription=sub, provider="direct", external_id=reference,
+                plan_code="team", amount_minor=self.plan["amount_minor"],
+                currency=self.plan["currency"], occurred_at=older,
+                status="succeeded" if existing else "unverified",
+            ))
+        BillingRecord.objects.bulk_create(records)
+
+        with patch("apps.billing.views._paystack", side_effect=ValueError) as provider:
+            self.assertEqual(run_renewals(), 1)
+            self.assertEqual(run_renewals(), 0)
+
+        charges = [
+            call.kwargs["payload"] for call in provider.call_args_list
+            if call.args[0] == "/transaction/charge_authorization"
+        ]
+        self.assertEqual(len(charges), 1)
+        record = BillingRecord.objects.get(external_id=charges[0]["reference"])
+        self.assertEqual(record.subscription_id, self.sub.pk)
+        self.assertEqual(record.status, BillingRecord.Status.UNVERIFIED)
 
     def test_failed_renewal_disables_future_automatic_attempts(self):
         self.assertEqual(self.verify(self.checkout(True)), "succeeded")

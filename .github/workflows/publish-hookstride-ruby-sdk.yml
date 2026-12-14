@@ -1,0 +1,163 @@
+name: Publish Hookstride Ruby SDK
+
+on:
+  push:
+    paths:
+      - .github/workflows/publish-hookstride-ruby-sdk.yml
+      - sdk/ruby/**
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing Ruby SDK GitHub release tag (ruby-sdk-v0.1.0); blank validates only"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ruby-sdk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      uploaded: ${{ steps.artifact.outputs.artifact-id }}
+    steps:
+      - name: Guard release dispatch
+        if: inputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = quarj0/webhook-reliability-api
+          test "$GITHUB_ACTOR" = quarj0
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$RELEASE_TAG" =~ ^ruby-sdk-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate stable GitHub release and package metadata
+        id: package
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from urllib.parse import quote
+          from urllib.request import Request, urlopen
+
+          spec = subprocess.check_output(
+              ["ruby", "-rrubygems", "-rjson", "-e",
+               "s=Gem::Specification.load('sdk/ruby/hookstride.gemspec'); "
+               "puts JSON.generate([s.name, s.version.to_s, s.license, s.metadata['allowed_push_host']])"],
+              text=True,
+          )
+          name, version, license_name, host = json.loads(spec)
+          assert name == "hookstride" and license_name == "MIT" and host == "https://rubygems.org"
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+          tag = os.environ["RELEASE_TAG"]
+          if tag:
+              assert tag == f"ruby-sdk-v{version}"
+              tagged = subprocess.check_output(
+                  ["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True
+              ).strip()
+              current = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+              assert tagged == current
+              subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD",
+                              "refs/remotes/origin/main"], check=True)
+              base = os.environ["GITHUB_API_URL"]
+              repo = os.environ["GITHUB_REPOSITORY"]
+              request = Request(f"{base}/repos/{repo}/releases/tags/{quote(tag, safe='')}",
+                                headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}"})
+              with urlopen(request, timeout=20) as response:
+                  release = json.load(response)
+              assert (release["tag_name"] == tag and not release["draft"]
+                      and not release["prerelease"] and release["published_at"])
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"version={version}", file=output)
+          PY
+      - name: Package the Ruby SDK and test the installed gem
+        working-directory: sdk/ruby
+        env:
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          pid=""
+          trap 'if [[ -n "$pid" ]]; then kill "$pid" || true; fi; rm -rf -- "$tmp"' EXIT
+          dist="$RUNNER_TEMP/ruby-sdk-package/dist"
+          mkdir -p "$dist"
+          find lib test -name '*.rb' -exec ruby -c '{}' \;
+          gem build --strict hookstride.gemspec --output "$dist/hookstride-$VERSION.gem"
+          gem install --local --no-document --install-dir "$tmp/gems" "$dist/hookstride-$VERSION.gem"
+          export GEM_PATH="$tmp/gems:$(gem env gempath)"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -addext "subjectAltName=DNS:localhost" -out "$tmp/cert.pem" -keyout "$tmp/key.pem"
+          python3 test/tls_fixture.py "$tmp/cert.pem" "$tmp/key.pem" "$tmp/port" &
+          pid=$!
+          for attempt in {1..25}; do
+            [[ -s "$tmp/port" ]] && break
+            sleep 0.2
+          done
+          test -s "$tmp/port"
+          SSL_CERT_FILE="$tmp/cert.pem" ruby test/contract.rb "https://localhost:$(cat "$tmp/port")"
+      - name: Seal validated distributions
+        if: inputs.release_tag != ''
+        id: artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-ruby-sdk
+          path: ${{ runner.temp }}/ruby-sdk-package/dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'quarj0' && inputs.release_tag != '' && needs.build.outputs.uploaded != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: rubygems-sdk
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-ruby-sdk
+          path: dist
+      - name: Configure the RubyGems Trusted Publisher
+        uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+        with:
+          owner: ${{ vars.RUBYGEMS_OWNER_ID }}
+      - name: Publish the validated gem
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          test -f "dist/hookstride-$VERSION.gem"
+          gem push --host https://rubygems.org "dist/hookstride-$VERSION.gem"
+
+  announce:
+    needs: [build, publish]
+    if: needs.publish.result == 'success'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/announce-package-release.yml
+    with:
+      package_name: hookstride
+      package_version: ${{ needs.build.outputs.version }}
+      registry: rubygems
+      release_tag: ${{ inputs.release_tag }}
+      install_command: gem install hookstride -v ${{ needs.build.outputs.version }}
+      release_url: https://rubygems.org/gems/hookstride/versions/${{ needs.build.outputs.version }}
+    secrets:
+      DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}

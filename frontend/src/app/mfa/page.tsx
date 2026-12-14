@@ -2,15 +2,20 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { pastedVerification } from "@/lib/pasted-verification";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
+import { signInDestination } from "@/lib/support-ticket";
 
-
-type MFAStatus = { pending: boolean; enrollment_required?: boolean };
+type MFAStatus = {
+  pending: boolean;
+  enrollment_required?: boolean;
+  can_skip?: boolean;
+};
 type Enrollment = { uri?: string; secret?: string; detail?: string };
 type Complete = {
   success?: boolean;
@@ -19,19 +24,17 @@ type Complete = {
 };
 
 function redirectAfterMfa(): string {
-  const candidate = new URLSearchParams(window.location.search).get("next");
-  return candidate &&
-    /^\/app\/invitations\/accept\/\?token=[A-Za-z0-9_-]{20,128}$/.test(
-      candidate,
-    )
-    ? candidate
-    : "/dashboard";
+  const search = new URLSearchParams(window.location.search);
+  return search.get("settings") === "1"
+    ? "/dashboard/security"
+    : signInDestination(search.get("next"));
 }
 
 export default function MFAPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [enrolling, setEnrolling] = useState(false);
+  const [canSkip, setCanSkip] = useState(false);
   const [uri, setUri] = useState("");
   const [manualKey, setManualKey] = useState("");
   const [qrImage, setQrImage] = useState("");
@@ -39,6 +42,7 @@ export default function MFAPage() {
   const [recovery, setRecovery] = useState<string[]>([]);
 
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,10 +53,18 @@ export default function MFAPage() {
         });
         const status = (await response.json()) as MFAStatus;
         if (!status.pending) {
-          router.replace("/login");
+          const destination = redirectAfterMfa();
+          router.replace(
+            destination === "/dashboard"
+              ? "/login"
+              : "/login?next=" + encodeURIComponent(destination),
+          );
           return;
         }
         if (cancelled) return;
+        setCanSkip(
+          status.enrollment_required === true && status.can_skip === true,
+        );
         if (status.enrollment_required) {
           setEnrolling(true);
           const setup = await fetch("/api/auth/mfa/enroll", { method: "POST" });
@@ -73,7 +85,8 @@ export default function MFAPage() {
           }
         }
       } catch {
-        if (!cancelled) toast.error("Could not connect to the security service.");
+        if (!cancelled)
+          toast.error("Could not connect to the security service.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -84,15 +97,23 @@ export default function MFAPage() {
     };
   }, [router]);
 
-  async function finish(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function finish(
+    event: FormEvent<HTMLFormElement> | null,
+    pastedCode?: string,
+    skip = false,
+  ) {
+    event?.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
-    
+
     try {
       const response = await fetch("/api/auth/mfa/complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: code.trim() }),
+        body: JSON.stringify(
+          skip ? { skip: true } : { code: (pastedCode ?? code).trim() },
+        ),
       });
       const result = (await response.json()) as Complete;
       if (!response.ok || !result.success) {
@@ -112,6 +133,7 @@ export default function MFAPage() {
     } catch {
       toast.error("Security service unavailable.");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -184,7 +206,7 @@ export default function MFAPage() {
             <code className="mt-2 block break-all text-sm">{manualKey}</code>
           </div>
         )}
-        
+
         {!loading && !recovery.length && (!enrolling || Boolean(uri)) && (
           <form onSubmit={finish} className="mt-7 space-y-5">
             <label>
@@ -196,7 +218,18 @@ export default function MFAPage() {
                 required
                 autoComplete="one-time-code"
                 maxLength={32}
+                disabled={busy}
                 value={code}
+                onPaste={(event) =>
+                  pastedVerification(
+                    event,
+                    enrolling ? "totp" : "mfa",
+                    (value) => {
+                      setCode(value);
+                      void finish(null, value);
+                    },
+                  )
+                }
                 onChange={(event) => setCode(event.target.value)}
                 placeholder="000000"
               />
@@ -205,6 +238,22 @@ export default function MFAPage() {
               {busy ? "Verifying…" : "Verify and continue"}
             </button>
           </form>
+        )}
+        {!loading && canSkip && !recovery.length && (
+          <div className="mt-5">
+            <p className="muted mb-2 text-sm">
+              We recommend an authenticator. You can add one later in Account
+              settings.
+            </p>
+            <button
+              type="button"
+              className="muted underline"
+              disabled={busy}
+              onClick={() => void finish(null, undefined, true)}
+            >
+              Skip for now
+            </button>
+          </div>
         )}
         <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm">
           <Link className="muted underline" href="/login">

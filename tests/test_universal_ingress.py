@@ -323,13 +323,15 @@ class UniversalIngressAPITests(APITestCase):
         }
         with self.assertRaises(ValidationError):
             EventRoute.objects.create(
-                source=source, endpoint=self.endpoint, event_pattern="order.*", conditions=rule,
+                source=source, endpoint=self.endpoint, event_pattern="",
+                condition_pattern="order.*", conditions=rule,
             )
 
         grant_test_team(self.account, self.project)
         source.refresh_from_db()
         EventRoute.objects.create(
-            source=source, endpoint=self.endpoint, event_pattern="order.*", conditions=rule,
+            source=source, endpoint=self.endpoint, event_pattern="",
+            condition_pattern="order.*", conditions=rule,
         )
         EventRoute.objects.create(
             source=source, endpoint=self.second_endpoint, event_pattern="inventory.*",

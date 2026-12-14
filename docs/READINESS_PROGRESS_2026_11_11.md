@@ -1,5 +1,8 @@
 # Reliability, billing display and dashboard progress — 2026-11-11
 
+For the later production promotion, public CLI release and outstanding private
+acceptance, see [12 November progress](PRODUCTION_LAUNCH_PROGRESS_2026_11_12.md).
+
 Inbound remains disabled by default. This change prepares further gates;
 it does not establish an SLA, sustained maximum capacity or completed launch.
 

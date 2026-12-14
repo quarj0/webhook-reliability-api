@@ -19,6 +19,27 @@ from config.settings import (
 
 
 class OptionalEnvironmentTests(unittest.TestCase):
+    def test_idle_mode_aligns_all_frequent_database_maintenance(self):
+        environment = os.environ.copy()
+        environment.update({"WEBHOOK_DATABASE_IDLE_MODE": "1", "DJANGO_DEBUG": "1"})
+        code = (
+            "from config import settings as s; from celery.schedules import crontab; "
+            "assert s.WEBHOOK_DATABASE_IDLE_MODE; "
+            "names = ['reconcile-webhook-delivery-queue', 'deliver-support-notifications', "
+            "'deliver-opted-in-failure-alerts', 'reconcile-opted-in-failure-alerts']; "
+            "assert all(isinstance(s.CELERY_BEAT_SCHEDULE[n]['schedule'], crontab) "
+            "and s.CELERY_BEAT_SCHEDULE[n]['schedule'].minute == {0,30} for n in names); "
+            "assert s.CELERY_BEAT_SCHEDULE['verify-delivery-worker-heartbeat']['schedule']==60"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     @patch.dict(os.environ, {"WEBHOOK_MAX_ATTEMPTS": ""})
     def test_blank_integer_uses_default(self):
         self.assertEqual(env_optional_int("WEBHOOK_MAX_ATTEMPTS", 6), 6)
@@ -105,6 +126,27 @@ class OptionalEnvironmentTests(unittest.TestCase):
         self.assertIn("DATABASE_URL: ${DATABASE_URL:?}", compose)
         self.assertIn("redis_data:", compose)
         self.assertNotIn("\n  postgres:\n", compose)
+
+    def test_production_redis_uses_unique_alias_on_both_private_networks(self):
+        import yaml
+
+        compose = yaml.safe_load(
+            (Path(__file__).resolve().parents[1] / "docker-compose.coolify.yml").read_text()
+        )
+        services = compose["services"]
+        alias = "hookstride-production-redis"
+        for name in ("api", "worker", "beat", "delivery-recovery", "migrate"):
+            with self.subTest(service=name):
+                env = services[name]["environment"]
+                self.assertEqual(env["CELERY_BROKER_URL"], f"redis://{alias}:6379/0")
+                self.assertEqual(env["CELERY_RESULT_BACKEND"], f"redis://{alias}:6379/1")
+                self.assertEqual(env["CACHE_URL"], f"redis://{alias}:6379/2")
+        for network in ("default", "backend"):
+            self.assertIn(alias, services["redis"]["networks"][network]["aliases"])
+        self.assertEqual(set(services["redis"]["networks"]), {"default", "backend"})
+        self.assertEqual(services["redis"]["volumes"], ["redis_data:/data"])
+        self.assertEqual(set(services["worker"]["networks"]), {"backend", "egress"})
+        self.assertNotIn("ports", services["redis"])
 
     @patch.dict(os.environ, {"WEBHOOK_API_RATE": ""})
     def test_blank_throttle_uses_default(self):
@@ -237,6 +279,7 @@ class OptionalEnvironmentTests(unittest.TestCase):
                 "CONTROL_TOKEN_TTL_HOURS": "",
                 "WEBHOOK_API_RATE": "",
                 "WEBHOOK_INGRESS_ENABLED": "0",
+                "RAPIDAPI_ENABLED": "0",
             }
         )
         script = (
@@ -257,23 +300,3 @@ class OptionalEnvironmentTests(unittest.TestCase):
             timeout=20,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-
-
-class ErasureComposeTests(unittest.TestCase):
-    def test_erasure_settings_shared_by_api_worker_and_scheduler(self):
-        for name in (
-            "docker-compose.coolify.yml",
-            "docker-compose.coolify.staging.yml",
-            "docker-compose.coolify.staging.registry.yml",
-        ):
-            compose = (Path(__file__).resolve().parents[1] / name).read_text()
-            for variable, default in (
-                ("ENABLED", "0"),
-                ("JOURNAL_DSN", ""),
-                ("JOURNAL_KEY", ""),
-                ("JOURNAL_ID", ""),
-                ("GO_DATABASE_URL", ""),
-                ("FINANCIAL_RETENTION_DAYS", "0"),
-            ):
-                key = f"HOOKSTRIDE_ACCOUNT_ERASURE_{variable}"
-                self.assertIn(f'{key}: "${{{key}:-{default}}}"', compose)

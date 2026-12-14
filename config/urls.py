@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
@@ -166,7 +167,6 @@ urlpatterns = [
         billing.paystack_webhook,
         name="billing-paystack-webhook",
     ),
-    path("admin/", admin.site.urls),
     path("health/", health, name="health"),
     path("ready/", readiness, name="readiness"),
     path("status/", operational_status, name="operational-status"),
@@ -186,4 +186,8 @@ urlpatterns = [
     ),
     path("api/v1/", include("apps.webhooks.urls")),
     path("control/v1/", include("apps.controlplane.urls")),
+    path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]
+
+if settings.DEBUG:
+    urlpatterns.append(path("admin/", admin.site.urls))

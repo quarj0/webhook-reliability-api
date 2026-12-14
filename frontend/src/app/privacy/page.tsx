@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import {
@@ -7,12 +8,11 @@ import {
   LegalShell,
 } from "@/components/legal-shell";
 
-export const metadata: Metadata = {
-  title: "Privacy Policy",
-  description:
-    "How Hookstride collects, uses, shares, retains and protects account, billing, technical and webhook information, and how to exercise privacy rights.",
-  alternates: { canonical: "/privacy" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Privacy Policy",
+  "How Hookstride collects, uses, shares, retains and protects account, billing, technical and webhook information, and how to exercise privacy rights.",
+  "/privacy",
+);
 
 export default function PrivacyPage() {
   return (
@@ -76,6 +76,9 @@ export default function PrivacyPage() {
             amount, currency, credit balance, verification result, and
             transaction status. The payment processor handles checkout
             credentials and applicable payment instruments on its own systems.
+            If you opt into Team renewal, Hookstride retains the encrypted
+            reusable authorization, checkout email and consent details needed
+            to process future renewals; we do not store full card numbers.
           </li>
           <li>
             <strong>Technical information:</strong> device/browser information,
@@ -96,9 +99,9 @@ export default function PrivacyPage() {
           submit a webhook, pay, or contact support; from authorized workspace
           administrators who invite you; from configured sending applications or
           third-party providers; and automatically from browsers, servers and
-          security systems as needed to operate the service. If you choose
-          an external sign-in provider, we may receive identity information
-          from that provider to authenticate your session.
+          security systems as needed to operate the service. If you choose an
+          external sign-in provider, we may receive identity information from
+          that provider to authenticate your session.
         </p>
       </LegalSection>
       <LegalSection title="4. Purposes and lawful grounds">
@@ -151,9 +154,9 @@ export default function PrivacyPage() {
           <Link href="/subprocessors" className="underline">
             Service Providers and Subprocessors
           </Link>{" "}
-          page explains the categories of recipients and how to request
-          verified provider details. Payment and sign-in services you choose
-          may also have their own privacy policies.
+          page explains the categories of recipients and how to request verified
+          provider details. Payment and sign-in services you choose may also
+          have their own privacy policies.
         </p>
       </LegalSection>
       <LegalSection title="7. International data processing">
@@ -195,11 +198,11 @@ export default function PrivacyPage() {
       </LegalSection>
       <LegalSection title="9. Retention and deletion">
         <p>
-          <strong>Webhook event history:</strong> the current standard retention
-          setting is 30 days for delivered or terminally failed events,
-          including associated attempts, after which scheduled pruning deletes
-          eligible records. This is a configurable service setting, not a
-          guarantee that every record vanishes exactly 30 days after submission.
+          <strong>Webhook event history:</strong> default retention for terminal
+          events and associated attempts is 7 days on Free, 30 days on Flex and
+          90 days on Team. Scheduled pruning removes eligible records based on
+          the active workspace entitlement and completion time. These windows
+          are configurable, not exact deletion deadlines.
           Pending and in-flight events may be retained while processing,
           investigation or recovery remains necessary.
         </p>

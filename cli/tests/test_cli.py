@@ -545,3 +545,28 @@ def test_status_json_unreachable_is_nonzero(monkeypatch):
     result = runner.invoke(cli.app, ["--json", "status"])
     assert result.exit_code != 0
     assert "● Offline" not in result.stdout
+
+
+def test_proxy_setup_failure_is_reported_without_transport_details(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+
+    def broken_proxy(**_options):
+        raise ImportError("SOCKS proxy fixture with private details")
+
+    monkeypatch.setattr(httpx, "Client", broken_proxy)
+    result = runner.invoke(cli.app, ["--json", "status"])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, cli.CLIError)
+    assert "Unable to reach the Hookstride API." in str(result.exception)
+    assert "private details" not in str(result.exception)
+    assert result.exception.__suppress_context__
+    assert "Traceback" not in result.output
+
+
+def test_environment_socks_proxy_is_supported(monkeypatch):
+    # Construction configures the SOCKS transport without opening a socket.
+    monkeypatch.setenv("ALL_PROXY", "socks5://127.0.0.1:1")
+    monkeypatch.setenv("all_proxy", "socks5://127.0.0.1:1")
+    with httpx.Client():
+        pass

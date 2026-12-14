@@ -18,14 +18,15 @@ from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework.exceptions import ValidationError
 
-from apps.billing.workspace_entitlements import can_invite, require_team_invitations
+from apps.billing.workspace_entitlements import can_invite, lock_workspace, require_team_invitations
 from apps.controlplane.models import (
     AccountMembership,
     EmailChallenge,
+    ProjectSubscription,
     WorkspaceAuditEvent,
     WorkspaceInvitation,
 )
-from apps.webhooks.models import Account
+from apps.webhooks.models import Account, Project
 
 logger = logging.getLogger(__name__)
 NUMERIC_CODE_ALPHABET = "0123456789"
@@ -84,8 +85,7 @@ def registered_user(email):
     user = User.objects.filter(username__iexact=address, is_active=True).first()
     if user is None:
         return None
-    # Identity access survives retirement of an organization. Project and team
-    # access still require an active account in their own authorization checks.
+    # Retirement removes workspace access, not the registered identity.
     if not AccountMembership.objects.filter(user=user, is_active=True).exists():
         return None
     return user
@@ -95,7 +95,7 @@ def active_invitation_for_email(*, token, email):
     """Only the email named in an unexpired invitation can use invite onboarding."""
     if not isinstance(token, str) or not token or len(token) > 128:
         return None
-    invitation = WorkspaceInvitation.objects.filter(
+    return WorkspaceInvitation.objects.filter(
         token_digest=digest(token),
         email__iexact=email_address(email),
         accepted_at__isnull=True,
@@ -103,7 +103,6 @@ def active_invitation_for_email(*, token, email):
         expires_at__gt=timezone.now(),
         account__is_active=True,
     ).first()
-    return invitation if invitation and can_invite(invitation.account_id) else None
 
 
 def _limit_email_code_request(*, address, request):
@@ -206,6 +205,18 @@ def _provision_workspace(user, name):
     AccountMembership.objects.create(
         account=account, user=user, role=AccountMembership.Role.OWNER
     )
+    project = Project.objects.create(
+        account=account,
+        name="Production",
+        slug="production",
+        monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA,
+    )
+    ProjectSubscription.objects.create(
+        project=project,
+        provider=ProjectSubscription.Provider.DIRECT,
+        plan_code="free",
+        status=ProjectSubscription.Status.ACTIVE,
+    )
     WorkspaceAuditEvent.objects.create(
         account=account,
         actor=user,
@@ -269,7 +280,9 @@ def verified_user(
     return user
 
 
+@transaction.atomic
 def send_invitation(*, account, email, role, invited_by, base_url):
+    lock_workspace(account.pk, require_active=True)
     require_team_invitations(account.pk)
     if role not in {
         AccountMembership.Role.ADMIN,
@@ -320,9 +333,17 @@ def send_invitation(*, account, email, role, invited_by, base_url):
 
 @transaction.atomic
 def accept_invitation(*, token, user):
+    # Use the same workspace-first lock order as invitation creation and billing.
+    token_digest = digest(token)
+    account_id = WorkspaceInvitation.objects.filter(token_digest=token_digest).values_list(
+        "account_id", flat=True,
+    ).first()
+    if account_id is None:
+        raise ValidationError("This invitation is invalid or already used.")
+    lock_workspace(account_id, require_active=True)
     invitation = (
         WorkspaceInvitation.objects.select_for_update()
-        .filter(token_digest=digest(token))
+        .filter(token_digest=token_digest, account_id=account_id)
         .first()
     )
     if not invitation or invitation.revoked_at or invitation.accepted_at:

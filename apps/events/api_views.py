@@ -126,6 +126,7 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
                 "from_date",
                 "to_date",
                 "page",
+                "page_size",
             )
         ],
         responses=SafeEventListSerializer(many=True),

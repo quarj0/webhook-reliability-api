@@ -8,21 +8,31 @@ permissions:
   contents: read
 
 concurrency:
-  group: hookstride-package-sdk_cpp-${{ github.event_name }}-${{ github.ref }}${{ github.ref == 'refs/heads/backend-dev' && github.event_name == 'push' && format('-{0}', github.sha) || '' }}
+  group: hookstride-package-sdk_cpp-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   consumer:
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref_type == 'branch' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 12
     steps:
-      - name: Verify disposable GitHub-hosted runner
-        run: test "$RUNNER_ENVIRONMENT" = github-hosted
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Run packaging, transport and consumer checks in a disposable container
+      - name: Install build dependencies
         run: |
-          for script in rootless-docker sdk-native-container sdk-native-contracts; do bash -n "scripts/ci/$script.sh" || exit 1; done
-          bash scripts/ci/rootless-docker.sh sdk-native-check cpp
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y g++ cmake libcurl4-openssl-dev libssl-dev nlohmann-json3-dev
+      - name: Build and run offline HTTPS and signature contracts
+        run: |
+          cmake -S sdk/cpp -B "$RUNNER_TEMP/hookstride-cpp" -DCMAKE_BUILD_TYPE=Release -DCMAKE_IGNORE_PREFIX_PATH=/usr/local
+          cmake --build "$RUNNER_TEMP/hookstride-cpp" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/hookstride-cpp" --output-on-failure
+      - name: Install and build an independent consumer
+        run: |
+          cmake --install "$RUNNER_TEMP/hookstride-cpp" --prefix "$RUNNER_TEMP/hookstride-installed"
+          cmake -S sdk/cpp/tests/installed -B "$RUNNER_TEMP/hookstride-consumer" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/hookstride-installed" -DCMAKE_IGNORE_PREFIX_PATH=/usr/local
+          cmake --build "$RUNNER_TEMP/hookstride-consumer" --parallel 2
+          "$RUNNER_TEMP/hookstride-consumer/consumer"

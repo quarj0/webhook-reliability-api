@@ -40,6 +40,11 @@ const obsoletePhrases = [
   /our public support mailbox isn.t configured yet/i,
   /additional pages will be available in the completed dashboard/i,
   /inbound gateway is being developed to accept/i,
+  /Two different paths:/i,
+  /Other webhook gateways also offer/i,
+  /incoming provider routing is not enabled for public use/i,
+  /(?:payload transformations|payload mapping) (?:is|are) not supported/i,
+  /transformations that run user code and reproducing an upstream provider[\s\S]{0,80}are not supported/i,
   /Everything after <code>POST<\/code>, handled/i,
   /lorem ipsum/i,
   /under construction/i,
@@ -52,18 +57,24 @@ for (const target of targets) {
   }
 }
 function expectIncludes(path, value) {
-  const text = readFileSync(join(root, path), "utf8");
-  if (!text.includes(value)) {
+  // JSX prose may wrap across lines without changing the rendered wording.
+  const text = readFileSync(join(root, path), "utf8").replace(/\s+/g, " ");
+  if (!text.includes(value.replace(/\s+/g, " "))) {
     failures.push(path + ": required customer-facing statement missing: " + value);
   }
 }
 expectIncludes("src/app/page.tsx", "asynchronous delivery");
 expectIncludes("src/app/how-it-works/page.tsx", "at least once");
 expectIncludes("src/app/how-it-works/page.tsx", "not exactly once");
+expectIncludes("src/app/how-it-works/page.tsx", "What can Hookstride do?");
+expectIncludes("src/app/integrations/page.tsx", "incoming connections for Stripe");
+expectIncludes("src/app/integrations/page.tsx", "not the original request bytes");
+expectIncludes("src/app/docs/page.tsx", 'id="destination-payload-format"');
+expectIncludes("src/components/plan-features.tsx", "incoming gateway");
 expectIncludes("src/app/docs/page.tsx", "Receivers must handle duplicates");
-expectIncludes("src/app/dashboard/projects/[projectId]/page.tsx", "task.updated");
+expectIncludes("src/components/destination-manager.tsx", "task.updated");
 expectIncludes("src/app/dashboard/projects/[projectId]/incoming/page.tsx", "Could not load incoming connections");
-expectIncludes("src/app/dashboard/security/page.tsx", "this invalidates the previous codes");
+expectIncludes("src/components/security-panel.tsx", "this invalidates the previous codes");
 expectIncludes("src/app/support/page.tsx", "Leave out passwords");
 expectIncludes("src/app/privacy/page.tsx", "Privacy Policy");
 expectIncludes("src/app/terms/page.tsx", "Terms of Service");

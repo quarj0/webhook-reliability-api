@@ -1,50 +1,96 @@
 #!/usr/bin/env bash
-# A disposable rootless Docker daemon for trusted CI. Never use /var/run/docker.sock.
+# Trusted CI: private rootless Docker or the local engine of a disposable GitHub-hosted VM.
+# Never access the production Docker daemon.
 set -Eeuo pipefail
 
 mode="$1"
-case "$mode" in
-  main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test|go-ci-reliability|go-ci-open-loop|sdk-native-check|organization-ci) ;;
-  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test|go-ci-reliability|go-ci-open-loop|sdk-native-check|organization-ci" >&2; exit 2 ;;
-esac
-
-# Never execute PR code on the persistent runner. The benchmark is manual
-# except for the explicitly allowed delivery benchmark branch.
-expected_event=push
-if [[ "$mode" == organization-ci ]]; then
-  case "${GITHUB_REF:-}" in
-    refs/heads/backend-dev|refs/heads/fix/organization-lifecycle-20261211|refs/heads/fix/staging-ci-recovery-20261211|refs/heads/fix/organization-postgres-dynamic-port-20261211|refs/heads/ci/github-hosted-validation-backend) ;;
-    *) echo "Refusing organization acceptance outside its trusted branches." >&2; exit 1 ;;
-  esac
-fi
-if [[ "$mode" == go-ci-reliability || "$mode" == go-ci-open-loop || "$mode" == sdk-native-check ]]; then
-  if [[ "${GITHUB_REF_TYPE:-}" != branch || ( "${GITHUB_EVENT_NAME:-}" != push && "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ) ]]; then
-    echo "Refusing private CI on a non-branch or untrusted event." >&2
+# Retain the scoped token only in this shell, not in the test environment.
+production_registry_token="${HOOKSTRIDE_PROD_IMAGE_TOKEN:-}"
+unset HOOKSTRIDE_PROD_IMAGE_TOKEN
+export -n production_registry_token
+if [[ -n "$production_registry_token" ]]; then
+  if [[ "$mode" != production-isolation ||
+        "${GITHUB_REPOSITORY:-}" != quarj0/webhook-reliability-api ||
+        "${GITHUB_REF:-}" != refs/heads/main ||
+        "${GITHUB_EVENT_NAME:-}" != push ||
+        ! "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ ||
+        ! "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,19}$ ||
+        ! "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,19}$ ||
+        "$(git rev-parse --verify HEAD)" != "$GITHUB_SHA" ]]; then
+    echo "Refusing to publish outside an exact production CI run." >&2
     exit 1
   fi
-  expected_event="$GITHUB_EVENT_NAME"
-elif [[ "$mode" == go-load || "$mode" == go-diagnostics ]]; then
-  expected_event=workflow_dispatch
-elif [[ "$mode" == go-delivery-load && "$GITHUB_REF" == refs/heads/backend-dev ]]; then
-  expected_event=workflow_dispatch
 fi
-if [[ "$GITHUB_EVENT_NAME" != "$expected_event" || "$GITHUB_REPOSITORY" != "quarj0/webhook-reliability-api" ]]; then
+case "$mode" in
+  main|backend-dev|production-isolation|ops-postgres|organization-ci) ;;
+  *) echo "Usage: $0 main|backend-dev|production-isolation|ops-postgres|organization-ci" >&2; exit 2 ;;
+esac
+
+# The builder is only invoked after a trusted branch push. Never build PR code
+# on the persistent runner, even when a PR author is the repository owner.
+if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REPOSITORY" != "quarj0/webhook-reliability-api" ]]; then
   echo "Refusing a container build for an untrusted event." >&2
   exit 1
 fi
 if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
    [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
-      "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization &&
-      "$GITHUB_REF" != refs/heads/ops/staging-ghcr && "$GITHUB_REF" != refs/heads/ci/github-hosted-validation-backend ]] ||
-   [[ ( "$mode" == go-load || "$mode" == go-diagnostics ) && "$GITHUB_REF" != refs/heads/backend-dev ]] ||
-   [[ "$mode" == go-delivery-load && "$GITHUB_REF" != refs/heads/backend-dev && "$GITHUB_REF" != refs/heads/perf/delivery-latency ]] ||
-   [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/fix/go-staging-idle-projects && "$GITHUB_REF" != refs/heads/feature/go-dead-letter-bulk-replay && "$GITHUB_REF" != refs/heads/feature/go-destination-circuit-breaker && "$GITHUB_REF" != refs/heads/feature/go-conditional-routing && "$GITHUB_REF" != refs/heads/feature/go-payload-transformations && "$GITHUB_REF" != refs/heads/feature/go-durability-gates && "$GITHUB_REF" != refs/heads/feature/go-project-admission && "$GITHUB_REF" != refs/heads/feature/go-shared-fairness && "$GITHUB_REF" != refs/heads/feature/go-reliability-hardening && "$GITHUB_REF" != refs/heads/feature/go-open-loop-validation && "$GITHUB_REF" != refs/heads/feature/go-delivery-hardening-tests && "$GITHUB_REF" != refs/heads/feature/go-delivery-timing-hardening && "$GITHUB_REF" != refs/heads/feature/go-seven-project-capacity && "$GITHUB_REF" != refs/heads/feature/go-adaptive-destination && "$GITHUB_REF" != refs/heads/feature/go-recovery-replay-hardening && "$GITHUB_REF" != refs/heads/feature/go-extended-outage-recovery && "$GITHUB_REF" != refs/heads/feature/go-destination-recovery-health && "$GITHUB_REF" != refs/heads/feature/go-workspace-budget-foundation && "$GITHUB_REF" != refs/heads/feature/go-recovery-notice-feed && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
+      "$GITHUB_REF" != refs/heads/release/backend-dashboard-parity ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
-hosted=0
+if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
+      "$GITHUB_REF" != refs/heads/release/backend-intake-stability &&
+      "$GITHUB_REF" != refs/heads/release/backend-dashboard-parity &&
+      "$GITHUB_REF" != refs/heads/release/production-dependency-gate &&
+      "$GITHUB_REF" != refs/heads/feature/ops-console-resilience &&
+      "$GITHUB_REF" != refs/heads/coder/production-tested-image-candidate &&
+      "$GITHUB_REF" != refs/heads/fix/production-redis-dns &&
+      "$GITHUB_REF" != refs/heads/fix/production-worker-isolation &&
+      "$GITHUB_REF" != refs/heads/fix/rootless-ci-socket-path &&
+      "$GITHUB_REF" != refs/heads/ops/neon-primary-migration &&
+      "$GITHUB_REF" != refs/heads/ops/neon-idle-mode &&
+      "$GITHUB_REF" != refs/heads/ops/ci-optimization &&
+      "$GITHUB_REF" != refs/heads/ops/full-stack-graceful-drain ]]; then
+  echo "Refusing production isolation tests from an unexpected branch." >&2
+  exit 1
+fi
+if [[ "$mode" == ops-postgres && "$GITHUB_REF" != refs/heads/feature/ops-console-resilience &&
+      "$GITHUB_REF" != refs/heads/main ]]; then
+  echo "Refusing PostgreSQL stress tests from an unexpected branch." >&2
+  exit 1
+fi
+if [[ "$mode" == organization-ci && "$GITHUB_REF" != refs/heads/backend-dev &&
+      "$GITHUB_REF" != refs/heads/release/backend-dashboard-parity ]]; then
+  echo "Refusing organization acceptance outside its trusted branches." >&2
+  exit 1
+fi
+if [[ "$mode" == organization-ci || "$mode" == backend-dev ]]; then
+  [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || exit 1
+fi
+hosted_rehearsal=0
 if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
-  hosted=1
+  # The hosted VM has no production Docker access. Branch rehearsal is
+  # nonpublishing; only an exact main push may carry the scoped registry token.
+  if [[ "${GITHUB_ACTIONS:-}" != true ||
+        ! "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ ||
+        ! "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,19}$ ||
+        ! "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,19}$ ||
+        "$(git rev-parse --verify HEAD)" != "$GITHUB_SHA" ]]; then
+    echo "Refusing hosted production build without exact CI identity." >&2
+    exit 1
+  fi
+  if [[ "$mode" == production-isolation ]]; then
+  case "$GITHUB_REF" in
+    refs/heads/main)
+      [[ -n "$production_registry_token" ]] || { echo "Main requires a scoped registry token." >&2; exit 1; }
+      ;;
+    refs/heads/release/backend-intake-stability|refs/heads/release/backend-dashboard-parity|refs/heads/ops/full-stack-graceful-drain)
+      [[ -z "$production_registry_token" ]] || { echo "Branch rehearsal cannot publish." >&2; exit 1; }
+      ;;
+    *) echo "Hosted production build is not authorized for this branch." >&2; exit 1 ;;
+  esac
+  fi
+  hosted_rehearsal=1
 else
 expected_user=gha-hookstride
 if [[ "$mode" != main ]]; then
@@ -54,30 +100,10 @@ if [[ "$(id -un)" != "$expected_user" ]]; then
   echo "CI mode $mode must run as $expected_user." >&2
   exit 1
 fi
-if id -nG | tr ' ' '\n' | grep -Fxq docker; then
+if id -nG | tr ' ' '\n' | grep -qx docker; then
   echo "Runner must not belong to the production Docker group." >&2
   exit 1
 fi
-if [[ "$mode" == go-ci-reliability || "$mode" == go-ci-open-loop || "$mode" == sdk-native-check || "$mode" == organization-ci ]]; then
-  if id -nG | tr ' ' '\n' | grep -Fxq sudo; then
-    echo "Private CI runner must not belong to the sudo group." >&2
-    exit 1
-  fi
-fi
-# Cooperative host-local scheduling: capacity fixtures must not overlap other
-# updated rootless fixtures owned by the same CI user. This is not a security
-# boundary or a reservation against production processes / other runner users.
-if [[ "$mode" != main && "${HOOKSTRIDE_CI_RESOURCE_LOCK_HELD:-0}" != 1 ]]; then
-  runtime_dir="/run/user/$(id -u)"
-  if [[ ! -d "$runtime_dir" || ! -O "$runtime_dir" ]]; then
-    echo "CI user runtime directory unavailable; cannot coordinate rootless fixtures." >&2
-    exit 1
-  fi
-  lock_helper="$(dirname "$0")/host-resource-lock.sh"
-  exec bash "$lock_helper" "$mode" "$runtime_dir/hookstride-ci-resource.lock" 240 \
-    env HOOKSTRIDE_CI_RESOURCE_LOCK_HELD=1 bash "$0" "$@"
-fi
-
 # Host package managers may remove slirp4netns as an unused dependency.
 # A downloaded binary without libslirp0 fails at runtime and RootlessKit
 # falls back to a network driver that may not support our isolated socket path.
@@ -131,22 +157,37 @@ if [[ "$mode" != main ]]; then
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus_path"
 fi
 
-fi # persistent runner prerequisites
+fi # persistent rootless runner prerequisites
 
 umask 077
 base="$(mktemp -d "$RUNNER_TEMP/hsd.XXXXXXXX")"
-socket_base=""
+# Keep image layers on the runner filesystem, but use a private short path
+# for Unix sockets (containerd's .ttrpc endpoint has a 104-byte limit).
+runtime_base="$(mktemp -d /tmp/hsd.XXXXXXXX)" || {
+  rmdir "$base"
+  exit 1
+}
+export XDG_RUNTIME_DIR="$runtime_base/run"
+export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
+export DOCKER_CONFIG="$base/config"
+export DOCKER_BUILDKIT=1
+export BUILDKIT_PROGRESS=plain
+unset DOCKER_CONTEXT
+
 daemon_pid=""
 compose_started=0
 cleanup() {
   local status=$?
   trap - EXIT
   set +e
+  if [[ -n "${go_load_db:-}" ]]; then
+    docker -H "$DOCKER_HOST" rm -f -v "$go_load_db" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${ops_postgres:-}" ]]; then
+    docker -H "$DOCKER_HOST" rm -f "$ops_postgres" >/dev/null 2>&1 || true
+  fi
   if [[ -n "${hook_worker:-}" ]]; then
     docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null 2>&1 || true
-  fi
-  if [[ -n "${go_load_db:-}" ]]; then
-    docker -H "$DOCKER_HOST" rm -f -v "$go_load_db" >/dev/null 2>&1 || status=1
   fi
   if [[ "$mode" == backend-dev && "$compose_started" == 1 ]]; then
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml down --remove-orphans --volumes >/dev/null 2>&1 || true
@@ -186,11 +227,8 @@ cleanup() {
       status=1
     fi
   fi
-  if [[ -d "$socket_base" && "$socket_base" == /tmp/hsd.* ]]; then
-    if ! rm -rf -- "$socket_base"; then
-      echo "Rootless socket directory could not be fully removed." >&2
-      status=1
-    fi
+  if [[ "$runtime_base" == /tmp/hsd.* && -d "$runtime_base" && ! -L "$runtime_base" && -O "$runtime_base" ]]; then
+    rm -rf -- "$runtime_base" || status=1
   fi
   if [[ -n "${slirp_helper_dir:-}" ]]; then
     rm -rf -- "$slirp_helper_dir" || status=1
@@ -199,34 +237,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if (( hosted == 1 )); then
-  # Use only the local Docker engine on the disposable hosted VM.
+if (( hosted_rehearsal == 1 )); then
+  mkdir -m 700 -p "$runtime_base/run" "$base/config"
   export DOCKER_HOST=unix:///var/run/docker.sock
-  export DOCKER_CONFIG="$base/config"
-  mkdir -m 700 "$DOCKER_CONFIG"
-  export DOCKER_BUILDKIT=1 BUILDKIT_PROGRESS=plain
-  unset DOCKER_CONTEXT
+  unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
   docker -H "$DOCKER_HOST" info >/dev/null
-  echo "Verified disposable GitHub-hosted Docker engine."
+  echo "Verified local Docker engine on disposable hosted rehearsal VM."
 else
-# Containerd creates nested Unix sockets under the exec root. Deep runner
-# paths can exceed the socket path limit, so keep runtime files under /tmp.
-socket_base="$(mktemp -d /tmp/hsd.XXXXXXXX)"
-mkdir -m 700 -p "$socket_base/run" "$socket_base/exec" "$base/data" "$base/config"
-export XDG_RUNTIME_DIR="$socket_base/run"
-export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
-export DOCKER_CONFIG="$base/config"
-export DOCKER_BUILDKIT=1
-export BUILDKIT_PROGRESS=plain
-unset DOCKER_CONTEXT
+mkdir -m 700 -p "$runtime_base/run" "$runtime_base/exec" "$base/data" "$base/config"
 
 echo "Starting disposable rootless Docker daemon."
 dockerd-rootless.sh \
   --host="$DOCKER_HOST" \
   --data-root="$base/data" \
-  --exec-root="$socket_base/exec" \
+  --exec-root="$runtime_base/exec" \
   --storage-driver=overlay2 \
-  --pidfile="$base/dockerd.pid" \
+  --pidfile="$runtime_base/dockerd.pid" \
   >"$base/dockerd.log" 2>&1 &
 daemon_pid=$!
 
@@ -254,118 +280,62 @@ echo "Verified rootless Docker with private socket and image storage."
 fi
 case "$mode" in
   organization-ci)
-    # Run the original PostgreSQL acceptance commands on a trusted push, using
-    # only this verified private Docker socket and disposable fixture storage.
     source scripts/ci/organization-postgres-acceptance.sh
     ;;
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
     ;;
-  go-load|go-diagnostics|go-delivery-load|go-reliability-test|go-ci-reliability|go-ci-open-loop)
-    # Closed-loop benchmarks with fixture credentials and a
-    # throwaway database. Nothing is routed to staging or external receivers.
-    # Put the test binary in the PostgreSQL network namespace so the
-    # fixture does not measure RootlessKit's port forwarding overhead.
-    (
-      cd dataplane
-      CGO_ENABLED=0 go test -c -o "$base/go-intake.test" .
-      if [[ "$mode" == go-reliability-test || "$mode" == go-ci-reliability ]]; then
-        CGO_ENABLED=0 go build -o "$base/hookstride-soak" ./cmd/soak
-      fi
-    )
-    if [[ "$mode" == go-diagnostics ]]; then
-      python3 scripts/ci/go-intake-diagnostics.py "$base/go-intake.test"
-      exit
+  production-isolation)
+    docker -H "$DOCKER_HOST" build \
+      --label "org.opencontainers.image.source=https://github.com/quarj0/webhook-reliability-api" \
+      --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+      -t hookstride-production-isolation:ci .
+    docker -H "$DOCKER_HOST" build -f deploy/database/Dockerfile \
+      --build-arg APP_IMAGE=hookstride-production-isolation:ci -t hookstride-database-ops:ci .
+    python3 scripts/ci/production-isolation-runtime.py \
+      --image hookstride-production-isolation:ci --ops-image hookstride-database-ops:ci
+    if [[ -n "$production_registry_token" ]]; then
+      registry=ghcr.io
+      image="$registry/quarj0/hookstride-production-django"
+      tag="ci-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      printf '%s' "$production_registry_token" |
+        docker -H "$DOCKER_HOST" login "$registry" --username "$GITHUB_ACTOR" --password-stdin
+      unset production_registry_token
+      docker -H "$DOCKER_HOST" tag hookstride-production-isolation:ci "$image:$tag"
+      docker -H "$DOCKER_HOST" push "$image:$tag" > "$base/production-push.log"
+      docker -H "$DOCKER_HOST" logout "$registry" >/dev/null
+      python3 scripts/ci/production_candidate.py \
+        "$base/production-push.log" "$RUNNER_TEMP/hookstride-production-candidate.json"
+      echo "Published the runtime-tested Django image by digest; production was not changed."
     fi
-    POSTGRES_PASSWORD="$(openssl rand -hex 24)"
-    HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/hookstride_data_plane_test?sslmode=disable"
-    export POSTGRES_PASSWORD HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL
-    go_load_db="$(docker -H "$DOCKER_HOST" run -d \
-      --network none -e POSTGRES_DB=hookstride_data_plane_test -e POSTGRES_PASSWORD \
-      --health-cmd 'pg_isready -h 127.0.0.1 -U postgres' \
-      --health-interval 1s postgres:17-alpine)"
+    ;;
+  ops-postgres)
+    # A fresh local database, isolated by the verified private rootless socket.
+    # No deployment, no production credentials, no host Docker socket.
+    password="$(openssl rand -hex 24)"
+    ops_postgres="$(docker -H "$DOCKER_HOST" run --rm -d \
+      --memory=768m --cpus=2 -p 127.0.0.1::5432 \
+      -e POSTGRES_USER=ops_ci -e POSTGRES_DB=ops_ci \
+      -e POSTGRES_PASSWORD="$password" postgres:18)"
     ready=0
-    for _ in {1..45}; do
-      if [[ "$(docker -H "$DOCKER_HOST" inspect --format '{{.State.Health.Status}}' "$go_load_db")" == healthy ]]; then
+    for _ in {1..60}; do
+      if docker -H "$DOCKER_HOST" exec "$ops_postgres" pg_isready -U ops_ci -d ops_ci >/dev/null; then
         ready=1
         break
       fi
       sleep 1
     done
-    if (( ready != 1 )); then
-      echo "The disposable PostgreSQL fixture did not become healthy." >&2
-      exit 1
-    fi
-    unset POSTGRES_PASSWORD
-    docker -H "$DOCKER_HOST" cp "$base/go-intake.test" "$go_load_db:/tmp/go-intake.test"
-    if [[ "$mode" == go-ci-open-loop ]]; then
-      # The nested container reports all six host CPUs. Keep Go within the
-      # three-CPU runner budget with headroom for the fixture PostgreSQL.
-      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        -e GOMAXPROCS=2 -e HOOKSTRIDE_OPEN_LOOP=1 "$go_load_db" /tmp/go-intake.test \
-        -test.count=1 -test.timeout=90s -test.run '^TestOpenLoop(ProjectIsolation|SevenProjectCapacity)$' -test.v \
-        | tee "$base/open-loop.log"
-      grep -F -- '--- PASS: TestOpenLoopProjectIsolation' "$base/open-loop.log"
-      grep -F -- '--- PASS: TestOpenLoopSevenProjectCapacity' "$base/open-loop.log"
-      exit 0
-    fi
-    load_status=0
-    tests=(TestIntakeLatencyUnderTenantLoad TestManagedInboundStagingBenchmark)
-    if [[ "$mode" == go-delivery-load ]]; then
-      tests=(TestDeliveryWakeupAfterCommit TestDeliveryLatencyUnderConcurrentIntake)
-    fi
-    if [[ "$mode" == go-reliability-test || "$mode" == go-ci-reliability ]]; then
-      docker -H "$DOCKER_HOST" cp "$base/hookstride-soak" "$go_load_db:/tmp/hookstride-soak"
-      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        -e HOOKSTRIDE_SOAK_BINARY=/tmp/hookstride-soak "$go_load_db" /tmp/go-intake.test \
-        -test.count=1 -test.run '^TestSyntheticSoakCommandSmoke$' -test.timeout=60s -test.v
-      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run 'Test(WorkspaceIntakeGrant|DeadLetters|BulkReplay|DestinationCircuit|InboundConditions|InboundConcurrentDelivery|InboundTransform|MultiTenantReconciliationAfterProcessKill|DeliveryClaimAuthorityFencesLegacyWorkerBeforeV2|DeliveryLeaseRecoveryAfterUnrecordedSuccess|DeliveryWorkerPollsExpiredLeaseWithoutWakeup|DeliveryProxyOutageLeavesRetryBudgetIntact|DeliveryWakeupAfterCommit|ProjectAdmission|SharedProjectRate|ProjectTokenBucket|FairWriter|DestinationPermit|DeliveryTransportColdWarm|DeliveryHTTPTrace|DestinationAdaptivePermit|DeliveryExtendedOutage|DestinationRecoveryHealth|RecoveryNotice)' -test.timeout=3m -test.v
-      # Open-loop capacity runs on a separate disposable fixture in Go reliability CI.
-      if [[ "$GITHUB_REF" == refs/heads/feature/go-extended-outage-recovery ]]; then
-        docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-          -e HOOKSTRIDE_OUTAGE_STRESS=1 "$go_load_db" /tmp/go-intake.test \
-          -test.count=1 -test.run '^TestDeliveryExtendedOutageStress$' -test.timeout=120s -test.v
-      fi
-      # Hard-stop only the disposable, network-isolated fixture container.
-      docker -H "$DOCKER_HOST" exec -d -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        -e HOOKSTRIDE_POSTGRES_CRASH_PHASE=prepare "$go_load_db" \
-        /tmp/go-intake.test -test.run '^TestPostgresCrashRecovery$' -test.count=1 -test.timeout=30s
-      crash_ready=0
-      for _ in {1..100}; do
-        if docker -H "$DOCKER_HOST" exec "$go_load_db" test -f /tmp/hookstride-crash-ready; then
-          crash_ready=1
-          break
-        fi
-        sleep 0.1
-      done
-      [[ "$crash_ready" == 1 ]] || { echo "Crash fixture did not prepare an open transaction."; exit 1; }
-      docker -H "$DOCKER_HOST" kill --signal KILL "$go_load_db" >/dev/null
-      docker -H "$DOCKER_HOST" start "$go_load_db" >/dev/null
-      ready=0
-      for _ in {1..45}; do
-        if docker -H "$DOCKER_HOST" exec "$go_load_db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then
-          ready=1
-          break
-        fi
-        sleep 1
-      done
-      [[ "$ready" == 1 ]] || { echo "PostgreSQL did not recover."; exit 1; }
-      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        -e HOOKSTRIDE_POSTGRES_CRASH_PHASE=verify "$go_load_db" \
-        /tmp/go-intake.test -test.run '^TestPostgresCrashRecovery$' -test.count=1 -test.timeout=30s -test.v
-      exit
-    fi
-    for test_name in "${tests[@]}"; do
-      docker -H "$DOCKER_HOST" exec \
-        -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL -e HOOKSTRIDE_INTAKE_LOAD=1 -e HOOKSTRIDE_DELIVERY_LOAD=1 \
-        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run "^$test_name$" \
-        -test.timeout=8m -test.v || load_status=1
-    done
-    exit "$load_status"
-    ;;
-  sdk-native-check)
-    bash scripts/ci/sdk-native-container.sh "$base" "${2:-}" "${3:-}"
+    [[ "$ready" == 1 ]] || { echo "Disposable database failed to become ready." >&2; exit 1; }
+    address="$(docker -H "$DOCKER_HOST" port "$ops_postgres" 5432/tcp)"
+    [[ "$address" =~ ^127\.0\.0\.1:([0-9]+)$ ]] || { echo "Unsafe database binding." >&2; exit 1; }
+    port="${BASH_REMATCH[1]}"
+    export DJANGO_DEBUG=1 HOOKSTRIDE_API_DEV=0 CACHE_URL=""
+    unset POSTGRES_HOST POSTGRES_CONNECT_HOSTADDR POSTGRES_CONNECT_PORT
+    export DATABASE_URL="postgresql://ops_ci:$password@127.0.0.1:$port/ops_ci?sslmode=disable"
+    export POSTGRES_CONN_MAX_AGE=0
+    uv run python -c 'import django,os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","config.settings"); django.setup(); from django.db import connection; assert connection.vendor == "postgresql" and connection.settings_dict["HOST"] == "127.0.0.1" and connection.settings_dict["NAME"] == "ops_ci"'
+    uv run pytest -q tests/test_operator_dashboard.py tests/test_support_scope_stress.py \
+      tests/test_support_system.py -k 'concurrent or human_queue_stress or human_unread or unscoped_human or staff_paths_reject or ops_transfer or support_report_counts or go_delivery_bridge or announcement_publish or recovery_triage or authorization_randomized or reply_channel_matrix or historical_credentials_redacted or ops_desk_rate_limit_outage or ops_desk_key_service_unavailable'
     ;;
   backend-dev)
     export COMPOSE_PROJECT_NAME="hookstride-ci-$GITHUB_RUN_ID"
@@ -415,15 +385,9 @@ case "$mode" in
     sh deploy/egress/enforce_worker_isolation.sh "$COMPOSE_PROJECT_NAME" --repair
     docker -H "$DOCKER_HOST" run --rm --network "$COMPOSE_PROJECT_NAME"_egress --ip 10.240.241.4 \
       hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
-    # Stop the test worker after disabling its restart policy. Combining
-    # force removal with a restartable process can race RootlessKit teardown.
-    docker -H "$DOCKER_HOST" update --restart=no "$hook_worker" >/dev/null
-    docker -H "$DOCKER_HOST" stop --time 2 "$hook_worker" >/dev/null
-    docker -H "$DOCKER_HOST" rm "$hook_worker" >/dev/null
+    docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null
     hook_worker=""
-    if [[ "${HOOKSTRIDE_STAGE_GHCR_ENABLED:-false}" == true || "$GITHUB_REF" == refs/heads/ops/staging-ghcr || "$GITHUB_REF" == refs/heads/ci/github-hosted-validation-backend ]]; then
-      bash scripts/ci/staging-images.sh
-    fi
+    bash scripts/ci/staging-images.sh
     ;;
 esac
 echo "Hookstride $mode image and runtime checks passed."

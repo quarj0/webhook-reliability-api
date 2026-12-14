@@ -15,7 +15,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.billing.workspace_entitlements import lock_workspace, require_plan_feature
+from apps.billing.workspace_entitlements import lock_workspace
+from apps.events.delivery_plane import require_django_delivery
 
 from .acceptance_receipts import active_receipts, compact_receipt, payload_digest
 from .allowances import usage_snapshot
@@ -179,8 +180,7 @@ class EventListView(ListCreateAPIView):
             )
 
         with bounded_intake_transaction():
-            # Match billing/fanout lock order before inserting an event.
-            lock_workspace(request.auth.project.account_id)
+            lock_workspace(request.auth.project.account_id, require_active=True)
             if idempotency_key:
                 receipt = active_receipts(request.auth.project.pk, idempotency_key).filter(
                     destination_id=validated["endpoint"].pk,
@@ -194,6 +194,11 @@ class EventListView(ListCreateAPIView):
                             "code": "IDEMPOTENCY_KEY_CONFLICT",
                         }, status=status.HTTP_409_CONFLICT)
                     return Response(compact_receipt(receipt), status=status.HTTP_200_OK)
+                existing = Event.objects.filter(
+                    endpoint=validated["endpoint"], idempotency_key=idempotency_key,
+                ).first()
+                if existing is None:
+                    require_django_delivery(request.auth.project.pk)
                 event, created = Event.objects.get_or_create(
                     endpoint=validated["endpoint"],
                     idempotency_key=idempotency_key,
@@ -219,6 +224,7 @@ class EventListView(ListCreateAPIView):
                         status=status.HTTP_409_CONFLICT,
                     )
             else:
+                require_django_delivery(request.auth.project.pk)
                 event = Event.objects.create(
                     **validated,
                     api_key_name=getattr(request.auth, "name", ""),
@@ -348,8 +354,6 @@ class DeliveryWindowMetricsView(APIView):
                 {"days": ["Choose a window of 1, 7, or 30 days."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if raw_days == "30":
-            require_plan_feature(request.auth.project, "advanced_analytics")
 
         return Response(
             delivery_window_snapshot(project=request.auth.project, days=int(raw_days))

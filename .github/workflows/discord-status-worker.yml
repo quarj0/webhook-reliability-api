@@ -1,0 +1,74 @@
+name: Hookstride Discord status Worker
+
+on:
+  pull_request:
+    paths:
+      - "workers/discord-status/**"
+      - ".github/workflows/discord-status-worker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Offline tests and Cloudflare dry run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: workers/discord-status
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+      - run: npm test
+      - run: npm run check
+
+  deploy:
+    name: Deploy dedicated status Worker
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'quarj0' && github.repository == 'quarj0/webhook-reliability-api'
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: hookstride-discord-status-production
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: workers/discord-status
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+      - name: Deploy with encrypted Worker secret
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_STATUS_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          DISCORD_STATUS_WEBHOOK_URL: ${{ secrets.DISCORD_STATUS_WEBHOOK_URL }}
+          WRANGLER_SEND_METRICS: "false"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$DISCORD_STATUS_WEBHOOK_URL" ]]; then
+            echo "::error::Cloudflare status deployment settings or the Discord status secret are missing."
+            exit 1
+          fi
+          umask 077
+          secret_file="$(mktemp "$RUNNER_TEMP/hookstride-status.XXXXXX")"
+          trap 'rm -f -- "$secret_file"' EXIT
+          node -e 'const url = process.env.DISCORD_STATUS_WEBHOOK_URL;
+            if (!/^https:\/\/discord\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[A-Za-z0-9_-]+$/.test(url)) {
+              console.error("Invalid Discord status webhook format"); process.exit(1);
+            }
+            process.stdout.write(JSON.stringify({DISCORD_STATUS_WEBHOOK_URL:url}));' > "$secret_file"
+          unset DISCORD_STATUS_WEBHOOK_URL
+          ./node_modules/.bin/wrangler deploy --secrets-file "$secret_file"

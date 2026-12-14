@@ -1,80 +1,51 @@
 # Hookstride launch kit
 
-Internal launch preparation. Public copy must reflect the deployed product, not unreleased features.
+Use this kit for current product descriptions, not as a historical release record. Hookstride supports both outgoing signed webhook delivery and incoming provider verification and routing. Incoming source availability is deployment-controlled; confirm the live feature configuration before publishing availability claims. Do not claim an uptime SLA, guaranteed delivery, enterprise certification, customer adoption or a measured high-volume capacity that has not been demonstrated.
 
 ## Positioning
 
-**Audience:** Individual developers and small teams that route incoming webhooks to applications or send their own application events.
+Hookstride sends signed application events and verifies incoming webhooks from Stripe, Paystack, GitHub and custom HMAC senders. Route verified incoming events by type, exact field match or trusted reference to one or more destinations. Inspect delivery attempts, retry eligible failures automatically and replay terminal deliveries. Outgoing delivery supports idempotent ingestion and bounded fan-out. Developers keep control of business logic and receiver-side deduplication. The API, CLI and dashboard are included on every plan.
 
-**Problem:** A webhook receiver is easy to create. Managing verification, delivery failures, retries, routing, and diagnostics across applications is harder.
+- Free: 1,000 accepted events per calendar month, no card required.
+- Team: GHS 99 for a 30-day prepaid pass; 100,000 accepted events per calendar month while active.
+- Flex: GHS 30 per 10,000 credits; credits carry forward until consumed.
 
-**Promise:** Route incoming events and track reliable delivery without building a separate retry and monitoring system.
-
-**Not a claim:** Hookstride is not the first webhook platform. Do not claim guaranteed delivery, universal provider compatibility, native local tunneling, WebSockets, or enterprise certification.
+These plans share core features. They differ in allowance and payment model. Workspace roles still restrict privileged actions. Automatic retries and idempotent duplicates do not consume additional allowance; manual replays do. Checkout settles in GHS; other displayed currencies are estimates. There is no automatic renewal or surprise overage billing.
 
 ## Product Hunt fields
 
 **Name:** Hookstride
 
-**Tagline (under 60 characters):** Route, retry, and track webhooks in one place
+**Tagline:** Reliable webhook delivery and incoming event routing
 
-**Description (under 260 characters):**
-Connect supported webhook sources to your applications or send events from your backend. Hookstride handles signed delivery, retries for eligible failures, routing, and delivery history so you can troubleshoot without building your own infrastructure.
+**Description:** Send signed application webhooks and route verified incoming events with automatic retries, searchable delivery logs and replay. Hookstride supports Stripe, Paystack, GitHub and custom HMAC sources, event filters, trusted reference routing and fan-out. Use the API, CLI and dashboard with a free tier and prepaid pricing.
 
-**Suggested topics:** Developer Tools, APIs, Productivity (choose the closest supported topics at submission).
+**Topics:** Developer Tools, APIs, SaaS (choose the closest available topics).
 
 **Website:** https://hookstride.com
 
-**Pricing:** Verify against the live pricing page before entering Product Hunt's pricing field.
+**Pricing:** Free tier and prepaid paid plans. Verify live prices at https://hookstride.com/#pricing before submitting.
 
-## Launch gallery: capture the actual product
+## Maker comment
 
-Do not use generated dashboards as product screenshots. Use a separate demo project with non-sensitive example data and capture at the current production release. Avoid API keys, signing secrets, personal data and real customer payloads.
+I built Hookstride to make webhook delivery easier to manage between applications.
 
-1. **Overview:** project dashboard with delivery outcomes and recent activity.
-2. **Connections:** an incoming webhook source with a route to a destination.
-3. **Destinations:** the receiving URLs and their management interface.
-4. **Delivery details:** an example successful delivery and its attempts, plus an example failed/retried delivery if available.
-5. **CLI:** the real interactive console showing project selection and delivery inspection. Do not show a `listen` command until remote-to-local forwarding actually ships.
+Send events through the API or CLI, or connect a supported incoming sender and configure routing in the dashboard. Inspect signed requests, retries and delivery results. Your receiver verifies the signature, handles duplicate event IDs and runs your business logic.
 
-Product Hunt requires a logo and at least one gallery image; three or more genuine screenshots are a useful target. Capture a short demo of a verified event arriving, being routed, and showing its delivery result.
+You can start with 1,000 accepted events each calendar month for free. Team provides a prepaid 30-day pass; Flex provides credits that carry forward. The core features are the same on every plan, with no automatic renewal.
 
-## Maker comment draft
+I'd appreciate feedback on first-time setup, delivery logs and the CLI. What would make it easier to send and troubleshoot your first event?
 
-I built Hookstride to make webhook delivery easier to manage across applications.
+## Gallery and submission
 
-You can connect supported incoming webhook sources and route events to your endpoints, or send your own events through the API. Hookstride signs outbound requests, retries eligible failures, and records attempts so you can see what happened when a receiver was unavailable.
+Use the existing brand logo and genuine screenshots of the public homepage, documentation and pricing. For dashboard screenshots use a dedicated demo project, with synthetic payloads and no credentials or personal data. Screenshots should reflect the deployed release. Include genuine incoming source and routing screenshots after verifying availability in the deployed environment. Never expose signing secrets or real customer payloads.
 
-I'm launching it for developers and small teams who want the delivery layer without maintaining their own retry queue and monitoring tools.
+The maker submits from their personal Product Hunt account at https://www.producthunt.com/posts/new. Preparing this kit does not publish or schedule the listing. Invite feedback without asking for upvotes.
 
-I'd especially appreciate feedback on the first-time setup: can you connect a source or send your first event without getting stuck? What would stop you from using it in a real project?
+## Historical launch preparation notes
 
-## Social launch draft
+At the time these launch preparation notes were recorded, production used Supabase; the proposed Neon cutover has not happened and existing data is preserved. An encrypted production archive was uploaded to R2 and verified by download; the hourly task was configured and its Execute-now run passed. An actual restore rehearsal and off-host recovery-key copies remain deferred. Do not describe backup upload verification as a tested recovery procedure.
 
-Hookstride is available at https://hookstride.com.
+Public health and readiness monitors have been configured with alerts. Database probes use the configured six-hour sample interval; dashboard delivery outcomes and sampled status are not historical service uptime.
 
-It routes incoming webhooks to your apps and delivers events from your backend, with signed requests, retries, and delivery history.
-
-I'm looking for developers who work with webhooks to try the setup and tell me what is confusing or missing. Your feedback will shape what gets built next.
-
-## Direct developer outreach draft
-
-Hi! I'm testing Hookstride, a service for routing webhooks and tracking deliveries. If you currently receive provider webhooks or send events between services, would you be willing to try the onboarding and give me feedback? No need to switch tools. I'm trying to learn whether the first successful delivery is straightforward and where the experience breaks down.
-
-## Launch gates
-
-- [ ] Verify homepage sign-up, login, workspace selection, and first destination creation on production.
-- [ ] Send one harmless signed test event in a dedicated test project; confirm persisted event, response, attempts, and retry behavior.
-- [ ] Verify an incoming connection with a supported provider using approved test credentials, and confirm event routing to an authorized test receiver.
-- [ ] Confirm project isolation, outbound SSRF restrictions, secret masking, and no credentials in logs/marketing screenshots.
-- [ ] Check deployed site on desktop and mobile, docs links, legal/pricing pages, support entrypoint, and public health/readiness.
-- [ ] Pass frontend/backend/CLI checks and review the PR before merge or publication.
-- [ ] Confirm Cloudflare/Coolify production deployment after merging.
-- [ ] Capture genuine screenshots and demo, then submit Product Hunt from the maker's personal account.
-- [ ] Invite genuine feedback; never incentivize or directly request Product Hunt upvotes.
-
-## Measure the first cohort
-
-Track signups, first destination created, first incoming connection or API event, first successful delivery, time-to-first-delivery, failed onboarding steps, and returning developers. Record these without copying raw event payloads or secrets to analytics.
-
-Review the first 10 developer sessions before adding major new functionality.
+Before publishing or updating a listing, check the deployed homepage, sign-in, first delivery, incoming source setup and routing, pricing, docs, support and mobile navigation. Do not reuse historical operational status as current evidence.

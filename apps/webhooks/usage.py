@@ -6,6 +6,7 @@ from rest_framework.exceptions import APIException
 from apps.billing.go_escrow_balances import calendar_team_escrow, outstanding_flex_credits
 from apps.billing.team_periods import charge_team_periods, period_balances, period_bounds
 from apps.billing.workspace_entitlements import flex_credits, lock_workspace, workspace_entitlement
+from apps.controlplane.models import ProjectSubscription
 from apps.events.delivery_plane import require_django_delivery
 
 from .models import Project, UsageMonthly
@@ -55,6 +56,26 @@ def workspace_monthly_used(account_id, period_start):
 def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
     require_django_delivery(project.pk)
     lock_workspace(project.account_id, require_active=True)
+    external = ProjectSubscription.objects.select_for_update().filter(
+        project_id=project.pk,
+        provider__in=(ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI),
+    ).first()
+    if external is not None:
+        # Provider-managed projects retain their own production quota, including
+        # unlimited plans. Never substitute the direct Free workspace allowance.
+        quota = Project.objects.values_list("monthly_event_quota", flat=True).get(pk=project.pk)
+        usage, _ = UsageMonthly.objects.select_for_update().get_or_create(
+            project_id=project.pk, period_start=current_period_start(),
+        )
+        if quota is not None and usage.events_ingested + quantity > quota:
+            raise EventQuotaExceeded(quota)
+        previous = usage.monthly_plan_events
+        usage.monthly_plan_events = (
+            usage.events_ingested if previous is None else previous
+        ) + quantity
+        usage.events_ingested += quantity
+        usage.save(update_fields=["monthly_plan_events", "events_ingested", "updated_at"])
+        return usage
     entitlement = workspace_entitlement(project)
     if entitlement.flex_suspended:
         raise EventCreditsExhausted()

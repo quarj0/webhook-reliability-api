@@ -42,6 +42,7 @@ from apps.events.api_views import (
 from apps.events.bulk_replay import ProjectBulkReplayView
 from apps.ingress.control_api import (
     IncomingBindingsView,
+    IncomingConditionRoutesView,
     IncomingRegistrationKeysView,
     IncomingRegistrationRevokeView,
     IncomingRouteConditionsView,
@@ -263,6 +264,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",
         IncomingSourceSecretView.as_view(),
         name="control-incoming-source-secret",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/condition-routes/",
+        IncomingConditionRoutesView.as_view(),
+        name="control-incoming-condition-routes",
     ),
     path(
         "projects/<uuid:project_id>/incoming/routes/",

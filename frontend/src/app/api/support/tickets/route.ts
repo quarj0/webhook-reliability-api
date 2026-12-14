@@ -3,7 +3,13 @@ import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
 const categories = new Set([
-  "technical", "billing", "refund", "dispute", "security", "account", "other",
+  "technical",
+  "billing",
+  "refund",
+  "dispute",
+  "security",
+  "account",
+  "other",
 ]);
 
 export async function POST(request: NextRequest) {
@@ -16,7 +22,11 @@ export async function POST(request: NextRequest) {
   let input: Record<string, unknown>;
   try {
     const text = await request.text();
-    if (text.length > 6000) return NextResponse.json({ detail: "Request too long." }, { status: 413 });
+    if (text.length > 6000)
+      return NextResponse.json(
+        { detail: "Request too long." },
+        { status: 413 },
+      );
     input = JSON.parse(text) as Record<string, unknown>;
   } catch {
     return NextResponse.json({ detail: "Invalid request." }, { status: 400 });
@@ -25,17 +35,25 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ detail: "Invalid request." }, { status: 400 });
   }
   if (
-    typeof input.subject !== "string" || input.subject.trim().length < 5 ||
+    typeof input.subject !== "string" ||
+    input.subject.trim().length < 5 ||
     input.subject.length > 160 ||
     typeof input.description !== "string" ||
     input.description.trim().length < 15 ||
     input.description.length > 4000 ||
-    typeof input.category !== "string" || !categories.has(input.category) ||
-    (input.email !== undefined && (typeof input.email !== "string" || input.email.length > 254)) ||
+    typeof input.category !== "string" ||
+    !categories.has(input.category) ||
+    (input.email !== undefined &&
+      (typeof input.email !== "string" || input.email.length > 254)) ||
     (input.project_id !== undefined && typeof input.project_id !== "string") ||
-    (input.conversation !== undefined && (typeof input.conversation !== "string" || input.conversation.length > 500))
+    (input.conversation !== undefined &&
+      (typeof input.conversation !== "string" ||
+        input.conversation.length > 500))
   ) {
-    return NextResponse.json({ detail: "Check the ticket details." }, { status: 400 });
+    return NextResponse.json(
+      { detail: "Check the ticket details." },
+      { status: 400 },
+    );
   }
   try {
     const token = await sessionToken();
@@ -49,6 +67,9 @@ export async function POST(request: NextRequest) {
       headers: { "Cache-Control": "no-store" },
     });
   } catch {
-    return NextResponse.json({ detail: "Could not submit your ticket." }, { status: 503 });
+    return NextResponse.json(
+      { detail: "Could not submit your ticket." },
+      { status: 503 },
+    );
   }
 }

@@ -12,7 +12,7 @@ from datetime import timedelta
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from apps.billing.purchase_terms import snapshot_plan
@@ -62,8 +62,8 @@ def note_absent_checkout(reference, identity):
             record.save(update_fields=["checkout_absent_at"])
 
 
-def unresolved_event_payments(subscription):
-    records = subscription.billing_records.filter(
+def _unresolved_event_payment_records():
+    records = BillingRecord.objects.filter(
         status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
     )
     # Notification packs are independent of the event-plan renewal entitlement.
@@ -76,6 +76,10 @@ def unresolved_event_payments(subscription):
             & ~Q(external_id__startswith=PREFIX)
         )
     return records
+
+
+def unresolved_event_payments(subscription):
+    return _unresolved_event_payment_records().filter(subscription_id=subscription.pk)
 
 
 def unresolved_payments_block_renewal(subscription):
@@ -337,33 +341,71 @@ def reserve_renewal(subscription_id):
 def run_renewals():
     from apps.billing.views import _paystack, _reconcile_verified_payment
 
-    if not renewal_available():
+    if not settings.PAYSTACK_SECRET_KEY:
         return 0
-    pending = list(BillingRecord.objects.filter(
+    now = timezone.now()
+    pending = BillingRecord.objects.filter(
+        provider=BillingRecord.Provider.DIRECT,
         external_id__startswith=PREFIX,
         status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
-    ).order_by("created_at").values_list("external_id", flat=True)[:100])
-    for reference in pending:
+    ).filter(Q(next_verification_at__isnull=True) | Q(next_verification_at__lte=now))
+    # Rotate verify-only work independently of new reservations. Claim before
+    # network I/O; a failed verification must not monopolize the first batch.
+    rows = list(pending.order_by(
+        F("next_verification_at").asc(nulls_first=True), "created_at", "pk",
+    ).values_list("pk", "external_id")[:100])
+    for pk, reference in rows:
+        if not pending.filter(pk=pk).update(
+            next_verification_at=timezone.now() + timedelta(minutes=5),
+        ):
+            continue
         try:
             _reconcile_verified_payment(reference)
         except ValueError:
             continue
+    if not renewal_available() or settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:
+        return 0
+    cutoff = timezone.now()
+    unresolved = _unresolved_event_payment_records().filter(subscription_id=OuterRef("pk"))
     due = ProjectSubscription.objects.filter(
         provider=ProjectSubscription.Provider.DIRECT, plan_code="team",
-        current_period_end__lte=timezone.now(), metadata__has_key="renewal_token",
-    ).exclude(status__in=[ProjectSubscription.Status.CANCELLED,
-                         ProjectSubscription.Status.INACTIVE]).order_by("current_period_end")
+        status__in=[ProjectSubscription.Status.ACTIVE, ProjectSubscription.Status.PAST_DUE],
+        project__is_active=True, project__account__is_active=True,
+        current_period_end__lte=cutoff, metadata__has_key="renewal_token",
+    ).filter(~Exists(unresolved)).order_by("current_period_end", "pk")
+    # The limit bounds charge attempts, not candidates examined. Scan with a
+    # stable keyset so temporarily blocked rows cannot pin the first page.
+    # reserve_renewal still rechecks every condition under the workspace lock.
+    batch_size = 100
     count = 0
-    for sub_id in list(due.values_list("pk", flat=True)[:100]):
-        payload = reserve_renewal(sub_id)
-        if not payload:
-            continue
-        try:
-            _paystack("/transaction/charge_authorization", payload=payload)
-            _reconcile_verified_payment(payload["reference"])
-        except ValueError:
-            # The request may have reached Paystack. Only verify it again;
-            # never send another charge request for the same renewal.
-            pass
-        count += 1
+    after = None
+    while count < batch_size:
+        page = due
+        if after is not None:
+            end, pk = after
+            page = page.filter(
+                Q(current_period_end__gt=end) | Q(current_period_end=end, pk__gt=pk)
+            )
+        rows = list(page.values_list("current_period_end", "pk")[:batch_size])
+        if not rows:
+            break
+        for end, sub_id in rows:
+            after = (end, sub_id)
+            try:
+                payload = reserve_renewal(sub_id)
+            except ProjectSubscription.DoesNotExist:
+                # A deleted subscription cannot be charged.
+                continue
+            if not payload:
+                continue
+            try:
+                _paystack("/transaction/charge_authorization", payload=payload)
+                _reconcile_verified_payment(payload["reference"])
+            except ValueError:
+                # The request may have reached Paystack. Only verify it again;
+                # never send another charge request for the same renewal.
+                pass
+            count += 1
+            if count == batch_size:
+                break
     return count

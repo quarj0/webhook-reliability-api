@@ -1,0 +1,75 @@
+{
+  "cpp": [
+    "CMakeLists.txt",
+    "LICENSE",
+    "README.md",
+    "cmake/hookstride-config.cmake.in",
+    "include/hookstride/hookstride.hpp",
+    "src/hookstride.cpp",
+    "tests/contract.cpp",
+    "tests/https_fixture.py",
+    "tests/installed/CMakeLists.txt",
+    "tests/installed/smoke.cpp"
+  ],
+  "go": [
+    "LICENSE",
+    "README.md",
+    "client.go",
+    "client_test.go",
+    "go.mod",
+    "verify.go"
+  ],
+  "java": [
+    "LICENSE",
+    "README.md",
+    "consumer/ConsumerSmoke.java",
+    "pom.xml",
+    "src/main/java/com/hookstride/sdk/HookstrideClient.java",
+    "src/main/java/com/hookstride/sdk/HookstrideException.java",
+    "src/main/java/com/hookstride/sdk/WebhookVerifier.java",
+    "src/test/java/com/hookstride/sdk/ContractTest.java"
+  ],
+  "node": [
+    "LICENSE",
+    "README.md",
+    "index.d.ts",
+    "index.js",
+    "index.test.js",
+    "package.json"
+  ],
+  "php": [
+    "LICENSE",
+    "README.md",
+    "composer.json",
+    "src/Client.php",
+    "src/HookstrideException.php",
+    "src/Verifier.php",
+    "tests/contract.php",
+    "tests/tls_fixture.py"
+  ],
+  "python": [
+    "LICENSE",
+    "README.md",
+    "pyproject.toml",
+    "src/hookstride/__init__.py",
+    "src/hookstride/py.typed",
+    "tests/test_sdk.py"
+  ],
+  "ruby": [
+    "LICENSE",
+    "README.md",
+    "hookstride.gemspec",
+    "lib/hookstride.rb",
+    "lib/hookstride/client.rb",
+    "lib/hookstride/verifier.rb",
+    "test/contract.rb",
+    "test/tls_fixture.py"
+  ],
+  "rust": [
+    "Cargo.toml",
+    "LICENSE",
+    "README.md",
+    "src/lib.rs",
+    "tests/receiver.rs"
+  ]
+}

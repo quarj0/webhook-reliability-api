@@ -17,6 +17,7 @@ type Verified = {
   detail?: string;
   requires_mfa?: boolean;
   enrollment_required?: boolean;
+  can_skip_enrollment?: boolean;
   challenge?: string;
 };
 
@@ -61,6 +62,7 @@ export async function POST(request: NextRequest) {
         sealPendingMfaProof({
           challenge: data.challenge,
           enrollmentRequired: Boolean(data.enrollment_required),
+          canSkip: data.can_skip_enrollment === true,
         }),
         cookieOptions(new Date(Date.now() + 600_000).toISOString()),
       );

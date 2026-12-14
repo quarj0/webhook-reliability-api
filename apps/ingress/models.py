@@ -125,8 +125,9 @@ class EventRoute(models.Model):
     event_pattern = models.CharField(max_length=160, default="*")
     match_path = models.CharField(max_length=160, blank=True)
     match_value = models.CharField(max_length=255, blank=True)
-    conditions = models.JSONField(default=dict, blank=True)
-    condition_signature = models.CharField(max_length=64, default="", blank=True, editable=False)
+    conditions = models.JSONField(blank=True, default=dict, db_default={})
+    condition_signature = models.CharField(blank=True, default="", db_default="", max_length=64)
+    condition_pattern = models.CharField(blank=True, default="", db_default="", max_length=160)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -140,10 +141,23 @@ class EventRoute(models.Model):
                     "event_pattern",
                     "match_path",
                     "match_value",
+                    "condition_pattern",
                     "condition_signature",
                 ],
                 name="uniq_ing_route_selector",
-            )
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(condition_pattern="", condition_signature="", conditions={})
+                    | (
+                        models.Q(event_pattern="", match_path="", match_value="")
+                        & ~models.Q(condition_pattern="")
+                        & ~models.Q(condition_signature="")
+                        & ~models.Q(conditions={})
+                    )
+                ),
+                name="ing_condition_legacy_safe",
+            ),
         ]
 
     def clean(self):
@@ -156,6 +170,10 @@ class EventRoute(models.Model):
                 "Route source and endpoint must belong to the same project."
             )
 
+    @property
+    def effective_event_pattern(self):
+        return self.condition_pattern or self.event_pattern
+
     @transaction.atomic
     def save(self, *args, **kwargs):
         from .route_conditions import (
@@ -163,23 +181,26 @@ class EventRoute(models.Model):
             condition_signature,
             validate_conditions,
         )
-        try:
-            self.conditions = validate_conditions(self.conditions)
-        except ValueError as exc:
-            raise ValidationError(str(exc)) from exc
-        if self.conditions:
+        from .verification import valid_event_pattern
+
+        if self.conditions or self.condition_pattern or self.condition_signature:
+            try:
+                self.conditions = validate_conditions(self.conditions)
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
             self.source = IncomingSource.objects.select_for_update().get(pk=self.source_id)
-        if self.conditions and (
-            self.match_path or self.match_value
-            or (self.is_active and not advanced_route_available(self.source))
-        ):
-            raise ValidationError(
-                "Advanced conditions require an eligible rule source and no legacy selector."
-            )
-        self.condition_signature = condition_signature(self.conditions)
-        fields = kwargs.get("update_fields")
-        if fields is not None and "conditions" in fields:
-            kwargs["update_fields"] = set(fields) | {"condition_signature"}
+            if (
+                not self.conditions
+                or not valid_event_pattern(self.condition_pattern)
+                or self.event_pattern or self.match_path or self.match_value
+                or self.source.project_id != self.endpoint.project_id
+                or (self.is_active and not advanced_route_available(self.source))
+            ):
+                raise ValidationError("Typed conditions require a paid event subscription source.")
+            self.condition_signature = condition_signature(self.conditions)
+            fields = kwargs.get("update_fields")
+            if fields is not None and "conditions" in fields:
+                kwargs["update_fields"] = set(fields) | {"condition_signature"}
         return super().save(*args, **kwargs)
 
 
@@ -341,6 +362,7 @@ class ReferenceRegistrationKey(models.Model):
         if source.routing != IncomingSource.Routing.REFERENCE:
             raise ValidationError("Registration key requires reference routing.")
         from apps.billing.reference_capacity import lock_reference_capacity, require_reference_slot
+
         lock_reference_capacity(source.project, "registration_key")
         require_reference_slot(source.project, "registration_key")
         prefix = secrets.token_hex(8)

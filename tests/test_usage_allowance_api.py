@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ProjectSubscription
@@ -72,12 +72,17 @@ class UsageAllowanceAPITests(TestCase):
             self.assertEqual(data["events_ingested"], 1)
 
     def test_free_monthly_quota_uses_approved_allowance(self):
-        consume_event_quota(self.project, quantity=4)
-        data, _ = self.reports(self.project)
-        self.assertEqual(data["event_quota"], 50000)
-        self.assertEqual(data["events_remaining"], 49996)
-        self.assertEqual(data["allowance_window"], "calendar_month")
-        self.assertIsNone(data["flex_credits_remaining"])
+        for quota in (1000, 50000):
+            with self.subTest(quota=quota), override_settings(CONTROL_DEFAULT_EVENT_QUOTA=quota):
+                account = Account.objects.create(name=f"Quota {quota}", slug=f"quota-{quota}")
+                AccountMembership.objects.create(account=account, user=self.user, role="owner")
+                project = create_project(account_id=account.pk, name="Primary", slug="primary")
+                consume_event_quota(project, quantity=4)
+                data, _ = self.reports(project)
+                self.assertEqual(data["event_quota"], quota)
+                self.assertEqual(data["events_remaining"], quota - 4)
+                self.assertEqual(data["allowance_window"], "calendar_month")
+                self.assertIsNone(data["flex_credits_remaining"])
 
     def test_free_exhaustion_resets_only_at_next_calendar_month(self):
         quota = settings.CONTROL_DEFAULT_EVENT_QUOTA

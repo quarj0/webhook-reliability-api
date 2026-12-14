@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-11-12T15:17:44.626597+00:00",
+  "base_main": "926486a4389ccacf94ccdf88e868199756a9a141",
+  "production_network_gate": {
+    "status": "passed at 926486a",
+    "source": "Operator-confirmed production deployment hook output",
+    "gateway_sql_passes": 2,
+    "direct_worker_internet_blocked": true
+  },
+  "production_crypto": {
+    "write_mode": "encrypted",
+    "plaintext_reads": false,
+    "encrypted_destinations": 1,
+    "legacy": 0,
+    "invalid": 0,
+    "source": "Prior operator-confirmed private worker check; preserve settings during migration"
+  },
+  "deployment_controls": {
+    "git_push_auto_deploy_disabled": "operator confirmed",
+    "ci_authenticated_webhook_retained": true
+  },
+  "production_better_stack": {
+    "website_api_health_readiness_pipeline_monitors": "operator confirmed all four configured and healthy",
+    "alert_recipient": "support@hookstride.com",
+    "monitor_freshness_check_retained": true,
+    "detection_times_and_regions_verified": false
+  },
+  "observed_transient": {
+    "api_health_http_503_at": "2026-11-12T14:22:58Z",
+    "domain_first_attempt_failed": 43235719224,
+    "same_workflow_retry": "passed",
+    "cause": null,
+    "duration_seconds": null,
+    "later_health_ready_pipeline_all_http_200_at": "2026-11-12T15:08:51Z"
+  },
+  "migration_plan": {
+    "current_primary": "Supabase",
+    "requested_primary": "Neon",
+    "target_empty": "operator confirmed; live preflight still required",
+    "backup_destination": "Private Supabase Storage, uniquely named encrypted archives",
+    "automatic_failover": false,
+    "live_connection_string_changed": false,
+    "real_production_data_copied": false,
+    "live_supabase_storage_upload_verified": false,
+    "actual_production_restore_passed": false,
+    "rpo_rto_and_retention_agreed": false
+  },
+  "alias_aware_api_inventory": {
+    "source": "Operator-confirmed read-only host diagnostic",
+    "production": "69594837fde184b65d28a28f",
+    "staging": "55f44d9d20f5128cc65aaee8",
+    "older_stack": "36501b8b5ebb61df648f48a3",
+    "matching_old_api_target_observed": false,
+    "all_writers_still_need_inventory": true
+  },
+  "local_validation": {
+    "python": "3.14.6",
+    "postgresql": "17",
+    "full_suite_passed": 689,
+    "subtests_passed": 205,
+    "final_focused_passed": 29,
+    "docker_runtime": {
+      "completed": true,
+      "checks": {
+        "gateway_tls_verify_full_and_channel_binding": true,
+        "real_django_migrations_through_private_gateway": true,
+        "real_dump_restore_preserves_encrypted_keys_and_migration_guards": true,
+        "private_configuration_hidden_validated_and_not_overwritten": true,
+        "age_authenticated_restore_private_tmpfs_and_failure_guards": true,
+        "platform_added_uplink_refused_before_consumer_start": true,
+        "real_deployment_hook_restored_isolation": true,
+        "real_celery_database_task_through_private_gateway": true,
+        "gateway_failure_degrades_pipeline_while_api_db_stays_reachable": true,
+        "unavailable_gateway_prevents_network_mutation": true,
+        "gateway_restart_and_repeated_deployment_hook_recover": true,
+        "wrong_tls_hostname_rejected": true
+      },
+      "elapsed_seconds": 130.556
+    },
+    "scope": "Owned synthetic databases and ephemeral containers only; crypto/SQL/private-file behavior verified, actual provider upload and production cutover remain open"
+  },
+  "logs": [
+    {
+      "name": "neon-ops-full-postgres-complete.log",
+      "sha256": "0f57dd2038889b731961eeeda694affe95f724a5e2e2226768a7786e3be2aa7e"
+    },
+    {
+      "name": "neon-ops-focused-final.log",
+      "sha256": "eb943afc94e711e24fc555cc5f937245a101fa8b18ab5158b7d7f77ad502033c"
+    },
+    {
+      "name": "neon-ops-runtime-private-env.log",
+      "sha256": "50e519142e67d14f531233da5824b723e8ec2c9280dc59eda808d38cb58e5aa9"
+    }
+  ],
+  "retention": "Compact results and hashes committed; raw local logs are workspace artifacts. Exact candidate CI is required before promotion.",
+  "remaining": [
+    "Private operator environment setup",
+    "Live source/empty-target/version preflight and all-writer inventory",
+    "Actual private Supabase upload/download and isolated recovery check",
+    "Coordinated Neon cutover and new-primary acceptance",
+    "Agreed backup schedule/retention/RPO/RTO and silence alert drill",
+    "WAF/trusted-client identity and independent inbound security review; inbound stays default-off"
+  ]
+}

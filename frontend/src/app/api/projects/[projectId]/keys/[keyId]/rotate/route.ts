@@ -23,9 +23,9 @@ export async function POST(
     return NextResponse.json({ detail: "Invalid request." }, { status: 400 });
   }
   if (
-    !Number.isInteger(body.expires_days) ||
-    body.expires_days! < 1 ||
-    body.expires_days! > 3650
+    !body || typeof body !== "object" || Array.isArray(body) ||
+    (body.expires_days !== undefined &&
+      (!Number.isInteger(body.expires_days) || body.expires_days < 1 || body.expires_days > 3650))
   ) {
     return NextResponse.json(
       { detail: "Expiry must be 1–3650 days." },

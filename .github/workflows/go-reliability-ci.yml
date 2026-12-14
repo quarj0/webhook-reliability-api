@@ -1,6 +1,7 @@
 name: Go reliability checks
 on:
-  workflow_call:
+  push:
+    branches: [backend-dev, release/backend-dev-reconciliation]
   workflow_dispatch:
 
 permissions:
@@ -31,8 +32,8 @@ jobs:
           go build ./...
       - name: Disposable PostgreSQL reliability integration
         run: |
-          bash -n scripts/ci/rootless-docker.sh
-          bash scripts/ci/rootless-docker.sh go-ci-reliability
+          bash -n scripts/ci/go-hosted-fixture.sh
+          bash scripts/ci/go-hosted-fixture.sh go-ci-reliability
 
   open-loop-capacity:
     # Each hosted job has a separate VM and disposable network namespace.
@@ -51,5 +52,5 @@ jobs:
           cache: false
       - name: Run unchanged open-loop isolation and capacity gates
         run: |
-          bash -n scripts/ci/rootless-docker.sh
-          bash scripts/ci/rootless-docker.sh go-ci-open-loop
+          bash -n scripts/ci/go-hosted-fixture.sh
+          bash scripts/ci/go-hosted-fixture.sh go-ci-open-loop

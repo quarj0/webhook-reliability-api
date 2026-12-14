@@ -138,6 +138,34 @@ class AlertChannelFanoutTests(TestCase):
         self.assertEqual(outbox.status, "sent")
         self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1)
 
+    def test_failure_fanout_does_not_send_after_lease_is_lost(self):
+        from apps.alerts.fanout_worker import _authorize
+
+        self.configure_discord()
+        self.set_enabled("discord", True)
+        self.set_enabled("email", False)
+        event = self.failed_event()
+        self.assertTrue(queue_failure(event.pk))
+        delivery = AlertChannelDelivery.objects.get(failure__event=event)
+
+        def authorize(row, parent, **kwargs):
+            config = _authorize(row, parent, **kwargs)
+            if row.status == FailureAlertOutbox.Status.SENDING:
+                AlertChannelDelivery.objects.filter(pk=row.pk).update(
+                    status=FailureAlertOutbox.Status.SENT,
+                    lease_id=None, lease_until=None, sent_at=timezone.now(),
+                )
+            return config
+
+        with (
+            patch("apps.alerts.fanout_worker._authorize", side_effect=authorize),
+            patch("apps.alerts.fanout_worker.send_configured_external") as post,
+        ):
+            deliver_failure_alerts()
+            post.assert_not_called()
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, FailureAlertOutbox.Status.SENT)
+
     def test_paid_admission_invoked_once_and_never_again_on_retry(self):
         self.configure_discord()
         self.set_enabled("discord", True)

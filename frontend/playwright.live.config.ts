@@ -1,7 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
 // Read-only checks of deployed development environments. No local test server.
-const frontend = process.env.HOOKSTRIDE_LIVE_FRONTEND_URL ??
+const frontend =
+  process.env.HOOKSTRIDE_LIVE_FRONTEND_URL ??
   "https://hookstride-dev.quarjoba.workers.dev";
 
 export default defineConfig({

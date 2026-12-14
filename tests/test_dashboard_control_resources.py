@@ -19,6 +19,7 @@ from apps.controlplane.models import (
 )
 from apps.ingress.models import EventRoute, IncomingSource, ReferenceBinding
 from apps.webhooks.models import Account, Endpoint, Project
+from config.billing_catalog import catalog_defaults
 from tests.project_fixtures import grant_test_team
 
 
@@ -87,6 +88,7 @@ class DashboardResourceContractTests(TestCase):
         self.client = APIClient()
         self.as_user(self.owner)
 
+    @override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=False)
     def test_advanced_rule_conditions_are_typed_and_fail_closed(self):
         from apps.ingress.models import EventRoute
         from apps.ingress.verification import matches_route
@@ -103,9 +105,15 @@ class DashboardResourceContractTests(TestCase):
         result = self.client.post(self.url("incoming/routes/"), data, format="json")
         self.assertEqual(result.status_code, 201, result.data)
         route = EventRoute.objects.get(pk=result.data["id"])
+        self.assertEqual(route.event_pattern, "")
+        self.assertEqual(route.condition_pattern, "*")
+        self.assertTrue(route.condition_signature)
         self.assertTrue(matches_route(route, {"order": {"paid": True, "id": None}}, "order.paid"))
         self.assertFalse(matches_route(route, {"order": {"paid": 1, "id": "a"}}, "order.paid"))
         self.assertFalse(matches_route(route, {"order": {"paid": True}}, "order.paid"))
+        self.assertTrue(matches_route(
+            route, {"order": {"paid": True, "id": "a"}}, "order.paid",
+        ))
         route.is_active = False
         route.save(update_fields=["is_active"])
         data["conditions"] = {"mode": "all", "rules": [{"path": "constructor", "op": "exists"}]}
@@ -131,7 +139,7 @@ class DashboardResourceContractTests(TestCase):
             routing="rules", signing_secret="test-secret-long-enough",
         )
         rule = EventRoute.objects.create(
-            source=source, endpoint=self.endpoint,
+            source=source, endpoint=self.endpoint, event_pattern="", condition_pattern="*",
             conditions={
                 "mode": "all", "rules": [{"path": "order.paid", "op": "eq", "value": True}],
             },
@@ -142,9 +150,9 @@ class DashboardResourceContractTests(TestCase):
         source.refresh_from_db()
         self.assertFalse(source.go_managed)
 
-        migration = importlib.import_module("apps.ingress.migrations.0008_route_conditions")
+        migration = importlib.import_module("apps.ingress.migrations.0006_typed_route_legacy_fence")
         with self.assertRaises(RuntimeError):
-            migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
+            migration.prevent_loss(apps, type("Editor", (), {"connection": connection})())
         # A bulk write bypasses model guards; Go projection must still exclude the rule.
         IncomingSource.objects.filter(pk=source.pk).update(go_managed=True)
         key = b"k" * 32
@@ -154,7 +162,7 @@ class DashboardResourceContractTests(TestCase):
         config = json.loads(AESGCM(key).decrypt(sealed[:12], sealed[12:], aad))
         self.assertEqual(config["routes"], [])
         rule.delete()
-        migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
+        migration.prevent_loss(apps, type("Editor", (), {"connection": connection})())
 
     @override_settings(HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=7)
     def test_billing_catalog_reports_only_configured_resource_limits(self):
@@ -237,7 +245,8 @@ class DashboardResourceContractTests(TestCase):
                 self.assertEqual(mapped.status_code, 200 if paid else 403, mapped.data)
 
         route = EventRoute.objects.create(
-            source=source, endpoint=self.staging_endpoint, conditions={
+            source=source, endpoint=self.staging_endpoint, event_pattern="", condition_pattern="*",
+            conditions={
                 "mode": "all", "rules": [{"path": "id", "op": "exists"}],
             },
         )
@@ -502,6 +511,7 @@ class DashboardResourceContractTests(TestCase):
         viewer_membership.refresh_from_db()
         self.assertFalse(viewer_membership.is_active)
 
+    @override_settings(HOOKSTRIDE_DIRECT_PLANS=catalog_defaults(revised=True)[1])
     @patch("apps.billing.control_api._paystack")
     def test_billing_checkout_is_project_scoped(self, provider):
         provider.return_value = {
@@ -538,6 +548,7 @@ class DashboardResourceContractTests(TestCase):
             404,
         )
 
+    @override_settings(HOOKSTRIDE_DIRECT_PLANS=catalog_defaults(revised=True)[1])
     @patch("apps.billing.control_api._paystack")
     def test_plan_checkout_validates_displayed_quote_before_reserving_payment(self, provider):
         overview = self.client.get(self.url("billing/"))

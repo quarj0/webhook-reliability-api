@@ -8,6 +8,10 @@ Python, Go, PHP, Java, Rust, C++ and Ruby have independent package and release c
 
 Each SDK must pass its own package/import and protocol checks before it is listed as released. This directory is not an npm, PyPI, Packagist, Maven Central, Go module, crates.io, RubyGems, or C++ registry release announcement.
 
+## SDK license
+
+The eight language SDKs are licensed under MIT, as stated in their individual `LICENSE` files. This does not license the Hookstride application, the CLI, or any other part of the repository.
+
 ## Delivery contract
 
 - Send an event with `POST /api/v1/events/`, a project delivery key, and a stable idempotency key. A returned event ID is acceptance, not proof that the receiver got the event.

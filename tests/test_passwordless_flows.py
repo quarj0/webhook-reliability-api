@@ -32,7 +32,7 @@ from apps.controlplane.passwordless import (
     verified_user,
 )
 from apps.webhooks.models import Account, Project
-from tests.project_fixtures import create_test_project, grant_test_team
+from tests.project_fixtures import grant_test_team
 
 
 @override_settings(
@@ -64,7 +64,7 @@ class PasswordlessTestCase(TestCase):
         self.assertFalse(user.has_usable_password())
         self.assertEqual(user.email, "test@example.com")
         self.assertEqual(Account.objects.get().name, "Launch Studio")
-        self.assertFalse(Project.objects.exists())
+        self.assertEqual(Project.objects.get().name, "Production")
         with self.assertRaises(ValidationError):
             consume_code(challenge_id=challenge.pk, code=code)
 
@@ -115,7 +115,6 @@ class PasswordlessTestCase(TestCase):
         self.assertEqual(OAuthIdentity.objects.get(user=user).subject, "unique-sub")
         same = verified_user(email="new@gmail.com", google_subject="unique-sub")
         self.assertEqual(same.pk, user.pk)
-        self.assertFalse(Project.objects.exists())
 
     def test_google_does_not_take_over_existing_email(self):
         verified_user(email="existing@example.com", workspace_name="Existing")
@@ -128,7 +127,7 @@ class PasswordlessTestCase(TestCase):
         account = Account.objects.get()
         from apps.controlplane.passwordless import send_invitation
 
-        grant_test_team(account)
+        grant_test_team(account, account.projects.get())
         invitation = send_invitation(
             account=account,
             email="dev@example.com",
@@ -383,7 +382,7 @@ class PasswordlessTestCase(TestCase):
     @patch("apps.controlplane.billing._plan_catalog")
     def test_paid_plan_switch_cannot_reuse_cheaper_prepaid_period(self, catalog):
         owner = verified_user(email="owner@example.com", workspace_name="Company")
-        project = create_test_project(owner)
+        project = Project.objects.get()
         subscription = project.subscription
         subscription.plan_code = "basic"
         subscription.current_period_end = timezone.now() + timedelta(days=40)
@@ -433,8 +432,8 @@ class PasswordlessTestCase(TestCase):
                 "monthly_event_quota": 20000,
             }
         }
-        owner = verified_user(email="payer@example.com", workspace_name="Company")
-        project = create_test_project(owner)
+        verified_user(email="payer@example.com", workspace_name="Company")
+        project = Project.objects.get()
         record = BillingRecord.objects.create(
             subscription=project.subscription,
             provider="direct",

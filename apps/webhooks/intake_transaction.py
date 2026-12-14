@@ -12,7 +12,7 @@ class IntakeTemporarilyBusy(APIException):
 
     def __init__(self):
         super().__init__({
-            "detail": "Event intake is temporarily busy. Retry with the same idempotency key.",
+            "detail": "Event intake is temporarily busy. Retry the same request.",
             "code": self.default_code,
         })
 
@@ -33,7 +33,12 @@ def bounded_intake_transaction():
                     if nested:
                         cursor.execute("SELECT current_setting('lock_timeout')")
                         previous = cursor.fetchone()[0]
-                    cursor.execute("SET LOCAL lock_timeout = '500ms'")
+                    # Preserve any stricter operator-supplied lock budget.
+                    cursor.execute(
+                        "SELECT set_config('lock_timeout', '500ms', true) "
+                        "WHERE current_setting('lock_timeout') = '0' "
+                        "OR current_setting('lock_timeout')::interval > interval '500 ms'"
+                    )
             yield
             if previous is not None:
                 with connection.cursor() as cursor:

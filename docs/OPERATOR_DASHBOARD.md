@@ -69,14 +69,13 @@ Apply support migrations 0006–0011 and all pending production migrations using
   and on request. Historical analytics do not poll or start new database jobs. The independent health feed can optionally refresh every 60 seconds while the page is visible; it revalidates operator authorization without running report aggregation. A transient
   refresh failure preserves the last successful report in memory with a stale
   warning; an explicit authorization failure clears it from view.
-- Accepted events, delivery outcomes, waiting counts, and CSV exports include
-  retained Django events only. The success rate uses completed Django events
-  as its denominator. The overview queue includes Django events from test
-  workspaces, but does not report Go queue health or backlog.
+- Delivery outcomes follow the selected period's accepted events. The success
+  rate uses completed events as its denominator. Retention limits historical
+  event counts. Queue health includes test workspaces so an internal failure
+  still appears in operations.
 - Growth counts new user rows (excluding staff and members of configured test
-  workspaces), new workspace rows and workspaces that sent Django events.
-  Activation counts new workspaces with a delivered Django event in the period.
-  Go workspace activity is not included in these aggregates.
+  workspaces), new workspace rows and workspaces that sent events. Activation
+  counts new workspaces with a delivered event in the period.
 - Billing uses confirmed direct GHS charges and locally recorded processed
   refunds. Charges include those subsequently refunded. Flex reports current
   active balances. The existing ledger does not record historical debits by
@@ -133,22 +132,3 @@ Run the existing backend, frontend, operator and integration workflows. The Ops 
 Enroll at least two independent MFA methods through the Cloudflare Access account device-enrollment flow before relying on Ops from multiple devices. Keep the dedicated application's MFA enforcement enabled; an email PIN alone is not sufficient. A lost device should be handled through the authorized Zero Trust administrator and existing recovery procedures, not through a bypass in the Worker or backend. Keep the production staff allowlist and active Django staff mapping unchanged.
 
 Cloudflare Access sign-in may succeed while the API is unavailable. A temporary signing-key retrieval or upstream failure returns a non-cacheable 503, without granting access to customer data. Retry reads manually when service is restored; an explicit 401/403 clears the desk. Never automatically retry a support write after an uncertain response; reload the record and verify its current version first. Use the existing service status page for incident tracking.
-
-
-## Commercial settings (draft management)
-
-The Plans & commercial settings view stores the approved initial Free, Flex
-and Team proposal in PostgreSQL, including resource ceilings, retention,
-feature distribution and optional notification pack values. Price fields use
-integer Ghana pesewas. Existing active staff may inspect; only a unique
-authenticated active superuser can save. Every changed draft requires the
-current revision and records before/after commercial values in the existing
-operator audit log. Unknown fields and out-of-range inputs are rejected.
-
-Saving a draft **does not activate it**. Do not expose this as live billing
-management until the combined backend/frontend release consumes versioned
-commercial configuration, honors checkout snapshots and existing Team/Flex
-purchases, verifies runtime enforcement and public pricing, and tests
-concurrent updates. The existing checkout catalog remains authoritative.
-Secrets, provider credentials, deployment and emergency safeguards remain
-in Coolify. No additional commercial environment controls are introduced.

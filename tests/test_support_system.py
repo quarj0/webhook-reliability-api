@@ -194,8 +194,7 @@ class SupportAPITests(TestCase):
         created = self.client.post(
             "/control/v1/support/tickets/",
             {"conversation": conversation_token(chat), "subject": "Project assistance",
-             "description": "Please investigate both projects.", "category": "technical",
-             "inbox_version": 1},
+             "description": "Please investigate both projects.", "category": "technical"},
             content_type="application/json", **self.auth(),
         )
         self.assertEqual(created.status_code, 201, created.content)
@@ -256,10 +255,11 @@ class SupportAPITests(TestCase):
         self.assertEqual(self.client.get("/control/v1/support/human/", **self.auth()).json()[
             "tickets"], [])
 
-    def test_staff_reply_email_keeps_content_for_every_ticket_channel(self):
+    def test_legacy_staff_reply_uses_current_ticket_channel(self):
         self.user.is_staff = True
         self.user.save(update_fields=["is_staff"])
-        for in_app, email_required in [(True, True), (True, False), (False, False)]:
+        for in_app, email_required, expected_content in [(True, True, True), (True, False,
+            False), (False, False, True)]:
             ticket = SupportTicket.objects.create(
                 user=self.user, in_app=in_app, email_required=email_required,
                 email="member@example.test", subject="Channel test", description="Support request",
@@ -272,45 +272,9 @@ class SupportAPITests(TestCase):
             )
             self.assertEqual(response.status_code, 200, response.content)
             notice = ticket.notifications.get(kind="reply")
-            self.assertIn("Follow the verified recovery instructions.", notice.body)
+            self.assertEqual("Follow the verified recovery instructions." in notice.body,
+                expected_content)
             self.assertIn(ticket.reference, notice.body)
-
-    def test_new_inbox_tickets_require_authentication_and_client_opt_in(self):
-        tickets = "/control/v1/support/tickets/"
-        probe = "/control/v1/support/human/?unread=1"
-        data = {
-            "subject": "Delivery support", "description": "Please investigate this event.",
-            "category": "technical", "email": "visitor@example.test",
-        }
-        unauthenticated = self.client.get(probe)
-        self.assertEqual(unauthenticated.status_code, 401)
-        capability = self.client.get(probe, **self.auth())
-        self.assertEqual(capability.status_code, 200)
-        self.assertEqual(capability.json()["inbox_version"], 1)
-        self.assertIs(capability.json()["accepts_inbox_tickets"], True)
-        for case, (opted_in, signed_in, in_app) in enumerate([
-            (False, True, False),
-            (True, False, False),
-            (True, True, True),
-        ]):
-            subject = f"Delivery support case {case}"
-            response = self.client.post(
-                tickets, {
-                    **data, "subject": subject, **({"inbox_version": 1} if opted_in else {}),
-                },
-                content_type="application/json", **(self.auth() if signed_in else {}),
-            )
-            self.assertEqual(response.status_code, 201, response.content)
-            ticket = SupportTicket.objects.get(
-                subject=subject, user_id=self.user.pk if signed_in else None,
-            )
-            payload = response.json()
-            self.assertEqual(payload["reference"], ticket.reference)
-            self.assertEqual(ticket.in_app, in_app)
-            if in_app:
-                self.assertEqual(payload["ticket_id"], str(ticket.pk))
-            else:
-                self.assertNotIn("ticket_id", payload)
 
     def test_human_queue_stress_filters_before_pagination_and_counts(self):
         from apps.support.models import SupportTicketNote
@@ -337,17 +301,6 @@ class SupportAPITests(TestCase):
             SupportTicketNote(ticket=t, author=staff, content="Agent response", is_public=True)
             for t in [*valid, *hidden]
         ])
-        # Pooled PostgreSQL can invalidate a named cursor between transactions.
-        # Exercise multiple batches, including identical timestamps, without iterator().
-        from apps.support.human import owned_tickets, readable_tickets, with_unread
-        SupportTicket.objects.filter(pk__in=[t.pk for t in [*valid, *hidden]]).update(
-            updated_at=timezone.now()
-        )
-        with patch("django.db.models.query.QuerySet.iterator",
-                   side_effect=AssertionError("named cursor path must not be used")):
-            visible = list(readable_tickets(self.user, with_unread(owned_tickets(self.user))))
-        self.assertEqual(len(visible), 125)
-        self.assertEqual([t.pk for t in visible], sorted((t.pk for t in valid), reverse=True))
         url = "/control/v1/support/human/"
         self.assertEqual(self.client.get(url + "?unread=1", **self.auth()).json()[
             "unread_count"], 125)
@@ -1177,13 +1130,13 @@ class SupportAPITests(TestCase):
         self.assertIn("**2 destinations**", output)
         self.assertIn("**1 active**", output)
         self.assertIn("**Demo**", output)
-        self.assertNotIn('"kind": "project_actions"', output)
+        self.assertIn('"kind": "project_actions"', output)
         self.assertNotIn("Receiver A", output)
         self.assertNotIn("https://example.org", output)
         model.assert_not_called()
 
     @patch("apps.support.api.stream_answer")
-    def test_destination_followup_provides_guidance_without_mutation(self, model):
+    def test_destination_followup_opens_form_without_mutation(self, model):
         first = self.client.post(
             "/control/v1/support/ai/",
             {"message": "I want to add a destination.",
@@ -1202,8 +1155,8 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(followup.status_code, 200)
         output = b"".join(followup.streaming_content).decode()
-        self.assertNotIn('"kind": "destination"', output)
-        self.assertIn("cannot make account changes from a chat instruction", output)
+        self.assertIn('"kind": "destination"', output)
+        self.assertIn("confirm creation", output)
         self.assertEqual(Endpoint.objects.filter(project=self.project).count(), 0)
         model.assert_not_called()
 
@@ -1265,8 +1218,7 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(action.status_code, 200)
         body = b"".join(action.streaming_content).decode()
-        self.assertNotIn('"kind": "destination"', body)
-        self.assertIn("Destinations", body)
+        self.assertIn('"kind": "destination"', body)
 
         help_response = self.client.post(
             "/control/v1/support/ai/",
@@ -1317,7 +1269,7 @@ class SupportAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         output = b"".join(response.streaming_content).decode()
         self.assertIn('"kind": "ticket"', output)
-        self.assertIn("review", output.lower())
+        self.assertIn("contact a person", output.lower())
         self.assertEqual(SupportTicket.objects.count(), 0)
         model.assert_not_called()
 
@@ -1753,7 +1705,7 @@ class SupportAPITests(TestCase):
         HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com",
     )
     @patch("apps.support.api.enqueue_notifications")
-    def test_escalation_links_staff_inbox_and_keeps_attached_chat_private(self, enqueue):
+    def test_escalation_email_opens_staff_ticket_with_attached_chat(self, enqueue):
         chat = SupportConversation.objects.create(
             user=self.user, project=self.project, account=self.account
         )
@@ -1775,12 +1727,11 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(created.status_code, 201, created.content)
         ticket = SupportTicket.objects.get()
-        url = "https://hookstride.com/dashboard/support"
+        url = f"https://hookstride.com/support/tickets/{ticket.reference}"
         escalation = support_mail_payload(SupportEmailOutbox.objects.get(kind="escalation"))
         confirmation = support_mail_payload(SupportEmailOutbox.objects.get(kind="confirmation"))
-        self.assertIn(f'href="{url}">Open staff support inbox', escalation["html"])
+        self.assertIn(f'href="{url}"', escalation["html"])
         self.assertIn(url, escalation["text"])
-        self.assertIn(ticket.reference, escalation["text"])
         self.assertNotIn(url, confirmation["text"])
         self.assertNotIn("My webhook failed.", escalation["text"])
 
@@ -1930,8 +1881,7 @@ class SupportAPITests(TestCase):
                 )
                 self.assertEqual(response.status_code, 200)
                 output = b"".join(response.streaming_content).decode()
-                self.assertNotIn('"kind": "destination_edit"', output)
-                self.assertIn("Destinations", output)
+                self.assertIn('"kind": "destination_edit"', output)
                 self.assertNotIn("private operation", output)
         model.assert_not_called()
 

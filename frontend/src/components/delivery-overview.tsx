@@ -1,8 +1,19 @@
 "use client";
 
 import Link from "next/link";
+import {
+  Activity,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  Gauge,
+  Inbox,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { readActivity } from "@/lib/activity-read";
+import { WorkspaceAccountingNote } from "@/components/workspace-accounting-note";
+import { parseWorkspaceAllowance } from "@/lib/workspace-allowance";
 import { DeliveryHealth } from "@/components/delivery-health";
 import type { DeliveryMetrics } from "@/lib/delivery-metrics";
 import type { DeliveryEvent, Usage } from "@/lib/types";
@@ -20,6 +31,7 @@ export function DeliveryOverview({
   initialUsage,
   initialEvents,
   initialMetrics = null,
+  initialRefreshFailed = false,
   monthlyEventQuota,
   planCode,
 }: {
@@ -27,6 +39,7 @@ export function DeliveryOverview({
   initialUsage: Usage;
   initialEvents: DeliveryEvent[];
   initialMetrics?: DeliveryMetrics | null;
+  initialRefreshFailed?: boolean;
   monthlyEventQuota: number | null;
   planCode?: string | null;
 }) {
@@ -35,7 +48,7 @@ export function DeliveryOverview({
     events: initialEvents,
     metrics: initialMetrics,
   });
-  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(initialRefreshFailed);
 
   useEffect(() => {
     let active = true;
@@ -45,35 +58,39 @@ export function DeliveryOverview({
       if (!active || document.visibilityState !== "visible" || pending) return;
       const controller = new AbortController();
       pending = controller;
-      const timeout = window.setTimeout(() => controller.abort(), 8000);
       try {
-        const response = await fetch("/api/projects/" + projectId + "/overview", {
-          cache: "no-store",
-          credentials: "same-origin",
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error("Delivery overview unavailable");
-        const result = (await response.json()) as OverviewSnapshot;
-        if (!result?.usage?.current || !Array.isArray(result.events)) {
-          throw new Error("Invalid delivery overview response");
-        }
+        const result = await readActivity(
+          "/api/projects/" + projectId + "/overview",
+          (value) => {
+            const data = value as OverviewSnapshot | null;
+            return data?.usage?.current && Array.isArray(data.events)
+              ? data
+              : null;
+          },
+          controller.signal,
+        );
+        if (!result) throw new Error("Delivery overview unavailable");
         if (active && !controller.signal.aborted) {
-          setSnapshot({ usage: result.usage, events: result.events.slice(0, 6), metrics: result.metrics ?? null });
+          setSnapshot({
+            usage: result.usage,
+            events: result.events.slice(0, 6),
+            metrics: result.metrics ?? null,
+          });
           setRefreshFailed(false);
         }
       } catch {
         // Keep the last known good stats and activity when a refresh fails.
         if (active) setRefreshFailed(true);
       } finally {
-        window.clearTimeout(timeout);
         if (pending === controller) pending = null;
       }
     };
 
-    // Refresh any restored RSC snapshot immediately, then poll only while
-    // visible. Browser focus also catches deliveries made in another tab.
-    void refresh();
-    const interval = window.setInterval(() => { void refresh(); }, POLL_INTERVAL_MS);
+    // A successful server snapshot already fetched these reads for this view.
+    if (initialRefreshFailed) void refresh();
+    const interval = window.setInterval(() => {
+      void refresh();
+    }, POLL_INTERVAL_MS);
     const onVisibility = () => {
       if (document.visibilityState === "visible") void refresh();
     };
@@ -87,107 +104,193 @@ export function DeliveryOverview({
       document.removeEventListener("visibilitychange", onVisibility);
       pending?.abort();
     };
-  }, [projectId]);
+  }, [projectId, initialRefreshFailed]);
 
   const current = snapshot.usage.current;
   const total = Number(current.events_ingested ?? 0);
   const delivered = Number(current.events_delivered ?? 0);
   const failed = Number(current.events_failed ?? 0);
-  const isFlex = (snapshot.usage.subscription?.plan_code ?? planCode) === "flex";
-  const quota = typeof current.event_quota === "number"
-    ? current.event_quota : monthlyEventQuota;
+  const allowance = parseWorkspaceAllowance(snapshot.usage.allowance);
+  const invalidAllowance = snapshot.usage.allowance !== undefined && !allowance;
+  const prepaid = allowance?.allowance_window === "prepaid_period";
+  const isFlex = allowance
+    ? allowance.allowance_type === "credits"
+    : (snapshot.usage.subscription?.plan_code ?? planCode) === "flex";
+  const quota = allowance
+    ? allowance.event_quota
+    : invalidAllowance
+      ? null
+      : typeof current.event_quota === "number"
+        ? current.event_quota
+        : monthlyEventQuota;
+  const remaining = invalidAllowance
+    ? null
+    : allowance
+      ? isFlex
+        ? allowance.flex_credits_remaining
+        : allowance.events_remaining
+      : (current.events_remaining ?? null);
   const base = "/dashboard/projects/" + projectId;
-  const compactMetric = {
-    background: "transparent",
-    border: "none",
-    borderRadius: 0,
-    boxShadow: "none",
-    padding: "5px 0",
-    minWidth: 0,
-  } as const;
-  const compactValue = { fontSize: "clamp(22px, 2.8vw, 27px)", marginTop: 5 } as const;
-
   return (
     <>
-      <section
-        className="stats-row"
-        aria-label="Delivery usage"
-        style={{ margin: "12px 0 18px", gap: "12px 20px" }}
-      >
-        <div style={compactMetric}>
-          <span>EVENTS THIS MONTH</span>
-          <strong style={compactValue}>{total.toLocaleString()}</strong>
+      <section className="hs-usage" aria-label="Delivery usage">
+        <div className="hs-usage-heading">
+          <h2 id="hs-usage-heading">Event usage</h2>
+          <span>Project activity this month</span>
         </div>
-        <div style={compactMetric}>
-          <span>DELIVERED</span>
-          <strong style={compactValue}>{delivered.toLocaleString()}</strong>
-        </div>
-        <div style={compactMetric}>
-          <span>FAILED</span>
-          <strong style={compactValue}>{failed.toLocaleString()}</strong>
-        </div>
-        <div style={compactMetric}>
-          <span>{isFlex ? "BILLING MODEL" : "MONTHLY ALLOWANCE"}</span>
-          <strong style={compactValue}>
-            {isFlex ? "Flex" : quota == null ? "Unlimited" : quota.toLocaleString()}
-          </strong>
-          <small
-            className="workspace-muted"
-            style={{ display: "block", fontSize: 11, marginTop: 3 }}
-          >
-            {quota != null && !isFlex
-              ? `${Math.min(total, quota).toLocaleString()} of ${quota.toLocaleString()} used`
-              : `${total.toLocaleString()} events this month`}
-          </small>
-        </div>
-      </section>
-      <DeliveryHealth metrics={snapshot.metrics ?? null} projectId={projectId} stale={refreshFailed} />
-      <section id="activity" className="content-card activity-card">
-        <div className="card-head">
+        <dl className="hs-usage-grid">
           <div>
-            <span className="kicker">DELIVERY LOG</span>
-            <h2>Recent activity</h2>
-            {refreshFailed && (
-              <small role="status" className="workspace-muted">
-                Live updates paused. Showing the latest available activity.
+            <dt>
+              <Activity size={15} aria-hidden="true" /> Accepted events
+            </dt>
+            <dd>
+              {total.toLocaleString()}
+              <small className="hs-usage-count-note">
+                Includes API events and verified incoming webhooks, even when no
+                route matches.
               </small>
+            </dd>
+          </div>
+          <div>
+            <dt>
+              <CircleCheck size={15} aria-hidden="true" /> Delivered webhooks
+            </dt>
+            <dd>{delivered.toLocaleString()}</dd>
+          </div>
+          <div>
+            <dt>
+              <CircleAlert size={15} aria-hidden="true" /> Failed deliveries
+            </dt>
+            <dd>{failed.toLocaleString()}</dd>
+          </div>
+          <div className="hs-usage-allowance">
+            <dt>
+              <Gauge size={15} aria-hidden="true" />{" "}
+              {isFlex ? "Workspace credits left" : "Workspace events left"}
+            </dt>
+            <dd>
+              {remaining != null
+                ? remaining.toLocaleString()
+                : isFlex
+                  ? "See billing"
+                  : allowance && quota === null
+                    ? "No event cap"
+                    : "Unavailable"}
+            </dd>
+            <small className="workspace-muted">
+              {isFlex
+                ? "Prepaid workspace credits"
+                : quota != null
+                  ? `${quota.toLocaleString()} ${allowance?.workspace_monthly_events != null ? "workspace" : "configured"} events per ${prepaid ? "paid 30-day period" : "calendar month"}`
+                  : "Event allowance"}
+            </small>
+          </div>
+        </dl>
+        <details className="hs-usage-details">
+          <summary>How usage is counted</summary>
+          <div>
+            <p className="workspace-muted dashboard-usage-note">
+              Project activity is shown separately from the shared workspace
+              allowance. Automatic retries do not count as additional events.
+              An accepted event may produce zero, one, or several deliveries.
+              Delivery outcomes may include events accepted in an earlier month.
+              {prepaid &&
+                (allowance?.team_periods ?? []).map((period, index) => (
+                  <span key={period.start + ":" + index}>
+                    {" "}
+                    Team period ends{" "}
+                    {new Date(period.end).toLocaleString("en-GB", {
+                      timeZone: "UTC",
+                    })}{" "}
+                    UTC; {period.used.toLocaleString()} units used.
+                  </span>
+                ))}
+              {!prepaid && allowance?.workspace_monthly_events != null && (
+                <>
+                  {" "}
+                  Monthly workspace units used:{" "}
+                  {allowance.workspace_monthly_events.toLocaleString()}.
+                </>
+              )}
+              {!isFlex && allowance?.flex_credits_remaining != null && (
+                <>
+                  {" "}
+                  Flex credits available after plan units:{" "}
+                  {allowance.flex_credits_remaining.toLocaleString()}.
+                </>
+              )}
+            </p>
+            <WorkspaceAccountingNote allowance={allowance} />
+          </div>
+        </details>
+      </section>
+      <div className="hs-overview-monitoring">
+        <DeliveryHealth
+          metrics={snapshot.metrics ?? null}
+          projectId={projectId}
+          stale={refreshFailed}
+        />
+        <section id="activity" className="content-card activity-card">
+          <div className="card-head">
+            <div>
+              <h2>Recent activity</h2>
+              {refreshFailed && (
+                <small role="status" className="workspace-muted">
+                  Live updates paused. Showing the latest available activity.
+                </small>
+              )}
+            </div>
+            <Link className="step-link" href={base + "/events"}>
+              View delivery logs <ChevronRight size={15} aria-hidden="true" />
+            </Link>
+          </div>
+          <div className="activity-list">
+            {snapshot.events.map((event) => (
+              <Link
+                className="activity-row"
+                key={event.id}
+                href={base + "/events/" + event.id}
+              >
+                <div className="activity-title">
+                  <strong>{event.event_type}</strong>
+                  <small>{event.id}</small>
+                </div>
+                <span className={"activity-status status-" + event.status}>
+                  {event.status}
+                </span>
+                <time className="activity-date" dateTime={event.created_at}>
+                  {new Date(event.created_at).toLocaleString("en-GB", {
+                    day: "numeric",
+                    month: "short",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    timeZone: "UTC",
+                  })}{" "}
+                  UTC
+                </time>
+                <span className="activity-arrow" aria-hidden="true">
+                  <ChevronRight size={16} />
+                </span>
+              </Link>
+            ))}
+            {snapshot.events.length === 0 && (
+              <div className="empty-state hs-activity-empty">
+                <Inbox size={21} aria-hidden="true" />
+                <strong>
+                  {refreshFailed
+                    ? "Activity unavailable"
+                    : "No recent deliveries"}
+                </strong>
+                <p>
+                  {refreshFailed
+                    ? "Check delivery logs or try again shortly."
+                    : "Your first event will appear here."}
+                </p>
+              </div>
             )}
           </div>
-          <Link className="step-link" href={base + "/events"}>
-            View all activity ↗
-          </Link>
-        </div>
-        <div className="activity-list">
-          {snapshot.events.map((event) => (
-            <Link
-              className="activity-row"
-              key={event.id}
-              href={base + "/events/" + event.id}
-            >
-              <span className={"activity-status status-" + event.status}>
-                {event.status}
-              </span>
-              <div className="activity-title">
-                <strong>{event.event_type}</strong>
-                <small>{event.id}</small>
-              </div>
-              <span className="activity-date">
-                {new Date(event.created_at).toLocaleString("en-GB", {
-                  day: "numeric",
-                  month: "short",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  timeZone: "UTC",
-                })}{" "}UTC
-              </span>
-              <span className="activity-arrow" aria-hidden="true">↗</span>
-            </Link>
-          ))}
-          {snapshot.events.length === 0 && (
-            <div className="empty-state">Your first event will appear here.</div>
-          )}
-        </div>
-      </section>
+        </section>
+      </div>
     </>
   );
 }

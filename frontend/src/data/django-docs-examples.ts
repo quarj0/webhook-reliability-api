@@ -1,5 +1,5 @@
-// These snippets are copied from main: apps/webhooks/templates/docs/index.html.
-// Keep the Django templates as the canonical source when updating these examples.
+// Customer-facing examples. Keep the website and repository receiver examples
+// aligned with the signed delivery protocol; no backend CSS dependency.
 export const djangoDocsExamples = {
   "guide-send-curl":
     'curl -X POST \'__HOOKSTRIDE_BASE_URL__/api/v1/events/\' \\\n  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\\n  -H \'Content-Type: application/json\' \\\n  -H \'Idempotency-Key: booking-BK-1042-confirmed\' \\\n  -d \'{\n    "endpoint": "DESTINATION_UUID",\n    "event_type": "booking.confirmed",\n    "payload": {\n      "booking_id": "BK-1042",\n      "property_id": "PROP-21",\n      "status": "confirmed"\n    }\n  }\'',

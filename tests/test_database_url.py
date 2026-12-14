@@ -72,7 +72,12 @@ class DatabaseUrlTests(SimpleTestCase):
         self.assertEqual(
             placeholders - required,
             {
+                "HOOKSTRIDE_DB_NETWORK_EXTERNAL:-false",
+                "HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt",
                 "WEBHOOK_MAX_ATTEMPTS:-6",
+                "WEBHOOK_DATABASE_IDLE_MODE:-0",
+                "WEBHOOK_RECOVERY_POLL_SECONDS:-5",
+                "WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS:-21600",
                 "RESEND_API_KEY:-",
                 "AUTH_EMAIL_FROM:-",
                 "HOOKSTRIDE_SUPPORT_EMAIL:-",
@@ -82,24 +87,16 @@ class DatabaseUrlTests(SimpleTestCase):
                 "SUPPORT_AI_MODEL:-gpt-4.1-mini",
                 "SUPPORT_AI_BASE_URL:-https://api.openai.com/v1",
                 "HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.com",
-                "GOOGLE_OAUTH_CLIENT_ID:-",
-                "GOOGLE_OAUTH_CLIENT_SECRET:-",
-                "PAYSTACK_SECRET_KEY:-",
-                "PAYSTACK_WEBHOOK_SECRET:-",
-                "PAYSTACK_RENEWAL_ENCRYPTION_KEY:-",
-                "BILLING_PLANS_JSON:-",
-                # The existing Ops desk stays unavailable until Access is configured.
                 "HOOKSTRIDE_OPS_ACCESS_ISSUER:-",
                 "HOOKSTRIDE_OPS_ACCESS_AUD:-",
                 "HOOKSTRIDE_OPS_OPERATOR_EMAILS:-",
                 "HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS:-",
-                "HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED:-0",
-                "HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN:-",
-                "HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY:-",
-                "HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_ID:-",
-                "HOOKSTRIDE_ACCOUNT_ERASURE_GO_DATABASE_URL:-",
-                "HOOKSTRIDE_ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS:-0",
+                "GOOGLE_OAUTH_CLIENT_ID:-",
+                "GOOGLE_OAUTH_CLIENT_SECRET:-",
+                "PAYSTACK_SECRET_KEY:-",
+                "PAYSTACK_WEBHOOK_SECRET:-",
                 "WEBHOOK_INGRESS_ENABLED:-0",
+                "WEBHOOK_LOCAL_FORWARDING_ENABLED:-0",
                 "WEBHOOK_INGRESS_ENCRYPTION_KEY:-",
                 "TRUSTED_PROXY_CIDRS:-",
                 "WEBHOOK_SIGNING_KEYS:-",
@@ -109,11 +106,6 @@ class DatabaseUrlTests(SimpleTestCase):
             },
         )
         # The redirect policy belongs to Django settings, not Compose.
-        self.assertNotIn("HOOKSTRIDE_RENEWAL_SANDBOX", compose)
-        self.assertIn(
-            'PAYSTACK_RENEWAL_ENCRYPTION_KEY: "${PAYSTACK_RENEWAL_ENCRYPTION_KEY:-}"',
-            compose,
-        )
         self.assertNotIn("DJANGO_SECURE_SSL_REDIRECT:", compose)
         self.assertIn('DJANGO_DEBUG: "0"', compose)
         self.assertIn(

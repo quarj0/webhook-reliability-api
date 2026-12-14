@@ -11,6 +11,8 @@ from django.db.models import Avg, Count, Min, Q
 from django.db.models.functions import Coalesce, TruncDay, TruncHour
 from django.utils import timezone
 
+from .delivery_failure import SIGNING_KEY_UNAVAILABLE
+from .delivery_state import due_pending, interrupted
 from .models import DeliveryAttempt, Event
 
 ALLOWED_METRIC_WINDOWS = {"1", "7", "30"}
@@ -18,11 +20,9 @@ ALLOWED_METRIC_WINDOWS = {"1", "7", "30"}
 
 def _queue_snapshot(*, project, now) -> dict:
     pending = Q(status=Event.Status.PENDING)
-    due = pending & (Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
+    due = due_pending(now)
     delivering = Q(status=Event.Status.DELIVERING)
-    expired = delivering & (
-        Q(delivery_lease_until__isnull=True) | Q(delivery_lease_until__lte=now)
-    )
+    expired = interrupted(now)
     work = Event.objects.filter(endpoint__project=project).filter(pending | delivering)
     stats = work.aggregate(
         pending=Count("id", filter=pending),
@@ -30,7 +30,7 @@ def _queue_snapshot(*, project, now) -> dict:
         delivering=Count("id", filter=delivering),
         expired_leases=Count("id", filter=expired),
         blocked_credentials=Count(
-            "id", filter=pending & Q(last_error="Destination signing key unavailable.")
+            "id", filter=pending & Q(last_error=SIGNING_KEY_UNAVAILABLE)
         ),
         oldest_pending=Min("created_at", filter=pending),
         oldest_due=Min(Coalesce("next_attempt_at", "created_at"), filter=due),
@@ -137,14 +137,18 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
             "not_succeeded": attempt_stats["total"] - attempt_stats["succeeded"],
             "with_duration": attempt_stats["timed"],
             "with_receiver_response": attempt_stats["with_receiver_response"],
-            **{
-                key: round(attempt_stats[key], 2) if attempt_stats[key] is not None else None
-                for key in (
-                    "mean_duration_ms",
-                    "mean_internal_pre_dispatch_ms",
-                    "mean_receiver_response_ms",
-                )
-            },
+            "mean_internal_pre_dispatch_ms": (
+                round(attempt_stats["mean_internal_pre_dispatch_ms"], 2)
+                if attempt_stats["mean_internal_pre_dispatch_ms"] is not None else None
+            ),
+            "mean_receiver_response_ms": (
+                round(attempt_stats["mean_receiver_response_ms"], 2)
+                if attempt_stats["mean_receiver_response_ms"] is not None else None
+            ),
+            "mean_duration_ms": (
+                round(attempt_stats["mean_duration_ms"], 2)
+                if attempt_stats["mean_duration_ms"] is not None else None
+            ),
         },
         "queue": _queue_snapshot(project=project, now=now),
         "notes": {

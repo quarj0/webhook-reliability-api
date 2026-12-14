@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-11-12T14:01:15.110033+00:00",
+  "scope": "Owned synthetic local Docker rehearsal; production acceptance remains pending",
+  "base_main": "64754460bdc0077aa68c1a57834dea769aa464ec",
+  "production_direct_egress_gap_closed": false,
+  "production_customer_data_used": false,
+  "production_networks_modified": false,
+  "python": "3.14.6",
+  "postgresql": "17",
+  "full_suite": {
+    "passed": 660,
+    "subtests_passed": 205
+  },
+  "focused_final_suite": {
+    "passed": 25
+  },
+  "local_image_id": "sha256:1ca654e152bd1a8b05b285ff2027565628e558affed8623411a1b3f43fe9d66f",
+  "build_scope": "Tracked Dockerfile with session CA secret mounts for uv dependency downloads only; no TLS verification disabled",
+  "runtime": {
+    "completed": true,
+    "checks": {
+      "gateway_tls_verify_full_and_channel_binding": true,
+      "real_django_migrations_through_private_gateway": true,
+      "platform_added_uplink_refused_before_consumer_start": true,
+      "real_deployment_hook_restored_isolation": true,
+      "real_celery_database_task_through_private_gateway": true,
+      "gateway_failure_degrades_pipeline_while_api_db_stays_reachable": true,
+      "unavailable_gateway_prevents_network_mutation": true,
+      "gateway_restart_and_repeated_deployment_hook_recover": true,
+      "wrong_tls_hostname_rejected": true
+    },
+    "elapsed_seconds": 91.948
+  },
+  "logs": [
+    {
+      "name": "isolation-full-postgres-tests.log",
+      "sha256": "cf1fec178963d2dd6a844ddabde3d2b50a6833a18177b801b693fe6bbcbec69d"
+    },
+    {
+      "name": "isolation-targeted-final.log",
+      "sha256": "94aef2299c999067fe6ca75b08918668ff178988b35ed0a896e1df6de9d4416e"
+    },
+    {
+      "name": "isolation-runtime-rebuilt.log",
+      "sha256": "c79677ec6b9311cd17830cc02e44246c74aad16efb4a385f08ce9ccda3c8e751"
+    }
+  ],
+  "retention": "Compact results and log hashes committed here; raw local logs are workspace artifacts. Exact candidate CI is an additional required gate.",
+  "remaining": [
+    "Exact candidate rootless CI",
+    "Save production Coolify custom start command before merge",
+    "Successful deployment and actual production worker SQL/egress/private encryption checks",
+    "Independent inbound review, WAF/client identity, real production backup restore and elapsed monitoring evidence"
+  ]
+}

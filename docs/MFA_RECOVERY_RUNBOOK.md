@@ -12,9 +12,14 @@ If both the MFA device and all recovery codes are lost, Hookstride
 **does not currently provide an automated MFA reset or support-agent
 reset endpoint**. An email OTP or Google sign-in alone must **not**
 erase enrolled MFA. The MFA challenge links users to the Support page.
-Until a reviewed recovery workflow exists, this requires manual operator
-handling; do not promise an immediate reset or leave an undocumented
-bypass in production.
+The Ops desk records triage on account/security tickets, but does not grant access or reset credentials. Manual handling remains necessary; do not promise an immediate reset or leave an undocumented bypass in production.
+
+## Ops triage (no reset authority)
+
+1. Claim the account/security ticket. Record the request as awaiting evidence, using a private note that contains no credentials or raw proof documents.
+2. Use established independent contacts to verify ownership; a new email address, ticket reference or possession of the account mailbox is not sufficient evidence. Do not request passwords, OTPs or recovery codes.
+3. Transfer the ticket to an authorized supervisor if appropriate. Use the recovery-stage queue filter to find pending cases. A supervisor may record review required or decline, with an internal explanation. Neither state authorizes credential changes.
+4. Continue customer communication in the existing ticket or its email escalation channel. If independent proof is unavailable, do not restore access. Do not perform ad hoc database edits.
 
 ## Requirements for a future support-assisted recovery workflow
 

@@ -18,7 +18,16 @@ const tls = {
   cert: readFileSync(process.env.HOOKSTRIDE_CI_TLS_CERT),
   key: readFileSync(process.env.HOOKSTRIDE_CI_TLS_KEY),
 };
+const simulatedHistoryOutages = new Set();
 const server = https.createServer(tls, (request, response) => {
+  const url = new URL(request.url ?? "/", "https://localhost");
+  if (plainPort === 8765 && url.pathname.endsWith("/events/") &&
+      url.searchParams.get("q") === "history-outage-fixture" &&
+      !simulatedHistoryOutages.has(url.pathname)) {
+    simulatedHistoryOutages.add(url.pathname);
+    response.writeHead(503).end();
+    return;
+  }
   const upstream = http.request({
     hostname: "127.0.0.1",
     port: plainPort,

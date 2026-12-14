@@ -1,4 +1,4 @@
-"""Fail closed if a platform adds a direct Internet route to the staging worker."""
+"""Fail closed if a platform adds a direct Internet route to an isolated worker."""
 
 import os
 import sys
@@ -27,21 +27,30 @@ def routed_interfaces(ipv4: str, ipv6: str) -> set[str]:
 def main(argv=None):
     command = sys.argv[1:] if argv is None else argv
     try:
-        if os.environ.get("HOOKSTRIDE_API_DEV") != "1" or not os.environ.get(
+        production = os.environ.get("HOOKSTRIDE_WORKER_ISOLATION") == "production"
+        if production:
+            if (
+                os.environ.get("HOOKSTRIDE_API_DEV") == "1"
+                or os.environ.get("POSTGRES_CONNECT_HOSTADDR") != "10.240.242.4"
+                or os.environ.get("POSTGRES_CONNECT_PORT") != "5432"
+                or os.environ.get("WEBHOOK_EGRESS_PROXY") != "http://10.240.242.3:3128"
+            ):
+                raise ValueError("Production isolation requires both configured private gateways.")
+        elif os.environ.get("HOOKSTRIDE_API_DEV") != "1" or not os.environ.get(
             "WEBHOOK_EGRESS_PROXY"
         ):
-            raise ValueError("This entrypoint requires the isolated staging configuration.")
+            raise ValueError("This entrypoint requires an explicit isolated worker profile.")
         routes = routed_interfaces(
             Path("/proc/net/route").read_text(), Path("/proc/net/ipv6_route").read_text()
         )
         if routes:
             raise ValueError(
-                "Staging worker has a direct default route; remove its external network."
+                "Isolated worker has a direct default route; run its verified deployment hook."
             )
         if not command:
             raise ValueError("A worker command is required.")
     except (OSError, ValueError) as exc:
-        print(f"Refusing staging worker startup: {exc}", file=sys.stderr)
+        print(f"Refusing isolated worker startup: {exc}", file=sys.stderr)
         return 78
     os.execvp(command[0], command)
 

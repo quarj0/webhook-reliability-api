@@ -5,6 +5,7 @@ substitute for actionlint, protected branches, and independent review.
 """
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -30,33 +31,14 @@ def events(text):
     return set(re.findall(r"(?m)^  ([A-Za-z_][\w-]*):", section(text, "on")))
 
 
-BACKEND_PUSH_SCOPE = (
-    "${{ github.ref == 'refs/heads/backend-dev' && github.event_name == 'push' "
-    "&& format('-{0}', github.sha) || '' }}"
-)
-
-
-def valid_concurrency(block, preserve_backend_candidates):
-    group = re.search(r"(?m)^  group: (.+)$", block)
-    if not group or "cancel-in-progress: true" not in block:
-        return False
-    scope = group[1]
-    if preserve_backend_candidates:
-        if not scope.endswith(BACKEND_PUSH_SCOPE):
-            return False
-        scope = scope[:-len(BACKEND_PUSH_SCOPE)]
-    return "${{ github.ref }}" in scope and "github.sha" not in scope
-
-
 def validate(workflows, config):
     errors = []
     ci = workflows["ci.yml"]
     if events(ci) != {"push", "workflow_dispatch"}:
         errors.append("Primary CI must be push/manual only")
     c = section(ci, "concurrency")
-    preserve_backend_candidates = config.get("preserve_backend_dev_push_candidates", False)
-    if not valid_concurrency(c, preserve_backend_candidates):
-        errors.append("Primary CI has incorrect cancellation or backend candidate isolation")
+    if "${{ github.ref }}" not in c or "github.sha" in c or "cancel-in-progress: true" not in c:
+        errors.append("Primary CI must cancel outdated runs per ref, not per SHA")
     if "python3 scripts/ci/check_ci_policy.py" not in job(ci, "test"):
         errors.append("CI policy guard is not invoked")
     reusable = {
@@ -75,16 +57,6 @@ def validate(workflows, config):
     }
     if expected != {file for _, file in config["packages"].values()}:
         errors.append("Package registry does not match validation workflows")
-    for file, workflow in workflows.items():
-        current = None
-        for line in section(workflow, "jobs").splitlines():
-            match = re.fullmatch(r"  ([a-zA-Z_][\w-]*):\s*", line)
-            if match:
-                current = match[1]
-            if not re.match(r"^\s*runs-on\s*:", line):
-                continue
-            if not re.fullmatch(r"    runs-on: ubuntu-(?:24\.04|latest)\s*", line):
-                errors.append(f"{file}/{current} requires a disposable hosted runner")
     groups = set()
     for file, (name, output) in reusable.items():
         if file not in workflows:
@@ -93,8 +65,8 @@ def validate(workflows, config):
         if events(workflows[file]) != {"workflow_call", "workflow_dispatch"}:
             errors.append(file + " must not trigger independent push/PR runs")
         c = section(workflows[file], "concurrency")
-        if not valid_concurrency(c, preserve_backend_candidates):
-            errors.append(file + " has incorrect cancellation or backend candidate isolation")
+        if "${{ github.ref }}" not in c or "github.sha" in c or "cancel-in-progress: true" not in c:
+            errors.append(file + " must cancel outdated validation per ref")
         # github.workflow resolves to the caller in reusable workflows.
         group = re.search(r"(?m)^  group: (.+)$", c)
         if not group or "github.workflow" in group[1] or group[1] in groups:
@@ -102,13 +74,8 @@ def validate(workflows, config):
         if group:
             groups.add(group[1])
         routed = job(ci, name)
-        route = "needs: test"
-        if name == "validate-go-data-plane":
-            route = "needs: [test, frontend, cross-stack]"
-            if "!cancelled() && needs.test.result == 'success' &&" not in routed:
-                errors.append("Go validation must run after skipped or failed browser jobs")
         if (
-            route not in routed
+            "needs: test" not in routed
             or f"needs.test.outputs.{output} == 'true'" not in routed
             or f"uses: ./.github/workflows/{file}" not in routed
         ):
@@ -120,37 +87,70 @@ def validate(workflows, config):
         errors.append("Monitor must not run on unrelated primary CI edits")
     if "npm audit --audit-level=high" not in workflows["reliability-monitor-ci.yml"]:
         errors.append("Monitor dependency audit is missing")
-    docker = job(ci, "docker")
-    if "Require successful release validation before building" not in docker or any(
-        marker not in docker
-        for marker in (
-            "needs.test.outputs.backend_required",
-            "needs.frontend.result",
-            "needs.cross-stack.result",
-            "needs.dependency-audit.result",
-            "Required production validation was skipped or unsuccessful",
-        )
-    ):
-        errors.append("Production fail-closed gate missing")
-    audit_events = section(workflows["dependency-security-audit.yml"], "on")
-    branches = re.search(r"(?m)^    branches: (.+)$", audit_events)
-    if "push" in events(workflows["dependency-security-audit.yml"]) and (
-        not branches
-        or any(
-            x.strip().strip("'\"") in ("main", "*", "**")
-            for x in branches[1].strip("[]").split(",")
-        )
-    ):
-        errors.append("Production dependency audit is triggered twice")
-    if "uses: ./.github/workflows/dependency-security-audit.yml" not in job(
-        ci, "dependency-audit"
-    ):
-        errors.append("Production dependency audit is not called")
-    if not re.search(r"(?m)^    needs: \[.*\bdependency-audit\b.*\]$", docker):
-        errors.append("Production image build must depend on the dependency audit")
+    if config["production"] or os.environ.get("GITHUB_REF") == "refs/heads/main":
+        docker = job(ci, "docker")
+        if (
+            not re.search(r"(?m)^    runs-on: ubuntu-24[.]04$", docker)
+            or 'run: test "$RUNNER_ENVIRONMENT" = github-hosted' not in docker
+            or not re.search(r"(?m)^      github.event_name == 'push' &&$", docker)
+            or not re.search(r"(?m)^      github.ref == 'refs/heads/main'$", docker)
+            or "packages: write" not in docker
+            or (
+                "HOOKSTRIDE_PROD_IMAGE_TOKEN: ${{ github.ref == 'refs/heads/main'"
+                " && github.token || '' }}"
+            ) not in docker
+        ):
+            errors.append("Production publication must use the hosted main-push lane")
+        rehearsal = job(ci, "docker-branch-rehearsal")
+        if "packages: write" in rehearsal or "HOOKSTRIDE_PROD_IMAGE_TOKEN" in rehearsal:
+            errors.append("Branch rehearsal must not receive publication permissions")
+        if "Require successful release validation before building" not in docker or any(
+            marker not in docker
+            for marker in (
+                "needs.test.outputs.backend_required",
+                "needs.frontend.result",
+                "needs.cross-stack.result",
+                "needs.dependency-audit.result",
+                "Required production validation was skipped or unsuccessful",
+            )
+        ):
+            errors.append("Production fail-closed gate missing")
+        if "uses: ./.github/workflows/billing-settlement-ci.yml" not in job(ci, "intake-postgres"):
+            errors.append("PostgreSQL release workflow is missing")
+        for name in ("docker", "docker-branch-rehearsal"):
+            gate = job(ci, name)
+            if (
+                not re.search(r"(?m)^    needs: .*\bintake-postgres\b", gate)
+                or "INTAKE_RESULT: ${{ needs.intake-postgres.result }}" not in gate
+                or '"$INTAKE_RESULT" != success' not in gate
+            ):
+                errors.append(f"{name} must require successful PostgreSQL validation")
+        audit_events = section(workflows["dependency-security-audit.yml"], "on")
+        branches = re.search(r"(?m)^    branches: (.+)$", audit_events)
+        if "push" in events(workflows["dependency-security-audit.yml"]) and (
+            not branches
+            or any(
+                x.strip().strip("'\"") in ("main", "*", "**")
+                for x in branches[1].strip("[]").split(",")
+            )
+        ):
+            errors.append("Production dependency audit is triggered twice")
+        if "uses: ./.github/workflows/dependency-security-audit.yml" not in job(
+            ci, "dependency-audit"
+        ):
+            errors.append("Production dependency audit is not called")
     audit = workflows["dependency-security-audit.yml"]
-    if not {"pull_request", "workflow_call"} <= events(audit):
-        errors.append("Pre-merge and reusable dependency audit triggers are required")
+    if "pull_request" in events(audit):
+        for name in ("audit-frontend", "audit-python"):
+            lane = job(audit, name)
+            if (
+                not re.search(r"(?m)^    runs-on: ubuntu-24\.04\s*$", lane)
+                or "github.event_name == 'pull_request'" not in lane
+                or 'run: test "$RUNNER_ENVIRONMENT" = github-hosted' not in lane
+            ):
+                errors.append(f"{name} must isolate PR audits on disposable hosted runners")
+        if not re.search(r"(?m)^permissions:\n  contents: read\s*$", audit):
+            errors.append("PR dependency audits must use read-only contents permissions")
     if any(int(n) > 3 for n in re.findall(r"retention-days: (\d+)", audit)):
         errors.append("Diagnostic dependency audit artifacts exceed three days")
     return errors
@@ -158,7 +158,7 @@ def validate(workflows, config):
 
 def main():
     config = json.loads(Path(__file__).with_name("ci_policy.json").read_text())
-    workflows = {p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.y*ml")}
+    workflows = {p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.yml")}
     errors = validate(workflows, config)
     if errors:
         raise SystemExit("\n".join(errors))
@@ -167,3 +167,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

@@ -26,6 +26,7 @@ from rest_framework.views import APIView
 
 from apps.billing.reference_capacity import get_or_create_binding
 from apps.events.delivery_plane import require_django_delivery
+from apps.webhooks.intake_transaction import bounded_intake_transaction
 from apps.webhooks.models import Endpoint, Event
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import consume_event_quota
@@ -97,9 +98,7 @@ class SourceListCreateView(IngressEnabledMixin, ListCreateAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return IncomingSource.objects.filter(
-            project=self.request.auth.project, go_managed=False,
-        ).exclude(provider=IncomingSource.Provider.SHOPIFY)
+        return IncomingSource.objects.filter(project=self.request.auth.project)
 
     def get_serializer_class(self):
         if self.request.method == "POST":
@@ -129,9 +128,7 @@ class SourceDetailView(IngressEnabledMixin, RetrieveUpdateAPIView):
     http_method_names = ["get", "patch", "head", "options"]
 
     def get_queryset(self):
-        return IncomingSource.objects.filter(
-            project=self.request.auth.project, go_managed=False,
-        ).exclude(provider=IncomingSource.Provider.SHOPIFY)
+        return IncomingSource.objects.filter(project=self.request.auth.project)
 
 
 class SourceRotateSecretView(IngressEnabledMixin, APIView):
@@ -141,10 +138,7 @@ class SourceRotateSecretView(IngressEnabledMixin, APIView):
         request=RotateSigningSecretSerializer, responses={200: OpenApiTypes.OBJECT}
     )
     def post(self, request, id):
-        sources = IncomingSource.objects.filter(go_managed=False).exclude(
-            provider=IncomingSource.Provider.SHOPIFY,
-        )
-        source = get_object_or_404(sources, id=id, project=request.auth.project)
+        source = get_object_or_404(IncomingSource, id=id, project=request.auth.project)
         serializer = RotateSigningSecretSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         secret = serializer.validated_data.get("signing_secret")
@@ -190,9 +184,7 @@ class RouteDetailView(IngressEnabledMixin, RetrieveUpdateDestroyAPIView):
     http_method_names = ["get", "patch", "delete", "head", "options"]
 
     def get_queryset(self):
-        return EventRoute.objects.filter(
-            source__project=self.request.auth.project, source__go_managed=False,
-        ).exclude(source__provider=IncomingSource.Provider.SHOPIFY)
+        return EventRoute.objects.filter(source__project=self.request.auth.project)
 
 
 class BindingListCreateView(IngressEnabledMixin, ListCreateAPIView):
@@ -322,6 +314,8 @@ class MessageRedispatchView(IngressEnabledMixin, APIView):
             )
             source = message.source
             require_django_delivery(source.project_id)
+            if source.uses_go:
+                raise Http404
             if not source.is_active:
                 return Response({"detail": "Source is disabled."}, status=409)
             candidates = resolve_destinations(
@@ -411,7 +405,8 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
         except InvalidPayload as exc:
             raise ValidationError({"payload": str(exc)}) from exc
 
-        with transaction.atomic():
+        with bounded_intake_transaction():
+            require_django_delivery(source.project_id)
             # Unique (source, provider event id) guarantees that duplicates
             # cannot create another fan-out, even with concurrent requests.
             # Payload-free tombstones prevent duplicate fan-out after old

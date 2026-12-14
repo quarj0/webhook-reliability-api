@@ -16,7 +16,6 @@ from apps.support.billing_context import usage_snapshot
 from apps.support.models import SupportActionApproval
 from apps.webhooks.models import Account, Endpoint, Event, Project, UsageMonthly
 from apps.webhooks.usage import current_period_start
-from tests.project_fixtures import grant_test_team
 
 
 @override_settings(
@@ -148,20 +147,7 @@ class SupportUserActionTests(TestCase):
             404,
         )
 
-    def test_support_cannot_provision_shopify_without_dashboard_validation(self):
-        body = self.body("source.create", {
-            "name": "Shopify fixture", "provider": "shopify", "routing": "rules",
-            "signing_secret": "fixture-only-shopify-signing-secret",
-            "default_destination": str(self.endpoint.pk),
-        })
-        response = self.post("preview", body)
-        self.assertEqual(response.status_code, 400, response.data)
-        self.assertIn("Set up Shopify in the Go dashboard.", str(response.data))
-        self.assertFalse(IncomingSource.objects.exists())
-        self.assertFalse(SupportActionApproval.objects.exists())
-
-    def test_paid_project_creation_scopes_workspace_and_requires_admin(self):
-        grant_test_team(self.account, self.project)
+    def test_first_project_creation_scopes_workspace_and_requires_admin(self):
         body = self.body(
             "project.create",
             {
@@ -171,6 +157,9 @@ class SupportUserActionTests(TestCase):
             },
             False,
         )
+        self.assertEqual(self.post("preview", body).status_code, 403)
+        self.project.is_active = False
+        self.project.save(update_fields=["is_active"])
         approved = self.approve(body)
         self.assertEqual(self.post("confirm", approved).status_code, 200)
         created = Project.objects.get(slug="first-support")
@@ -351,11 +340,13 @@ class SupportUserActionTests(TestCase):
         ))
 
     def test_invitation_preview_does_not_send_and_confirm_uses_existing_service(self):
-        grant_test_team(self.account, self.project)
         import uuid
         from types import SimpleNamespace
 
         body = self.body("team.invite", {"email": "new@example.test", "role": "developer"})
+        self.assertEqual(self.post("preview", body).status_code, 403)
+        self.sub.plan_code = "team"
+        self.sub.save(update_fields=["plan_code"])
         with patch(
             "apps.workspaces.api_views.send_invitation",
             return_value=SimpleNamespace(pk=uuid.uuid4()),
@@ -384,10 +375,8 @@ class SupportUserActionTests(TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 response = self.post("confirm", approved)
             self.assertEqual(response.status_code, 200, response.data)
-            window = FailureAlertRateWindow.objects.get(project=self.project)
-            self.assertTrue(window.test_reserved)
-            self.assertEqual(window.reserved_count, 1)
-            send.assert_called_once_with(str(self.project.pk), str(self.user.pk), window.pk)
+            counter = FailureAlertRateWindow.objects.get(project=self.project)
+            send.assert_called_once_with(str(self.project.pk), str(self.user.pk), counter.pk)
         self.member.role = "admin"
         self.member.save(update_fields=["role"])
         self.assertEqual(

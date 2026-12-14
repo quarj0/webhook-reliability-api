@@ -324,7 +324,7 @@ def control_token(request):
     if request.method == "GET":
         from apps.console.views import _select_project
 
-        project, membership, _ = _select_project(request, allow_empty=True)
+        project, membership, _ = _select_project(request)
         return render(
             request,
             "dashboard/control_token.html",

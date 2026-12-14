@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import { LegalSection, LegalShell } from "@/components/legal-shell";
 
-export const metadata: Metadata = {
-  title: "Billing and Refund Policy",
-  description:
-    "Prepaid Team and Flex pricing, usage measurement, payment verification, refunds, billing disputes and project isolation at Hookstride.",
-  alternates: { canonical: "/billing-policy" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Billing and Refund Policy",
+  "Read Hookstride’s billing and refund policy for Free, Team, and Flex, including how usage is counted and how payments and disputes are handled.",
+  "/billing-policy",
+);
 
 export default function BillingPolicyPage() {
   return (
@@ -28,39 +28,50 @@ export default function BillingPolicyPage() {
       <LegalSection title="1. Available plans">
         <ul>
           <li>
-            <strong>Free:</strong> a no-charge monthly allowance, currently
-            1,000 accepted events per calendar month, subject to fair-use and
-            eligibility controls.
+            <strong>Free:</strong> a no-charge event allowance per workspace,
+            resetting each calendar month.
           </li>
           <li>
-            <strong>Team:</strong> a prepaid 30-day access period with a
-            calendar-month event allowance, currently 100,000 accepted events
-            when the prepaid period is active.
+            <strong>Team:</strong> prepaid access for a 30-day period, with an
+            event allowance per workspace for each paid period.
           </li>
           <li>
-            <strong>Flex:</strong> prepaid blocks of event credits, currently
-            10,000 credits per bundle. Unused credits carry forward while your
-            eligible Flex account remains active and are consumed when a new
-            event is accepted or a replay is chargeable.
+            <strong>Flex:</strong> prepaid blocks of event credits shared
+            across projects in a workspace. Unused credits carry forward while
+            the workspace remains eligible and are used when a new event is
+            accepted or a replay is chargeable.
           </li>
         </ul>
         <p>
-          The published default prices are GHS 99 per Team period and GHS 30 per
-          Flex bundle. These are the standard catalog settings, not a substitute
-          for checking the actual amount shown by your project at checkout. Any
-          applicable taxes, processor charges or price changes will be displayed
-          before payment where required.
+          See{" "}
+          <Link href="/#pricing" className="underline">
+            Pricing
+          </Link>{" "}
+          for current plan offers, allowances, and features. Your workspace
+          entitlement determines which offers are available. Checkout shows
+          the final amount, currency, and terms before you pay. Any
+          applicable taxes, processor charges, or price changes are shown
+          before payment where required. Future offer changes do not alter
+          the terms of completed purchases.
         </p>
       </LegalSection>
       <LegalSection title="2. Prepaid access and renewal">
         <p>
-          Paid plans are prepaid. Hookstride does not currently charge automatic
-          recurring subscription renewals. A Team payment provides a 30-day
-          access period beginning after verified activation; its monthly event
-          allowance resets at the start of a calendar month during that period.
-          Flex credits are deducted from the available balance as events are
-          accepted. Team access may revert to a Free entitlement after expiry,
-          subject to the active plan configuration.
+          Paid plans are prepaid. Team provides one allowance for each paid
+          30-day period beginning after verified activation. Unused events expire
+          at the end of that period; calendar months do not reset Team usage.
+          An early verified renewal queues the next period without refilling the
+          current one. Flex credits carry forward until used while eligible.
+          Team access may revert to Free or an eligible Flex entitlement at expiry.
+        </p>
+        <p>
+          Team automatic renewal is optional and off by default. With explicit
+          consent and a reusable card authorization, Paystack may charge the
+          agreed settlement amount at the end of prepaid access for another 30
+          days. Cancel future renewals in Billing at any time; a charge already
+          in progress may still complete. A confirmed failure disables future
+          automatic attempts, and a price change requires new consent. Mobile
+          money and non-reusable cards require manual renewal.
         </p>
         <p>
           A pending checkout is not a successful payment. Billing status is
@@ -71,29 +82,33 @@ export default function BillingPolicyPage() {
       </LegalSection>
       <LegalSection title="3. What counts as a billable event?">
         <p>
-          Each newly accepted event consumes one applicable unit. An event
+          Each newly accepted event counts once toward the applicable allowance. An event
           rejected before acceptance does not create a successful submission.
           Retrying an already accepted webhook automatically is not counted as a
           new event. A repeated request with the same valid idempotency key and
           unchanged content returns the original event without consuming an
-          additional accepted-event unit.
+          additional event against your allowance.
         </p>
         <p>
-          A manual replay is a new processing action and may consume an
-          additional unit under the active plan. For the optional incoming
-          gateway, one distinct upstream notification is counted once even when
-          it routes to several destinations. Your project's usage view is the
-          reference for consumed units and remaining allowance.
+          A manual replay counts as one new event. Outbound fan-out counts
+          one event per destination and is rejected in full if the applicable
+          allowance is insufficient. For the incoming gateway, one distinct
+          accepted upstream notification is counted once, even if multiple or
+          no destinations match. The workspace allowance is shared across
+          projects; project usage views report the remaining workspace balance.
+          New intake stops when the applicable quota or credits are exhausted.
+          If both Team and eligible Flex entitlements are active, Team events
+          are used before Flex credits.
         </p>
       </LegalSection>
-      <LegalSection title="4. Billing is project-specific">
+      <LegalSection title="4. Workspace allowances and project payment records">
         <p>
-          Payments, usage, credits, entitlements and transaction history are
-          tied to the project for which a purchase was made. A payment for one
-          project cannot be verified as a purchase for another project.
-          Workspace owners are responsible for selecting the correct project
-          before checkout. Credits are not automatically transferable between
-          projects or accounts.
+          Payment records, verification and refunds remain tied to the purchasing
+          project. A payment for one project cannot be verified against another.
+          Active plan allowances and eligible Flex credit balances are
+          available across projects in the same workspace; credits are not
+          transferable to another workspace. Owners should select the correct
+          purchasing project before checkout.
         </p>
       </LegalSection>
       <LegalSection title="5. Payment processing">
@@ -192,13 +207,14 @@ export default function BillingPolicyPage() {
       </LegalSection>
       <LegalSection title="9. Taxes, currencies and pricing changes">
         <p>
-          USD and EUR prices may be shown as estimated equivalents of GHS prices. Checkout charges GHS for the published plans; your bank or card issuer sets the actual conversion rate and may add fees. Reference estimates do not lock an exchange rate. Prices at checkout are shown in the payment currency supported for the relevant
-          checkout, currently Ghanaian cedis for the standard catalog. Currency
-          conversion, foreign-exchange charges and card-issuer fees may be
-          applied by external providers. You are responsible for taxes
-          applicable to your organization, except those Hookstride must collect
-          or remit under law. Material changes to future plan prices do not
-          change a completed prepaid purchase.
+          Standard checkout charges are settled in Ghanaian cedis (GHS),
+          regardless of the currency shown on the pricing page. The GHS amount
+          at checkout is the amount Hookstride charges. Your bank or payment
+          provider may apply its own conversion rate and foreign exchange fees.
+          You are responsible for taxes applicable to your organization,
+          except those Hookstride must collect or remit under law. Material
+          changes to future plan prices do not change a completed prepaid
+          purchase.
         </p>
       </LegalSection>
       <LegalSection title="10. Service failure and expiry">

@@ -92,18 +92,15 @@ class DockerPostgresIsolationTests(TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("at least 16 characters", result.stderr)
 
-    def test_local_forwarding_opt_in_is_dev_only(self):
+    def test_local_forwarding_requires_explicit_opt_in_in_each_deployment(self):
         root = Path(__file__).resolve().parents[1]
+        staging = (root / "docker-compose.api-dev.yml").read_text()
         production = (root / "docker-compose.coolify.yml").read_text()
-        for filename in (
-            "docker-compose.api-dev.yml",
-            "docker-compose.coolify.staging.yml",
-            "docker-compose.coolify.staging.registry.yml",
-        ):
-            with self.subTest(compose=filename):
-                staging = (root / filename).read_text()
-                self.assertIn(
-                    'WEBHOOK_LOCAL_FORWARDING_ENABLED: "${WEBHOOK_LOCAL_FORWARDING_ENABLED:-0}"',
-                    staging,
-                )
-        self.assertNotIn("WEBHOOK_LOCAL_FORWARDING_ENABLED:", production)
+        self.assertIn(
+            'WEBHOOK_LOCAL_FORWARDING_ENABLED: "${WEBHOOK_LOCAL_FORWARDING_ENABLED:-0}"',
+            staging,
+        )
+        self.assertIn(
+            'WEBHOOK_LOCAL_FORWARDING_ENABLED: "${WEBHOOK_LOCAL_FORWARDING_ENABLED:-0}"',
+            production,
+        )

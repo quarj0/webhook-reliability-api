@@ -734,7 +734,21 @@ def test_shopify_default_route_conditions_are_project_and_role_scoped(staging_pr
     assert route.conditions == conditions
     assert route.condition_signature
     assert route.source_id == source.id and route.endpoint_id == endpoint.id
-    assert route.event_pattern == "*"
+    assert route.event_pattern == ""
+    assert route.condition_pattern == "*"
+    assert route.effective_event_pattern == "*"
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    from apps.controlplane.go_inbound_sync import seal_managed_sources
+
+    key = b"x" * 32
+    config = dict(seal_managed_sources(project.pk, key))[source.pk]
+    aad = f"hookstride:go-inbound:v1:{project.pk}:{source.pk}".encode("ascii")
+    payload = json.loads(AESGCM(key).decrypt(config[:12], config[12:], aad))
+    assert payload["routes"] == [
+        {"event_pattern": "*", "destination": str(endpoint.pk), "conditions": conditions},
+    ]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -828,7 +842,8 @@ def test_dashboard_managed_source_routes_only_through_go(
         ).status_code == 404
         settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = False
         unavailable = control.patch(route_url, {"conditions": conditions}, format="json")
-        assert unavailable.status_code == 400
+        assert unavailable.status_code == 403
+        assert unavailable.json()["conditions"]
         settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
         rule = control.patch(route_url, {"conditions": conditions}, format="json")
         assert rule.status_code == 200, rule.json()

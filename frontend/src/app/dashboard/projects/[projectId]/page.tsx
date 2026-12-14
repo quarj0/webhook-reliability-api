@@ -1,22 +1,29 @@
 import Link from "next/link";
+import { Activity, ArrowUpRight } from "lucide-react";
 import { notFound, redirect } from "next/navigation";
+import { Suspense } from "react";
 
-import { readDeliveryMetrics } from "@/lib/delivery-metrics";
-import { KeyManager } from "@/components/key-manager";
-import { DestinationManager } from "@/components/destination-manager";
+import {
+  readDeliveryMetrics,
+  type DeliveryMetrics,
+} from "@/lib/delivery-metrics";
+import { FirstWebhook } from "@/components/first-webhook";
 import { DeliveryOverview } from "@/components/delivery-overview";
+import { DashboardUnavailable } from "@/components/dashboard-unavailable";
 import { ProjectIdentifier } from "@/components/project-identifier";
-import { docsApiBaseUrl } from "@/lib/docs-api-base";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
+import { readProjectOverview } from "@/lib/project-overview-read";
+import { isTransientDashboardStatus } from "@/lib/dashboard-read-retry";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type {
-  ApiKey,
   DeliveryEvent,
-  Destination,
   PageResult,
   Project,
   Usage,
 } from "@/lib/types";
+
+export const metadata = { title: "Overview" };
 
 export default async function ProjectPage({
   params,
@@ -28,210 +35,137 @@ export default async function ProjectPage({
   const token = await sessionToken();
   if (!token) redirect("/login");
   const root = "/control/v1/projects/" + projectId + "/";
-  const responses = await Promise.all([
-    djangoFetch(root, {}, token),
-    djangoFetch(root + "usage/", {}, token),
-    djangoFetch(root + "api-keys/", {}, token),
-  ]);
-  if (responses[0].status === 404) notFound();
-  if (responses.some((r) => r.status === 401)) redirect("/login");
-  if (responses.some((r) => !r.ok)) {
-    return (
-      <p role="alert" className="error">
-        The project could not be loaded from the backend.
-      </p>
+  const response = readProjectOverview<Project>(
+    signal => djangoFetch(root, { signal }, token), result => result.json(),
+  );
+  const optional = async <T,>(
+    path: string,
+    parse: (result: Response) => Promise<T>,
+  ): Promise<T | null> => {
+    const result = await boundedBackendRead(
+      signal => djangoFetch(root + path, { signal }, token), parse,
     );
+    return result?.data ?? null;
+  };
+  const usage = optional<Usage>("usage/", (result) => result.json());
+  const events = optional<PageResult<DeliveryEvent>>(
+    "events/?page_size=6",
+    (result) => result.json(),
+  );
+  const metrics = optional("delivery-metrics/?days=1", readDeliveryMetrics);
+  const projectResponse = await response;
+  if (projectResponse?.status === 404) notFound();
+  if (projectResponse?.status === 401) redirect("/login");
+  if (projectResponse?.status === 403)
+    return <p role="alert" className="error">You don’t have access to this project.</p>;
+  if (!projectResponse?.ok || !projectResponse.data) {
+    return <DashboardUnavailable scope="project"
+      transient={!projectResponse || isTransientDashboardStatus(projectResponse.status)} />;
   }
-  const [project, usage, keys] = await Promise.all([
-    responses[0].json() as Promise<Project>,
-    responses[1].json() as Promise<Usage>,
-    responses[2].json() as Promise<ApiKey[]>,
-  ]);
-  // Same recent-delivery panel as the Django production dashboard. Failure of
-  // optional activity retrieval must not hide usable project credentials.
-  const [activityResponse, destinationResponse, apiOrigin, metricsResponse] = await Promise.all([
-    djangoFetch(root + "events/?page=1", {}, token).catch(() => null),
-    djangoFetch(root + "destinations/", {}, token).catch(() => null),
-    docsApiBaseUrl(),
-    djangoFetch(root + "delivery-metrics/?days=1", {}, token).catch(() => null),
-  ]);
-  const activity: DeliveryEvent[] = activityResponse?.ok
-    ? (
-        (await activityResponse.json()) as PageResult<DeliveryEvent>
-      ).results.slice(0, 6)
-    : [];
-  const destinations: Destination[] = destinationResponse?.ok
-    ? ((await destinationResponse.json()) as PageResult<Destination>).results
-    : [];
-  const canManageDestinations = ["owner", "admin", "developer"].includes(
+  const project = projectResponse.data;
+  const canManageKeys = ["owner", "admin", "developer"].includes(
     project.role ?? "",
   );
-  const sampleDestination = destinations.find((item) => item.is_active);
-  const integrationCode = sampleDestination
-    ? [
-        "curl -X POST '" + apiOrigin + "/api/v1/events/' \\",
-        '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\',
-        '  -H "Content-Type: application/json" \\',
-        '  -H "Idempotency-Key: task-T-104-updated" \\',
-        '  -d \'{"endpoint":"' +
-          sampleDestination.id +
-          '","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}\'',
-      ].join("\n")
-    : "";
-  return (
-    <div>
-      <section className="console-hero">
-        <div>
-          <span className="hero-eyebrow">
-            YOUR WORKSPACE · {project.account_name}
-          </span>
-          <h1>
-            {project.name}
-            <span>.</span>
-          </h1>
-          <p>
-            {project.slug} · {project.role || "Member"}
-          </p>
-          <ProjectIdentifier id={project.id} name={project.name} className="mt-2" />
-        </div>
-        <div className="hero-side">
-          <span className="pill">
-            <i /> {project.is_active ? "Active project" : "Inactive project"}
-          </span>
-          <Link className="step-link" href="/dashboard">
-            Switch project ↗
-          </Link>
-        </div>
-      </section>
-      <nav className="console-project-nav" aria-label="Project sections">
-        <Link href={"/dashboard/projects/" + projectId + "/destinations"}>
-          Destinations ↗
-        </Link>
-        <Link href={"/dashboard/projects/" + projectId + "/events"}>
-          Activity ↗
-        </Link>
-        <Link href={"/dashboard/projects/" + projectId + "/incoming"}>
-          Incoming webhooks ↗
-        </Link>
-        {["owner", "admin"].includes(project.role ?? "") && (
-          <Link href={"/dashboard/projects/" + projectId + "/team"}>
-            Team ↗
-          </Link>
-        )}
-        {project.role === "owner" && (
-          <Link href={"/dashboard/projects/" + projectId + "/alerts"}>
-            Failure alerts ↗
-          </Link>
-        )}
-        {project.role === "owner" && (
-          <Link href={"/dashboard/projects/" + projectId + "/billing"}>
-            Billing ↗
-          </Link>
-        )}
-      </nav>
-      {activityResponse?.ok && activity.length === 0 && (
-        <p className="muted">
-          New project? Start by{" "}
-          <Link href={"/dashboard/projects/" + projectId + "/destinations"}>
-            adding a receiving endpoint
-          </Link>
-          . Next,{" "}
-          <Link href="/docs#send-events">send an event from your backend</Link>.
-          If inbound routing is enabled for your deployment, you can also{" "}
-          <Link href={"/dashboard/projects/" + projectId + "/incoming"}>
-            connect a webhook provider
-          </Link>.
-          Your first delivery will appear in Activity.
-        </p>
-      )}
-      <section
-        className="dashboard-two-col"
-        aria-label="Project integration management"
-      >
-        <div id="destinations" className="dashboard-destinations">
-          {destinationResponse?.ok ? (
-            <DestinationManager
-              projectId={projectId}
-              initial={destinations}
-              canManage={canManageDestinations}
-            />
-          ) : (
-            <p className="error" role="alert">
-              Destinations could not be loaded.{" "}
-              <Link href={"/dashboard/projects/" + projectId + "/destinations"}>
-                Try again →
-              </Link>
-            </p>
-          )}
-        </div>
-        <KeyManager
-          projectId={projectId}
-          initialKeys={keys}
-          canManage={canManageDestinations}
-        />
-      </section>
-      <section className="integration-card" id="integration">
-        <div className="integration-head">
-          <div>
-            <span className="kicker">INTEGRATION</span>
-            <h2>Send a test event</h2>
-          </div>
-        </div>
-        {integrationCode ? (
-          <>
-            <div className="example-window">
-              <div className="code-topline">
-                <span>
-                  <i />
-                  <i />
-                  <i /> TERMINAL / CURL
-                </span>
-                <button
-                  type="button"
-                  className="copy-code"
-                  data-hs-copy="integration-code"
-                >
-                  Copy code
-                </button>
-              </div>
-              <pre id="integration-code">
-                <code>{integrationCode}</code>
-              </pre>
-            </div>
-            <p className="code-caption">
-              Set <code>HOOKSTRIDE_API_KEY</code> in your backend environment.
-            </p>
-          </>
-        ) : (
-          <div className="empty-code">
-            Add an active destination and your example request will appear here.
-          </div>
-        )}
-      </section>
-      <section className="connections-section" id="connections">
-        <div className="section-line">
-          <div>
-            <span className="kicker">INBOUND GATEWAY</span>
-            <h2>Incoming webhooks</h2>
-          </div>
-        </div>
 
-        <Link
-          className="workspace-button workspace-button-alt"
-          href={"/dashboard/projects/" + projectId + "/incoming"}
-        >
-          Manage incoming connections ↗
-        </Link>
-      </section>
-      <DeliveryOverview
-        key={projectId}
-        projectId={projectId}
-        initialUsage={usage}
-        initialEvents={activity}
-        initialMetrics={await readDeliveryMetrics(metricsResponse)}
-        monthlyEventQuota={project.monthly_event_quota}
-        planCode={project.subscription?.plan_code}
-      />
+  return (
+    <div className="project-overview">
+      <header className="hs-project-header">
+        <div>
+          <div className="hs-project-title">
+            <h1>{project.name}</h1>
+            <span className="hs-project-state" data-active={project.is_active}>
+              <i aria-hidden="true" />
+              {project.is_active ? "Active" : "Inactive"}
+            </span>
+          </div>
+          <p>
+            {project.account_name} · {project.slug} ·{" "}
+            {(project.role || "member").replace(/^./, (letter) =>
+              letter.toUpperCase(),
+            )}
+          </p>
+          <ProjectIdentifier id={project.id} name={project.name} />
+        </div>
+        <div className="hs-project-actions">
+          <Link className="hs-console-action" href={"/dashboard/projects/" + projectId + "/destinations"}>
+            <ArrowUpRight size={16} aria-hidden="true" /> Destinations
+          </Link>
+          <Link className="hs-console-action hs-console-action-primary" href={"/dashboard/projects/" + projectId + "/events"}>
+            <Activity size={16} aria-hidden="true" /> Delivery logs
+          </Link>
+        </div>
+      </header>
+      {project.is_active && canManageKeys && (
+        <Suspense fallback={null}>
+          <FirstWebhookIfEmpty projectId={projectId} events={events} />
+        </Suspense>
+      )}
+      <Suspense
+        fallback={
+          <p className="workspace-muted" role="status">
+            Loading delivery overview…
+          </p>
+        }
+      >
+        <ProjectDeliverySummary
+          project={project}
+          usage={usage}
+          events={events}
+          metrics={metrics}
+        />
+      </Suspense>
+      <div id="keys"><Link className="text-link" href={"/dashboard/projects/" + projectId + "/settings?tab=keys"}>Manage API keys in project settings →</Link></div>
     </div>
   );
 }
+
+async function FirstWebhookIfEmpty({ projectId, events }: {
+  projectId: string;
+  events: Promise<PageResult<DeliveryEvent> | null>;
+}) {
+  const activity = await events;
+  return activity?.count === 0 && Array.isArray(activity.results) && activity.results.length === 0
+    ? <FirstWebhook projectId={projectId} />
+    : null;
+}
+
+async function ProjectDeliverySummary({
+  project,
+  usage,
+  events,
+  metrics,
+}: {
+  project: Project;
+  usage: Promise<Usage | null>;
+  events: Promise<PageResult<DeliveryEvent> | null>;
+  metrics: Promise<DeliveryMetrics | null>;
+}) {
+  const [snapshot, activityPage, deliveryMetrics] = await Promise.all([
+    usage,
+    events,
+    metrics,
+  ]);
+  if (!snapshot?.current)
+    return (
+      <p role="alert" className="error">
+        Delivery usage is unavailable.
+      </p>
+    );
+  const activity = Array.isArray(activityPage?.results)
+    ? activityPage.results.slice(0, 6)
+    : [];
+  const projectId = project.id;
+  return (
+    <DeliveryOverview
+      key={projectId}
+      projectId={projectId}
+      initialUsage={snapshot}
+      initialEvents={activity}
+      initialRefreshFailed={!activityPage}
+      initialMetrics={deliveryMetrics}
+      monthlyEventQuota={project.monthly_event_quota}
+      planCode={project.subscription?.plan_code}
+    />
+  );
+}
+

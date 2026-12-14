@@ -1,0 +1,322 @@
+"""Exact Docker peer preparation and lifecycle primitives.
+
+Production uses only the local Unix socket. A separate disposable rehearsal
+may inject its own socket and project. Secrets stay in memory, never argv or
+logs. No production entrypoint is provided by this module.
+"""
+import copy
+import http.client
+import json
+import os
+import re
+import socket
+import stat
+import subprocess
+import time
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+from production_full_stack_drain import graceful_stop, require_stopped_peer
+
+MAX_RESPONSE = 8 * 1024 * 1024
+ID = re.compile(r"[0-9a-f]{64}")
+NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
+MANAGED = "io.hookstride.full-stack-rollout"
+ROLES = frozenset({"worker", "beat", "delivery-recovery"})
+TERM_PROBE = (
+    "from pathlib import Path; "
+    "fields=dict(line.split(\":\",1) for line in "
+    "Path(\"/proc/1/status\").read_text().splitlines() if \":\" in line); "
+    "raise SystemExit(not (int(fields[\"SigCgt\"],16)&(1<<14)) "
+    "or bool(int(fields[\"SigIgn\"],16)&(1<<14)))"
+)
+
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+class UnixConnection(http.client.HTTPConnection):
+    def __init__(self, path, timeout=30):
+        super().__init__("localhost", timeout=timeout)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
+
+
+def _restart(obj):
+    return obj["HostConfig"]["RestartPolicy"]
+
+
+def _host_config(obj):
+    cfg = copy.deepcopy(obj["HostConfig"])
+    cfg.pop("RestartPolicy", None)
+    cfg["OomKillDisable"] = cfg.get("OomKillDisable") or False
+    return cfg
+
+
+def _environment(entries):
+    pairs = [entry.partition("=") for entry in entries]
+    require(all(sep and key and "\n" not in value and "\r" not in value
+                for key, sep, value in pairs), "Invalid cloned environment")
+    result = {key: value for key, _, value in pairs}
+    require(len(result) == len(pairs), "Duplicate environment key")
+    return result
+
+
+def _config(obj):
+    cfg = copy.deepcopy(obj["Config"])
+    for key in ("Hostname", "Image", "Labels"):
+        cfg.pop(key, None)
+    cfg["Env"] = _environment(cfg["Env"])
+    return cfg
+
+
+def _labels(old, revision):
+    labels = dict(old["Config"]["Labels"])
+    labels.update({"traefik.enable": "false", MANAGED: "true",
+                   "org.opencontainers.image.revision": revision,
+                   "org.opencontainers.image.source":
+                       "https://github.com/quarj0/webhook-reliability-api"})
+    return labels
+
+
+def _endpoints(obj):
+    result = {}
+    for name, endpoint in obj["NetworkSettings"]["Networks"].items():
+        require(NAME.fullmatch(name), "Unexpected network name")
+        require(not endpoint.get("Links") and not endpoint.get("DriverOpts"),
+                "Unsupported endpoint configuration")
+        # The allocated address is not an IPAM request. Keep only explicitly
+        # requested IPs, aliases and gateway priority, not runtime endpoint IDs.
+        cfg = {key: copy.deepcopy(endpoint[key])
+               for key in ("IPAMConfig", "Aliases", "GwPriority")
+               if endpoint.get(key) is not None}
+        result[name] = cfg
+    require(bool(result), "Missing configured networks")
+    return result
+
+
+def _mounts(obj):
+    return sorted(
+        (m["Type"], m["Source"], m["Destination"], m["RW"], m.get("Propagation"))
+        for m in obj["Mounts"]
+    )
+
+
+def clone_request(old, image, revision):
+    """Return a private Engine create payload with restart disabled."""
+    hc = copy.deepcopy(old["HostConfig"])
+    require(
+        hc.get("Privileged") is False and hc.get("PortBindings") in (None, {})
+        and hc.get("NetworkMode") not in ("host", "none")
+        and not hc.get("PidMode") and hc.get("IpcMode") != "host"
+        and not any(hc.get(key) for key in ("VolumesFrom", "Links", "ContainerIDFile")),
+        "Unsupported original runtime profile",
+    )
+    require(_restart(old)["Name"] in ("no", "unless-stopped"),
+            "Unsupported original restart policy")
+    hc["RestartPolicy"] = {"Name": "no", "MaximumRetryCount": 0}
+    cfg = copy.deepcopy(old["Config"])
+    cfg.pop("Hostname", None)
+    cfg["Image"] = image
+    cfg["Labels"] = _labels(old, revision)
+    endpoints = _endpoints(old)
+    require(hc["NetworkMode"] in endpoints, "Primary network is not a named endpoint")
+    return {**cfg, "HostConfig": hc, "NetworkingConfig": {"EndpointsConfig": endpoints}}
+
+
+def verify_peer(old, new, image_id, revision):
+    """Require parity, excluding only identity and deliberate restart fencing."""
+    require(
+        old["Id"] != new["Id"] and new["Image"] == image_id
+        and new["Config"]["Labels"] == _labels(old, revision)
+        and _config(old) == _config(new)
+        and _host_config(old) == _host_config(new)
+        and _mounts(old) == _mounts(new)
+        and _endpoints(old) == _endpoints(new),
+        "Prepared peer runtime differs from original",
+    )
+
+
+class DockerEngine:
+    def __init__(self, project, *, socket_path="/var/run/docker.sock", signal_dir=None):
+        require(NAME.fullmatch(project), "Invalid project identity")
+        self.project = project
+        self.socket_path = socket_path
+        self.signal_dir = Path(signal_dir) if signal_dir is not None else None
+
+    def request(self, method, path, payload=None, expected=(200,)):
+        conn = UnixConnection(self.socket_path)
+        try:
+            body = json.dumps(payload).encode() if payload is not None else None
+            conn.request(method, path, body=body,
+                         headers={"Content-Type": "application/json"} if body else {})
+            with conn.getresponse() as response:
+                data = response.read(MAX_RESPONSE + 1)
+                require(response.status in expected and len(data) <= MAX_RESPONSE,
+                        "Docker Engine request refused")
+                return json.loads(data) if data else None
+        finally:
+            conn.close()
+
+    def inspect(self, identity):
+        require(ID.fullmatch(identity) or NAME.fullmatch(identity), "Invalid container identity")
+        return self.request("GET", "/containers/" + quote(identity, safe="") + "/json")
+
+    def image(self, image):
+        return self.request("GET", "/images/" + quote(image, safe="") + "/json")
+
+    def network(self, name):
+        require(NAME.fullmatch(name), "Invalid network identity")
+        return self.request("GET", "/networks/" + quote(name, safe=""))
+
+    def containers(self, role, *, running=True):
+        require(role in ROLES, "Unknown service")
+        filters = {"label": ["com.docker.compose.project=" + self.project,
+                             "com.docker.compose.service=" + role]}
+        query = urlencode({"all": "0" if running else "1", "filters": json.dumps(filters)})
+        return self.request("GET", "/containers/json?" + query)
+
+    def create_peer(self, role, old, image, image_id, revision):
+        require(role in ROLES and re.fullmatch(r"[0-9a-f]{40}", revision),
+                "Invalid candidate identity")
+        name = "hookstride-prod-managed-" + role + "-" + revision[:7]
+        matches = [item for item in self.containers(role, running=False)
+                   if "/" + name in item["Names"]]
+        require(len(matches) <= 1, "Ambiguous prepared peer")
+        if matches:
+            peer = self.inspect(matches[0]["Id"])
+        else:
+            payload = clone_request(old, image, revision)
+            result = self.request("POST", "/containers/create?" + urlencode({"name": name}),
+                                  payload, expected=(201,))
+            peer = self.inspect(result["Id"])
+        verify_peer(old, peer, image_id, revision)
+        require(peer["State"]["Status"] == "created" and _restart(peer)["Name"] == "no",
+                "Prepared peer must not have started")
+        return peer["Id"]
+
+    def set_restart_policy(self, identity, policy):
+        require(ID.fullmatch(identity) and policy in ("no", "unless-stopped"),
+                "Invalid restart policy request")
+        self.request("POST", "/containers/" + identity + "/update",
+                     {"RestartPolicy": {"Name": policy, "MaximumRetryCount": 0}})
+
+    def signal_term(self, identity):
+        # Persist the intent before TERM. If interrupted between the marker
+        # and signal, recovery polls rather than sending a second signal.
+        require(ID.fullmatch(identity) and self.signal_dir is not None,
+                "Drain requires a durable signal directory")
+        directory = self.signal_dir
+        info = directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+                and not info.st_mode & 0o077 and directory.resolve() == directory.absolute(),
+                "Untrusted signal directory")
+        marker = directory / identity
+        try:
+            fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            existing = marker.lstat()
+            require(stat.S_ISREG(existing.st_mode) and existing.st_uid == os.geteuid()
+                    and existing.st_nlink == 1 and not existing.st_mode & 0o077,
+                    "Untrusted drain marker")
+            return
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(b"TERM\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        self.request("POST", "/containers/" + identity + "/kill?signal=SIGTERM",
+                     expected=(204,))
+
+    def start(self, role, identity, peer):
+        require(ID.fullmatch(identity) and ID.fullmatch(peer) and identity != peer,
+                "Invalid start identities")
+        require_stopped_peer(self, role, peer)
+        running = self.containers(role)
+        require(all(item["Id"] == identity for item in running),
+                "Another service consumer is running")
+        obj = self.inspect(identity)
+        require(obj["Id"] == identity and obj["Config"]["Labels"].get(
+            "com.docker.compose.project") == self.project
+            and obj["Config"]["Labels"].get("com.docker.compose.service") == role,
+            "Service identity changed")
+        if obj["State"]["Running"]:
+            # A running process with an unresolved TERM intent must never be
+            # adopted, even if an outside writer changed its restart policy.
+            if self.signal_dir is not None:
+                require(not os.path.lexists(self.signal_dir / identity),
+                        "Previously signalled service still running")
+            return
+        require_stopped_peer(self, role, identity)
+        # The exact previous process is proven cleanly exited and fenced.
+        # Retire its TERM intent durably BEFORE issuing start. A crash before
+        # start leaves a stopped peer; a crash after start leaves a new
+        # generation with no stale marker and restart policy still disabled.
+        self.retire_term_intent(identity)
+        self.request("POST", "/containers/" + identity + "/start", expected=(204,))
+
+    def retire_term_intent(self, identity):
+        """Called only under the writer lease after a clean stopped-peer check."""
+        require(ID.fullmatch(identity) and self.signal_dir is not None,
+                "Start requires a durable signal directory")
+        directory = self.signal_dir
+        info = directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+                and not info.st_mode & 0o077 and directory.resolve() == directory.absolute(),
+                "Untrusted signal directory")
+        marker = directory / identity
+        try:
+            info = marker.lstat()
+        except FileNotFoundError:
+            # A previous start attempt may have already retired the marker.
+            pass
+        else:
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                    and info.st_nlink == 1 and not info.st_mode & 0o077,
+                    "Untrusted drain marker")
+            marker.unlink()
+        # Sync even if absent: a previous invocation may have crashed between
+        # unlink and fsync. Never start until that deletion is durable.
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def term_ready(self, identity):
+        require(ID.fullmatch(identity), "Invalid drain identity")
+        result = subprocess.run(
+            ["docker", "--host", "unix://" + self.socket_path, "exec", identity,
+             "python", "-B", "-c", TERM_PROBE],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": os.environ.get("HOME", "/root")},
+        )
+        return result.returncode == 0
+
+    def stop(self, role, identity):
+        require(role in ROLES and ID.fullmatch(identity), "Invalid drain target")
+        obj = self.inspect(identity)
+        marker = self.signal_dir / identity if self.signal_dir is not None else None
+        if obj["State"]["Running"] and (marker is None or not marker.exists()):
+            # PID 1 ignores an unhandled TERM. Do not fence or send a signal
+            # until the application has installed its own graceful handler.
+            deadline = time.monotonic() + 30
+            while not self.term_ready(identity):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Graceful shutdown handler unavailable: " + role)
+                time.sleep(1)
+        try:
+            graceful_stop(self, role, identity)
+        except (ValueError, RuntimeError, TimeoutError) as exc:
+            raise type(exc)(role + ": " + str(exc)) from None
