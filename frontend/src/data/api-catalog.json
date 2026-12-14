@@ -21,7 +21,7 @@
     {
       "group": "control",
       "method": "POST",
-      "path": "/control/v1/auth/email/start/",
+      "path": "/control/v2/auth/email/start/",
       "title": "Request an email sign-in code",
       "description": "Send a single-use, 10-minute code. Optionally set a workspace name when registering; passwords are not supported.",
       "auth": "none",
@@ -38,7 +38,7 @@
     {
       "group": "control",
       "method": "POST",
-      "path": "/control/v1/auth/email/verify/",
+      "path": "/control/v2/auth/email/verify/",
       "title": "Verify a one-time email code",
       "description": "Complete email verification. Privileged members must additionally complete MFA; the Next.js flow receives a 202 challenge, never a privileged token from email verification alone.",
       "auth": "none",
@@ -57,7 +57,7 @@
     {
       "group": "control",
       "method": "POST",
-      "path": "/control/v1/auth/google/verify/",
+      "path": "/control/v2/auth/google/verify/",
       "title": "Verify a Google sign-in identity token",
       "description": "Verify a Google OIDC ID token using Google's JWKS and the configured client audience and one-time nonce. Privileged users receive an MFA challenge instead of a bearer token.",
       "auth": "none",
@@ -76,7 +76,7 @@
     {
       "group": "control",
       "method": "POST",
-      "path": "/control/v1/auth/logout/",
+      "path": "/control/v2/auth/logout/",
       "title": "Sign out",
       "description": "Revoke the current control token. Returns no response body.",
       "auth": "control",
@@ -87,7 +87,7 @@
     {
       "group": "control",
       "method": "GET",
-      "path": "/control/v1/me/",
+      "path": "/control/v2/me/",
       "title": "Your profile",
       "description": "Retrieve the authenticated user and their account memberships.",
       "auth": "control",
@@ -109,7 +109,7 @@
     {
       "group": "control",
       "method": "GET",
-      "path": "/control/v1/projects/",
+      "path": "/control/v2/projects/",
       "title": "List projects",
       "description": "List projects accessible to your account.",
       "auth": "control",
@@ -127,7 +127,7 @@
     {
       "group": "control",
       "method": "POST",
-      "path": "/control/v1/projects/",
+      "path": "/control/v2/projects/",
       "title": "Create project",
       "description": "Create an additional project within an account where you have admin access.",
       "auth": "control",
@@ -147,7 +147,7 @@
     {
       "group": "control",
       "method": "GET",
-      "path": "/control/v1/projects/{project_id}/",
+      "path": "/control/v2/projects/{project_id}/",
       "title": "Project details",
       "description": "Read the project configuration and subscription summary.",
       "auth": "control",
@@ -166,7 +166,7 @@
     {
       "group": "control",
       "method": "GET",
-      "path": "/control/v1/projects/{project_id}/usage/",
+      "path": "/control/v2/projects/{project_id}/usage/",
       "title": "Project usage history",
       "description": "Return calendar-month project activity and subscription details. On the Django control plane, allowance reports the effective workspace entitlement and current remaining units or Flex credits; Team prepaid periods are reported separately when applicable. Historical rows contain historical activity counters; allowance fields always describe the current live entitlement, not a reconstructed historical balance.",
       "auth": "control",
@@ -200,7 +200,7 @@
     {
       "group": "control",
       "method": "GET",
-      "path": "/control/v1/projects/{project_id}/subscription/",
+      "path": "/control/v2/projects/{project_id}/subscription/",
       "title": "Subscription details",
       "description": "Read the project's current subscription status.",
       "auth": "control",
@@ -215,7 +215,7 @@
     {
       "group": "control",
       "method": "GET",
-      "path": "/control/v1/projects/{project_id}/billing/",
+      "path": "/control/v2/projects/{project_id}/billing/",
       "title": "Project billing overview",
       "description": "Owner-only. Read the effective workspace offers, payment and refund records, access expiry and renewal status. The example uses compatibility defaults, not a checkout quote. Read plans from this response before displaying prices or starting checkout. Automatic renewal availability depends on backend configuration.",
       "auth": "control",
@@ -250,7 +250,7 @@
     {
       "group": "control",
       "method": "POST",
-      "path": "/control/v1/projects/{project_id}/billing/checkout/",
+      "path": "/control/v2/projects/{project_id}/billing/checkout/",
       "title": "Start prepaid checkout",
       "description": "Owner-only. Use team or flex; auto_renew defaults to false and is accepted only for Team when available. Explicitly obtain consent for the exact settlement amount every 30 days before requesting enrollment. Complete hosted Paystack checkout; no entitlement is granted until verification.",
       "auth": "control",
@@ -267,7 +267,7 @@
     {
       "group": "control",
       "method": "POST",
-      "path": "/control/v1/projects/{project_id}/billing/verify/",
+      "path": "/control/v2/projects/{project_id}/billing/verify/",
       "title": "Verify project payment",
       "description": "Owner-only. Verify the original project payment reference. Success is applied idempotently; pending, abandoned or failed payments do not activate access.",
       "auth": "control",
@@ -282,7 +282,7 @@
     {
       "group": "control",
       "method": "DELETE",
-      "path": "/control/v1/projects/{project_id}/billing/renewal/",
+      "path": "/control/v2/projects/{project_id}/billing/renewal/",
       "title": "Cancel automatic renewal",
       "description": "Owner-only. Disable future automatic charges and pending enrollment. Existing prepaid access remains; a payment already reserved may still complete.",
       "auth": "control",
@@ -296,7 +296,7 @@
     {
       "group": "control",
       "method": "GET",
-      "path": "/control/v1/projects/{project_id}/api-keys/",
+      "path": "/control/v2/projects/{project_id}/api-keys/",
       "title": "List API keys",
       "description": "List masked keys for a project. The raw secret is never returned again.",
       "auth": "control",
@@ -314,7 +314,7 @@
     {
       "group": "control",
       "method": "POST",
-      "path": "/control/v1/projects/{project_id}/api-keys/",
+      "path": "/control/v2/projects/{project_id}/api-keys/",
       "title": "Issue API key",
       "description": "Create a project-scoped key. Store the raw key securely: it is shown only at issuance.",
       "auth": "control",
@@ -334,7 +334,7 @@
     {
       "group": "control",
       "method": "DELETE",
-      "path": "/control/v1/projects/{project_id}/api-keys/{key_id}/",
+      "path": "/control/v2/projects/{project_id}/api-keys/{key_id}/",
       "title": "Revoke API key",
       "description": "Immediately revoke a key. Revoked credentials cannot access the data API.",
       "auth": "control",
@@ -975,9 +975,9 @@
     {
       "group": "control",
       "method": "POST",
-      "path": "/control/v1/projects/{project_id}/incoming/routes/",
+      "path": "/control/v2/projects/{project_id}/incoming/routes/",
       "title": "Create an incoming routing rule",
-      "description": "Developer or higher. Before submitting this example, GET /control/v1/projects/{project_id}/incoming/sources/ and verify the selected source explicitly returns advanced_conditions: true. If missing or false, do not submit conditions: older servers may ignore them. Confirm the response contains the exact saved condition set before sending events. Source and active destination must belong to the project. Supports all/any, 1–5 rules, eq typed scalar or exists. Invalid, unsupported or duplicate rules return 400.",
+      "description": "Developer or higher. Before submitting this example, GET /control/v2/projects/{project_id}/incoming/sources/ and verify the selected source explicitly returns advanced_conditions: true. If missing or false, do not submit conditions: older servers may ignore them. Confirm the response contains the exact saved condition set before sending events. Source and active destination must belong to the project. Supports all/any, 1–5 rules, eq typed scalar or exists. Invalid, unsupported or duplicate rules return 400.",
       "auth": "control",
       "body": {
         "source": "SOURCE_UUID",
@@ -1020,7 +1020,7 @@
     {
       "group": "control",
       "method": "GET",
-      "path": "/control/v1/projects/{project_id}/delivery-preview/",
+      "path": "/control/v2/projects/{project_id}/delivery-preview/",
       "title": "Check payload preview availability",
       "description": "Developer or higher. Returns available: true for supported projects. A 404 means the feature or project is unavailable; do not attempt preview for unsupported projects.",
       "auth": "control",
@@ -1033,9 +1033,9 @@
     {
       "group": "control",
       "method": "POST",
-      "path": "/control/v1/projects/{project_id}/delivery-preview/",
+      "path": "/control/v2/projects/{project_id}/delivery-preview/",
       "title": "Preview a destination payload",
-      "description": "First call GET /control/v1/projects/{project_id}/delivery-preview/ and require available: true. If unavailable or missing, do not submit a preview. Developer or higher. Dry run only: no delivery, configuration save, event creation or quota debit. Use synthetic JSON; request limit 24 KiB, sample payload limit 16 KiB (or lower project/system limit), output limit 64 KiB. Choose envelope, raw or mapped; nonmapped formats require an empty field_map. Invalid data returns 400, oversized request 413, unavailable project or runtime 404.",
+      "description": "First call GET /control/v2/projects/{project_id}/delivery-preview/ and require available: true. If unavailable or missing, do not submit a preview. Developer or higher. Dry run only: no delivery, configuration save, event creation or quota debit. Use synthetic JSON; request limit 24 KiB, sample payload limit 16 KiB (or lower project/system limit), output limit 64 KiB. Choose envelope, raw or mapped; nonmapped formats require an empty field_map. Invalid data returns 400, oversized request 413, unavailable project or runtime 404.",
       "auth": "control",
       "body": {
         "payload_format": "mapped",
@@ -1063,7 +1063,7 @@
     {
       "group": "control",
       "method": "GET",
-      "path": "/control/v1/projects/{project_id}/incoming/sources/",
+      "path": "/control/v2/projects/{project_id}/incoming/sources/",
       "title": "Check incoming source capabilities",
       "description": "List project-owned incoming sources and routing capabilities. Advanced conditions may be used only when the selected source explicitly advertises advanced_conditions: true. Absence or false means unsupported. Do not infer availability from provider name or an older deployment.",
       "auth": "control",
