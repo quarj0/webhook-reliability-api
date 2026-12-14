@@ -118,13 +118,20 @@ func main() {
 		log.Fatal(err)
 	}
 	pilot := os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID")
+	workerProjects := os.Getenv("HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS")
+	fleet, err := fleetDeliveryMode(os.Getenv("HOOKSTRIDE_GO_DELIVERY_FLEET_MODE"), pilot, workerProjects)
+	if err != nil {
+		log.Fatal(err)
+	}
+	publicV2 := os.Getenv("HOOKSTRIDE_GO_PUBLIC_V2_ENABLED") == "1"
 	managedKey := os.Getenv("HOOKSTRIDE_GO_INBOUND_CONFIG_KEY")
-	idleSelection := os.Getenv("HOOKSTRIDE_GO_ALLOW_IDLE_WORKER") == "1" &&
-		pilot == "" && os.Getenv("HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS") == ""
+	idleSelection := !fleet && os.Getenv("HOOKSTRIDE_GO_ALLOW_IDLE_WORKER") == "1" &&
+		pilot == "" && workerProjects == ""
 	if idleSelection {
 		managedKey = ""
 	}
-	managedSources, err := configureManagedInbound(ingressReader, pilot, managedKey)
+	managedSources, err := configureRuntimeManagedInbound(ingressReader, pilot, managedKey,
+		fleet, publicV2, os.Args[1] == "serve-public-ingress", len(sources) > 0)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -162,7 +169,7 @@ func main() {
 			publicManagedIngress: os.Args[1] == "serve-public-ingress",
 			previewAuthorization: previewAuthorization,
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
-			publicV2API:          os.Getenv("HOOKSTRIDE_GO_PUBLIC_V2_ENABLED") == "1",
+			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:            admission,
 			destinationHealthReader: postgresStore{metrics},

@@ -31,8 +31,21 @@ func configureManagedInbound(db *pgxpool.Pool, project, encodedKey string) (*man
 	return newManagedInbound(db, project, encodedKey, false)
 }
 
-// The commissioned receiver is not selected by singleton startup. Its mode
-// requires a separate ownership controller; an active project is not a grant.
+// Fleet startup must use the authority-checked receiver, never a singleton
+// or private file. Empty or prepared authority remains unavailable per source.
+func configureRuntimeManagedInbound(db *pgxpool.Pool, project, encodedKey string,
+	fleet, publicV2, publicIngress, privateSources bool) (*managedInboundSources, error) {
+	if !fleet {
+		return configureManagedInbound(db, project, encodedKey)
+	}
+	if project != "" || !publicV2 || !publicIngress || privateSources {
+		return nil, errors.New("fleet ingress requires public v2 and no explicit project or private source file")
+	}
+	return newCommissionedManagedInbound(db, encodedKey)
+}
+
+// An active project is not a grant; commissioned authority is checked on
+// each source lookup and again inside the acceptance transaction.
 func newCommissionedManagedInbound(db *pgxpool.Pool, encodedKey string) (*managedInboundSources, error) {
 	return newManagedInbound(db, "", encodedKey, true)
 }

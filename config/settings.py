@@ -162,6 +162,8 @@ MIDDLEWARE = [
 # Temporary compatibility for existing clients during the control v2 rollout.
 # Disable at deployment startup after the dashboard and CLI have migrated.
 CONTROL_V1_COMPAT_ENABLED = env_bool("HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED", True)
+# Retire legacy public execution only after the Go cutover and drain are verified.
+LEGACY_WEBHOOK_API_ENABLED = env_bool("HOOKSTRIDE_LEGACY_WEBHOOK_API_ENABLED", True)
 
 ROOT_URLCONF = (
     "config.api_urls" if env_bool("HOOKSTRIDE_API_DEV", False) else "config.urls"

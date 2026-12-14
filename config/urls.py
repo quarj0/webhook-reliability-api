@@ -4,8 +4,6 @@ from django.urls import include, path
 
 from apps.billing.catalog_api import public_billing_catalog
 from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
-from apps.ingress.registration import RegisterReferenceView
-from apps.ingress.views import IncomingWebhookView
 from apps.operator_dashboard import desk as operator_desk
 from apps.operator_dashboard.commercial import CommercialPolicyView
 from apps.operator_dashboard.communications import AnnouncementsView
@@ -15,6 +13,7 @@ from apps.operator_dashboard.views import overview as operator_overview
 from .control_urls import control_urlpatterns
 from .docs import documentation
 from .health import health, operational_status, readiness
+from .legacy_webhook_urls import legacy_webhook_urlpatterns
 from .public_pages import contact, home, how_it_works, privacy, support, terms
 
 urlpatterns = [
@@ -173,19 +172,9 @@ urlpatterns = [
     path("status/", operational_status, name="operational-status"),
     path("docs/", documentation, name="docs"),
     path(
-        "ingest/v1/<uuid:source_id>/",
-        IncomingWebhookView.as_view(),
-        name="webhook-ingest",
-    ),
-    path(
-        "ingest/v1/register-reference/",
-        RegisterReferenceView.as_view(),
-        name="reference-register",
-    ),
-    path(
         "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
     ),
-    path("api/v1/", include("apps.webhooks.urls")),
+    *legacy_webhook_urlpatterns(),
     *control_urlpatterns(),
     path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]

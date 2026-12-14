@@ -14,10 +14,32 @@ import (
 	"testing"
 )
 
+func TestRuntimeFleetIngressSelection(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{11}, 32))
+	managed, err := configureRuntimeManagedInbound(nil, "", key, true, true, true, false)
+	if err != nil || managed == nil || !managed.commissioned || managed.project != "" {
+		t.Fatalf("fleet receiver was not selected: %v", err)
+	}
+	for _, tc := range []struct {
+		project, key string
+		v2, ingress, private bool
+	}{
+		{"pilot", key, true, true, false},
+		{"", key, false, true, false},
+		{"", key, true, false, false},
+		{"", key, true, true, true},
+		{"", "", true, true, false},
+	} {
+		if _, err := configureRuntimeManagedInbound(nil, tc.project, tc.key, true, tc.v2, tc.ingress, tc.private); err == nil {
+			t.Fatal("unsafe fleet ingress configuration accepted")
+		}
+	}
+}
+
 func TestCommissionedManagedInboundIsolation(t *testing.T) {
 	ctx, pool := deliveryTestDatabase(t)
 	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{11}, 32))
-	managed, err := newCommissionedManagedInbound(pool, key)
+	managed, err := configureRuntimeManagedInbound(pool, "", key, true, true, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,13 +72,13 @@ func TestCommissionedManagedInboundIsolation(t *testing.T) {
 	a := fixture("fixture-shopify-signing-key-a")
 	b := fixture("fixture-shopify-signing-key-b")
 	acceptor := newGroupedIntake(postgresStore{pool})
-	routes := (api{managedSources: managed, publicManagedIngress: true, inbound: acceptor}).routes()
+	routes := (api{managedSources: managed, publicManagedIngress: true, publicV2API: true, inbound: acceptor}).routes()
 	check := func(source inboundSource, secret string, id, want int) {
 		t.Helper()
 		body := []byte(fmt.Sprintf(`{"id":%d}`, id))
 		mac := hmac.New(sha256.New, []byte(secret))
 		mac.Write(body)
-		req := httptest.NewRequest(http.MethodPost, "/go/ingest/v1/"+source.ID+"/", bytes.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, "/ingest/v2/"+source.ID+"/", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Shopify-Hmac-Sha256", base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 		rr := httptest.NewRecorder()
