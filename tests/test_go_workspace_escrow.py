@@ -25,6 +25,7 @@ from apps.billing.go_escrow import (
     provision,
     reconcile_open_usage,
     reserve,
+    reserve_remaining_paid,
     seal_and_reconcile,
 )
 from apps.billing.go_escrow_balances import request_refund_seal
@@ -67,6 +68,67 @@ class WorkspaceEscrowCase(TransactionTestCase):
 
 
 class WorkspaceEscrowTests(WorkspaceEscrowCase):
+    def test_fleet_reserves_only_remaining_flex_and_reuses_same_target(self):
+        consume_event_quota(self.sibling, quantity=3)
+        target = uuid4()
+        allocation = reserve_remaining_paid(workspace_id=self.owner.pk, target_id=target)
+        self.assertEqual(allocation.units, 7)
+        self.assertEqual(allocation.target_id, target)
+        self.assertEqual(set(allocation.project_ids), {str(self.project.pk), str(self.sibling.pk)})
+        self.assertEqual(
+            reserve_remaining_paid(workspace_id=self.owner.pk, target_id=target).pk,
+            allocation.pk,
+        )
+        with self.assertRaises(GoEscrowConflict):
+            reserve_remaining_paid(workspace_id=self.owner.pk, target_id=uuid4())
+        with self.assertRaises(EventCreditsExhausted):
+            consume_event_quota(self.project)
+        self.assertFalse(Project.objects.filter(
+            account=self.owner, django_admission_epoch__isnull=False,
+        ).exists())
+
+    def test_fleet_team_respects_current_period_and_previous_usage(self):
+        self.subscription.plan_code = "team"
+        self.subscription.current_period_end = self.expires_at
+        self.subscription.metadata = {
+            "team_period_start": (self.expires_at - timedelta(days=30)).isoformat(),
+            "team_period_used": 4,
+        }
+        self.subscription.save()
+        target = uuid4()
+        grant = reserve_remaining_paid(workspace_id=self.owner.pk, target_id=target)
+        self.assertEqual(grant.units, 6)
+        self.assertEqual(grant.expires_at, self.expires_at)
+        self.assertEqual(
+            reserve_remaining_paid(workspace_id=self.owner.pk, target_id=target).pk, grant.pk,
+        )
+        with self.assertRaises(EventQuotaExceeded):
+            consume_event_quota(self.sibling)
+
+    def test_fleet_refuses_mixed_sources_and_changed_scope(self):
+        extra = ProjectSubscription.objects.create(
+            project=self.sibling, provider="direct", plan_code="flex",
+            metadata={"flex_credits": 50},
+        )
+        target = uuid4()
+        with self.assertRaises(GoEscrowConflict):
+            reserve_remaining_paid(workspace_id=self.owner.pk, target_id=target)
+        extra.delete()
+        reserve_remaining_paid(workspace_id=self.owner.pk, target_id=target)
+        self.sibling.is_active = False
+        self.sibling.save(update_fields=["is_active"])
+        with self.assertRaises(GoEscrowConflict):
+            reserve_remaining_paid(workspace_id=self.owner.pk, target_id=target)
+
+    def test_fleet_refuses_existing_manual_reservation_and_exhaustion(self):
+        self.reserve()
+        with self.assertRaises(GoEscrowConflict):
+            reserve_remaining_paid(workspace_id=self.owner.pk, target_id=uuid4())
+        self.subscription.metadata = {"flex_credits": 0}
+        self.subscription.save(update_fields=["metadata"])
+        with self.assertRaises(GoEscrowConflict):
+            reserve_remaining_paid(workspace_id=self.owner.pk, target_id=uuid4())
+
     def test_reservation_holds_shared_flex_balance_and_is_idempotent(self):
         allocation = self.reserve()
         self.assertEqual(

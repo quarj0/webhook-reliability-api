@@ -1,13 +1,14 @@
 """Reserve paid allowance in Django before committing a finite Go grant."""
 
 from datetime import UTC, datetime, time
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 from psycopg.pq import TransactionStatus
 
+from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import Project, UsageMonthly
 
 from .go_escrow_balances import outstanding_flex_credits, refunds_requiring_review, team_escrow
@@ -26,8 +27,38 @@ def _next_month(now):
     return now.date().replace(month=now.month + 1, day=1)
 
 
+def _paid_balance(subscription, now):
+    """Use exactly the same authoritative balance for manual and fleet reservation."""
+    if refunds_requiring_review().filter(
+        billing_record__subscription_id=subscription.pk,
+        billing_record__plan_code=subscription.plan_code,
+    ).exists():
+        raise GoEscrowConflict("A confirmed refund requires review before reserving more credits.")
+    period_start = None
+    expiry = datetime.combine(_next_month(now), time.min, UTC)
+    if subscription.plan_code == WorkspaceGoAllocation.Source.TEAM:
+        bounds = period_bounds(subscription, now)
+        cap = subscription.project.monthly_event_quota
+        if bounds is None or cap is None:
+            raise GoEscrowConflict("Team grants require a finite current prepaid period.")
+        period_start = bounds[0]
+        expiry = min(expiry, bounds[1])
+        escrow = team_escrow(subscription.pk, period_start)
+        available = cap - period_used(subscription, period_start) - escrow["held"] - escrow["spent"]
+    else:
+        available = flex_credits(subscription) - outstanding_flex_credits(subscription.pk)
+    return max(0, available), period_start, expiry
+
+
 @transaction.atomic(durable=True)
 def reserve(*, allocation_id, workspace_id, subscription_id, units, expires_at):
+    return _reserve(
+        allocation_id=allocation_id, workspace_id=workspace_id, subscription_id=subscription_id,
+        units=units, expires_at=expires_at,
+    )
+
+
+def _reserve(*, allocation_id, workspace_id, subscription_id, units, expires_at):
     """Persist an idempotent reservation before attempting either remote operation."""
     allocation_id = UUID(str(allocation_id))
     workspace_id = UUID(str(workspace_id))
@@ -57,22 +88,9 @@ def reserve(*, allocation_id, workspace_id, subscription_id, units, expires_at):
     )
     if subscription is None:
         raise GoEscrowConflict("The workspace has no eligible subscription with that identity.")
-    if refunds_requiring_review().filter(
-        billing_record__subscription_id=subscription_id,
-        billing_record__plan_code=subscription.plan_code,
-    ).exists():
-        raise GoEscrowConflict("A confirmed refund requires review before reserving more credits.")
-    period_start = None
-    if subscription.plan_code == WorkspaceGoAllocation.Source.TEAM:
-        bounds = period_bounds(subscription, now)
-        cap = subscription.project.monthly_event_quota
-        if bounds is None or cap is None or expires_at > bounds[1]:
-            raise GoEscrowConflict("Team grants require a finite current prepaid period.")
-        period_start = bounds[0]
-        escrow = team_escrow(subscription.pk, period_start)
-        available = cap - period_used(subscription, period_start) - escrow["held"] - escrow["spent"]
-    else:
-        available = flex_credits(subscription) - outstanding_flex_credits(subscription.pk)
+    available, period_start, latest_expiry = _paid_balance(subscription, now)
+    if expires_at > latest_expiry:
+        raise GoEscrowConflict("Team grants require a finite current prepaid period.")
     if units > available:
         raise GoEscrowConflict("The requested grant exceeds spendable credits.")
 
@@ -89,6 +107,65 @@ def reserve(*, allocation_id, workspace_id, subscription_id, units, expires_at):
         period_start=period_start, expires_at=expires_at, units=units,
         project_ids=[str(project) for project in projects],
     )
+
+
+
+# A stable ID makes a repeated fleet preparation safe after either DB commits.
+FLEET_ALLOCATION_NAMESPACE = UUID("4b17d88a-126a-4ddb-9fe1-7074abe1f4ef")
+
+
+@transaction.atomic(durable=True)
+def reserve_remaining_paid(*, workspace_id, target_id):
+    """Reserve a single supported paid balance; never activate Go or fence Django.
+
+    The current schema permits only one source grant per workspace/month.
+    Refuse mixed subscriptions, externally metered projects, refunds, and
+    stale scope instead of silently reducing or multiplying entitlement.
+    The caller must verify the target's dormant guards before reserving.
+    """
+    workspace_id, target_id = UUID(str(workspace_id)), UUID(str(target_id))
+    if not target_id.int:
+        raise GoEscrowConflict("A pinned Go target is required.")
+    lock_workspace(workspace_id, require_active=True)
+    now = timezone.now().astimezone(UTC)
+    month = now.date().replace(day=1)
+    allocation_id = uuid5(FLEET_ALLOCATION_NAMESPACE, f"{workspace_id}:{month}")
+    subscriptions = list(active_paid_subscriptions(workspace_id, now=now)[:2])
+    if len(subscriptions) != 1:
+        raise GoEscrowConflict("Fleet grants require exactly one active paid subscription.")
+    if ProjectSubscription.objects.filter(
+        project__account_id=workspace_id,
+        provider__in=(ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI),
+    ).exists():
+        raise GoEscrowConflict("External billing requires a separate metering handoff.")
+    subscription = subscriptions[0]
+    available, period_start, expiry = _paid_balance(subscription, now)
+    active = {
+        str(pk) for pk in Project.objects.filter(
+            account_id=workspace_id, is_active=True,
+        ).values_list("pk", flat=True)
+    }
+    existing = WorkspaceGoAllocation.objects.filter(workspace_id=workspace_id, month=month).first()
+    if existing is not None:
+        if (
+            existing.pk != allocation_id or existing.target_id != target_id
+            or existing.subscription_id != subscription.pk
+            or existing.source != subscription.plan_code
+            or existing.period_start != period_start or existing.expires_at != expiry
+            or existing.consumed is not None or existing.refund_seal_requested_at is not None
+            or existing.expires_at <= now or set(existing.project_ids) != active
+        ):
+            raise GoEscrowConflict("The existing reservation does not match this fleet handoff.")
+        return existing
+    if available <= 0:
+        raise GoEscrowConflict("No spendable paid allowance remains.")
+    allocation = _reserve(
+        allocation_id=allocation_id, workspace_id=workspace_id, subscription_id=subscription.pk,
+        units=available, expires_at=expiry,
+    )
+    allocation.target_id = target_id
+    allocation.save(update_fields=["target_id"])
+    return allocation
 
 
 def _read_allocation(workspace_id, allocation_id):
