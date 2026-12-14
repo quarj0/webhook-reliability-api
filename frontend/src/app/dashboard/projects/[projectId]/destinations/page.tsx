@@ -30,9 +30,9 @@ export default async function DestinationsPage({
   const root = "/dashboard/projects/" + projectId + "/destinations";
   try {
     const [projectResponse, listResponse] = await Promise.all([
-      djangoFetch("/control/v1/projects/" + projectId + "/", {}, token),
+      djangoFetch("/control/v2/projects/" + projectId + "/", {}, token),
       djangoFetch(
-        "/control/v1/projects/" + projectId + "/destinations/?page=" + page,
+        "/control/v2/projects/" + projectId + "/destinations/?page=" + page,
         { signal: AbortSignal.timeout(5000) },
         token,
       ),

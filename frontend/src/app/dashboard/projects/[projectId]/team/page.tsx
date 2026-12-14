@@ -16,7 +16,7 @@ export default async function TeamPage({
   const token = await sessionToken();
   if (!token) redirect("/login");
   const response = await djangoFetch(
-    "/control/v1/projects/" + projectId + "/",
+    "/control/v2/projects/" + projectId + "/",
     {},
     token,
   );

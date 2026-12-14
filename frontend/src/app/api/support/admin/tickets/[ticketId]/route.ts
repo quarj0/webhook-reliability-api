@@ -6,7 +6,7 @@ type Props = { params: Promise<{ ticketId: string }> };
 
 function ticketPath(ticketId: string) {
   if (!/^[0-9a-f-]{36}$/i.test(ticketId)) return null;
-  return "/control/v1/support/admin/tickets/" + ticketId + "/";
+  return "/control/v2/support/admin/tickets/" + ticketId + "/";
 }
 
 export async function GET(_: NextRequest, { params }: Props) {

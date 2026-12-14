@@ -29,7 +29,7 @@ export default async function SupportInboxPage({
   let response: Response;
   try {
     response = await djangoFetch(
-      "/control/v1/support/admin/tickets/" +
+      "/control/v2/support/admin/tickets/" +
         (reference ? "?" + new URLSearchParams({ reference }) : ""),
       {},
       token,
@@ -52,7 +52,7 @@ export default async function SupportInboxPage({
     }
     if (reference && tickets.length === 1 && nextPage === null) {
       const selected = await djangoFetch(
-        "/control/v1/support/admin/tickets/" + tickets[0].id + "/",
+        "/control/v2/support/admin/tickets/" + tickets[0].id + "/",
         {},
         token,
       );

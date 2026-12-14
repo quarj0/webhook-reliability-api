@@ -43,7 +43,7 @@ export async function GET(
   query.set("export_type", fmt);
   try {
     const response = await djangoFetch(
-      "/control/v1/projects/" +
+      "/control/v2/projects/" +
         projectId +
         "/events/export/?" +
         query.toString(),

@@ -46,7 +46,7 @@ async function proxy(request: NextRequest, write: boolean) {
         body = JSON.stringify({action, message: input.message, version: input.version});
       } else return error("Invalid support action.", 400);
     }
-    const path = "/control/v1/support/human/" + (id ? id + "/" : "") + (write ? "" : unread ? "?unread=1" : "?page=" + page);
+    const path = "/control/v2/support/human/" + (id ? id + "/" : "") + (write ? "" : unread ? "?unread=1" : "?page=" + page);
     const response = await djangoFetch(path, write ? {method:"POST", body} : {}, token);
     return NextResponse.json(await readResponse(response), {status: response.status, headers});
   } catch {

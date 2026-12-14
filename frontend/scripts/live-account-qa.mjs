@@ -26,7 +26,7 @@ assert(
   "Provide expected QA account email",
 );
 
-const root = "/control/v1/projects/" + projectId + "/";
+const root = "/control/v2/projects/" + projectId + "/";
 const results = [];
 function passed(name, note = "") {
   results.push({ name, note });
@@ -87,7 +87,7 @@ function parseList(data, label) {
 }
 
 try {
-  const me = await json200("/control/v1/me/");
+  const me = await json200("/control/v2/me/");
   assert.equal(
     (me.user?.email || "").toLowerCase(),
     expectedEmail,
@@ -95,7 +95,7 @@ try {
   );
   passed("QA identity matches expected account");
 
-  const projects = await json200("/control/v1/projects/");
+  const projects = await json200("/control/v2/projects/");
   assert(Array.isArray(projects), "Project list response must be an array");
   const project = projects.find((p) => p.id === projectId);
   assert(project, "QA project does not belong to this account");
@@ -231,7 +231,7 @@ try {
   );
   const sibling = peers[0];
   if (sibling) {
-    const data = await json200("/control/v1/projects/" + sibling.id + "/billing/");
+    const data = await json200("/control/v2/projects/" + sibling.id + "/billing/");
     assert(Array.isArray(data.records), "Sibling billing records must be an array");
     noPlainSecrets(data, "sibling billing");
     const own = new Set(billing.records.map((r) => r.reference));

@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   const browser = randomBytes(32).toString("hex");
   try {
     const backend = await djangoFetch(
-      "/control/v1/account/deletion/",
+      "/control/v2/account/deletion/",
       {
         method: "POST",
         body: JSON.stringify({ browser }),

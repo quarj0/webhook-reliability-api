@@ -26,7 +26,7 @@ export default async function IssuesPage({ params, searchParams }: {
   if (!isDeliveryID(projectId)) notFound();
   const token = await sessionToken();
   if (!token) redirect("/login");
-  const backend = "/control/v1/projects/" + projectId + "/";
+  const backend = "/control/v2/projects/" + projectId + "/";
   const base = "/dashboard/projects/" + projectId;
   const days = query.days === "1" ? 1 : query.days === "30" ? 30 : 7;
   const search = typeof query.q === "string" ? query.q.trim().slice(0, 160) : "";

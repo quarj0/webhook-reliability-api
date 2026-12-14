@@ -38,7 +38,7 @@ export async function POST(
   }
   try {
     const response = await djangoFetch(
-      "/control/v1/projects/" + projectId + "/api-keys/",
+      "/control/v2/projects/" + projectId + "/api-keys/",
       {
         method: "POST",
         body: JSON.stringify({

@@ -58,7 +58,7 @@ export async function PATCH(
     return NextResponse.json({ detail: "No valid changes." }, { status: 400 });
   try {
     const response = await djangoFetch(
-      "/control/v1/projects/" +
+      "/control/v2/projects/" +
         projectId +
         "/destinations/" +
         destinationId +
@@ -95,7 +95,7 @@ export async function DELETE(
 
   try {
     const response = await djangoFetch(
-      "/control/v1/projects/" +
+      "/control/v2/projects/" +
         projectId +
         "/destinations/" +
         destinationId +

@@ -28,7 +28,7 @@ export async function GET(
       { status: 401, headers },
     );
 
-  const root = "/control/v1/projects/" + projectId + "/";
+  const root = "/control/v2/projects/" + projectId + "/";
   try {
     const read = <T,>(path: string, parse: (response: Response) => Promise<T>, timeout: number) =>
       boundedBackendRead(signal => djangoFetch(root + path, { signal }, token), parse, timeout);

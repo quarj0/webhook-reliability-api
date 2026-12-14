@@ -30,7 +30,7 @@ export async function forwardChannel(
     } catch { return reply({ detail: "Invalid channel settings." }, 400); }
     if (!input) return reply({ detail: "Invalid channel settings." }, 400);
   }
-  const path = "/control/v1/projects/" + projectId + "/alerts/channels/" + (kind ? kind + "/" : "");
+  const path = "/control/v2/projects/" + projectId + "/alerts/channels/" + (kind ? kind + "/" : "");
   const result = await boundedBackendRead(
     signal => djangoFetch(path, { method, signal, ...(input ? { body: JSON.stringify(input) } : {}) }, token),
     response => response.json(), method === "GET" ? 4000 : 6000,

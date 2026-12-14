@@ -36,7 +36,7 @@ export default async function ProjectSettings({ params, searchParams }: {
   if (!token) redirect("/login");
   const base = "/dashboard/projects/" + projectId;
   const response = await boundedBackendRead<Project>(
-    signal => djangoFetch("/control/v1/projects/" + projectId + "/", { signal }, token),
+    signal => djangoFetch("/control/v2/projects/" + projectId + "/", { signal }, token),
     result => result.json(),
   );
   if (response?.status === 401) redirect("/login");
@@ -56,8 +56,8 @@ export default async function ProjectSettings({ params, searchParams }: {
   const owner = role === "owner";
   const canManageTeam = owner || role === "admin";
   const canDelete = owner && response?.headers.get("allow")?.split(",").some(method => method.trim() === "DELETE");
-  const root = "/control/v1/projects/" + projectId + "/";
-  const workspace = active === "general" && owner ? await boundedBackendRead<{id:string;role:string}>(signal=>djangoFetch("/control/v1/workspaces/"+project.account_id+"/",{signal},token),result=>result.json()) : null;
+  const root = "/control/v2/projects/" + projectId + "/";
+  const workspace = active === "general" && owner ? await boundedBackendRead<{id:string;role:string}>(signal=>djangoFetch("/control/v2/workspaces/"+project.account_id+"/",{signal},token),result=>result.json()) : null;
   const keys = active === "keys" ? await boundedBackendRead(
     signal => djangoFetch(root + "api-keys/", { signal }, token),
     async result => {
@@ -65,7 +65,7 @@ export default async function ProjectSettings({ params, searchParams }: {
       return Array.isArray(rows) ? { rows: rows as ApiKey[], limit: parseActiveApiKeyLimit(result.headers.get("X-Hookstride-Active-Api-Key-Limit")), observedAt: Date.now(), canEdit: result.headers.get("X-Hookstride-API-Key-Edit") === "1" } : null;
     },
   ) : null;
-  const team = active === "access" && canManageTeam ? await boundedBackendRead<TeamResponse>(signal => djangoFetch("/control/v1/workspaces/" + project.account_id + "/team/", {signal}, token), result => result.json()) : null;
+  const team = active === "access" && canManageTeam ? await boundedBackendRead<TeamResponse>(signal => djangoFetch("/control/v2/workspaces/" + project.account_id + "/team/", {signal}, token), result => result.json()) : null;
   const recovery = active === "recovery" ? await boundedBackendRead<RecoverySettings>(signal=>djangoFetch(root+"recovery-settings/",{signal},token),result=>result.json()) : null;
   const usage = active === "usage" ? await boundedBackendRead<Usage>(
     signal => djangoFetch(root + "usage/", { signal }, token), result => result.json(),

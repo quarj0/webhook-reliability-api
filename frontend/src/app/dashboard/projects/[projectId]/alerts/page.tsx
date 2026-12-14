@@ -31,7 +31,7 @@ export default async function AlertsPage({
   if (!/^[a-f0-9-]{36}$/i.test(projectId)) notFound();
   const token = await sessionToken();
   if (!token) redirect("/login");
-  const root = "/control/v1/projects/" + projectId + "/";
+  const root = "/control/v2/projects/" + projectId + "/";
   const [projectResponse, alertsResponse] = await Promise.all([
     djangoFetch(root, {}, token),
     djangoFetch(root + "alerts/", {}, token),

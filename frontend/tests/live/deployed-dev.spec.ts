@@ -29,7 +29,7 @@ test.describe("Deployed development smoke — no email or test data", () => {
 
   test("public API metadata requires authentication", async ({ request }) => {
     // Safe GET requests only. No API keys, emails, or event submissions.
-    for (const path of ["/control/v1/projects/", "/api/v1/project/"]) {
+    for (const path of ["/control/v2/projects/", "/api/v1/project/"]) {
       const response = await request.get(backend + path, {
         timeout: 25_000,
         maxRedirects: 0,

@@ -21,7 +21,7 @@ export default async function DeliverySettingsPage({
     notFound();
   const token = await sessionToken();
   if (!token) redirect("/login");
-  const base = "/control/v1/projects/" + projectId + "/";
+  const base = "/control/v2/projects/" + projectId + "/";
   const [projectResponse, settingsResponse] = await Promise.all([
     djangoFetch(base, {}, token),
     djangoFetch(

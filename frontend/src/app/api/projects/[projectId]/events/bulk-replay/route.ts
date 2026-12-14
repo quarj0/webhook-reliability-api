@@ -14,7 +14,7 @@ export async function POST(request: NextRequest, context: {params: Promise<{proj
     return NextResponse.json({detail:"Select between 1 and 100 unique events."},{status:400});
   }
   try {
-    const response = await djangoFetch("/control/v1/projects/"+projectId+"/events/bulk-replay/", {method:"POST",body:JSON.stringify({request_id:body.request_id,event_ids:body.event_ids})}, token);
+    const response = await djangoFetch("/control/v2/projects/"+projectId+"/events/bulk-replay/", {method:"POST",body:JSON.stringify({request_id:body.request_id,event_ids:body.event_ids})}, token);
     return NextResponse.json(await readResponse(response),{status:response.status,headers:{"Cache-Control":"private, no-store"}});
   } catch {
     return NextResponse.json({detail:"Bulk replay result could not be confirmed."},{status:503});

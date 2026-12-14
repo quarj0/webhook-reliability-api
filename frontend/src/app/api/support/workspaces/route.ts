@@ -9,7 +9,7 @@ export async function GET() {
     return NextResponse.json({ detail: "Sign in first." }, { status: 401 });
   try {
     const response = await djangoFetch(
-      "/control/v1/support/workspaces/",
+      "/control/v2/support/workspaces/",
       {},
       token,
     );

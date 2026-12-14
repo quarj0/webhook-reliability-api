@@ -28,7 +28,7 @@ export async function DELETE(
   }
   try {
     const response = await djangoFetch(
-      `/control/v1/projects/${projectId}/`,
+      `/control/v2/projects/${projectId}/`,
       { method: "DELETE", body: JSON.stringify({ confirmation_name: body.confirmation_name }) },
       token,
     );

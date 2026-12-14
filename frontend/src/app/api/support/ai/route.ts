@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
   try {
     const token = await sessionToken();
     const response = await djangoFetch(
-      "/control/v1/support/ai/",
+      "/control/v2/support/ai/",
       { method: "POST", body: JSON.stringify(data) },
       token ?? undefined,
     );
@@ -109,7 +109,7 @@ export async function GET(request: NextRequest) {
     if (conversation && !history) params.set("conversation", conversation);
     if (project) params.set("project_id", project);
     const response = await djangoFetch(
-      "/control/v1/support/ai/?" + params.toString(),
+      "/control/v2/support/ai/?" + params.toString(),
       {},
       token ?? undefined,
     );
@@ -172,7 +172,7 @@ export async function DELETE(request: NextRequest) {
         { status: 401 },
       );
     const response = await djangoFetch(
-      "/control/v1/support/ai/",
+      "/control/v2/support/ai/",
       {
         method: "DELETE",
         body: JSON.stringify(data),

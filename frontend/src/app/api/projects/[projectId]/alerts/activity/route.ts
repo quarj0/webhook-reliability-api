@@ -11,7 +11,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   const token = await sessionToken();
   if (!token) return reply({detail: "Not authenticated."}, 401);
   const response = await boundedBackendRead(
-    signal => djangoFetch("/control/v1/projects/" + projectId + "/alerts/activity/", {signal}, token),
+    signal => djangoFetch("/control/v2/projects/" + projectId + "/alerts/activity/", {signal}, token),
     r => r.json(), 4000,
   );
   const snapshot = parseNotificationActivity(response?.data);

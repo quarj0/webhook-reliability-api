@@ -27,8 +27,8 @@ export default async function BillingPage({
   const token = await sessionToken();
   if (!token) redirect("/login");
   const [projectResponse, billingResponse] = await Promise.all([
-    djangoFetch("/control/v1/projects/" + projectId + "/", {}, token),
-    djangoFetch("/control/v1/projects/" + projectId + "/billing/", {}, token),
+    djangoFetch("/control/v2/projects/" + projectId + "/", {}, token),
+    djangoFetch("/control/v2/projects/" + projectId + "/billing/", {}, token),
   ]);
   if (projectResponse.status === 401 || billingResponse.status === 401)
     redirect("/login");
@@ -49,7 +49,7 @@ export default async function BillingPage({
     process.env.HOOKSTRIDE_BACKEND_ORIGIN,
   );
   const usage = await loadBillingAllowance(activeBilling, signal =>
-    djangoFetch("/control/v1/projects/" + projectId + "/usage/", { signal }, token),
+    djangoFetch("/control/v2/projects/" + projectId + "/usage/", { signal }, token),
   );
   const reference = (paramsQuery.reference || paramsQuery.trxref || "").slice(
     0,

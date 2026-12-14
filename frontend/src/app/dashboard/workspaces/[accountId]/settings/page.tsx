@@ -14,7 +14,7 @@ export default async function WorkspaceSettings({params,searchParams}:{params:Pr
   if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(accountId)) notFound();
   const token = await sessionToken();
   if (!token) redirect("/login");
-  const root = "/control/v1/workspaces/"+accountId+"/";
+  const root = "/control/v2/workspaces/"+accountId+"/";
   const response = await djangoFetch(root,{},token).catch(()=>null);
   if (response?.status === 401) redirect("/login");
   let workspace: {id:string;name:string;role:string};

@@ -14,7 +14,7 @@ test.describe("deployed billing, destination, ingress and activity security", ()
   test("billing overview and paid checkout require authenticated owner", async ({
     request,
   }) => {
-    const base = api + "/control/v1/projects/" + randomUUID() + "/billing/";
+    const base = api + "/control/v2/projects/" + randomUUID() + "/billing/";
     const overview = await request.get(base);
     expect(overview.status()).toBe(401);
     const checkout = await request.post(base + "checkout/", {
@@ -45,7 +45,7 @@ test.describe("deployed billing, destination, ingress and activity security", ()
     request,
   }) => {
     const base =
-      api + "/control/v1/projects/" + randomUUID() + "/destinations/";
+      api + "/control/v2/projects/" + randomUUID() + "/destinations/";
     expect((await request.get(base)).status()).toBe(401);
     expect(
       (
@@ -62,7 +62,7 @@ test.describe("deployed billing, destination, ingress and activity security", ()
   test("incoming source, route, binding and registration management is private", async ({
     request,
   }) => {
-    const base = api + "/control/v1/projects/" + randomUUID() + "/incoming/";
+    const base = api + "/control/v2/projects/" + randomUUID() + "/incoming/";
     for (const suffix of [
       "sources/",
       "routes/",
@@ -95,7 +95,7 @@ test.describe("deployed billing, destination, ingress and activity security", ()
   test("event logs, details and CSV/JSON exports require authentication", async ({
     request,
   }) => {
-    const base = api + "/control/v1/projects/" + randomUUID() + "/";
+    const base = api + "/control/v2/projects/" + randomUUID() + "/";
     for (const path of [
       "events/",
       "events/" + randomUUID() + "/",

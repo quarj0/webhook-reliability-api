@@ -40,7 +40,7 @@ export async function PUT(
     );
   try {
     const response = await djangoFetch(
-      "/control/v1/projects/" + projectId + "/alerts/",
+      "/control/v2/projects/" + projectId + "/alerts/",
       { method: "PUT", body: JSON.stringify(data) },
       token,
     );
@@ -76,7 +76,7 @@ export async function PATCH(
     const enabled = (data as { paid_alerts_enabled?: unknown }).paid_alerts_enabled;
     if (typeof enabled !== "boolean") return reply({ detail: "Use a boolean." }, 400);
     const result = await boundedBackendRead<{ paid_alerts_enabled?: unknown; notification_credits?: unknown }>(
-      signal => djangoFetch("/control/v1/projects/" + projectId + "/alerts/", {
+      signal => djangoFetch("/control/v2/projects/" + projectId + "/alerts/", {
         method: "PATCH", body: JSON.stringify({ paid_alerts_enabled: enabled }), signal,
       }, token), response => response.json(), 4000,
     );
@@ -88,7 +88,7 @@ export async function PATCH(
   const requested = includedAlertLimit((data as { alerts_per_hour?: unknown }).alerts_per_hour, 5);
   if (requested === null) return reply({ detail: "Choose an integer from 1 to 5." }, 400);
   try {
-    const response = await djangoFetch("/control/v1/projects/" + projectId + "/alerts/", {
+    const response = await djangoFetch("/control/v2/projects/" + projectId + "/alerts/", {
       method: "PATCH", body: JSON.stringify({ alerts_per_hour: requested }),
       signal: AbortSignal.timeout(4000),
     }, token);
@@ -114,7 +114,7 @@ export async function GET(
   const token = await sessionToken();
   if (!token) return reply({ detail: "Not authenticated." }, 401);
   const result = await boundedBackendRead<{ workspace_notification_budget?: unknown; notification_credits?: unknown; paid_alerts_enabled?: unknown; enabled?: unknown; alert_entitlements?: unknown; alerts_per_hour?: unknown; max_alerts_per_hour?: unknown }>(
-    signal => djangoFetch("/control/v1/projects/" + projectId + "/alerts/", { signal }, token),
+    signal => djangoFetch("/control/v2/projects/" + projectId + "/alerts/", { signal }, token),
     response => response.json(), 4000,
   );
   if (!result?.ok || !result.data) return reply({ detail: "Budget unavailable." },

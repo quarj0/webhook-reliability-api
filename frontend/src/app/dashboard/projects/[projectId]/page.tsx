@@ -34,7 +34,7 @@ export default async function ProjectPage({
   if (!/^[a-f0-9-]{36}$/i.test(projectId)) notFound();
   const token = await sessionToken();
   if (!token) redirect("/login");
-  const root = "/control/v1/projects/" + projectId + "/";
+  const root = "/control/v2/projects/" + projectId + "/";
   const response = readProjectOverview<Project>(
     signal => djangoFetch(root, { signal }, token), result => result.json(),
   );

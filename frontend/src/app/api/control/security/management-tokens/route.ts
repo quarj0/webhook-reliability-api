@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
   }
   try {
     const response = await djangoFetch(
-      "/control/v1/security/management-tokens/?" + params.toString(),
+      "/control/v2/security/management-tokens/?" + params.toString(),
       {},
       token,
     );

@@ -17,7 +17,7 @@ export async function DELETE(
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   try {
     const response = await djangoFetch(
-      "/control/v1/projects/" + projectId + "/api-keys/" + keyId + "/",
+      "/control/v2/projects/" + projectId + "/api-keys/" + keyId + "/",
       { method: "DELETE" },
       token,
     );
@@ -44,7 +44,7 @@ export async function PATCH(request: NextRequest, context: {params:Promise<{proj
   let body:unknown;
   try{body=await request.json();}catch{return NextResponse.json({detail:"Invalid JSON."},{status:400});}
   try{
-    const response=await djangoFetch("/control/v1/projects/"+projectId+"/api-keys/"+keyId+"/",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)},token);
+    const response=await djangoFetch("/control/v2/projects/"+projectId+"/api-keys/"+keyId+"/",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)},token);
     return NextResponse.json(await response.json(),{status:response.status,headers:{"Cache-Control":"private, no-store"}});
   }catch{return NextResponse.json({detail:"Backend unavailable."},{status:503});}
 }

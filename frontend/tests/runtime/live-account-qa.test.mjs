@@ -14,7 +14,7 @@ function runQA({ empty404 = false, wrong404 = false, diagnostic, exportBody, exp
   };
   return spawnSync(process.execPath, ["--input-type=module", "--eval", `
     const config = ${JSON.stringify(fixture)};
-    const root = "/control/v1/projects/" + config.project + "/";
+    const root = "/control/v2/projects/" + config.project + "/";
     const billing = {
       subscription: {}, plans: {
         team: {currency: "GHS", amount_minor: 1000},
@@ -23,11 +23,11 @@ function runQA({ empty404 = false, wrong404 = false, diagnostic, exportBody, exp
     };
     globalThis.fetch = async (input) => {
       const {pathname: path, searchParams: params} = new URL(input);
-      if (path === "/control/v1/me/") return Response.json({user: {email: "qa@example.test"}});
-      if (path === "/control/v1/projects/") {
+      if (path === "/control/v2/me/") return Response.json({user: {email: "qa@example.test"}});
+      if (path === "/control/v2/projects/") {
         return Response.json([config.project, config.peer].map(id => ({id, account_id: "fixture"})));
       }
-      if (path === "/control/v1/projects/" + config.peer + "/billing/") {
+      if (path === "/control/v2/projects/" + config.peer + "/billing/") {
         return Response.json(billing, {status: config.siblingStatus});
       }
       if (path === root + "billing/") return Response.json(billing);

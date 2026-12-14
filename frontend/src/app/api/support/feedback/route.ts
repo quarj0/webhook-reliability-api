@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
   try {
     const token = await sessionToken();
     const response = await djangoFetch(
-      "/control/v1/support/feedback/",
+      "/control/v2/support/feedback/",
       { method: "POST", body: JSON.stringify(input) },
       token ?? undefined,
     );

@@ -29,7 +29,7 @@ export default async function AnalyticsPage({
   const requestedWindow = reportingWindows.find((value) => value === days) ?? "7";
   const projectPath = "/dashboard/projects/" + projectId;
   const analyticsPath = projectPath + "/analytics";
-  const base = "/control/v1/projects/" + projectId + "/";
+  const base = "/control/v2/projects/" + projectId + "/";
   const get = <T,>(path: string, parse: (response: Response) => Promise<T>) =>
     boundedBackendRead(signal => djangoFetch(base + path, { signal }, token), parse, 3000);
   const [projectResponse, statsResponse, metricsResponse] = await Promise.all([

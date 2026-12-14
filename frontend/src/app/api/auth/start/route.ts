@@ -19,7 +19,7 @@ export async function POST(request: NextRequest) {
     );
   }
   try {
-    const response = await djangoFetch("/control/v1/auth/email/start/", {
+    const response = await djangoFetch("/control/v2/auth/email/start/", {
       method: "POST",
       body: JSON.stringify({
         email: payload.email.trim(),

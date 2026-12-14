@@ -9,7 +9,7 @@ export async function GET() {
   try {
     const token = await sessionToken();
     if (!token) return NextResponse.json({announcements:[]}, {status:401, headers});
-    const response = await djangoFetch("/control/v1/support/announcements/", {}, token);
+    const response = await djangoFetch("/control/v2/support/announcements/", {}, token);
     return NextResponse.json(await readResponse(response), {status:response.status, headers});
   } catch {
     return NextResponse.json({announcements:[]}, {status:503, headers});
