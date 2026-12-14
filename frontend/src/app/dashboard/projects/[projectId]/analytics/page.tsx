@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch } from "@/lib/backend";
+import { DeliveryTrendChart } from "@/components/delivery-trend";
+import { DeliveryTiming } from "@/components/delivery-timing";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
 import type { DeliveryStats, Project } from "@/lib/types";
@@ -23,27 +26,21 @@ export default async function AnalyticsPage({
   if (!token) redirect("/login");
 
   const { days } = await searchParams;
-  const windowDays = reportingWindows.find((value) => value === days) ?? "7";
+  const requestedWindow = reportingWindows.find((value) => value === days) ?? "7";
   const projectPath = "/dashboard/projects/" + projectId;
   const analyticsPath = projectPath + "/analytics";
   const base = "/control/v1/projects/" + projectId + "/";
-  const get = (path: string) =>
-    djangoFetch(
-      base + path,
-      {
-        signal: AbortSignal.timeout(3000),
-      },
-      token,
-    ).catch(() => null);
+  const get = <T,>(path: string, parse: (response: Response) => Promise<T>) =>
+    boundedBackendRead(signal => djangoFetch(base + path, { signal }, token), parse, 3000);
   const [projectResponse, statsResponse, metricsResponse] = await Promise.all([
-    get(""),
-    get("delivery-stats/"),
-    get("delivery-metrics/?days=" + windowDays),
+    get<Project>("", response => response.json()),
+    get<DeliveryStats>("delivery-stats/", response => response.json()),
+    get("delivery-metrics/?days=" + requestedWindow, readDeliveryMetrics),
   ]);
 
   if (projectResponse?.status === 401) redirect("/login");
   if (projectResponse?.status === 404) notFound();
-  if (!projectResponse?.ok) {
+  if (!projectResponse?.ok || !projectResponse.data) {
     return (
       <div className="workspace-main">
         <h1>Analytics</h1>
@@ -56,16 +53,17 @@ export default async function AnalyticsPage({
     );
   }
 
-  const [project, stats, metrics] = await Promise.all([
-    projectResponse.json() as Promise<Project>,
-    statsResponse?.ok
-      ? (statsResponse
-          .json()
-          .catch(() => null) as Promise<DeliveryStats | null>)
-      : null,
-    readDeliveryMetrics(metricsResponse).catch(() => null),
-  ]);
-  const totals = stats?.events;
+  const project = projectResponse.data;
+  const stats = statsResponse?.data;
+  const canUseExtendedWindow = project.workspace_plan_features?.included.advanced_analytics !== false;
+  const windowDays = !canUseExtendedWindow && requestedWindow === "30" ? "7" : requestedWindow;
+  const metrics = (
+    windowDays === requestedWindow
+      ? metricsResponse
+      : await get("delivery-metrics/?days=" + windowDays, readDeliveryMetrics)
+  )?.data ?? null;
+  const rawTotals = stats?.events;
+  const totals = rawTotals && [rawTotals.total, rawTotals.delivered, rawTotals.failed, rawTotals.pending, rawTotals.success_rate].every(value => typeof value === "number" && Number.isFinite(value) && value >= 0) ? rawTotals : null;
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
@@ -84,38 +82,6 @@ export default async function AnalyticsPage({
         </Link>
       </header>
       <div className="workspace-panels">
-        <section className="workspace-card" aria-labelledby="analytics-totals">
-          <h2 id="analytics-totals">Project delivery totals</h2>
-          {totals ? (
-            <>
-              <div className="stats-row analytics-stats">
-                {(
-                  [
-                    ["Total", totals.total],
-                    ["Delivered", totals.delivered],
-                    ["Failed", totals.failed],
-                    ["Pending", totals.pending],
-                  ] as const
-                ).map(([label, value]) => (
-                  <div key={label}>
-                    <span>{label}</span>
-                    <strong>{value.toLocaleString()}</strong>
-                  </div>
-                ))}
-              </div>
-              <p className="workspace-muted">
-                {totals.total > 0
-                  ? `${totals.success_rate.toFixed(2)}% of retained events were delivered. The total includes pending events.`
-                  : "No delivery events recorded for this project yet."}
-              </p>
-            </>
-          ) : (
-            <p className="workspace-muted" role="status">
-              Delivery totals are temporarily unavailable.
-            </p>
-          )}
-        </section>
-
         <section
           className="workspace-card"
           aria-labelledby="analytics-performance"
@@ -124,9 +90,10 @@ export default async function AnalyticsPage({
             <div>
               <h2 id="analytics-performance">Delivery performance</h2>
               <p className="workspace-muted">Reporting windows use UTC.</p>
+              {!canUseExtendedWindow && <p className="workspace-muted">Team includes 30-day analytics.</p>}
             </div>
             <nav aria-label="Reporting window" className="workspace-actions">
-              {reportingWindows.map((value) => (
+              {reportingWindows.filter(value => canUseExtendedWindow || value !== "30").map((value) => (
                 <Link
                   key={value}
                   href={analyticsPath + "?days=" + value}
@@ -144,6 +111,7 @@ export default async function AnalyticsPage({
           </div>
           {metrics ? (
             <>
+              <DeliveryTrendChart trend={metrics.trend} />
               <div className="stats-row analytics-stats">
                 {[
                   ["Accepted", metrics.events.total.toLocaleString()],
@@ -193,6 +161,39 @@ export default async function AnalyticsPage({
             </p>
           )}
         </section>
+        <section className="workspace-card" aria-labelledby="analytics-totals">
+          <h2 id="analytics-totals">Project delivery totals</h2>
+          {totals ? (
+            <>
+              <div className="stats-row analytics-stats">
+                {(
+                  [
+                    ["Total", totals.total],
+                    ["Delivered", totals.delivered],
+                    ["Failed", totals.failed],
+                    ["Pending", totals.pending],
+                  ] as const
+                ).map(([label, value]) => (
+                  <div key={label}>
+                    <span>{label}</span>
+                    <strong>{value.toLocaleString()}</strong>
+                  </div>
+                ))}
+              </div>
+              <p className="workspace-muted">
+                {totals.total > 0
+                  ? `${totals.success_rate.toFixed(2)}% of retained events were delivered. The total includes pending events.`
+                  : "No delivery events recorded for this project yet."}
+              </p>
+            </>
+          ) : (
+            <p className="workspace-muted" role="status">
+              Delivery totals are temporarily unavailable.
+            </p>
+          )}
+        </section>
+
+        <DeliveryTiming metrics={metrics} />
       </div>
     </div>
   );
