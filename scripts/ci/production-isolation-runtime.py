@@ -382,6 +382,29 @@ def main():
             )
             assert restored.returncode == 0, restored.stderr
             compared = docker("exec", migration, *check_command, "compare", check=False)
+            if compared.returncode != 0:
+                # Only these disposable synthetic databases may print schema definitions.
+                # Never expose catalog or customer data in the real operator verifier.
+                diagnostic = (
+                    "from scripts.ops.database_migration_check import "
+                    "database, public_objects, columns, integrity_definitions; "
+                    "exec(\"with database('HOOKSTRIDE_SOURCE_DATABASE_URL') as source, "
+                    "database('HOOKSTRIDE_TARGET_DATABASE_URL') as target:\\n"
+                    " for label, fn in [('objects', public_objects), ('columns', columns), "
+                    "('integrity', integrity_definitions)]:\\n"
+                    "  before, after = fn(source), fn(target)\\n"
+                    "  if label == 'integrity':\\n"
+                    "   before = [row for group in before for row in group]\\n"
+                    "   after = [row for group in after for row in group]\\n"
+                    "  if before != after:\\n"
+                    "   print(label, 'source only:', sorted(set(before)-set(after), key=repr))\\n"
+                    "   print(label, 'target only:', sorted(set(after)-set(before), key=repr))\\n"
+                    "   if set(before)==set(after): print('Ordering differs')\")"
+                )
+                details = docker(
+                    "exec", migration, "python", "-c", diagnostic, check=False,
+                )
+                print(details.stdout, details.stderr)
             assert compared.returncode == 0, compared.stderr
             result = json.loads(compared.stdout)
             assert result["encrypted_destinations"] == 1 and result["receiver_hmac_keys_match"]

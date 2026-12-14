@@ -842,7 +842,8 @@ def test_dashboard_managed_source_routes_only_through_go(
         ).status_code == 404
         settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = False
         unavailable = control.patch(route_url, {"conditions": conditions}, format="json")
-        assert unavailable.status_code == 400
+        assert unavailable.status_code == 403
+        assert unavailable.json()["conditions"]
         settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
         rule = control.patch(route_url, {"conditions": conditions}, format="json")
         assert rule.status_code == 200, rule.json()
