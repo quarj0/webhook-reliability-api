@@ -11,8 +11,10 @@ from apps.events.django_admission import (
     AdmissionFreezeConflict,
     DjangoAdmissionFrozen,
     freeze_django_admission,
+    freeze_workspace_admission,
+    read_workspace_drain,
 )
-from apps.webhooks.models import Account, Project, UsageMonthly
+from apps.webhooks.models import Account, Endpoint, Event as WebhookEvent, Project, UsageMonthly
 from apps.webhooks.usage import consume_event_quota, current_period_start
 
 
@@ -210,3 +212,74 @@ class DjangoAdmissionFreezeTests(TransactionTestCase):
         self.assertEqual(self.project.django_admission_epoch, self.epoch)
         self.assertEqual(self.usage.events_ingested, 1)
         self.assertEqual(self.usage.go_events_ingested, 0)
+
+
+    def test_workspace_freeze_is_atomic_and_rejects_stale_scope(self):
+        scope = [self.project.pk, self.sibling.pk]
+        with self.assertRaises(AdmissionFreezeConflict):
+            freeze_workspace_admission(
+                workspace_id=self.workspace.pk, project_ids=scope[:1], epoch=self.epoch,
+            )
+        self.assertFalse(Project.objects.filter(
+            account=self.workspace, django_admission_epoch__isnull=False,
+        ).exists())
+        self.freeze()
+        with self.assertRaises(AdmissionFreezeConflict):
+            freeze_workspace_admission(
+                workspace_id=self.workspace.pk, project_ids=scope, epoch=uuid4(),
+            )
+        self.sibling.refresh_from_db()
+        self.assertIsNone(self.sibling.django_admission_epoch)
+        for _ in range(2):
+            freeze_workspace_admission(
+                workspace_id=self.workspace.pk, project_ids=scope, epoch=self.epoch,
+            )
+        for project in (self.project, self.sibling):
+            project.refresh_from_db()
+            self.assertEqual(project.django_admission_epoch, self.epoch)
+            with self.assertRaises(DjangoAdmissionFrozen):
+                consume_event_quota(project)
+
+    def test_drain_waits_for_existing_work_and_stale_leases(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        scope = [self.project.pk, self.sibling.pk]
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="Receiver", url="https://receiver.example.test/hooks",
+        )
+        pending = WebhookEvent.objects.create(
+            endpoint=endpoint, event_type="test.event", payload={},
+        )
+        leased = WebhookEvent.objects.create(
+            endpoint=endpoint, event_type="test.event", payload={},
+            status=WebhookEvent.Status.DELIVERING, delivery_lease_id=uuid4(),
+            delivery_lease_until=timezone.now() - timedelta(minutes=1),
+        )
+        with self.assertRaises(AdmissionFreezeConflict):
+            read_workspace_drain(
+                workspace_id=self.workspace.pk, project_ids=scope, epoch=self.epoch,
+            )
+        freeze_workspace_admission(
+            workspace_id=self.workspace.pk, project_ids=scope, epoch=self.epoch,
+        )
+
+        def evidence():
+            return read_workspace_drain(
+                workspace_id=self.workspace.pk, project_ids=scope, epoch=self.epoch,
+            )
+
+        state = evidence()
+        self.assertEqual((state.pending, state.delivering, state.retained_leases), (1, 1, 1))
+        self.assertFalse(state.drained)
+        WebhookEvent.objects.filter(pk=pending.pk).update(status=WebhookEvent.Status.DELIVERED)
+        WebhookEvent.objects.filter(pk=leased.pk).update(status=WebhookEvent.Status.FAILED)
+        self.assertFalse(evidence().drained)
+        WebhookEvent.objects.filter(pk=leased.pk).update(
+            delivery_lease_id=None, delivery_lease_until=None,
+        )
+        self.assertTrue(evidence().drained)
+        Project.objects.create(account=self.workspace, name="New", slug="new")
+        with self.assertRaises(AdmissionFreezeConflict):
+            evidence()

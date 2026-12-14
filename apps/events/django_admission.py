@@ -1,12 +1,14 @@
 """Fence one project's Django admission before any future runtime handoff."""
 
+from dataclasses import dataclass
 from uuid import UUID
 
 from django.db import connection, transaction
+from django.db.models import Count, Q
 from rest_framework.exceptions import APIException
 
 from apps.events.delivery_plane import require_django_delivery
-from apps.webhooks.models import Project
+from apps.webhooks.models import Account, Event, Project
 
 
 class DjangoAdmissionFrozen(APIException):
@@ -30,20 +32,15 @@ def require_unfrozen_django_admission(project_id):
         raise DjangoAdmissionFrozen()
 
 
-@transaction.atomic(durable=True)
-def freeze_django_admission(*, workspace_id, project_id, epoch: UUID):
-    """Wait for old admissions to finish, then persist one specific freeze epoch.
-
-    This does not transfer ownership or open another intake path. There is no
-    public caller; a future handoff must separately prove drain and metering.
-    """
+def _require_admission_guards():
+    """Hold table locks so an operator cannot remove a guard mid-handoff."""
     if connection.vendor != "postgresql":
         raise AdmissionFreezeConflict("A database with the admission trigger is required.")
-    if not isinstance(epoch, UUID) or not epoch.int:
-        raise AdmissionFreezeConflict("A nonzero handoff epoch is required.")
-    require_django_delivery(project_id)
     with connection.cursor() as cursor:
         cursor.execute("SET LOCAL synchronous_commit = on")
+        cursor.execute("SHOW session_replication_role")
+        if cursor.fetchone() != ("origin",):
+            raise AdmissionFreezeConflict("The admission connection must enforce triggers.")
         # Keep ordinary metering compatible, but don't claim a safe handoff
         # if an operator removed or disabled the deployed database guard.
         cursor.execute("LOCK TABLE webhooks_usagemonthly IN ROW EXCLUSIVE MODE")
@@ -80,6 +77,21 @@ def freeze_django_admission(*, workspace_id, project_id, epoch: UUID):
         )
         if not cursor.fetchone()[0]:
             raise AdmissionFreezeConflict("The PostgreSQL admission guard is not enabled.")
+
+
+@transaction.atomic(durable=True)
+def freeze_django_admission(*, workspace_id, project_id, epoch: UUID):
+    """Wait for old admissions to finish, then persist one specific freeze epoch.
+
+    This does not transfer ownership or open another intake path. There is no
+    public caller; a future handoff must separately prove drain and metering.
+    """
+    if connection.vendor != "postgresql":
+        raise AdmissionFreezeConflict("A database with the admission trigger is required.")
+    if not isinstance(epoch, UUID) or not epoch.int:
+        raise AdmissionFreezeConflict("A nonzero handoff epoch is required.")
+    require_django_delivery(project_id)
+    _require_admission_guards()
     # Do not take a workspace lock here: old intake can hold it while waiting
     # for the project row. Its transaction retains the project lock until commit.
     project = (
@@ -96,3 +108,85 @@ def freeze_django_admission(*, workspace_id, project_id, epoch: UUID):
         return
     project.django_admission_epoch = epoch
     project.save(update_fields=["django_admission_epoch"])
+
+
+def _locked_workspace_scope(workspace_id, project_ids, epoch):
+    """Require an exact reserved scope, including all active workspace projects."""
+    if not isinstance(epoch, UUID) or not epoch.int:
+        raise AdmissionFreezeConflict("A nonzero handoff epoch is required.")
+    try:
+        scope = frozenset(UUID(str(project_id)) for project_id in project_ids)
+    except (TypeError, ValueError):
+        raise AdmissionFreezeConflict("Invalid workspace handoff scope.") from None
+    if not 0 < len(scope) <= 200:
+        raise AdmissionFreezeConflict("Expected between 1 and 200 active projects.")
+    _require_admission_guards()
+    # Match ordinary admission: workspace lock before project locks. The
+    # account lock serializes supported project creation and billing changes.
+    workspace = Account.objects.select_for_update(no_key=True).filter(
+        pk=workspace_id, is_active=True,
+    ).first()
+    if workspace is None:
+        raise AdmissionFreezeConflict("The workspace is inactive or unavailable.")
+    projects = list(
+        Project.objects.select_for_update(no_key=True).filter(
+            account_id=workspace_id, is_active=True,
+        ).order_by("pk").only("django_admission_epoch")
+    )
+    if {project.pk for project in projects} != scope:
+        raise AdmissionFreezeConflict("Active project scope changed before the handoff.")
+    for project in projects:
+        require_django_delivery(project.pk)
+        if project.django_admission_epoch not in (None, epoch):
+            raise AdmissionFreezeConflict("A project belongs to a different handoff.")
+    return projects
+
+
+@transaction.atomic(durable=True)
+def freeze_workspace_admission(*, workspace_id, project_ids, epoch):
+    """Fence the whole reserved scope atomically, not one pilot at a time.
+
+    Call only after a durable handoff intent and target preparation exist.
+    This is irreversible by design: it does not grant Go ownership.
+    """
+    projects = _locked_workspace_scope(workspace_id, project_ids, epoch)
+    for project in projects:
+        if project.django_admission_epoch is None:
+            project.django_admission_epoch = epoch
+            project.save(update_fields=["django_admission_epoch"])
+
+
+@dataclass(frozen=True)
+class DjangoDrainEvidence:
+    pending: int
+    delivering: int
+    retained_leases: int
+    unknown_status: int
+
+    @property
+    def drained(self):
+        return not (self.pending or self.delivering or self.retained_leases or self.unknown_status)
+
+
+@transaction.atomic(durable=True)
+def read_workspace_drain(*, workspace_id, project_ids, epoch):
+    """Verify a committed freeze and report outstanding Django work.
+
+    Include inactive projects: a deactivated sibling may retain a worker
+    lease or queued work. An expired lease is not proof of a completed send.
+    The admission epoch is irreversible, so terminal events cannot reopen.
+    The final activation transaction must still revalidate target authority,
+    quota, retained receipts and workspace scope; this is not an activation.
+    """
+    projects = _locked_workspace_scope(workspace_id, project_ids, epoch)
+    if any(project.django_admission_epoch != epoch for project in projects):
+        raise AdmissionFreezeConflict("Every active project must be frozen before draining.")
+    counts = Event.objects.filter(endpoint__project__account_id=workspace_id).aggregate(
+        pending=Count("pk", filter=Q(status=Event.Status.PENDING)),
+        delivering=Count("pk", filter=Q(status=Event.Status.DELIVERING)),
+        retained_leases=Count(
+            "pk", filter=Q(delivery_lease_id__isnull=False) | Q(delivery_lease_until__isnull=False),
+        ),
+        unknown_status=Count("pk", filter=~Q(status__in=Event.Status.values)),
+    )
+    return DjangoDrainEvidence(**counts)
