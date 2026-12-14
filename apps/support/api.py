@@ -38,7 +38,6 @@ from .conversation_assistance import (
     readable_lookup_scope,
     readable_project_scope,
     record_project_scope,
-    verified_handoff_reply,
     verified_identifier_reply,
     verified_reply,
 )
@@ -68,7 +67,6 @@ from .tasks import enqueue_notifications, new_notification, reply_notification_b
 
 logger = logging.getLogger(__name__)
 SALT = "hookstride-support-conversation-v1"
-HUMAN_INBOX_VERSION = 1
 SECRET_RE = re.compile(
     r"(?i)(?:whr(?:k|ctl|r|sec)_[a-z0-9_-]{12,}|"
     r"whsec_[a-z0-9]{12,}|sk_(?:test|live)_[a-z0-9]{8,}|"
@@ -457,13 +455,10 @@ class SupportChatView(APIView):
         from apps.support.billing_context import verified_read_reply
         billing_read = (
             verified_read_reply(diagnostic_intent_text(question), project, request.user)
-            if not blocked and not summary_mode and request.user.is_authenticated else None
+            if not blocked and not summary_mode and not followup and request.user.is_authenticated
+            else None
         )
-        handoff = (
-            verified_handoff_reply(question, conv)
-            if not blocked and not summary_mode else None
-        )
-        intent = handoff or billing_read or (
+        intent = billing_read or (
             verified_identifier_reply(
                 question, earlier_user, project, request.user, earlier_answer, conv
             )
@@ -484,8 +479,8 @@ class SupportChatView(APIView):
             [{"title": "Billing and Refund Policy",
               "url": "/billing-policy", "excerpt": ""}]
             if policy_answer else
-            [] if blocked or friendly or safe_diagnostics or intent or summary_mode
-            else [] if followup else retrieve(question)
+            [] if blocked or friendly or safe_diagnostics or intent or summary_mode or followup
+            else retrieve(question)
         )
         diagnostic_project, diagnostic_reply = project, None
         diagnostic_used = False
@@ -582,8 +577,6 @@ class SupportChatView(APIView):
                         result = generated if is_safe_answer(generated) else (
                             reviewed_reply(source_list) or PRIVATE_REPLY
                         )
-                if ui_action not in {None, "ticket", "select_project"}:
-                    ui_action = None
                 if not is_safe_answer(result):
                     result, ui_action = PRIVATE_REPLY, None
                 with transaction.atomic():
@@ -658,7 +651,6 @@ class TicketInput(serializers.Serializer):
     project_id = serializers.UUIDField(required=False)
     conversation = serializers.CharField(required=False, max_length=500)
     website = serializers.CharField(required=False, allow_blank=True)
-    inbox_version = serializers.ChoiceField(choices=[HUMAN_INBOX_VERSION], required=False)
     guest_portal = serializers.BooleanField(required=False, default=False)
 
     def validate_subject(self, value):
@@ -678,9 +670,6 @@ class SupportTicketView(APIView):
         form.is_valid(raise_exception=True)
         data = form.validated_data
         bucket(request, purpose="tickets", limit=8 if request.user.is_authenticated else 2)
-        use_inbox = (
-            request.user.is_authenticated and data.get("inbox_version") == HUMAN_INBOX_VERSION
-        )
         wants_guest = data["guest_portal"] and not request.user.is_authenticated
         # Honeypot responses never create tickets or send mail.
         if data.get("website"):
@@ -705,7 +694,7 @@ class SupportTicketView(APIView):
                 conv = SupportConversation.objects.select_for_update().filter(pk=conv.pk).first()
                 if not conv:
                     raise PermissionDenied("Conversation unavailable.")
-                if use_inbox:
+                if request.user.is_authenticated:
                     existing = SupportTicket.objects.filter(
                         user=request.user, conversation=conv, in_app=True,
                         status__in=[SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS],
@@ -725,7 +714,7 @@ class SupportTicketView(APIView):
                     conversation_project_scope(conv)
                     if conv and request.user.is_authenticated else []
                 ),
-                in_app=use_inbox,
+                in_app=request.user.is_authenticated,
                 email=email,
                 subject=data["subject"],
                 description=data["description"],
@@ -747,11 +736,8 @@ class SupportTicketView(APIView):
                 from .models import SupportGuestAccess
 
                 SupportGuestAccess.objects.create(ticket=ticket, email_digest=email_binding(email))
-                origin = (settings.HOOKSTRIDE_FRONTEND_ORIGIN or "https://hookstride.com").rstrip("/")
-                confirmation += (
-                    "\n\nTo open your ticket, verify your email at "
-                    f"{origin}/support/ticket?guest_ticket={ticket.pk}"
-                )
+                # Keep the mailbox-verification API available, but do not email
+                # an invitation until the corresponding public frontend exists.
             # The DB outbox survives broker or Resend failures.
             new_notification(
                 ticket, "confirmation", email, "Hookstride support " + ticket.reference,

@@ -22,6 +22,7 @@ from apps.ingress.models import (
     LocalForwardingDelivery,
     LocalForwardingSession,
 )
+from apps.ingress.tasks import prune_local_forwarding_sessions
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
 
 
@@ -208,6 +209,30 @@ class LocalForwardingTests(APITestCase):
         call_command("prune_local_sessions", verbosity=0)
         self.assertFalse(LocalForwardingSession.objects.exists())
         self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
+
+    def test_automatic_cleanup_preserves_active_session_and_ingress(self):
+        expired, active = self.start(), self.start()
+        self.assertEqual(self.ingest().status_code, 200)
+        LocalForwardingSession.objects.filter(pk=expired).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        self.assertEqual(prune_local_forwarding_sessions(), 1)
+        self.assertFalse(LocalForwardingSession.objects.filter(pk=expired).exists())
+        self.assertTrue(LocalForwardingSession.objects.filter(pk=active).exists())
+        self.assertEqual(LocalForwardingDelivery.objects.count(), 1)
+        self.assertEqual(len(self.poll(active).data["events"]), 1)
+        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
+        self.assertEqual(prune_local_forwarding_sessions(), 0)
+
+    def test_automatic_cleanup_is_disabled_when_either_flag_is_off(self):
+        session = self.start()
+        LocalForwardingSession.objects.filter(pk=session).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        for flag in ("WEBHOOK_INGRESS_ENABLED", "WEBHOOK_LOCAL_FORWARDING_ENABLED"):
+            with self.subTest(flag=flag), override_settings(**{flag: False}):
+                self.assertEqual(prune_local_forwarding_sessions(), 0)
+                self.assertTrue(LocalForwardingSession.objects.filter(pk=session).exists())
 
     def test_cap_ttl_and_source_selection(self):
         self.assertEqual(self.client.post(self.base, {}, format="json").status_code, 400)

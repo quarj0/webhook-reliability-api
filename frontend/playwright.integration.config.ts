@@ -19,7 +19,8 @@ export default defineConfig({
       timeout: 120_000,
       env: {
         HOOKSTRIDE_BACKEND_ORIGIN: "https://127.0.0.1:8766",
-        HOOKSTRIDE_SESSION_SECRET: "test-only-cookie-encryption-secret-longer-than-32-characters",
+        HOOKSTRIDE_SESSION_SECRET:
+          "test-only-cookie-encryption-secret-longer-than-32-characters",
         NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: "https://127.0.0.1:8766",
       },
     },

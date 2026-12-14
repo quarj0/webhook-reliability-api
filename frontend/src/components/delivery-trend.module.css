@@ -1,0 +1,134 @@
+.trend {
+  min-inline-size: 0;
+}
+
+.figure {
+  margin: 1.25rem 0 0;
+}
+
+.plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 0.65rem;
+}
+
+.scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: end;
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.surface {
+  display: block;
+  inline-size: 100%;
+  block-size: clamp(9rem, 24vw, 15rem);
+  overflow: visible;
+}
+
+.grid {
+  stroke: currentColor;
+  opacity: 0.14;
+}
+
+.line {
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.accepted {
+  color: light-dark(#214ba0, #a4bfff);
+  stroke: currentColor;
+}
+
+.delivered {
+  color: light-dark(#056950, #5bd7a5);
+  stroke: currentColor;
+  stroke-dasharray: 7 3;
+}
+
+.failed {
+  color: light-dark(#a0382a, #ff9e8a);
+  stroke: currentColor;
+  stroke-dasharray: 1 4;
+}
+
+.timeScale {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.25rem;
+  margin-block-start: 0.55rem;
+  font-size: 0.75rem;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin-block-start: 0.8rem;
+  font-size: 0.88rem;
+}
+
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.legend i {
+  inline-size: 1.2rem;
+  border-block-start: 2px solid currentColor;
+}
+
+.legend .delivered {
+  border-block-start-style: dashed;
+}
+
+.legend .failed {
+  border-block-start-style: dotted;
+}
+
+.details {
+  margin-block-start: 1rem;
+}
+
+.details summary {
+  inline-size: fit-content;
+  cursor: pointer;
+}
+
+.tableWrap {
+  overflow-x: auto;
+  margin-block-start: 0.55rem;
+}
+
+.tableWrap table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.tableWrap th,
+.tableWrap td {
+  white-space: nowrap;
+  text-align: end;
+  padding: 0.4rem 0.5rem;
+  border-block-end: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+}
+
+.tableWrap th:first-child {
+  text-align: start;
+}
+
+.visuallyHidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

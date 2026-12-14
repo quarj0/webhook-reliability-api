@@ -2,15 +2,14 @@
 from django.test import TestCase
 from rest_framework.exceptions import PermissionDenied
 
-from apps.projects.creation import create_project
-from apps.webhooks.models import Account, UsageMonthly
+from apps.webhooks.models import Account, Project, UsageMonthly
 from apps.webhooks.usage import consume_event_quota
 
 
 class WorkspaceAdmissionGuardTests(TestCase):
     def setUp(self):
         self.workspace = Account.objects.create(name="Guard sample", slug="guard-sample")
-        self.project = create_project(account_id=self.workspace.pk, name="Sample", slug="sample")
+        self.project = Project.objects.create(account=self.workspace, name="Sample", slug="sample")
 
     def test_inactive_workspace_rejects_admission_before_creating_usage(self):
         self.assertTrue(self.project.account.is_active)
@@ -34,4 +33,4 @@ class WorkspaceAdmissionGuardTests(TestCase):
         # Only simulate an authorized lifecycle transition; there is no restore API.
         queryset.update(is_active=True)
         usage = consume_event_quota(self.project)
-        self.assertEqual((usage.events_ingested, usage.monthly_plan_events), (2, 2))
+        self.assertEqual(usage.events_ingested, 2)

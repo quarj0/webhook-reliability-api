@@ -4,6 +4,7 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from apps.billing.purchase_terms import snapshot_plan
 from apps.billing.renewal import (
     checkout_integration_identity,
     note_unissued_checkout,
@@ -14,9 +15,14 @@ from apps.billing.views import PaystackReferenceNotFound
 from apps.controlplane.models import BillingRecord, ProjectSubscription
 from apps.projects.creation import create_project
 from apps.webhooks.models import Account
+from config.billing_catalog import catalog_defaults
 
 
-@override_settings(PAYSTACK_SECRET_KEY="sk_test_synthetic")
+@override_settings(
+    PAYSTACK_SECRET_KEY="sk_test_synthetic",
+    HOOKSTRIDE_DIRECT_PLANS=catalog_defaults()[1],
+    HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG=False,
+)
 class AutomaticPaymentReconciliationTests(TestCase):
     def setUp(self):
         account = Account.objects.create(name="Billing", slug="billing-reconcile")
@@ -40,6 +46,10 @@ class AutomaticPaymentReconciliationTests(TestCase):
 
     @patch("apps.billing.views._paystack")
     def test_automatic_verification_and_exactly_once_credit(self, provider):
+        # A newly reserved revised purchase must retain its larger immutable grant
+        # even though the currently configured catalog is the legacy one.
+        self.record.reserved_plan = snapshot_plan(catalog_defaults(revised=True)[1]["flex"])
+        self.record.save(update_fields=["reserved_plan"])
         self.assertEqual(self.record.customer_status, "unverified")
         provider.side_effect = ValueError("Unavailable")
         self.assertEqual(reconcile_unresolved_payments(), 1)
@@ -96,7 +106,8 @@ class AutomaticPaymentReconciliationTests(TestCase):
         self.due()
         self.assertEqual(reconcile_unresolved_payments(), 0)
         self.project.subscription.refresh_from_db()
-        self.assertEqual(self.project.subscription.metadata["flex_credits"], 25000)
+        # An unsnapshotted historical payment retains the legacy quantity.
+        self.assertEqual(self.project.subscription.metadata["flex_credits"], 10000)
 
     @patch("apps.billing.views._paystack")
     def test_missing_unissued_checkout_releases_only_renewal_fence(self, provider):

@@ -3,10 +3,15 @@
 from django.db.models import Max, Q, Sum
 from django.utils import timezone
 
-from apps.billing.go_escrow_balances import calendar_team_escrow, outstanding_flex_credits
+from apps.billing.go_escrow_balances import (
+    calendar_team_escrow,
+    free_calendar_escrow,
+    outstanding_flex_credits,
+)
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.team_periods import period_balances, period_bounds
 from apps.billing.workspace_entitlements import flex_credits, workspace_entitlement
+from apps.controlplane.models import ProjectSubscription
 
 from .models import UsageMonthly
 from .usage import current_period_start, workspace_monthly_used
@@ -15,6 +20,31 @@ from .usage import current_period_start, workspace_monthly_used
 def usage_snapshot(project, *, current=None):
     period = current_period_start()
     usage = current or UsageMonthly.objects.filter(project=project, period_start=period).first()
+    external = ProjectSubscription.objects.filter(
+        project_id=project.pk,
+        provider__in=(ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI),
+    ).select_related("project").first()
+    if external is not None:
+        quota = external.project.monthly_event_quota
+        used = usage.events_ingested if usage else 0
+        reconciled = usage.go_events_ingested if usage else 0
+        return {
+            "period_start": period.isoformat(),
+            "events_accepted": used + reconciled,
+            "workspace_events_accepted": used + reconciled,
+            "workspace_go_events_reconciled": reconciled,
+            "workspace_go_events_reserved": 0,
+            "workspace_go_usage_observed_at": None,
+            "workspace_monthly_events": used,
+            "allowance_type": "monthly",
+            "event_quota": quota,
+            "events_remaining": None if quota is None else max(0, quota - used),
+            "allowance_window": "calendar_month",
+            "team_periods": [],
+            "flex_credits_remaining": None,
+            "effective_plan": external.plan_code,
+            "plan_status": external.status,
+        }
     entitlement = workspace_entitlement(project)
     credits = sum(
         max(0, flex_credits(item) - outstanding_flex_credits(item.pk))
@@ -26,6 +56,8 @@ def usage_snapshot(project, *, current=None):
     now = timezone.now()
     balances = period_balances(entitlement, now)
     monthly_team = [row for row in entitlement.team if period_bounds(row, now) is None]
+    if entitlement.plan == "free":
+        monthly_used += free_calendar_escrow(project.account_id, period, held=False)
     monthly_available_used = monthly_used
     if monthly_team:
         monthly_available_used += calendar_team_escrow([row.pk for row in monthly_team], period)

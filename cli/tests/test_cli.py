@@ -82,7 +82,7 @@ def test_numbered_project_selection_matches_listing_and_saves_uuid(monkeypatch, 
     assert second in used.output
     config = json.loads((tmp_path / "hookstride.json").read_text())
     assert config["projects"]["dev"] == second
-    assert f"/control/v1/projects/{second}/" in calls
+    assert f"/control/v2/projects/{second}/" in calls
 
     direct = runner.invoke(cli.app, ["--env", "dev", "projects", "use", PROJECT])
     assert direct.exit_code == 0, direct.output
@@ -150,7 +150,7 @@ def test_client_sends_token_only_in_authorization_header(monkeypatch):
     transport = httpx.MockTransport(handle)
     monkeypatch.setattr(cli.httpx, "Client", lambda **kw: original_client(transport=transport, **kw))
     session = cli.Session("dev", None, None, True, True)
-    response = cli._request(session, "/control/v1/me/")
+    response = cli._request(session, "/control/v2/me/")
     assert response["user"]["email"] == "test@example.com"
     assert len(seen) == 1
     assert seen[0].headers["Authorization"] == "Bearer whrctl_test_token"
@@ -166,7 +166,7 @@ def test_http_401_is_generic_and_never_reveals_provider_body(monkeypatch):
     monkeypatch.setattr(cli.httpx, "Client", lambda **kw: original_client(transport=transport, **kw))
     session = cli.Session("dev", None, None, True, True)
     try:
-        cli._request(session, "/control/v1/me/")
+        cli._request(session, "/control/v2/me/")
     except cli.CLIError as error:
         assert "secret-token-leak" not in str(error)
         assert "Authentication rejected" in str(error)
@@ -252,7 +252,7 @@ def test_httpx_invalid_url_exposes_no_authorization_data(monkeypatch):
     monkeypatch.setattr(cli.httpx, "Client", invalid_client)
     session = cli.Session("dev", None, None, True, True)
     try:
-        cli._request(session, "/control/v1/me/")
+        cli._request(session, "/control/v2/me/")
     except cli.CLIError as error:
         assert "whrctl_dont_log_this_value" not in str(error)
         assert "internal request details" not in str(error)
@@ -545,3 +545,28 @@ def test_status_json_unreachable_is_nonzero(monkeypatch):
     result = runner.invoke(cli.app, ["--json", "status"])
     assert result.exit_code != 0
     assert "● Offline" not in result.stdout
+
+
+def test_proxy_setup_failure_is_reported_without_transport_details(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+
+    def broken_proxy(**_options):
+        raise ImportError("SOCKS proxy fixture with private details")
+
+    monkeypatch.setattr(httpx, "Client", broken_proxy)
+    result = runner.invoke(cli.app, ["--json", "status"])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, cli.CLIError)
+    assert "Unable to reach the Hookstride API." in str(result.exception)
+    assert "private details" not in str(result.exception)
+    assert result.exception.__suppress_context__
+    assert "Traceback" not in result.output
+
+
+def test_environment_socks_proxy_is_supported(monkeypatch):
+    # Construction configures the SOCKS transport without opening a socket.
+    monkeypatch.setenv("ALL_PROXY", "socks5://127.0.0.1:1")
+    monkeypatch.setenv("all_proxy", "socks5://127.0.0.1:1")
+    with httpx.Client():
+        pass

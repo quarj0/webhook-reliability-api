@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from uuid import UUID
 
+from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
@@ -158,6 +159,12 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
+# Temporary compatibility for existing clients during the control v2 rollout.
+# Disable at deployment startup after the dashboard and CLI have migrated.
+CONTROL_V1_COMPAT_ENABLED = env_bool("HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED", True)
+# Retire legacy public execution only after the Go cutover and drain are verified.
+LEGACY_WEBHOOK_API_ENABLED = env_bool("HOOKSTRIDE_LEGACY_WEBHOOK_API_ENABLED", True)
+
 ROOT_URLCONF = (
     "config.api_urls" if env_bool("HOOKSTRIDE_API_DEV", False) else "config.urls"
 )
@@ -216,6 +223,8 @@ elif database_url:
             database_url,
             conn_max_age=env_optional_int("POSTGRES_CONN_MAX_AGE", 60),
             require_ssl=not DEBUG,
+            connect_hostaddr=os.getenv("POSTGRES_CONNECT_HOSTADDR", "").strip(),
+            connect_port=os.getenv("POSTGRES_CONNECT_PORT", "").strip(),
         )
     }
 elif DEBUG and postgres_host:
@@ -262,6 +271,14 @@ else:
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
             "LOCATION": "webhook-reliability-api",
         }
+    }
+
+# A stalled Redis connection must not stop the independent recovery loop.
+CACHES["delivery_recovery"] = dict(CACHES["default"])
+if CACHE_URL:
+    CACHES["delivery_recovery"]["OPTIONS"] = {
+        "socket_connect_timeout": 3,
+        "socket_timeout": 3,
     }
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -324,6 +341,7 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "Durable, signed, retrying webhook delivery for SaaS products.",
     "VERSION": "0.3.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    "PREPROCESSING_HOOKS": ["config.control_urls.exclude_legacy_control_schema"],
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
         # Explicit enum names avoid collisions between unrelated "provider" fields.
@@ -337,6 +355,8 @@ SPECTACULAR_SETTINGS = {
         ],
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
+            ("rapidapi", "RapidAPI"),
+            ("jojapi", "JoJ API"),
             ("manual", "Manual"),
         ],
         "WebhookEventStatusEnum": [
@@ -390,6 +410,8 @@ WEBHOOK_RECONCILE_INTERVAL_SECONDS = env_optional_int(
     "WEBHOOK_RECONCILE_INTERVAL_SECONDS", 60
 )
 WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 500)
+WEBHOOK_INDEPENDENT_RECOVERY = env_optional_bool("WEBHOOK_INDEPENDENT_RECOVERY", False)
+WEBHOOK_RECOVERY_POLL_SECONDS = env_optional_int("WEBHOOK_RECOVERY_POLL_SECONDS", 5)
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
@@ -471,6 +493,16 @@ PAYSTACK_RENEWAL_ENCRYPTION_KEY = os.getenv("PAYSTACK_RENEWAL_ENCRYPTION_KEY", "
 HOOKSTRIDE_RENEWAL_SANDBOX = os.getenv("HOOKSTRIDE_RENEWAL_SANDBOX", "0") == "1"
 
 
+RAPIDAPI_ENABLED = env_optional_bool("RAPIDAPI_ENABLED", False)
+RAPIDAPI_PROXY_SECRET = os.getenv("RAPIDAPI_PROXY_SECRET", "")
+RAPIDAPI_PLAN_EVENT_QUOTAS = {
+    "BASIC": env_optional_int("RAPIDAPI_BASIC_EVENT_QUOTA", 1000),
+    "PRO": env_optional_int("RAPIDAPI_PRO_EVENT_QUOTA", 10000),
+    "ULTRA": env_optional_int("RAPIDAPI_ULTRA_EVENT_QUOTA", 100000),
+    "MEGA": env_optional_int("RAPIDAPI_MEGA_EVENT_QUOTA", 1000000),
+    "CUSTOM": env_optional_int("RAPIDAPI_CUSTOM_EVENT_QUOTA", None),
+}
+
 if WEBHOOK_MAX_ATTEMPTS < 1:
     raise ImproperlyConfigured("WEBHOOK_MAX_ATTEMPTS must be at least 1.")
 if WEBHOOK_REQUEST_TIMEOUT_SECONDS <= 0:
@@ -490,12 +522,18 @@ if WEBHOOK_RECONCILE_INTERVAL_SECONDS < 10:
     raise ImproperlyConfigured(
         "WEBHOOK_RECONCILE_INTERVAL_SECONDS must be at least 10."
     )
+if not 1 <= WEBHOOK_RECOVERY_POLL_SECONDS <= 10:
+    raise ImproperlyConfigured("WEBHOOK_RECOVERY_POLL_SECONDS must be between 1 and 10.")
 if WEBHOOK_RECONCILE_BATCH_SIZE < 1:
     raise ImproperlyConfigured("WEBHOOK_RECONCILE_BATCH_SIZE must be at least 1.")
 if CELERY_WORKER_PREFETCH_MULTIPLIER < 1:
     raise ImproperlyConfigured("CELERY_WORKER_PREFETCH_MULTIPLIER must be at least 1.")
 if CONTROL_TOKEN_TTL_HOURS < 1:
     raise ImproperlyConfigured("CONTROL_TOKEN_TTL_HOURS must be at least 1.")
+if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
+    raise ImproperlyConfigured(
+        "RAPIDAPI_PROXY_SECRET must be at least 32 characters when RapidAPI ingress is enabled."
+    )
 if CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS < 0:
     raise ImproperlyConfigured(
         "CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS cannot be negative."
@@ -559,10 +597,27 @@ if (
 if not 1 <= WEBHOOK_MAX_FANOUT <= 100:
     raise ImproperlyConfigured("WEBHOOK_MAX_FANOUT must be between 1 and 100.")
 
+WEBHOOK_DATABASE_IDLE_MODE = env_optional_bool("WEBHOOK_DATABASE_IDLE_MODE", False)
+WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS = env_optional_int(
+    "WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS", 21600
+)
+if WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS not in {1800, 3600, 7200, 21600, 43200, 86400}:
+    raise ImproperlyConfigured(
+        "WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS must be 1800, 3600, 7200, "
+        "21600, 43200 or 86400."
+    )
+# Align frequent database maintenance to the same windows so idle serverless
+# compute can suspend between them. Immediate event publication/retries stay on.
+_database_maintenance_schedule = crontab(minute="*/30")
+
 CELERY_BEAT_SCHEDULE = {
     "reconcile-webhook-delivery-queue": {
         "task": "apps.webhooks.tasks.reconcile_delivery_queue",
-        "schedule": WEBHOOK_RECONCILE_INTERVAL_SECONDS,
+        "schedule": (
+            _database_maintenance_schedule
+            if WEBHOOK_DATABASE_IDLE_MODE
+            else WEBHOOK_RECONCILE_INTERVAL_SECONDS
+        ),
     },
     "verify-delivery-worker-heartbeat": {
         "task": "apps.webhooks.tasks.record_worker_heartbeat",
@@ -586,15 +641,15 @@ CELERY_BEAT_SCHEDULE = {
     },
     "deliver-support-notifications": {
         "task": "apps.support.tasks.deliver_support_outbox",
-        "schedule": 300.0,
+        "schedule": _database_maintenance_schedule if WEBHOOK_DATABASE_IDLE_MODE else 300.0,
     },
     "deliver-opted-in-failure-alerts": {
         "task": "apps.alerts.tasks.deliver_failure_alerts",
-        "schedule": 60.0,
+        "schedule": _database_maintenance_schedule if WEBHOOK_DATABASE_IDLE_MODE else 60.0,
     },
     "reconcile-opted-in-failure-alerts": {
         "task": "apps.alerts.tasks.reconcile_failure_alerts",
-        "schedule": 300.0,
+        "schedule": _database_maintenance_schedule if WEBHOOK_DATABASE_IDLE_MODE else 300.0,
     },
     "prune-expired-terminal-events": {
         "task": "apps.webhooks.tasks.prune_expired_terminal_events",
@@ -658,6 +713,13 @@ DASHBOARD_OPTIONAL_MFA = env_bool("HOOKSTRIDE_DASHBOARD_OPTIONAL_MFA", default=F
 
 # Unreleased opt-in local preview; independent of destination delivery.
 WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", False)
+
+# Schedule bounded preview cleanup only in deployments with both features enabled.
+if WEBHOOK_INGRESS_ENABLED and WEBHOOK_LOCAL_FORWARDING_ENABLED:
+    CELERY_BEAT_SCHEDULE["prune-local-forwarding-sessions"] = {
+        "task": "apps.ingress.tasks.prune_local_forwarding_sessions",
+        "schedule": 60.0,
+    }
 
 # Account erasure is enabled only after the separate erasure journal and
 # pre-access backup restore procedure have been commissioned.

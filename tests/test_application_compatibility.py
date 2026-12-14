@@ -63,7 +63,7 @@ class OutgoingApplicationCompatibilityTests(APITestCase):
         self.auth = {"HTTP_AUTHORIZATION": "Bearer " + raw_key}
 
     @patch("apps.webhooks.views.deliver_event.delay")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     def test_six_unrelated_applications_use_the_same_signed_delivery_contract(
         self, validate_url, stream, dispatch

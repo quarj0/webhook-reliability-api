@@ -1,0 +1,15 @@
+[Unit]
+Description=Encrypted Hookstride PostgreSQL backup to private Supabase Storage
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/root/.config/hookstride/database-backup.env
+
+[Service]
+Type=oneshot
+TimeoutStartSec=50min
+UMask=0077
+# Build/tag this operator image from the reviewed application revision first.
+# The container has no Docker socket, age identity or destination signing keyring.
+ExecStart=/usr/bin/docker run --rm --name hookstride-postgres-backup --label hookstride.database-ops=backup --cap-drop=ALL --security-opt=no-new-privileges --read-only --env-file=/root/.config/hookstride/database-backup.env --mount=type=bind,src=/var/lib/hookstride-backups,dst=/backups --tmpfs=/tmp:rw,noexec,nosuid,mode=0700,uid=10001,gid=10001,size=64m hookstride-database-ops:verified python scripts/ops/database_archive.py backup /backups
+

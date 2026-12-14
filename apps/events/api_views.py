@@ -86,18 +86,28 @@ def _filtered_events(request, project):
                 {"http_status": "Use an HTTP status between 100 and 599."}
             )
         query = query.filter(attempts__status_code=int(code)).distinct()
+    idempotency_key = request.query_params.get("idempotency_key", "")
+    if idempotency_key:
+        if len(idempotency_key) > 255 or "\x00" in idempotency_key:
+            raise ValidationError({"idempotency_key": "Invalid idempotency key."})
+        query = query.filter(idempotency_key=idempotency_key)
     q = request.query_params.get("q", "").strip()
     if q:
-        if len(q) > 120:
-            raise ValidationError({"q": "Search is too long."})
+        if len(q) > 120 or "\x00" in q:
+            raise ValidationError({"q": "Invalid event search."})
         try:
             event_id = uuid.UUID(q)
         except ValueError:
             query = query.filter(
-                Q(event_type__icontains=q) | Q(endpoint__name__icontains=q)
+                Q(event_type__icontains=q)
+                | Q(endpoint__name__icontains=q)
+                | Q(idempotency_key=q)
             )
         else:
-            query = query.filter(id=event_id)
+            query = query.filter(
+                Q(id=event_id) | Q(idempotency_key=q)
+                | Q(endpoint_id=event_id) | Q(inbound_delivery__message__source_id=event_id)
+            )
     for key, lookup in (("from_date", "gte"), ("to_date", "lt")):
         raw = request.query_params.get(key, "")
         if raw:
@@ -122,10 +132,12 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
                 "origin",
                 "source_id",
                 "http_status",
+                "idempotency_key",
                 "q",
                 "from_date",
                 "to_date",
                 "page",
+                "page_size",
             )
         ],
         responses=SafeEventListSerializer(many=True),

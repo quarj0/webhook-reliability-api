@@ -8,5 +8,8 @@ export function googleRedirectUri({
   siteOrigin?: string;
   requestUrl: string;
 }): string {
-  return explicitUri || new URL("/api/auth/google/callback", siteOrigin || requestUrl).href;
+  return (
+    explicitUri ||
+    new URL("/api/auth/google/callback", siteOrigin || requestUrl).href
+  );
 }

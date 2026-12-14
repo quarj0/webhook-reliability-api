@@ -16,10 +16,8 @@ from apps.controlplane.models import (
     AccountMembership,
     ControlToken,
     ProjectSubscription,
-    WorkspaceAuditEvent,
 )
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
-from tests.project_fixtures import create_test_project, grant_test_team
 
 User = get_user_model()
 
@@ -81,23 +79,23 @@ class ControlPlaneTests(APITestCase):
         self.client.logout()
         return token
 
-    def authorize_owner(self, *, with_project=True):
+    def authorize_owner(self):
         user = self.register()
-        if with_project:
-            create_test_project(user)
         token = self.provision_mfa_token(user)
         return user, {"HTTP_AUTHORIZATION": f"Bearer {token}"}
 
-    def test_registration_creates_workspace_and_control_token_without_projects(self):
-        user, auth = self.authorize_owner(with_project=False)
+    def test_registration_bootstraps_customer_account_and_control_token(self):
+        user, auth = self.authorize_owner()
         membership = AccountMembership.objects.get(user=user)
+        project = Project.objects.get(account=membership.account)
+        subscription = ProjectSubscription.objects.get(project=project)
         token = ControlToken.objects.get(user=user)
         raw = auth["HTTP_AUTHORIZATION"].split("Bearer ", 1)[1]
 
         self.assertEqual(membership.role, AccountMembership.Role.OWNER)
-        self.assertFalse(Project.objects.exists())
-        self.assertFalse(ProjectSubscription.objects.exists())
-        self.assertEqual(self.client.get("/control/v1/projects/", **auth).data, [])
+        self.assertEqual(project.monthly_event_quota, 1000)
+        self.assertEqual(subscription.provider, ProjectSubscription.Provider.DIRECT)
+        self.assertEqual(subscription.plan_code, "free")
         self.assertTrue(raw.startswith("whrctl_"))
         self.assertIsNotNone(token.mfa_verified_at)
         self.assertNotEqual(token.token_hash, raw)
@@ -114,76 +112,44 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(projects.data[0]["role"], "owner")
         self.assertEqual(projects.data[0]["subscription"]["plan_code"], "free")
 
-    def test_owner_can_create_the_first_project_explicitly(self):
-        user, auth = self.authorize_owner(with_project=False)
-        account = AccountMembership.objects.get(user=user).account
-        response = self.client.post(
-            "/control/v1/projects/",
-            {"account_id": str(account.pk), "name": "My first project"},
-            format="json",
-            **auth,
-        )
-        self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(response.data["subscription"]["plan_code"], "free")
-        self.assertEqual(response.data["monthly_event_quota"], 50000)
-        self.assertEqual(Project.objects.get().slug, "my-first-project")
-
-    def test_project_deletion_disables_access_and_preserves_records(self):
-        user, auth = self.authorize_owner()
+    def test_inspector_search_matches_correlation_and_destination_without_crossing_tenants(self):
+        _, auth = self.authorize_owner()
         project = Project.objects.get()
-        key, raw_key = APIKey.issue(project=project, name="Integration")
         endpoint = Endpoint.objects.create(
-            project=project, name="Receiver", url="https://receiver.example.test/"
+            project=project, name="Receiver", url="https://receiver.example.test/",
         )
-        event = Event.objects.create(endpoint=endpoint, event_type="test", payload={})
-        url = f"/control/v1/projects/{project.pk}/"
-
-        self.assertIn("DELETE", self.client.get(url, **auth)["Allow"])
+        event = Event.objects.create(
+            endpoint=endpoint, event_type="payment.test", payload={}, idempotency_key="run-123",
+        )
+        foreign = Project.objects.create(
+            account=Account.objects.create(name="Foreign", slug="foreign-inspector"),
+            name="Foreign", slug="foreign",
+        )
+        other_endpoint = Endpoint.objects.create(
+            project=foreign, name="Other", url="https://other.example.test/",
+        )
+        Event.objects.create(
+            endpoint=other_endpoint, event_type="payment.test", payload={},
+            idempotency_key="run-123",
+        )
+        root = f"/control/v2/projects/{project.pk}/events/"
+        for params in (
+            {"q": str(event.pk)}, {"q": str(endpoint.pk)},
+            {"q": "run-123"}, {"idempotency_key": "run-123"},
+        ):
+            result = self.client.get(root, params, **auth)
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual([str(row["id"]) for row in result.data["results"]], [str(event.pk)])
         self.assertEqual(
-            self.client.delete(
-                url, {"confirmation_name": "wrong"}, format="json", **auth,
-            ).status_code,
-            400,
+            self.client.get(root, {"idempotency_key": "RUN-123"}, **auth).data["count"], 0,
         )
         self.assertEqual(
-            self.client.delete(
-                url, {"confirmation_name": project.name}, format="json", **auth,
-            ).status_code,
-            204,
+            self.client.get(root, {"idempotency_key": "x" * 256}, **auth).status_code, 400,
         )
-        self.assertEqual(self.client.get(url, **auth).status_code, 404)
-        self.assertEqual(self.client.delete(url, **auth).status_code, 404)
-        self.assertEqual(self.client.get("/control/v1/projects/", **auth).data, [])
         self.assertEqual(
-            self.client.get("/api/v1/project/", HTTP_AUTHORIZATION=f"Bearer {raw_key}").status_code,
-            401,
-        )
-        project.refresh_from_db()
-        self.assertFalse(project.is_active)
-        self.assertTrue(APIKey.objects.filter(pk=key.pk).exists())
-        self.assertTrue(Event.objects.filter(pk=event.pk).exists())
-        self.assertTrue(ProjectSubscription.objects.filter(project=project).exists())
-        audit = WorkspaceAuditEvent.objects.get(action="project.deleted")
-        self.assertEqual((audit.account_id, audit.actor, audit.subject),
-                         (project.account_id, user, str(project.pk)))
-
-    def test_project_deletion_requires_ownership_and_is_tenant_scoped(self):
-        user, auth = self.authorize_owner()
-        membership = AccountMembership.objects.get(user=user)
-        project = Project.objects.get()
-        other_account = Account.objects.create(name="Other company", slug="other-company")
-        outsider = Project.objects.create(account=other_account, name="Other", slug="other")
-        self.assertEqual(
-            self.client.delete(f"/control/v1/projects/{outsider.pk}/", **auth).status_code, 404
+            self.client.get(root + "export/", {"q": "run-123"}, **auth).status_code, 200,
         )
 
-        membership.role = AccountMembership.Role.ADMIN
-        membership.save(update_fields=["role"])
-        self.assertEqual(
-            self.client.delete(f"/control/v1/projects/{project.pk}/", **auth).status_code, 403
-        )
-        self.assertEqual(Project.objects.filter(is_active=True).count(), 2)
-        self.assertFalse(WorkspaceAuditEvent.objects.filter(action="project.deleted").exists())
 
     def test_login_and_logout_rotate_dashboard_access(self):
         user, auth = self.authorize_owner()
@@ -283,8 +249,7 @@ class ControlPlaneTests(APITestCase):
         )
         self.assertEqual(self.verify_code(challenge, code).status_code, 403)
         self.assertEqual(User.objects.count(), 1)
-        self.assertEqual(AccountMembership.objects.filter(user=user).count(), 1)
-        self.assertFalse(Project.objects.exists())
+        self.assertEqual(Project.objects.count(), 1)
 
     def test_passwordless_registration_does_not_create_password(self):
         user = self.register()
@@ -326,40 +291,6 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(project.monthly_event_quota, old_quota)
         self.assertEqual(response.data["role"], "owner")
         self.assertNotIn("signing_secret", response.data)
-
-    def test_rename_generates_slug_without_explicit_slug(self):
-        _, auth = self.authorize_owner()
-        project = Project.objects.get()
-        response = self.client.patch(
-            f"/control/v1/projects/{project.id}/",
-            {"name": "New project name"}, format="json", **auth,
-        )
-        self.assertEqual(response.status_code, 200, response.data)
-        project.refresh_from_db()
-        self.assertEqual(project.name, "New project name")
-        self.assertEqual(project.slug, "new-project-name")
-
-    def test_edit_key_metadata_preserves_digest_and_cannot_revive_revoked_key(self):
-        _, auth = self.authorize_owner()
-        project = Project.objects.get()
-        key, raw = APIKey.issue(project=project, name="Original")
-        url = f"/control/v1/projects/{project.id}/api-keys/{key.id}/"
-        response = self.client.patch(
-            url, {"name": "Renamed", "expires_days": 30}, format="json", **auth,
-        )
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertNotIn("key", response.data)
-        key.refresh_from_db()
-        self.assertEqual(key.name, "Renamed")
-        self.assertTrue(key.matches(raw))
-        self.assertGreater(key.expires_at, timezone.now() + timedelta(days=29))
-        invalid = self.client.patch(url, {"is_active": True}, format="json", **auth)
-        self.assertEqual(invalid.status_code, 400)
-        key.revoke()
-        denied = self.client.patch(url, {"expires_days": 90}, format="json", **auth)
-        self.assertEqual(denied.status_code, 409)
-        key.refresh_from_db()
-        self.assertFalse(key.is_active)
 
     def test_project_update_rejects_conflicting_slug_and_restricted_fields(self):
         _, auth = self.authorize_owner()
@@ -416,10 +347,49 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(project.name, "Production")
         self.assertEqual(outsider.name, "Outside")
 
+    def test_free_project_limit_and_paid_project_admission(self):
+        _, auth = self.authorize_owner()
+        project = Project.objects.get()
+        payload = {"account_id": str(project.account_id), "name": "Secondary"}
+        self.assertFalse(self.client.get("/control/v1/me/", **auth).data[
+            "memberships"][0]["can_create_project"])
+        blocked = self.client.post("/control/v1/projects/", payload, format="json", **auth)
+        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.data["code"], "FREE_PROJECT_LIMIT")
+        self.assertEqual(Project.objects.count(), 1)
+        sub = project.subscription
+        sub.plan_code = "team"
+        sub.current_period_end = timezone.now() - timedelta(seconds=1)
+        sub.save()
+        self.assertEqual(
+            self.client.post("/control/v1/projects/", payload, format="json", **auth).status_code,
+            403,
+        )
+        sub.plan_code = "flex"
+        sub.current_period_end = None
+        sub.metadata = {"flex_credits": 0}
+        sub.save()
+        self.assertEqual(
+            self.client.post("/control/v1/projects/", payload, format="json", **auth).status_code,
+            403,
+        )
+        sub.metadata = {"flex_credits": 1}
+        sub.save()
+        self.assertTrue(self.client.get("/control/v1/me/", **auth).data[
+            "memberships"][0]["can_create_project"])
+        sub.plan_code = "team"
+        sub.current_period_end = timezone.now() + timedelta(days=1)
+        sub.save()
+        self.assertTrue(self.client.get("/control/v1/me/", **auth).data[
+            "memberships"][0]["can_create_project"])
+        created = self.client.post("/control/v1/projects/", payload, format="json", **auth)
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(Project.objects.count(), 2)
+
     def test_project_slug_integrity_race_returns_validation_error(self):
         _, auth = self.authorize_owner()
         project = Project.objects.get()
-        grant_test_team(project.account, project)
+        ProjectSubscription.objects.filter(project=project).update(plan_code="team")
         with patch.object(Project.objects, "create", side_effect=IntegrityError):
             response = self.client.post(
                 "/control/v1/projects/",

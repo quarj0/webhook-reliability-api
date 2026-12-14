@@ -13,6 +13,7 @@ export type TeamInvitation = {
 export type TeamResponse = {
   account: { id: string; name: string };
   role: string;
+  can_invite?: boolean;
   members: TeamMember[];
   invitations: TeamInvitation[];
 };
@@ -44,13 +45,34 @@ export type BillingRefund = {
   entitlement_adjusted: boolean;
   updated_at: string;
 };
+export type WorkspaceTeamChange = {
+  active: boolean;
+  paid_until: string | null;
+  renewal_configured: boolean;
+  payment_pending: boolean;
+  next_plan: "free" | "flex";
+};
 export type BillingResponse = {
+  free_monthly_event_quota?: number | null;
+  staging_catalog_preview?: unknown;
+  workspace_team_change?: WorkspaceTeamChange;
+  resource_limits?: unknown;
+  workspace_plan_features?: import("@/lib/types").WorkspacePlanFeatures | null;
+  plan_feature_catalog?: Record<string, Record<string, boolean>>;
+  plan_quote_verification?: boolean;
+  flex_max_bundles_per_checkout?: number;
+  notification_credits?: unknown;
+  workspace_allowance?: import("@/lib/types").Usage["allowance"];
   subscription: {
     plan_code: string;
     provider: string;
     status: string;
     current_period_end: string | null;
     flex_credits: number;
+    auto_renew_available?: boolean;
+    auto_renew?: boolean;
+    renewal_pending?: boolean;
+    renewal_consent_pending?: boolean;
   };
   plans: Record<string, Plan>;
   records: BillingRecord[];
@@ -58,6 +80,9 @@ export type BillingResponse = {
 };
 
 export type IncomingSource = {
+  advanced_conditions?: boolean;
+  runtime?: "go";
+  ingest_origin?: string;
   id: string;
   name: string;
   provider: string;
@@ -67,6 +92,7 @@ export type IncomingSource = {
   created_at: string;
 };
 export type IncomingRoute = {
+  conditions?: unknown;
   id: string;
   source: string;
   endpoint: string;

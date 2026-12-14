@@ -6,13 +6,14 @@ from threading import Event as ThreadEvent
 from unittest import skipUnless
 from unittest.mock import Mock, patch
 
-from celery.exceptions import Retry
 from django.db import connection, connections, transaction
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 
+from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
 from apps.webhooks.tasks import deliver_event
+from apps.webhooks.usage import consume_event_quota
 
 
 @skipUnless(connection.vendor == "postgresql", "Requires real PostgreSQL row locks")
@@ -71,6 +72,56 @@ class PostgresReliabilityTests(TransactionTestCase):
         self.assertEqual(UsageMonthly.objects.get().events_ingested, 2)
         self.assertEqual(publish.call_count, 2)
         self.assertTrue(all(body["routed"] == 2 for _, body in results))
+
+    @patch("apps.webhooks.fanout.deliver_event.delay")
+    def test_single_ingestion_can_commit_while_fanout_waits_for_quota(self, publish):
+        Project.objects.filter(pk=self.project.pk).update(monthly_event_quota=3)
+        ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="free", status="active"
+        )
+        single_has_quota = ThreadEvent()
+        fanout_requests_quota = ThreadEvent()
+
+        def hold_single_quota(project):
+            usage = consume_event_quota(project)
+            single_has_quota.set()
+            self.assertTrue(fanout_requests_quota.wait(timeout=5))
+            return usage
+
+        def request_fanout_quota(project):
+            fanout_requests_quota.set()
+            return consume_event_quota(project)
+
+        def submit(path, body, key):
+            try:
+                response = APIClient().post(
+                    path, {**body, "event_type": "test", "payload": {}}, format="json",
+                    HTTP_AUTHORIZATION=f"Bearer {self.key}",
+                    HTTP_IDEMPOTENCY_KEY=key,
+                )
+                return response.status_code
+            finally:
+                connections.close_all()
+
+        with (
+            patch("apps.webhooks.views.consume_event_quota", side_effect=hold_single_quota),
+            patch("apps.webhooks.fanout.consume_event_quota", side_effect=request_fanout_quota),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            single = pool.submit(
+                submit, "/api/v1/events/", {"endpoint": str(self.targets[0].pk)}, "single"
+            )
+            self.assertTrue(single_has_quota.wait(timeout=5))
+            fanout = pool.submit(
+                submit, "/api/v1/events/fanout/",
+                {"endpoints": [str(target.pk) for target in self.targets]}, "multiple",
+            )
+            self.assertEqual(single.result(timeout=10), 201)
+            self.assertEqual(fanout.result(timeout=10), 201)
+
+        self.assertEqual(UsageMonthly.objects.get().events_ingested, 3)
+        self.assertEqual(Event.objects.count(), 3)
+        self.assertEqual(publish.call_count, 3)
 
     @patch("apps.webhooks.views.deliver_event.delay")
     def test_locked_workspace_returns_retryable_overload_without_charging(self, publish):
@@ -176,7 +227,7 @@ class PostgresReliabilityTests(TransactionTestCase):
         self.assertEqual(publish.call_count, 2)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_second_worker_cannot_send_while_first_holds_a_live_lease(self, stream, validate):
         event = Event.objects.create(
             endpoint=self.targets[0], event_type="test", payload={"reference": "lease"}
@@ -204,11 +255,7 @@ class PostgresReliabilityTests(TransactionTestCase):
             first = pool.submit(first_worker)
             try:
                 self.assertTrue(sending.wait(timeout=10))
-                with (
-                    patch.object(deliver_event, "retry", side_effect=Retry()),
-                    self.assertRaises(Retry),
-                ):
-                    deliver_event.run(str(event.pk))
+                deliver_event.run(str(event.pk))
             finally:
                 release.set()
             first.result(timeout=10)
@@ -219,3 +266,75 @@ class PostgresReliabilityTests(TransactionTestCase):
         self.assertEqual(event.attempts.count(), 1)
         self.assertEqual(UsageMonthly.objects.get().delivery_attempts, 1)
         stream.assert_called_once()
+
+    def test_nested_intake_preserves_stricter_lock_budget(self):
+        from apps.webhooks.intake_transaction import bounded_intake_transaction
+
+        with transaction.atomic(), connection.cursor() as cursor:
+            for initial, expected in (("75ms", "75ms"), ("2s", "500ms")):
+                cursor.execute("SELECT set_config('lock_timeout', %s, true)", [initial])
+                with bounded_intake_transaction():
+                    cursor.execute("SHOW lock_timeout")
+                    self.assertEqual(cursor.fetchone()[0], expected)
+                cursor.execute("SHOW lock_timeout")
+                self.assertEqual(cursor.fetchone()[0], initial)
+
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+    )
+    @patch("apps.ingress.views.deliver_event.delay")
+    def test_paystack_lock_timeout_rolls_back_then_retries_once(self, publish):
+        import hashlib
+        import hmac
+
+        from apps.ingress.models import (
+            IncomingMessage,
+            IncomingReceipt,
+            IncomingSource,
+            ReferenceBinding,
+        )
+        from apps.webhooks.usage import current_period_start
+
+        source = IncomingSource.objects.create(
+            project=self.project, provider="paystack", routing="reference",
+            signing_secret="fixture-secret", name="fixture",
+        )
+        ReferenceBinding.objects.create(
+            source=source, endpoint=self.targets[0], reference="retry-1"
+        )
+        usage = UsageMonthly.objects.create(
+            project=self.project, period_start=current_period_start()
+        )
+        raw = b'{"event":"charge.success","data":{"reference":"retry-1"}}'
+        signature = hmac.new(b"fixture-secret", raw, hashlib.sha512).hexdigest()
+
+        def submit():
+            try:
+                return APIClient().post(
+                    f"/ingest/v1/{source.pk}/", raw, content_type="application/json",
+                    HTTP_X_PAYSTACK_SIGNATURE=signature,
+                )
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                UsageMonthly.objects.select_for_update().get(pk=usage.pk)
+                response = pool.submit(submit).result(timeout=5)
+                self.assertEqual(response.status_code, 503, response.data)
+                self.assertEqual(response["Retry-After"], "1")
+                self.assertFalse(IncomingReceipt.objects.exists())
+                self.assertFalse(IncomingMessage.objects.exists())
+                self.assertFalse(Event.objects.exists())
+                usage.refresh_from_db()
+                self.assertEqual(usage.events_ingested, 0)
+                publish.assert_not_called()
+            for duplicate in (False, True):
+                response = pool.submit(submit).result(timeout=5)
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(response.data["duplicate"], duplicate)
+        usage.refresh_from_db()
+        self.assertEqual(usage.events_ingested, 1)
+        self.assertEqual(Event.objects.count(), 1)
+        publish.assert_called_once()

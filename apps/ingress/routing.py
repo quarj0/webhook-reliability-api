@@ -29,7 +29,7 @@ def resolve_destinations(
         endpoint__is_active=True,
         endpoint__project=source.project,
     ):
-        if rule.conditions and advanced_available is None:
+        if rule.condition_pattern and advanced_available is None:
             advanced_available = advanced_route_available(source)
         if matches_route(rule, payload, event_type, advanced_available=advanced_available):
             matches.add(rule.endpoint_id)

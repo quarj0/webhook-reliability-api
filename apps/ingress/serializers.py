@@ -19,7 +19,6 @@ from .models import (
     ReferenceBinding,
     new_source_secret,
 )
-from .route_conditions import advanced_route_available, validate_conditions
 from .verification import valid_event_pattern, valid_match_path
 
 
@@ -44,7 +43,6 @@ class IncomingSourceSerializer(serializers.ModelSerializer):
                 "Use a simple dotted JSON field path, such as order.id."
             )
         return value
-
 
     @transaction.atomic
     def update(self, instance, validated_data):
@@ -124,7 +122,6 @@ class RouteSerializer(serializers.ModelSerializer):
             "event_pattern",
             "match_path",
             "match_value",
-            "conditions",
             "is_active",
             "created_at",
         ]
@@ -149,6 +146,14 @@ class RouteSerializer(serializers.ModelSerializer):
         )
 
     def validate(self, attrs):
+        if isinstance(self.initial_data, dict) and "conditions" in self.initial_data:
+            raise serializers.ValidationError({
+                "conditions": "Use the dashboard's typed condition route endpoint.",
+            })
+        if self.instance and self.instance.condition_pattern:
+            raise serializers.ValidationError({
+                "conditions": "This typed route cannot be changed through the legacy API.",
+            })
         source = attrs.get("source") or getattr(self.instance, "source", None)
         endpoint = attrs.get("endpoint") or getattr(self.instance, "endpoint", None)
         if source and endpoint and source.project_id != endpoint.project_id:
@@ -178,22 +183,6 @@ class RouteSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"match_path": "Use simple dotted JSON field names."}
             )
-        try:
-            conditions = validate_conditions(
-                attrs.get("conditions", getattr(self.instance, "conditions", {}))
-            )
-        except ValueError as exc:
-            raise serializers.ValidationError({"conditions": str(exc)}) from exc
-        if conditions and (
-            path or value or not source
-            or (attrs.get("is_active", getattr(self.instance, "is_active", True))
-                and not advanced_route_available(source))
-        ):
-            raise serializers.ValidationError({
-                "conditions": (
-                    "Advanced conditions are not supported for this source or legacy selector."
-                ),
-            })
         return attrs
 
 

@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import { LegalSection, LegalShell } from "@/components/legal-shell";
 
-export const metadata: Metadata = {
-  title: "Security and Vulnerability Reporting",
-  description:
-    "Security responsibilities, credential practices, incident contact and responsible vulnerability reporting guidance for Hookstride.",
-  alternates: { canonical: "/security-policy" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Security and Vulnerability Reporting",
+  "Security responsibilities, credential practices, incident contact and responsible vulnerability reporting guidance for Hookstride.",
+  "/security-policy",
+);
 
 export default function SecurityPolicyPage() {
   return (
@@ -38,8 +38,8 @@ export default function SecurityPolicyPage() {
             timestamp.
           </li>
           <li>
-            Signature verification for specifically supported incoming providers
-            when the optional gateway is enabled.
+            Incoming signature verification for Stripe, Paystack, GitHub and
+            custom HMAC senders.
           </li>
           <li>
             Destination URL validation, rate limits and controls to restrict

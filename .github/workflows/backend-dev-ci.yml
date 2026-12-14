@@ -2,7 +2,32 @@ name: Backend dev API + Docker Compose checks
 
 on:
   push:
-    branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr, feat/team-prepaid-period-renewal, fix/shared-usage-allowance, perf/delivery-latency, ci/github-hosted-validation-backend]
+    branches: ['**']
+    paths:
+      - 'apps/**'
+      - 'config/**'
+      - 'tests/**'
+      - 'docker-compose.api-dev.yml'
+      - 'docker-compose.*staging*.yml'
+      - 'deploy/go-staging/**'
+      - 'deploy/staging-pilot/**'
+      - 'scripts/ci/staging-images.sh'
+      - 'scripts/ci/check-go-staging-compose.py'
+      - 'scripts/ci/organization-postgres-acceptance.sh'
+      - '.github/workflows/organization-postgres-acceptance.yml'
+      - 'deploy/egress/**'
+      - 'scripts/hookstride_app_pilot.py'
+      - 'scripts/ci/rootless-docker.sh'
+      - 'scripts/ci/dev_upgrade_fixture.py'
+      - 'scripts/ci/go-hosted-fixture.sh'
+      - '.github/workflows/release2-dev-upgrade-acceptance.yml'
+      - 'Dockerfile'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/backend-dev-ci.yml'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/dependency-security-audit.yml'
+      - 'frontend/**'
   workflow_dispatch:
     inputs:
       isolated_go_load:
@@ -15,21 +40,22 @@ on:
         default: false
         type: boolean
 
+
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   api:
-    # Run staging checks on the separate CI-only account.
+    # Run checks on a disposable GitHub-hosted VM.
     if: github.repository == 'quarj0/webhook-reliability-api' && !inputs.isolated_go_load && !inputs.intake_diagnostics
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    concurrency:
-      group: staging-api-${{ github.ref }}${{ github.ref == 'refs/heads/backend-dev' && format('-{0}', github.sha) || '' }}
-      cancel-in-progress: true
     steps:
       - name: Verify disposable GitHub-hosted runner
-        working-directory: ${{ github.workspace }}
         run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -175,10 +201,10 @@ jobs:
           go-version-file: dataplane/go.mod
           cache: false
       - name: Benchmark both Go intake paths on an isolated database
-        run: bash scripts/ci/rootless-docker.sh go-load
+        run: bash scripts/ci/go-hosted-fixture.sh go-load
       - name: Benchmark delivery latency and retry recovery
         if: success() || failure()
-        run: bash scripts/ci/rootless-docker.sh go-delivery-load
+        run: bash scripts/ci/go-hosted-fixture.sh go-delivery-load
 
   delivery-load:
     if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/perf/delivery-latency' && github.event_name == 'push'
@@ -193,7 +219,7 @@ jobs:
           go-version-file: dataplane/go.mod
           cache: false
       - name: Measure delivery latency and retry recovery in an isolated database
-        run: bash scripts/ci/rootless-docker.sh go-delivery-load
+        run: bash scripts/ci/go-hosted-fixture.sh go-delivery-load
 
   intake-diagnostics:
     if: >-
@@ -215,11 +241,12 @@ jobs:
           go-version-file: dataplane/go.mod
           cache: false
       - name: Profile disposable fixtures
-        run: bash scripts/ci/rootless-docker.sh go-diagnostics
+        run: bash scripts/ci/go-hosted-fixture.sh go-diagnostics
 
   docker:
     # Dev images run with a disposable rootless daemon on the CI-only runner.
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/ops/staging-ci-optimization' || github.ref == 'refs/heads/ops/staging-ghcr' || github.ref == 'refs/heads/ci/github-hosted-validation-backend')
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && github.ref == 'refs/heads/backend-dev'
+    needs: api
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -402,3 +429,27 @@ jobs:
           COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/deploy-coolify-staging.sh django
+
+  docker-candidate:
+    # Rehearse exact release candidate images without registry credentials or deployment access.
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    needs: api
+    permissions:
+      contents: read
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test release candidate staging images
+        env:
+          HOOKSTRIDE_STAGE_GHCR_ENABLED: 'false'
+        run: bash scripts/ci/rootless-docker.sh backend-dev
+
+  organization-candidate:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation')
+    needs: api
+    uses: ./.github/workflows/organization-postgres-acceptance.yml

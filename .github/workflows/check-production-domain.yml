@@ -24,13 +24,11 @@ concurrency:
 
 jobs:
   public-domain-check:
+    # Run read-only public checks on an ephemeral GitHub-hosted runner.
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Verify disposable GitHub-hosted runner
-        working-directory: ${{ github.workspace }}
-        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

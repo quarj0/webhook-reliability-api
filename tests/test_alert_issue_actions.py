@@ -112,7 +112,7 @@ class AlertIssueActionsTests(TestCase):
 
     @override_settings(WEBHOOK_MAX_ATTEMPTS=1)
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_terminal_http_response_is_muted_with_matching_issue(self, stream, validate):
         self.action(self.failure(503), "ignore")
         event = Event.objects.create(

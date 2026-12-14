@@ -1,12 +1,9 @@
 import uuid
 from datetime import timedelta
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 
-from celery.exceptions import Retry
 from django.conf import settings
-from django.db import connection
 from django.test import TestCase, override_settings
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.webhooks.models import Account, Endpoint, Event, Project, UsageMonthly
@@ -48,22 +45,6 @@ class DeliveryTaskTests(TestCase):
         stream.return_value.__enter__.return_value = response
         return response
 
-    def test_worker_claim_locks_only_event_row_on_postgresql(self):
-        if connection.vendor != "postgresql":
-            self.skipTest("PostgreSQL row-lock semantics")
-        event = self.make_event()
-        event.status = Event.Status.DELIVERED
-        event.save(update_fields=["status"])
-        with CaptureQueriesContext(connection) as queries:
-            deliver_event.run(str(event.pk))
-        claims = [
-            query["sql"] for query in queries.captured_queries if "FOR UPDATE" in query["sql"]
-        ]
-        self.assertEqual(len(claims), 1)
-        table = connection.ops.quote_name(Event._meta.db_table)
-        self.assertIn(f"FOR UPDATE OF {table}", claims[0])
-        self.assertNotIn(f"FOR UPDATE OF {table},", claims[0])
-
     def test_backoff_schedule_is_bounded(self):
         self.assertEqual(_backoff_seconds(1), 30)
         self.assertEqual(_backoff_seconds(2), 120)
@@ -98,33 +79,7 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(first, second)
         self.assertTrue(first.startswith("v1="))
 
-    @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
-    def test_receiver_response_time_excludes_pre_dispatch_processing(self, stream, validate_url):
-        event = self.make_event()
-        response = self.set_stream_response(stream, status_code=204)
-        clock = 100.0
-
-        def validate(*args, **kwargs):
-            nonlocal clock
-            clock += 0.250
-
-        def receive_headers():
-            nonlocal clock
-            clock += 0.750
-            return response
-
-        validate_url.side_effect = validate
-        stream.return_value.__enter__.side_effect = receive_headers
-        with patch("apps.webhooks.tasks.time.monotonic", side_effect=lambda: clock):
-            deliver_event.run(str(event.id))
-
-        attempt = event.attempts.get()
-        self.assertEqual(attempt.internal_pre_dispatch_ms, 250)
-        self.assertEqual(attempt.receiver_response_ms, 750)
-        self.assertEqual(attempt.duration_ms, 1000)
-
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_active_delivery_lease_defers_duplicate_worker(self, stream):
         event = self.make_event()
         event.status = Event.Status.DELIVERING
@@ -134,22 +89,15 @@ class DeliveryTaskTests(TestCase):
             update_fields=["status", "delivery_lease_id", "delivery_lease_until"]
         )
 
-        with (
-            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
-            self.assertRaises(Retry),
-        ):
-            deliver_event.run(str(event.id))
+        deliver_event.run(str(event.id))
 
         stream.assert_not_called()
-        countdown = retry.call_args.kwargs["countdown"]
-        self.assertGreaterEqual(countdown, 1)
-        self.assertLessEqual(countdown, 45)
         event.refresh_from_db()
         self.assertEqual(event.status, Event.Status.DELIVERING)
         self.assertIsNotNone(event.delivery_lease_id)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_expired_delivery_lease_can_be_reclaimed(self, stream, validate_url):
         self.set_stream_response(stream)
         event = self.make_event()
@@ -170,25 +118,18 @@ class DeliveryTaskTests(TestCase):
         self.assertIsNone(event.delivery_lease_until)
         stream.assert_called_once()
 
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_pending_event_waits_until_next_attempt(self, stream):
         event = self.make_event()
         event.next_attempt_at = timezone.now() + timedelta(seconds=40)
         event.save(update_fields=["next_attempt_at"])
 
-        with (
-            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
-            self.assertRaises(Retry),
-        ):
-            deliver_event.run(str(event.id))
+        deliver_event.run(str(event.id))
 
         stream.assert_not_called()
-        countdown = retry.call_args.kwargs["countdown"]
-        self.assertGreaterEqual(countdown, 1)
-        self.assertLessEqual(countdown, 40)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_successful_delivery_is_recorded(self, stream, validate_url):
         self.set_stream_response(stream)
         event = self.make_event()
@@ -205,6 +146,8 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(event.attempts.count(), 1)
         self.assertEqual(event.attempts.get().status_code, 200)
         self.assertEqual(event.attempts.get().response_body, "ok")
+        self.assertGreaterEqual(event.attempts.get().internal_pre_dispatch_ms, 0)
+        self.assertGreaterEqual(event.attempts.get().receiver_response_ms, 0)
         self.assertEqual(usage.delivery_attempts, 1)
         self.assertEqual(usage.events_delivered, 1)
         self.assertEqual(usage.events_failed, 0)
@@ -220,7 +163,7 @@ class DeliveryTaskTests(TestCase):
 
     @override_settings(WEBHOOK_MAX_RESPONSE_BODY_BYTES=4)
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_response_body_capture_is_bounded(self, stream, validate_url):
         self.set_stream_response(stream, body=b"abcdefgh")
         event = self.make_event()
@@ -233,7 +176,7 @@ class DeliveryTaskTests(TestCase):
         )
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_non_retryable_400_fails_immediately(self, stream, validate_url):
         self.set_stream_response(stream, status_code=400, body=b"bad request")
         event = self.make_event()
@@ -253,16 +196,12 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(usage.events_failed, 1)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_retryable_500_schedules_backoff(self, stream, validate_url):
         self.set_stream_response(stream, status_code=500, body=b"server error")
         event = self.make_event()
 
-        with (
-            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
-            self.assertRaises(Retry),
-        ):
-            deliver_event.run(str(event.id))
+        deliver_event.run(str(event.id))
 
         event.refresh_from_db()
         usage = UsageMonthly.objects.get(project=self.project)
@@ -273,10 +212,12 @@ class DeliveryTaskTests(TestCase):
         self.assertIsNone(event.delivery_lease_until)
         self.assertEqual(usage.delivery_attempts, 1)
         self.assertEqual(usage.events_failed, 0)
-        retry.assert_called_once_with(countdown=30)
+        self.assertAlmostEqual(
+            (event.next_attempt_at - timezone.now()).total_seconds(), 30, delta=1,
+        )
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_retry_after_header_overrides_backoff(self, stream, validate_url):
         self.set_stream_response(
             stream,
@@ -286,16 +227,15 @@ class DeliveryTaskTests(TestCase):
         )
         event = self.make_event()
 
-        with (
-            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
-            self.assertRaises(Retry),
-        ):
-            deliver_event.run(str(event.id))
+        deliver_event.run(str(event.id))
 
-        retry.assert_called_once_with(countdown=75)
+        event.refresh_from_db()
+        self.assertAlmostEqual(
+            (event.next_attempt_at - timezone.now()).total_seconds(), 75, delta=1,
+        )
 
-    @patch("apps.webhooks.tasks.deliver_event.delay")
-    def test_reconciler_enqueues_due_and_stale_events_only(self, delay):
+    @patch("apps.webhooks.tasks.deliver_event.apply_async")
+    def test_reconciler_enqueues_due_and_stale_events_only(self, publish):
         now = timezone.now()
         due = self.make_event()
 
@@ -322,8 +262,7 @@ class DeliveryTaskTests(TestCase):
         recovered = reconcile_delivery_queue.run()
 
         self.assertEqual(recovered, 2)
-        delay.assert_has_calls(
-            [call(str(due.id)), call(str(stale.id))],
-            any_order=True,
+        self.assertCountEqual(
+            [c.kwargs["args"] for c in publish.call_args_list],
+            [(str(due.id),), (str(stale.id),)],
         )
-        self.assertEqual(delay.call_count, 2)

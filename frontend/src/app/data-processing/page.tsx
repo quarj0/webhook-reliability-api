@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import { LegalSection, LegalShell } from "@/components/legal-shell";
 
-export const metadata: Metadata = {
-  title: "Data Processing Addendum",
-  description:
-    "The data processing terms applicable when Hookstride receives and delivers customer-controlled personal data in event payloads.",
-  alternates: { canonical: "/data-processing" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Data Processing Addendum",
+  "The data processing terms applicable when Hookstride receives and delivers customer-controlled personal data in event payloads.",
+  "/data-processing",
+);
 
 export default function DataProcessingPage() {
   return (

@@ -2,29 +2,15 @@
 # Called only by the disposable, verified rootless builder after dev runtime checks.
 set -Eeuo pipefail
 [[ "$GITHUB_REPOSITORY" == quarj0/webhook-reliability-api && "$GITHUB_EVENT_NAME" == push ]]
-[[ "$GITHUB_REF" == refs/heads/backend-dev || "$GITHUB_REF" == refs/heads/ops/staging-ghcr || "$GITHUB_REF" == refs/heads/ci/github-hosted-validation-backend ]]
+case "$GITHUB_REF" in
+  refs/heads/backend-dev|refs/heads/release/backend-dashboard-parity|refs/heads/release/backend-dev-reconciliation) ;;
+  *) echo "Refusing staging image rehearsal from an unexpected branch." >&2; exit 1 ;;
+esac
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
-  [[ "$DOCKER_HOST" == unix:///var/run/docker.sock && "$DOCKER_CONFIG" == "$RUNNER_TEMP"/hsd.????????/config ]]
-  docker -H "$DOCKER_HOST" info >/dev/null
-else
-[[ "$(id -un)" == gha-hookstride-ci ]]
-socket_dir="$(dirname "$XDG_RUNTIME_DIR")"
-builder_dir="$(dirname "$DOCKER_CONFIG")"
-if [[ "${socket_dir%/*}" != /tmp || "${socket_dir##*/}" != hsd.???????? ||
-      "$XDG_RUNTIME_DIR" != "$socket_dir/run" ||
-      "$DOCKER_HOST" != "unix://$XDG_RUNTIME_DIR/docker.sock" ||
-      "${builder_dir%/*}" != "$RUNNER_TEMP" || "${builder_dir##*/}" != hsd.???????? ||
-      "$DOCKER_CONFIG" != "$builder_dir/config" ]]; then
-  echo "Staging image build requires the disposable rootless socket and runner configuration." >&2
-  exit 1
-fi
-if [[ "$(docker info --format '{{.DockerRootDir}}')" != "$builder_dir/data" ||
-      "$(docker info --format '{{json .SecurityOptions}}')" != *rootless* ]]; then
-  echo "Staging image build requires the runner's verified rootless daemon." >&2
-  exit 1
-fi
-fi
+[[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+[[ "$DOCKER_HOST" == unix:///var/run/docker.sock && "$DOCKER_CONFIG" == "$RUNNER_TEMP"/hsd.????????/config ]]
+docker -H "$DOCKER_HOST" info >/dev/null
+
 prefix=ghcr.io/quarj0/hookstride-staging
 tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 labels=(--label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA")

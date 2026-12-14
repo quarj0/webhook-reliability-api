@@ -8,12 +8,13 @@ from urllib.parse import urlsplit
 import httpx
 from django.conf import settings
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.billing.ingress_capacity import (
@@ -105,22 +106,37 @@ class RouteInput(serializers.Serializer):
         try:
             conditions = validate_conditions(attrs.get("conditions", {}))
         except ValueError as exc:
-            raise ValidationError({"conditions": str(exc)}) from exc
+            raise ValidationError({"conditions": str(exc)}) from None
         if conditions and (path or value):
             raise ValidationError({"conditions": "Choose advanced or legacy matching, not both."})
-        if "conditions" in attrs:
-            attrs["conditions"] = conditions
+        attrs["conditions"] = conditions
         return attrs
+
+
+class ConditionRouteInput(serializers.Serializer):
+    source = serializers.UUIDField()
+    endpoint = serializers.UUIDField()
+    event_pattern = serializers.CharField(max_length=160, default="*")
+    conditions = serializers.JSONField()
+
+    def validate(self, attrs):
+        if not isinstance(self.initial_data, dict) or set(self.initial_data) - {
+            "source", "endpoint", "event_pattern", "conditions",
+        }:
+            raise ValidationError("Provide source, endpoint, event pattern and conditions only.")
+        if not valid_event_pattern(attrs["event_pattern"]):
+            raise ValidationError({"event_pattern": "Use an exact event type or trailing *."})
+        try:
+            conditions = validate_conditions(attrs["conditions"])
+        except ValueError as exc:
+            raise ValidationError({"conditions": str(exc)}) from None
+        if not conditions:
+            raise ValidationError({"conditions": "Provide at least one typed condition."})
+        return {**attrs, "conditions": conditions}
 
 
 class RouteConditionsInput(serializers.Serializer):
     conditions = serializers.JSONField()
-
-    def validate_conditions(self, value):
-        try:
-            return validate_conditions(value)
-        except ValueError as exc:
-            raise ValidationError(str(exc)) from exc
 
 
 class BindingInput(serializers.Serializer):
@@ -374,10 +390,10 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                         "id": str(route.pk),
                         "source": str(route.source_id),
                         "endpoint": str(route.endpoint_id),
-                        "event_pattern": route.event_pattern,
+                        "event_pattern": route.effective_event_pattern,
+                        "conditions": route.conditions,
                         "match_path": route.match_path,
                         "match_value": route.match_value,
-                        "conditions": route.conditions,
                         "is_active": route.is_active,
                     }
                     for route in EventRoute.objects.filter(source__project=project)
@@ -397,36 +413,81 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
             project=project,
             routing="rules",
         )
-        if data.get("conditions") and not advanced_route_available(source):
-            raise ValidationError({
-                "conditions": "Advanced conditions are unavailable for this source.",
-            })
-        if source.provider == "shopify" and (
-            data.get("match_path") or data["event_pattern"] not in ("*", "shopify.event")
-        ):
-            raise ValidationError({"event_pattern": "Use * or shopify.event for Shopify routing."})
-        if source.go_managed and data.get("match_path"):
-            raise ValidationError({"match_path": "Go Custom sources currently match event types."})
         endpoint = get_object_or_404(
             Endpoint,
             pk=data["endpoint"],
             project=project,
             is_active=True,
         )
+        if source.provider == "shopify" and (
+            data.get("match_path") or data["event_pattern"] not in ("*", "shopify.event")
+        ):
+            raise ValidationError({"event_pattern": "Use * or shopify.event for Shopify routing."})
+        if source.go_managed and data.get("match_path"):
+            raise ValidationError({"match_path": "Go Custom sources currently match event types."})
         try:
             with transaction.atomic():
                 lock_ingress_capacity(project)
                 require_ingress_slot(project, "route")
+                if data["conditions"]:
+                    if not advanced_route_available(source):
+                        raise PermissionDenied({
+                            "conditions": "Advanced routing is unavailable for this source.",
+                        })
+                    route = EventRoute.objects.create(
+                        source=source, endpoint=endpoint, event_pattern="",
+                        condition_pattern=data["event_pattern"], conditions=data["conditions"],
+                    )
+                else:
+                    route = EventRoute.objects.create(
+                        source=source, endpoint=endpoint, event_pattern=data["event_pattern"],
+                        match_path=data.get("match_path", ""),
+                        match_value=data.get("match_value", ""),
+                    )
+        except DjangoValidationError as exc:
+            raise ValidationError({"conditions": exc.messages}) from None
+        except IntegrityError:
+            raise ValidationError("This route already exists.") from None
+        return Response(
+            {"id": str(route.pk), "conditions": route.conditions}, status=status.HTTP_201_CREATED,
+        )
+
+
+class IncomingConditionRoutesView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=ConditionRouteInput, responses={201: dict})
+    def post(self, request, project_id):
+        project = _project(request, project_id, write=True)
+        serializer = ConditionRouteInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        source = get_object_or_404(
+            IncomingSource,
+            pk=data["source"],
+            project=project,
+            is_active=True,
+            routing="rules",
+        )
+        endpoint = get_object_or_404(
+            Endpoint, pk=data["endpoint"], project=project, is_active=True,
+        )
+        if source.provider == "shopify" and data["event_pattern"] not in ("*", "shopify.event"):
+            raise ValidationError({"event_pattern": "Use * or shopify.event for Shopify routing."})
+        if not advanced_route_available(source):
+            raise PermissionDenied({"conditions": "Advanced routing requires Flex or Team."})
+        try:
+            with transaction.atomic():
+                lock_ingress_capacity(project)
+                require_ingress_slot(project, "route")
+                # No valid signed event has an empty type. Older Django
+                # revisions cannot match a typed row as a plain event route.
                 route = EventRoute.objects.create(
-                    source=source,
-                    endpoint=endpoint,
-                    event_pattern=data["event_pattern"],
-                    match_path=data.get("match_path", ""),
-                    match_value=data.get("match_value", ""),
-                    conditions=data.get("conditions", {}),
+                    source=source, endpoint=endpoint, event_pattern="",
+                    condition_pattern=data["event_pattern"], conditions=data["conditions"],
                 )
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
+        except DjangoValidationError as exc:
+            raise ValidationError({"conditions": exc.messages}) from None
         return Response(
             {"id": str(route.pk), "conditions": route.conditions},
             status=status.HTTP_201_CREATED,
@@ -439,35 +500,52 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
         project = _project(request, project_id, write=True)
         serializer = RouteConditionsInput(data=request.data)
         serializer.is_valid(raise_exception=True)
+        routes = EventRoute.objects.filter(
+            pk=route_id, source__project=project, endpoint__project=project, is_active=True,
+        )
         try:
             with transaction.atomic():
                 lock_ingress_capacity(project)
-                route = get_object_or_404(
-                    EventRoute.objects.select_for_update(of=("self",)).select_related("source"),
-                    pk=route_id,
-                    source__project=project,
-                    endpoint__project=project,
-                    is_active=True,
+                source_id = get_object_or_404(routes.only("source_id")).source_id
+                source = get_object_or_404(
+                    IncomingSource.objects.select_for_update(), pk=source_id, project=project,
                 )
-                conditions = serializer.validated_data["conditions"]
-                if not route.source.uses_go or (
-                    conditions and not advanced_route_available(route.source)
+                route = get_object_or_404(
+                    routes.select_for_update(of=("self",)), source_id=source_id,
+                )
+                if not route.condition_pattern and not source.uses_go:
+                    from django.http import Http404
+
+                    raise Http404
+                try:
+                    conditions = validate_conditions(serializer.validated_data["conditions"])
+                except ValueError as exc:
+                    raise ValidationError({"conditions": str(exc)}) from None
+                pattern = route.effective_event_pattern
+                if route.match_path or route.match_value or (
+                    source.provider == "shopify" and pattern not in ("*", "shopify.event")
                 ):
-                    raise ValidationError({
-                        "conditions": "Advanced conditions are unavailable for this source.",
-                    })
-                if route.match_path or route.match_value:
-                    raise ValidationError({
-                        "conditions": "Choose advanced or legacy matching, not both.",
-                    })
-                if route.source.provider == "shopify" and route.event_pattern not in (
-                    "*", "shopify.event",
-                ):
-                    raise ValidationError({
-                        "event_pattern": "Use * or shopify.event for Shopify routing.",
-                    })
-                route.conditions = conditions
-                route.save(update_fields=["conditions"])
+                    raise ValidationError({"conditions": "Unsupported typed route selector."})
+                if conditions:
+                    if not advanced_route_available(source):
+                        raise PermissionDenied({
+                            "conditions": "Advanced routing is unavailable for this source.",
+                        })
+                    route.event_pattern = ""
+                    route.condition_pattern = pattern
+                    route.conditions = conditions
+                    route.save(update_fields=["event_pattern", "condition_pattern", "conditions"])
+                elif source.uses_go:
+                    route.event_pattern = pattern
+                    route.condition_pattern = route.condition_signature = ""
+                    route.conditions = {}
+                    route.save(update_fields=[
+                        "event_pattern", "condition_pattern", "condition_signature", "conditions",
+                    ])
+                else:
+                    raise ValidationError({"conditions": "A typed Django route needs conditions."})
+        except DjangoValidationError as exc:
+            raise ValidationError({"conditions": exc.messages}) from None
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
         return Response({"id": str(route.pk), "conditions": route.conditions})

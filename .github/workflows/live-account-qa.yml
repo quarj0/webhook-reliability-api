@@ -12,15 +12,15 @@ concurrency:
 
 jobs:
   qa:
-    runs-on: ubuntu-latest
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/frontend-dev')
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: development
-    env:
-      HOOKSTRIDE_LIVE_BACKEND_URL: https://api-dev.hookstride.com
-      HOOKSTRIDE_QA_CONTROL_TOKEN: ${{ secrets.HOOKSTRIDE_QA_CONTROL_TOKEN }}
-      HOOKSTRIDE_QA_PROJECT_ID: ${{ secrets.HOOKSTRIDE_QA_PROJECT_ID }}
-      HOOKSTRIDE_QA_EMAIL: ${{ secrets.HOOKSTRIDE_QA_EMAIL }}
     steps:
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - name: Checkout development QA script
         uses: actions/checkout@v4
         with:
@@ -30,13 +30,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Validate temporary credentials exist
+      - name: Test billing, destinations, incoming and Activity (no writes)
         shell: bash
+        working-directory: frontend
+        env:
+          HOOKSTRIDE_LIVE_BACKEND_URL: https://api-dev.hookstride.com
+          HOOKSTRIDE_QA_CONTROL_TOKEN: ${{ secrets.HOOKSTRIDE_QA_CONTROL_TOKEN }}
+          HOOKSTRIDE_QA_PROJECT_ID: ${{ secrets.HOOKSTRIDE_QA_PROJECT_ID }}
+          HOOKSTRIDE_QA_EMAIL: ${{ secrets.HOOKSTRIDE_QA_EMAIL }}
         run: |
           test -n "$HOOKSTRIDE_QA_CONTROL_TOKEN" || { echo "Missing QA token environment secret"; exit 1; }
           test -n "$HOOKSTRIDE_QA_PROJECT_ID" || { echo "Missing QA project environment secret"; exit 1; }
           test -n "$HOOKSTRIDE_QA_EMAIL" || { echo "Missing QA email environment secret"; exit 1; }
           echo "::add-mask::$HOOKSTRIDE_QA_CONTROL_TOKEN"
-      - name: Test billing, destinations, incoming and Activity (no writes)
-        working-directory: frontend
-        run: node scripts/live-account-qa.mjs
+          node scripts/live-account-qa.mjs

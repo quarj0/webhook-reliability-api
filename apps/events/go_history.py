@@ -41,6 +41,7 @@ _filters = (
     "endpoint",
     "origin",
     "http_status",
+    "idempotency_key",
     "q",
     "from_date",
     "to_date",
@@ -159,7 +160,10 @@ def _event_filters(request):
             raise ValidationError({"endpoint": "Invalid destination UUID."}) from None
     if search := filters.get("q"):
         with suppress(ValueError):
-            filters["q"] = str(UUID(search.strip()))
+            trimmed = search.strip()
+            normalized = str(UUID(trimmed))
+            if trimmed.lower() != normalized:
+                filters["q"] = normalized
     if source_id := request.query_params.get("source_id"):
         try:
             UUID(source_id)

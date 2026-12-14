@@ -2,8 +2,9 @@
 
 Use **Uptime monitoring** and **On-call & Incident management**. No cloud,
 log-shipping or infrastructure integration is required for public HTTPS checks.
-Keep the existing Cloudflare monitor and Hookstride status page: Better Stack
-provides the independent alert path and its own availability history.
+Keep Cloudflare monitoring for internal reliability evidence. Better Stack at
+https://status.hookstride.com/ is the sole public status page, including uptime,
+incidents and maintenance. The legacy frontend /status redirects there.
 
 ## Staging first
 
@@ -19,7 +20,7 @@ Ensure this mailbox is actually read or forwards to an operator.
 | --- | --- | --- |
 | Staging API | `https://api-dev.hookstride.com/health/` | API process reachable |
 | Staging readiness | `https://api-dev.hookstride.com/ready/` | Required dependencies reachable |
-| Monitor scheduler | `https://hookstride-reliability-monitor.addochris993.workers.dev/fresh` | Persisted sample no older than 15 minutes |
+| Monitor scheduler | `https://monitor.hookstride.com/fresh` | Persisted sample no older than 15 minutes |
 | Alert drill | `https://hookstride-monitor-canary.addochris993.workers.dev/health` | Disposable check for failure/recovery notification testing |
 
 `/fresh` does not collect samples on reads. It returns 503 before the first

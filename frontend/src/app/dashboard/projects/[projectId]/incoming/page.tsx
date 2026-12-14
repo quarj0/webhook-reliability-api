@@ -2,6 +2,10 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { IncomingManager } from "@/components/incoming-manager";
+import { LocalPreviewGuide } from "@/components/local-preview-guide";
+import { checkLocalPreview } from "@/lib/local-preview";
+import { parseDestinationPage } from "@/lib/destination-pages";
+import { readIngressCapacity } from "@/lib/ingress-capacity";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type { Destination, PageResult, Project } from "@/lib/types";
@@ -11,6 +15,8 @@ import type {
   IncomingRoute,
   IncomingSource,
 } from "@/lib/console-entities";
+
+export const metadata = { title: "Incoming webhooks" };
 
 export default async function IncomingPage({
   params,
@@ -32,7 +38,9 @@ export default async function IncomingPage({
   ]);
   if (responses.some((r) => r.status === 401)) redirect("/login");
   if (responses[0].status === 404) notFound();
-  const gatewayUnavailable = responses[0].ok && responses[1].ok &&
+  const gatewayUnavailable =
+    responses[0].ok &&
+    responses[1].ok &&
     responses.slice(2).every((response) => response.status === 404);
   if (responses.some((r) => !r.ok))
     return (
@@ -46,7 +54,11 @@ export default async function IncomingPage({
               ← Overview
             </Link>
             <p className="kicker">INCOMING CONNECTIONS</p>
-            <h1>{gatewayUnavailable ? "Incoming webhooks are unavailable" : "Could not load incoming connections"}</h1>
+            <h1>
+              {gatewayUnavailable
+                ? "Incoming webhooks are unavailable"
+                : "Could not load incoming connections"}
+            </h1>
             <p>
               {gatewayUnavailable
                 ? "Incoming connections are not available right now. Your existing outgoing destinations and deliveries are unaffected."
@@ -55,7 +67,11 @@ export default async function IncomingPage({
           </div>
         </header>
         <section className="workspace-card">
-          <h2>{gatewayUnavailable ? "Outgoing webhooks are still available" : "Try again"}</h2>
+          <h2>
+            {gatewayUnavailable
+              ? "Outgoing webhooks are still available"
+              : "Try again"}
+          </h2>
           <p>
             {gatewayUnavailable
               ? "You can continue managing destinations while incoming connections are unavailable."
@@ -80,11 +96,24 @@ export default async function IncomingPage({
     await Promise.all([
       responses[0].json() as Promise<Project>,
       responses[1].json() as Promise<PageResult<Destination>>,
-      responses[2].json() as Promise<{ sources: IncomingSource[] }>,
+      responses[2].json() as Promise<{
+        sources: IncomingSource[];
+        shopify_ingest_origin?: string;
+        go_custom_enabled?: boolean;
+      }>,
       responses[3].json() as Promise<{ routes: IncomingRoute[] }>,
       responses[4].json() as Promise<{ bindings: IncomingBinding[] }>,
       responses[5].json() as Promise<{ keys: IncomingRegistrationKey[] }>,
     ]);
+  const destinationPage = parseDestinationPage(destinations, 1);
+  if (!destinationPage) return <p role="alert" className="error">Could not load the destination list. Refresh incoming connections.</p>;
+  const canManage = ["owner", "admin", "developer"].includes(project.role ?? "");
+  // Do not infer feature availability from a provider or a merged PR.
+  // The authenticated control API and explicit dev origin must both agree.
+  const localPreview = canManage && await checkLocalPreview(
+    process.env.HOOKSTRIDE_PUBLIC_API_ORIGIN?.trim() ?? "",
+    signal => djangoFetch(base + "local-sessions/", { signal }, token),
+  );
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
@@ -108,13 +137,20 @@ export default async function IncomingPage({
       </header>
       <IncomingManager
         projectId={projectId}
-        canManage={["owner", "admin", "developer"].includes(project.role ?? "")}
-        destinations={destinations.results}
+        canManage={canManage}
+        destinationPage={destinationPage}
         initialSources={sources.sources}
+        initialSourceCapacity={readIngressCapacity(sources)}
+        initialRouteCapacity={readIngressCapacity(routes)}
+        initialBindingCapacity={readIngressCapacity(bindings)}
+        initialRegistrationCapacity={readIngressCapacity(registration)}
+        shopifyIngestOrigin={sources.shopify_ingest_origin}
+        goCustomEnabled={sources.go_custom_enabled}
         initialRoutes={routes.routes}
         initialBindings={bindings.bindings}
         initialKeys={registration.keys}
       />
+      {localPreview && <LocalPreviewGuide projectId={projectId} sources={sources.sources} />}
     </div>
   );
 }

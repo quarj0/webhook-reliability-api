@@ -4,8 +4,10 @@ import json
 from datetime import timedelta
 from unittest.mock import Mock, patch
 
+from django.contrib import admin
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.urls import path
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -28,6 +30,8 @@ from apps.webhooks.models import (
     Project,
 )
 from apps.webhooks.tasks import deliver_event
+
+urlpatterns = [path("admin/", admin.site.urls)]
 
 
 class LogRedactionTests(TestCase):
@@ -106,6 +110,12 @@ class LogRedactionTests(TestCase):
 
 
 class EndpointAdminSecretTests(TestCase):
+    def test_public_urlconf_does_not_serve_admin_with_debug_off(self):
+        for url in ("/admin", "/admin/", "/admin/login/"):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url, secure=True).status_code, 404)
+
+    @override_settings(ROOT_URLCONF=__name__)
     def test_admin_get_does_not_reveal_destination_signing_secret(self):
         admin = get_user_model().objects.create_superuser(
             username="admin-secret-test", email="admin@example.com", password="test-only"
@@ -208,6 +218,24 @@ class SecureActivityAPITests(TestCase):
         self.assertEqual(json.loads(attempt["request_body"])["password"], REDACTED)
         self.assertNotIn("TOPSECRET", str(response.data))
         self.assertEqual(response.data["api_key_identifier"], "whrk_a1b2c3d4_…")
+
+    def test_inspector_page_sizes(self):
+        Event.objects.bulk_create([
+            Event(endpoint=self.endpoint, event_type="invoice.paid", payload={})
+            for _ in range(105)
+        ])
+        for requested, expected in [(5, 5), (10, 10), (20, 20), (50, 50), (100, 100), (101, 100)]:
+            with self.subTest(page_size=requested):
+                params = {"page_size": requested, "event_type": "invoice.paid"}
+                first = self.client.get(self.path(), params).json()
+                second = self.client.get(self.path(), {**params, "page": 2}).json()
+                self.assertEqual(first["count"], 105)
+                self.assertEqual(len(first["results"]), expected)
+                self.assertEqual(len(second["results"]), min(expected, 105 - expected))
+                first_ids = {row["id"] for row in first["results"]}
+                self.assertTrue(first_ids.isdisjoint(row["id"] for row in second["results"]))
+                self.assertIn(f"page_size={requested}", first["next"])
+        self.assertEqual(len(self.client.get(self.path()).json()["results"]), 25)
 
     def test_filters_are_scoped_and_validate_inputs(self):
         self.assertEqual(
@@ -329,7 +357,7 @@ class SecureActivityAPITests(TestCase):
 
 class SecureDeliveryPersistenceTests(TestCase):
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_worker_persists_redacted_wire_diagnostics(self, stream, validate):
         account = Account.objects.create(name="Worker", slug="activity-worker")
         project = Project.objects.create(account=account, name="Test", slug="test")

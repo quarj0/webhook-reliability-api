@@ -27,21 +27,14 @@ django.setup()
 
 from django.core.exceptions import ValidationError  # noqa: E402
 
-from apps.security import account_erasure_api, passwordless  # noqa: E402
+from apps.controlplane.serializers import ControlProjectSerializer  # noqa: E402
+from apps.security import passwordless  # noqa: E402
 from apps.webhooks import serializers as webhook_serializers  # noqa: E402
 
 
 def capture_test_code(email, subject, body, *, html=None):
     if not email.endswith("@example.test"):
         raise RuntimeError("CI integration server accepts only example.test mailboxes.")
-    if (
-        os.getenv("HOOKSTRIDE_E2E_ERASURE") == "1"
-        and subject == "Confirm your Hookstride account deletion"
-    ):
-        target = Path(os.environ["HOOKSTRIDE_E2E_CODE_FILE"])
-        target.write_text(json.dumps({"email": email, "deletion_link": body.splitlines()[-1]}))
-        target.chmod(0o600)
-        return
     match = re.search(r"code is ([0-9]{8})\b", body)
     if match is None:
         raise RuntimeError("Missing test verification code.")
@@ -55,9 +48,23 @@ def test_receiver_only(url):
         raise ValidationError("Only the example.test fixture receiver is allowed.")
 
 
+serialize_project = ControlProjectSerializer.to_representation
+
+
+def project_with_fixture_probe(self, project):
+    data = serialize_project(self, project)
+    # Chromium mocks the probe for this disposable project; never contact a receiver.
+    if project.slug == "support-first":
+        data["destination_reachability"] = True
+        data["destination_live_url_check"] = True
+        data["destination_reachability_required"] = True
+        data["event_api_origin"] = "https://api-dev.example.test/go"
+    return data
+
+
 passwordless._mail = capture_test_code
-account_erasure_api._mail = capture_test_code
 webhook_serializers.validate_public_webhook_url = test_receiver_only
+ControlProjectSerializer.to_representation = project_with_fixture_probe
 
 if __name__ == "__main__":
     from django.core.management import execute_from_command_line

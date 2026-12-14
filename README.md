@@ -90,7 +90,7 @@ other sensitive account operations are not CLI commands.
 - Project API keys stored only as SHA-256 digests
 - API key revocation, expiry support, and last-used tracking
 - Project-scoped endpoints, events, statistics, usage, and replay
-- Workspace-wide event allowances: Free calendar-month units, Team prepaid 30-day periods, and Flex credits
+- Monthly event metering and optional per-project quotas
 - HMAC SHA-256 webhook signatures
 - Durable event persistence before delivery
 - Celery + Redis asynchronous delivery
@@ -278,8 +278,8 @@ outbound-webhook deployments are unaffected by the disabled feature.
 
 ## Five-minute setup
 
-1. Open `/app/register/` to create a workspace.
-2. Sign in to `/app/`, create a project, and add your public webhook destination URL.
+1. Open `/app/register/` to create a workspace and an initial project.
+2. Sign in to `/app/` and add your public webhook destination URL.
 3. Generate a project API key and copy it when it appears.
 4. Send an example event with the copyable request shown in the dashboard, or use **Send test event** to verify delivery.
 5. Review statuses and attempts under **Recent activity**.
@@ -287,8 +287,6 @@ outbound-webhook deployments are unaffected by the disabled feature.
 The dashboard handles account management, project selection, endpoint setup, and credentials. Applications only need their project API key to send events to `POST /api/v1/events/`.
 
 The `/control/v1/` routes remain available for users who want to automate setup.
-
-Workspace owners can delete a project from its dashboard or with `DELETE /control/v1/projects/{project_id}/`. Deletion removes the project from the workspace and disables its credentials and destinations. Hookstride retains delivery and billing records. The project slug stays reserved within the workspace.
 
 ## Authentication
 
@@ -380,7 +378,7 @@ curl -X POST http://127.0.0.1:8006/api/v1/events/ \
   }'
 ```
 
-The first successful ingest returns `201 Created`. Repeating the same endpoint, body, and `Idempotency-Key` returns the original event with `200 OK` and does not enqueue another delivery or consume additional event allowance.
+The first successful ingest returns `201 Created`. Repeating the same endpoint, body, and `Idempotency-Key` returns the original event with `200 OK` and does not enqueue another delivery or consume additional monthly quota.
 
 Event types must be 1–160 printable ASCII characters, since they also appear
 in HTTP headers. Payload text supports Unicode. Invalid Unicode, null
@@ -414,7 +412,7 @@ Example response:
 }
 ```
 
-The project usage API reports calendar-month delivery activity and the current combined spendable workspace balance, including eligible Flex credits. Historical rows retain monthly activity counts; their allowance fields describe the current live entitlement, not past balances. For the separate plan allowance and Flex balance, use `GET /control/v1/projects/{project_id}/usage/` and its `allowance` object. Free resets each calendar month; Team provides 100,000 units per verified 30-day period; eligible Flex credits carry forward. Team units are used before eligible Flex credits. Exhausted quota returns `429 EVENT_QUOTA_EXCEEDED`; exhausted Flex credits return `402 EVENT_CREDITS_EXHAUSTED`. Idempotent duplicates and automatic retries do not consume another unit. See [Team prepaid periods and optional renewal](docs/TEAM_PREPAID_RENEWAL.md).
+`Project.monthly_event_quota` is optional. When configured and exhausted, new events return `429` with code `EVENT_QUOTA_EXCEEDED`. Existing idempotent requests can still retrieve their original event without being charged again.
 
 ## Replay an event
 
@@ -691,7 +689,7 @@ for the dated capability assessment and unresolved release gates.
 
 ## Product direction
 
-Hookstride exposes its provider-agnostic delivery engine through its direct API.
+The core delivery engine is provider-agnostic. It can be exposed directly as a SaaS API, placed behind RapidAPI, or reused as the webhook subsystem for a unified payment-gateway API.
 
 The repository includes a customer-facing dashboard, prepaid GHS billing,
 a CLI, bounded fan-out, optional incoming routing and delivery contracts.

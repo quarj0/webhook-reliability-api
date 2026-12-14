@@ -245,7 +245,7 @@ def test_auth_login_prompts_hidden_and_is_scoped(shell, monkeypatch):
 
     monkeypatch.setattr(cli, "_request", request)
     assert shell.execute_line("auth login")
-    assert calls == [(cli.ORIGINS["dev"], "/control/v1/me/", DEV_TOKEN)]
+    assert calls == [(cli.ORIGINS["dev"], "/control/v2/me/", DEV_TOKEN)]
     assert shell._current_token() == DEV_TOKEN
     assert DEV_TOKEN not in shell.test_output.getvalue()
     assert not os.getenv("HOOKSTRIDE_CONTROL_TOKEN")
@@ -524,7 +524,7 @@ def test_interactive_console_continues_after_missing_event_id(shell, monkeypatch
     shell.run()
     output = shell.test_output.getvalue()
     assert "Usage: events show EVENT_UUID." in output
-    assert seen == [("/control/v1/me/", DEV_TOKEN)]
+    assert seen == [("/control/v2/me/", DEV_TOKEN)]
     assert output.count("Console closed") == 1
     assert shell.tokens == {}
 
@@ -577,7 +577,7 @@ def test_interactive_console_continues_after_missing_destination_id(shell, monke
     shell.run()
     output = shell.test_output.getvalue()
     assert output.count("Usage: events send DESTINATION_UUID [--wait].") == 2
-    assert seen == [("/control/v1/me/", DEV_TOKEN)]
+    assert seen == [("/control/v2/me/", DEV_TOKEN)]
     assert output.count("Console closed") == 1
     assert shell.tokens == {}
 
@@ -595,6 +595,40 @@ def test_events_send_with_destination_still_reaches_cli(shell, monkeypatch):
 
     monkeypatch.setattr(cli, "_request", request)
     assert shell.execute_line("events send " + destination) is True
-    assert calls and calls[0][0] == "/api/v1/events/"
+    assert calls and calls[0][0] == "/api/v2/events/"
     assert calls[0][1]["json_body"]["endpoint"] == destination
     assert "Console closed" not in shell.test_output.getvalue()
+
+
+def test_console_metrics_options_and_pipeline_status(shell, monkeypatch):
+    shell.tokens["dev"] = DEV_TOKEN
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    seen = []
+
+    def fake_request(_session, path, **kwargs):
+        seen.append((path, kwargs))
+        if path == "/health/":
+            return {"status": "ok"}
+        if path == "/ready/":
+            return {"status": "ready"}
+        if path == "/status/":
+            return {"status": "operational"}
+        return {"events": {}, "queue": {}}
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    assert shell.execute_line("metrics --days 7")
+    assert seen[0][0].endswith("/delivery-metrics/")
+    assert seen[0][1]["params"] == {"days": 7}
+    assert shell.execute_line("status --pipeline")
+    assert any(path == "/status/" for path, _ in seen)
+    assert "Unknown or unavailable command" not in shell.test_output.getvalue()
+
+
+def test_console_metrics_requires_selected_project(shell, monkeypatch):
+    shell.tokens["dev"] = DEV_TOKEN
+    seen = []
+    monkeypatch.setattr(cli, "_request", lambda *args, **kwargs: seen.append(args))
+    assert shell.execute_line("metrics --days 7")
+    assert not seen
+    assert "No project selected" in shell.test_output.getvalue()

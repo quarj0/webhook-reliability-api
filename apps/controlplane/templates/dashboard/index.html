@@ -36,9 +36,6 @@
             </form>
           </details>
           {% endif %}
-          {% if membership.role == "owner" %}
-          {% include "dashboard/delete_project.html" %}
-          {% endif %}
           </div>
         </section>
         {% if messages %}<div class="toast-stack" aria-live="polite">{% for message in messages %}<div class="toast" data-auto-toast role="status">{{ message }}<button type="button" class="toast-dismiss" aria-label="Dismiss notification">×</button></div>{% endfor %}</div>{% endif %}
@@ -261,7 +258,7 @@
                   <div class="item-main"><strong>{{ source.name }}</strong><span>{{ source.provider }} · {{ source.routing }} · {% if source.is_active %}Active{% else %}Inactive — setup required or paused{% endif %}</span>
                     {% if source.ingest_url %}<code id="source-url-{{ source.id }}">{{ source.ingest_url }}</code>
                     {% else %}<small>Go ingress URL unavailable.</small>{% endif %}
-                    {% if can_write and source.provider != "custom" and source.provider != "shopify" %}
+                    {% if can_write and source.provider != "custom" and not source.uses_go %}
                     <details class="routing-advanced">
                       <summary>{% if source.is_active %}Replace provider signing secret{% else %}Finish setup: enter provider signing secret{% endif %}</summary>
                       <form method="post" action="{% url 'console-source-secret' %}" class="card-form">
@@ -297,7 +294,7 @@
                 <form method="post" action="{% url 'console-binding-create' %}" class="card-form">
                   {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
                   <h3>Trusted reference</h3><p>Register a reference before its external event is created.</p>
-                  <label><span>Source</span><select name="source_id" required>{% for source in sources %}{% if source.routing == "reference" %}<option value="{{ source.id }}">{{ source.name }}</option>{% endif %}{% endfor %}</select></label>
+                  <label><span>Source</span><select name="source_id" required>{% for source in sources %}{% if source.routing == "reference" and not source.uses_go %}<option value="{{ source.id }}">{{ source.name }}</option>{% endif %}{% endfor %}</select></label>
                   <label><span>Destination</span><select name="endpoint_id" required>{% for endpoint in ready_endpoints %}<option value="{{ endpoint.id }}">{{ endpoint.name }}</option>{% endfor %}</select></label>
                   <label><span>Unique reference</span><input name="reference" maxlength="255" placeholder="ORDER-2026-001" required></label>
                   <button type="submit" class="action-button">Assign reference <span>→</span></button>
@@ -323,7 +320,7 @@
               {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
               <div class="connection-fields">
                 <label><span>Incoming source</span><select name="source_id" required>
-                  {% for source in sources %}{% if source.routing == "reference" %}
+                  {% for source in sources %}{% if source.routing == "reference" and not source.uses_go %}
                     <option value="{{ source.id }}">{{ source.name }}</option>
                   {% endif %}{% endfor %}
                 </select></label>

@@ -41,3 +41,11 @@ def create_project(*, account_id, name, slug):
         status=ProjectSubscription.Status.ACTIVE,
     )
     return project
+
+
+def can_add_project(account_id):
+    """Compatibility for callers using the older production helper."""
+    return workspace_project_allowance(account_id).can_create
+
+
+provision_project = create_project

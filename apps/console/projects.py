@@ -58,7 +58,10 @@ def create_project(request):
     except IntegrityError:
         return invalid("This project already exists.")
     except PermissionDenied as exc:
-        return HttpResponseForbidden(str(exc.detail["detail"]))
+        detail = exc.detail
+        if isinstance(detail, dict):
+            detail = detail.get("detail", detail)
+        return HttpResponseForbidden(str(detail))
     messages.success(request, "Project created.")
     return redirect(f"/app/?project={created.id}")
 

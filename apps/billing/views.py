@@ -307,6 +307,7 @@ def _settlement_plan(record):
     if (
         plan is not None
         or record.reserved_plan is not None
+        or record.purchase_terms is not None
         or not settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG
         or not preserves_staging_legacy_settlement(
             allowed_hosts=settings.ALLOWED_HOSTS,

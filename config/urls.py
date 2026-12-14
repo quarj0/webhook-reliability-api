@@ -1,18 +1,19 @@
+from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
 from apps.billing.catalog_api import public_billing_catalog
 from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
-from apps.ingress.registration import RegisterReferenceView
-from apps.ingress.views import IncomingWebhookView
 from apps.operator_dashboard import desk as operator_desk
 from apps.operator_dashboard.commercial import CommercialPolicyView
 from apps.operator_dashboard.communications import AnnouncementsView
 from apps.operator_dashboard.support_reports import SupportReportView
 from apps.operator_dashboard.views import overview as operator_overview
 
+from .control_urls import control_urlpatterns
 from .docs import documentation
 from .health import health, operational_status, readiness
+from .legacy_webhook_urls import legacy_webhook_urlpatterns
 from .public_pages import contact, home, how_it_works, privacy, support, terms
 
 urlpatterns = [
@@ -166,24 +167,17 @@ urlpatterns = [
         billing.paystack_webhook,
         name="billing-paystack-webhook",
     ),
-    path("admin/", admin.site.urls),
     path("health/", health, name="health"),
     path("ready/", readiness, name="readiness"),
     path("status/", operational_status, name="operational-status"),
     path("docs/", documentation, name="docs"),
     path(
-        "ingest/v1/<uuid:source_id>/",
-        IncomingWebhookView.as_view(),
-        name="webhook-ingest",
-    ),
-    path(
-        "ingest/v1/register-reference/",
-        RegisterReferenceView.as_view(),
-        name="reference-register",
-    ),
-    path(
         "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
     ),
-    path("api/v1/", include("apps.webhooks.urls")),
-    path("control/v1/", include("apps.controlplane.urls")),
+    *legacy_webhook_urlpatterns(),
+    *control_urlpatterns(),
+    path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]
+
+if settings.DEBUG:
+    urlpatterns.append(path("admin/", admin.site.urls))

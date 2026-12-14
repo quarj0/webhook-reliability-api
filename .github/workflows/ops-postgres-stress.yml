@@ -1,0 +1,62 @@
+name: Ops PostgreSQL stress
+on:
+  push:
+    branches: [main, feature/ops-console-resilience, fix/ops-postgres-hosted-runner]
+    paths:
+      - 'apps/operator_dashboard/**'
+      - 'apps/support/**'
+      - 'tests/test_operator_dashboard.py'
+      - 'tests/test_support_system.py'
+      - 'tests/test_support_scope_stress.py'
+      - 'scripts/ci/rootless-docker.sh'
+      - '.github/workflows/ops-postgres-stress.yml'
+      - 'config/**'
+permissions:
+  contents: read
+concurrency:
+  group: ops-postgres-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  stress:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ops_ci
+          POSTGRES_DB: ops_ci
+          POSTGRES_PASSWORD: synthetic-ops-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --memory=768m --cpus=2
+          --health-cmd "pg_isready -U ops_ci -d ops_ci"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      DJANGO_DEBUG: '1'
+      HOOKSTRIDE_API_DEV: '0'
+      CACHE_URL: ''
+      POSTGRES_CONN_MAX_AGE: '0'
+    steps:
+      - name: Require disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Exercise isolated PostgreSQL contention and authorization
+        env:
+          POSTGRES_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          [[ "$POSTGRES_PORT" =~ ^[0-9]+$ ]]
+          export DATABASE_URL="postgresql://ops_ci:synthetic-ops-ci-only@127.0.0.1:$POSTGRES_PORT/ops_ci?sslmode=disable"
+          uv run python -c 'import django,os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","config.settings"); django.setup(); from django.db import connection; connection.ensure_connection(); assert connection.vendor == "postgresql" and connection.settings_dict["HOST"] == "127.0.0.1" and connection.settings_dict["NAME"] == "ops_ci"'
+          uv run pytest -q -rs tests/test_operator_dashboard.py tests/test_support_scope_stress.py \
+            tests/test_support_system.py -k 'concurrent or human_queue_stress or human_unread or unscoped_human or staff_paths_reject or ops_transfer or support_report_counts or go_delivery_bridge or announcement_publish or recovery_triage or authorization_randomized or reply_channel_matrix or historical_credentials_redacted or ops_desk_rate_limit_outage or ops_desk_key_service_unavailable'

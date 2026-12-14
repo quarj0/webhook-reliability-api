@@ -20,13 +20,17 @@ export async function POST(
   try {
     const response = await djangoFetch(
       "/control/v1/projects/" + projectId + "/alerts/test/",
-      { method: "POST", body: "{}" }, token,
+      { method: "POST", body: "{}" },
+      token,
     );
     return NextResponse.json(await readResponse(response), {
       status: response.status,
       headers: { "Cache-Control": "private, no-store" },
     });
   } catch {
-    return NextResponse.json({ detail: "Alerts are temporarily unavailable." }, { status: 503 });
+    return NextResponse.json(
+      { detail: "Alerts are temporarily unavailable." },
+      { status: 503 },
+    );
   }
 }

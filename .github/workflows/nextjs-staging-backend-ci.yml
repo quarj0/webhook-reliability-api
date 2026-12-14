@@ -14,12 +14,12 @@ permissions:
 
 jobs:
   django:
+    # Integration checks use disposable GitHub-hosted runners.
     if: github.repository == 'quarj0/webhook-reliability-api' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Verify disposable GitHub-hosted runner
-        working-directory: ${{ github.workspace }}
         run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@v4
         with:

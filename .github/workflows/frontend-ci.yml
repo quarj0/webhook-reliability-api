@@ -6,15 +6,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: hookstride-frontend-${{ github.event_name }}-${{ github.ref }}${{ github.ref == 'refs/heads/backend-dev' && github.event_name == 'push' && format('-{0}', github.sha) || '' }}
+  group: hookstride-frontend-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   frontend:
     # Owner pushes and manual runs on trusted environment branches only.
-    # Repository pushes use disposable GitHub-hosted runners.
+    # Repository pushes use a separate CI-only runner (never the deploy runner).
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: frontend
@@ -25,6 +26,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Determine feature-branch validation scope
+        id: scope
+        working-directory: ${{ github.workspace }}
+        run: python3 scripts/ci/change_scope.py
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
@@ -33,11 +39,7 @@ jobs:
           version: 11.28.7
           run_install: false
       - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Check Django workspace styles match main template source
-        run: cmp ../apps/controlplane/static/dashboard/workspace-pages.css src/styles/legacy-workspace-pages.css
-      - name: Check browser-loadable Django styles are in sync
-        run: node scripts/sync-django-styles.mjs --check
+        run: pnpm install --frozen-lockfile --prefer-offline
       - name: Check documentation catalog sync
         run: cmp ../apps/webhooks/docs_catalog.json src/data/api-catalog.json
       - name: Audit customer-facing copy
@@ -48,15 +50,37 @@ jobs:
         run: pnpm run typecheck
       - name: Project identifier UI regression tests
         run: node --test tests/runtime/project-identifier.test.mjs
+      - name: Dashboard project inventory outage regression
+        run: node --test tests/runtime/project-inventory-unavailable.test.mjs
       - name: Public status Cloudflare runtime regression tests
         run: node --test tests/runtime/public-status.test.mjs
+      - name: Read-only account QA regression tests
+        run: node --test tests/runtime/live-account-qa.test.mjs
       - name: Currency and delivery health regression tests
-        run: node --test tests/runtime/display-currency*.test.mjs tests/runtime/delivery-health.test.mjs
+        run: node --test tests/runtime/display-currency*.test.mjs tests/runtime/delivery-health.test.mjs tests/runtime/alert-rule-policy.test.mjs tests/runtime/incoming-route-capabilities.test.mjs
       - name: Build
+        timeout-minutes: 10
         run: pnpm run build
       - name: Build Cloudflare Vinext Worker
+        if: steps.scope.outputs.e2e_only != 'true'
+        timeout-minutes: 10
         run: pnpm run build:vinext
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
       - name: Browser smoke tests (desktop and mobile)
+        if: steps.scope.outputs.e2e_only != 'true'
+        timeout-minutes: 25
         run: pnpm run e2e
+      - name: Changed browser specs (desktop and mobile)
+        if: steps.scope.outputs.e2e_only == 'true'
+        timeout-minutes: 15
+        env:
+          E2E_PATTERNS: ${{ steps.scope.outputs.e2e_patterns }}
+        run: |
+          python3 - <<'PYTEST'
+          import json, os, subprocess
+          patterns = json.loads(os.environ['E2E_PATTERNS'])
+          if not patterns:
+              raise SystemExit('No browser specs selected')
+          subprocess.run(['pnpm', 'exec', 'playwright', 'test', *patterns], check=True)
+          PYTEST

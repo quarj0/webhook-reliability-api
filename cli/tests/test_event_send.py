@@ -33,7 +33,7 @@ def test_send_uses_delivery_key_not_control_token(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "_request", fake_request)
     result = runner.invoke(cli.app, ["--project", PROJECT, "events", "send", DESTINATION])
     assert result.exit_code == 0, result.output
-    assert requests == [("production", "/api/v1/events/", {
+    assert requests == [("production", "/api/v2/events/", {
         "method": "POST",
         "json_body": {
             "endpoint": DESTINATION,
@@ -53,7 +53,7 @@ def test_wait_polls_until_delivered_and_json_output(monkeypatch, tmp_path):
 
     def fake_request(_session, path, **kwargs):
         calls.append(path)
-        if path == "/api/v1/events/":
+        if path == "/api/v2/events/":
             return {"id": EVENT, "status": "pending"}
         if len(calls) == 2:
             return {"id": EVENT, "status": "delivering"}
@@ -65,7 +65,7 @@ def test_wait_polls_until_delivered_and_json_output(monkeypatch, tmp_path):
                                     DESTINATION, "--wait"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {"id": EVENT, "status": "delivered", "attempt_count": 1}
-    assert calls == ["/api/v1/events/", f"/api/v1/events/{EVENT}/", f"/api/v1/events/{EVENT}/"]
+    assert calls == ["/api/v2/events/", f"/api/v2/events/{EVENT}/", f"/api/v2/events/{EVENT}/"]
 
 
 def test_failed_delivery_returns_failure_and_http_status(monkeypatch, tmp_path):
@@ -130,7 +130,7 @@ def test_delivery_key_is_sent_only_as_bearer_header(monkeypatch):
     monkeypatch.setattr(cli.httpx, "Client",
                         lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
     session = cli.Session("production", None, PROJECT, True, True)
-    response = cli._request(session, "/api/v1/events/", method="POST",
+    response = cli._request(session, "/api/v2/events/", method="POST",
                             json_body={"endpoint": DESTINATION, "event_type": "webhook.test",
                                        "payload": {}}, auth_token=KEY)
     assert response["id"] == EVENT
@@ -165,7 +165,7 @@ def test_401_delivery_auth_error_does_not_reveal_key(monkeypatch):
                         lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
     session = cli.Session("production", None, PROJECT, False, True)
     try:
-        cli._request(session, "/api/v1/events/", method="POST",
+        cli._request(session, "/api/v2/events/", method="POST",
                      json_body={"endpoint": DESTINATION}, auth_token=KEY)
     except cli.CLIError as exc:
         assert "Delivery API key rejected" in str(exc)

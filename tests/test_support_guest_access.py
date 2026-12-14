@@ -37,7 +37,8 @@ class GuestSupportTests(TestCase):
         self.assertNotIn("guest_session", body)
         ticket_id = body["guest_ticket_id"]
         notice = SupportEmailOutbox.objects.get(ticket_id=ticket_id, kind="confirmation")
-        self.assertIn(f"/support/ticket?guest_ticket={ticket_id}", notice.body)
+        self.assertNotIn("/support/ticket?guest_ticket=", notice.body)
+        self.assertIn("We received your request.", notice.body)
         return ticket_id
 
     def endpoint(self, ticket_id):

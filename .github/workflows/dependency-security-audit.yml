@@ -46,7 +46,7 @@ jobs:
       github.repository == 'quarj0/webhook-reliability-api' &&
       (github.event_name == 'pull_request' ||
       ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/frontend-dev' || github.ref == 'refs/heads/security/dependency-audit-and-fixes' || github.ref == 'refs/heads/security/audit-backend-dev' || github.ref == 'refs/heads/security/audit-frontend-dev' || github.ref == 'refs/heads/release/backend-intake-stability' || github.ref == 'refs/heads/ops/full-stack-graceful-drain' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate')))
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/frontend-dev' || github.ref == 'refs/heads/security/dependency-audit-and-fixes' || github.ref == 'refs/heads/security/audit-backend-dev' || github.ref == 'refs/heads/security/audit-frontend-dev' || github.ref == 'refs/heads/release/backend-intake-stability' || (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation') || github.ref == 'refs/heads/ops/full-stack-graceful-drain' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate')))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -111,7 +111,7 @@ jobs:
       github.repository == 'quarj0/webhook-reliability-api' &&
       (github.event_name == 'pull_request' ||
       ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/frontend-dev' || github.ref == 'refs/heads/security/dependency-audit-and-fixes' || github.ref == 'refs/heads/security/audit-backend-dev' || github.ref == 'refs/heads/security/audit-frontend-dev' || github.ref == 'refs/heads/release/backend-intake-stability' || github.ref == 'refs/heads/ops/full-stack-graceful-drain' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate')))
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/frontend-dev' || github.ref == 'refs/heads/security/dependency-audit-and-fixes' || github.ref == 'refs/heads/security/audit-backend-dev' || github.ref == 'refs/heads/security/audit-frontend-dev' || github.ref == 'refs/heads/release/backend-intake-stability' || (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation') || github.ref == 'refs/heads/ops/full-stack-graceful-drain' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience' || github.ref == 'refs/heads/coder/production-tested-image-candidate')))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

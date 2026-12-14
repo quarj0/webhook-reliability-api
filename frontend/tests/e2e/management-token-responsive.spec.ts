@@ -3,13 +3,19 @@ import { expect, test } from "@playwright/test";
 // Exercise the real compiled workspace CSS without an authenticated session.
 // The fixture deliberately reproduces the 7-column 1024px sidebar layout from
 // the Control API access screen while keeping all test data synthetic.
-test("management-token table adapts to sidebar and mobile without splitting status/actions", async ({ page }) => {
+test("management-token table adapts to sidebar and mobile without splitting status/actions", async ({
+  page,
+}) => {
   await page.goto("/login");
   // Isolate the CSS fixture from late React hydration.
-  const styles = await page.locator('link[rel="stylesheet"]').evaluateAll(nodes =>
-    nodes.map(node => (node as HTMLLinkElement).href));
-  await page.setContent(`<head>${styles.map(href =>
-    '<link rel="stylesheet" href="' + href + '">').join("")}</head><body>
+  const styles = await page
+    .locator('link[rel="stylesheet"]')
+    .evaluateAll((nodes) =>
+      nodes.map((node) => (node as HTMLLinkElement).href),
+    );
+  await page.setContent(`<head>${styles
+    .map((href) => '<link rel="stylesheet" href="' + href + '">')
+    .join("")}</head><body>
       <div class="console-shell">
         <aside class="console-sidebar">
           <div class="console-brand">HOOKSTRIDE</div>
@@ -73,12 +79,24 @@ test("management-token table adapts to sidebar and mobile without splitting stat
     await expect(page.locator(".management-token-status")).toBeVisible();
     await expect(page.locator(".management-token-revoke")).toBeVisible();
     const layout = await page.evaluate(() => {
-      const status = document.querySelector<HTMLElement>(".management-token-status")!;
-      const action = document.querySelector<HTMLElement>(".management-token-revoke")!;
-      const row = document.querySelector<HTMLElement>(".management-token-table tbody tr")!;
-      const history = document.querySelector<HTMLElement>(".management-token-history")!;
-      const form = document.querySelector<HTMLElement>(".management-token-create-form")!;
-      const scroll = document.querySelector<HTMLElement>(".management-token-scroll")!;
+      const status = document.querySelector<HTMLElement>(
+        ".management-token-status",
+      )!;
+      const action = document.querySelector<HTMLElement>(
+        ".management-token-revoke",
+      )!;
+      const row = document.querySelector<HTMLElement>(
+        ".management-token-table tbody tr",
+      )!;
+      const history = document.querySelector<HTMLElement>(
+        ".management-token-history",
+      )!;
+      const form = document.querySelector<HTMLElement>(
+        ".management-token-create-form",
+      )!;
+      const scroll = document.querySelector<HTMLElement>(
+        ".management-token-scroll",
+      )!;
       return {
         documentWidth: document.documentElement.scrollWidth,
         statusNoWrap: getComputedStyle(status).whiteSpace === "nowrap",
@@ -86,20 +104,40 @@ test("management-token table adapts to sidebar and mobile without splitting stat
         statusClipped: status.scrollWidth > status.clientWidth + 2,
         actionClipped: action.scrollWidth > action.clientWidth + 2,
         rowMode: getComputedStyle(row).display,
-        formColumns: getComputedStyle(form).gridTemplateColumns.split(" ").length,
+        formColumns:
+          getComputedStyle(form).gridTemplateColumns.split(" ").length,
         historyWidth: history.getBoundingClientRect().width,
         containerWidth: scroll.getBoundingClientRect().width,
       };
     });
-    expect(layout.documentWidth, "document overflow at " + width + "px").toBeLessThanOrEqual(width + 3);
-    expect(layout.statusNoWrap, "Active cannot wrap at " + width + "px").toBe(true);
-    expect(layout.actionNoWrap, "Revoke cannot wrap at " + width + "px").toBe(true);
-    expect(layout.statusClipped, "Active cannot clip at " + width + "px").toBe(false);
-    expect(layout.actionClipped, "Revoke cannot clip at " + width + "px").toBe(false);
-    expect(layout.historyWidth, "history must fit its viewport").toBeLessThanOrEqual(width + 3);
-    expect(layout.containerWidth, "table region must fit").toBeLessThanOrEqual(width + 3);
+    expect(
+      layout.documentWidth,
+      "document overflow at " + width + "px",
+    ).toBeLessThanOrEqual(width + 3);
+    expect(layout.statusNoWrap, "Active cannot wrap at " + width + "px").toBe(
+      true,
+    );
+    expect(layout.actionNoWrap, "Revoke cannot wrap at " + width + "px").toBe(
+      true,
+    );
+    expect(layout.statusClipped, "Active cannot clip at " + width + "px").toBe(
+      false,
+    );
+    expect(layout.actionClipped, "Revoke cannot clip at " + width + "px").toBe(
+      false,
+    );
+    expect(
+      layout.historyWidth,
+      "history must fit its viewport",
+    ).toBeLessThanOrEqual(width + 3);
+    expect(layout.containerWidth, "table region must fit").toBeLessThanOrEqual(
+      width + 3,
+    );
     if (width <= 1024) {
-      expect(layout.rowMode, "token becomes readable card at " + width + "px").toBe("grid");
+      expect(
+        layout.rowMode,
+        "token becomes readable card at " + width + "px",
+      ).toBe("grid");
     }
     if (width <= 430) expect(layout.formColumns).toBe(1);
   }

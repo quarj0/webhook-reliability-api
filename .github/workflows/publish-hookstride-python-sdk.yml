@@ -1,0 +1,166 @@
+name: Publish Hookstride Python SDK
+
+on:
+  push:
+    paths:
+      - .github/workflows/publish-hookstride-python-sdk.yml
+      - sdk/python/**
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing Python SDK GitHub release tag (python-sdk-v0.1.0); blank validates only"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-sdk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      uploaded: ${{ steps.artifact.outputs.artifact-id }}
+    steps:
+      - name: Guard release dispatch
+        if: inputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = quarj0/webhook-reliability-api
+          test "$GITHUB_ACTOR" = quarj0
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$RELEASE_TAG" =~ ^python-sdk-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - name: Validate stable GitHub release and package metadata
+        id: package
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import tomllib
+          from pathlib import Path
+          from urllib.parse import quote
+          from urllib.request import Request, urlopen
+
+          project = tomllib.loads(Path("sdk/python/pyproject.toml").read_text())["project"]
+          version = project["version"]
+          assert project["name"] == "hookstride-sdk"
+          assert project["license"] == "MIT"
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+          tag = os.environ["RELEASE_TAG"]
+          if tag:
+              assert tag == f"python-sdk-v{version}"
+              tagged = subprocess.check_output(
+                  ["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True
+              ).strip()
+              current = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+              assert tagged == current
+              subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD",
+                              "refs/remotes/origin/main"], check=True)
+              base = os.environ["GITHUB_API_URL"]
+              repo = os.environ["GITHUB_REPOSITORY"]
+              request = Request(f"{base}/repos/{repo}/releases/tags/{quote(tag, safe='')}",
+                                headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}"})
+              with urlopen(request, timeout=20) as response:
+                  release = json.load(response)
+              assert (release["tag_name"] == tag and not release["draft"]
+                      and not release["prerelease"] and release["published_at"])
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"version={version}", file=output)
+          PY
+      - name: Build, verify and test the exact distributions
+        env:
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          build="$RUNNER_TEMP/python-sdk-package"
+          mkdir -p "$build"
+          cd "$build"
+          python -m pip install --disable-pip-version-check build twine
+          python -m build "$GITHUB_WORKSPACE/sdk/python" --outdir dist
+          python -m twine check --strict dist/*
+          test -f "dist/hookstride_sdk-$VERSION-py3-none-any.whl"
+          test -f "dist/hookstride_sdk-$VERSION.tar.gz"
+          test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 2
+          python - <<'PY'
+          from email.parser import BytesParser
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          with ZipFile(next(Path("dist").glob("*.whl"))) as wheel:
+              names = wheel.namelist()
+              metadata = BytesParser().parsebytes(wheel.read(next(
+                  name for name in names if name.endswith(".dist-info/METADATA")
+              )))
+              assert metadata["Name"] == "hookstride-sdk"
+              assert metadata["License-Expression"] == "MIT"
+              assert "https://hookstride.com/docs" in " ".join(metadata.get_all("Project-URL", []))
+              assert "python -m pip install hookstride-sdk" in metadata.get_payload()
+              assert any(name.endswith(".dist-info/licenses/LICENSE") for name in names)
+          PY
+          python -m pip install --no-index --no-deps --target consumer dist/*.whl
+          PYTHONPATH="$build/consumer" python -m unittest discover \
+            -s "$GITHUB_WORKSPACE/sdk/python/tests" -v
+          PYTHONPATH="$build/consumer" python -c \
+            'from importlib.resources import files; assert files("hookstride").joinpath("py.typed").is_file()'
+      - name: Seal validated distributions
+        if: inputs.release_tag != ''
+        id: artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-python-sdk
+          path: ${{ runner.temp }}/python-sdk-package/dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'quarj0' && inputs.release_tag != '' && needs.build.outputs.uploaded != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: pypi-sdk
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-python-sdk
+          path: dist
+      - name: Upload the validated SDK via PyPI Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  announce:
+    needs: [build, publish]
+    if: needs.publish.result == 'success'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/announce-package-release.yml
+    with:
+      package_name: hookstride-sdk
+      package_version: ${{ needs.build.outputs.version }}
+      registry: pypi
+      release_tag: ${{ inputs.release_tag }}
+      install_command: pip install hookstride-sdk==${{ needs.build.outputs.version }}
+      release_url: https://pypi.org/project/hookstride-sdk/${{ needs.build.outputs.version }}/
+    secrets:
+      DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}

@@ -20,11 +20,13 @@ export function LogoutButton() {
             setBusy(false);
             return;
           }
-          const result = await response.json() as {
+          const result = (await response.json()) as {
             revocation_unconfirmed?: boolean;
           };
           if (result.revocation_unconfirmed) {
-            toast.error("Signed out locally; server session revocation could not be confirmed.");
+            toast.error(
+              "Signed out locally; server session revocation could not be confirmed.",
+            );
           }
           router.replace("/login");
           router.refresh();

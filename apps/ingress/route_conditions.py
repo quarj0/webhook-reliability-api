@@ -20,6 +20,8 @@ def legacy_advanced_route_plan_available(account_id):
 
 
 def advanced_route_available(source):
+    if not source.is_active:
+        return False
     if source.uses_go:
         return (
             settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED

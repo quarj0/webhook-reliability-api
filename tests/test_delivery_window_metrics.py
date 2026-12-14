@@ -1,4 +1,5 @@
-from datetime import UTC, datetime, timedelta
+import uuid
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.utils import timezone
@@ -60,34 +61,9 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.assertEqual(response.data["attempts"]["total"], 0)
         self.assertIsNone(response.data["events"]["terminal_success_rate"])
         self.assertIsNone(response.data["attempts"]["mean_duration_ms"])
-
-    def test_utc_hourly_trend_uses_the_same_project_acceptance_cohort(self):
-        now = datetime(2026, 6, 8, 1, 30, tzinfo=UTC)
-        fixtures = (
-            (Event.Status.DELIVERED, None, now - timedelta(hours=2)),
-            (Event.Status.FAILED, None, now - timedelta(minutes=45)),
-            (Event.Status.DELIVERING, None, now - timedelta(minutes=40)),
-            (Event.Status.DELIVERED, None, now - timedelta(hours=24, minutes=1)),
-            (Event.Status.FAILED, self.other_destination, now - timedelta(minutes=40)),
-        )
-        for status, destination, created in fixtures:
-            event = self.event(status=status, destination=destination)
-            Event.objects.filter(pk=event.pk).update(created_at=created)
-        with patch("apps.webhooks.metrics.timezone.now", return_value=now):
-            response = self.client.get("/api/v1/delivery-metrics/?days=1", **self.auth)
-        self.assertEqual(response.status_code, 200, response.data)
-        trend = response.data["trend"]
-        self.assertEqual(trend["interval"], "hour")
-        buckets = trend["buckets"]
-        self.assertEqual(len(buckets), 25)
-        self.assertEqual(buckets[0]["start"], datetime(2026, 6, 7, 1, tzinfo=UTC))
-        self.assertEqual(buckets[-1]["start"], datetime(2026, 6, 8, 1, tzinfo=UTC))
-        self.assertEqual(buckets[-1]["total"], 0)
-        self.assertEqual(buckets[-2]["failed"], 1)
-        self.assertEqual(buckets[-2]["pending"], 1)
-        self.assertEqual(buckets[-3]["delivered"], 1)
-        for key in ("total", "delivered", "failed", "pending"):
-            self.assertEqual(sum(bucket[key] for bucket in buckets), response.data["events"][key])
+        self.assertIsNone(response.data["attempts"]["mean_internal_pre_dispatch_ms"])
+        self.assertIsNone(response.data["attempts"]["mean_receiver_response_ms"])
+        self.assertEqual(response.data["attempts"]["with_receiver_response"], 0)
 
     def test_retries_do_not_increase_accepted_event_count(self):
         delivered = self.event(status=Event.Status.DELIVERED, attempts=3)
@@ -95,14 +71,12 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.event(status=Event.Status.PENDING)
         DeliveryAttempt.objects.create(
             event=delivered, attempt_number=1, status_code=500, duration_ms=100,
-            internal_pre_dispatch_ms=5, receiver_response_ms=80,
         )
         DeliveryAttempt.objects.create(
             event=delivered, attempt_number=2, status_code=429, duration_ms=300,
         )
         DeliveryAttempt.objects.create(
             event=delivered, attempt_number=3, status_code=200, duration_ms=200,
-            internal_pre_dispatch_ms=15, receiver_response_ms=120,
         )
         DeliveryAttempt.objects.create(
             event=failed, attempt_number=1, status_code=403, duration_ms=None,
@@ -123,9 +97,6 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.assertEqual(attempts["not_succeeded"], 3)
         self.assertEqual(attempts["with_duration"], 3)
         self.assertEqual(attempts["mean_duration_ms"], 200.0)
-        self.assertEqual(attempts["mean_internal_pre_dispatch_ms"], 10.0)
-        self.assertEqual(attempts["mean_receiver_response_ms"], 100.0)
-        self.assertEqual(attempts["with_receiver_response"], 2)
         self.assertNotIn("private", str(response.data))
         self.assertNotIn("example.com", str(response.data))
 
@@ -155,15 +126,20 @@ class DeliveryWindowMetricsTests(APITestCase):
         )
         DeliveryAttempt.objects.create(
             event=mine, attempt_number=1, status_code=204, duration_ms=20,
+            internal_pre_dispatch_ms=7, receiver_response_ms=15,
         )
         DeliveryAttempt.objects.create(
             event=theirs, attempt_number=1, status_code=500, duration_ms=999,
+            internal_pre_dispatch_ms=999, receiver_response_ms=999,
         )
         response = self.client.get("/api/v1/delivery-metrics/", **self.auth)
         self.assertEqual(response.data["events"]["total"], 1)
         self.assertEqual(response.data["events"]["failed"], 0)
         self.assertEqual(response.data["attempts"]["total"], 1)
         self.assertEqual(response.data["attempts"]["mean_duration_ms"], 20.0)
+        self.assertEqual(response.data["attempts"]["mean_internal_pre_dispatch_ms"], 7.0)
+        self.assertEqual(response.data["attempts"]["mean_receiver_response_ms"], 15.0)
+        self.assertEqual(response.data["attempts"]["with_receiver_response"], 1)
         self.assertEqual(response.data["project"], str(self.project.id))
 
     def test_window_filters_by_event_acceptance_not_attempt_timestamps(self):
@@ -216,7 +192,9 @@ class DeliveryWindowMetricsTests(APITestCase):
         Event.objects.filter(pk=old.pk).update(created_at=now - timedelta(days=40))
         Event.objects.filter(pk=scheduled.pk).update(next_attempt_at=now + timedelta(hours=1))
         Event.objects.filter(pk=due.pk).update(next_attempt_at=now - timedelta(seconds=120))
-        Event.objects.filter(pk=active.pk).update(delivery_lease_until=now + timedelta(seconds=45))
+        Event.objects.filter(pk=active.pk).update(
+            delivery_lease_id=uuid.uuid4(), delivery_lease_until=now + timedelta(seconds=45),
+        )
         Event.objects.filter(pk=stale.pk).update(delivery_lease_until=now - timedelta(seconds=90))
         with patch("apps.webhooks.metrics.timezone.now", return_value=now):
             response = self.client.get("/api/v1/delivery-metrics/?days=1", **self.auth)

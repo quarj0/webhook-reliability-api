@@ -130,7 +130,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 request_refund_seal(workspace_id, record.occurred_at, timezone.now())
             if record.status in (
                 BillingRecord.Status.SUCCEEDED,
-                BillingRecord.Status.PENDING, BillingRecord.Status.UNVERIFIED,
+                BillingRecord.Status.UNVERIFIED,
+                BillingRecord.Status.PENDING,
                 BillingRecord.Status.FAILED,
                 BillingRecord.Status.ABANDONED,
             ) and any(
@@ -152,7 +153,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     refund_id = str(confirmed["id"])
 
     with transaction.atomic():
-        # Lock charge then subscription, as successful payment settlement does.
+        # Match payment settlement: charge, workspace, then subscription.
         record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
         workspace_id = record.subscription.project.account_id
         lock_workspace(workspace_id)
@@ -162,7 +163,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         if record.status not in (
             BillingRecord.Status.SUCCEEDED,
             BillingRecord.Status.REFUNDED,
-            BillingRecord.Status.PENDING, BillingRecord.Status.UNVERIFIED,
+            BillingRecord.Status.UNVERIFIED,
+            BillingRecord.Status.PENDING,
             BillingRecord.Status.FAILED,
             BillingRecord.Status.ABANDONED,
         ):
@@ -193,6 +195,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             return status
         if refund.reconciled:
             return "already"
+
         if record.plan_code == PLAN_CODE:
             adjusted, spent = freeze_refunded_pack(record)
             full = amount_minor == record.amount_minor and not BillingRefund.objects.filter(
@@ -214,14 +217,6 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             clear_renewal(subscription)
             subscription.save(update_fields=["metadata", "updated_at"])
 
-        settled_flex_with_recorded_grant = (
-            settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG
-            and record.status == BillingRecord.Status.SUCCEEDED
-            and record.plan_code == "flex"
-            and record.reserved_plan is None
-            and type(record.credits_granted) is int
-            and record.credits_granted > 0
-        )
         full_refund = amount_minor == record.amount_minor and not (
             BillingRefund.objects.filter(
                 billing_record=record,
@@ -245,33 +240,39 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 occurred_at__gt=record.occurred_at,
             ).exclude(pk=record.pk).exclude(plan_code=PLAN_CODE).exists()
             activity_after_purchase = Event.objects.filter(
-                endpoint__project__account_id=subscription.project.account_id,
+                endpoint__project__account_id=workspace_id,
                 created_at__gte=record.occurred_at,
             ).exists()
-            # A retired delivery log cannot establish whether a purchase was unused.
-            # Usage in an overlapping month therefore requires manual attribution.
+            # Retained usage proves activity even after individual events are pruned.
             activity_after_purchase |= UsageMonthly.objects.filter(
-                project__account_id=subscription.project.account_id,
+                project__account_id=workspace_id,
                 period_start__gte=record.occurred_at.date().replace(day=1),
                 events_ingested__gt=0,
             ).exists()
-            catalog = record_plan(record, _plan_catalog)
-            # The original amount and currency were verified above. A settled
-            # Flex record can prove its actual grant without using the new catalog.
-            recorded_terms_match = settled_flex_with_recorded_grant or (
-                catalog is not None
-                and record.amount_minor == catalog["amount_minor"]
-                and record.currency == catalog["currency"]
-            )
+            if record.purchase_terms is not None or record.reserved_plan is not None:
+                terms = record_plan(record, _plan_catalog)
+                proven = bool(terms) and (
+                    record.plan_code == "team" and terms["billing_kind"] == "period"
+                    or record.plan_code == "flex"
+                    and terms["billing_kind"] == "credits"
+                    and terms["credits_per_purchase"] == record.credits_granted
+                )
+            elif record.plan_code == "flex":
+                # A settled grant proves the quantity, not the current catalog.
+                proven = bool(record.credits_granted)
+            else:
+                offer = _plan_catalog().get(record.plan_code)
+                proven = bool(offer) and (
+                    record.amount_minor == offer["amount_minor"]
+                    and record.currency == offer["currency"]
+                )
             if (
                 subscription.provider != ProjectSubscription.Provider.DIRECT
                 or subscription.plan_code != record.plan_code
                 or later_purchase
                 or activity_after_purchase
-                or escrow_requires_refund_review(
-                    subscription.project.account_id, record.occurred_at,
-                )
-                or not recorded_terms_match
+                or escrow_requires_refund_review(workspace_id, record.occurred_at)
+                or not proven
             ):
                 refund.requires_review = True
             elif record.plan_code == "flex":
@@ -321,10 +322,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         # reconciled. It must never receive a second credit from that webhook.
         elif record.status != BillingRecord.Status.REFUNDED:
             if record.status in (
-                BillingRecord.Status.PENDING,
-                BillingRecord.Status.UNVERIFIED,
-                BillingRecord.Status.FAILED,
-                BillingRecord.Status.ABANDONED,
+                BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING,
+                BillingRecord.Status.FAILED, BillingRecord.Status.ABANDONED,
             ) and full_refund:
                 record.status = BillingRecord.Status.REFUNDED
                 record.save(update_fields=["status"])

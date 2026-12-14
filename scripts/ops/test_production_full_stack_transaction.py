@@ -1,0 +1,210 @@
+"""Fault-injection checks using fake services; no live Docker access."""
+import copy
+import os
+import tempfile
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+
+from production_full_stack_transaction import ROLES, Journal, apply, recover
+
+OLD = "a" * 40
+NEW = "b" * 40
+
+
+class SimulatedCrash(BaseException):
+    pass
+
+
+def plan():
+    return {
+        "revision": NEW, "old_revision": OLD,
+        "old_slot": "hookstride-prod-private-api-" + OLD[:7],
+        "new_slot": "hookstride-prod-private-candidate-" + NEW[:7],
+        "image": "ghcr.io/quarj0/hookstride-production-django@sha256:" + "d" * 64,
+        "run_id": 123, "run_attempt": 1,
+        "old": {r: f"{i:064x}" for i, r in enumerate(ROLES, 1)},
+        "new": {r: f"{i:064x}" for i, r in enumerate(ROLES, 4)},
+        "gateway": "f" * 64,
+    }
+
+
+class FakeHost:
+    def __init__(self, spec):
+        self.spec = spec
+        self.running = set(spec["old"].values())
+        self.route = spec["old_slot"]
+        self.actions = []
+        self.failure = None
+        self.crash = None
+        self.rollback_failure = False
+        self.fenced = True
+        self.locked = False
+        self.prepared = True
+
+    @contextmanager
+    def lock(self):
+        if self.locked:
+            raise RuntimeError("duplicate writer")
+        self.locked = True
+        try:
+            yield
+        finally:
+            self.locked = False
+
+    def act(self, action):
+        if not self.locked:
+            raise AssertionError("write without lock")
+        self.actions.append(action)
+        if self.crash == action:
+            self.crash = None
+            raise SimulatedCrash(action)
+        if self.failure == action:
+            self.failure = None
+            raise RuntimeError(action)
+
+    def require_recovery_fence(self):
+        return self.fenced
+
+    def validate_prepared(self, spec):
+        return self.prepared and spec == self.spec and self.verify_restored(spec)
+
+    def validate_recovery(self, spec):
+        if spec != self.spec:
+            raise RuntimeError("unknown plan")
+
+    def ensure_stopped(self, role, identity):
+        if identity not in (self.spec["old"][role], self.spec["new"][role]):
+            raise RuntimeError("unexpected container")
+        self.running.discard(identity)
+        self.act(("stop", identity))
+
+    def ensure_running(self, role, identity, peer):
+        if peer in self.running:
+            raise RuntimeError("duplicate singleton")
+        self.running.add(identity)
+        self.act(("start", identity))
+
+    def verify_new_services(self, spec):
+        return self.running == set(spec["new"].values())
+
+    def switch_route(self, spec):
+        self.route = spec["new_slot"]
+        self.act(("route", self.route))
+
+    def restore_route(self, spec):
+        if self.rollback_failure:
+            raise RuntimeError("route recovery refused")
+        if self.route not in (spec["old_slot"], spec["new_slot"]):
+            raise RuntimeError("unexpected route")
+        self.route = spec["old_slot"]
+        self.act(("restore", self.route))
+
+    def verify_release(self, spec):
+        return self.verify_new_services(spec) and self.route == spec["new_slot"]
+
+    def verify_restored(self, spec):
+        return self.running == set(spec["old"].values()) and self.route == spec["old_slot"]
+
+
+class FullStackTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.journal = Journal(Path(temp.name) / "pending.json")
+        self.plan = plan()
+        self.host = FakeHost(self.plan)
+
+    def run_apply(self):
+        return apply(self.host, self.journal, self.plan, approved_revision=NEW)
+
+    def test_order_and_terminal_recovery(self):
+        self.assertEqual(self.run_apply(), "committed")
+        expected = [("stop", self.plan["old"][r]) for r in reversed(ROLES)]
+        expected += [("start", self.plan["new"][r]) for r in ROLES]
+        expected += [("route", self.plan["new_slot"])]
+        self.assertEqual(self.host.actions, expected)
+        self.assertEqual(recover(self.host, self.journal), "committed")
+        self.assertEqual(self.host.actions, expected)
+
+    def test_requires_exact_approval_and_fence(self):
+        with self.assertRaises(ValueError):
+            apply(self.host, self.journal, self.plan, approved_revision=OLD)
+        self.host.fenced = False
+        with self.assertRaises(ValueError):
+            self.run_apply()
+        self.assertFalse(self.journal.exists())
+        self.assertEqual(self.host.actions, [])
+
+    def test_preflight_failure_leaves_no_journal(self):
+        self.host.prepared = False
+        with self.assertRaises(ValueError):
+            self.run_apply()
+        self.assertFalse(self.journal.exists())
+
+    def test_failure_after_new_route_rolls_back(self):
+        self.host.failure = ("route", self.plan["new_slot"])
+        with self.assertRaises(RuntimeError):
+            self.run_apply()
+        self.assertTrue(self.host.verify_restored(self.plan))
+        self.assertEqual(self.journal.read()["state"], "rolled-back")
+
+    def test_every_interrupted_action_recovers_old_services(self):
+        points = [("stop", self.plan["old"][r]) for r in reversed(ROLES)]
+        points += [("start", self.plan["new"][r]) for r in ROLES]
+        points += [("route", self.plan["new_slot"])]
+        for point in points:
+            with self.subTest(point=point), tempfile.TemporaryDirectory() as directory:
+                journal = Journal(Path(directory) / "pending.json")
+                host = FakeHost(self.plan)
+                host.crash = point
+                with self.assertRaises(SimulatedCrash):
+                    apply(host, journal, self.plan, approved_revision=NEW)
+                self.assertEqual(journal.read()["state"], "pending")
+                self.assertEqual(recover(host, journal), "rolled-back")
+                self.assertTrue(host.verify_restored(self.plan))
+
+    def test_failed_rollback_preserves_journal(self):
+        self.host.failure = ("route", self.plan["new_slot"])
+        self.host.rollback_failure = True
+        with self.assertRaises(RuntimeError):
+            self.run_apply()
+        self.assertEqual(self.journal.read()["state"], "pending")
+        self.host.rollback_failure = False
+        self.assertEqual(recover(self.host, self.journal), "rolled-back")
+
+    def test_unknown_route_refuses_recovery(self):
+        self.journal.begin(self.plan)
+        self.host.route = "unexpected"
+        with self.assertRaises(RuntimeError):
+            recover(self.host, self.journal)
+        self.assertEqual(self.journal.read()["state"], "pending")
+
+    def test_no_second_apply_with_existing_journal(self):
+        self.journal.begin(self.plan)
+        with self.assertRaises(ValueError):
+            self.run_apply()
+        self.assertEqual(self.host.actions, [])
+
+    def test_duplicate_container_rejected(self):
+        spec = copy.deepcopy(self.plan)
+        spec["new"]["worker"] = spec["old"]["worker"]
+        with self.assertRaises(ValueError):
+            apply(self.host, self.journal, spec, approved_revision=NEW)
+
+    def test_symlink_journal_refused(self):
+        target = self.journal.path.with_name("target")
+        target.write_text("not a journal")
+        self.journal.path.symlink_to(target)
+        with self.assertRaises(OSError):
+            recover(self.host, self.journal)
+        self.assertEqual(target.read_text(), "not a journal")
+
+    def test_insecure_parent_refused(self):
+        os.chmod(self.journal.path.parent, 0o755)
+        with self.assertRaises(ValueError):
+            Journal(self.journal.path)
+
+
+if __name__ == "__main__":
+    unittest.main()

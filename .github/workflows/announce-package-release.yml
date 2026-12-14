@@ -1,0 +1,54 @@
+name: Announce published package
+
+on:
+  workflow_call:
+    inputs:
+      package_name:
+        type: string
+        required: true
+      package_version:
+        type: string
+        required: true
+      registry:
+        type: string
+        required: true
+      release_tag:
+        type: string
+        required: true
+      install_command:
+        type: string
+        required: true
+      release_url:
+        type: string
+        required: true
+    secrets:
+      DISCORD_RELEASE_WEBHOOK_URL:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  discord:
+    name: Post optional Discord announcement
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Send once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
+          PACKAGE_NAME: ${{ inputs.package_name }}
+          PACKAGE_VERSION: ${{ inputs.package_version }}
+          PACKAGE_REGISTRY: ${{ inputs.registry }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          INSTALL_COMMAND: ${{ inputs.install_command }}
+          RELEASE_URL: ${{ inputs.release_url }}
+        run: python3 scripts/announce_discord_release.py
