@@ -33,6 +33,8 @@ SHA = re.compile(r"[0-9a-f]{40}")
 REF = "refs/heads/backend-dev"
 REPOSITORY = "quarj0/webhook-reliability-api"
 URL = f"https://github.com/{REPOSITORY}.git"
+STAGING_WORKFLOW = b".github/workflows/backend-dev-ci.yml"
+AUTO_DEPLOY_MARKER = b"      STAGING_DJANGO_AUTO_DEPLOY: 'true'"
 
 
 def classify(diff):
@@ -63,7 +65,13 @@ def classify_push(event, expected_sha, expected_ref):
         raise ValueError("Missing or inconsistent backend-dev push revisions.")
     if git("rev-parse", "HEAD").strip() != after.encode("ascii"):
         raise ValueError("Checked out revision does not match the verified push.")
-    return classify(verified_diff(before, after))
+    diff = verified_diff(before, after)
+    kind = classify(diff)
+    if kind == "tooling" and staging_policy_change(before, after, diff) == (False, True):
+        # Enabling the deployment path must validate and deploy the current tree
+        # even when the repair itself only touches tooling.
+        return "runtime"
+    return kind
 
 
 def verified_diff(before, after):
@@ -75,6 +83,18 @@ def verified_diff(before, after):
     return git(
         "diff", "--name-status", "-z", "--find-renames", "--no-ext-diff", before, after, "--",
     )
+
+
+def staging_policy_change(before, after, diff):
+    """Detect a deployment enable/disable transition, not arbitrary CI edits."""
+    if STAGING_WORKFLOW not in diff.split(b"\0")[1:-1:2]:
+        return None
+    path = STAGING_WORKFLOW.decode("ascii")
+    states = tuple(
+        AUTO_DEPLOY_MARKER in git("show", f"{rev}:{path}").splitlines()
+        for rev in (before, after)
+    )
+    return states if states[0] != states[1] else None
 
 
 def deployment_candidate(candidate, latest):
@@ -92,7 +112,9 @@ def deployment_candidate(candidate, latest):
         if len(trees) == 2 and trees[0] == trees[1]:
             return "current"
         raise ValueError("Empty staging candidate diff disagrees with the commit trees.")
-    return "current" if classify(diff) == "tooling" else "superseded"
+    if classify(diff) != "tooling" or staging_policy_change(candidate, latest, diff):
+        return "superseded"
+    return "current"
 
 
 def fetch_latest(token):

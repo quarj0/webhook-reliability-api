@@ -8,6 +8,7 @@ DECLARE
 BEGIN
     PERFORM 1 FROM hookstride_data.projects p
     WHERE p.id = target AND p.active AND p.delivery_authority_epoch > 0
+      AND p.delivery_authority_epoch::text = current_setting('hookstride.delivery_epoch', true)
       AND p.delivery_authority_login = session_user::regrole::oid
       AND p.delivery_publisher_login <> p.delivery_authority_login
     FOR SHARE;

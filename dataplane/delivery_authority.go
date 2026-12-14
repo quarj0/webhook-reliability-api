@@ -3,7 +3,21 @@ package main
 import (
 	"context"
 	"errors"
+	"strconv"
 )
+
+// A deployment pins one epoch across its selected projects. Never discover the
+// latest epoch on reconnect: an old process could rejoin after a rollback.
+func deliveryWorkerEpoch(required, value string) (string, error) {
+	if (required == "" || required == "0") && value == "" {
+		return "", nil
+	}
+	n, err := strconv.ParseInt(value, 10, 64)
+	if required != "1" || err != nil || n < 1 || strconv.FormatInt(n, 10) != value {
+		return "", errors.New("invalid delivery authority setting or missing positive epoch")
+	}
+	return value, nil
+}
 
 // Startup preflight only. PostgreSQL must independently fence every mutation,
 // including those made by binaries which predate this check.
@@ -20,6 +34,7 @@ func (s postgresStore) requireDeliveryAuthority(ctx context.Context, projects []
 		AND (SELECT count(*) FROM hookstride_data.projects
 			WHERE id = ANY($1::text[]::uuid[]) AND active
 			AND delivery_publisher_login IS NOT NULL AND delivery_authority_epoch > 0
+			AND delivery_authority_epoch::text = current_setting('hookstride.delivery_epoch', true)
 			AND config_expires_at > statement_timestamp()
 			AND delivery_authority_login = session_user::regrole::oid) = cardinality($1::text[])
 		AND NOT EXISTS (
