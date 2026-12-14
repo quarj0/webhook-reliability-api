@@ -181,7 +181,6 @@ class EventListView(ListCreateAPIView):
 
         with bounded_intake_transaction():
             lock_workspace(request.auth.project.account_id, require_active=True)
-            require_django_delivery(request.auth.project.pk)
             if idempotency_key:
                 receipt = active_receipts(request.auth.project.pk, idempotency_key).filter(
                     destination_id=validated["endpoint"].pk,
@@ -195,6 +194,11 @@ class EventListView(ListCreateAPIView):
                             "code": "IDEMPOTENCY_KEY_CONFLICT",
                         }, status=status.HTTP_409_CONFLICT)
                     return Response(compact_receipt(receipt), status=status.HTTP_200_OK)
+                existing = Event.objects.filter(
+                    endpoint=validated["endpoint"], idempotency_key=idempotency_key,
+                ).first()
+                if existing is None:
+                    require_django_delivery(request.auth.project.pk)
                 event, created = Event.objects.get_or_create(
                     endpoint=validated["endpoint"],
                     idempotency_key=idempotency_key,
@@ -220,6 +224,7 @@ class EventListView(ListCreateAPIView):
                         status=status.HTTP_409_CONFLICT,
                     )
             else:
+                require_django_delivery(request.auth.project.pk)
                 event = Event.objects.create(
                     **validated,
                     api_key_name=getattr(request.auth, "name", ""),
