@@ -36,6 +36,7 @@ REPOSITORY = "quarj0/webhook-reliability-api"
 URL = f"https://github.com/{REPOSITORY}.git"
 STAGING_WORKFLOW = b".github/workflows/backend-dev-ci.yml"
 AUTO_DEPLOY_MARKER = b"      STAGING_DJANGO_AUTO_DEPLOY: 'true'"
+GO_AUTO_DEPLOY_MARKER = b"      STAGING_GO_AUTO_DEPLOY: 'true'"
 
 
 def classify(diff):
@@ -93,11 +94,13 @@ def staging_policy_change(before, after, diff):
     if STAGING_WORKFLOW not in diff.split(b"\0")[1:-1:2]:
         return None
     path = STAGING_WORKFLOW.decode("ascii")
-    states = tuple(
-        AUTO_DEPLOY_MARKER in git("show", f"{rev}:{path}").splitlines()
-        for rev in (before, after)
-    )
-    return states if states[0] != states[1] else None
+    old, new = (set(git("show", f"{rev}:{path}").splitlines()) for rev in (before, after))
+    markers = {AUTO_DEPLOY_MARKER, GO_AUTO_DEPLOY_MARKER}
+    if (new - old) & markers:
+        return False, True
+    if (old - new) & markers:
+        return True, False
+    return None
 
 
 def deployment_candidate(candidate, latest):

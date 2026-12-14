@@ -235,6 +235,14 @@ def test_enabling_staging_deployment_validates_current_runtime(tmp_path, monkeyp
     assert classify_push(a, b) == "runtime"
     assert classify_push(b, c) == "tooling"
     assert classify_push(c, d) == "tooling"
+    go_enabled = enabled + classifier.GO_AUTO_DEPLOY_MARKER.decode("ascii") + "\n"
+    e = commit(enabled)
+    f = commit(go_enabled)
+    g = commit(enabled)
+    assert classify_push(e, f) == "runtime"
+    assert classify_push(f, g) == "tooling"
+    git("checkout", "--detach", e)
+    assert classifier.deployment_candidate(e, f) == "superseded"
     git("checkout", "--detach", a)
     assert classifier.deployment_candidate(a, b) == "superseded"
     git("checkout", "--detach", b)
