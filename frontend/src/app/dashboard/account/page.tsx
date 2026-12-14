@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 
 import AuthenticatorPanel from "@/components/security-panel";
 import ControlTokenPanel from "@/components/control-token-panel";
-import { AccountDeletion } from "@/components/account-deletion";
+import { TypedAccountDeletion } from "@/components/typed-account-deletion";
 import { djangoFetch } from "@/lib/backend";
 import { dashboardProfile } from "@/lib/dashboard-data";
 import { sessionToken } from "@/lib/session";
@@ -55,7 +55,6 @@ export default async function AccountSettingsPage({ searchParams }: { searchPara
               Billing records required for retention are stored separately and
               expire on schedule.
             </p>
-            <p>A confirmation link will be sent to {scope.email}.</p>
             {scope.workspaces.length > 0 && (
               <ul>
                 {scope.workspaces.map((name, index) => (
@@ -63,7 +62,7 @@ export default async function AccountSettingsPage({ searchParams }: { searchPara
                 ))}
               </ul>
             )}
-            <AccountDeletion />
+            <TypedAccountDeletion email={scope.email} />
           </>
         ) : (
           <p>
