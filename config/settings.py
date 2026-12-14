@@ -9,6 +9,7 @@ from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
+from .billing_catalog import catalog_defaults, verify_revised_staging_catalog
 from .db_url import parse_postgres_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -136,6 +137,7 @@ INSTALLED_APPS = [
     "apps.billing",
     "apps.ingress",
     "apps.support",
+    "apps.operator_dashboard",
 ]
 
 # Exact trusted reverse-proxy peers and upstream proxy ranges only. Empty
@@ -323,6 +325,7 @@ REST_FRAMEWORK = {
             "WEBHOOK_REGISTRATION_RATE", "120/min"
         ),
         "mfa_rotation": "5/hour",
+        "account_erasure": "20/hour",
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
@@ -341,14 +344,12 @@ SPECTACULAR_SETTINGS = {
             ("paystack", "Paystack HMAC SHA-512"),
             ("github", "GitHub HMAC SHA-256"),
             ("stripe", "Stripe signed timestamp"),
+            ("shopify", "Shopify HMAC SHA-256"),
         ],
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
-            ("rapidapi", "RapidAPI"),
-            ("jojapi", "JoJ API"),
             ("manual", "Manual"),
         ],
-        "ExternalConsumerProviderEnum": [("rapidapi", "RapidAPI")],
         "WebhookEventStatusEnum": [
             ("pending", "Pending"),
             ("delivering", "Delivering"),
@@ -391,6 +392,11 @@ WEBHOOK_MAX_RESPONSE_BODY_BYTES = env_optional_int(
     "WEBHOOK_MAX_RESPONSE_BODY_BYTES", 4096
 )
 WEBHOOK_EVENT_RETENTION_DAYS = env_optional_int("WEBHOOK_EVENT_RETENTION_DAYS", 30)
+WEBHOOK_FREE_LOG_RETENTION_DAYS = env_optional_int("WEBHOOK_FREE_LOG_RETENTION_DAYS", 7)
+WEBHOOK_TEAM_LOG_RETENTION_DAYS = env_optional_int("WEBHOOK_TEAM_LOG_RETENTION_DAYS", 90)
+WEBHOOK_OUTBOUND_RECEIPT_RETENTION_DAYS = env_optional_int(
+    "WEBHOOK_OUTBOUND_RECEIPT_RETENTION_DAYS", 365
+)
 WEBHOOK_RECONCILE_INTERVAL_SECONDS = env_optional_int(
     "WEBHOOK_RECONCILE_INTERVAL_SECONDS", 60
 )
@@ -399,28 +405,50 @@ WEBHOOK_INDEPENDENT_RECOVERY = env_optional_bool("WEBHOOK_INDEPENDENT_RECOVERY",
 WEBHOOK_RECOVERY_POLL_SECONDS = env_optional_int("WEBHOOK_RECOVERY_POLL_SECONDS", 5)
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
-CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 1000)
+HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
+PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
+HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG = env_optional_bool(
+    "HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG", False,
+)
+if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG:
+    verify_revised_staging_catalog(
+        allowed_hosts=ALLOWED_HOSTS,
+        frontend_origin=HOOKSTRIDE_FRONTEND_ORIGIN,
+        paystack_key=PAYSTACK_SECRET_KEY,
+        override=bool(os.getenv("BILLING_PLANS_JSON", "").strip()),
+    )
+_catalog_default_quota, HOOKSTRIDE_DIRECT_PLANS = catalog_defaults(
+    revised=HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG,
+)
+CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int(
+    "CONTROL_DEFAULT_EVENT_QUOTA", _catalog_default_quota,
+)
+# Deployment-only emergency/cutover guard; never disables payment verification.
+HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED = env_optional_bool(
+    "HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED", False,
+)
+HOOKSTRIDE_NOTIFICATION_PACK_QUANTITY = env_optional_int("HOOKSTRIDE_NOTIFICATION_PACK_QUANTITY")
+HOOKSTRIDE_NOTIFICATION_PACK_AMOUNT_MINOR = env_optional_int(
+    "HOOKSTRIDE_NOTIFICATION_PACK_AMOUNT_MINOR",
+)
+HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR = env_optional_int(
+    "HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR",
+)
+HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR = env_optional_int(
+    "HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR",
+)
 
-# Hookstride launch pricing is non-secret configuration. Currency is GHS,
-# amounts are in pesewas and payments are prepaid through Paystack.
-# Team is a 30-day pass; Flex credits are consumed per accepted event.
-HOOKSTRIDE_FREE_PLAN = {"code": "free", "monthly_event_quota": 1000, "currency": "GHS"}
-HOOKSTRIDE_DIRECT_PLANS = {
-    "team": {
-        "amount_minor": 9900,
-        "currency": "GHS",
-        "monthly_event_quota": 100000,
-        "billing_kind": "period",
-        "description": "100,000 events per calendar month during the 30-day pass.",
-    },
-    "flex": {
-        "amount_minor": 3000,
-        "currency": "GHS",
-        "monthly_event_quota": None,
-        "billing_kind": "credits",
-        "credits_per_purchase": 10000,
-        "description": "10,000 prepaid event credits with no automatic renewal.",
-    },
+HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = env_optional_bool(
+    "HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED", False,
+)
+
+# Preserve the legacy Free offer independently of custom workspace quotas.
+HOOKSTRIDE_FREE_PLAN = {
+    "code": "free",
+    "monthly_event_quota": (
+        CONTROL_DEFAULT_EVENT_QUOTA if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG else 1000
+    ),
+    "currency": "GHS",
 }
 CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = env_optional_int(
     "CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS", 90
@@ -450,19 +478,11 @@ if SUPPORT_AI_API_KEY and (
     raise ImproperlyConfigured("SUPPORT_AI_BASE_URL must be a secure HTTPS origin/path.")
 GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
-PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
 PAYSTACK_WEBHOOK_SECRET = os.getenv("PAYSTACK_WEBHOOK_SECRET", "")
+# Empty disables automatic renewal; use a separate Fernet key in staging.
+PAYSTACK_RENEWAL_ENCRYPTION_KEY = os.getenv("PAYSTACK_RENEWAL_ENCRYPTION_KEY", "")
+HOOKSTRIDE_RENEWAL_SANDBOX = os.getenv("HOOKSTRIDE_RENEWAL_SANDBOX", "0") == "1"
 
-
-RAPIDAPI_ENABLED = env_optional_bool("RAPIDAPI_ENABLED", False)
-RAPIDAPI_PROXY_SECRET = os.getenv("RAPIDAPI_PROXY_SECRET", "")
-RAPIDAPI_PLAN_EVENT_QUOTAS = {
-    "BASIC": env_optional_int("RAPIDAPI_BASIC_EVENT_QUOTA", 1000),
-    "PRO": env_optional_int("RAPIDAPI_PRO_EVENT_QUOTA", 10000),
-    "ULTRA": env_optional_int("RAPIDAPI_ULTRA_EVENT_QUOTA", 100000),
-    "MEGA": env_optional_int("RAPIDAPI_MEGA_EVENT_QUOTA", 1000000),
-    "CUSTOM": env_optional_int("RAPIDAPI_CUSTOM_EVENT_QUOTA", None),
-}
 
 if WEBHOOK_MAX_ATTEMPTS < 1:
     raise ImproperlyConfigured("WEBHOOK_MAX_ATTEMPTS must be at least 1.")
@@ -476,8 +496,9 @@ if WEBHOOK_MAX_PAYLOAD_BYTES < 1:
     raise ImproperlyConfigured("WEBHOOK_MAX_PAYLOAD_BYTES must be at least 1.")
 if WEBHOOK_MAX_RESPONSE_BODY_BYTES < 0:
     raise ImproperlyConfigured("WEBHOOK_MAX_RESPONSE_BODY_BYTES cannot be negative.")
-if WEBHOOK_EVENT_RETENTION_DAYS < 1:
-    raise ImproperlyConfigured("WEBHOOK_EVENT_RETENTION_DAYS must be at least 1.")
+if min(WEBHOOK_FREE_LOG_RETENTION_DAYS, WEBHOOK_EVENT_RETENTION_DAYS,
+       WEBHOOK_TEAM_LOG_RETENTION_DAYS, WEBHOOK_OUTBOUND_RECEIPT_RETENTION_DAYS) < 1:
+    raise ImproperlyConfigured("Webhook retention windows must be at least one day.")
 if WEBHOOK_RECONCILE_INTERVAL_SECONDS < 10:
     raise ImproperlyConfigured(
         "WEBHOOK_RECONCILE_INTERVAL_SECONDS must be at least 10."
@@ -494,10 +515,6 @@ if CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS < 0:
     raise ImproperlyConfigured(
         "CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS cannot be negative."
     )
-if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
-    raise ImproperlyConfigured(
-        "RAPIDAPI_PROXY_SECRET must be at least 32 characters when RapidAPI ingress is enabled."
-    )
 
 # Outbound keys use a separate deployment keyring; never derive it from cookies.
 WEBHOOK_SIGNING_KEYS = os.getenv("WEBHOOK_SIGNING_KEYS", "")
@@ -507,7 +524,19 @@ WEBHOOK_SIGNING_WRITE_MODE = os.getenv("WEBHOOK_SIGNING_WRITE_MODE", "encrypted"
 WEBHOOK_SIGNING_ALLOW_PLAINTEXT = env_optional_bool("WEBHOOK_SIGNING_ALLOW_PLAINTEXT", True)
 
 # Inbound gateway is opt-in until its credential encryption and egress controls are configured.
+
+
 WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
+# Unset uses plan eligibility for already Django-owned rules sources.
+# An explicit false still pauses their predicates without weakening them.
+WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED = (
+    env_bool("WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED")
+    if env_optional_text("WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED", "")
+    else None
+)
+WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = env_optional_bool(
+    "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED", False,
+)
 WEBHOOK_MAX_FANOUT = env_optional_int("WEBHOOK_MAX_FANOUT", 25)
 WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
     "WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS", 365
@@ -540,7 +569,11 @@ if WEBHOOK_INGRESS_ENABLED:
         )
 if (
     WEBHOOK_INGRESS_ENABLED
-    and WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS <= WEBHOOK_EVENT_RETENTION_DAYS
+    and max(
+        WEBHOOK_EVENT_RETENTION_DAYS,
+        WEBHOOK_FREE_LOG_RETENTION_DAYS,
+        WEBHOOK_TEAM_LOG_RETENTION_DAYS,
+    ) >= WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS
 ):
     raise ImproperlyConfigured(
         "Receipt retention must exceed outbound event/payload retention."
@@ -573,6 +606,14 @@ CELERY_BEAT_SCHEDULE = {
     "verify-delivery-worker-heartbeat": {
         "task": "apps.webhooks.tasks.record_worker_heartbeat",
         "schedule": 60.0,
+    },
+    "reconcile-unresolved-payments": {
+        "task": "apps.billing.tasks.reconcile_unresolved_payments",
+        "schedule": 60.0,
+    },
+    "renew-team-periods": {
+        "task": "apps.billing.tasks.renew_team_periods",
+        "schedule": 300.0,
     },
     "expire-direct-prepaid-subscriptions": {
         "task": "apps.controlplane.tasks.expire_direct_billing_periods",
@@ -620,10 +661,39 @@ LOGGING = {
     "disable_existing_loggers": False,
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": LOG_LEVEL},
+    # Webhook URLs may carry credentials in path segments.
+    "loggers": {"httpx": {"level": "WARNING"}, "httpcore": {"level": "WARNING"}},
 }
 
 # Exact externally configured origin used for Paystack's Next.js callback.
-HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
+GO_DELIVERY_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", "")
+GO_DASHBOARD_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID", "")
+GO_PAYLOAD_CONTRACTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED", False)
+GO_DASHBOARD_ORIGIN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_ORIGIN", "")
+GO_DESTINATION_PROBE_ORIGIN = env_optional_text("HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN", "")
+GO_DESTINATION_PROBE_SERVICE_TOKEN = env_optional_text(
+    "HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN", "",
+)
+GO_EVENT_API_ORIGIN = env_optional_text("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "")
+GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
+GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
+# Separate, disabled-by-default pilot; requires verified private feed and migration.
+GO_RECOVERY_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", False)
+GO_TERMINAL_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", False)
+if GO_RECOVERY_ALERTS_ENABLED or GO_TERMINAL_ALERTS_ENABLED:
+    CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.alerts.recovery_tasks")
+if GO_RECOVERY_ALERTS_ENABLED:
+    CELERY_BEAT_SCHEDULE["reconcile-go-recovery-alerts"] = {
+        "task": "apps.alerts.recovery_tasks.reconcile_recovery_alerts", "schedule": 60.0,
+    }
+    CELERY_BEAT_SCHEDULE["deliver-go-recovery-alerts"] = {
+        "task": "apps.alerts.recovery_tasks.deliver_recovery_alerts", "schedule": 60.0,
+    }
+if GO_TERMINAL_ALERTS_ENABLED:
+    CELERY_BEAT_SCHEDULE["reconcile-go-terminal-failures"] = {
+        "task": "apps.alerts.recovery_tasks.reconcile_go_terminal_failures", "schedule": 60.0,
+    }
+DASHBOARD_OPTIONAL_MFA = env_bool("HOOKSTRIDE_DASHBOARD_OPTIONAL_MFA", default=False)
 
 # Unreleased opt-in local preview; independent of destination delivery.
 WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", False)
@@ -632,5 +702,42 @@ WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", 
 if WEBHOOK_INGRESS_ENABLED and WEBHOOK_LOCAL_FORWARDING_ENABLED:
     CELERY_BEAT_SCHEDULE["prune-local-forwarding-sessions"] = {
         "task": "apps.ingress.tasks.prune_local_forwarding_sessions",
+        "schedule": 60.0,
+    }
+
+# Account erasure is enabled only after the separate erasure journal and
+# pre-access backup restore procedure have been commissioned.
+ACCOUNT_ERASURE_ENABLED = env_bool("HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED", False)
+ACCOUNT_ERASURE_JOURNAL_DSN = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN", "")
+ACCOUNT_ERASURE_JOURNAL_KEY = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY", "")
+ACCOUNT_ERASURE_JOURNAL_ID = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_ID", "")
+ACCOUNT_ERASURE_GO_DATABASE_URL = env_optional_text(
+    "HOOKSTRIDE_ACCOUNT_ERASURE_GO_DATABASE_URL", "",
+)
+ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS = env_optional_int(
+    "HOOKSTRIDE_ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS", 0,
+)
+if ACCOUNT_ERASURE_ENABLED and (
+    not HOOKSTRIDE_FRONTEND_ORIGIN.startswith("https://")
+    or not ACCOUNT_ERASURE_JOURNAL_DSN
+    or len(ACCOUNT_ERASURE_JOURNAL_KEY) < 32
+    or ACCOUNT_ERASURE_JOURNAL_DSN in {database_url, ACCOUNT_ERASURE_GO_DATABASE_URL}
+    or not ACCOUNT_ERASURE_GO_DATABASE_URL
+    or ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS <= 0
+):
+    raise ImproperlyConfigured(
+        "Account erasure requires HTTPS, separate databases and financial retention."
+    )
+
+if ACCOUNT_ERASURE_ENABLED:
+    try:
+        UUID(ACCOUNT_ERASURE_JOURNAL_ID)
+    except ValueError:
+        raise ImproperlyConfigured("Account erasure requires a pinned journal UUID.") from None
+    CELERY_IMPORTS = (
+        *globals().get("CELERY_IMPORTS", ()), "apps.controlplane.account_erasure_tasks",
+    )
+    CELERY_BEAT_SCHEDULE["process-account-erasure"] = {
+        "task": "apps.controlplane.account_erasure_tasks.process_confirmed_account_erasure",
         "schedule": 60.0,
     }

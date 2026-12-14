@@ -2,10 +2,12 @@ from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
+from apps.billing.catalog_api import public_billing_catalog
 from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
 from apps.operator_dashboard import desk as operator_desk
+from apps.operator_dashboard.commercial import CommercialPolicyView
 from apps.operator_dashboard.communications import AnnouncementsView
 from apps.operator_dashboard.support_reports import SupportReportView
 from apps.operator_dashboard.views import overview as operator_overview
@@ -26,6 +28,7 @@ urlpatterns = [
     path("internal/operator/audit/", operator_desk.AuditView.as_view()),
     path("internal/operator/support-reports/", SupportReportView.as_view()),
     path("internal/operator/announcements/", AnnouncementsView.as_view()),
+    path("internal/operator/commercial-settings/", CommercialPolicyView.as_view()),
     path("", home, name="home"),
     path("how-it-works/", how_it_works, name="how-it-works"),
     path("privacy/", privacy, name="privacy"),
@@ -77,6 +80,11 @@ urlpatterns = [
     ),
     path(
         "app/projects/create/", dashboard.create_project, name="console-create-project"
+    ),
+    path(
+        "app/projects/<uuid:project_id>/delete/",
+        dashboard.delete_project,
+        name="console-delete-project",
     ),
     path("app/keys/create/", dashboard.create_key, name="console-create-key"),
     path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
@@ -173,9 +181,11 @@ urlpatterns = [
         RegisterReferenceView.as_view(),
         name="reference-register",
     ),
+    path(
+        "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
+    ),
     path("api/v1/", include("apps.webhooks.urls")),
     path("control/v1/", include("apps.controlplane.urls")),
-    path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]
 
 if settings.DEBUG:
