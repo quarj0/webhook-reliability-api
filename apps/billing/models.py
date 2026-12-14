@@ -36,7 +36,8 @@ class WorkspaceGoAllocation(models.Model):
             models.UniqueConstraint(fields=["workspace", "month"], name="go_escrow_month"),
             models.CheckConstraint(
                 condition=(models.Q(source="free", subscription__isnull=True)
-                           | models.Q(source__in=["flex", "team"], subscription__isnull=False)),
+                           | models.Q(source="flex", subscription__isnull=False)
+                           | models.Q(source="team", subscription__isnull=False)),
                 name="go_escrow_source_subscription",
             ),
             models.UniqueConstraint(fields=["workspace", "epoch"], name="go_escrow_epoch"),
