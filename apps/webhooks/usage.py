@@ -70,7 +70,9 @@ def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
         if quota is not None and usage.events_ingested + quantity > quota:
             raise EventQuotaExceeded(quota)
         previous = usage.monthly_plan_events
-        usage.monthly_plan_events = (usage.events_ingested if previous is None else previous) + quantity
+        usage.monthly_plan_events = (
+            usage.events_ingested if previous is None else previous
+        ) + quantity
         usage.events_ingested += quantity
         usage.save(update_fields=["monthly_plan_events", "events_ingested", "updated_at"])
         return usage
