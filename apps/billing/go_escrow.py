@@ -226,7 +226,8 @@ def reserve_remaining_free(*, workspace_id, target_id):
     if available <= 0:
         raise GoEscrowConflict("No Free allowance remains this month.")
     return allocations.create(
-        id=allocation_id, target_id=target_id, source=WorkspaceGoAllocation.Source.FREE,
+        id=allocation_id, workspace_id=workspace_id, target_id=target_id,
+        source=WorkspaceGoAllocation.Source.FREE,
         epoch=allocations.aggregate(epoch=Max("epoch", default=0))["epoch"] + 1,
         month=month, expires_at=datetime.combine(_next_month(now), time.min, UTC),
         units=available, project_ids=scope,
