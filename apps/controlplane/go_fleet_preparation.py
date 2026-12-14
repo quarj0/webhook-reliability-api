@@ -23,7 +23,11 @@ def active_project_batches(batch_size):
 
 
 def prepare_inactive_batch(target, project_ids):
-    """Insert only missing, disabled metadata; never change existing authority."""
+    """Insert only missing, disabled metadata; never change existing authority.
+
+    The fixed expired timestamp identifies an unclaimed discovery shell. The
+    paid publisher must validate it is unused before adopting a reservation.
+    """
     if not project_ids:
         return 0
     with target.transaction(), target.cursor() as cursor:
@@ -32,7 +36,7 @@ def prepare_inactive_batch(target, project_ids):
         cursor.execute(
             """INSERT INTO hookstride_data.projects
                    (id, active, monthly_limit, config_expires_at, config_generation)
-               SELECT id, false, 0, statement_timestamp(), 0
+               SELECT id, false, 0, TIMESTAMPTZ '1970-01-01 00:00:00+00', 0
                FROM unnest(%s::uuid[]) AS candidate(id)
                ORDER BY id
                ON CONFLICT (id) DO NOTHING""",

@@ -79,7 +79,7 @@ def test_fleet_prepares_inactive_rows_without_replacing_authority(
         ).fetchone() == before
         rows = target.execute(
             """SELECT id, active, monthly_limit, config_generation,
-                      config_expires_at <= statement_timestamp()
+                      config_expires_at = TIMESTAMPTZ '1970-01-01 00:00:00+00'
                FROM hookstride_data.projects WHERE id = ANY(%s)""",
             ([free.pk, paid.pk, disabled.pk],),
         ).fetchall()
