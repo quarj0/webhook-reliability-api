@@ -91,35 +91,3 @@ def condition_signature(conditions):
         for rule in conditions["rules"]
     )}
     return hashlib.sha256(json.dumps(normalized, sort_keys=True).encode()).hexdigest()
-
-
-def _get(data, path):
-    for part in path.split("."):
-        if not isinstance(data, dict) or part not in data:
-            return _MISSING
-        data = data[part]
-    return data
-
-
-def _equal(actual, expected):
-    if actual is _MISSING:
-        return False
-    if type(actual) in (int, float) and type(expected) in (int, float):
-        return actual == expected
-    return type(actual) is type(expected) and actual == expected
-
-
-def conditions_match(conditions, payload):
-    try:
-        checked = validate_conditions(conditions)
-    except (ValueError, TypeError):
-        return False
-    if not checked:
-        return True
-    matches = []
-    for rule in checked["rules"]:
-        actual = _get(payload, rule["path"])
-        matches.append(
-            actual is not _MISSING if rule["op"] == "exists" else _equal(actual, rule["value"])
-        )
-    return all(matches) if checked["mode"] == "all" else any(matches)

@@ -1,11 +1,7 @@
 from apps.webhooks.views import (
-    DeliveryStatsView,
     EndpointDetailView,
     EndpointListCreateView,
     EndpointRotateSecretView,
-    EventDetailView,
-    EventListView,
-    EventReplayView,
     ProjectDetailView,
     UsageView,
 )
@@ -34,20 +30,4 @@ class RapidEndpointDetailView(RapidAPIAuthMixin, EndpointDetailView):
 
 
 class RapidEndpointRotateSecretView(RapidAPIAuthMixin, EndpointRotateSecretView):
-    pass
-
-
-class RapidEventListView(RapidAPIAuthMixin, EventListView):
-    pass
-
-
-class RapidEventDetailView(RapidAPIAuthMixin, EventDetailView):
-    pass
-
-
-class RapidEventReplayView(RapidAPIAuthMixin, EventReplayView):
-    pass
-
-
-class RapidDeliveryStatsView(RapidAPIAuthMixin, DeliveryStatsView):
     pass

@@ -71,7 +71,7 @@ export function IncomingTestGuide({
       : matchingRoutes.length > 0;
   const ingestUrl =
     source && ingestOrigin
-      ? ingestOrigin + "/ingest/v1/" + source.id + "/"
+      ? ingestOrigin + (ingestOrigin.endsWith("/go") ? "/ingest/v1/" : "/ingest/v2/") + source.id + "/"
       : "";
   const hasAdvanced = matchingRoutes.some(route => route.conditions != null &&
     (typeof route.conditions !== "object" || Object.keys(route.conditions).length > 0));

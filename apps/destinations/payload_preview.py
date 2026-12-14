@@ -1,7 +1,6 @@
 """Authenticated, non-delivering preview of a user-supplied synthetic event."""
 import json
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from uuid import UUID
 
 import httpx
@@ -19,9 +18,8 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.go_history_key import history_key_digest
 from apps.controlplane.models import AccountMembership
 from apps.destinations.capabilities import go_destination_payload_available
-from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
-from apps.events.go_history import go_api_url, uses_go_history
-from apps.ingress.delivery_contracts import render_body, validate_field_map
+from apps.events.go_history import go_api_url
+from apps.ingress.delivery_contracts import validate_field_map
 from apps.webhooks.payloads import encode_json_payload, validate_event_type
 
 PREVIEW_REQUEST_BYTES = 24 * 1024
@@ -135,22 +133,14 @@ class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
     def _project(self, request, project_id):
         project, member = get_project_membership(request.user, project_id)
         require_role(member, AccountMembership.Role.DEVELOPER)
-        if not settings.WEBHOOK_INGRESS_ENABLED:
+        if not go_destination_payload_available(project):
             raise Http404
-        if uses_go_history(project):
-            if not go_destination_payload_available(project):
-                raise Http404
-            return project
-        try:
-            require_django_delivery(project.pk)
-        except DjangoDeliveryDisabled:
-            raise Http404 from None
         return project
 
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         project = self._project(request, project_id)
-        body = _go_preview(project, "GET") if uses_go_history(project) else {"available": True}
+        body = _go_preview(project, "GET")
         return Response(body, headers={"Cache-Control": "private, no-store"})
 
     @extend_schema(request={"application/json": dict}, responses={200: dict})
@@ -192,24 +182,11 @@ class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
                 raise ValueError("Sample payload is too large.")
             if mode == "mapped":
                 validate_field_map(mapping)
-            if not uses_go_history(project):
-                event = SimpleNamespace(
-                    id=PREVIEW_ID, event_type=data["event_type"],
-                    created_at=PREVIEW_TIME, payload=data["payload"],
-                )
-                body = render_body(event, mode, mapping)
-                if len(body) > PREVIEW_OUTPUT_BYTES:
-                    raise ValueError("Preview output exceeds 64 KiB.")
         except (DjangoValidationError, TypeError, ValueError, RecursionError):
             raise ValidationError({
                 "detail": "Invalid or oversized sample payload or field map.",
             }) from None
-        if uses_go_history(project):
-            return Response(
-                _go_preview(project, "POST", data, raw_request=request.body),
-                headers={"Cache-Control": "private, no-store"},
-            )
-        return Response({
-            "body": body.decode("utf-8"), "bytes": len(body), "payload_format": mode,
-            "sample_event_id": str(PREVIEW_ID), "sample_created_at": PREVIEW_TIME.isoformat(),
-        }, headers={"Cache-Control": "private, no-store"})
+        return Response(
+            _go_preview(project, "POST", data, raw_request=request.body),
+            headers={"Cache-Control": "private, no-store"},
+        )

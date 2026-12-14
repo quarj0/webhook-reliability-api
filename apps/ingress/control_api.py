@@ -169,7 +169,8 @@ def _managed_ingress_reachable(origin):
     if cached is not None:
         return cached
     # Probe an unassigned source without a signature. It cannot accept an event.
-    check = origin + "/ingest/v1/00000000-0000-0000-0000-000000000000/"
+    version = "v1" if origin.endswith("/go") else "v2"
+    check = f"{origin}/ingest/{version}/00000000-0000-0000-0000-000000000000/"
     try:
         with _ingress_edge.stream("POST", check) as response:
             ready = (
@@ -263,7 +264,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                         project=project,
                     ).select_related("project")
                 ],
-                "ingest_path": "/ingest/v1/<source_id>/",
+                "ingest_path": "/ingest/v2/<source_id>/",
                 "capacity": ingress_capacity(project, "source"),
             }
         )

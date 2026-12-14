@@ -36,10 +36,8 @@ from apps.events.api_views import (
     ProjectDeliveryWindowMetricsView,
     ProjectEventDetailView,
     ProjectEventExportView,
-    ProjectEventReplayView,
     ProjectEventsView,
 )
-from apps.events.bulk_replay import ProjectBulkReplayView
 from apps.ingress.control_api import (
     IncomingBindingsView,
     IncomingConditionRoutesView,
@@ -418,16 +416,6 @@ urlpatterns = [
         "projects/<uuid:project_id>/events/<uuid:event_id>/",
         ProjectEventDetailView.as_view(),
         name="control-project-event-detail",
-    ),
-    path(
-        "projects/<uuid:project_id>/events/bulk-replay/",
-        ProjectBulkReplayView.as_view(),
-        name="control-project-bulk-replay",
-    ),
-    path(
-        "projects/<uuid:project_id>/events/<uuid:event_id>/replay/",
-        ProjectEventReplayView.as_view(),
-        name="control-project-event-replay",
     ),
     path(
         "projects/<uuid:project_id>/delivery-stats/",

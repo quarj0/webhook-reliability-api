@@ -314,7 +314,7 @@ export function ConnectionWizard(props: Props) {
                 <>
                   <p>Source and route are saved, but the source is inactive. Register this URL with your provider, then add the endpoint signing secret in incoming settings.</p>
                   <label className="workspace-field"><span>Incoming HTTPS URL</span>
-                    <input readOnly value={origin + "/ingest/v1/" + created.source.id + "/"} />
+                    <input readOnly value={origin + (origin.endsWith("/go") ? "/ingest/v1/" : "/ingest/v2/") + created.source.id + "/"} />
                   </label>
                   <Link href={incoming + "#incoming-source"}>Save the provider secret</Link>
                 </>

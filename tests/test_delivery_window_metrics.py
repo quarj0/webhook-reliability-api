@@ -7,7 +7,6 @@ from rest_framework.test import APITestCase
 
 from apps.webhooks.models import (
     Account,
-    APIKey,
     DeliveryAttempt,
     Endpoint,
     Event,
@@ -25,7 +24,17 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.destination = Endpoint.objects.create(
             project=self.project, name="Receiver", url="https://example.com/hooks",
         )
-        _, token = APIKey.issue(project=self.project, name="Metrics read")
+        from django.contrib.auth import get_user_model
+
+        from apps.controlplane.models import AccountMembership, ControlToken
+
+        user = get_user_model().objects.create_user(username="metrics-reader")
+        AccountMembership.objects.create(account=self.project.account, user=user, role="developer")
+        _, token = ControlToken.issue(
+            user=user, name="Metrics", expires_at=timezone.now() + timedelta(hours=1),
+        )
+
+        self.url = f"/control/v2/projects/{self.project.pk}/delivery-metrics/"
         self.auth = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
         other = Account.objects.create(name="Other Metrics", slug="other-metrics")
         self.other_project = Project.objects.create(
@@ -49,12 +58,12 @@ class DeliveryWindowMetricsTests(APITestCase):
             )
         return entry
 
-    def test_requires_project_api_key(self):
-        response = self.client.get("/api/v1/delivery-metrics/")
+    def test_requires_control_authentication(self):
+        response = self.client.get(self.url)
         self.assertEqual(response.status_code, 401)
 
     def test_empty_window_is_unambiguous(self):
-        response = self.client.get("/api/v1/delivery-metrics/", **self.auth)
+        response = self.client.get(self.url, **self.auth)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["window"]["days"], 7)
         self.assertEqual(response.data["events"]["total"], 0)
@@ -82,7 +91,7 @@ class DeliveryWindowMetricsTests(APITestCase):
             event=failed, attempt_number=1, status_code=403, duration_ms=None,
         )
 
-        response = self.client.get("/api/v1/delivery-metrics/?days=7", **self.auth)
+        response = self.client.get(self.url + "?days=7", **self.auth)
         self.assertEqual(response.status_code, 200, response.data)
         events = response.data["events"]
         self.assertEqual(
@@ -111,7 +120,7 @@ class DeliveryWindowMetricsTests(APITestCase):
             event=failed, attempt_number=2, status_code=200,
             duration_ms=80, error="Receiver response stream closed.",
         )
-        response = self.client.get("/api/v1/delivery-metrics/", **self.auth)
+        response = self.client.get(self.url, **self.auth)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["events"]["failed"], 1)
         self.assertEqual(response.data["attempts"]["total"], 2)
@@ -132,7 +141,7 @@ class DeliveryWindowMetricsTests(APITestCase):
             event=theirs, attempt_number=1, status_code=500, duration_ms=999,
             internal_pre_dispatch_ms=999, receiver_response_ms=999,
         )
-        response = self.client.get("/api/v1/delivery-metrics/", **self.auth)
+        response = self.client.get(self.url, **self.auth)
         self.assertEqual(response.data["events"]["total"], 1)
         self.assertEqual(response.data["events"]["failed"], 0)
         self.assertEqual(response.data["attempts"]["total"], 1)
@@ -151,8 +160,10 @@ class DeliveryWindowMetricsTests(APITestCase):
         DeliveryAttempt.objects.create(
             event=current, attempt_number=1, status_code=200, duration_ms=50,
         )
-        seven = self.client.get("/api/v1/delivery-metrics/?days=7", **self.auth)
-        thirty = self.client.get("/api/v1/delivery-metrics/?days=30", **self.auth)
+        seven = self.client.get(self.url + "?days=7", **self.auth)
+        from tests.project_fixtures import grant_test_team
+        grant_test_team(self.project.account, self.project)
+        thirty = self.client.get(self.url + "?days=30", **self.auth)
         self.assertEqual(seven.data["events"]["total"], 1)
         self.assertEqual(seven.data["attempts"]["total"], 1)
         self.assertEqual(thirty.data["events"]["total"], 2)
@@ -161,7 +172,7 @@ class DeliveryWindowMetricsTests(APITestCase):
     def test_rejects_arbitrary_or_invalid_window_values(self):
         for value in ("0", "-1", "8", "999", "seven", "7.0", ""):
             response = self.client.get(
-                "/api/v1/delivery-metrics/", {"days": value}, **self.auth,
+                self.url, {"days": value}, **self.auth,
             )
             self.assertEqual(response.status_code, 400, value)
             self.assertEqual(set(response.data), {"days"})
@@ -172,7 +183,7 @@ class DeliveryWindowMetricsTests(APITestCase):
         before = (Event.objects.count(), DeliveryAttempt.objects.count(),
                   UsageMonthly.objects.count())
         for _ in range(3):
-            response = self.client.get("/api/v1/delivery-metrics/", **self.auth)
+            response = self.client.get(self.url, **self.auth)
             self.assertEqual(response.status_code, 200)
         after = (Event.objects.count(), DeliveryAttempt.objects.count(),
                  UsageMonthly.objects.count())
@@ -197,7 +208,7 @@ class DeliveryWindowMetricsTests(APITestCase):
         )
         Event.objects.filter(pk=stale.pk).update(delivery_lease_until=now - timedelta(seconds=90))
         with patch("apps.webhooks.metrics.timezone.now", return_value=now):
-            response = self.client.get("/api/v1/delivery-metrics/?days=1", **self.auth)
+            response = self.client.get(self.url + "?days=1", **self.auth)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["queue"], {
             "pending": 3, "due_pending": 2, "scheduled_pending": 1,
@@ -211,7 +222,7 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.assertFalse(UsageMonthly.objects.exists())
 
     def test_missing_lease_is_recoverable_and_empty_queue_has_no_invented_ages(self):
-        empty = self.client.get("/api/v1/delivery-metrics/", **self.auth).data["queue"]
+        empty = self.client.get(self.url, **self.auth).data["queue"]
         self.assertEqual(empty["expired_leases"], 0)
         self.assertIsNone(empty["oldest_pending_age_seconds"])
         self.assertIsNone(empty["oldest_due_wait_seconds"])
@@ -220,7 +231,7 @@ class DeliveryWindowMetricsTests(APITestCase):
         event = self.event(status=Event.Status.DELIVERING)
         Event.objects.filter(pk=event.pk).update(created_at=now - timedelta(seconds=180))
         with patch("apps.webhooks.metrics.timezone.now", return_value=now):
-            queue = self.client.get("/api/v1/delivery-metrics/", **self.auth).data["queue"]
+            queue = self.client.get(self.url, **self.auth).data["queue"]
         self.assertEqual(queue["active_leases"], 0)
         self.assertEqual(queue["expired_leases"], 1)
         self.assertEqual(queue["oldest_expired_lease_age_seconds"], 180.0)

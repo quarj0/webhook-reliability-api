@@ -497,7 +497,6 @@ export function ActivityResults({
           projectId={projectId}
           eventId={inspection.id}
           initialAttempt={inspection.attempt}
-          canReplay={canExport}
           onClose={() => setInspection(null)}
         />
       )}

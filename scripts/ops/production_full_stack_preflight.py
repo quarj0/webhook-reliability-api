@@ -18,7 +18,7 @@ PROJECT = "d4nqvxmg57abggqkd2ijljnx"
 CA = "/run/hookstride-db/ca.crt"
 BROKER_KEYS = ("DATABASE_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND", "CACHE_URL")
 REDIS_ALIAS = "hookstride-production-redis"
-ROLES = ("worker", "beat", "delivery-recovery", "database-gateway")
+ROLES = ("worker", "beat", "database-gateway")
 COMMANDS = {
     "worker": [
         "python", "deploy/egress/start_worker.py", "celery", "-A", "config", "worker",
@@ -28,7 +28,6 @@ COMMANDS = {
         "celery", "-A", "config", "beat", "-l", "info", "--schedule",
         "/tmp/webhook-celerybeat-schedule",
     ],
-    "delivery-recovery": ["python", "manage.py", "run_delivery_recovery"],
     "database-gateway": ["python", "deploy/egress/database_gateway.py"],
 }
 SHA = re.compile(r"[0-9a-f]{40}")

@@ -187,32 +187,6 @@ class ConsoleResourcesTests(TestCase):
         self.assertEqual(stats.data["events"]["total"], 1)
         self.assertEqual(stats.data["events"]["failed"], 1)
 
-    @patch("apps.events.api_views.deliver_event.delay")
-    def test_replay_requires_developer_and_stays_in_project(self, task):
-        self.authenticate(self.viewer)
-        self.assertEqual(
-            self.client.post(self.path(f"events/{self.event.pk}/replay/")).status_code,
-            403,
-        )
-        self.authenticate(self.user)
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(self.path(f"events/{self.event.pk}/replay/"))
-        self.assertEqual(response.status_code, 201, response.data)
-        replay = Event.objects.get(pk=response.data["id"])
-        self.assertEqual(replay.endpoint.project_id, self.project.pk)
-        self.assertEqual(replay.replayed_from_id, self.event.pk)
-        task.assert_called_once_with(str(replay.pk))
-        self.assertEqual(
-            self.client.post(
-                self.path(
-                    f"events/{self.event.pk}/replay/", project=self.private_project.pk
-                )
-            ).status_code,
-            404,
-        )
-        self.assertEqual(
-            self.client.post(self.path(f"events/{replay.pk}/replay/")).status_code, 409
-        )
 
     def test_unauthenticated_resources_return_401(self):
         self.client.credentials()

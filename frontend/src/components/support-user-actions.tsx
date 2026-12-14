@@ -5,8 +5,6 @@ import type { Snapshot } from "@/components/support-project-actions";
 
 const choices = [
   ["project.configure", "Update project name or slug"],
-  ["event.test", "Send a signed test event"],
-  ["event.replay", "Replay a completed event"],
   ["destination.delivery", "Change delivery payload format"],
   ["binding.create", "Register a routing reference"],
   ["team.invite", "Invite a workspace member"],
@@ -96,9 +94,6 @@ export function SupportUserActions({
         expected_name: snapshot.project.name,
         expected_slug: snapshot.project.slug,
       };
-    if (action === "event.test")
-      return { destination_id: values.destination_id };
-    if (action === "event.replay") return { event_id: values.event_id };
     if (action === "binding.create")
       return {
         source: values.source,
@@ -284,45 +279,9 @@ export function SupportUserActions({
               </label>
             </>
           )}
-          {(action === "event.test" ||
-            action === "destination.delivery" ||
+          {(action === "destination.delivery" ||
             action === "binding.create") &&
             select("destination_id", "Destination", destinations)}
-          {action === "event.test" && (
-            <p>
-              This sends one synthetic event using the destination's existing
-              signing credentials and counts as one event.
-            </p>
-          )}
-          {action === "event.replay" && (
-            <>
-              {select(
-                "event_id",
-                "Recent completed event (optional)",
-                snapshot.activity
-                  .filter((e) => ["delivered", "failed"].includes(e.status))
-                  .map((e) => ({
-                    value: e.id,
-                    label: e.id + " · " + e.status,
-                  })),
-                false,
-              )}
-              <label>
-                Event ID to replay
-                <input
-                  required
-                  maxLength={36}
-                  pattern="[0-9a-fA-F-]{36}"
-                  value={values.event_id || ""}
-                  onChange={(e) => field("event_id", e.target.value)}
-                />
-              </label>
-              <p>
-                Replay counts as one event and sends the stored event again.
-                Your receiver must handle duplicates.
-              </p>
-            </>
-          )}
           {action === "destination.delivery" && (
             <>
               {select(

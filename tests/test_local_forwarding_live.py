@@ -1,7 +1,5 @@
 """Real loopback HTTP/CLI integration and PostgreSQL concurrency checks."""
 
-import hashlib
-import hmac
 import json
 import os
 import signal
@@ -14,7 +12,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import skipUnless
 
-import httpx
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import close_old_connections, connection, connections, transaction
@@ -26,6 +23,7 @@ from apps.controlplane.models import AccountMembership, ControlToken, ProjectSub
 from apps.ingress.local_forwarding import prune_expired_sessions
 from apps.ingress.models import IncomingSource, LocalForwardingDelivery, LocalForwardingSession
 from apps.webhooks.models import Account, Project
+from tests.preview_fixture import enqueue_preview
 
 SETTINGS = {
     "WEBHOOK_INGRESS_ENABLED": True,
@@ -49,19 +47,6 @@ def fixture():
     return project, source, token, raw
 
 
-def signed_post(client, source, number):
-    raw = json.dumps({"id": str(number), "type": "local.test", "data": {"number": number}}).encode()
-    timestamp = str(int(time.time()))
-    signature = hmac.new(b"local-only", timestamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
-    return client.post(
-        f"/ingest/v1/{source.pk}/",
-        content=raw,
-        headers={
-            "Content-Type": "application/json",
-            "X-Webhook-Timestamp": timestamp,
-            "X-Webhook-Signature": "sha256=" + signature,
-        },
-    )
 
 
 @skipUnless(
@@ -136,9 +121,7 @@ class LiveLocalForwardingTest(LiveServerTestCase):
                     self.fail("CLI exited before establishing a local session")
                 time.sleep(0.1)
             self.assertTrue(LocalForwardingSession.objects.exists())
-            with httpx.Client(base_url=api_origin, trust_env=False) as client:
-                response = signed_post(client, source, "live-only")
-            self.assertEqual(response.status_code, 200)
+            message = enqueue_preview(source, "live-only")
             self.assertTrue(
                 received.wait(10), "Loopback receiver did not receive the verified event"
             )
@@ -154,7 +137,7 @@ class LiveLocalForwardingTest(LiveServerTestCase):
             self.assertEqual(len(requests), 1)
             path, headers, envelope = requests[0]
             self.assertEqual(path, "/webhooks")
-            self.assertEqual(envelope["id"], response.json()["id"])
+            self.assertEqual(envelope["id"], str(message.pk))
             self.assertEqual(envelope["source_id"], str(source.pk))
             self.assertEqual(headers["X-Hookstride-Local-Event-Id"], envelope["id"])
             self.assertNotIn("Authorization", headers)
@@ -221,24 +204,17 @@ class PostgreSQLLocalConcurrencyTests(TransactionTestCase):
         def ingest(number):
             close_old_connections()
             try:
-                with httpx.Client(
-                    transport=httpx.WSGITransport(
-                        app=__import__("config.wsgi", fromlist=["application"]).application
-                    ),
-                    base_url="http://testserver",
-                    trust_env=False,
-                ) as client:
-                    return signed_post(client, self.source, number).status_code
+                return enqueue_preview(self.source, number).pk
             finally:
                 connections.close_all()
 
         with ThreadPoolExecutor(max_workers=4) as pool:
-            self.assertEqual(list(pool.map(ingest, range(20))), [200] * 20)
+            self.assertEqual(len(set(pool.map(ingest, range(20)))), 20)
         for session in sessions:
             self.assertEqual(LocalForwardingDelivery.objects.filter(session_id=session).count(), 20)
         from apps.webhooks.models import UsageMonthly
 
-        self.assertEqual(UsageMonthly.objects.get().events_ingested, 20)
+        self.assertFalse(UsageMonthly.objects.exists())
 
     def test_cleanup_skips_a_locked_session_and_recovers_it_on_next_run(self):
         expired_at = timezone.now() - timedelta(seconds=1)

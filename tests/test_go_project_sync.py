@@ -193,8 +193,7 @@ def test_django_configuration_controls_go_intake(staging_project, go_intake, set
         {"endpoint": str(endpoint.id), "event_type": "staging.test", "payload": {}},
         format="json", HTTP_AUTHORIZATION=f"Bearer {raw}",
     )
-    assert accidental_django_write.status_code == 409
-    assert accidental_django_write.data["code"] == "GO_DELIVERY_REQUIRED"
+    assert accidental_django_write.status_code == 404
     call_command("sync_go_project", project=project.id)
     call_command("sync_go_project", project=other_project.id)
 
@@ -653,7 +652,8 @@ def test_shopify_reuses_managed_public_go_api_origin(settings, monkeypatch, path
         assert control_api.shopify_ingest_origin(project) == base.rstrip("/")
         assert len(calls) == 1
         assert str(calls[0].url) == (
-            base.rstrip("/") + "/ingest/v1/00000000-0000-0000-0000-000000000000/"
+            base.rstrip("/") + ("/ingest/v1/" if path else "/ingest/v2/")
+            + "00000000-0000-0000-0000-000000000000/"
         )
         assert calls[0].method == "POST" and not calls[0].content
 
@@ -1027,7 +1027,7 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     assert json_export["Cache-Control"] == "private, no-store"
     assert json_export.json() == {"results": [detail.json()], "truncated": False, "limit": 200}
     assert control.get(root + "events/export/", {"origin": "incoming"}).status_code == 404
-    assert control.post(root + "events/" + event_id + "/replay/").status_code == 409
+    assert control.post(root + "events/" + event_id + "/replay/").status_code == 404
 
     api_headers = {"Authorization": f"Bearer {read_token}", "X-Hookstride-Project": str(project.id)}
     assert go.post("/api/v1/events/", headers=api_headers).status_code == 401

@@ -67,7 +67,7 @@ const workspace = `
         </section>
       </section>
       <section class="integration-card"><h2>Send a test event</h2><div class="example-window">
-        <pre>curl -X POST 'https://api.hookstride.com/api/v1/events/'</pre>
+        <pre>curl -X POST 'https://api.hookstride.com/api/v2/events/'</pre>
       </div></section>
     </div><footer class="console-footer"><span>Hookstride</span><a href="#">Browse the docs</a></footer></main>
   </div>

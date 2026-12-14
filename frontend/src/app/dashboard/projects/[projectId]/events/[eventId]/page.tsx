@@ -5,7 +5,6 @@ import {
   DeliveryAttemptTimeline,
   JsonPanel,
 } from "@/components/delivery-attempt-timeline";
-import { ReplayButton } from "@/components/replay-button";
 import { guidanceForDelivery } from "@/lib/delivery-diagnostics";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { parseEventDetail } from "@/lib/activity-read";
@@ -40,9 +39,6 @@ export default async function EventDetailPage({
       <Link className="workspace-back" href={"/dashboard/projects/" + projectId + "/events"}>Back to delivery logs</Link>
     </div>
   );
-  const canReplay =
-    ["owner", "admin", "developer"].includes(project.role ?? "") &&
-    ["delivered", "failed"].includes(event.status);
   const lastAttempt = event.attempts.reduce<
     (typeof event.attempts)[number] | null
   >(
@@ -83,9 +79,6 @@ export default async function EventDetailPage({
           <span className={"activity-status status-" + event.status}>
             {event.status}
           </span>
-          {canReplay && (
-            <ReplayButton projectId={projectId} eventId={eventId} />
-          )}
         </div>
       </header>
       <section className="workspace-card activity-overview">

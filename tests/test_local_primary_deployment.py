@@ -18,8 +18,8 @@ def test_cutover_keeps_worker_isolated():
     assert "name:" not in network
     assert "${COMPOSE_PROJECT_NAME}" not in candidate
     assert "redis_data:" in candidate
-    assert candidate.count("/run/hookstride-db/ca.crt:ro") == 6
-    assert candidate.count("${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}") == 6
+    assert candidate.count("/run/hookstride-db/ca.crt:ro") == 5
+    assert candidate.count("${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}") == 5
 
 
 def test_backup_candidate_uses_existing_coolify_network_and_public_ca():

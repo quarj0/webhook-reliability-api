@@ -91,7 +91,6 @@ class DashboardResourceContractTests(TestCase):
     @override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=False)
     def test_advanced_rule_conditions_are_typed_and_fail_closed(self):
         from apps.ingress.models import EventRoute
-        from apps.ingress.verification import matches_route
 
         grant_test_team(self.account, self.production)
         source = IncomingSource.objects.create(
@@ -108,12 +107,7 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(route.event_pattern, "")
         self.assertEqual(route.condition_pattern, "*")
         self.assertTrue(route.condition_signature)
-        self.assertTrue(matches_route(route, {"order": {"paid": True, "id": None}}, "order.paid"))
-        self.assertFalse(matches_route(route, {"order": {"paid": 1, "id": "a"}}, "order.paid"))
-        self.assertFalse(matches_route(route, {"order": {"paid": True}}, "order.paid"))
-        self.assertTrue(matches_route(
-            route, {"order": {"paid": True, "id": "a"}}, "order.paid",
-        ))
+        self.assertEqual(route.conditions, data["conditions"])
         route.is_active = False
         route.save(update_fields=["is_active"])
         data["conditions"] = {"mode": "all", "rules": [{"path": "constructor", "op": "exists"}]}
@@ -197,7 +191,6 @@ class DashboardResourceContractTests(TestCase):
     )
     def test_commercial_entitlements_follow_the_active_workspace_across_projects(self):
         from apps.alerts.channels import available_channels
-        from apps.ingress.verification import matches_route
 
         source = IncomingSource.objects.create(
             project=self.staging, name="Conditional", provider="custom",
@@ -260,12 +253,11 @@ class DashboardResourceContractTests(TestCase):
                 "mode": "all", "rules": [{"path": "id", "op": "exists"}],
             },
         )
-        self.assertTrue(matches_route(route, {"id": "test"}, "order.created"))
+        self.assertEqual(route.effective_event_pattern, "*")
         subscription.current_period_end = timezone.now() - timedelta(seconds=1)
         subscription.save(update_fields=["current_period_end"])
         downgraded = self.client.get(billing_url).data["workspace_plan_features"]
         self.assertEqual(downgraded["plan"], "free")
-        self.assertFalse(matches_route(route, {"id": "test"}, "order.created"))
         reset = self.client.post(destination_url, {
             "payload_format": "envelope", "field_map": {},
         }, format="json")
@@ -669,7 +661,6 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(IncomingSource.objects.count(), before)
 
     def test_rule_source_without_default_forwards_only_matching_events(self):
-        from apps.ingress.routing import resolve_destinations
 
         response = self.client.post(
             self.url("incoming/sources/"),
@@ -691,15 +682,11 @@ class DashboardResourceContractTests(TestCase):
             format="json",
         )
         self.assertEqual(route.status_code, 201, route.data)
-        self.assertEqual(
-            resolve_destinations(source, "invoice.paid", {}, ""), {self.endpoint.pk}
-        )
-        self.assertEqual(
-            resolve_destinations(source, "invoice.failed", {}, ""), set()
-        )
+        self.assertEqual(EventRoute.objects.get(source=source).event_pattern, "invoice.paid")
 
-    @override_settings(HOOKSTRIDE_FREE_REFERENCE_BINDING_LIMIT=1,
-                       HOOKSTRIDE_FREE_REGISTRATION_KEY_LIMIT=1)
+    @override_settings(
+        HOOKSTRIDE_FREE_REFERENCE_BINDING_LIMIT=1, HOOKSTRIDE_FREE_REGISTRATION_KEY_LIMIT=1,
+    )
     def test_reference_caps_preserve_retries_and_expired_or_revoked_slots(self):
         from apps.ingress.models import ReferenceRegistrationKey
         source = IncomingSource.objects.create(

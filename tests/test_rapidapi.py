@@ -1,4 +1,3 @@
-from unittest.mock import patch
 
 from django.test import override_settings
 from rest_framework.test import APITestCase
@@ -8,7 +7,6 @@ from apps.controlplane.models import (
     ProjectSubscription,
     SubscriptionEvent,
 )
-from apps.webhooks.models import Endpoint, Event
 
 RAPID_SETTINGS = {
     "RAPIDAPI_ENABLED": True,
@@ -81,60 +79,7 @@ class RapidAPIIngressTests(APITestCase):
             "subscription.plan_changed",
         )
 
-    @patch("apps.webhooks.views.deliver_event.delay")
-    def test_rapidapi_consumer_can_ingest_event_without_internal_api_key(self, delay):
-        provisioned = self.client.get("/rapidapi/v1/project/", **self.headers())
-        self.assertEqual(provisioned.status_code, 200)
-        identity = ExternalConsumerIdentity.objects.get()
-        endpoint = Endpoint.objects.create(
-            project=identity.project,
-            name="Receiver",
-            url="https://example.com/webhooks",
-        )
 
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(
-                "/rapidapi/v1/events/",
-                {
-                    "endpoint": str(endpoint.id),
-                    "event_type": "payment.completed",
-                    "payload": {"payment_id": "pay_rapid"},
-                },
-                format="json",
-                HTTP_IDEMPOTENCY_KEY="rapid-1",
-                **self.headers(),
-            )
-
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(Event.objects.count(), 1)
-        delay.assert_called_once_with(response.data["id"])
-
-    def test_rapidapi_consumers_are_project_isolated(self):
-        first = self.client.get("/rapidapi/v1/project/", **self.headers(user="alice"))
-        second = self.client.get("/rapidapi/v1/project/", **self.headers(user="bob"))
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(second.status_code, 200)
-
-        alice = ExternalConsumerIdentity.objects.get(external_id="alice")
-        endpoint = Endpoint.objects.create(
-            project=alice.project,
-            name="Alice only",
-            url="https://example.com/alice",
-        )
-
-        response = self.client.post(
-            "/rapidapi/v1/events/",
-            {
-                "endpoint": str(endpoint.id),
-                "event_type": "private.event",
-                "payload": {"value": 1},
-            },
-            format="json",
-            **self.headers(user="bob"),
-        )
-
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(Event.objects.count(), 0)
 
     def test_unsupported_subscription_is_rejected_without_provisioning(self):
         response = self.client.get(

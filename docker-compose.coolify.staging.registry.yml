@@ -16,7 +16,6 @@
 # deployment defaults; application-level settings live in config/settings.py.
 x-app-env: &app-env
   HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED: "${HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED:-1}"
-  HOOKSTRIDE_LEGACY_WEBHOOK_API_ENABLED: "${HOOKSTRIDE_LEGACY_WEBHOOK_API_ENABLED:-1}"
   DATABASE_URL: ${DATABASE_URL:?}
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
@@ -31,7 +30,6 @@ x-app-env: &app-env
   POSTGRES_CONN_MAX_AGE: "0"
   # Coolify may create optional variables with empty values. The :- fallback
   # supplies the application default even when the variable is present but blank.
-  WEBHOOK_MAX_ATTEMPTS: "${WEBHOOK_MAX_ATTEMPTS:-6}"
   # Optional integrations. Secrets are supplied via Coolify, never committed.
   RESEND_API_KEY: "${RESEND_API_KEY:-}"
   AUTH_EMAIL_FROM: "${AUTH_EMAIL_FROM:-}"

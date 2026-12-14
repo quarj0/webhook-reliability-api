@@ -4,7 +4,6 @@ import csv
 import uuid
 from datetime import UTC, datetime, time, timedelta
 
-from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
@@ -24,12 +23,9 @@ from apps.events import go_history
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
 from apps.webhooks.models import Event
 from apps.webhooks.serializers import (
-    EventSerializer,
     SafeEventDetailSerializer,
     SafeEventListSerializer,
 )
-from apps.webhooks.tasks import deliver_event
-from apps.webhooks.usage import consume_event_quota
 
 
 class EventPagination(PageNumberPagination):
@@ -256,40 +252,6 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
             "attachment; filename=hookstride-activity." + fmt
         )
         return response
-
-
-class ProjectEventReplayView(ControlPlaneAuthenticatedView):
-    @extend_schema(request=None, responses={201: EventSerializer})
-    def post(self, request, project_id, event_id):
-        project, membership = get_project_membership(request.user, project_id)
-        require_role(membership, AccountMembership.Role.DEVELOPER)
-        if go_history.uses_go_history(project):
-            raise go_history.GoHistoryReadOnly
-        source = get_object_or_404(
-            Event.objects.select_related("endpoint"),
-            pk=event_id,
-            endpoint__project=project,
-        )
-        if source.status not in {Event.Status.DELIVERED, Event.Status.FAILED}:
-            return Response(
-                {
-                    "detail": "Only delivered or failed events can be replayed.",
-                    "code": "EVENT_NOT_REPLAYABLE",
-                },
-                status=status.HTTP_409_CONFLICT,
-            )
-        with transaction.atomic():
-            consume_event_quota(project)
-            replay = Event.objects.create(
-                endpoint=source.endpoint,
-                replayed_from=source,
-                event_type=source.event_type,
-                payload=source.payload,
-            )
-            transaction.on_commit(
-                lambda: deliver_event.delay(str(replay.id)), robust=True
-            )
-        return Response(EventSerializer(replay).data, status=status.HTTP_201_CREATED)
 
 
 class ProjectDeliveryStatsView(ControlPlaneAuthenticatedView):

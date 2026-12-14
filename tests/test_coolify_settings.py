@@ -25,7 +25,7 @@ class OptionalEnvironmentTests(unittest.TestCase):
         code = (
             "from config import settings as s; from celery.schedules import crontab; "
             "assert s.WEBHOOK_DATABASE_IDLE_MODE; "
-            "names = ['reconcile-webhook-delivery-queue', 'deliver-support-notifications', "
+            "names = ['deliver-support-notifications', "
             "'deliver-opted-in-failure-alerts', 'reconcile-opted-in-failure-alerts']; "
             "assert all(isinstance(s.CELERY_BEAT_SCHEDULE[n]['schedule'], crontab) "
             "and s.CELERY_BEAT_SCHEDULE[n]['schedule'].minute == {0,30} for n in names); "
@@ -135,7 +135,7 @@ class OptionalEnvironmentTests(unittest.TestCase):
         )
         services = compose["services"]
         alias = "hookstride-production-redis"
-        for name in ("api", "worker", "beat", "delivery-recovery", "migrate"):
+        for name in ("api", "worker", "beat", "migrate"):
             with self.subTest(service=name):
                 env = services[name]["environment"]
                 self.assertEqual(env["CELERY_BROKER_URL"], f"redis://{alias}:6379/0")
@@ -274,7 +274,6 @@ class OptionalEnvironmentTests(unittest.TestCase):
                 "DATABASE_URL": "postgresql://user:password@db.example.com/webhooks?sslmode=require",
                 "WEBHOOK_MAX_ATTEMPTS": "",
                 "WEBHOOK_REQUEST_TIMEOUT_SECONDS": " ",
-                "WEBHOOK_RECONCILE_INTERVAL_SECONDS": "",
                 "CELERY_WORKER_PREFETCH_MULTIPLIER": "",
                 "CONTROL_TOKEN_TTL_HOURS": "",
                 "WEBHOOK_API_RATE": "",
@@ -284,9 +283,6 @@ class OptionalEnvironmentTests(unittest.TestCase):
         )
         script = (
             "from config import settings; "
-            "assert settings.WEBHOOK_MAX_ATTEMPTS == 6; "
-            "assert settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS == 10; "
-            "assert settings.WEBHOOK_RECONCILE_INTERVAL_SECONDS == 60; "
             "assert settings.CELERY_WORKER_PREFETCH_MULTIPLIER == 1; "
             "assert settings.CONTROL_TOKEN_TTL_HOURS == 720; "
             "assert settings.REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']['project'] == '600/min'"

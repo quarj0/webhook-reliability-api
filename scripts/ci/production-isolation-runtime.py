@@ -652,10 +652,11 @@ def main():
 
             code = (
                 "from django.db import connection; "
-                "from apps.webhooks.tasks import reconcile_delivery_queue; "
+                "from apps.webhooks.tasks import record_worker_heartbeat; "
                 "connection.ensure_connection(); assert connection.connection.pgconn.ssl_in_use; "
                 "assert connection.settings_dict['HOST']=='db-external'; "
-                "assert reconcile_delivery_queue.delay().get(timeout=30)==0; "
+                "assert record_worker_heartbeat.apply_async(ignore_result=False)"
+                ".get(timeout=30) is None; "
                 "print('PASS: broker, worker and verified PostgreSQL through private gateway')"
             )
             docker("exec", worker, "python", "manage.py", "shell", "-c", code)
@@ -671,7 +672,6 @@ def main():
                     "HOOKSTRIDE_WORKER_ISOLATION",
                 }
             }
-            api_env["WEBHOOK_INDEPENDENT_RECOVERY"] = "1"
             api = create("api-check", args.image, ["sleep", "900"], network="uplink", env=api_env)
             docker("network", "connect", names["shared"], api)
             docker("cp", folder / "server.crt", api + ":/tmp/gateway-lab-ca.crt")
@@ -693,39 +693,6 @@ def main():
             docker("exec", api, "python", "-c", redis_probe)
             summary["private_redis_alias_avoids_shared_dns_collision"] = True
 
-            # Exercise the new standalone process in idle database mode without
-            # Beat. A stale row with a durable 2xx must be finalized without a send.
-            interrupted = (
-                "from apps.webhooks.models import DeliveryAttempt, Endpoint, Event; "
-                "e=Event.objects.create(endpoint=Endpoint.objects.get(), "
-                "event_type='synthetic.recovery',payload={},status='delivering'); "
-                "DeliveryAttempt.objects.create(event=e,attempt_number=1,status_code=204)"
-            )
-            docker("exec", api, "python", "manage.py", "shell", "-c", interrupted)
-            recovery = create(
-                "delivery-recovery",
-                args.image,
-                ["python", "manage.py", "run_delivery_recovery"],
-                network="uplink",
-                env={**api_env, "WEBHOOK_DATABASE_IDLE_MODE": "1"},
-                restart=True,
-                tls_ca=True,
-            )
-            docker("start", recovery)
-            repaired = (
-                "from apps.webhooks.models import Event; "
-                "e=Event.objects.get(event_type='synthetic.recovery'); "
-                "assert e.status=='delivered' and e.attempts.count()==e.attempt_count==1"
-            )
-            wait_for(
-                lambda: docker(
-                    "exec", api, "python", "manage.py", "shell", "-c", repaired, check=False
-                ).returncode == 0,
-                "independent recovery in idle mode without Beat",
-                seconds=25,
-            )
-            summary["independent_recovery_finalizes_persisted_receipt_without_resend"] = True
-
             def status(expected):
                 code = (
                     "import json; "
@@ -745,7 +712,7 @@ def main():
 
             heartbeat = (
                 "from apps.webhooks.tasks import record_worker_heartbeat; "
-                "record_worker_heartbeat.delay()"
+                "record_worker_heartbeat.apply_async(ignore_result=False)"
             )
             docker("exec", api, "python", "manage.py", "shell", "-c", heartbeat)
             wait_for(lambda: status(200), "healthy worker SQL heartbeat", seconds=30)
@@ -832,7 +799,7 @@ def main():
             )
             docker("start", beat)
             rehearse(project, args.image, folder, api, gateway,
-                     {"worker": worker, "delivery-recovery": recovery, "beat": beat})
+                     {"worker": worker, "beat": beat})
             summary["full_stack_worker_scheduler_replacement_and_interrupted_rollback"] = True
             print(
                 json.dumps(

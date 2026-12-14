@@ -58,7 +58,7 @@
     <h2>A confirmed booking, step by step</h2>
     <ol class="explainer-list">
       <li><strong>The booking platform confirms a reservation.</strong> Its backend commits booking <code>BK-1042</code> as confirmed.</li>
-      <li><strong>The platform sends an event.</strong> It submits <code>booking.confirmed</code> to <code>POST /api/v1/events/</code>, authenticated with a Hookstride project API key and targeting a scheduling destination UUID.</li>
+      <li><strong>The platform sends an event.</strong> It submits <code>booking.confirmed</code> to <code>POST /api/v2/events/</code>, authenticated with a Hookstride project API key and targeting a scheduling destination UUID.</li>
       <li><strong>Hookstride accepts the event.</strong> It persists the event, checks the project's quota, and queues a delivery.</li>
       <li><strong>Hookstride calls the destination.</strong> It sends signed JSON to the HTTPS URL the developer registered.</li>
       <li><strong>The receiver checks and processes it.</strong> It verifies the signature and timestamp, prevents duplicate processing, safely records work, and returns HTTP 2xx.</li>
@@ -119,7 +119,7 @@
       <li><strong>Build or choose a receiver.</strong> Create an HTTP POST route in Django, FastAPI, Express, Laravel, or use a supported external webhook listener. Respond with 2xx only when the event is safely accepted.</li>
       <li><strong>Register its public URL.</strong> Open the Hookstride dashboard, add a destination, and save its one-time signing secret for signature verification.</li>
       <li><strong>Generate a project API key.</strong> Store it in your backend's environment, not browser JavaScript, mobile apps, or source control.</li>
-      <li><strong>Send an event from your backend.</strong> Call <code>POST /api/v1/events/</code> with the destination UUID, event type, payload, and a stable <code>Idempotency-Key</code>.</li>
+      <li><strong>Send an event from your backend.</strong> Call <code>POST /api/v2/events/</code> with the destination UUID, event type, payload, and a stable <code>Idempotency-Key</code>.</li>
       <li><strong>Test a failure.</strong> Inspect the delivery status and attempts, then confirm retries and deduplication at your receiver.</li>
     </ol>
     <div class="explainer-actions"><a class="button button-dark" href="{% url 'docs' %}#send-events">See sending examples →</a><a class="button button-outline" href="{% url 'docs' %}#receive-webhooks">Build a receiver →</a></div>

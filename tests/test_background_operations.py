@@ -47,7 +47,7 @@ class BackgroundOperationsTests(TestCase):
     def test_worker_database_failure_clears_healthy_marker_even_when_api_db_is_ready(self):
         record_worker_heartbeat.run()
         with patch(
-            "apps.webhooks.tasks.connection.cursor",
+            "django.db.connection.cursor",
             side_effect=OperationalError("fixture connection unavailable"),
         ):
             record_worker_heartbeat.run()

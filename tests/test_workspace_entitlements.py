@@ -10,14 +10,13 @@ from django.db import close_old_connections, connection
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.test import APIClient
 
 from apps.billing.workspace_entitlements import can_add_project, workspace_project_allowance
 from apps.controlplane.models import ProjectSubscription
 from apps.projects.creation import create_project
 from apps.security.passwordless import accept_invitation, send_invitation
 from apps.webhooks.allowances import usage_snapshot
-from apps.webhooks.models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
+from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 from apps.webhooks.usage import EventCreditsExhausted, EventQuotaExceeded, consume_event_quota
 from tests.project_fixtures import grant_test_team
 
@@ -195,19 +194,13 @@ class LogRetentionTests(TestCase):
         )
 
         retired = events["free"]
-        _, key = APIKey.issue(project=retired.endpoint.project, name="Fixture")
-        client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION="Bearer " + key, HTTP_IDEMPOTENCY_KEY="retained-key")
-        request = {
-            "endpoint": str(retired.endpoint_id), "event_type": retired.event_type,
-            "payload": retired.payload,
-        }
-        duplicate = client.post("/api/v1/events/", request, format="json")
-        self.assertEqual(duplicate.status_code, 200)
-        self.assertEqual(duplicate.json()["id"], str(retired.pk))
-        self.assertNotIn("payload", duplicate.json())
-        conflict = client.post("/api/v1/events/", {**request, "payload": {}}, format="json")
-        self.assertEqual(conflict.status_code, 409)
+        from apps.webhooks.acceptance_receipts import active_receipts, payload_digest
+        receipt = active_receipts(retired.endpoint.project_id, "retained-key").get()
+        self.assertEqual(receipt.event_id, retired.pk)
+        self.assertEqual(
+            receipt.payload_digest, payload_digest(retired.event_type, retired.payload),
+        )
+        self.assertNotEqual(receipt.payload_digest, payload_digest(retired.event_type, {}))
         self.assertFalse(retired.endpoint.project.usage_months.exists())
 
 

@@ -5,10 +5,6 @@ from .views import (
     BindingDetailView,
     BindingListCreateView,
     EndpointDeliveryContractView,
-    IngressStatsView,
-    MessageDetailView,
-    MessageListView,
-    MessageRedispatchView,
     RouteDetailView,
     RouteListCreateView,
     SourceDetailView,
@@ -32,7 +28,6 @@ urlpatterns = [
         RegistrationKeyRevokeView.as_view(),
         name="ingress-reference-registration-key-revoke",
     ),
-    path("ingress-stats/", IngressStatsView.as_view(), name="ingress-stats"),
     path("sources/", SourceListCreateView.as_view(), name="ingress-sources"),
     path(
         "sources/<uuid:id>/", SourceDetailView.as_view(), name="ingress-source-detail"
@@ -51,16 +46,5 @@ urlpatterns = [
         "reference-bindings/<uuid:id>/",
         BindingDetailView.as_view(),
         name="ingress-binding-detail",
-    ),
-    path("inbound-events/", MessageListView.as_view(), name="ingress-messages"),
-    path(
-        "inbound-events/<uuid:id>/",
-        MessageDetailView.as_view(),
-        name="ingress-message-detail",
-    ),
-    path(
-        "inbound-events/<uuid:id>/redispatch/",
-        MessageRedispatchView.as_view(),
-        name="ingress-message-redispatch",
     ),
 ]

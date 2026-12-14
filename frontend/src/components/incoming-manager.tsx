@@ -201,7 +201,7 @@ export function IncomingManager({
         ? ""
         : ingestOrigin);
     return origin
-      ? origin.replace(/\/$/, "") + "/ingest/v1/" + source.id + "/"
+      ? origin.replace(/\/$/, "") + (origin.replace(/\/$/, "").endsWith("/go") ? "/ingest/v1/" : "/ingest/v2/") + source.id + "/"
       : "";
   }
 

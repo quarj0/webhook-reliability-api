@@ -135,18 +135,5 @@ def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
     return usage
 
 
-def record_delivery_attempt(project_id) -> None:
-    usage = _get_or_create_usage(project_id)
-    UsageMonthly.objects.filter(pk=usage.pk).update(
-        delivery_attempts=models.F("delivery_attempts") + 1
-    )
-
-
-def record_terminal_event(project_id, *, delivered: bool) -> None:
-    usage = _get_or_create_usage(project_id)
-    field = "events_delivered" if delivered else "events_failed"
-    UsageMonthly.objects.filter(pk=usage.pk).update(**{field: models.F(field) + 1})
-
-
 def get_current_usage(project: Project) -> UsageMonthly:
     return _get_or_create_usage(project.id)

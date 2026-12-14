@@ -1,19 +1,13 @@
 from base64 import urlsafe_b64encode
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event as Signal
-from types import SimpleNamespace
-from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import DatabaseError, connection, transaction
 from django.test import TransactionTestCase, override_settings
-from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.events.django_admission import AdmissionFreezeConflict, freeze_django_admission
-from apps.ingress.models import EventRoute, IncomingMessage, IncomingRouteReceipt, IncomingSource
-from apps.ingress.views import MessageRedispatchView
 from apps.webhooks.models import Account, Endpoint, Event, Project
-from apps.webhooks.usage import consume_event_quota
 
 
 @override_settings(
@@ -53,54 +47,13 @@ class DjangoEventAdmissionFenceTests(TransactionTestCase):
             **kwargs,
         )
 
-    def redispatch(self, message):
-        request = APIRequestFactory().post("/redispatch/")
-        force_authenticate(
-            request, user=SimpleNamespace(is_authenticated=True),
-            token=SimpleNamespace(project=self.project),
-        )
-        return MessageRedispatchView.as_view()(request, id=message.pk)
-
-    def test_real_redispatch_and_replay_work_before_freeze_but_cannot_add_events_after(self):
-        source = IncomingSource.objects.create(
-            project=self.project, name="Fixture", provider=IncomingSource.Provider.CUSTOM,
-            signing_secret="synthetic-not-used",
-        )
-        first = EventRoute.objects.create(source=source, endpoint=self.endpoint)
-        message = IncomingMessage.objects.create(
-            source=source, event_type="test.event", external_id=uuid4().hex,
-            content_hash="0" * 64, payload={"test": True},
-        )
-        with patch("apps.ingress.views.deliver_event.delay") as enqueue:
-            self.assertEqual(self.redispatch(message).status_code, 200)
-            enqueue.assert_called_once()
-
+    def test_legacy_writes_are_fenced_while_pending_work_can_drain(self):
+        replay = self.legacy_event()
         terminal = self.legacy_event(status=Event.Status.FAILED)
-        with transaction.atomic():
-            consume_event_quota(self.project)
-            replay = self.legacy_event(replayed_from=terminal)
-        # Older unkeyed intake takes the opposite application-level order;
-        # the deferred trigger must not introduce an earlier project lock.
-        with transaction.atomic():
-            self.legacy_event()
-            consume_event_quota(self.project)
-
-        second = EventRoute.objects.create(
-            source=source, endpoint=self.destination(self.project, "secondary"),
-        )
         self.freeze()
-        with patch("apps.ingress.views.deliver_event.delay") as enqueue:
-            with self.assertRaises(DatabaseError) as blocked:
-                self.redispatch(message)
-            self.assertEqual(blocked.exception.__cause__.sqlstate, "HSF01")
-            enqueue.assert_not_called()
-        self.assertTrue(IncomingRouteReceipt.objects.filter(
-            message=message, endpoint=first.endpoint,
-        ).exists())
-        self.assertFalse(IncomingRouteReceipt.objects.filter(
-            message=message, endpoint=second.endpoint,
-        ).exists())
-        self.assertFalse(Event.objects.filter(endpoint=second.endpoint).exists())
+        with self.assertRaises(DatabaseError) as blocked:
+            self.legacy_event()
+        self.assertEqual(blocked.exception.__cause__.sqlstate, "HSF01")
 
         # Existing delivery retries and terminal records remain independent.
         Event.objects.filter(pk=replay.pk).update(status=Event.Status.DELIVERING)

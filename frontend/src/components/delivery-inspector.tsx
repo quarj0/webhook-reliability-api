@@ -6,7 +6,6 @@ import { useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 
 import { JsonPanel } from "@/components/delivery-attempt-timeline";
-import { ReplayButton } from "@/components/replay-button";
 import { attemptDuration, attemptTimingLabel, inspectorTime } from "@/lib/inspector-display";
 import { parseEventDetail, readActivity } from "@/lib/activity-read";
 import type { DeliveryEventDetail } from "@/lib/types";
@@ -17,13 +16,11 @@ export function DeliveryInspector({
   projectId,
   eventId,
   initialAttempt,
-  canReplay,
   onClose,
 }: {
   projectId: string;
   eventId: string;
   initialAttempt?: number;
-  canReplay: boolean;
   onClose: () => void;
 }) {
   const [result, setResult] = useState<
@@ -101,11 +98,6 @@ export function DeliveryInspector({
           >
             <Link2 size={16} aria-hidden />
           </button>
-          {canReplay &&
-            event &&
-            ["delivered", "failed"].includes(event.status) && (
-              <ReplayButton projectId={projectId} eventId={eventId} />
-            )}
           <button
             type="button"
             className="inspector-icon-button"

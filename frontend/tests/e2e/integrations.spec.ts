@@ -82,7 +82,7 @@ test("multi-destination API is documented with truthful event metering", async (
     page.getByText("Send to multiple destinations (optional)"),
   ).toBeVisible();
   await expect(page.locator("#guide-send-fanout")).toContainText(
-    "/api/v1/events/fanout/",
+    "/api/v2/events/fanout/",
   );
   await expect(page.locator("#guide-send-fanout")).toContainText(
     "Idempotency-Key",

@@ -50,8 +50,8 @@ def wait(check, seconds=70):
 
 def task_id(api):
     return docker("exec", api, "python", "manage.py", "shell", "-c",
-                  "from apps.webhooks.tasks import reconcile_delivery_queue; "
-                  "print(reconcile_delivery_queue.delay().id)").splitlines()[-1]
+                  "from apps.webhooks.tasks import record_worker_heartbeat; "
+                  "print(record_worker_heartbeat.apply_async(ignore_result=False).id)").splitlines()[-1]
 
 
 def check_task(api, identity):

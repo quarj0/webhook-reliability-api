@@ -134,7 +134,7 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
             separators=(",", ":"),
         )
         command = (
-            f"curl -X POST '{base_url}/api/v1/events/' \\\n"
+            f"curl -X POST '{base_url}/api/v2/events/' \\\n"
             '  -H "Authorization: Bearer $API_KEY" \\\n'
             "  -H 'Content-Type: application/json' \\\n"
             f"  -d '{payload}'"
@@ -149,7 +149,8 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
     go_origin = shopify_ingest_origin(project) if sources else ""
     for source in sources:
         origin = go_origin if source.uses_go else base_url
-        source.ingest_url = f"{origin}/ingest/v1/{source.id}/" if origin else ""
+        version = "v1" if origin.endswith("/go") else "v2"
+        source.ingest_url = f"{origin}/ingest/{version}/{source.id}/" if origin else ""
     rules = (
         list(
             EventRoute.objects.select_related("source", "endpoint")
@@ -185,10 +186,6 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
             "projects": projects,
             "membership": membership,
             "can_write": _may_write(membership),
-            "can_send_test": (
-                ROLE_LEVEL[membership.role]
-                >= ROLE_LEVEL[AccountMembership.Role.CONTRIBUTOR]
-            ),
             "can_manage_projects": (
                 ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.ADMIN]
             ),
