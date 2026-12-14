@@ -1,15 +1,7 @@
 name: Disposable Go fleet preparation
 on:
   push:
-    branches: [backend-dev]
-    paths:
-      - .github/workflows/disposable-go-fleet-preparation.yml
-      - apps/controlplane/go_fleet_preparation.py
-      - apps/controlplane/management/commands/prepare_go_fleet.py
-      - tests/test_go_fleet_preparation.py
-      - dataplane/**
-  pull_request:
-    branches: [backend-dev, main]
+    branches: ['**']
     paths:
       - .github/workflows/disposable-go-fleet-preparation.yml
       - apps/controlplane/go_fleet_preparation.py
@@ -50,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
       - uses: actions/setup-go@v6
