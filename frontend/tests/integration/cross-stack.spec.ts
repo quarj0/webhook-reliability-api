@@ -605,7 +605,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await unavailable.getByRole("button", { name: "Retry settings" }).click();
   const contract = page.getByRole("region", { name: "Delivery format & authentication" });
   await expect(contract.getByLabel("Payload format")).toHaveValue("envelope");
-  await expect(contract.getByLabel("Payload format").locator('option[value="mapped"]')).toBeDisabled();
+  // The existing Django backend does not advertise workspace plan features
+  // and supports legacy mapped payloads; do not assume the newer entitlement.
+  await expect(contract.getByLabel("Payload format").locator('option[value="mapped"]')).toBeEnabled();
+  await contract.getByLabel("Payload format").selectOption("mapped");
+  await contract.getByRole("button", { name: "Use example mapping" }).click();
+  await expect(contract.getByLabel(/Field map \(JSON\)/)).toHaveValue(/event\.id/);
   await contract.getByLabel("Destination authorization").selectOption("bearer");
   await expect(contract.getByLabel("Receiver credential")).toHaveJSProperty("required", true);
   await contract.getByLabel("Destination authorization").selectOption("signed");
