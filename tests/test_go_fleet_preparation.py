@@ -13,7 +13,7 @@ from tests.test_go_project_sync import go_intake, staging_project  # noqa: F401
 
 
 @pytest.mark.django_db(transaction=True)
-def test_fleet_discovery_is_not_limited_to_a_pilot(staging_project):
+def test_fleet_discovery_is_not_limited_to_a_pilot(staging_project):  # noqa: F811
     free, paid, disabled, inactive_account = (staging_project() for _ in range(4))
     ProjectSubscription.objects.create(project=paid, plan_code="flex", provider="direct")
     disabled.is_active = False
@@ -34,7 +34,9 @@ def test_fleet_discovery_is_not_limited_to_a_pilot(staging_project):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_fleet_prepares_inactive_rows_without_replacing_authority(staging_project, go_intake):
+def test_fleet_prepares_inactive_rows_without_replacing_authority(
+    staging_project, go_intake,  # noqa: F811
+):
     client, dsn = go_intake
     existing, free, paid, disabled = (staging_project() for _ in range(4))
     ProjectSubscription.objects.create(project=paid, plan_code="team", provider="direct")
