@@ -30,7 +30,9 @@ def main():
     from apps.controlplane.models import BillingRecord, ProjectSubscription
     from apps.ingress.models import EventRoute, IncomingSource
     from apps.ingress.route_conditions import condition_signature
-    from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
+    from apps.webhooks.models import (
+        Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly,
+    )
 
     assert connection.vendor == "postgresql"
     conditions = {"mode": "all", "rules": [{"path": "test", "op": "eq", "value": True}]}
