@@ -16,6 +16,7 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.controlplane.models import AccountMembership
+from apps.events import go_history
 from apps.webhooks.models import DeliveryAttempt, Event
 
 from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
@@ -26,6 +27,10 @@ MAX_PAID_TEST_EMAILS_PER_HOUR = 5
 MAX_SEND_ATTEMPTS = 5
 SEND_LEASE_SECONDS = 60
 MAX_BATCH = 20
+
+
+def go_terminal_alerts_enabled(project):
+    return settings.GO_TERMINAL_ALERTS_ENABLED and go_history.uses_go_history(project)
 
 
 def owner_is_verified(preference):

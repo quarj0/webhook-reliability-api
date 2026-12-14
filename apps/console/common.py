@@ -15,7 +15,6 @@ from django.views.decorators.http import require_http_methods
 
 from apps.controlplane.access import ROLE_LEVEL
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
-from apps.ingress.control_api import shopify_ingest_origin
 from apps.ingress.models import (
     EndpointDeliveryContract,
     EventRoute,
@@ -146,10 +145,6 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
         if settings.WEBHOOK_INGRESS_ENABLED
         else []
     )
-    go_origin = shopify_ingest_origin(project) if sources else ""
-    for source in sources:
-        origin = go_origin if source.uses_go else base_url
-        source.ingest_url = f"{origin}/ingest/v1/{source.id}/" if origin else ""
     rules = (
         list(
             EventRoute.objects.select_related("source", "endpoint")
