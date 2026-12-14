@@ -74,13 +74,37 @@ class PolicyTests(unittest.TestCase):
                     validate(changed, self.config),
                 )
 
-    def test_public_candidate_checks_do_not_deploy(self):
-        for file, job in (("backend-dev-ci.yml", "deploy-staging"), ("coolify.yml", "deploy")):
-            steps = self.workflows[file].split(f"  {job}:\n", 1)[1]
-            self.assertIn("No deployment performed", steps)
-            self.assertIn("steps.verify.outputs.deploy == 'true'", steps)
-            self.assertNotIn("secrets.", steps)
-            self.assertNotIn("deploy-coolify", steps)
+    def test_production_candidate_checks_do_not_deploy(self):
+        steps = self.workflows["coolify.yml"].split("  deploy:\n", 1)[1]
+        self.assertIn("No deployment performed", steps)
+        self.assertIn("steps.verify.outputs.deploy == 'true'", steps)
+        self.assertNotIn("secrets.", steps)
+        self.assertNotIn("deploy-coolify", steps)
+
+    def test_django_staging_deployment_is_hosted_and_exact_commit_gated(self):
+        job = self.workflows["backend-dev-ci.yml"].split("  deploy-staging:\n", 1)[1]
+        for marker in (
+            "runs-on: ubuntu-24.04",
+            "environment: staging",
+            "github.event_name == 'push'",
+            "github.ref == 'refs/heads/backend-dev'",
+            "github.repository == 'quarj0/webhook-reliability-api'",
+            "vars.HOOKSTRIDE_STAGING_CUTOVER_REHEARSAL != 'true'",
+            "needs: [api, docker, classify-staging-push, organization-postgres]",
+            "needs.classify-staging-push.outputs.kind == 'runtime'",
+            "classify-staging-deploy.py approve-candidate",
+            "head_sha=$GITHUB_SHA",
+            "classify-staging-deploy.py ci-result",
+            'if [[ "$conclusion" != success ]]',
+            "steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true'",
+            "run: bash scripts/ci/deploy-coolify-staging.sh django",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, job)
+        self.assertEqual(job.count("secrets."), 1)
+        self.assertIn("secrets.COOLIFY_STAGING_TOKEN", job)
+        self.assertNotIn("deploy-coolify-staging.sh go", job)
+        self.assertNotIn("self-hosted", job)
 
     def test_hosted_preflight_runs_before_checkout_from_workspace(self):
         for name in ("check-production-domain", "kubernetes-scaffold-ci",
