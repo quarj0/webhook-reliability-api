@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -277,6 +278,39 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	if !compatible.projectWorkerReady(ctx, projects, false) {
 		t.Fatal("restricted worker rejected by project startup schema check")
 	}
+	// A second independently commissioned project becomes discoverable without
+	// changing a process environment variable. The unrelated spare stays out.
+	extra := seedTenant(t, ctx, admin, 10)
+	exec("UPDATE hookstride_data.projects SET delivery_publisher_login=$1::regrole::oid WHERE id=$2", publisherName, extra.project)
+	exec(commission, extra.project, newName, oldName)
+	exec("UPDATE hookstride_data.projects SET config_expires_at=now()+interval '5 minutes' WHERE id=$1", extra.project)
+	wantFleet := []string{tenant.project, extra.project}
+	slices.Sort(wantFleet)
+	firstPage, err := compatible.discoverCommissionedDeliveryProjects(ctx, "", 1)
+	if err != nil || !slices.Equal(firstPage, wantFleet[:1]) {
+		t.Fatalf("first fleet page: %v, %v", firstPage, err)
+	}
+	secondPage, err := compatible.discoverCommissionedDeliveryProjects(ctx, firstPage[0], 1)
+	if err != nil || !slices.Equal(secondPage, wantFleet[1:]) {
+		t.Fatalf("second fleet page: %v, %v", secondPage, err)
+	}
+	if got, err := compatible.discoverCommissionedDeliveryProjects(ctx, secondPage[0], 1); err != nil || len(got) != 0 {
+		t.Fatalf("fleet page did not terminate: %v, %v", got, err)
+	}
+	for _, rejected := range []postgresStore{legacy, previous, {unpinned}} {
+		if got, err := rejected.discoverCommissionedDeliveryProjects(ctx, "", 10); err != nil || len(got) != 0 {
+			t.Fatalf("wrong login or epoch discovered tenant authority: %v, %v", got, err)
+		}
+	}
+	exec("ALTER TABLE hookstride_data.delivery_attempts DISABLE TRIGGER attempt_delivery_login")
+	if _, err := compatible.discoverCommissionedDeliveryProjects(ctx, "", 10); err == nil {
+		t.Fatal("fleet discovery accepted a disabled claim guard")
+	}
+	exec("ALTER TABLE hookstride_data.delivery_attempts ENABLE TRIGGER attempt_delivery_login")
+	exec("UPDATE hookstride_data.projects SET config_expires_at=now()-interval '1 second' WHERE id=$1", extra.project)
+	if got, err := compatible.discoverCommissionedDeliveryProjects(ctx, "", 10); err != nil || !slices.Equal(got, projects) {
+		t.Fatalf("expired authority was not excluded: %v, %v", got, err)
+	}
 	managed := destinationScope{project: tenant.project}
 
 	if got, err := legacy.claimDelivery(ctx, managed, deliveryLease); got != nil || !claimAuthoritySQLState(err, "42501") {
@@ -357,6 +391,12 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	exec(transfer, tenant.project, rollbackName, newName, 1)
 	if compatible.requireDeliveryAuthority(ctx, projects) == nil || previous.requireDeliveryAuthority(ctx, projects) != nil {
 		t.Fatal("rollback did not transfer exclusive startup authority")
+	}
+	if got, err := compatible.discoverCommissionedDeliveryProjects(ctx, "", 10); err != nil || len(got) != 0 {
+		t.Fatalf("displaced worker discovered authority: %v, %v", got, err)
+	}
+	if got, err := previous.discoverCommissionedDeliveryProjects(ctx, "", 10); err != nil || !slices.Equal(got, projects) {
+		t.Fatalf("replacement worker did not discover authority: %v, %v", got, err)
 	}
 	if got, err := compatible.claimDelivery(ctx, managed, deliveryLease); got != nil || !claimAuthoritySQLState(err, "42501") {
 		t.Fatalf("displaced login claimed retry: %v", err)
