@@ -595,6 +595,6 @@ def test_events_send_with_destination_still_reaches_cli(shell, monkeypatch):
 
     monkeypatch.setattr(cli, "_request", request)
     assert shell.execute_line("events send " + destination) is True
-    assert calls and calls[0][0] == "/api/v1/events/"
+    assert calls and calls[0][0] == "/api/v2/events/"
     assert calls[0][1]["json_body"]["endpoint"] == destination
     assert "Console closed" not in shell.test_output.getvalue()
