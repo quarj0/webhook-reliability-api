@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { exactDestinationID } from "@/lib/inspector-destination-filter";
+import { inspectorFilterValueAllowed } from "@/lib/inspector-search";
 
 export type InspectorField = {
   key: string;
@@ -51,6 +52,7 @@ export function InspectorFilter({
         (f.key + " " + f.label).toLowerCase().includes(value.toLowerCase()),
       );
   const exactID = field?.allowDestinationID ? exactDestinationID(value) : null;
+  const validValue = inspectorFilterValueAllowed(field?.key ?? "q", value);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       const target = event.target;
@@ -101,7 +103,8 @@ export function InspectorFilter({
           type="search"
           value={draft}
           autoComplete="off"
-          maxLength={180}
+          maxLength={530}
+          aria-invalid={!validValue}
           placeholder="Filter deliveries, e.g. status:failed"
           onChange={(event) => {
             setDraft(event.target.value);
@@ -139,7 +142,7 @@ export function InspectorFilter({
               if (open && active >= 0) pick(active);
               else if (field?.allowDestinationID && exactID) commit(field.key, exactID);
               else if (field?.options && choices.length === 1) pick(0);
-              else if (!field?.options && !field?.allowDestinationID && value)
+              else if (!field?.options && !field?.allowDestinationID && value && validValue)
                 commit(field?.key ?? "q", value);
             }
           }}
@@ -171,7 +174,7 @@ export function InspectorFilter({
               <div role="presentation">
                 {field?.allowDestinationID
                   ? exactID ? "Press Enter to filter this destination UUID" : "No matching suggestions. Enter an exact destination UUID."
-                  : field?.options ? "No matching values" : "Press Enter to apply"}
+                  : field?.options ? "No matching values" : validValue ? "Press Enter to apply" : "Filter value is too long or invalid"}
               </div>
             )}
           </div>

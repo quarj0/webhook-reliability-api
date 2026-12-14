@@ -16,6 +16,7 @@ import { parseEventPage, readActivity } from "@/lib/activity-read";
 import { ActivityAttempts } from "./activity-attempts";
 import { inspectorTime } from "@/lib/inspector-display";
 import { InspectorFilter, type InspectorField } from "./inspector-filter";
+import { inspectorFilterValueAllowed } from "@/lib/inspector-search";
 import { DeliveryInspector } from "@/components/delivery-inspector";
 import { deliveryTimeLabel } from "@/lib/delivery-time";
 import type { DeliveryEvent, PageResult } from "@/lib/types";
@@ -125,6 +126,7 @@ export function ActivityResults({
         "q",
         "status",
         "event_type",
+        "idempotency_key",
         "endpoint",
         "origin",
         "source_id",
@@ -134,7 +136,7 @@ export function ActivityResults({
       ]);
       const nextFilters = Object.fromEntries(
         [...params.entries()].filter(
-          ([key, value]) => supported.has(key) && value.length <= 160,
+          ([key, value]) => supported.has(key) && inspectorFilterValueAllowed(key, value),
         ),
       );
       nextFilters.page_size ||= "5";
