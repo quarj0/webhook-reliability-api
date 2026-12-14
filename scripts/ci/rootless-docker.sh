@@ -40,6 +40,7 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
 fi
 if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
       "$GITHUB_REF" != refs/heads/release/backend-intake-stability &&
+      "$GITHUB_REF" != refs/heads/release/backend-dashboard-parity &&
       "$GITHUB_REF" != refs/heads/release/production-dependency-gate &&
       "$GITHUB_REF" != refs/heads/feature/ops-console-resilience &&
       "$GITHUB_REF" != refs/heads/coder/production-tested-image-candidate &&
@@ -83,7 +84,7 @@ if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
     refs/heads/main)
       [[ -n "$production_registry_token" ]] || { echo "Main requires a scoped registry token." >&2; exit 1; }
       ;;
-    refs/heads/release/backend-intake-stability|refs/heads/ops/full-stack-graceful-drain)
+    refs/heads/release/backend-intake-stability|refs/heads/release/backend-dashboard-parity|refs/heads/ops/full-stack-graceful-drain)
       [[ -z "$production_registry_token" ]] || { echo "Branch rehearsal cannot publish." >&2; exit 1; }
       ;;
     *) echo "Hosted production build is not authorized for this branch." >&2; exit 1 ;;
