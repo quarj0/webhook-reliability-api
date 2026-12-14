@@ -54,11 +54,12 @@ jobs:
             tests/test_go_workspace_escrow.py::GoWorkspaceEscrowIntegrationTests::test_automatic_paid_preparation_is_retryable_without_activation \
             tests/test_go_workspace_escrow.py::GoWorkspaceEscrowIntegrationTests::test_legacy_receipts_are_staged_without_events_or_quota \
             tests/test_go_workspace_escrow.py::GoWorkspaceEscrowIntegrationTests::test_monthly_paid_renewal_settles_before_reserving_again \
+            tests/test_go_workspace_escrow.py::GoWorkspaceEscrowIntegrationTests::test_flex_topup_preserves_consumption_and_retries_after_target_failure \
             tests/test_go_workspace_escrow.py::GoWorkspaceEscrowIntegrationTests::test_workspace_commission_waits_for_drain_then_activates_and_refreshes
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "paid-publisher.xml").findall(".//testcase")
-          assert len(cases) == 5 and all(len(case) == 0 for case in cases), "fixture did not pass"
+          assert len(cases) == 6 and all(len(case) == 0 for case in cases), "fixture did not pass"
           PY

@@ -21,6 +21,7 @@ from rest_framework.test import APIClient
 from apps.billing import go_escrow
 from apps.billing.go_escrow import (
     GoEscrowConflict,
+    extend_flex_allowance,
     prepare_managed_inbound_project,
     provision,
     reconcile_open_usage,
@@ -293,6 +294,54 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                     (digest, endpoint, receipt_key, hashlib.sha256(receipt_key.encode()).digest()),
                 ).fetchone()[0]
                 self.assertIsNotNone(result)
+
+    def test_flex_topup_preserves_consumption_and_retries_after_target_failure(self):
+        with self.target.transaction():
+            identity = self.target.execute(
+                "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
+            ).fetchone()[0]
+        grant = reserve_remaining_paid(workspace_id=self.owner.pk, target_id=identity)
+        args = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        provision(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.projects SET active=true WHERE id=ANY(%s)",
+                ([self.project.pk, self.sibling.pk],),
+            )
+        self.charge_go(self.project, 2)
+        self.subscription.metadata = {"flex_credits": 15}
+        self.subscription.save(update_fields=["metadata"])
+        with (
+            patch.object(go_escrow, "_publish_flex_extension", side_effect=RuntimeError),
+            self.assertRaises(RuntimeError),
+        ):
+            extend_flex_allowance(self.target, **args)
+        grant.refresh_from_db()
+        self.assertEqual(grant.units, 15)
+        with self.target.transaction():
+            self.assertEqual(self.target.execute(
+                """SELECT allocated, consumed FROM hookstride_data.workspace_intake_grants
+                   WHERE allocation_id=%s""", (grant.pk,),
+            ).fetchone(), (10, 2))
+        for _ in range(2):
+            self.assertEqual(extend_flex_allowance(self.target, **args).units, 15)
+        self.charge_go(self.sibling, 13)
+        with self.assertRaises(DatabaseError) as exhausted:
+            self.charge_go(self.project, 1)
+        self.assertEqual(exhausted.exception.sqlstate, "HS429")
+        # A second interrupted top-up must not prevent a refund/expiry fence.
+        self.subscription.metadata = {"flex_credits": 20}
+        self.subscription.save(update_fields=["metadata"])
+        with (
+            patch.object(go_escrow, "_publish_flex_extension", side_effect=RuntimeError),
+            self.assertRaises(RuntimeError),
+        ):
+            extend_flex_allowance(self.target, **args)
+        self.assertEqual(seal_and_reconcile(self.target, **args).consumed, 15)
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 5)
+        with self.assertRaises(GoEscrowConflict):
+            extend_flex_allowance(self.target, **args)
 
     def test_monthly_paid_renewal_settles_before_reserving_again(self):
         if connection.vendor != "postgresql":

@@ -5,7 +5,7 @@ from django.db import models
 
 
 class WorkspaceGoAllocation(models.Model):
-    """Immutable source-side reservation for one Go metering month."""
+    """Source-side reservation; only fleet Flex capacity may grow monotonically."""
 
     class Source(models.TextChoices):
         FREE = "free", "Free calendar month"

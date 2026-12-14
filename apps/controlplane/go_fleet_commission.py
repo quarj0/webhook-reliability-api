@@ -16,6 +16,7 @@ from apps.billing.go_escrow import (
     _target_grant,
     _target_identity,
     allocation_plan_current,
+    extend_flex_allowance,
     renew_workspace_allowance,
 )
 from apps.billing.models import WorkspaceGoAllocation
@@ -188,6 +189,10 @@ def commission_workspace(
         if allocation is None:
             allocation = renew_workspace_allowance(
                 target, workspace_id=workspace_id, expected_target_id=expected,
+            )
+        if allocation.source == WorkspaceGoAllocation.Source.FLEX:
+            allocation = extend_flex_allowance(
+                target, workspace_id=workspace_id, allocation_id=allocation.pk,
             )
         _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                  delivery_key, inbound_key, initial=False)

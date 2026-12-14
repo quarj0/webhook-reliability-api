@@ -351,15 +351,105 @@ def _target_grant(cursor, allocation, *, seal):
         (allocation.workspace_id, allocation.month),
     )
     identity, epoch, units, expiry, sealed, consumed, expired = cursor.fetchone()
-    _validate_grant_identity(allocation, (identity, epoch, units, expiry))
+    _validate_grant_identity(allocation, (identity, epoch, units, expiry), allow_flex_lag=seal)
     return sealed, consumed, expired
 
 
-def _validate_grant_identity(allocation, identity):
-    if identity != (
-        allocation.pk, allocation.epoch, allocation.units, allocation.expires_at,
+def _fleet_flex_allocation(allocation):
+    return (
+        allocation.source == WorkspaceGoAllocation.Source.FLEX
+        and allocation.target_id is not None
+        and allocation.pk == uuid5(
+            FLEET_ALLOCATION_NAMESPACE, f"{allocation.workspace_id}:{allocation.month}",
+        )
+    )
+
+
+def _validate_grant_identity(allocation, identity, *, allow_flex_lag=False):
+    if identity == (allocation.pk, allocation.epoch, allocation.units, allocation.expires_at):
+        return
+    grant_id, epoch, units, expiry = identity
+    # A committed source-side top-up may not have reached Go yet. Only the
+    # monotone fleet Flex path permits a smaller target capacity; identity,
+    # expiry, and all manual/Team/Free grants remain strict.
+    if (
+        allow_flex_lag and _fleet_flex_allocation(allocation)
+        and (grant_id, epoch, expiry) == (allocation.pk, allocation.epoch, allocation.expires_at)
+        and 0 < units < allocation.units
     ):
-        raise GoEscrowConflict("The target already has a different grant for the month.")
+        return
+    raise GoEscrowConflict("The target already has a different grant for the month.")
+
+
+
+def _publish_flex_extension(cursor, allocation):
+    cursor.execute(
+        """UPDATE hookstride_data.workspace_intake_grants
+           SET allocated = %s
+           WHERE allocation_id = %s AND allocation_epoch = %s
+             AND allocated <= %s AND sealed_at IS NULL AND expires_at > clock_timestamp()""",
+        (allocation.units, allocation.pk, allocation.epoch, allocation.units),
+    )
+    if cursor.rowcount != 1:
+        raise GoEscrowConflict("The Flex grant is no longer open.")
+
+
+def extend_flex_allowance(target, *, workspace_id, allocation_id):
+    """Publish newly purchased Flex credits without resetting usage or expiry.
+
+    Source-side capacity is committed first. A failed target commit leaves the
+    extra credits held; retry publishes the same cumulative capacity, while a
+    refund seal can still settle the smaller previously published grant.
+    """
+    identity = _target_identity(target)
+    with target.transaction(), target.cursor() as cursor:
+        _lock_target_workspace(cursor, workspace_id)
+        with transaction.atomic(durable=True):
+            lock_workspace(workspace_id, require_active=True)
+            allocation = _read_allocation(workspace_id, allocation_id)
+            now = timezone.now().astimezone(UTC)
+            if (
+                not _fleet_flex_allocation(allocation) or allocation.target_id != identity
+                or allocation.consumed is not None or allocation.refund_seal_requested_at
+                or allocation.month != now.date().replace(day=1) or allocation.expires_at <= now
+            ):
+                raise GoEscrowConflict("Flex extension requires the current open fleet allocation.")
+            subscriptions = list(active_paid_subscriptions(workspace_id, now=now)[:2])
+            if len(subscriptions) != 1 or subscriptions[0].pk != allocation.subscription_id:
+                raise GoEscrowConflict("Flex extension requires the same paid subscription.")
+            subscription = subscriptions[0]
+            if subscription.plan_code != WorkspaceGoAllocation.Source.FLEX:
+                raise GoEscrowConflict("The current subscription is not Flex.")
+            scope = {
+                str(pk) for pk in Project.objects.filter(
+                    account_id=workspace_id, is_active=True,
+                ).values_list("pk", flat=True)
+            }
+            if scope != set(allocation.project_ids):
+                raise GoEscrowConflict("The Flex workspace scope changed.")
+            cursor.execute(
+                """SELECT allocation_id, allocation_epoch, allocated, expires_at, sealed_at,
+                          expires_at <= clock_timestamp()
+                   FROM hookstride_data.workspace_intake_grants
+                   WHERE workspace_id = %s AND month = %s FOR UPDATE""",
+                (allocation.workspace_id, allocation.month),
+            )
+            row = cursor.fetchone()
+            if row is None or row[4] is not None or row[5]:
+                raise GoEscrowConflict("The Flex grant is no longer open.")
+            _validate_grant_identity(allocation, row[:4], allow_flex_lag=True)
+            available, period_start, expiry = _paid_balance(subscription, now)
+            if (period_start, expiry) != (allocation.period_start, allocation.expires_at):
+                raise GoEscrowConflict("The Flex grant window changed.")
+            if available:
+                if allocation.units + available >= 2**63:
+                    raise GoEscrowConflict("Flex allowance exceeds the metering limit.")
+                allocation.units += available
+                allocation.save(update_fields=["units"])
+        # Go may only spend the source capacity after its durable commit.
+        if row[2] != allocation.units:
+            _publish_flex_extension(cursor, allocation)
+    return allocation
 
 
 def _target_usage(cursor, workspace_id, month):
