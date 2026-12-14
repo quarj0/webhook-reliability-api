@@ -123,6 +123,10 @@ func TestDeliveryLeaseRecoveryAfterUnrecordedSuccess(t *testing.T) {
 	// its result. Advance the lease deadline directly to avoid a 30s sleep.
 	runClaim(t, ctx, worker, false)
 	makeDue(t, ctx, pool, id)
+	// Even before reclamation, a paused worker no longer owns an expired lease.
+	if written, err := store.finishDelivery(ctx, *old, outcome); written || err != nil {
+		t.Fatalf("expired claimant completed before recovery: written=%v err=%v", written, err)
+	}
 	replacement, err := store.claimDelivery(ctx, scope, deliveryLease)
 	if err != nil || replacement == nil || replacement.lease == old.lease || replacement.attempt != old.attempt || !replacement.reclaimed {
 		t.Fatalf("expired lease was not recovered: %v", err)

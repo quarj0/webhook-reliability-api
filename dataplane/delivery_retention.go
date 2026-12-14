@@ -10,7 +10,11 @@ import (
 
 const historyPruneInterval = time.Hour
 
-func runDeliveryRetention(ctx context.Context, pool *pgxpool.Pool, projects []string) {
+func runDeliveryRetention(ctx context.Context, pool *pgxpool.Pool, projects []string, commissioned bool) {
+	prune := pruneDeliveryHistory
+	if commissioned {
+		prune = pruneCommissionedHistory
+	}
 	// Give the delivery worker first use of its connection pool during startup.
 	timer := time.NewTimer(time.Minute)
 	defer timer.Stop()
@@ -24,7 +28,7 @@ func runDeliveryRetention(ctx context.Context, pool *pgxpool.Pool, projects []st
 					return
 				}
 				sweepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				events, receipts, err := pruneDeliveryHistory(sweepCtx, pool, project)
+				events, receipts, err := prune(sweepCtx, pool, project)
 				cancel()
 				if err != nil && ctx.Err() == nil {
 					slog.Warn("delivery retention failed", "project_id", project)
@@ -112,4 +116,11 @@ WHERE (r.project_id, r.scope, r.idempotency_key) =
 		 ORDER BY candidate.observed_at,candidate.sequence LIMIT 250 FOR UPDATE OF candidate SKIP LOCKED
 		) expired WHERE (n.project_id,n.sequence)=(expired.project_id,expired.sequence)`,project);err!=nil{return 0,0,err}
 	return events.RowsAffected(), receipts.RowsAffected(), tx.Commit(ctx)
+}
+
+
+func pruneCommissionedHistory(ctx context.Context, pool *pgxpool.Pool, project string) (int64, int64, error) {
+	var events, receipts int64
+	err := pool.QueryRow(ctx, "SELECT events_deleted, receipts_deleted FROM hookstride_data.prune_commissioned_history($1::uuid)", project).Scan(&events, &receipts)
+	return events, receipts, err
 }
