@@ -11,13 +11,15 @@ const m = { exports: {} };
 vm.runInNewContext(compiled, { exports: m.exports, module: m, require });
 const { advancedRouteAvailable, parseRouteConditions, routeConditionsMatch, routeSubmission } = m.exports;
 
-test("typed conditions require explicit capability on a supported Django rule source", () => {
+test("typed conditions require an explicit capability on the correct Django or Go rule source", () => {
   const base = { provider: "custom", routing: "rules" };
   assert.equal(advancedRouteAvailable(base), false);
   assert.equal(advancedRouteAvailable({ ...base, advanced_conditions: false }), false);
   assert.equal(advancedRouteAvailable({ ...base, advanced_conditions: true }), true);
-  assert.equal(advancedRouteAvailable({ ...base, advanced_conditions: true, runtime: "go" }), false);
+  assert.equal(advancedRouteAvailable({ ...base, advanced_conditions: true, runtime: "go" }), true);
   assert.equal(advancedRouteAvailable({ ...base, advanced_conditions: true, provider: "shopify" }), false);
+  assert.equal(advancedRouteAvailable({ ...base, advanced_conditions: true, provider: "shopify", runtime: "go" }), true);
+  assert.equal(advancedRouteAvailable({ ...base, advanced_conditions: false, provider: "shopify", runtime: "go" }), false);
   assert.equal(advancedRouteAvailable({ ...base, advanced_conditions: true, routing: "reference" }), false);
 });
 
@@ -28,6 +30,10 @@ test("typed submissions go only to the typed route and reject invalid JSON inste
   assert.equal(typed.path, "condition-routes");
   assert.equal(JSON.stringify(typed.payload), JSON.stringify({ ...base, conditions: JSON.parse(text) }));
   assert.equal(routeSubmission(base, '{', "", ""), null);
+  const go = routeSubmission(base, text, "", "", "go");
+  assert.equal(go.path, "routes");
+  assert.equal(JSON.stringify(go.payload), JSON.stringify({ ...base, conditions: JSON.parse(text) }));
+  assert.equal(routeSubmission(base, '{', "", "", "go"), null);
   const legacy = routeSubmission(base, null, "data.status", "paid");
   assert.equal(legacy.path, "routes");
   assert.equal(JSON.stringify(legacy.payload), JSON.stringify({ ...base, match_path: "data.status", match_value: "paid" }));
