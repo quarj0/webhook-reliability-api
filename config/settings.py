@@ -158,6 +158,10 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
+# Temporary compatibility for existing clients during the control v2 rollout.
+# Disable at deployment startup after the dashboard and CLI have migrated.
+CONTROL_V1_COMPAT_ENABLED = env_bool("HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED", True)
+
 ROOT_URLCONF = (
     "config.api_urls" if env_bool("HOOKSTRIDE_API_DEV", False) else "config.urls"
 )
@@ -324,6 +328,7 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "Durable, signed, retrying webhook delivery for SaaS products.",
     "VERSION": "0.3.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    "PREPROCESSING_HOOKS": ["config.control_urls.exclude_legacy_control_schema"],
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
         # Explicit enum names avoid collisions between unrelated "provider" fields.

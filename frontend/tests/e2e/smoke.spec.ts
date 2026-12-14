@@ -128,7 +128,7 @@ test("authentication errors are visible and do not reveal raw access tokens", as
 test("native documentation pages are available without a session", async ({ page }) => {
   await page.goto("/docs");
   await expect(page.getByRole("heading", { name: /Every event/ })).toBeVisible();
-  await expect(page.locator('#reference [data-endpoint-card][data-search*="/control/v1/auth/email/start/"]')).toHaveCount(1);
+  await expect(page.locator('#reference [data-endpoint-card][data-search*="/control/v2/auth/email/start/"]')).toHaveCount(1);
   await expect(page.locator("#guide-receive-django-view")).toContainText("X-Webhook-Signature");
   await page.goto("/how-it-works");
   await expect(page.getByRole("heading", { name: /What is Hookstride/i })).toBeVisible();
@@ -177,7 +177,7 @@ test("full API reference includes both credential families", async ({ page }) =>
   await page.goto("/docs/reference");
   await expect(page.getByRole("heading", { name: "Endpoints and request formats" })).toBeVisible();
   await expect(page.getByText("/api/v1/events/", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText("/control/v1/auth/email/start/", { exact: true })).toBeVisible();
+  await expect(page.getByText("/control/v2/auth/email/start/", { exact: true })).toBeVisible();
 });
 
 

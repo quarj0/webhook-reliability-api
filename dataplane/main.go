@@ -162,6 +162,7 @@ func main() {
 			publicManagedIngress: os.Args[1] == "serve-public-ingress",
 			previewAuthorization: previewAuthorization,
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
+			publicV2API:          os.Getenv("HOOKSTRIDE_GO_PUBLIC_V2_ENABLED") == "1",
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:            admission,
 			destinationHealthReader: postgresStore{metrics},

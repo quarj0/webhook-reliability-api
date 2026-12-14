@@ -796,7 +796,7 @@ export default async function DocsPage() {
                 generation. Your backend only needs this key to send events.
               </p>
               <p>
-                For advanced account management, <code>/control/v1/</code> uses
+                For advanced account management, <code>/control/v2/</code> uses
                 a separate short-lived control token. Owners and administrators
                 must complete MFA before receiving privileged credentials.
               </p>

@@ -1,0 +1,52 @@
+package main
+
+import "testing"
+
+func TestFleetModeSelection(t *testing.T) {
+	for _, mode := range []string{"", "0"} {
+		if fleet, err := fleetDeliveryMode(mode, "pilot", "list"); err != nil || fleet {
+			t.Fatalf("legacy selection changed: %v %v", fleet, err)
+		}
+	}
+	if fleet, err := fleetDeliveryMode("1", "", ""); err != nil || !fleet {
+		t.Fatalf("fleet rejected: %v %v", fleet, err)
+	}
+	for _, settings := range [][3]string{{"1", "pilot", ""}, {"1", "", "list"}, {"invalid", "", ""}} {
+		if _, err := fleetDeliveryMode(settings[0], settings[1], settings[2]); err == nil {
+			t.Fatalf("invalid fleet settings accepted: %v", settings)
+		}
+	}
+}
+
+func TestFleetPageRotationAndStaleResult(t *testing.T) {
+	s := &fleetPageSchedule{}
+	makeWorker := func(id string) deliveryWorker {
+		return deliveryWorker{target: deliveryTarget{scope: destinationScope{project: id}}}
+	}
+	if _, i, _ := s.next(); i != -1 || !s.pageVisited() {
+		t.Fatal("empty fleet must be idle")
+	}
+	s.replace([]deliveryWorker{makeWorker("one"), makeWorker("two")})
+	w, i, old := s.next()
+	if w.target.scope.project != "one" || s.pageVisited() {
+		t.Fatal("page advanced before all tenants got a slot")
+	}
+	w, _, _ = s.next()
+	if w.target.scope.project != "two" || !s.pageVisited() {
+		t.Fatal("second tenant did not receive a slot")
+	}
+	s.replace([]deliveryWorker{makeWorker("three")})
+	s.unavailable(i, old)
+	w, i, generation := s.next()
+	if w.target.scope.project != "three" || i != 0 {
+		t.Fatal("stale completion suppressed newly discovered tenant")
+	}
+	s.unavailable(i, generation)
+	if _, i, _ := s.next(); i != -1 {
+		t.Fatal("unavailable tenant was selected")
+	}
+	s.replace(nil)
+	if _, i, _ := s.next(); i != -1 {
+		t.Fatal("failed discovery retained stale tenant")
+	}
+}

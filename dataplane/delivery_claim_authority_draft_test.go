@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -277,6 +278,54 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	if !compatible.projectWorkerReady(ctx, projects, false) {
 		t.Fatal("restricted worker rejected by project startup schema check")
 	}
+	if err := compatible.checkDeliveryAuthority(ctx, nil, true); err != nil {
+		t.Fatalf("commissioned idle fleet was not admitted: %v", err)
+	}
+	if err := (postgresStore{unpinned}).checkDeliveryAuthority(ctx, nil, true); err == nil {
+		t.Fatal("unpinned login admitted to idle fleet")
+	}
+	if got, err := compatible.discoverDeliveryPage(ctx, "", 10, true); err != nil || !slices.Equal(got, projects) {
+		t.Fatalf("ready fleet did not select due work: %v, %v", got, err)
+	}
+	// A second independently commissioned project becomes discoverable without
+	// changing a process environment variable. The unrelated spare stays out.
+	extra := seedTenant(t, ctx, admin, 10)
+	exec("UPDATE hookstride_data.projects SET delivery_publisher_login=$1::regrole::oid WHERE id=$2", publisherName, extra.project)
+	exec(commission, extra.project, newName, oldName)
+	exec("UPDATE hookstride_data.projects SET config_expires_at=now()+interval '5 minutes' WHERE id=$1", extra.project)
+	wantFleet := []string{tenant.project, extra.project}
+	slices.Sort(wantFleet)
+	if got, err := compatible.discoverDeliveryPage(ctx, "", 10, true); err != nil || !slices.Equal(got, projects) {
+		t.Fatalf("ready discovery included idle project: %v, %v", got, err)
+	}
+	firstPage, err := compatible.discoverCommissionedDeliveryProjects(ctx, "", 1)
+	if err != nil || !slices.Equal(firstPage, wantFleet[:1]) {
+		t.Fatalf("first fleet page: %v, %v", firstPage, err)
+	}
+	secondPage, err := compatible.discoverCommissionedDeliveryProjects(ctx, firstPage[0], 1)
+	if err != nil || !slices.Equal(secondPage, wantFleet[1:]) {
+		t.Fatalf("second fleet page: %v, %v", secondPage, err)
+	}
+	if got, err := compatible.discoverCommissionedDeliveryProjects(ctx, secondPage[0], 1); err != nil || len(got) != 0 {
+		t.Fatalf("fleet page did not terminate: %v, %v", got, err)
+	}
+	for _, rejected := range []postgresStore{legacy, previous, {unpinned}} {
+		if got, err := rejected.discoverCommissionedDeliveryProjects(ctx, "", 10); err != nil || len(got) != 0 {
+			t.Fatalf("wrong login or epoch discovered tenant authority: %v, %v", got, err)
+		}
+	}
+	exec("ALTER TABLE hookstride_data.delivery_attempts DISABLE TRIGGER attempt_delivery_login")
+	if err := compatible.checkDeliveryAuthority(ctx, nil, true); err == nil {
+		t.Fatal("idle fleet accepted a disabled claim guard")
+	}
+	if _, err := compatible.discoverCommissionedDeliveryProjects(ctx, "", 10); err == nil {
+		t.Fatal("fleet discovery accepted a disabled claim guard")
+	}
+	exec("ALTER TABLE hookstride_data.delivery_attempts ENABLE TRIGGER attempt_delivery_login")
+	exec("UPDATE hookstride_data.projects SET config_expires_at=now()-interval '1 second' WHERE id=$1", extra.project)
+	if got, err := compatible.discoverCommissionedDeliveryProjects(ctx, "", 10); err != nil || !slices.Equal(got, projects) {
+		t.Fatalf("expired authority was not excluded: %v, %v", got, err)
+	}
 	managed := destinationScope{project: tenant.project}
 
 	if got, err := legacy.claimDelivery(ctx, managed, deliveryLease); got != nil || !claimAuthoritySQLState(err, "42501") {
@@ -357,6 +406,12 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	exec(transfer, tenant.project, rollbackName, newName, 1)
 	if compatible.requireDeliveryAuthority(ctx, projects) == nil || previous.requireDeliveryAuthority(ctx, projects) != nil {
 		t.Fatal("rollback did not transfer exclusive startup authority")
+	}
+	if got, err := compatible.discoverCommissionedDeliveryProjects(ctx, "", 10); err != nil || len(got) != 0 {
+		t.Fatalf("displaced worker discovered authority: %v, %v", got, err)
+	}
+	if got, err := previous.discoverCommissionedDeliveryProjects(ctx, "", 10); err != nil || !slices.Equal(got, projects) {
+		t.Fatalf("replacement worker did not discover authority: %v, %v", got, err)
 	}
 	if got, err := compatible.claimDelivery(ctx, managed, deliveryLease); got != nil || !claimAuthoritySQLState(err, "42501") {
 		t.Fatalf("displaced login claimed retry: %v", err)
@@ -501,6 +556,64 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		destinationScope{project: spare.project, destination: spare.endpoints[0]}, deliveryLease)
 	if err != nil || got == nil || got.id != other {
 		t.Fatalf("uncommissioned project changed behavior: %v", err)
+	}
+
+	// Start a fleet while this epoch has no due projects. Restore one
+	// authorization, then commission another tenant while it is running.
+	fleetStore := workerAt(unpinned, "1")
+	var fleetCalls atomic.Int32
+	fleetReceiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		destination := strings.TrimPrefix(r.URL.Path, "/")
+		verifyReceiverSignature(t, r, "fleet-"+destination, r.Header.Get("X-Webhook-Id"), destination)
+		fleetCalls.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer fleetReceiver.Close()
+	fleetTransport := fleetReceiver.Client().Transport.(*http.Transport).Clone()
+	defer fleetTransport.CloseIdleConnections()
+	fleetTransport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, fleetReceiver.Listener.Addr().String())
+	}
+	fleetCtx, cancelFleet := context.WithCancel(ctx)
+	fleetDone := make(chan struct{})
+	go func() {
+		defer close(fleetDone)
+		runCommissionedFleet(fleetCtx, deliveryWorker{
+			store: fleetStore, commissioned: true, client: &http.Client{Transport: fleetTransport},
+		}, key, 2)
+	}()
+	defer func() { cancelFleet(); <-fleetDone }()
+	publishFleet := func(project testTenant) string {
+		t.Helper()
+		destination := project.endpoints[0]
+		payload, err := json.Marshal(map[string]string{
+			"url": "https://example.com/" + destination, "secret": "fleet-" + destination,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed := aead.Seal(nil, nil, payload, []byte("hookstride:go-destination:v1:"+project.project+":"+destination))
+		if _, err := publisher.Exec(ctx, `
+			INSERT INTO hookstride_data.destination_delivery (project_id,destination_id,config,expires_at)
+			VALUES ($1,$2,$3,now()+interval '5 minutes')`, project.project, destination, sealed); err != nil {
+			t.Fatal(err)
+		}
+		exec("UPDATE hookstride_data.projects SET config_expires_at=now()+interval '5 minutes' WHERE id=$1", project.project)
+		return seedDelivery(t, ctx, store, project)
+	}
+	firstFleetID := publishFleet(extra)
+	waitForStatus(t, ctx, admin, firstFleetID, "delivered")
+	newTenant := seedTenant(t, ctx, admin, 10)
+	exec("UPDATE hookstride_data.projects SET delivery_publisher_login=$1::regrole::oid WHERE id=$2", publisherName, newTenant.project)
+	exec(commission, newTenant.project, newName, oldName)
+	secondFleetID := publishFleet(newTenant)
+	waitForStatus(t, ctx, admin, secondFleetID, "delivered")
+	checkAttempt(t, ctx, admin, firstFleetID, 1, http.StatusNoContent, "delivered", "delivered")
+	checkAttempt(t, ctx, admin, secondFleetID, 1, http.StatusNoContent, "delivered", "delivered")
+	cancelFleet()
+	<-fleetDone
+	if fleetCalls.Load() != 2 {
+		t.Fatalf("unexpected number of fleet receiver requests: %d", fleetCalls.Load())
 	}
 }
 

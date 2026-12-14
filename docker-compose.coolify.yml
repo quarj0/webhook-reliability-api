@@ -10,6 +10,7 @@
 # DJANGO_SECRET_KEY and DJANGO_ALLOWED_HOSTS. All other values below are
 # deployment defaults; application-level settings live in config/settings.py.
 x-app-env: &app-env
+  HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED: "${HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED:-1}"
   DATABASE_URL: ${DATABASE_URL:?}
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}

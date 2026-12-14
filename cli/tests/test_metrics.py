@@ -45,7 +45,7 @@ def test_metrics_json_is_scoped_read_only_and_preserves_server_values(monkeypatc
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == snapshot()
     assert calls == [
-        ("dev", f"/control/v1/projects/{PROJECT}/delivery-metrics/", {"params": {"days": 30}})
+        ("dev", f"/control/v2/projects/{PROJECT}/delivery-metrics/", {"params": {"days": 30}})
     ]
 
 
@@ -154,7 +154,7 @@ def test_json_event_export_preserves_truncation_and_filters_without_mutations(mo
     assert "truncated" in result.stderr.lower()
     assert calls == [
         (
-            f"/control/v1/projects/{PROJECT}/events/export/",
+            f"/control/v2/projects/{PROJECT}/events/export/",
             {
                 "params": {
                     "export_type": "json",
