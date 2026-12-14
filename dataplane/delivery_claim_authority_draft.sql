@@ -3,7 +3,17 @@
 
 ALTER TABLE hookstride_data.projects ADD COLUMN delivery_authority_login oid,
     ADD COLUMN delivery_publisher_login oid,
-    ADD COLUMN delivery_authority_epoch bigint NOT NULL DEFAULT 0;
+    ADD COLUMN delivery_authority_epoch bigint NOT NULL DEFAULT 0,
+    ADD COLUMN delivery_authority_allocation_id uuid,
+    ADD COLUMN delivery_authority_grant_epoch bigint,
+    ADD COLUMN delivery_authority_handoff_epoch uuid,
+    ADD CONSTRAINT projects_delivery_authority_scope CHECK (
+        (delivery_authority_allocation_id IS NULL AND delivery_authority_grant_epoch IS NULL
+            AND delivery_authority_handoff_epoch IS NULL)
+        OR (delivery_authority_login IS NOT NULL AND delivery_authority_allocation_id IS NOT NULL
+            AND delivery_authority_grant_epoch IS NOT NULL AND delivery_authority_grant_epoch > 0
+            AND delivery_authority_handoff_epoch IS NOT NULL)
+    );
 
 -- Only the operator can attest compatibility with the retained v2 backlog.
 CREATE TABLE hookstride_data.compatible_delivery_logins (login_oid oid PRIMARY KEY);
@@ -12,7 +22,10 @@ REVOKE ALL ON hookstride_data.compatible_delivery_logins FROM PUBLIC;
 CREATE FUNCTION hookstride_data.check_delivery_authority_change()
 RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
-    IF (NEW.delivery_publisher_login IS DISTINCT FROM OLD.delivery_publisher_login OR
+    IF ((NEW.delivery_authority_allocation_id, NEW.delivery_authority_grant_epoch, NEW.delivery_authority_handoff_epoch)
+        IS DISTINCT FROM
+        (OLD.delivery_authority_allocation_id, OLD.delivery_authority_grant_epoch, OLD.delivery_authority_handoff_epoch)
+        OR NEW.delivery_publisher_login IS DISTINCT FROM OLD.delivery_publisher_login OR
         NEW.delivery_authority_login IS DISTINCT FROM OLD.delivery_authority_login OR
         NEW.delivery_authority_epoch IS DISTINCT FROM OLD.delivery_authority_epoch) AND
        current_user <> pg_get_userbyid((
@@ -25,7 +38,9 @@ END;
 $$;
 
 CREATE TRIGGER projects_delivery_authority_guard
-BEFORE UPDATE OF delivery_authority_login, delivery_authority_epoch, delivery_publisher_login ON hookstride_data.projects
+BEFORE UPDATE OF delivery_authority_login, delivery_authority_epoch, delivery_publisher_login,
+    delivery_authority_allocation_id, delivery_authority_grant_epoch, delivery_authority_handoff_epoch
+    ON hookstride_data.projects
 FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_authority_change();
 
 CREATE FUNCTION hookstride_data.check_delivery_claim_login()
@@ -35,6 +50,7 @@ DECLARE
     allowed_login oid;
     generation bigint;
     target_project uuid;
+    dormant boolean;
 BEGIN
     IF TG_TABLE_NAME IN ('destination_delivery','destination_circuits','destination_permits','destination_dispatch_limits') THEN
         IF TG_OP = 'UPDATE' AND (OLD.project_id, OLD.destination_id)
@@ -69,9 +85,13 @@ BEGIN
     -- A shared row lock serializes the credential check against commissioning.
     -- Higher transaction isolation rejects a row changed since its snapshot.
     SELECT CASE WHEN TG_TABLE_NAME = 'destination_delivery' THEN delivery_publisher_login
-                ELSE delivery_authority_login END, delivery_authority_epoch
-    INTO STRICT allowed_login, generation
+                ELSE delivery_authority_login END, delivery_authority_epoch,
+           delivery_authority_handoff_epoch IS NOT NULL AND NOT active
+    INTO STRICT allowed_login, generation, dormant
     FROM hookstride_data.projects WHERE id = target_project FOR SHARE;
+    IF dormant THEN
+        RAISE insufficient_privilege USING MESSAGE = 'Prepared delivery authority is dormant';
+    END IF;
     IF allowed_login IS NOT NULL THEN
         SELECT oid INTO STRICT claimant FROM pg_roles WHERE rolname = session_user;
         -- The authenticated table owner already controls this schema and may
@@ -133,8 +153,9 @@ CREATE TRIGGER attempt_delivery_login
 BEFORE INSERT ON hookstride_data.delivery_attempts
 FOR EACH ROW EXECUTE FUNCTION hookstride_data.check_delivery_claim_login();
 
-CREATE FUNCTION hookstride_data.commission_delivery_claim_login(
-    target_project uuid, compatible_login name, legacy_login name, expected_epoch bigint DEFAULT 0
+CREATE FUNCTION hookstride_data.commission_delivery_claim_login_internal(
+    target_project uuid, compatible_login name, legacy_login name, expected_epoch bigint,
+    target_workspace uuid, target_allocation uuid, target_grant_epoch bigint, target_handoff_epoch uuid
 ) RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 DECLARE
     selected oid;
@@ -143,6 +164,9 @@ DECLARE
     previous oid;
     generation bigint;
     publisher oid;
+    paid_mode boolean := num_nonnulls(
+        target_workspace, target_allocation, target_grant_epoch, target_handoff_epoch
+    ) > 0;
     table_owner oid;
 BEGIN
     -- A stale transaction snapshot can miss a newly committed legacy lease.
@@ -201,12 +225,24 @@ BEGIN
       OR has_table_privilege(old, 'hookstride_data.delivery_outbox', 'TRUNCATE') THEN
         RAISE check_violation USING MESSAGE = 'Distinct unprivileged worker logins are required';
     END IF;
+    IF paid_mode THEN
+        IF target_workspace IS NULL OR target_allocation IS NULL OR target_grant_epoch IS NULL
+           OR target_grant_epoch <= 0 OR target_handoff_epoch IS NULL
+           OR target_handoff_epoch = '00000000-0000-0000-0000-000000000000'::uuid THEN
+            RAISE check_violation USING MESSAGE = 'Prepared project authority requires complete scope';
+        END IF;
+        -- Same lock order as Django escrow: workspace, then project/grant rows.
+        PERFORM pg_advisory_xact_lock(hashtextextended(
+            'hookstride-go-escrow:' || target_workspace::text, 0
+        ));
+    END IF;
+
     -- Take this lock before checking lease state. Do not take outbox row locks:
     -- claimants acquire the outbox row first and then this project lock.
     SELECT active, delivery_authority_login, delivery_authority_epoch, delivery_publisher_login
     INTO STRICT enabled, previous, generation, publisher
     FROM hookstride_data.projects WHERE id = target_project FOR UPDATE;
-    IF NOT enabled OR publisher IS NULL OR publisher IN (selected, old)
+    IF enabled = paid_mode OR (paid_mode AND generation <> 0) OR publisher IS NULL OR publisher IN (selected, old)
        OR NOT EXISTS (
            SELECT FROM pg_roles WHERE oid = publisher AND rolcanlogin AND NOT rolsuper
            AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls
@@ -227,8 +263,66 @@ BEGIN
     ) THEN
         RAISE check_violation USING MESSAGE = 'Delivery authority needs matching authority, compatible login and no leases';
     END IF;
-    UPDATE hookstride_data.projects SET delivery_authority_login = selected,
-        delivery_authority_epoch = generation + 1 WHERE id = target_project;
+    IF paid_mode THEN
+        PERFORM 1 FROM hookstride_data.projects p
+        JOIN hookstride_data.managed_inbound_authority a ON a.project_id = p.id
+        JOIN hookstride_data.workspace_intake_projects b ON b.project_id = p.id
+        JOIN hookstride_data.workspace_intake_grants g ON g.workspace_id = b.workspace_id
+        JOIN hookstride_data.workspace_intake_grant_projects gp
+          ON gp.project_id = p.id AND gp.allocation_id = g.allocation_id
+        WHERE p.id = target_project AND b.workspace_id = target_workspace
+          AND p.paid_pending_allocation_id = target_allocation
+          AND p.paid_pending_allocation_epoch = target_grant_epoch
+          AND a.prepared_allocation_id = target_allocation
+          AND g.allocation_id = target_allocation AND g.allocation_epoch = target_grant_epoch
+          AND g.month = date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC')::date
+          AND p.config_expires_at = g.expires_at AND a.expires_at = g.expires_at
+          AND g.sealed_at IS NULL
+          AND g.expires_at > clock_timestamp() AND g.consumed < g.allocated
+        FOR SHARE OF a, b, g, gp;
+        IF NOT FOUND THEN
+            RAISE check_violation USING MESSAGE = 'No matching prepared project authority';
+        END IF;
+    END IF;
+    UPDATE hookstride_data.projects
+       SET delivery_authority_login = selected,
+           delivery_authority_epoch = generation + 1,
+           delivery_authority_allocation_id = target_allocation,
+           delivery_authority_grant_epoch = target_grant_epoch,
+           delivery_authority_handoff_epoch = target_handoff_epoch
+     WHERE id = target_project;
+END;
+$$;
+REVOKE ALL ON FUNCTION hookstride_data.commission_delivery_claim_login_internal(
+    uuid, name, name, bigint, uuid, uuid, bigint, uuid
+) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.commission_delivery_claim_login(
+    target_project uuid, compatible_login name, legacy_login name, expected_epoch bigint DEFAULT 0
+) RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    PERFORM hookstride_data.commission_delivery_claim_login_internal(
+        target_project, compatible_login, legacy_login, expected_epoch, NULL, NULL, NULL, NULL
+    );
 END;
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.commission_delivery_claim_login(uuid, name, name, bigint) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.prepare_paid_delivery_claim_login(
+    target_project uuid, compatible_login name, legacy_login name,
+    target_workspace uuid, target_allocation uuid, target_grant_epoch bigint, target_handoff_epoch uuid
+) RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    IF target_workspace IS NULL OR target_allocation IS NULL OR target_grant_epoch IS NULL
+       OR target_handoff_epoch IS NULL THEN
+        RAISE check_violation USING MESSAGE = 'Prepared project authority requires complete scope';
+    END IF;
+    PERFORM hookstride_data.commission_delivery_claim_login_internal(
+        target_project, compatible_login, legacy_login, 0, target_workspace, target_allocation,
+        target_grant_epoch, target_handoff_epoch
+    );
+END;
+$$;
+REVOKE ALL ON FUNCTION hookstride_data.prepare_paid_delivery_claim_login(
+    uuid, name, name, uuid, uuid, bigint, uuid
+) FROM PUBLIC;
