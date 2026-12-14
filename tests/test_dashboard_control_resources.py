@@ -151,7 +151,9 @@ class DashboardResourceContractTests(TestCase):
         self.assertFalse(source.go_managed)
 
         migration = importlib.import_module("apps.ingress.migrations.0008_route_conditions")
-        bridge = importlib.import_module("apps.ingress.migrations.0009_dev_typed_route_legacy_fence")
+        bridge = importlib.import_module(
+            "apps.ingress.migrations.0009_dev_typed_route_legacy_fence"
+        )
         from django.db import migrations
 
         conversion = next(
