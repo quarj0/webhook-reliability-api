@@ -328,6 +328,7 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "Durable, signed, retrying webhook delivery for SaaS products.",
     "VERSION": "0.3.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    "PREPROCESSING_HOOKS": ["config.control_urls.exclude_legacy_control_schema"],
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
         # Explicit enum names avoid collisions between unrelated "provider" fields.

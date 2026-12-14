@@ -1,7 +1,7 @@
 from django.test import SimpleTestCase, override_settings
 from django.urls import Resolver404, resolve, reverse
 
-from config.control_urls import control_urlpatterns
+from config.control_urls import control_urlpatterns, exclude_legacy_control_schema
 
 
 class ControlAPIVersionTests(SimpleTestCase):
@@ -31,3 +31,11 @@ class ControlAPIVersionTests(SimpleTestCase):
     def test_both_deployment_urlconfs_expose_v2(self):
         for urlconf in ("config.urls", "config.api_urls"):
             self.assertIsNotNone(resolve("/control/v2/projects/", urlconf=urlconf))
+
+    def test_schema_does_not_advertise_compatibility_urls(self):
+        endpoints = [
+            ("/control/v1/me/", "legacy", "GET", None),
+            ("/control/v2/me/", "canonical", "GET", None),
+            ("/api/v1/events/", "other", "POST", None),
+        ]
+        self.assertEqual(exclude_legacy_control_schema(endpoints), endpoints[1:])

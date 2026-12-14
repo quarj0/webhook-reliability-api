@@ -15,3 +15,8 @@ def control_urlpatterns():
         ))
     routes.append(path("control/v2/", include("apps.controlplane.urls")))
     return routes
+
+
+def exclude_legacy_control_schema(endpoints):
+    """Compatibility routes are not part of the canonical public schema."""
+    return [endpoint for endpoint in endpoints if not endpoint[0].startswith("/control/v1/")]
