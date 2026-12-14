@@ -12,6 +12,7 @@ import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch } from "@/lib/backend";
 import { boundedInspectorJSON, destinationFilterOptions } from "@/lib/inspector-destination-filter";
 import { sessionToken } from "@/lib/session";
+import { inspectorFilterValueAllowed } from "@/lib/inspector-search";
 import type {
   DeliveryEvent,
   Destination,
@@ -25,6 +26,7 @@ type FilterKey =
   | "q"
   | "status"
   | "event_type"
+  | "idempotency_key"
   | "endpoint"
   | "origin"
   | "source_id"
@@ -36,6 +38,7 @@ const filterKeys: FilterKey[] = [
   "q",
   "status",
   "event_type",
+  "idempotency_key",
   "endpoint",
   "origin",
   "source_id",
@@ -62,7 +65,7 @@ export default async function EventsPage({
   const filters = new URLSearchParams();
   for (const key of filterKeys) {
     const value = query[key];
-    if (typeof value === "string" && value.length <= 160 && value) {
+    if (typeof value === "string" && inspectorFilterValueAllowed(key, value) && value) {
       filters.set(key, value);
     }
   }
@@ -222,7 +225,8 @@ async function DeliveryResultsSection({
             (value) => ({ value, label: value }),
           ),
         },
-        { key: "q", label: "Search event ID, type or destination" },
+        { key: "q", label: "Search event ID, destination/source ID, type or correlation key" },
+        { key: "idempotency_key", label: "Exact idempotency key" },
         { key: "event_type", label: "Exact event type" },
         {
           key: "origin",

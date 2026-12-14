@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
+import { inspectorFilterValueAllowed } from "@/lib/inspector-search";
 
 const allowed = new Set([
   "q",
   "status",
   "event_type",
+  "idempotency_key",
   "endpoint",
   "origin",
   "source_id",
@@ -31,7 +33,9 @@ export async function GET(
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   const query = new URLSearchParams();
   for (const [key, value] of request.nextUrl.searchParams.entries()) {
-    if (!allowed.has(key) || value.length > 160 || query.has(key)) continue;
+    if (!allowed.has(key) || query.has(key)) continue;
+    if (!inspectorFilterValueAllowed(key, value))
+      return NextResponse.json({ detail: "Invalid delivery filter." }, { status: 400 });
     query.set(key, value);
   }
   const fmt = query.get("export_type") ?? "csv";

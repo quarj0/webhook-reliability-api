@@ -64,3 +64,12 @@ test("parse exceptions and network errors fail closed", async () => {
   assert.equal(await shared.boundedBackendRead(async () => new Response("broken"), r => r.json()), null);
   assert.equal(await shared.boundedBackendRead(async () => { throw new Error("network"); }, r => r.json()), null);
 });
+
+test("correlation filters preserve long exact keys without widening general search", () => {
+  const { inspectorFilterValueAllowed: allowed } = load("../../src/lib/inspector-search.ts");
+  assert.equal(allowed("idempotency_key", "x".repeat(255)), true);
+  assert.equal(allowed("idempotency_key", "x".repeat(256)), false);
+  assert.equal(allowed("q", "x".repeat(121)), false);
+  assert.equal(allowed("q", id(101)), true);
+  assert.equal(allowed("idempotency_key", "key\u0000value"), false);
+});
