@@ -15,6 +15,7 @@ from django.views.decorators.http import require_http_methods
 
 from apps.controlplane.access import ROLE_LEVEL
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
+from apps.ingress.control_api import shopify_ingest_origin
 from apps.ingress.models import (
     EndpointDeliveryContract,
     EventRoute,
@@ -48,7 +49,7 @@ def _projects(user):
 # account preference. Always revalidate membership before using a remembered ID.
 
 
-def _select_project(request):
+def _select_project(request, *, allow_empty=False):
     projects = _projects(request.user)
     explicit_id = request.POST.get("project_id") or request.GET.get("project")
     selected_id = explicit_id or request.session.get(SELECTED_PROJECT_SESSION_KEY)
@@ -72,6 +73,8 @@ def _select_project(request):
         project = projects.first()
     if project is None:
         request.session.pop(SELECTED_PROJECT_SESSION_KEY, None)
+        if allow_empty:
+            return None, None, projects
         raise Http404("Project not found.")
 
     membership = get_object_or_404(
@@ -143,6 +146,10 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
         if settings.WEBHOOK_INGRESS_ENABLED
         else []
     )
+    go_origin = shopify_ingest_origin(project) if sources else ""
+    for source in sources:
+        origin = go_origin if source.uses_go else base_url
+        source.ingest_url = f"{origin}/ingest/v1/{source.id}/" if origin else ""
     rules = (
         list(
             EventRoute.objects.select_related("source", "endpoint")
@@ -210,8 +217,32 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
 @login_required(login_url="console-login")
 @require_http_methods(["GET"])
 def console(request):
-    project, membership, projects = _select_project(request)
+    project, membership, projects = _select_project(request, allow_empty=True)
+    if project is None:
+        return _render_empty_console(request)
     return _render_console(request, project, membership, projects)
+
+
+def _render_empty_console(request, *, error=""):
+    workspaces = (
+        AccountMembership.objects.select_related("account")
+        .filter(
+            user=request.user,
+            is_active=True,
+            account__is_active=True,
+            role__in=(AccountMembership.Role.ADMIN, AccountMembership.Role.OWNER),
+        )
+        .order_by("account__name")
+    )
+    return render(
+        request,
+        "dashboard/no_projects.html",
+        {
+            "workspaces": workspaces,
+            "error": error,
+            "invite_handoff_url": take_invite_handoff(request),
+        },
+    )
 
 
 def _console_action(request, *, action, minimum_role=AccountMembership.Role.DEVELOPER):
