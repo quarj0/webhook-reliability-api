@@ -27,6 +27,31 @@ if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
   echo "Refusing production isolation tests from an unexpected branch." >&2
   exit 1
 fi
+# Hosted rehearsal uses only the local Docker socket on an isolated VM.
+# Never use a persistent or remotely configured Docker engine in this path.
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  if [[ "$mode" != production-isolation || "${GITHUB_ACTIONS:-}" != true ||
+        ! "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ ||
+        "$(git rev-parse --verify HEAD)" != "$GITHUB_SHA" ]]; then
+    echo "Refusing hosted rehearsal outside an exact trusted commit." >&2
+    exit 1
+  fi
+  umask 077
+  hosted_config="$(mktemp -d "$RUNNER_TEMP/hsd-hosted.XXXXXXXX")"
+  trap 'rm -rf -- "$hosted_config"' EXIT
+  export DOCKER_CONFIG="$hosted_config"
+  export DOCKER_HOST=unix:///var/run/docker.sock
+  unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+  docker -H "$DOCKER_HOST" info >/dev/null
+  docker -H "$DOCKER_HOST" build -t hookstride-production-isolation:ci .
+  docker -H "$DOCKER_HOST" build -f deploy/database/Dockerfile \
+    --build-arg APP_IMAGE=hookstride-production-isolation:ci -t hookstride-database-ops:ci .
+  python3 scripts/ci/production-isolation-runtime.py \
+    --image hookstride-production-isolation:ci --ops-image hookstride-database-ops:ci
+  echo "Hookstride production isolation rehearsal passed on disposable hosted Docker."
+  exit 0
+fi
+
 expected_user=gha-hookstride
 if [[ "$mode" != main ]]; then
   expected_user=gha-hookstride-ci
