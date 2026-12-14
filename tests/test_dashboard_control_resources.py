@@ -104,6 +104,9 @@ class DashboardResourceContractTests(TestCase):
         result = self.client.post(self.url("incoming/routes/"), data, format="json")
         self.assertEqual(result.status_code, 201, result.data)
         route = EventRoute.objects.get(pk=result.data["id"])
+        self.assertEqual(route.event_pattern, "")
+        self.assertEqual(route.condition_pattern, "*")
+        self.assertTrue(route.condition_signature)
         self.assertTrue(matches_route(route, {"order": {"paid": True, "id": None}}, "order.paid"))
         self.assertFalse(matches_route(route, {"order": {"paid": 1, "id": "a"}}, "order.paid"))
         self.assertFalse(matches_route(route, {"order": {"paid": True}}, "order.paid"))
@@ -135,7 +138,7 @@ class DashboardResourceContractTests(TestCase):
             routing="rules", signing_secret="test-secret-long-enough",
         )
         rule = EventRoute.objects.create(
-            source=source, endpoint=self.endpoint,
+            source=source, endpoint=self.endpoint, event_pattern="", condition_pattern="*",
             conditions={
                 "mode": "all", "rules": [{"path": "order.paid", "op": "eq", "value": True}],
             },
@@ -241,7 +244,8 @@ class DashboardResourceContractTests(TestCase):
                 self.assertEqual(mapped.status_code, 200 if paid else 403, mapped.data)
 
         route = EventRoute.objects.create(
-            source=source, endpoint=self.staging_endpoint, conditions={
+            source=source, endpoint=self.staging_endpoint, event_pattern="", condition_pattern="*",
+            conditions={
                 "mode": "all", "rules": [{"path": "id", "op": "exists"}],
             },
         )

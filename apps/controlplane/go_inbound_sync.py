@@ -10,7 +10,12 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Q
 
 from apps.ingress.models import EventRoute, IncomingSource
-from apps.ingress.route_conditions import advanced_route_available, validate_conditions
+from apps.ingress.route_conditions import (
+    advanced_route_available,
+    condition_signature,
+    validate_conditions,
+)
+from apps.ingress.verification import valid_event_pattern
 
 logger = logging.getLogger(__name__)
 
@@ -44,20 +49,35 @@ def seal_managed_sources(project_id, key):
         match_path="",
         match_value="",
     ).filter(
-        ~Q(source__provider="shopify") | Q(event_pattern__in=("*", "shopify.event")),
+        ~Q(source__provider="shopify")
+        | Q(event_pattern__in=("*", "shopify.event"))
+        | Q(condition_pattern__in=("*", "shopify.event")),
     ).order_by("source_id", "event_pattern", "endpoint_id")
     source_by_id = {source.id: source for source in sources}
     by_source = {}
-    for source, pattern, destination, conditions in routes.values_list(
+    for source, pattern, destination, conditions, typed_pattern, signature in routes.values_list(
         "source_id", "event_pattern", "endpoint_id", "conditions",
+        "condition_pattern", "condition_signature",
     ):
         route = {"event_pattern": pattern, "destination": str(destination)}
-        if conditions:
+        if conditions or typed_pattern or signature:
+            if pattern or not typed_pattern or not signature or not conditions:
+                continue
             if not advanced_route_available(source_by_id[source]):
                 continue
-            # Never discard a typed predicate or downgrade it to an unconditional
-            # route. An old data-plane binary rejects the new object safely.
-            route["conditions"] = validate_conditions(conditions)
+            try:
+                normalized = validate_conditions(conditions)
+            except ValueError:
+                continue
+            if (
+                signature != condition_signature(normalized)
+                or not valid_event_pattern(typed_pattern)
+            ):
+                continue
+            route["event_pattern"] = typed_pattern
+            route["conditions"] = normalized
+        elif not valid_event_pattern(pattern):
+            continue
         canonical = json.dumps(route, sort_keys=True, separators=(",", ":"))
         by_source.setdefault(source, set()).add(canonical)
     for source in sources:
