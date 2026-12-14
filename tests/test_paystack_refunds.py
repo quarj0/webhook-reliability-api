@@ -4,10 +4,13 @@ import hashlib
 import hmac
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Event as ThreadEvent
 from unittest.mock import patch
 
-from django.test import TestCase, override_settings
+from django.db import close_old_connections, connection
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from apps.billing.refunds import reconcile_paystack_refund
@@ -413,3 +416,67 @@ class RefundReconciliationTests(TestCase):
         )
         self.assertEqual(result, "unknown")
         paystack.assert_not_called()
+
+
+class RefundIntakeConcurrencyTests(TransactionTestCase):
+    def test_workspace_refund_cannot_race_sibling_flex_intake(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires PostgreSQL row locks.")
+        from apps.billing.workspace_entitlements import lock_workspace
+        from apps.webhooks.usage import consume_event_quota, workspace_entitlement
+
+        RefundReconciliationTests.setUp(self)
+        sibling = Project.objects.create(
+            account=self.project.account, name="Sibling", slug="sibling",
+        )
+        intake_read = ThreadEvent()
+        release_intake = ThreadEvent()
+        refund_lock_attempted = ThreadEvent()
+
+        def pause_after_read(project):
+            entitlement = workspace_entitlement(project)
+            intake_read.set()
+            if not release_intake.wait(10):
+                raise RuntimeError("Timed out waiting for refund worker.")
+            return entitlement
+
+        def observed_lock(account_id):
+            refund_lock_attempted.set()
+            return lock_workspace(account_id)
+
+        def intake():
+            close_old_connections()
+            try:
+                consume_event_quota(Project.objects.get(pk=sibling.pk))
+            finally:
+                close_old_connections()
+
+        def refund():
+            close_old_connections()
+            try:
+                return RefundReconciliationTests.reconcile(self)
+            finally:
+                close_old_connections()
+
+        with (
+            patch("apps.billing.views._paystack", side_effect=self.provider),
+            patch("apps.webhooks.usage.workspace_entitlement", side_effect=pause_after_read),
+            patch("apps.billing.refunds.lock_workspace", side_effect=observed_lock),
+            ThreadPoolExecutor(2) as pool,
+        ):
+            pending_intake = pool.submit(intake)
+            try:
+                self.assertTrue(intake_read.wait(10))
+                pending_refund = pool.submit(refund)
+                self.assertTrue(refund_lock_attempted.wait(10))
+            finally:
+                release_intake.set()
+            pending_intake.result(timeout=10)
+            self.assertEqual(pending_refund.result(timeout=10), "processed")
+        self.subscription.refresh_from_db()
+        self.record.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 9999)
+        self.assertEqual(self.record.status, "refunded")
+        self.assertTrue(BillingRefund.objects.get().requires_review)
+
+    provider = RefundReconciliationTests.provider

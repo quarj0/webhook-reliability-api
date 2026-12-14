@@ -4,6 +4,7 @@ import logging
 import math
 import time
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 
@@ -14,6 +15,7 @@ from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 
+from apps.alerts import django_recovery_observations
 from apps.ingress.delivery_contracts import InvalidDeliveryContract, render_body
 from apps.ingress.models import EndpointDeliveryContract, EventDeliverySnapshot
 
@@ -126,6 +128,7 @@ def _queue_terminal_failure_alert(event: Event) -> None:
 
 def _fail_without_delivery(event: Event, error: str) -> None:
     event.status = Event.Status.FAILED
+    event.terminal_http_failure_status = None
     event.last_error = error
     event.next_attempt_at = None
     event.delivery_lease_id = None
@@ -136,7 +139,7 @@ def _fail_without_delivery(event: Event, error: str) -> None:
             "last_error",
             "next_attempt_at",
             "delivery_lease_id",
-            "delivery_lease_until",
+            "delivery_lease_until", "terminal_http_failure_status",
         ]
     )
     record_terminal_event(event.endpoint.project_id, delivered=False)
@@ -299,6 +302,7 @@ def _deliver_event(event_id: str) -> None:
         elif snapshot.auth_mode == "api_key":
             headers["X-Api-Key"] = credential
         endpoint_url = event.endpoint.url
+        destination_version = event.endpoint.updated_at
         project_id = event.endpoint.project_id
         ready_since = (
             (event.delivery_lease_until if recovering else event.next_attempt_at)
@@ -314,6 +318,9 @@ def _deliver_event(event_id: str) -> None:
             "delivery_publish_after",
         ])
 
+    recovery_generation = None
+    with suppress(DatabaseError):
+        recovery_generation = django_recovery_observations.collection_generation(project_id)
     _release_database_connection_before_network_wait()
     wait_seconds = max(0, round((now - ready_since).total_seconds(), 3))
     if recovering or wait_seconds > 60:
@@ -334,6 +341,7 @@ def _deliver_event(event_id: str) -> None:
     retry_after = None
 
     infrastructure_error = ""
+    trusted_response = False
     try:
         # Squid resolves and filters the actual connection destination in production.
         with delivery_deadline(settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS):
@@ -363,6 +371,7 @@ def _deliver_event(event_id: str) -> None:
                 response_body = _response_preview(
                     response, deadline=started + settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
                 )
+                trusted_response = True
     except ValidationError:
         error = "Destination URL validation failed."
         retryable = False
@@ -383,6 +392,9 @@ def _deliver_event(event_id: str) -> None:
 
     duration_ms = max(0, int((time.monotonic() - started) * 1000))
     succeeded = status_code is not None and 200 <= status_code < 300
+    observed_at = (
+        timezone.now() if trusted_response and (succeeded or status_code == 503) else None
+    )
 
     with transaction.atomic():
         event = Event.objects.select_for_update().get(id=event_id)
@@ -396,7 +408,7 @@ def _deliver_event(event_id: str) -> None:
             _defer_infrastructure(event, infrastructure_error)
             return
 
-        DeliveryAttempt.objects.create(
+        attempt = DeliveryAttempt.objects.create(
             event=event,
             attempt_number=attempt_number,
             status_code=status_code,
@@ -411,6 +423,18 @@ def _deliver_event(event_id: str) -> None:
             response_body=safe_body(response_body),
             error="" if succeeded else safe_text(error),
         )
+        if recovery_generation is not None and observed_at is not None:
+            try:
+                with transaction.atomic():
+                    django_recovery_observations.record_receiver_outcome(
+                        attempt=attempt, project_id=project_id,
+                        authority_generation=recovery_generation,
+                        destination_id=event.endpoint_id,
+                        destination_version=destination_version, observed_at=observed_at,
+                        unavailable=not succeeded,
+                    )
+            except DatabaseError:
+                logger.warning("Django recovery observation deferred")
         record_delivery_attempt(project_id)
         event.attempt_count = attempt_number
         event.delivery_lease_id = None
@@ -438,6 +462,9 @@ def _deliver_event(event_id: str) -> None:
         event.last_error = error or "Webhook delivery failed."
         if not retryable or attempt_number >= settings.WEBHOOK_MAX_ATTEMPTS:
             event.status = Event.Status.FAILED
+            event.terminal_http_failure_status = (
+                status_code if status_code is not None and 300 <= status_code <= 599 else None
+            )
             event.next_attempt_at = None
             event.save(
                 update_fields=[
@@ -447,6 +474,7 @@ def _deliver_event(event_id: str) -> None:
                     "attempt_count",
                     "delivery_lease_id",
                     "delivery_lease_until",
+                    "terminal_http_failure_status",
                 ]
             )
             record_terminal_event(project_id, delivered=False)

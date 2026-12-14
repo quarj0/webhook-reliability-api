@@ -9,13 +9,18 @@ from urllib.parse import quote
 
 from django.conf import settings
 from django.db import transaction
+from django.utils import timezone
+
+from apps.billing.go_escrow_balances import escrow_requires_refund_review, request_refund_seal
+from apps.billing.renewal import clear_renewal
+from apps.billing.workspace_entitlements import lock_workspace
 
 from apps.controlplane.models import (
     BillingRecord,
     BillingRefund,
     ProjectSubscription,
 )
-from apps.webhooks.models import Event, Project
+from apps.webhooks.models import Event, Project, UsageMonthly
 
 logger = logging.getLogger(__name__)
 REFUND_EVENTS = {
@@ -37,7 +42,8 @@ def _as_minor(value):
 
 def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, currency):
     """Fetch provider-confirmed refund state; record once, adjust only unused full grants."""
-    from apps.billing.purchase_terms import get_snapshot_terms
+    from apps.alerts.credits import PLAN_CODE, freeze_refunded_pack
+    from apps.billing.purchase_terms import record_plan
     from apps.billing.views import _paystack, _plan_catalog
 
     charge = BillingRecord.objects.filter(
@@ -90,6 +96,9 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             return "mismatch"
         with transaction.atomic():
             record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
+            workspace_id = record.subscription.project.account_id
+            lock_workspace(workspace_id)
+            processed = False
             for item in matches:
                 refund, _ = BillingRefund.objects.select_for_update().get_or_create(
                     provider_refund_id=str(item["id"]),
@@ -108,6 +117,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                     return "mismatch"
                 if refund.status != BillingRefund.Status.PROCESSED:
                     refund.status = item["status"]
+                processed |= refund.status == BillingRefund.Status.PROCESSED
                 refund.requires_review = True
                 refund.reconciled = refund.reconciled or (
                     item["status"] == BillingRefund.Status.PROCESSED
@@ -115,6 +125,10 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 refund.save(
                     update_fields=["status", "requires_review", "reconciled", "updated_at"]
                 )
+            if processed and record.plan_code == PLAN_CODE:
+                freeze_refunded_pack(record)
+            elif processed and record.status == BillingRecord.Status.SUCCEEDED:
+                request_refund_seal(workspace_id, record.occurred_at, timezone.now())
             if record.status in (
                 BillingRecord.Status.SUCCEEDED,
                 BillingRecord.Status.UNVERIFIED,
@@ -140,8 +154,10 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     refund_id = str(confirmed["id"])
 
     with transaction.atomic():
-        # Lock charge then subscription, as successful payment settlement does.
+        # Match payment settlement: charge, workspace, then subscription.
         record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
+        workspace_id = record.subscription.project.account_id
+        lock_workspace(workspace_id)
         subscription = ProjectSubscription.objects.select_for_update().get(
             pk=charge.subscription_id
         )
@@ -181,6 +197,27 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         if refund.reconciled:
             return "already"
 
+        if record.plan_code == PLAN_CODE:
+            adjusted, spent = freeze_refunded_pack(record)
+            full = amount_minor == record.amount_minor and not BillingRefund.objects.filter(
+                billing_record=record, status=BillingRefund.Status.PROCESSED,
+            ).exclude(pk=refund.pk).exists()
+            if full:
+                record.status = BillingRecord.Status.REFUNDED
+                record.save(update_fields=["status"])
+            refund.entitlement_adjusted = adjusted
+            refund.requires_review = not full or spent or not adjusted
+            refund.reconciled = True
+            refund.save(update_fields=[
+                "entitlement_adjusted", "requires_review", "reconciled", "updated_at",
+            ])
+            return "processed"
+        if record.status == BillingRecord.Status.SUCCEEDED:
+            request_refund_seal(workspace_id, record.occurred_at, timezone.now())
+        if record.plan_code == "team":
+            clear_renewal(subscription)
+            subscription.save(update_fields=["metadata", "updated_at"])
+
         full_refund = amount_minor == record.amount_minor and not (
             BillingRefund.objects.filter(
                 billing_record=record,
@@ -202,13 +239,19 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 provider=BillingRecord.Provider.DIRECT,
                 status=BillingRecord.Status.SUCCEEDED,
                 occurred_at__gt=record.occurred_at,
-            ).exclude(pk=record.pk).exists()
+            ).exclude(pk=record.pk).exclude(plan_code=PLAN_CODE).exists()
             activity_after_purchase = Event.objects.filter(
-                endpoint__project_id=subscription.project_id,
+                endpoint__project__account_id=workspace_id,
                 created_at__gte=record.occurred_at,
             ).exists()
-            if record.purchase_terms is not None:
-                terms = get_snapshot_terms(record)
+            # Retained usage proves activity even after individual events are pruned.
+            activity_after_purchase |= UsageMonthly.objects.filter(
+                project__account_id=workspace_id,
+                period_start__gte=record.occurred_at.date().replace(day=1),
+                events_ingested__gt=0,
+            ).exists()
+            if record.purchase_terms is not None or record.reserved_plan is not None:
+                terms = record_plan(record, _plan_catalog)
                 proven = bool(terms) and (
                     record.plan_code == "team" and terms["billing_kind"] == "period"
                     or record.plan_code == "flex"
@@ -219,7 +262,6 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 # A settled grant proves the quantity, not the current catalog.
                 proven = bool(record.credits_granted)
             else:
-                # Do not infer historic Team terms when its old amount differs.
                 offer = _plan_catalog().get(record.plan_code)
                 proven = bool(offer) and (
                     record.amount_minor == offer["amount_minor"]
@@ -230,6 +272,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 or subscription.plan_code != record.plan_code
                 or later_purchase
                 or activity_after_purchase
+                or escrow_requires_refund_review(workspace_id, record.occurred_at)
                 or not proven
             ):
                 refund.requires_review = True

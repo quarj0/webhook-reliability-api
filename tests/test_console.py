@@ -119,7 +119,9 @@ class ConsoleOnboardingTests(TestCase):
             reverse("console-create-project"),
             {"project_id": str(project.id), "name": "Staging"},
         )
-        self.assertContains(response, "Free workspaces can have one active project.", status_code=403)
+        self.assertContains(
+            response, "Free workspaces can have one active project.", status_code=403,
+        )
         self.assertEqual(Project.objects.count(), 1)
 
     def test_paid_owner_can_create_second_project_without_manual_api_calls(self):
