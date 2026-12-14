@@ -1,0 +1,238 @@
+name: hookstride-go-staging
+
+x-go: &go
+  image: hookstride-go-staging:local
+  build:
+    context: ./dataplane
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment: &go-db
+    HOOKSTRIDE_DATA_PLANE_DATABASE_URL: postgresql://hookstride_go@postgres:5432/hookstride_go_staging?sslmode=disable
+    PGPASSWORD: ${HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD:?}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: hookstride_go
+      POSTGRES_DB: hookstride_go_staging
+      POSTGRES_PASSWORD: ${HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD:?}
+    networks:
+      control-db: {}
+      worker-db: {}
+      erasure-db:
+        aliases: [hookstride-go-erasure-postgres]
+    volumes:
+      - go_staging_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "hookstride_go", "-d", "hookstride_go_staging"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  init-schema:
+    <<: *go
+    command: ["init-schema"]
+    # Coolify defaults an omitted restart policy to unless-stopped.
+    restart: "no"
+    networks: [control-db]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  go-api:
+    <<: *go
+    # Coolify's environment scanner does not support Compose's :+ operator.
+    # The command selects the mode using only the presence of the source key.
+    command: ["serve${HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY:+-public-ingress}"]
+    environment:
+      <<: *go-db
+      HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:-}
+      HOOKSTRIDE_GO_INBOUND_CONFIG_KEY: ${HOOKSTRIDE_GO_INBOUND_CONFIG_KEY:-}
+      HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED: "${HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED:-0}"
+      HOOKSTRIDE_GO_INBOUND_CONFIG_FILE: ${HOOKSTRIDE_GO_INBOUND_CONFIG_FILE:-}
+      HOOKSTRIDE_GO_PUBLIC_API_ENABLED: "1"
+      HOOKSTRIDE_GO_ALLOW_IDLE_WORKER: "1"
+      HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS: "${HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS:-}"
+      HOOKSTRIDE_GO_DELIVERY_WAKEUP: "${HOOKSTRIDE_GO_DELIVERY_WAKEUP:-0}"
+      HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR: 0.0.0.0:8088
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${COOLIFY_RESOURCE_UUID:-hookstride-go-staging}"
+      traefik.http.routers.hookstride-go-staging-ingress.rule: 'Host(`api-dev.hookstride.com`) && Method(`POST`) && PathRegexp(`^/go/ingest/v1/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/\z`)'
+      traefik.http.routers.hookstride-go-staging-ingress.entrypoints: https
+      traefik.http.routers.hookstride-go-staging-ingress.tls: "true"
+      traefik.http.routers.hookstride-go-staging-ingress.priority: "1000"
+      traefik.http.routers.hookstride-go-staging-ingress.service: hookstride-go-staging-ingress
+      traefik.http.routers.hookstride-go-staging-ingress.middlewares: hookstride-go-staging-rate,hookstride-go-staging-inflight,hookstride-go-staging-body
+      traefik.http.services.hookstride-go-staging-ingress.loadbalancer.server.port: "8088"
+      traefik.http.middlewares.hookstride-go-staging-rate.ratelimit.average: "20"
+      traefik.http.middlewares.hookstride-go-staging-rate.ratelimit.burst: "40"
+      traefik.http.middlewares.hookstride-go-staging-inflight.inflightreq.amount: "8"
+      traefik.http.middlewares.hookstride-go-staging-body.buffering.maxRequestBodyBytes: "262144"
+      traefik.http.middlewares.hookstride-go-staging-body.buffering.memRequestBodyBytes: "262144"
+      traefik.http.routers.hookstride-go-staging-api.rule: >-
+        Host(`api-dev.hookstride.com`) &&
+        ((Method(`GET`) && (Path(`/go/health/`) || Path(`/go/api/v1/events/`) || Path(`/go/api/v1/stats/`) ||
+        Path(`/go/api/v1/delivery-metrics/`) ||
+        PathRegexp(`^/go/api/v1/events/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/\z`))) ||
+        (Method(`POST`) && (Path(`/go/api/v1/events/`) || Path(`/go/api/v1/events/fanout/`) ||
+        PathRegexp(`^/go/api/v1/events/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/replay/\z`))))
+      traefik.http.routers.hookstride-go-staging-api.entrypoints: https
+      traefik.http.routers.hookstride-go-staging-api.tls: "true"
+      traefik.http.routers.hookstride-go-staging-api.priority: "1000"
+      traefik.http.routers.hookstride-go-staging-api.service: hookstride-go-staging-ingress
+      traefik.http.routers.hookstride-go-staging-api.middlewares: hookstride-go-staging-api-rate,hookstride-go-staging-api-inflight
+      traefik.http.middlewares.hookstride-go-staging-api-rate.ratelimit.average: "60"
+      traefik.http.middlewares.hookstride-go-staging-api-rate.ratelimit.burst: "120"
+      traefik.http.middlewares.hookstride-go-staging-api-inflight.inflightreq.amount: "32"
+    networks:
+      control-db: {}
+      api-access:
+        aliases: [hookstride-go-dashboard]
+      dashboard:
+        aliases: [hookstride-go-dashboard]
+    ports:
+      - "127.0.0.1:${HOOKSTRIDE_GO_STAGING_PORT:-8089}:8088"
+    healthcheck:
+      test: ["CMD", "/hookstride-data-plane", "check-health"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    depends_on:
+      init-schema:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  go-destination-probe:
+    <<: *go
+    command: ["serve-probes"]
+    environment:
+      HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:-}
+      HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN: ${HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN:-}
+      HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN: "${HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN:-}"
+      HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY: http://hookstride-go-delivery-egress:3128
+    networks:
+      dashboard:
+        aliases: [hookstride-go-destination-probe]
+      delivery-egress: {}
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    restart: unless-stopped
+
+  config-sync:
+    image: hookstride-go-staging-sync:local
+    build:
+      context: .
+      dockerfile: deploy/go-staging/Dockerfile.sync
+    command: ["sh", "deploy/go-staging/refresh-project.sh"]
+    environment:
+      DJANGO_DEBUG: "0"
+      DJANGO_SECRET_KEY: ${HOOKSTRIDE_GO_STAGING_DJANGO_SECRET_KEY:?}
+      DJANGO_ALLOWED_HOSTS: localhost
+      DATABASE_URL: ${HOOKSTRIDE_GO_STAGING_SOURCE_DATABASE_URL:?}
+      POSTGRES_CONN_MAX_AGE: "0"
+      PGCONNECT_TIMEOUT: "5"
+      WEBHOOK_SIGNING_KEYS: ${HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEYS:?}
+      WEBHOOK_SIGNING_ACTIVE_KEY_ID: ${HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEY_ID:-k1}
+      WEBHOOK_SIGNING_ALLOW_PLAINTEXT: "0"
+      HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS: "${HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS:-}"
+      HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID: "${HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID:-}"
+      WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"
+      WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED: "${WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED:-0}"
+      HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS: "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS:-}"
+      HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:-}
+      HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: ${HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY:?}
+      HOOKSTRIDE_GO_INBOUND_CONFIG_KEY: ${HOOKSTRIDE_GO_INBOUND_CONFIG_KEY:-}
+      HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED: "${HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:-0}"
+      HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED: "${HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED:-0}"
+      WEBHOOK_INGRESS_ENCRYPTION_KEY: ${HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY:-}
+      HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN: ${HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN:-}
+      HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL: postgresql://hookstride_go@postgres:5432/hookstride_go_staging?sslmode=disable
+      HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD: ${HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD:?}
+    networks: [control-db, source-uplink]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, time; p = '/tmp/hookstride-go-project-synced'; raise SystemExit(not os.path.isfile(p) or time.time() - os.path.getmtime(p) > 120)"
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 45s
+    depends_on:
+      init-schema:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  go-worker:
+    <<: *go
+    command: ["deliver-project"]
+    environment:
+      <<: *go-db
+      HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS: "${HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS:-}"
+      HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:-}
+      HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: ${HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY:?}
+      HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY: http://hookstride-go-delivery-egress:3128
+      HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER: "1"
+      HOOKSTRIDE_GO_ALLOW_IDLE_WORKER: "1"
+      HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED: "${HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED:-0}"
+      HOOKSTRIDE_GO_DELIVERY_WAKEUP: "${HOOKSTRIDE_GO_DELIVERY_WAKEUP:-0}"
+      HOOKSTRIDE_GO_DELIVERY_PARALLELISM: "${HOOKSTRIDE_GO_DELIVERY_PARALLELISM:-4}"
+    networks:
+      worker-db: {}
+      delivery-egress: {}
+    depends_on:
+      config-sync:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_healthy
+    stop_grace_period: 15s
+    restart: unless-stopped
+
+  egress-proxy:
+    build:
+      context: .
+      dockerfile: deploy/egress/Dockerfile.go-staging
+    networks:
+      proxy-uplink: {}
+      delivery-egress:
+        aliases: [hookstride-go-delivery-egress]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "squid", "-k", "check"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+networks:
+  # Operator-created internal bridge; never attach the Go delivery worker.
+  erasure-db:
+    name: hookstride-staging-erasure-db
+    external: true
+  control-db:
+    internal: true
+  worker-db:
+    internal: true
+  # Keep the existing Compose-managed bridge, which Coolify's proxy also uses.
+  api-access: {}
+  dashboard:
+    name: ${HOOKSTRIDE_GO_DASHBOARD_NETWORK:-hookstride-staging-go-history}
+    external: true
+  source-uplink: {}
+  proxy-uplink: {}
+  delivery-egress:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.240.245.0/29
+
+volumes:
+  go_staging_data:

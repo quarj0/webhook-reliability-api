@@ -5,9 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from scripts.staging_api_release import ReleaseError
 
 from scripts import staging_traefik_release as route
+from scripts.staging_api_release import ReleaseError
 
 
 def fixture(tmp_path, accept=None):

@@ -2,9 +2,9 @@ import json
 from unittest.mock import Mock
 
 import pytest
-from scripts.staging_api_release import ReleaseError
 
 from scripts import staging_coolify_readiness_evidence as gate
+from scripts.staging_api_release import ReleaseError
 
 
 def app(uuid, value, **settings):

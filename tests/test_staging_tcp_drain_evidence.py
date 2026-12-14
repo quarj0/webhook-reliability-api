@@ -3,9 +3,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from scripts.staging_api_release import ReleaseError
 
 from scripts import staging_tcp_drain_evidence as drain
+from scripts.staging_api_release import ReleaseError
 
 HEADER = "sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid"
 

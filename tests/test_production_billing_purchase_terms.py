@@ -16,7 +16,7 @@ class DirectPurchaseTermsTests(TestCase):
         verified_user(email="purchase@example.com", workspace_name="Purchase terms")
         self.project = Project.objects.get()
         with patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}):
-            self.legacy = _plan_catalog()
+            self.legacy = _plan_catalog(legacy_defaults=True)
         self.revised = {
             **self.legacy,
             "flex": {**self.legacy["flex"], "credits_per_purchase": 25_000},
