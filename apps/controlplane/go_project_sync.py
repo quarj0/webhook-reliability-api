@@ -21,7 +21,7 @@ PROJECT_UNAVAILABLE = "The Django project is missing or inactive."
 @dataclass(frozen=True)
 class IntakeConfiguration:
     disabled_reason: str | None = None
-    limit: int = 0
+    limit: int | None = 0
     keys: tuple[tuple[bytes, datetime | None], ...] = ()
     destinations: tuple[tuple[UUID, str], ...] = ()
     delivery: tuple[tuple[UUID, bytes], ...] = ()
@@ -67,72 +67,82 @@ def read_configuration(
                 cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                 cursor.execute("SET LOCAL statement_timeout = '5s'")
 
-        project = (
-            Project.objects.filter(id=project_id, is_active=True, account__is_active=True)
-            .only("account_id")
-            .first()
-        )
-        if not project:
-            return IntakeConfiguration(disabled_reason=PROJECT_UNAVAILABLE)
+        return read_locked_configuration(project_id, delivery_key, inbound_key)
 
+
+def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=False):
+    """Read within the caller's source transaction; a fleet grant supplies its own quota."""
+    project = (
+        Project.objects.filter(id=project_id, is_active=True, account__is_active=True)
+        .only("account_id")
+        .first()
+    )
+    if not project:
+        return IntakeConfiguration(disabled_reason=PROJECT_UNAVAILABLE)
+
+    limit = None
+    if not fleet:
         disabled_reason = go_pilot_disabled_reason(project)
         if disabled_reason is not None:
             return IntakeConfiguration(disabled_reason=disabled_reason)
-
         limit = workspace_entitlement(project).monthly_limit
         if limit is None:
             return IntakeConfiguration(
                 disabled_reason="The Go pilot requires a finite workspace quota."
             )
 
-        keys = (
-            APIKey.objects.filter(project_id=project_id, is_active=True, revoked_at__isnull=True)
-            .order_by("key_hash")
-            .values_list("key_hash", "expires_at")
-        )
-        destinations = Endpoint.objects.filter(project_id=project_id, is_active=True).order_by("id")
-        invalid_digest = "The Django project has an invalid API key digest."
-        try:
-            active_keys = tuple((bytes.fromhex(digest), expiry) for digest, expiry in keys)
-        except ValueError:
-            return IntakeConfiguration(disabled_reason=invalid_digest)
-        if any(len(digest) != 32 for digest, _ in active_keys):
-            return IntakeConfiguration(disabled_reason=invalid_digest)
-        destination_names = tuple(destinations.values_list("id", "name"))
-        if delivery_key is None:
-            return IntakeConfiguration(
-                limit=limit,
-                keys=active_keys,
-                destinations=destination_names,
-            )
-        contracts = None
-        if go_destination_payload_available(project):
-            contracts = EndpointDeliveryContract.objects.in_bulk(
-                destinations.values_list("id", flat=True),
-            )
-        from apps.destinations.auto_replay import eligible_for_auto_replay, replay_epochs
-
-        selected = replay_epochs(
-            destinations, available=eligible_for_auto_replay(project, pilot_allowed=True),
-        )
-        try:
-            delivery, replay_policies = seal_destinations(
-                project_id,
-                destinations.values_list("id", "url", "signing_secret_ciphertext"),
-                delivery_key,
-                contracts=contracts,
-                auto_replay=selected,
-            )
-        except ValidationError as exc:
-            return IntakeConfiguration(disabled_reason=exc.messages[0])
+    keys = (
+        APIKey.objects.filter(project_id=project_id, is_active=True, revoked_at__isnull=True)
+        .order_by("key_hash")
+        .values_list("key_hash", "expires_at")
+    )
+    destinations = Endpoint.objects.filter(project_id=project_id, is_active=True).order_by("id")
+    invalid_digest = "The Django project has an invalid API key digest."
+    try:
+        active_keys = tuple((bytes.fromhex(digest), expiry) for digest, expiry in keys)
+    except ValueError:
+        return IntakeConfiguration(disabled_reason=invalid_digest)
+    if any(len(digest) != 32 for digest, _ in active_keys):
+        return IntakeConfiguration(disabled_reason=invalid_digest)
+    destination_names = tuple(destinations.values_list("id", "name"))
+    if delivery_key is None:
         return IntakeConfiguration(
             limit=limit,
             keys=active_keys,
             destinations=destination_names,
-            delivery=delivery,
-            delivery_replay_policies=replay_policies,
-            inbound=seal_managed_sources(project_id, inbound_key) if inbound_key else (),
         )
+    contracts = None
+    if go_destination_payload_available(project) or (
+        fleet and settings.WEBHOOK_INGRESS_ENABLED and settings.GO_PAYLOAD_CONTRACTS_ENABLED
+    ):
+        contracts = EndpointDeliveryContract.objects.in_bulk(
+            destinations.values_list("id", flat=True),
+        )
+    from apps.destinations.auto_replay import eligible_for_auto_replay, replay_epochs
+
+    available = (
+        workspace_entitlement(project).plan in {"flex", "team"} if fleet
+        else eligible_for_auto_replay(project, pilot_allowed=True)
+    )
+    selected = replay_epochs(destinations, available=available)
+    try:
+        delivery, replay_policies = seal_destinations(
+            project_id,
+            destinations.values_list("id", "url", "signing_secret_ciphertext"),
+            delivery_key,
+            contracts=contracts,
+            auto_replay=selected,
+        )
+    except ValidationError as exc:
+        return IntakeConfiguration(disabled_reason=exc.messages[0])
+    return IntakeConfiguration(
+        limit=limit,
+        keys=active_keys,
+        destinations=destination_names,
+        delivery=delivery,
+        delivery_replay_policies=replay_policies,
+        inbound=seal_managed_sources(project_id, inbound_key) if inbound_key else (),
+    )
 
 
 def sync_project(
