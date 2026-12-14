@@ -429,7 +429,7 @@ jobs:
 
   docker-candidate:
     # Rehearse exact release candidate images without registry credentials or deployment access.
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && github.ref == 'refs/heads/release/backend-dashboard-parity'
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: api
@@ -447,6 +447,6 @@ jobs:
         run: bash scripts/ci/rootless-docker.sh backend-dev
 
   organization-candidate:
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && github.ref == 'refs/heads/release/backend-dashboard-parity'
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation')
     needs: api
     uses: ./.github/workflows/organization-postgres-acceptance.yml
