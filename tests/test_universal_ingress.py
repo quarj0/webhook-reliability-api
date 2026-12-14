@@ -308,7 +308,7 @@ class UniversalIngressAPITests(APITestCase):
 
     @override_settings(
         HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=False,
-        WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=None,
+        WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=False,
         WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED=False,
         GO_DELIVERY_PROJECT_ID="",
         GO_DASHBOARD_PROJECT_ID="",
@@ -340,14 +340,9 @@ class UniversalIngressAPITests(APITestCase):
         wrong_type = self.ingest(source, {
             "id": "paid-wrong-type", "type": "order.updated", "data": {"paid": 1},
         })
-        with override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=False):
-            paused = self.ingest(source, {
-                "id": "paid-paused", "type": "order.updated", "data": {"paid": True},
-            })
-            basic = self.ingest(source, {"id": "basic", "type": "inventory.updated"})
+        basic = self.ingest(source, {"id": "basic", "type": "inventory.updated"})
         self.assertEqual(matched.data["routed"], 1)
         self.assertEqual(wrong_type.data["routed"], 0)
-        self.assertEqual(paused.data["routed"], 0)
         self.assertEqual(basic.data["routed"], 1)
         self.assertCountEqual(
             Event.objects.values_list("endpoint_id", flat=True),

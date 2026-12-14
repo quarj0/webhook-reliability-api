@@ -16,13 +16,6 @@ _FORBIDDEN = {"__proto__", "constructor", "prototype"}
 
 
 def legacy_advanced_route_plan_available(account_id):
-    # Keep an explicit rollback and preserve the old behavior for operators
-    # who explicitly enabled the legacy rollout before commercial enforcement.
-    rollout = settings.WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED
-    if rollout is False:
-        return False
-    if rollout is True:
-        return plan_feature_available(account_id, "advanced_routing")
     return effective_resource_plan(account_id) in FEATURE_PLANS["advanced_routing"]
 
 

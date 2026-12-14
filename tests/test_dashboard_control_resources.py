@@ -87,11 +87,11 @@ class DashboardResourceContractTests(TestCase):
         self.client = APIClient()
         self.as_user(self.owner)
 
-    @override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=True)
     def test_advanced_rule_conditions_are_typed_and_fail_closed(self):
         from apps.ingress.models import EventRoute
         from apps.ingress.verification import matches_route
 
+        grant_test_team(self.account, self.production)
         source = IncomingSource.objects.create(
             project=self.production, name="Advanced", provider="custom",
             routing="rules", signing_secret="test-only",
@@ -106,18 +106,13 @@ class DashboardResourceContractTests(TestCase):
         self.assertTrue(matches_route(route, {"order": {"paid": True, "id": None}}, "order.paid"))
         self.assertFalse(matches_route(route, {"order": {"paid": 1, "id": "a"}}, "order.paid"))
         self.assertFalse(matches_route(route, {"order": {"paid": True}}, "order.paid"))
-        with override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=False):
-            self.assertFalse(matches_route(
-                route, {"order": {"paid": True, "id": "a"}}, "order.paid",
-            ))
-            route.is_active = False
-            route.save(update_fields=["is_active"])
+        route.is_active = False
+        route.save(update_fields=["is_active"])
         data["conditions"] = {"mode": "all", "rules": [{"path": "constructor", "op": "exists"}]}
         self.assertEqual(self.client.post(
             self.url("incoming/routes/"), data, format="json",
         ).status_code, 400)
 
-    @override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=True)
     def test_advanced_routes_block_go_transition_and_schema_rollback(self):
         import importlib
         import json
@@ -130,6 +125,7 @@ class DashboardResourceContractTests(TestCase):
         from apps.controlplane.go_inbound_sync import seal_managed_sources
         from apps.ingress.models import EventRoute
 
+        grant_test_team(self.account, self.production)
         source = IncomingSource.objects.create(
             project=self.production, name="Conditional", provider="custom",
             routing="rules", signing_secret="test-secret-long-enough",
@@ -177,7 +173,6 @@ class DashboardResourceContractTests(TestCase):
     @override_settings(
         HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=True,
         HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=7,
-        WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=True,
         WEBHOOK_EGRESS_PROXY="http://proxy.example.test:3128",
         HOOKSTRIDE_SLACK_ALERT_PLANS=("free", "flex", "team"),
         HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("free", "flex", "team"),
