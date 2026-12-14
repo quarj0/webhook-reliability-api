@@ -11,7 +11,7 @@ func TestSingleSubmissionReturnsRetainedEventAndKeepsCompactReceipt(t *testing.T
 	ctx, pool := deliveryTestDatabase(t)
 	store := postgresStore{pool}
 	owner := seedTenant(t, ctx, pool, 1)
-	server := httptest.NewServer(api{writes: store, reads: store}.routes())
+	server := httptest.NewServer(api{writes: store, reads: store, publicV2API: true}.routes())
 	defer server.Close()
 
 	const key = "submission-record"
@@ -22,7 +22,7 @@ func TestSingleSubmissionReturnsRetainedEventAndKeepsCompactReceipt(t *testing.T
 	}
 	submit := func(want int) []byte {
 		t.Helper()
-		status, raw, err := call(server.Client(), server.URL, http.MethodPost, "/api/v1/events/", owner.key, key, body)
+		status, raw, err := call(server.Client(), server.URL, http.MethodPost, "/api/v2/events/", owner.key, key, body)
 		if err != nil || status != want {
 			t.Fatalf("submission returned HTTP %d, want %d: %v (%s)", status, want, err, raw)
 		}

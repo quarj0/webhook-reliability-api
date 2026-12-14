@@ -148,7 +148,7 @@ class DocumentationTests(SimpleTestCase):
         self.assertEqual(groups, {"control", "webhook", "ingress"})
         endpoints = {(entry["method"], entry["path"]) for entry in catalog["endpoints"]}
         self.assertEqual(len(endpoints), len(catalog["endpoints"]))
-        self.assertIn(("POST", "/control/v1/auth/google/verify/"), endpoints)
+        self.assertIn(("POST", "/control/v2/auth/google/verify/"), endpoints)
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=False)
     def test_inbound_reference_is_hidden_by_default(self):

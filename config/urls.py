@@ -12,6 +12,7 @@ from apps.operator_dashboard.communications import AnnouncementsView
 from apps.operator_dashboard.support_reports import SupportReportView
 from apps.operator_dashboard.views import overview as operator_overview
 
+from .control_urls import control_urlpatterns
 from .docs import documentation
 from .health import health, operational_status, readiness
 from .public_pages import contact, home, how_it_works, privacy, support, terms
@@ -185,7 +186,7 @@ urlpatterns = [
         "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
     ),
     path("api/v1/", include("apps.webhooks.urls")),
-    path("control/v1/", include("apps.controlplane.urls")),
+    *control_urlpatterns(),
     path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]
 

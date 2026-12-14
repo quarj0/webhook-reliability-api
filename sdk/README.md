@@ -14,7 +14,7 @@ The eight language SDKs are licensed under MIT, as stated in their individual `L
 
 ## Delivery contract
 
-- Send an event with `POST /api/v1/events/`, a project delivery key, and a stable idempotency key. A returned event ID is acceptance, not proof that the receiver got the event.
+- Send an event with `POST /api/v2/events/`, a project delivery key, and a stable idempotency key. A returned event ID is acceptance, not proof that the receiver got the event.
 - For signed delivery verification, keep the original body bytes. The digest is HMAC-SHA-256 over the ASCII timestamp, a literal period, and those original bytes. Follow the documented timestamp window and constant-time comparison.
 - Do not reconstruct JSON before checking the signature. Only the standard signed envelope binds its ID to the authenticated body; don't assume an unsigned header is authenticated for an original or mapped JSON payload.
 

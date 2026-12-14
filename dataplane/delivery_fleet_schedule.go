@@ -1,0 +1,187 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+)
+
+const fleetPageSize = 128
+
+func fleetDeliveryMode(mode, pilot, list string) (bool, error) {
+	switch mode {
+	case "", "0":
+		return false, nil
+	case "1":
+		if pilot == "" && list == "" {
+			return true, nil
+		}
+	}
+	return false, errors.New("fleet mode must not be combined with explicit project selection")
+}
+
+// A bounded page, shared by all delivery slots. A poll may advance only once
+// every project in the page has been offered a slot. No per-tenant goroutines.
+type fleetPageSchedule struct {
+	mu         sync.Mutex
+	workers    []deliveryWorker
+	ready      []bool
+	cursor     int
+	visited    int
+	generation uint64
+}
+
+func (s *fleetPageSchedule) pageVisited() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.visited >= len(s.workers)
+}
+
+func (s *fleetPageSchedule) replace(workers []deliveryWorker) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.generation++
+	s.workers = workers
+	s.ready = make([]bool, len(workers))
+	for i := range s.ready {
+		s.ready[i] = true
+	}
+	s.cursor, s.visited = 0, 0
+}
+
+func (s *fleetPageSchedule) next() (deliveryWorker, int, uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for range s.workers {
+		i := s.cursor
+		s.cursor = (s.cursor + 1) % len(s.workers)
+		if s.visited < len(s.workers) {
+			s.visited++
+		}
+		if s.ready[i] {
+			return s.workers[i], i, s.generation
+		}
+	}
+	return deliveryWorker{}, -1, s.generation
+}
+
+func (s *fleetPageSchedule) unavailable(index int, generation uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if generation == s.generation && index >= 0 && index < len(s.ready) {
+		s.ready[index] = false
+	}
+}
+
+func (s *fleetPageSchedule) runNext(ctx context.Context) (bool, error) {
+	worker, i, generation := s.next()
+	if i < 0 {
+		return false, nil
+	}
+	worked, err := worker.runOne(ctx)
+	if !worked || err != nil {
+		s.unavailable(i, generation)
+	}
+	return true, err
+}
+
+func (s *fleetPageSchedule) poll(ctx context.Context, worker deliveryWorker, key []byte) {
+	var after string
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if !s.pageVisited() {
+			timer.Reset(deliveryPollInterval)
+			continue
+		}
+		pollCtx, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
+		projects, err := worker.store.discoverDeliveryPage(pollCtx, after, fleetPageSize, true)
+		cancel()
+		if err != nil {
+			s.replace(nil) // Never continue scheduling a stale page after a failed refresh.
+			if ctx.Err() == nil {
+				slog.Warn("commissioned delivery discovery failed")
+			}
+			timer.Reset(time.Second)
+			continue
+		}
+		workers := make([]deliveryWorker, 0, len(projects))
+		for _, project := range projects {
+			resolver, err := newProjectDeliveryResolver(project, key)
+			if err != nil {
+				slog.Error("commissioned delivery resolver unavailable")
+				s.replace(nil)
+				return
+			}
+			scoped := worker
+			scoped.target.scope.project = project
+			scoped.resolveTarget = resolver
+			workers = append(workers, scoped)
+		}
+		s.replace(workers)
+		if len(projects) == fleetPageSize {
+			after = projects[len(projects)-1]
+		} else {
+			after = ""
+		}
+		timer.Reset(deliveryPollInterval)
+	}
+}
+
+func runCommissionedFleet(ctx context.Context, worker deliveryWorker, key []byte, parallelism int) {
+	scheduler := &fleetPageSchedule{}
+	pollCtx, cancel := context.WithCancel(ctx)
+	var background sync.WaitGroup
+	background.Go(func() { scheduler.poll(pollCtx, worker, key) })
+	background.Go(func() { runFleetRetention(pollCtx, worker.store) })
+	worker.runClaims(ctx, parallelism, scheduler.runNext)
+	cancel()
+	background.Wait()
+}
+
+// Retention discovers all commissioned projects separately from due delivery
+// work. A page never creates a persistent in-memory tenant registry.
+func runFleetRetention(ctx context.Context, store postgresStore) {
+	timer := time.NewTimer(time.Minute)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		after := ""
+		for ctx.Err() == nil {
+			sweepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			projects, err := store.discoverCommissionedDeliveryProjects(sweepCtx, after, fleetPageSize)
+			cancel()
+			if err != nil {
+				slog.Warn("commissioned retention discovery failed")
+				break
+			}
+			for _, project := range projects {
+				if ctx.Err() != nil {
+					return
+				}
+				sweepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				_, _, err := pruneCommissionedHistory(sweepCtx, store.db, project)
+				cancel()
+				if err != nil {
+					slog.Warn("commissioned retention failed", "project_id", project)
+				}
+			}
+			if len(projects) < fleetPageSize {
+				break
+			}
+			after = projects[len(projects)-1]
+		}
+		timer.Reset(historyPruneInterval)
+	}
+}

@@ -8,6 +8,7 @@ from apps.billing.team_periods import charge_team_periods, period_balances, peri
 from apps.billing.workspace_entitlements import flex_credits, lock_workspace, workspace_entitlement
 from apps.controlplane.models import ProjectSubscription
 from apps.events.delivery_plane import require_django_delivery
+from apps.events.django_admission import require_unfrozen_django_admission
 
 from .models import Project, UsageMonthly
 
@@ -56,6 +57,7 @@ def workspace_monthly_used(account_id, period_start):
 def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
     require_django_delivery(project.pk)
     lock_workspace(project.account_id, require_active=True)
+    require_unfrozen_django_admission(project.pk)
     external = ProjectSubscription.objects.select_for_update().filter(
         project_id=project.pk,
         provider__in=(ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI),

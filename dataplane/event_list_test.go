@@ -117,7 +117,20 @@ func TestEventListScopesFiltersAndPaginatesDeliveryHistory(t *testing.T) {
 		replayRows[0]["idempotency_key"] != "replay-key" {
 		t.Fatalf("filtered replay history lost its lineage: %+v", replayRows)
 	}
+	for _, query := range []string{"q=replay-key", "idempotency_key=replay-key"} {
+		found := readPage(owner.key, eventsPath+"?"+query)
+		foundRows := decodeRows(found)
+		if found.Count != 1 || len(foundRows) != 1 || foundRows[0]["id"] != replayed[0].ID {
+			t.Fatalf("correlation filter %q failed: %+v", query, foundRows)
+		}
+	}
+	if found := readPage(owner.key, eventsPath+"?q="+owner.endpoints[0]); found.Count != 2 {
+		t.Fatalf("destination UUID filter failed: %+v", found)
+	}
 	for _, page := range []eventListPage{
+		readPage(other.key, eventsPath+"?idempotency_key=replay-key"),
+		readPage(other.key, eventsPath+"?q="+owner.endpoints[0]),
+		readPage(owner.key, eventsPath+"?idempotency_key=REPLAY-KEY"),
 		readPage(other.key, eventsPath+"?q="+source),
 		readPage(owner.key, eventsPath+"?to_date=2022-02-02"),
 	} {
@@ -128,7 +141,7 @@ func TestEventListScopesFiltersAndPaginatesDeliveryHistory(t *testing.T) {
 	if response := request("whrk_invalid", eventsPath); response.Code != 401 {
 		t.Fatalf("invalid bearer token returned %d", response.Code)
 	}
-	for _, query := range []string{"status=ready", "endpoint=bad", "http_status=999", "to_date=wrong"} {
+	for _, query := range []string{"status=ready", "endpoint=bad", "http_status=999", "to_date=wrong", "idempotency_key="+strings.Repeat("x", 256)} {
 		if response := request(owner.key, eventsPath+"?"+query); response.Code != 400 {
 			t.Fatalf("invalid filter %q returned %d", query, response.Code)
 		}
