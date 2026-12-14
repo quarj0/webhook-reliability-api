@@ -12,7 +12,7 @@ from datetime import timedelta
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from apps.billing.purchase_terms import snapshot_plan
@@ -341,18 +341,29 @@ def reserve_renewal(subscription_id):
 def run_renewals():
     from apps.billing.views import _paystack, _reconcile_verified_payment
 
-    if not renewal_available():
+    if not settings.PAYSTACK_SECRET_KEY:
         return 0
-    pending = list(BillingRecord.objects.filter(
+    now = timezone.now()
+    pending = BillingRecord.objects.filter(
+        provider=BillingRecord.Provider.DIRECT,
         external_id__startswith=PREFIX,
         status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
-    ).order_by("created_at").values_list("external_id", flat=True)[:100])
-    for reference in pending:
+    ).filter(Q(next_verification_at__isnull=True) | Q(next_verification_at__lte=now))
+    # Rotate verify-only work independently of new reservations. Claim before
+    # network I/O; a failed verification must not monopolize the first batch.
+    rows = list(pending.order_by(
+        F("next_verification_at").asc(nulls_first=True), "created_at", "pk",
+    ).values_list("pk", "external_id")[:100])
+    for pk, reference in rows:
+        if not pending.filter(pk=pk).update(
+            next_verification_at=timezone.now() + timedelta(minutes=5),
+        ):
+            continue
         try:
             _reconcile_verified_payment(reference)
         except ValueError:
             continue
-    if settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:
+    if not renewal_available() or settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:
         return 0
     cutoff = timezone.now()
     unresolved = _unresolved_event_payment_records().filter(subscription_id=OuterRef("pk"))

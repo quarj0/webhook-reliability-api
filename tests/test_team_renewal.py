@@ -258,6 +258,48 @@ class TeamRenewalTests(TestCase):
                 for call in provider.call_args_list), 1,
         )
 
+    def test_renewal_verification_rotates_past_uncertain_older_references(self):
+        self.assertEqual(self.verify(self.checkout(True)), "succeeded")
+        self.expire()
+        payload = reserve_renewal(self.sub.pk)
+        later = BillingRecord.objects.get(external_id=payload["reference"])
+        other = Account.objects.create(name="Old renewal queue", slug="old-renewal-queue")
+        project = Project.objects.create(account=other, name="Old", slug="old")
+        sub = ProjectSubscription.objects.create(project=project, provider="direct", plan_code="team")
+        BillingRecord.objects.bulk_create([
+            BillingRecord(
+                subscription=sub, provider="direct", external_id=f"whr_renew_older_{i}",
+                plan_code="team", amount_minor=later.amount_minor, currency=later.currency,
+                occurred_at=later.occurred_at - timedelta(days=1), status="unverified",
+            )
+            for i in range(100)
+        ])
+        sub.billing_records.update(created_at=later.created_at - timedelta(days=1))
+        payment = {
+            "reference": later.external_id, "status": "success",
+            "amount": later.amount_minor, "currency": later.currency,
+        }
+
+        def provider(path, **kwargs):
+            self.assertTrue(path.startswith("/transaction/verify/"))
+            if path.endswith(later.external_id):
+                return payment
+            raise ValueError("Unknown outcome")
+
+        with patch("apps.billing.views._paystack", side_effect=provider) as verify:
+            self.assertEqual(run_renewals(), 0)
+            later.refresh_from_db()
+            self.assertEqual(later.status, BillingRecord.Status.UNVERIFIED)
+            self.assertEqual(verify.call_count, 100)
+            # The first page remains unresolved, but the next reference is due.
+            self.assertEqual(run_renewals(), 0)
+            self.assertEqual(verify.call_count, 101)
+        later.refresh_from_db()
+        self.assertEqual(later.status, BillingRecord.Status.SUCCEEDED)
+        self.sub.refresh_from_db()
+        self.assertGreater(self.sub.current_period_end, timezone.now())
+        self.assertEqual(sub.billing_records.filter(status="unverified").count(), 100)
+
     def test_blocked_older_subscriptions_do_not_starve_eligible_renewal(self):
         self.assertEqual(self.verify(self.checkout(True)), "succeeded")
         self.expire()
