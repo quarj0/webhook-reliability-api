@@ -63,4 +63,4 @@ jobs:
               raise SystemExit("Shared PostgreSQL regressions must execute without skips")
           PY
       - run: uv run python manage.py makemigrations --check --dry-run
-      - run: uv run pytest -q -rs tests/test_api_key_capacity.py tests/test_destination_management_api.py tests/test_tasks.py tests/test_hookstride_billing.py tests/test_postgres_reliability.py tests/test_workspace_admission_guard.py
+      - run: uv run pytest -q -rs tests/test_api_key_capacity.py tests/test_destination_management_api.py tests/test_tasks.py tests/test_hookstride_billing.py tests/test_postgres_reliability.py tests/test_workspace_admission_guard.py tests/test_django_admission_freeze.py tests/test_django_event_admission_fence.py
