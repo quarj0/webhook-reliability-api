@@ -29,7 +29,10 @@ from apps.billing.go_escrow import (
     seal_and_reconcile,
 )
 from apps.billing.go_escrow_balances import request_refund_seal
-from apps.controlplane.go_paid_pending_publisher import publish_inactive_paid_project_shells
+from apps.controlplane.go_paid_pending_publisher import (
+    prepare_paid_workspace,
+    publish_inactive_paid_project_shells,
+)
 from apps.controlplane.models import AccountMembership, ProjectSubscription
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Account, Project, UsageMonthly
@@ -120,14 +123,16 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
         with self.assertRaises(GoEscrowConflict):
             reserve_remaining_paid(workspace_id=self.owner.pk, target_id=target)
 
-    def test_fleet_refuses_existing_manual_reservation_and_exhaustion(self):
+    def test_fleet_refuses_existing_manual_reservation(self):
         self.reserve()
         with self.assertRaises(GoEscrowConflict):
             reserve_remaining_paid(workspace_id=self.owner.pk, target_id=uuid4())
+    def test_fleet_refuses_exhaustion(self):
         self.subscription.metadata = {"flex_credits": 0}
         self.subscription.save(update_fields=["metadata"])
         with self.assertRaises(GoEscrowConflict):
             reserve_remaining_paid(workspace_id=self.owner.pk, target_id=uuid4())
+        self.assertFalse(self.owner.workspacegoallocation_set.exists())
 
     def test_reservation_holds_shared_flex_balance_and_is_idempotent(self):
         allocation = self.reserve()
@@ -259,6 +264,64 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                     (digest, endpoint, receipt_key, hashlib.sha256(receipt_key.encode()).digest()),
                 ).fetchone()[0]
                 self.assertIsNotNone(result)
+
+    def test_automatic_paid_preparation_is_retryable_without_activation(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires two disposable PostgreSQL databases")
+        with self.target.transaction():
+            identity = self.target.execute(
+                "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
+            ).fetchone()[0]
+        scope = {"workspace_id": self.owner.pk, "expected_target_id": identity}
+        with self.assertRaises(GoEscrowConflict):
+            prepare_paid_workspace(self.target, **scope)
+        self.assertFalse(self.owner.workspacegoallocation_set.exists())
+        project_ids = [self.project.pk, self.sibling.pk]
+        with self.target.transaction():
+            self.target.execute(Path("dataplane/paid_pending_publisher_draft.sql").read_text())
+            self.target.execute(
+                "DELETE FROM hookstride_data.api_keys WHERE project_id = ANY(%s)", (project_ids,),
+            )
+            self.target.execute(
+                "DELETE FROM hookstride_data.destinations WHERE project_id = ANY(%s)",
+                (project_ids,),
+            )
+            self.target.execute(
+                "DELETE FROM hookstride_data.projects WHERE id = ANY(%s)", (project_ids,),
+            )
+
+        def remove_guard():
+            with self.target.transaction():
+                self.target.execute(
+                    """ALTER TABLE hookstride_data.projects
+                       DROP CONSTRAINT projects_paid_pending_inert,
+                       DROP COLUMN paid_pending_allocation_id,
+                       DROP COLUMN paid_pending_allocation_epoch"""
+                )
+
+        self.addCleanup(remove_guard)
+        with self.assertRaises(GoEscrowConflict):
+            prepare_paid_workspace(self.target, **{**scope, "expected_target_id": uuid4()})
+        self.assertFalse(self.owner.workspacegoallocation_set.exists())
+        consume_event_quota(self.project, quantity=3)
+        grant = prepare_paid_workspace(self.target, **scope)
+        self.assertEqual(grant.units, 7)
+        self.assertEqual(prepare_paid_workspace(self.target, **scope).pk, grant.pk)
+        self.assertEqual(self.owner.workspacegoallocation_set.count(), 1)
+        self.assertFalse(Project.objects.filter(
+            account=self.owner, django_admission_epoch__isnull=False,
+        ).exists())
+        with self.target.transaction():
+            rows = self.target.execute(
+                """SELECT p.active, p.config_generation, a.prepared_allocation_id, g.consumed
+                   FROM hookstride_data.projects p
+                   JOIN hookstride_data.managed_inbound_authority a ON a.project_id = p.id
+                   JOIN hookstride_data.workspace_intake_grants g
+                     ON g.allocation_id = a.prepared_allocation_id
+                   WHERE p.id = ANY(%s)""",
+                (project_ids,),
+            ).fetchall()
+        self.assertEqual(rows, [(False, 0, grant.pk, 0)] * 2)
 
     def test_django_reservation_publishes_only_fenced_prepublisher_rows(self):
         if connection.vendor != "postgresql":

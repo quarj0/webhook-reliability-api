@@ -6,17 +6,36 @@ from uuid import UUID
 from django.db import transaction
 from django.utils import timezone
 
-from apps.billing.go_escrow import GoEscrowConflict, _lock_target_workspace, _target_identity
+from apps.billing.go_escrow import (
+    GoEscrowConflict,
+    _lock_target_workspace,
+    _target_identity,
+    prepare_managed_inbound_project,
+    provision,
+    reserve_remaining_paid,
+)
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
 from apps.webhooks.models import Project
 
 
+def _require_dormant_guard(cursor):
+    cursor.execute(
+        """SELECT EXISTS (
+               SELECT 1 FROM pg_catalog.pg_constraint
+               WHERE conrelid = 'hookstride_data.projects'::regclass
+                 AND conname = 'projects_paid_pending_inert'
+                 AND contype = 'c' AND convalidated
+           )"""
+    )
+    if not cursor.fetchone()[0]:
+        raise GoEscrowConflict("The dormant project database guard is not installed.")
+
+
 def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id):
     """Publish only dormant metadata from a durable paid Django reservation.
 
-    This has no command or runtime caller. The standalone PostgreSQL guard
-    must be installed on a disposable target before invoking the primitive.
+    The standalone PostgreSQL guard must be installed before invoking this primitive.
     """
     workspace_id = UUID(str(workspace_id))
     allocation_id = UUID(str(allocation_id))
@@ -24,16 +43,7 @@ def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id)
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
         cursor.execute("LOCK TABLE hookstride_data.projects IN ROW EXCLUSIVE MODE")
-        cursor.execute(
-            """SELECT EXISTS (
-                   SELECT 1 FROM pg_catalog.pg_constraint
-                   WHERE conrelid = 'hookstride_data.projects'::regclass
-                     AND conname = 'projects_paid_pending_inert'
-                     AND contype = 'c' AND convalidated
-               )"""
-        )
-        if not cursor.fetchone()[0]:
-            raise GoEscrowConflict("The dormant project database guard is not installed.")
+        _require_dormant_guard(cursor)
         with transaction.atomic(durable=True):
             lock_workspace(workspace_id)
             now = timezone.now().astimezone(UTC)
@@ -144,3 +154,27 @@ def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id)
             if allocation.target_id is None:
                 allocation.target_id = target_id
                 allocation.save(update_fields=["target_id"])
+
+
+def prepare_paid_workspace(target, *, workspace_id, expected_target_id):
+    """Retryable preparation only: reserve, publish shells, grant, mark inbound.
+
+    No public intake is opened and Django is not frozen. The caller explicitly
+    authorizes a reservation that holds paid credits. A partial failure retains
+    the reservation for retry or the existing seal/reconcile procedure.
+    """
+    expected = UUID(str(expected_target_id))
+    if _target_identity(target) != expected:
+        raise GoEscrowConflict("Go target identity does not match.")
+    with target.transaction(), target.cursor() as cursor:
+        cursor.execute("SET LOCAL statement_timeout = '5s'")
+        _require_dormant_guard(cursor)
+    allocation = reserve_remaining_paid(workspace_id=workspace_id, target_id=expected)
+    scope = {"workspace_id": allocation.workspace_id, "allocation_id": allocation.pk}
+    publish_inactive_paid_project_shells(target, **scope)
+    provision(target, **scope)
+    for project_id in allocation.project_ids:
+        prepare_managed_inbound_project(
+            target, **scope, project_id=UUID(project_id), allow_existing=True,
+        )
+    return allocation

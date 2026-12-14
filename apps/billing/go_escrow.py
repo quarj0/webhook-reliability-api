@@ -109,7 +109,6 @@ def _reserve(*, allocation_id, workspace_id, subscription_id, units, expires_at)
     )
 
 
-
 # A stable ID makes a repeated fleet preparation safe after either DB commits.
 FLEET_ALLOCATION_NAMESPACE = UUID("4b17d88a-126a-4ddb-9fe1-7074abe1f4ef")
 
@@ -306,7 +305,9 @@ def provision(target, *, workspace_id, allocation_id):
         )
 
 
-def prepare_managed_inbound_project(target, *, workspace_id, allocation_id, project_id):
+def prepare_managed_inbound_project(
+    target, *, workspace_id, allocation_id, project_id, allow_existing=False,
+):
     """Prepare one Go project under a provisioned paid grant without opening intake."""
     target_id = _target_identity(target)
     with target.transaction(), target.cursor() as cursor:
@@ -361,6 +362,15 @@ def prepare_managed_inbound_project(target, *, workspace_id, allocation_id, proj
                 (project_id, allocation.expires_at, allocation.pk),
             )
             if cursor.rowcount != 1:
+                if allow_existing:
+                    cursor.execute(
+                        """SELECT prepared_allocation_id, expires_at
+                           FROM hookstride_data.managed_inbound_authority
+                           WHERE project_id = %s FOR UPDATE""",
+                        (project_id,),
+                    )
+                    if cursor.fetchone() == (allocation.pk, allocation.expires_at):
+                        return
                 raise GoEscrowConflict("The Go project is already prepared or commissioned.")
 
 
