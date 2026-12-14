@@ -156,7 +156,9 @@ class ControlPlaneTests(APITestCase):
             result = self.client.get(root, params, **auth)
             self.assertEqual(result.status_code, 200, result.data)
             self.assertEqual([str(row["id"]) for row in result.data["results"]], [str(event.pk)])
-        self.assertEqual(self.client.get(root, {"idempotency_key": "RUN-123"}, **auth).data["count"], 0)
+        self.assertEqual(
+            self.client.get(root, {"idempotency_key": "RUN-123"}, **auth).data["count"], 0,
+        )
         self.assertEqual(
             self.client.get(root, {"idempotency_key": "x" * 256}, **auth).status_code, 400,
         )

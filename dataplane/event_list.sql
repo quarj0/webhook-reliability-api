@@ -20,7 +20,7 @@ WITH authorized AS MATERIALIZED (
       AND ($14::text = '' OR e.source_id = NULLIF($14,'')::uuid)
       AND ($15::text = '' OR e.idempotency_key = $15)
       AND (
-          $6::text = ''
+          ($6::text = '' AND $7::text = '')
           OR e.idempotency_key = $6
           OR ($7::text <> '' AND (
               e.id = NULLIF($7, '')::uuid
