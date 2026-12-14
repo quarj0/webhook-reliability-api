@@ -110,6 +110,10 @@ class ConditionRouteInput(serializers.Serializer):
         return {**attrs, "conditions": conditions}
 
 
+class RouteConditionsInput(serializers.Serializer):
+    conditions = serializers.JSONField()
+
+
 class BindingInput(serializers.Serializer):
     source = serializers.UUIDField()
     endpoint = serializers.UUIDField()
@@ -324,6 +328,33 @@ class IncomingConditionRoutesView(ControlPlaneAuthenticatedView):
             {"id": str(route.pk), "conditions": route.conditions},
             status=status.HTTP_201_CREATED,
         )
+
+
+class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=RouteConditionsInput, responses={200: dict})
+    def patch(self, request, project_id, route_id):
+        project = _project(request, project_id, write=True)
+        serializer = RouteConditionsInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        routes = EventRoute.objects.filter(
+            pk=route_id, source__project=project, endpoint__project=project, is_active=True,
+        ).exclude(condition_pattern="")
+        try:
+            with transaction.atomic():
+                source_id = get_object_or_404(routes.only("source_id")).source_id
+                get_object_or_404(
+                    IncomingSource.objects.select_for_update(), pk=source_id, project=project,
+                )
+                route = get_object_or_404(
+                    routes.select_for_update(of=("self",)), source_id=source_id,
+                )
+                route.conditions = serializer.validated_data["conditions"]
+                route.save(update_fields=["conditions"])
+        except DjangoValidationError as exc:
+            raise ValidationError({"conditions": exc.messages}) from None
+        except IntegrityError:
+            raise ValidationError("This route already exists.") from None
+        return Response({"id": str(route.pk), "conditions": route.conditions})
 
 
 class IncomingBindingsView(ControlPlaneAuthenticatedView):

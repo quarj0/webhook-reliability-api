@@ -72,6 +72,39 @@ class ProductionTypedRoutingTests(TestCase):
             HTTP_X_WEBHOOK_TIMESTAMP=timestamp, HTTP_X_WEBHOOK_SIGNATURE="sha256=" + signature,
         )
 
+    def test_update_typed_conditions_preserves_legacy_fence_and_scope(self):
+        plan = ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team", status="active",
+        )
+        created = self.control.post(
+            self.control_url("incoming/condition-routes"), self.typed_body(), format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        route = EventRoute.objects.get(pk=created.data["id"])
+        original_signature = route.condition_signature
+        suffix = f"incoming/routes/{route.pk}/conditions"
+        new_conditions = self.typed_body()["conditions"]
+        new_conditions["rules"][0]["value"] = False
+        update = {"conditions": new_conditions}
+
+        self.assertEqual(self.control.patch(
+            self.control_url(suffix, self.other), update, format="json",
+        ).status_code, 404)
+        self.assertEqual(self.control.patch(
+            self.control_url(suffix), update, format="json",
+        ).status_code, 200)
+        route.refresh_from_db()
+        self.assertEqual(route.conditions, new_conditions)
+        self.assertEqual(route.condition_pattern, "order.*")
+        self.assertEqual(route.event_pattern, "")
+        self.assertNotEqual(route.condition_signature, original_signature)
+
+        plan.status = "canceled"
+        plan.save(update_fields=["status"])
+        self.assertEqual(self.control.patch(
+            self.control_url(suffix), update, format="json",
+        ).status_code, 400)
+
     @patch("apps.ingress.views.deliver_event.delay")
     def test_paid_typed_route_fails_closed_for_legacy_workers_and_wrong_json_type(self, delay):
         typed = self.control_url("incoming/condition-routes")
