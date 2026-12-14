@@ -76,6 +76,16 @@ def validate(workflows, config):
     }
     if expected != {file for _, file in config["packages"].values()}:
         errors.append("Package registry does not match validation workflows")
+    for file, workflow in workflows.items():
+        current = None
+        for line in section(workflow, "jobs").splitlines():
+            match = re.fullmatch(r"  ([a-zA-Z_][\w-]*):\s*", line)
+            if match:
+                current = match[1]
+            if not re.match(r"^\s*runs-on\s*:", line):
+                continue
+            if not re.fullmatch(r"    runs-on: ubuntu-(?:24\.04|latest)\s*", line):
+                errors.append(f"{file}/{current} requires a disposable hosted runner")
     groups = set()
     for file, (name, output) in reusable.items():
         if file not in workflows:
@@ -146,7 +156,7 @@ def validate(workflows, config):
 
 def main():
     config = json.loads(Path(__file__).with_name("ci_policy.json").read_text())
-    workflows = {p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.yml")}
+    workflows = {p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.y*ml")}
     errors = validate(workflows, config)
     if errors:
         raise SystemExit("\n".join(errors))
