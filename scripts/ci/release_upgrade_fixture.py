@@ -57,7 +57,9 @@ def main():
                 )
                 sub = ProjectSubscription.objects.create(
                     project=project, provider="direct", plan_code=code, metadata=metadata,
-                    current_period_end=timezone.now() + timedelta(days=15) if code == "team" else None,
+                    current_period_end=(
+                        timezone.now() + timedelta(days=15) if code == "team" else None
+                    ),
                 )
                 for ref, (plan, status, amount, granted, terms) in expected.items():
                     if plan != code:
@@ -108,7 +110,8 @@ def main():
         assert flex.metadata["flex_credits"] == 9000
         assert team.project.monthly_event_quota == 100_000
         assert team.current_period_end is not None
-        assert UsageMonthly.objects.count() == Event.objects.count() == Endpoint.objects.count() == 2
+        assert UsageMonthly.objects.count() == Event.objects.count() == 2
+        assert Endpoint.objects.count() == 2
         for usage in UsageMonthly.objects.all():
             assert (usage.events_ingested, usage.events_delivered, usage.delivery_attempts) == (
                 1000, 1000, 1001,
