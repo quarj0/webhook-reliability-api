@@ -245,7 +245,7 @@ def test_auth_login_prompts_hidden_and_is_scoped(shell, monkeypatch):
 
     monkeypatch.setattr(cli, "_request", request)
     assert shell.execute_line("auth login")
-    assert calls == [(cli.ORIGINS["dev"], "/control/v1/me/", DEV_TOKEN)]
+    assert calls == [(cli.ORIGINS["dev"], "/control/v2/me/", DEV_TOKEN)]
     assert shell._current_token() == DEV_TOKEN
     assert DEV_TOKEN not in shell.test_output.getvalue()
     assert not os.getenv("HOOKSTRIDE_CONTROL_TOKEN")
@@ -524,7 +524,7 @@ def test_interactive_console_continues_after_missing_event_id(shell, monkeypatch
     shell.run()
     output = shell.test_output.getvalue()
     assert "Usage: events show EVENT_UUID." in output
-    assert seen == [("/control/v1/me/", DEV_TOKEN)]
+    assert seen == [("/control/v2/me/", DEV_TOKEN)]
     assert output.count("Console closed") == 1
     assert shell.tokens == {}
 
@@ -577,7 +577,7 @@ def test_interactive_console_continues_after_missing_destination_id(shell, monke
     shell.run()
     output = shell.test_output.getvalue()
     assert output.count("Usage: events send DESTINATION_UUID [--wait].") == 2
-    assert seen == [("/control/v1/me/", DEV_TOKEN)]
+    assert seen == [("/control/v2/me/", DEV_TOKEN)]
     assert output.count("Console closed") == 1
     assert shell.tokens == {}
 
