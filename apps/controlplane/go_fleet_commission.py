@@ -1,6 +1,7 @@
 """Activate a prepared workspace only after the existing database fences prove readiness."""
 
 import json
+from datetime import UTC
 from uuid import UUID
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -80,6 +81,15 @@ def _require_guards(cursor, worker_login):
                    SELECT FROM pg_trigger
                    WHERE tgrelid = to_regclass('hookstride_data.' || guard.rel)
                      AND tgname = guard.name AND tgenabled IN ('O', 'A')
+                     AND tgfoid = CASE guard.rel
+                         WHEN 'projects' THEN to_regprocedure(
+                             'hookstride_data.check_delivery_authority_change()')
+                         WHEN 'monthly_usage' THEN to_regprocedure(
+                             'hookstride_data.reserve_workspace_intake()')
+                         WHEN 'acceptance_receipts' THEN to_regprocedure(
+                             'hookstride_data.guard_legacy_acceptance_receipt()')
+                         ELSE to_regprocedure('hookstride_data.check_delivery_claim_login()')
+                     END
                )
            )""",
         (worker_login,),
@@ -94,11 +104,13 @@ def _configuration(project_id, delivery_key, inbound_key, *, initial):
         raise GoEscrowConflict(config.disabled_reason)
     if len(config.delivery) != len(config.destinations):
         raise GoEscrowConflict("Every active destination needs a Go delivery configuration.")
-    if not (settings.WEBHOOK_INGRESS_ENABLED and settings.GO_PAYLOAD_CONTRACTS_ENABLED):
-        if EndpointDeliveryContract.objects.filter(
+    if (
+        not (settings.WEBHOOK_INGRESS_ENABLED and settings.GO_PAYLOAD_CONTRACTS_ENABLED)
+        and EndpointDeliveryContract.objects.filter(
             endpoint__project_id=project_id, endpoint__is_active=True,
-        ).exists():
-            raise GoEscrowConflict("Enable Go payload contracts before transferring this project.")
+        ).exists()
+    ):
+        raise GoEscrowConflict("Enable Go payload contracts before transferring this project.")
     sources = set(IncomingSource.objects.filter(
         project_id=project_id, is_active=True,
     ).values_list("pk", flat=True))
@@ -147,7 +159,7 @@ def commission_workspace(
     if len({worker_login, legacy_login, publisher_login}) != 3 or not all(
         (worker_login, legacy_login, publisher_login)
     ) or len(delivery_key) != 32 or len(inbound_key) != 32:
-        raise GoEscrowConflict("Distinct worker/publisher roles and both configuration keys required.")
+        raise GoEscrowConflict("Distinct roles and both configuration keys are required.")
     scope = _active_scope(workspace_id)
     if not 0 < len(scope) <= 200:
         raise GoEscrowConflict("Expected between 1 and 200 active projects.")
@@ -163,9 +175,9 @@ def commission_workspace(
     owned = [row for row in rows if row[1]]
     if owned:
         if len(owned) != len(scope) or len({row[2] for row in owned}) != 1 or not owned[0][2]:
-            raise GoEscrowConflict("Existing Go project ownership requires explicit reconciliation.")
+            raise GoEscrowConflict("Existing Go ownership requires explicit reconciliation.")
         epoch = owned[0][2]
-        now = timezone.now()
+        now = timezone.now().astimezone(UTC)
         allocation = WorkspaceGoAllocation.objects.filter(
             workspace_id=workspace_id, month=now.date().replace(day=1),
             target_id=expected, consumed__isnull=True, expires_at__gt=now,

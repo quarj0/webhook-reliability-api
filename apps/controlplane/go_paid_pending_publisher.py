@@ -8,9 +8,9 @@ from django.utils import timezone
 
 from apps.billing.go_escrow import (
     GoEscrowConflict,
-    allocation_plan_current,
     _lock_target_workspace,
     _target_identity,
+    allocation_plan_current,
     prepare_managed_inbound_project,
     provision,
     reserve_remaining_free,

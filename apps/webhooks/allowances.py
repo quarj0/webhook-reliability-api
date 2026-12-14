@@ -4,7 +4,9 @@ from django.db.models import Max, Q, Sum
 from django.utils import timezone
 
 from apps.billing.go_escrow_balances import (
-    calendar_team_escrow, free_calendar_escrow, outstanding_flex_credits,
+    calendar_team_escrow,
+    free_calendar_escrow,
+    outstanding_flex_credits,
 )
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.team_periods import period_balances, period_bounds

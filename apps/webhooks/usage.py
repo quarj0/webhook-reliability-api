@@ -4,7 +4,9 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException
 
 from apps.billing.go_escrow_balances import (
-    calendar_team_escrow, free_calendar_escrow, outstanding_flex_credits,
+    calendar_team_escrow,
+    free_calendar_escrow,
+    outstanding_flex_credits,
 )
 from apps.billing.team_periods import charge_team_periods, period_balances, period_bounds
 from apps.billing.workspace_entitlements import flex_credits, lock_workspace, workspace_entitlement

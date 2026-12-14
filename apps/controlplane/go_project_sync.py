@@ -159,6 +159,16 @@ def sync_project(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
             (f"hookstride-go-project-sync:{project_id}",),
         )
+        cursor.execute(
+            """SELECT 1 FROM hookstride_data.projects p
+               WHERE id=%s AND (
+                   to_jsonb(p)->>'delivery_authority_handoff_epoch' IS NOT NULL
+                   OR to_jsonb(p)->>'paid_pending_allocation_id' IS NOT NULL
+               ) FOR UPDATE""",
+            (project_id,),
+        )
+        if cursor.fetchone() is not None:
+            raise ProjectSyncConflict("A fleet-owned project cannot use the legacy pilot publisher.")
         config = read_configuration(project_id, delivery_key, inbound_key)
         if config.disabled_reason:
             cursor.execute(

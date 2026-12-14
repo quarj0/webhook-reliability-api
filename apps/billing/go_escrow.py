@@ -15,7 +15,10 @@ from .go_escrow_balances import outstanding_flex_credits, refunds_requiring_revi
 from .models import WorkspaceGoAllocation
 from .team_periods import period_bounds, period_used
 from .workspace_entitlements import (
-    active_paid_subscriptions, flex_credits, lock_workspace, workspace_entitlement,
+    active_paid_subscriptions,
+    flex_credits,
+    lock_workspace,
+    workspace_entitlement,
 )
 
 
