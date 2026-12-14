@@ -19,6 +19,7 @@ from apps.controlplane.models import (
 )
 from apps.security.mfa import _totp, start_enrollment
 from apps.security.passwordless import send_invitation, verified_user
+from tests.project_fixtures import grant_test_team
 
 
 @override_settings(
@@ -151,6 +152,7 @@ class OwnershipAndInvitationsTests(TestCase):
 
     @patch("apps.security.passwordless._mail")
     def test_resend_replaces_old_invite_and_records_audit(self, mail):
+        grant_test_team(self.account)
         old = send_invitation(
             account=self.account,
             email="invitee@example.com",
@@ -182,6 +184,7 @@ class OwnershipAndInvitationsTests(TestCase):
 
     @patch("apps.security.passwordless._mail")
     def test_mail_failure_preserves_previous_invitation(self, mail):
+        grant_test_team(self.account)
         old = send_invitation(
             account=self.account,
             email="unreachable@example.com",

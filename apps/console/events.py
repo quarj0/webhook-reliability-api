@@ -11,6 +11,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.console.common import _console_action, _render_console, _select_project
 from apps.controlplane.models import AccountMembership
+from apps.events.delivery_plane import DjangoDeliveryDisabled
 from apps.webhooks.models import Endpoint, Event
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota
@@ -38,13 +39,18 @@ def send_test_event(request):
                 transaction.on_commit(
                     lambda: deliver_event.delay(str(event.id)), robust=True
                 )
-        except EventQuotaExceeded:
+        except (EventQuotaExceeded, DjangoDeliveryDisabled) as exc:
+            error = (
+                "Monthly event limit reached."
+                if isinstance(exc, EventQuotaExceeded)
+                else str(exc.detail["detail"])
+            )
             return _render_console(
                 request,
                 project,
                 membership,
                 projects,
-                error="Monthly event limit reached.",
+                error=error,
             )
         messages.success(request, "Test event queued. Check its delivery status below.")
         return redirect(f"/app/?project={project.id}#activity")

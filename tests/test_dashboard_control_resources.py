@@ -19,6 +19,7 @@ from apps.controlplane.models import (
 )
 from apps.ingress.models import EventRoute, IncomingSource, ReferenceBinding
 from apps.webhooks.models import Account, Endpoint, Project
+from tests.project_fixtures import grant_test_team
 
 
 @override_settings(
@@ -86,6 +87,302 @@ class DashboardResourceContractTests(TestCase):
         self.client = APIClient()
         self.as_user(self.owner)
 
+    @override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=True)
+    def test_advanced_rule_conditions_are_typed_and_fail_closed(self):
+        from apps.ingress.models import EventRoute
+        from apps.ingress.verification import matches_route
+
+        source = IncomingSource.objects.create(
+            project=self.production, name="Advanced", provider="custom",
+            routing="rules", signing_secret="test-only",
+        )
+        rules = [{"path": "order.paid", "op": "eq", "value": True},
+                 {"path": "order.id", "op": "exists"}]
+        data = {"source": str(source.pk), "endpoint": str(self.endpoint.pk),
+                "event_pattern": "*", "conditions": {"mode": "all", "rules": rules}}
+        result = self.client.post(self.url("incoming/routes/"), data, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        route = EventRoute.objects.get(pk=result.data["id"])
+        self.assertTrue(matches_route(route, {"order": {"paid": True, "id": None}}, "order.paid"))
+        self.assertFalse(matches_route(route, {"order": {"paid": 1, "id": "a"}}, "order.paid"))
+        self.assertFalse(matches_route(route, {"order": {"paid": True}}, "order.paid"))
+        with override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=False):
+            self.assertFalse(matches_route(
+                route, {"order": {"paid": True, "id": "a"}}, "order.paid",
+            ))
+            route.is_active = False
+            route.save(update_fields=["is_active"])
+        data["conditions"] = {"mode": "all", "rules": [{"path": "constructor", "op": "exists"}]}
+        self.assertEqual(self.client.post(
+            self.url("incoming/routes/"), data, format="json",
+        ).status_code, 400)
+
+    @override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=True)
+    def test_advanced_routes_block_go_transition_and_schema_rollback(self):
+        import importlib
+        import json
+
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from django.apps import apps
+        from django.core.exceptions import ValidationError
+        from django.db import connection
+
+        from apps.controlplane.go_inbound_sync import seal_managed_sources
+        from apps.ingress.models import EventRoute
+
+        source = IncomingSource.objects.create(
+            project=self.production, name="Conditional", provider="custom",
+            routing="rules", signing_secret="test-secret-long-enough",
+        )
+        rule = EventRoute.objects.create(
+            source=source, endpoint=self.endpoint,
+            conditions={
+                "mode": "all", "rules": [{"path": "order.paid", "op": "eq", "value": True}],
+            },
+        )
+        source.go_managed = True
+        with self.assertRaises(ValidationError):
+            source.save(update_fields=["go_managed"])
+        source.refresh_from_db()
+        self.assertFalse(source.go_managed)
+
+        migration = importlib.import_module("apps.ingress.migrations.0008_route_conditions")
+        with self.assertRaises(RuntimeError):
+            migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
+        # A bulk write bypasses model guards; Go projection must still exclude the rule.
+        IncomingSource.objects.filter(pk=source.pk).update(go_managed=True)
+        key = b"k" * 32
+        configs = dict(seal_managed_sources(self.production.pk, key))
+        sealed = configs[source.pk]
+        aad = f"hookstride:go-inbound:v1:{self.production.pk}:{source.pk}".encode("ascii")
+        config = json.loads(AESGCM(key).decrypt(sealed[:12], sealed[12:], aad))
+        self.assertEqual(config["routes"], [])
+        rule.delete()
+        migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
+
+    @override_settings(HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=7)
+    def test_billing_catalog_reports_only_configured_resource_limits(self):
+        from apps.billing.control_api import _resource_limits_catalog
+
+        catalog = _resource_limits_catalog()
+        self.assertEqual(catalog["free"]["active_projects"], 1)
+        from importlib.util import find_spec
+        expected = 7 if find_spec("apps.billing.destination_capacity") else None
+        self.assertEqual(catalog["team"]["active_destinations"], expected)
+        response = self.client.get(self.url("billing/"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["resource_limits"], catalog)
+        self.assertIs(response.data["plan_quote_verification"], True)
+
+    @override_settings(
+        HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=True,
+        HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=7,
+        WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=True,
+        WEBHOOK_EGRESS_PROXY="http://proxy.example.test:3128",
+        HOOKSTRIDE_SLACK_ALERT_PLANS=("free", "flex", "team"),
+        HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("free", "flex", "team"),
+    )
+    def test_commercial_entitlements_follow_the_active_workspace_across_projects(self):
+        from apps.alerts.channels import available_channels
+        from apps.ingress.verification import matches_route
+
+        source = IncomingSource.objects.create(
+            project=self.staging, name="Conditional", provider="custom",
+            routing="rules", signing_secret="test-only",
+        )
+        subscription = self.production.subscription
+        billing_url = self.url("billing/", self.staging.pk)
+        team_url = f"/control/v1/workspaces/{self.account.pk}/team/"
+        destination_url = self.url(
+            f"destinations/{self.staging_endpoint.pk}/delivery/", self.staging.pk,
+        )
+        analytics_url = self.url("delivery-metrics/?days=30", self.staging.pk)
+        limits = {"free": (1, 3), "flex": (3, 10), "team": (10, 7)}
+        channel_access = {"free": [], "flex": ["slack"], "team": ["slack", "webhook"]}
+        for plan in ("free", "flex", "team"):
+            with self.subTest(plan=plan):
+                subscription.plan_code = plan
+                subscription.metadata = {"flex_credits": 10} if plan == "flex" else {}
+                subscription.save(update_fields=["plan_code", "metadata"])
+                paid = plan != "free"
+                extended = plan == "team"
+                billing = self.client.get(billing_url)
+                self.assertEqual(billing.status_code, 200)
+                actual = billing.data["workspace_plan_features"]
+                self.assertEqual(actual["plan"], plan)
+                self.assertEqual(actual["included"], {
+                    "advanced_routing": paid,
+                    "payload_transformations": paid,
+                    "slack_alerts": paid,
+                    "paid_notification_credits": paid,
+                    "custom_webhook_alerts": extended,
+                    "bulk_replay": paid,
+                    "advanced_recovery": extended,
+                    "advanced_analytics": extended,
+                })
+                self.assertIs(actual["available"]["advanced_routing"], paid)
+                self.assertIs(actual["available"]["payload_transformations"], paid)
+                self.assertIs(actual["available"]["paid_notification_credits"], False)
+                self.assertIs(actual["available"]["bulk_replay"], paid)
+                self.assertIs(actual["available"]["advanced_recovery"], False)
+                catalog = billing.data["resource_limits"][plan]
+                self.assertEqual(
+                    (catalog["active_projects"], catalog["active_destinations"]), limits[plan],
+                )
+                self.assertIs(self.client.get(team_url).data["can_invite"], paid)
+                self.assertEqual(available_channels(self.staging), channel_access[plan])
+                self.assertEqual(
+                    self.client.get(analytics_url).status_code, 200 if extended else 403,
+                )
+                sources = self.client.get(self.url("incoming/sources/", self.staging.pk))
+                self.assertIs(sources.data["sources"][0]["advanced_conditions"], paid)
+                mapped = self.client.post(destination_url, {
+                    "payload_format": "mapped", "field_map": {"example": "payload.example"},
+                }, format="json")
+                self.assertEqual(mapped.status_code, 200 if paid else 403, mapped.data)
+
+        route = EventRoute.objects.create(
+            source=source, endpoint=self.staging_endpoint, conditions={
+                "mode": "all", "rules": [{"path": "id", "op": "exists"}],
+            },
+        )
+        self.assertTrue(matches_route(route, {"id": "test"}, "order.created"))
+        subscription.current_period_end = timezone.now() - timedelta(seconds=1)
+        subscription.save(update_fields=["current_period_end"])
+        downgraded = self.client.get(billing_url).data["workspace_plan_features"]
+        self.assertEqual(downgraded["plan"], "free")
+        self.assertFalse(matches_route(route, {"id": "test"}, "order.created"))
+        reset = self.client.post(destination_url, {
+            "payload_format": "envelope", "field_map": {},
+        }, format="json")
+        self.assertEqual(reset.status_code, 200, reset.data)
+
+    def test_stale_plan_quote_is_rejected_before_checkout(self):
+        from apps.billing.views import _plan_catalog
+        plan = _plan_catalog()["team"]
+        response = self.client.post(self.url("billing/checkout/"), {
+            "plan_code": "team", "expected_plan_amount_minor": plan["amount_minor"] + 1,
+            "expected_plan_currency": plan["currency"],
+        }, format="json")
+        self.assertEqual(response.status_code, 409)
+
+    @patch("apps.billing.control_api._paystack")
+    @patch("apps.billing.views._paystack")
+    def test_flex_bundle_checkout_charges_once_and_grants_reserved_credits(self, verify, provider):
+        from apps.billing.views import _plan_catalog, _reconcile_verified_payment
+
+        plan = _plan_catalog()["flex"]
+        bundle_amount = plan["amount_minor"]
+        bundle_credits = plan["credits_per_purchase"]
+        overview = self.client.get(self.url("billing/"))
+        self.assertEqual(overview.data["flex_max_bundles_per_checkout"], 20)
+        provider.return_value = {"authorization_url": "https://checkout.paystack.com/example-session"}
+        response = self.client.post(
+            self.url("billing/flex-checkout/"),
+            {
+                "plan_code": "flex", "flex_bundles": 10,
+                "expected_plan_amount_minor": 10 * bundle_amount,
+                "expected_plan_currency": plan["currency"],
+                "expected_flex_credits": 10 * bundle_credits,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        record = BillingRecord.objects.get(subscription=self.production.subscription)
+        provider.assert_called_once()
+        self.assertEqual(provider.call_args.args, ("/transaction/initialize",))
+        self.assertEqual(provider.call_args.kwargs["payload"]["amount"], str(10 * bundle_amount))
+        self.assertEqual(record.amount_minor, 10 * bundle_amount)
+        self.assertEqual(record.reserved_plan["credits_per_purchase"], 10 * bundle_credits)
+        self.assertEqual(record.status, "unverified")
+        payment = {
+            "status": "success", "reference": record.external_id, "currency": record.currency,
+        }
+        verify.return_value = {**payment, "amount": bundle_amount}
+        self.assertEqual(_reconcile_verified_payment(record.external_id), "mismatch")
+        record.refresh_from_db()
+        self.assertIsNone(record.credits_granted)
+        verify.return_value = {**payment, "amount": record.amount_minor}
+        # Settlement must use the stored grant, not the current public offer.
+        changed = {
+            **plan, "amount_minor": bundle_amount + 100, "credits_per_purchase": bundle_credits + 1,
+        }
+        with patch("apps.billing.views._plan_catalog", return_value={"flex": changed}):
+            self.assertEqual(_reconcile_verified_payment(record.external_id), "succeeded")
+            self.assertEqual(_reconcile_verified_payment(record.external_id), "already")
+        record.refresh_from_db()
+        subscription = self.production.subscription
+        subscription.refresh_from_db()
+        self.assertEqual(record.credits_granted, 10 * bundle_credits)
+        self.assertEqual(subscription.metadata["flex_credits"], 10 * bundle_credits)
+
+    @patch("apps.billing.control_api._paystack")
+    def test_revised_sandbox_quotes_and_reserves_ghs_300_for_250k_flex(self, provider):
+        from config.billing_catalog import catalog_defaults
+
+        with (
+            patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}),
+            override_settings(
+                HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG=True,
+                HOOKSTRIDE_DIRECT_PLANS=catalog_defaults(revised=True)[1],
+                PAYSTACK_SECRET_KEY="sk_test_fixture",
+            ),
+        ):
+            provider.return_value = {
+                "authorization_url": "https://checkout.paystack.com/example-session",
+            }
+            request = {
+                "plan_code": "flex", "flex_bundles": 10,
+                "expected_plan_amount_minor": 30_000, "expected_plan_currency": "GHS",
+            }
+            legacy = self.client.post(self.url("billing/flex-checkout/"), {
+                **request, "expected_flex_credits": 100_000,
+            }, format="json")
+            self.assertEqual(legacy.status_code, 409, legacy.data)
+            provider.assert_not_called()
+            revised = self.client.post(self.url("billing/flex-checkout/"), {
+                **request, "expected_flex_credits": 250_000,
+            }, format="json")
+            self.assertEqual(revised.status_code, 201, revised.data)
+            provider.assert_called_once()
+            self.assertEqual(provider.call_args.kwargs["payload"]["amount"], "30000")
+            self.assertEqual(provider.call_args.kwargs["payload"]["currency"], "GHS")
+            record = BillingRecord.objects.get(subscription=self.production.subscription)
+            self.assertEqual(record.reserved_plan["credits_per_purchase"], 250_000)
+
+    @patch("apps.billing.control_api._paystack")
+    def test_flex_bundle_checkout_rejects_bad_or_incomplete_quotes_without_charging(self, provider):
+        from apps.billing.views import _plan_catalog
+
+        plan = _plan_catalog()["flex"]
+        quote = {
+            "plan_code": "flex", "flex_bundles": 10,
+            "expected_plan_amount_minor": 10 * plan["amount_minor"],
+            "expected_plan_currency": plan["currency"],
+            "expected_flex_credits": 10 * plan["credits_per_purchase"],
+        }
+        for payload, status_code in (
+            ({**quote, "flex_bundles": 0}, 400),
+            ({**quote, "flex_bundles": 21}, 400),
+            ({**quote, "flex_bundles": 1.5}, 400),
+            ({**quote, "plan_code": "team"}, 400),
+            ({key: value for key, value in quote.items() if key != "expected_flex_credits"}, 400),
+            ({**quote, "expected_plan_amount_minor": plan["amount_minor"]}, 409),
+            ({**quote, "expected_flex_credits": plan["credits_per_purchase"]}, 409),
+            ({**quote, "expected_plan_currency": "USD"}, 409),
+        ):
+            with self.subTest(payload=payload):
+                response = self.client.post(
+                    self.url("billing/flex-checkout/"), payload, format="json",
+                )
+                self.assertEqual(response.status_code, status_code, response.data)
+                self.assertFalse(BillingRecord.objects.exists())
+        self.assertEqual(
+            self.client.post(self.url("billing/checkout/"), quote, format="json").status_code, 400,
+        )
+        self.assertFalse(BillingRecord.objects.exists())
+        provider.assert_not_called()
+
     def as_user(self, user):
         _, token = ControlToken.issue(
             user=user,
@@ -98,7 +395,50 @@ class DashboardResourceContractTests(TestCase):
     def url(self, suffix, project=None):
         return f"/control/v1/projects/{project or self.production.pk}/{suffix}"
 
+    @override_settings(HOOKSTRIDE_FREE_ACTIVE_SOURCE_LIMIT=1,
+                       HOOKSTRIDE_FREE_ACTIVE_ROUTE_LIMIT=1)
+    def test_source_and_route_capacity_are_independent_and_project_scoped(self):
+        sources = self.url("incoming/sources/")
+        routes = self.url("incoming/routes/")
+        payload = {"name": "Custom", "provider": "custom", "routing": "rules"}
+        first = self.client.post(sources, payload, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(self.client.get(sources).data["capacity"], {"active": 1, "limit": 1})
+        self.assertEqual(self.client.post(sources, payload, format="json").status_code, 403)
+        stripe = self.client.post(
+            sources, {**payload, "name": "Stripe", "provider": "stripe"}, format="json",
+        )
+        self.assertEqual(stripe.status_code, 201, stripe.data)
+        secret_url = self.url(f"incoming/sources/{stripe.data['id']}/secret/")
+        self.assertEqual(self.client.post(
+            secret_url, {"signing_secret": "whsec_test"}, format="json",
+        ).status_code, 403)
+        self.assertFalse(IncomingSource.objects.get(pk=stripe.data["id"]).is_active)
+        route = {
+            "source": first.data["id"], "endpoint": str(self.endpoint.pk), "event_pattern": "*",
+        }
+        self.assertEqual(self.client.post(routes, route, format="json").status_code, 201)
+        self.assertEqual(self.client.get(routes).data["capacity"], {"active": 1, "limit": 1})
+        self.assertEqual(self.client.post(
+            routes, {**route, "event_pattern": "order.created"}, format="json",
+        ).status_code, 403)
+        self.assertEqual(self.client.post(
+            self.url("incoming/sources/", self.staging.pk), payload, format="json",
+        ).status_code, 201)
+
+    @override_settings(HOOKSTRIDE_FREE_ACTIVE_SOURCE_LIMIT=2,
+                       HOOKSTRIDE_FREE_ACTIVE_ROUTE_LIMIT=0)
+    def test_default_route_capacity_rejection_does_not_create_source(self):
+        result = self.client.post(self.url("incoming/sources/"), {
+            "name": "Atomic", "provider": "custom", "routing": "rules",
+            "default_destination": str(self.endpoint.pk),
+        }, format="json")
+        self.assertEqual(result.status_code, 403, result.data)
+        self.assertFalse(IncomingSource.objects.filter(project=self.production).exists())
+        self.assertFalse(EventRoute.objects.filter(source__project=self.production).exists())
+
     def test_workspace_team_permissions_and_invitation_lifecycle(self):
+        grant_test_team(self.account, self.production)
         team_url = f"/control/v1/workspaces/{self.account.pk}/team/"
         response = self.client.get(team_url)
         self.assertEqual(response.status_code, 200, response.data)
@@ -187,7 +527,7 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(record.subscription.project, self.production)
         arguments = provider.call_args.kwargs["payload"]
         self.assertIn(str(self.production.pk), arguments["callback_url"])
-        self.assertEqual(arguments["amount"], "9900")
+        self.assertEqual(arguments["amount"], "19900")
         self.assertEqual(
             self.client.get(self.url("billing/", project=self.foreign.pk)).status_code,
             404,
@@ -202,6 +542,42 @@ class DashboardResourceContractTests(TestCase):
             ).status_code,
             404,
         )
+
+    @patch("apps.billing.control_api._paystack")
+    def test_plan_checkout_validates_displayed_quote_before_reserving_payment(self, provider):
+        overview = self.client.get(self.url("billing/"))
+        self.assertEqual(overview.status_code, 200, overview.data)
+        self.assertIs(overview.data["plan_quote_verification"], True)
+        for quote in (
+            {"expected_plan_amount_minor": 9900, "expected_plan_currency": "GHS"},
+            {"expected_plan_amount_minor": 19900, "expected_plan_currency": "USD"},
+            {"expected_plan_amount_minor": 19900},
+            {"expected_plan_currency": "GHS"},
+        ):
+            with self.subTest(quote=quote):
+                response = self.client.post(
+                    self.url("billing/checkout/"), {"plan_code": "team", **quote},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 409, response.data)
+                self.assertFalse(BillingRecord.objects.exists())
+                provider.assert_not_called()
+        provider.return_value = {
+            "authorization_url": "https://checkout.paystack.com/example-session",
+        }
+        response = self.client.post(
+            self.url("billing/checkout/"),
+            {
+                "plan_code": "team",
+                "expected_plan_amount_minor": 19900,
+                "expected_plan_currency": "GHS",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        provider.assert_called_once()
+        self.assertEqual(provider.call_args.kwargs["payload"]["amount"], "19900")
+        self.assertEqual(BillingRecord.objects.count(), 1)
 
     @patch("apps.billing.control_api._reconcile_verified_payment")
     def test_staging_and_production_payment_references_never_overlap(self, reconcile):
@@ -304,6 +680,47 @@ class DashboardResourceContractTests(TestCase):
         )
         self.assertEqual(
             resolve_destinations(source, "invoice.failed", {}, ""), set()
+        )
+
+    @override_settings(HOOKSTRIDE_FREE_REFERENCE_BINDING_LIMIT=1,
+                       HOOKSTRIDE_FREE_REGISTRATION_KEY_LIMIT=1)
+    def test_reference_caps_preserve_retries_and_expired_or_revoked_slots(self):
+        from apps.ingress.models import ReferenceRegistrationKey
+        source = IncomingSource.objects.create(
+            project=self.production, name="Ref", provider="custom",
+            routing="reference", reference_path="data.reference", signing_secret="fixture-secret",
+        )
+        bindings = self.url("incoming/bindings/")
+        keys = self.url("incoming/registration-keys/")
+        binding = {
+            "source": str(source.pk), "endpoint": str(self.endpoint.pk), "reference": "order-1",
+        }
+        self.assertEqual(self.client.post(bindings, binding, format="json").status_code, 201)
+        self.assertEqual(self.client.post(bindings, binding, format="json").status_code, 200)
+        denied = self.client.post(bindings, {**binding, "reference": "order-2"}, format="json")
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(self.client.get(bindings).data["capacity"], {"active": 1, "limit": 1})
+        payload = {
+            "source": str(source.pk), "endpoint": str(self.endpoint.pk),
+            "name": "app", "expires_days": 7,
+        }
+        first = self.client.post(keys, payload, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(self.client.post(keys, payload, format="json").status_code, 403)
+        self.assertEqual(self.client.get(keys).data["capacity"], {"active": 1, "limit": 1})
+        ReferenceRegistrationKey.objects.filter(pk=first.data["id"]).update(
+            expires_at=timezone.now() - timedelta(seconds=1),
+        )
+        second = self.client.post(keys, payload, format="json")
+        self.assertEqual(second.status_code, 201, second.data)
+        revoke = self.client.post(
+            self.url(f"incoming/registration-keys/{second.data['id']}/revoke/"), {}, format="json",
+        )
+        self.assertEqual(revoke.status_code, 200)
+        self.assertEqual(self.client.get(keys).data["capacity"], {"active": 0, "limit": 1})
+        self.assertEqual(
+            self.client.get(self.url("incoming/bindings/", self.staging.pk)).data["capacity"],
+            {"active": 0, "limit": 1},
         )
 
     def test_incoming_source_route_bindings_and_project_permissions(self):

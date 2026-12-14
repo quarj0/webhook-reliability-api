@@ -1,4 +1,5 @@
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
+from rest_framework.exceptions import PermissionDenied
 
 from apps.webhooks.models import Account, APIKey, Project
 
@@ -23,7 +24,10 @@ class Command(BaseCommand):
             slug=options["project_slug"],
             defaults={"name": options["project_name"]},
         )
-        api_key, raw_key = APIKey.issue(project=project, name=options["key_name"])
+        try:
+            api_key, raw_key = APIKey.issue(project=project, name=options["key_name"])
+        except PermissionDenied as exc:
+            raise CommandError(str(exc.detail["detail"])) from exc
 
         account_status = "created" if account_created else "reused"
         project_status = "created" if project_created else "reused"
