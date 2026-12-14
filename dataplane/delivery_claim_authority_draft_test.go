@@ -278,6 +278,15 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	if !compatible.projectWorkerReady(ctx, projects, false) {
 		t.Fatal("restricted worker rejected by project startup schema check")
 	}
+	if err := compatible.checkDeliveryAuthority(ctx, nil, true); err != nil {
+		t.Fatalf("commissioned idle fleet was not admitted: %v", err)
+	}
+	if err := (postgresStore{unpinned}).checkDeliveryAuthority(ctx, nil, true); err == nil {
+		t.Fatal("unpinned login admitted to idle fleet")
+	}
+	if got, err := compatible.discoverDeliveryPage(ctx, "", 10, true); err != nil || !slices.Equal(got, projects) {
+		t.Fatalf("ready fleet did not select due work: %v, %v", got, err)
+	}
 	// A second independently commissioned project becomes discoverable without
 	// changing a process environment variable. The unrelated spare stays out.
 	extra := seedTenant(t, ctx, admin, 10)
@@ -286,6 +295,9 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	exec("UPDATE hookstride_data.projects SET config_expires_at=now()+interval '5 minutes' WHERE id=$1", extra.project)
 	wantFleet := []string{tenant.project, extra.project}
 	slices.Sort(wantFleet)
+	if got, err := compatible.discoverDeliveryPage(ctx, "", 10, true); err != nil || !slices.Equal(got, projects) {
+		t.Fatalf("ready discovery included idle project: %v, %v", got, err)
+	}
 	firstPage, err := compatible.discoverCommissionedDeliveryProjects(ctx, "", 1)
 	if err != nil || !slices.Equal(firstPage, wantFleet[:1]) {
 		t.Fatalf("first fleet page: %v, %v", firstPage, err)
@@ -303,6 +315,9 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		}
 	}
 	exec("ALTER TABLE hookstride_data.delivery_attempts DISABLE TRIGGER attempt_delivery_login")
+	if err := compatible.checkDeliveryAuthority(ctx, nil, true); err == nil {
+		t.Fatal("idle fleet accepted a disabled claim guard")
+	}
 	if _, err := compatible.discoverCommissionedDeliveryProjects(ctx, "", 10); err == nil {
 		t.Fatal("fleet discovery accepted a disabled claim guard")
 	}

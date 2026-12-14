@@ -15,6 +15,10 @@ const maxCommissionedDiscoveryPage = 500
 // transactional claim fence; a project can be revoked after this read.
 // Deliberately not wired into startup until fleet commissioning is ready.
 func (s postgresStore) discoverCommissionedDeliveryProjects(ctx context.Context, after string, limit int) ([]string, error) {
+	return s.discoverDeliveryPage(ctx, after, limit, false)
+}
+
+func (s postgresStore) discoverDeliveryPage(ctx context.Context, after string, limit int, dueOnly bool) ([]string, error) {
 	if limit < 1 || limit > maxCommissionedDiscoveryPage || (after != "" && !uuidPattern.MatchString(after)) {
 		return nil, errors.New("invalid commissioned delivery discovery page")
 	}
@@ -28,7 +32,11 @@ func (s postgresStore) discoverCommissionedDeliveryProjects(ctx context.Context,
 		  AND p.delivery_authority_epoch::text = current_setting('hookstride.delivery_epoch', true)
 		  AND p.delivery_authority_login = session_user::regrole::oid
 		  AND current_user = session_user
-		ORDER BY p.id LIMIT $2`, after, limit)
+		AND (NOT $3::boolean OR EXISTS (
+		      SELECT 1 FROM hookstride_data.delivery_outbox o
+		      WHERE o.scope_project=p.id AND o.available_at <= statement_timestamp()
+		  ))
+		ORDER BY p.id LIMIT $2`, after, limit, dueOnly)
 	if err != nil {
 		return nil, err
 	}
