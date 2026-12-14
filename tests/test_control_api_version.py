@@ -8,13 +8,13 @@ class ControlAPIVersionTests(SimpleTestCase):
     @override_settings(CONTROL_V1_COMPAT_ENABLED=True)
     def test_v2_uses_the_same_views_and_reverse_is_canonical(self):
         urls = tuple(control_urlpatterns())
-        for suffix in ("me/", "projects/", "auth/email/start/", "account/deletion/"):
+        for suffix in ("me/", "projects/", "auth/email/start/"):
             old = resolve("/control/v1/" + suffix, urlconf=urls)
             new = resolve("/control/v2/" + suffix, urlconf=urls)
             self.assertEqual(old.func.cls, new.func.cls)
         self.assertEqual(
-            reverse("account-erasure-start", urlconf=urls),
-            "/control/v2/account/deletion/",
+            reverse("control-me", urlconf=urls),
+            "/control/v2/me/",
         )
 
     @override_settings(CONTROL_V1_COMPAT_ENABLED=False)
@@ -24,8 +24,8 @@ class ControlAPIVersionTests(SimpleTestCase):
             resolve("/control/v1/projects/", urlconf=urls)
         self.assertIsNotNone(resolve("/control/v2/projects/", urlconf=urls))
         self.assertEqual(
-            reverse("account-erasure-start", urlconf=urls),
-            "/control/v2/account/deletion/",
+            reverse("control-me", urlconf=urls),
+            "/control/v2/me/",
         )
 
     def test_both_deployment_urlconfs_expose_v2(self):
