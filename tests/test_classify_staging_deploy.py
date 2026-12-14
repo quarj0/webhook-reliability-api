@@ -186,3 +186,45 @@ def test_general_ci_ignores_only_cancelled_duplicate_runs():
         classifier.general_ci_result(
             {"workflow_runs": [{**passed, "head_sha": "b" * 40}]}, sha,
         )
+
+
+def test_enabling_staging_deployment_validates_current_runtime(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        return subprocess.run(
+            ("git", *args), check=True, capture_output=True,
+        ).stdout.strip().decode()
+
+    git("init", "-b", "backend-dev")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    workflow = Path(classifier.STAGING_WORKFLOW.decode("ascii"))
+    workflow.parent.mkdir(parents=True)
+
+    def commit(text):
+        workflow.write_text(text)
+        git("add", ".")
+        git("commit", "-m", "staging policy fixture")
+        return git("rev-parse", "HEAD")
+
+    disabled = "jobs:\n  deploy-staging:\n    env:\n"
+    enabled = disabled + classifier.AUTO_DEPLOY_MARKER.decode("ascii") + "\n"
+    a = commit(disabled)
+    b = commit(enabled)
+    c = commit(enabled + "# ordinary tooling edit\n")
+    d = commit(disabled + "# disabled again\n")
+
+    def classify_push(before, after):
+        git("checkout", "--detach", after)
+        event = {"before": before, "after": after, "ref": classifier.REF, "forced": False}
+        return classifier.classify_push(event, after, classifier.REF)
+
+    assert classify_push(a, b) == "runtime"
+    assert classify_push(b, c) == "tooling"
+    assert classify_push(c, d) == "tooling"
+    git("checkout", "--detach", a)
+    assert classifier.deployment_candidate(a, b) == "superseded"
+    git("checkout", "--detach", b)
+    assert classifier.deployment_candidate(b, c) == "current"
+    assert classifier.deployment_candidate(b, d) == "superseded"
