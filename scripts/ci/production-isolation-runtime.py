@@ -438,6 +438,22 @@ def main():
                     statement,
                 )
 
+            # Prove that the verifier still rejects a changed allowlist on the
+            # real restored PostgreSQL schema, then restore the exact policy.
+            target_sql(
+                "ALTER TABLE public.alerts_projectalertchannel "
+                "DROP CONSTRAINT alert_channel_kind_valid, "
+                "ADD CONSTRAINT alert_channel_kind_valid CHECK (kind IN "
+                "('email','webhook','slack','discord','teams','pagerduty','extra'))"
+            )
+            assert docker("exec", migration, *check_command, "compare", check=False).returncode != 0
+            target_sql(
+                "ALTER TABLE public.alerts_projectalertchannel "
+                "DROP CONSTRAINT alert_channel_kind_valid, "
+                "ADD CONSTRAINT alert_channel_kind_valid CHECK (kind IN "
+                "('email','webhook','slack','discord','teams','pagerduty'))"
+            )
+            assert docker("exec", migration, *check_command, "compare").returncode == 0
             target_sql("UPDATE public.webhooks_usagemonthly SET events_ingested=8")
             assert docker("exec", migration, *check_command, "compare", check=False).returncode != 0
             target_sql("UPDATE public.webhooks_usagemonthly SET events_ingested=7")
