@@ -120,7 +120,7 @@ class ConsoleOnboardingTests(TestCase):
             {"project_id": str(project.id), "name": "Staging"},
         )
         self.assertContains(
-            response, "Free workspaces can have one active project.", status_code=403,
+            response, "Free workspaces can have one project.", status_code=403,
         )
         self.assertEqual(Project.objects.count(), 1)
 

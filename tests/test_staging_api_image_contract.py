@@ -43,7 +43,9 @@ def test_staging_readiness_requires_proxy_https_and_dependencies(client, monkeyp
     headers = {"HTTP_HOST": HOST, "HTTP_X_FORWARDED_PROTO": "https"}
     result = client.get("/ready/", **headers)
     assert result.status_code == 200
-    assert result.json() == {"status": "ready", "checks": {"database": True, "cache": True}}
+    assert result.json()["status"] == "ready"
+    assert result.json()["checks"] == {"database": True, "cache": True}
+    assert result.json()["database_probe"]["mode"] == "live"
 
     from django.core.cache import cache
     from django.db import connection
@@ -55,10 +57,12 @@ def test_staging_readiness_requires_proxy_https_and_dependencies(client, monkeyp
         patch.setattr(connection, "cursor", offline)
         result = client.get("/ready/", **headers)
     assert result.status_code == 503
-    assert result.json() == {"status": "not_ready", "checks": {"database": False, "cache": True}}
+    assert result.json()["status"] == "not_ready"
+    assert result.json()["checks"] == {"database": False, "cache": True}
 
     with monkeypatch.context() as patch:
         patch.setattr(cache, "get", lambda *_args, **_kwargs: None)
         result = client.get("/ready/", **headers)
     assert result.status_code == 503
-    assert result.json() == {"status": "not_ready", "checks": {"database": True, "cache": False}}
+    assert result.json()["status"] == "not_ready"
+    assert result.json()["checks"] == {"database": True, "cache": False}
