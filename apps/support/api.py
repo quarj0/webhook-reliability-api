@@ -46,7 +46,7 @@ from .diagnostics import (
 )
 from .followups import contextual_answer, followup_kind
 from .intents import canned_answer, usage_policy_answer
-from .knowledge import retrieve
+from .knowledge import PROVIDERS, STORE, direct_reviewed_reply, retrieve, reviewed_reply
 from .lifecycle import conflicting_handover, lock_staff_ticket
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .policy import (
@@ -501,7 +501,14 @@ class SupportChatView(APIView):
             )
         ]
         if followup and not intent and not friendly and not safe_diagnostics:
-            friendly, source_list = contextual_answer(followup, previous)
+            friendly, source_list = contextual_answer(followup, previous, question)
+        if not friendly and not followup and not intent and source_list:
+            # Answer broad onboarding questions without paying for generation.
+            # Keep conversational follow-ups in the context-aware path.
+            guide = direct_reviewed_reply(source_list, question)
+            if guide and (not previous or source_list[0]["title"] in (STORE, PROVIDERS)):
+                friendly = guide
+                source_list = source_list[:1]
         SupportMessage.objects.create(
             conversation=conv, role=SupportMessage.Role.USER, content=question
         )
@@ -534,18 +541,31 @@ class SupportChatView(APIView):
                 else:
                     # Never forward model deltas as they arrive. A bad answer
                     # cannot be retracted after a streamed token is disclosed.
-                    for kind, value in stream_answer(
-                        messages=message_list,
-                        references=source_list,
-                        project_status=project_status,
-                        mode="summary" if summary_mode else "support",
-                    ):
-                        if kind == "usage":
-                            usage = value
-                        elif kind == "delta" and isinstance(value, str):
-                            answer.append(value)
-                    generated = "".join(answer).strip()
-                    result = generated if is_safe_answer(generated) else PRIVATE_REPLY
+                    try:
+                        for kind, value in stream_answer(
+                            messages=message_list,
+                            references=source_list,
+                            project_status=project_status,
+                            mode="summary" if summary_mode else "support",
+                        ):
+                            if kind == "usage":
+                                usage = value
+                            elif kind == "delta" and isinstance(value, str):
+                                answer.append(value)
+                        generated = "".join(answer).strip()
+                    except (httpx.HTTPError, ValueError, RuntimeError):
+                        logger.warning("Support provider interrupted (no content logged)")
+                        guide = reviewed_reply(source_list)
+                        result = (
+                            "I couldn't finish a tailored answer. Here is general guidance:\n\n"
+                            + guide if guide else
+                            "I couldn't finish that answer. Try again or choose "
+                            "**Talk to a human** to share this conversation."
+                        )
+                    else:
+                        result = generated if is_safe_answer(generated) else (
+                            reviewed_reply(source_list) or PRIVATE_REPLY
+                        )
                 if not is_safe_answer(result):
                     result, ui_action = PRIVATE_REPLY, None
                 with transaction.atomic():
@@ -612,6 +632,7 @@ class TicketInput(serializers.Serializer):
     project_id = serializers.UUIDField(required=False)
     conversation = serializers.CharField(required=False, max_length=500)
     website = serializers.CharField(required=False, allow_blank=True)
+    guest_portal = serializers.BooleanField(required=False, default=False)
 
     def validate_subject(self, value):
         return safe_text(value)
@@ -630,6 +651,7 @@ class SupportTicketView(APIView):
         form.is_valid(raise_exception=True)
         data = form.validated_data
         bucket(request, purpose="tickets", limit=8 if request.user.is_authenticated else 2)
+        wants_guest = data["guest_portal"] and not request.user.is_authenticated
         # Honeypot responses never create tickets or send mail.
         if data.get("website"):
             return Response({"detail": "Request received."}, status=202)
@@ -686,12 +708,24 @@ class SupportTicketView(APIView):
                     else SupportTicket.Priority.NORMAL
                 ),
             )
+            confirmation = (
+                "We received your request. Reference: " + ticket.reference
+                + "\nOur team will review it. Please do not share secret credentials."
+            )
+            if wants_guest:
+                from .guest_credentials import email_binding
+                from .models import SupportGuestAccess
+
+                SupportGuestAccess.objects.create(ticket=ticket, email_digest=email_binding(email))
+                origin = (settings.HOOKSTRIDE_FRONTEND_ORIGIN or "https://hookstride.com").rstrip("/")
+                confirmation += (
+                    "\n\nTo open your ticket, verify your email at "
+                    f"{origin}/support/ticket?guest_ticket={ticket.pk}"
+                )
             # The DB outbox survives broker or Resend failures.
             new_notification(
-                ticket, "confirmation", email,
-                "Hookstride support " + ticket.reference,
-                "We received your request. Reference: " + ticket.reference
-                + "\nOur team will review it. Please do not share secret credentials.",
+                ticket, "confirmation", email, "Hookstride support " + ticket.reference,
+                confirmation,
             )
             if settings.SUPPORT_NOTIFICATION_EMAIL:
                 new_notification(
@@ -704,7 +738,8 @@ class SupportTicketView(APIView):
             transaction.on_commit(enqueue_notifications)
         result = Response(
             {"reference": ticket.reference, "status": ticket.status,
-             **({"ticket_id": str(ticket.pk), "in_app": True} if ticket.in_app else {})},
+             **({"ticket_id": str(ticket.pk), "in_app": True} if ticket.in_app else {}),
+             **({"guest_ticket_id": str(ticket.pk)} if wants_guest else {})},
             status=status.HTTP_201_CREATED,
         )
         result["Cache-Control"] = "no-store"

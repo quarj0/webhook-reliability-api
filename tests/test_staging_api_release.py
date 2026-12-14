@@ -2,7 +2,6 @@ from copy import deepcopy
 from unittest.mock import patch
 
 import pytest
-
 from scripts.staging_api_release import (
     COMMAND,
     HOST,
