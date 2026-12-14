@@ -48,7 +48,9 @@ def stage_legacy_outbound_receipts(target, *, workspace_id, project_ids, epoch, 
                        (project_id, scope, idempotency_key, fingerprint, result, expires_at)
                        VALUES (%s, %s, %s, %s, %s, %s)
                        ON CONFLICT (project_id, scope, idempotency_key) DO UPDATE SET
-                           expires_at = GREATEST(acceptance_receipts.expires_at, EXCLUDED.expires_at)
+                           expires_at = GREATEST(
+                               acceptance_receipts.expires_at, EXCLUDED.expires_at
+                           )
                        WHERE acceptance_receipts.fingerprint = EXCLUDED.fingerprint
                          AND acceptance_receipts.result = EXCLUDED.result""",
                     (project_id, "legacy:" + key_digest, str(destination_id),
