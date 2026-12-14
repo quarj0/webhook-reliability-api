@@ -5,7 +5,6 @@ substitute for actionlint, protected branches, and independent review.
 """
 
 import json
-import os
 import re
 from pathlib import Path
 
@@ -121,34 +120,37 @@ def validate(workflows, config):
         errors.append("Monitor must not run on unrelated primary CI edits")
     if "npm audit --audit-level=high" not in workflows["reliability-monitor-ci.yml"]:
         errors.append("Monitor dependency audit is missing")
-    if config["production"] or os.environ.get("GITHUB_REF") == "refs/heads/main":
-        docker = job(ci, "docker")
-        if "Require successful release validation before building" not in docker or any(
-            marker not in docker
-            for marker in (
-                "needs.test.outputs.backend_required",
-                "needs.frontend.result",
-                "needs.cross-stack.result",
-                "needs.dependency-audit.result",
-                "Required production validation was skipped or unsuccessful",
-            )
-        ):
-            errors.append("Production fail-closed gate missing")
-        audit_events = section(workflows["dependency-security-audit.yml"], "on")
-        branches = re.search(r"(?m)^    branches: (.+)$", audit_events)
-        if "push" in events(workflows["dependency-security-audit.yml"]) and (
-            not branches
-            or any(
-                x.strip().strip("'\"") in ("main", "*", "**")
-                for x in branches[1].strip("[]").split(",")
-            )
-        ):
-            errors.append("Production dependency audit is triggered twice")
-        if "uses: ./.github/workflows/dependency-security-audit.yml" not in job(
-            ci, "dependency-audit"
-        ):
-            errors.append("Production dependency audit is not called")
+    docker = job(ci, "docker")
+    if "Require successful release validation before building" not in docker or any(
+        marker not in docker
+        for marker in (
+            "needs.test.outputs.backend_required",
+            "needs.frontend.result",
+            "needs.cross-stack.result",
+            "needs.dependency-audit.result",
+            "Required production validation was skipped or unsuccessful",
+        )
+    ):
+        errors.append("Production fail-closed gate missing")
+    audit_events = section(workflows["dependency-security-audit.yml"], "on")
+    branches = re.search(r"(?m)^    branches: (.+)$", audit_events)
+    if "push" in events(workflows["dependency-security-audit.yml"]) and (
+        not branches
+        or any(
+            x.strip().strip("'\"") in ("main", "*", "**")
+            for x in branches[1].strip("[]").split(",")
+        )
+    ):
+        errors.append("Production dependency audit is triggered twice")
+    if "uses: ./.github/workflows/dependency-security-audit.yml" not in job(
+        ci, "dependency-audit"
+    ):
+        errors.append("Production dependency audit is not called")
+    if not re.search(r"(?m)^    needs: \[.*\bdependency-audit\b.*\]$", docker):
+        errors.append("Production image build must depend on the dependency audit")
     audit = workflows["dependency-security-audit.yml"]
+    if not {"pull_request", "workflow_call"} <= events(audit):
+        errors.append("Pre-merge and reusable dependency audit triggers are required")
     if any(int(n) > 3 for n in re.findall(r"retention-days: (\d+)", audit)):
         errors.append("Diagnostic dependency audit artifacts exceed three days")
     return errors

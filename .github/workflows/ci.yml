@@ -22,6 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
+      backend_required: ${{ steps.scope.outputs.backend_required }}
       frontend_required: ${{ steps.scope.outputs.frontend_required }}
       integration_required: ${{ steps.scope.outputs.integration_required }}
       cli_required: ${{ steps.extra_scope.outputs.cli_required }}
@@ -192,13 +193,33 @@ jobs:
     if: ${{ !cancelled() && needs.test.result == 'success' && needs.test.outputs.go_data_plane_required == 'true' }}
     uses: ./.github/workflows/go-reliability-ci.yml
 
+  dependency-audit:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/dependency-security-audit.yml
+
   docker:
     # Production image builds run only after merging into main.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    needs: [test, frontend, cross-stack]
+    needs: [test, frontend, cross-stack, dependency-audit]
     steps:
+      - name: Require successful release validation before building
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          BACKEND_REQUIRED: ${{ needs.test.outputs.backend_required }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          INTEGRATION_RESULT: ${{ needs.cross-stack.result }}
+          AUDIT_RESULT: ${{ needs.dependency-audit.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$TEST_RESULT" != success || "$BACKEND_REQUIRED" != true ||
+                "$FRONTEND_RESULT" != success || "$INTEGRATION_RESULT" != success ||
+                "$AUDIT_RESULT" != success ]]; then
+            echo "::error::Required production validation was skipped or unsuccessful"
+            exit 1
+          fi
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
