@@ -9,7 +9,9 @@ def create_test_project(owner):
     try:
         return Project.objects.get(account_id=membership.account_id, is_active=True)
     except Project.DoesNotExist:
-        return create_project(account_id=membership.account_id, name="Production", slug="production")
+        return create_project(
+            account_id=membership.account_id, name="Production", slug="production",
+        )
 
 
 def grant_test_team(account, project=None):
