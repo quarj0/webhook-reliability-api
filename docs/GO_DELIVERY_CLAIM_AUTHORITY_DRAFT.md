@@ -2,7 +2,15 @@
 
 This draft is a **disposable PostgreSQL test**, not a staging or production
 migration. Normal schema initialization does not read the draft SQL. The project worker can opt into startup validation with
-HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY=1. It verifies the authenticated
+HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY=1 and a positive decimal
+HOOKSTRIDE_GO_DELIVERY_AUTHORITY_EPOCH. Select projects with the same
+commissioned epoch in one pool. Each transfer increments that epoch, even
+when returning to a previous compatible login. Start a fresh worker pinned
+to the new epoch after draining. Never reuse an old environment during
+rollback. A reconnect retains the process epoch. This is a freshness check
+for stale processes, not a credential or a substitute for separate logins.
+Require direct PostgreSQL connections that preserve startup parameters.
+The worker verifies the authenticated
 login, all selected active projects, unexpired configuration and ten
 enabled triggers. A missing schema fails closed. Leave this disabled on
 deployed workers. The startup check cannot replace database enforcement.

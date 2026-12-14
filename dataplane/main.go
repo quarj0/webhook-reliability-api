@@ -195,11 +195,23 @@ func main() {
 }
 
 func openPool(ctx context.Context, dsn string, max int32) *pgxpool.Pool {
+	return openPoolWithEpoch(ctx, dsn, max, "")
+}
+
+func openPoolWithEpoch(ctx context.Context, dsn string, max int32, epoch string) *pgxpool.Pool {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		log.Fatal("invalid data-plane database configuration")
 	}
+	return newRuntimePool(ctx, cfg, max, epoch)
+}
+
+func newRuntimePool(ctx context.Context, cfg *pgxpool.Config, max int32, epoch string) *pgxpool.Pool {
 	cfg.MaxConns = max
+	if epoch != "" {
+		// Every replacement connection belongs to the same deployment generation.
+		cfg.ConnConfig.RuntimeParams["hookstride.delivery_epoch"] = epoch
+	}
 	// A successful commit must wait for local PostgreSQL WAL flush.
 	cfg.ConnConfig.RuntimeParams["synchronous_commit"] = "on"
 	if deliveryNotificationsEnabled() {

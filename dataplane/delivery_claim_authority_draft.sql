@@ -33,6 +33,7 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog A
 DECLARE
     claimant oid;
     allowed_login oid;
+    generation bigint;
     target_project uuid;
 BEGIN
     IF TG_TABLE_NAME IN ('destination_delivery','destination_circuits','destination_permits','destination_dispatch_limits') THEN
@@ -68,13 +69,19 @@ BEGIN
     -- A shared row lock serializes the credential check against commissioning.
     -- Higher transaction isolation rejects a row changed since its snapshot.
     SELECT CASE WHEN TG_TABLE_NAME = 'destination_delivery' THEN delivery_publisher_login
-                ELSE delivery_authority_login END INTO STRICT allowed_login
+                ELSE delivery_authority_login END, delivery_authority_epoch
+    INTO STRICT allowed_login, generation
     FROM hookstride_data.projects WHERE id = target_project FOR SHARE;
     IF allowed_login IS NOT NULL THEN
         SELECT oid INTO STRICT claimant FROM pg_roles WHERE rolname = session_user;
         -- The authenticated table owner already controls this schema and may
         -- perform explicit operator maintenance. Do not use current_user in
         -- this SECURITY DEFINER function to authorize a worker.
+        -- The epoch is a freshness check, never a substitute for session_user.
+        IF claimant = allowed_login AND TG_TABLE_NAME <> 'destination_delivery'
+           AND current_setting('hookstride.delivery_epoch', true) IS DISTINCT FROM generation::text THEN
+            RAISE insufficient_privilege USING MESSAGE = 'Stale delivery worker generation';
+        END IF;
         IF allowed_login <> claimant AND claimant <> (
             SELECT relowner FROM pg_class
             WHERE oid = 'hookstride_data.delivery_outbox'::regclass

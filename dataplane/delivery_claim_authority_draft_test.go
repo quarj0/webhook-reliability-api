@@ -85,6 +85,22 @@ func claimFixtureRole(t *testing.T, ctx context.Context, admin *pgxpool.Pool, na
 	return p
 }
 
+func TestDeliveryWorkerEpoch(t *testing.T) {
+	for _, tc := range []struct{ mode, epoch string }{
+		{"1", ""}, {"1", "0"}, {"1", "-1"}, {"1", "01"}, {"1", "+1"},
+		{"1", "9223372036854775808"}, {"0", "1"}, {"bad", ""},
+	} {
+		if _, err := deliveryWorkerEpoch(tc.mode, tc.epoch); err == nil {
+			t.Fatalf("accepted invalid generation settings: %v", tc)
+		}
+	}
+	for _, tc := range []struct{ mode, epoch string }{{"", ""}, {"0", ""}, {"1", "3"}} {
+		if got, err := deliveryWorkerEpoch(tc.mode, tc.epoch); err != nil || got != tc.epoch {
+			t.Fatalf("valid generation rejected: %v", tc)
+		}
+	}
+}
+
 func claimAuthoritySQLState(err error, expected string) bool {
 	var pgerr *pgconn.PgError
 	return errors.As(err, &pgerr) && pgerr.Code == expected
@@ -131,9 +147,16 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 	suffix := strings.ReplaceAll(tenant.project, "-", "")
 	oldName, newName := "claim_legacy_"+suffix, "claim_v2_"+suffix
 	legacy := postgresStore{claimFixtureRole(t, ctx, admin, oldName, false)}
-	compatible := postgresStore{claimFixtureRole(t, ctx, admin, newName, false)}
+	workerAt := func(login *pgxpool.Pool, epoch string) postgresStore {
+		t.Helper()
+		pool := newRuntimePool(ctx, login.Config(), 2, epoch)
+		t.Cleanup(pool.Close)
+		return postgresStore{pool}
+	}
+	unpinned := claimFixtureRole(t, ctx, admin, newName, false)
+	compatible := workerAt(unpinned, "1")
 	rollbackName := "claim_previous_" + suffix
-	previous := postgresStore{claimFixtureRole(t, ctx, admin, rollbackName, false)}
+	previous := workerAt(claimFixtureRole(t, ctx, admin, rollbackName, false), "2")
 	exec("INSERT INTO hookstride_data.compatible_delivery_logins SELECT oid FROM pg_roles WHERE rolname IN ($1, $2)", newName, rollbackName)
 	publisherName := "config_" + suffix
 	publisher := claimFixtureRole(t, ctx, admin, publisherName, true)
@@ -361,6 +384,22 @@ func TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2(t *testing.T) {
 		t.Fatalf("worker unexpectedly has recovery notice access: %v", err)
 	}
 	signedID := seedDelivery(t, ctx, postgresStore{admin}, tenant)
+	for _, staleWorker := range []postgresStore{compatible, {unpinned}} {
+		staleWorker.db.Reset()
+		if staleWorker.requireDeliveryAuthority(ctx, projects) == nil {
+			t.Fatal("stale generation passed startup after login reuse")
+		}
+		if got, err := staleWorker.claimDelivery(ctx, managed, deliveryLease); got != nil || !claimAuthoritySQLState(err, "42501") {
+			t.Fatalf("stale generation claimed after login reuse: %v", err)
+		}
+		if _, _, err := pruneCommissionedHistory(ctx, staleWorker.db, tenant.project); !claimAuthoritySQLState(err, "42501") {
+			t.Fatalf("stale generation ran retention after login reuse: %v", err)
+		}
+	}
+	compatible = workerAt(unpinned, "3")
+	if err := compatible.requireDeliveryAuthority(ctx, projects); err != nil {
+		t.Fatal(err)
+	}
 	var calls atomic.Int32
 	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
