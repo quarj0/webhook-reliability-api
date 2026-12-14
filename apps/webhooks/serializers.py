@@ -1,6 +1,10 @@
+from django.db import transaction
+from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+
+from apps.billing.destination_capacity import lock_destination_capacity, require_destination_slot
 
 from .allowances import usage_snapshot
 from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value
@@ -114,6 +118,9 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
 
 
 class EndpointSerializer(serializers.ModelSerializer):
+    auto_replay_enabled = serializers.BooleanField(required=False)
+    auto_replay_available = serializers.SerializerMethodField()
+
     class Meta:
         model = Endpoint
         fields = [
@@ -121,14 +128,61 @@ class EndpointSerializer(serializers.ModelSerializer):
             "name",
             "url",
             "is_active",
+            "auto_replay_enabled",
+            "auto_replay_available",
             "created_at",
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
+    def get_auto_replay_available(self, obj: Endpoint) -> bool:
+        return self._auto_replay_available(obj.project)
+
+    @staticmethod
+    def _auto_replay_available(project):
+        from apps.destinations.auto_replay import eligible_for_auto_replay
+
+        return eligible_for_auto_replay(project)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["auto_replay_enabled"] = data["auto_replay_available"] and data["auto_replay_enabled"]
+        return data
+
+    def _validate_auto_replay(self, project, validated_data):
+        if validated_data.get("auto_replay_enabled") and not self._auto_replay_available(project):
+            raise serializers.ValidationError({
+                "auto_replay_enabled": (
+                    "Automatic replay requires Flex or Team with commissioned Go delivery."
+                ),
+            })
+
     def validate_url(self, value: str) -> str:
         validate_public_webhook_url(value)
         return value
+
+    @transaction.atomic
+    def create(self, validated_data):
+        project = validated_data["project"]
+        self._validate_auto_replay(project, validated_data)
+        if lock_destination_capacity(project) and validated_data.get("is_active", True):
+            require_destination_slot(project)
+        return super().create(validated_data)
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        capacity_enabled = lock_destination_capacity(instance.project)
+        # Always reload under the endpoint lock, even with all limits disabled.
+        # Otherwise a stale status update can restore an old signing secret or URL.
+        current = get_object_or_404(
+            Endpoint.objects.select_for_update(), pk=instance.pk, project_id=instance.project_id
+        )
+        self._validate_auto_replay(current.project, validated_data)
+        if current.auto_replay_enabled and validated_data.get("url", current.url) != current.url:
+            current.rotate_auto_replay_epoch()
+        if capacity_enabled and not current.is_active and validated_data.get("is_active", False):
+            require_destination_slot(current.project)
+        return super().update(current, validated_data)
 
 
 class EndpointCreateSerializer(EndpointSerializer):
