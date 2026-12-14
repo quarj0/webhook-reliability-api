@@ -72,6 +72,7 @@ class DatabaseUrlTests(SimpleTestCase):
         self.assertEqual(
             placeholders - required,
             {
+                "HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED:-1",
                 "WEBHOOK_MAX_ATTEMPTS:-6",
                 "RESEND_API_KEY:-",
                 "AUTH_EMAIL_FROM:-",
