@@ -900,16 +900,21 @@ html[data-theme="dark"] .mfa-theme-control .theme-toggle:hover {
 }
 
 /* Marketing, pricing, help pages, documentation links and public footer. */
+html[data-theme="dark"] .public-site {
   background: #101b27;
   color: #d0e0e5;
 }
+html[data-theme="dark"] .public-site .site-header {
   background: rgba(22, 37, 51, 0.97);
   border-color: #354958;
 }
+html[data-theme="dark"] .public-site :is(.site-nav a, .login-link) {
   color: #c2d3dc;
 }
+html[data-theme="dark"] .public-site :is(.site-nav a, .login-link):hover {
   color: #ff9169;
 }
+html[data-theme="dark"] .public-site :is(.hero, .page-hero, .contact-hero) {
   background:
     radial-gradient(
       circle at 85% 40%,
@@ -919,6 +924,7 @@ html[data-theme="dark"] .mfa-theme-control .theme-toggle:hover {
     linear-gradient(120deg, #152d36, #152431 65%, #242631);
   border-color: #354958;
 }
+html[data-theme="dark"] .public-site :is(.steps-section, .product-intro) {
   background: #132230;
   border-color: #354958;
 }
@@ -976,14 +982,18 @@ html[data-theme="dark"]
   :is(.hero-points, .auth-points, .contact-topic a) {
   color: #78d0bc;
 }
+html[data-theme="dark"] .public-site .button-dark {
   background: #304b5e;
   color: #f2f7f8;
   border-color: #526675;
 }
+html[data-theme="dark"] .public-site .button-outline,
+html[data-theme="dark"] .public-site .explainer-jump a {
   background: #1e3645;
   color: #e3eef1;
   border-color: #537081;
 }
+html[data-theme="dark"] .public-site .contact-form :is(input, select, textarea),
 html[data-theme="dark"]
   .public-site
   .contact-form
@@ -992,13 +1002,17 @@ html[data-theme="dark"]
   color: #eaf5f7;
   border-color: #547080;
 }
+html[data-theme="dark"] .public-site .event-icon,
+html[data-theme="dark"] .public-site .contact-topic-icon {
   background: #273e49;
   border-color: #466274;
   color: #85d6c3;
 }
+html[data-theme="dark"] .public-site .explainer-table th {
   background: #25434a;
   color: #e8f4ef;
 }
+html[data-theme="dark"] .public-site .explainer-section code {
   background: #273d48;
   color: #a6e2d0;
 }
@@ -1120,9 +1134,11 @@ html[data-theme="dark"] .console-shell .console-footer {
 }
 
 /* Original CTA and console button contrast should remain readable in dark mode. */
+html[data-theme="dark"] .public-site .cta-section {
   background: #0c1b25;
   color: #e7f0ef;
 }
+html[data-theme="dark"] .public-site .button-light {
   background: #f4f8f7;
   color: #172532;
 }
@@ -1449,8 +1465,10 @@ html[data-theme="dark"]
   ) {
   color: #f3f8fa;
 }
+html[data-theme="dark"] .public-site .explainer-flow small {
   color: #b4d0d5;
 }
+html[data-theme="dark"] .public-site .explainer-list li::before {
   color: #ffa37f;
 }
 html[data-theme="dark"]
@@ -1470,10 +1488,12 @@ html[data-theme="dark"]
   :is(.pricing-footnote a, .text-link, .intro-more a, .contact-alt a) {
   color: #8ae6d1;
 }
+html[data-theme="dark"] .public-site .explainer-note {
   background: #263947;
   border-left-color: #ff9169;
   color: #d3e3e9;
 }
+html[data-theme="dark"] .public-site .explainer-table td {
   border-color: #3b5362;
 }
 html[data-theme="dark"]
@@ -1483,6 +1503,7 @@ html[data-theme="dark"]
   border-color: #486576;
   color: #e9f5f6;
 }
+html[data-theme="dark"] .public-site .preview-event strong {
   color: #f3f9fa;
 }
 html[data-theme="dark"]
@@ -1499,16 +1520,21 @@ html[data-theme="dark"]
   :is(.preview-kicker, .preview-live, .section-intro p, .legal-note, .updated) {
   color: #bed2d9;
 }
+html[data-theme="dark"] .public-site .preview-event .event-icon {
   background: #31514f;
   color: #a7f2d7;
 }
+html[data-theme="dark"] .public-site .pricing-grid .pricing-price {
   color: #f5fafb;
 }
+html[data-theme="dark"] .public-site .pricing-grid .pricing-price small {
   color: #c5d9e1;
 }
+html[data-theme="dark"] .public-site .featured-price {
   background: #25404d;
   border-color: #557787 !important;
 }
+html[data-theme="dark"] .public-site .featured-price :is(h3, .pricing-price) {
   color: #f6fbfc;
 }
 
@@ -1612,6 +1638,7 @@ html[data-theme="dark"]
   color: #adbfca;
   opacity: 1;
 }
+html[data-theme="dark"] .public-site .contact-form label {
   color: #e2f0f3;
 }
 html[data-theme="dark"]
@@ -3327,7 +3354,9 @@ html[data-theme="dark"] .project-create summary { color: var(--teal); }
 html[data-theme="dark"] .billing-project-switch > span { color: var(--muted); }
 
 /* Support page. */
+html[data-theme="dark"] .public-site :is(.contact-hero-grid > div > p, .contact-hero-aside p, .contact-hero-note,
   .contact-topline p, .contact-topic p, .contact-panel > p, .contact-alt) { color: var(--muted); }
+html[data-theme="dark"] .public-site :is(.contact-aside-label, .contact-address, .contact-hero-note > span:first-child,
   .contact-detail-card > a:not(.contact-address)) { color: var(--teal); }
 
 /* The project health line must read as a warning when anything failed. */
@@ -3530,8 +3559,18 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
 }
 .billing-periods { overflow-wrap: anywhere; }
 
+/* Standalone documentation panels should never share touching borders.
+   Grid children already have their own gap, so only direct siblings apply. */
+.docs-app .doc-section > :is(.info-card, .steps, .guide-grid, .auth-grid, .security-grid, .error-table-wrap)
+  + :is(.info-card, .steps, .guide-grid, .auth-grid, .security-grid, .error-table-wrap) {
+  margin-block-start: 16px;
+}
 @media (max-width: 650px) {
   .console-shell .workspace-panels { gap: 14px; }
+  .docs-app .doc-section > :is(.info-card, .steps, .guide-grid, .auth-grid, .security-grid, .error-table-wrap)
+    + :is(.info-card, .steps, .guide-grid, .auth-grid, .security-grid, .error-table-wrap) {
+    margin-block-start: 12px;
+  }
 }
 
 /* Overview renders its cards as siblings across Suspense boundaries, not inside
