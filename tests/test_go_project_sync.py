@@ -1082,3 +1082,74 @@ def test_dashboard_destination_test_uses_go_and_deduplicates_retries(
     assert event.status_code == 200
     assert event.json()["event_type"] == "webhook.test"
     assert event.json()["payload"] == {"source": "destination_setup"}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dashboard_history_during_concurrent_go_writes(
+    staging_project, monkeypatch, settings, request,
+):
+    """Exercise the real Go process and independent Django dashboard session."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv("HOOKSTRIDE_GO_PROJECT_ADMISSION", "1")
+    monkeypatch.setenv("HOOKSTRIDE_GO_AUTH_POOL_MAX_CONNS", "2")
+    monkeypatch.setenv("HOOKSTRIDE_GO_BOUNDED_AUTH_WAIT", "1")
+    go, dsn = request.getfixturevalue("go_intake")
+    project = staging_project()
+    project.monthly_event_quota = 400
+    project.save(update_fields=["monthly_event_quota"])
+    endpoint = Endpoint.objects.create(
+        project=project, name="Load fixture", url="https://example.com/fixture",
+    )
+    _, key = APIKey.issue(project=project, name="Writer")
+    read_token = "whdr_" + "3c" * 32
+    monkeypatch.setenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", read_token)
+    call_command("sync_go_project", project=project.id)
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    settings.GO_DASHBOARD_ORIGIN = str(go.base_url)
+    settings.GO_DASHBOARD_READ_TOKEN = read_token
+    member = get_user_model().objects.create_user(username="load-dashboard")
+    AccountMembership.objects.create(
+        account=project.account, user=member, role=AccountMembership.Role.DEVELOPER,
+    )
+    _, token = ControlToken.issue(
+        user=member, name="Dashboard", expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    control = APIClient()
+    control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    root = f"/control/v1/projects/{project.pk}/"
+    start = threading.Barrier(5)
+
+    def write(stream):
+        start.wait(timeout=5)
+        ids = []
+        for index in range(100):
+            response = go.post(
+                "/api/v1/events/",
+                headers={"Authorization": f"Bearer {key}", "Idempotency-Key": f"{stream}-{index}"},
+                json={"endpoint": str(endpoint.id), "event_type": "load.test", "payload": {}},
+            )
+            assert response.status_code == 201
+            ids.append(response.json()["id"])
+        return ids
+
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        pending = [workers.submit(write, stream) for stream in range(4)]
+        start.wait(timeout=5)
+        samples = []
+        while not all(task.done() for task in pending):
+            for path in ("events/", "delivery-stats/", "delivery-metrics/"):
+                response = control.get(root + path)
+                assert response.status_code == 200
+                if path == "events/":
+                    samples.append(response.json()["count"])
+        ids = [item for task in pending for item in task.result()]
+    assert any(0 < count < 400 for count in samples)
+    assert len(set(ids)) == 400
+    assert control.get(root + "events/").json()["count"] == 400
+    assert control.get(root + "delivery-stats/").json()["events"]["total"] == 400
+    with psycopg.connect(dsn) as db:
+        assert db.execute(
+            """SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=%s""",
+            (project.pk,),
+        ).fetchone() == (400,)
