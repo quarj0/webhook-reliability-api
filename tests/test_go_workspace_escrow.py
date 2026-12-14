@@ -34,8 +34,11 @@ from apps.controlplane.go_paid_pending_publisher import (
     publish_inactive_paid_project_shells,
 )
 from apps.controlplane.models import AccountMembership, ProjectSubscription
+from apps.events.django_admission import freeze_workspace_admission
+from apps.events.legacy_receipts import stage_legacy_outbound_receipts
+from apps.webhooks.acceptance_receipts import payload_digest
 from apps.webhooks.allowances import usage_snapshot
-from apps.webhooks.models import Account, Project, UsageMonthly
+from apps.webhooks.models import AcceptanceReceipt, Account, Endpoint, Event, Project, UsageMonthly
 from apps.webhooks.usage import EventCreditsExhausted, EventQuotaExceeded, consume_event_quota
 
 
@@ -264,6 +267,58 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                     (digest, endpoint, receipt_key, hashlib.sha256(receipt_key.encode()).digest()),
                 ).fetchone()[0]
                 self.assertIsNotNone(result)
+
+    def test_legacy_receipts_are_staged_without_events_or_quota(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires two disposable PostgreSQL databases")
+        with self.target.transaction():
+            target_id = self.target.execute(
+                "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
+            ).fetchone()[0]
+        scope = [self.project.pk, self.sibling.pk]
+        epoch = uuid4()
+        args = {
+            "workspace_id": self.owner.pk, "project_ids": scope,
+            "epoch": epoch, "expected_target_id": target_id,
+        }
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="History", url="https://receiver.example.test/hooks",
+        )
+        old = Event.objects.create(
+            endpoint=endpoint, event_type="test.event", payload={}, idempotency_key="live",
+        )
+        expiry = timezone.now() + timedelta(days=2)
+        AcceptanceReceipt.objects.create(
+            project=self.project, destination_id=endpoint.pk,
+            key_digest=hashlib.sha256(b"archived").hexdigest(),
+            payload_digest=payload_digest("test.event", {}),
+            event_id=uuid4(), event_type="test.event", status="delivered", expires_at=expiry,
+        )
+        with self.assertRaises(GoEscrowConflict):
+            stage_legacy_outbound_receipts(self.target, **args)
+        freeze_workspace_admission(workspace_id=self.owner.pk, project_ids=scope, epoch=epoch)
+        with self.assertRaises(GoEscrowConflict):
+            stage_legacy_outbound_receipts(self.target, **args)
+        Event.objects.filter(pk=old.pk).update(status="delivered")
+        for _ in range(2):
+            stage_legacy_outbound_receipts(self.target, **args)
+        with self.target.transaction():
+            rows = self.target.execute(
+                """SELECT scope, result, expires_at FROM hookstride_data.acceptance_receipts
+                   WHERE project_id = %s ORDER BY scope""",
+                (self.project.pk,),
+            ).fetchall()
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(all(row[0].startswith("legacy:") for row in rows))
+            self.assertIn(expiry, [row[2] for row in rows])
+            self.assertEqual(self.target.execute(
+                "SELECT count(*) FROM hookstride_data.events WHERE project_id = %s",
+                (self.project.pk,),
+            ).fetchone()[0], 0)
+            self.assertEqual(self.target.execute(
+                "SELECT count(*) FROM hookstride_data.monthly_usage WHERE project_id = %s",
+                (self.project.pk,),
+            ).fetchone()[0], 0)
 
     def test_automatic_paid_preparation_is_retryable_without_activation(self):
         if connection.vendor != "postgresql":

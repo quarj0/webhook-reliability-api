@@ -158,6 +158,11 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusUnauthorized, "invalid API key")
 	case errors.Is(err, errDestination):
 		writeError(w, http.StatusBadRequest, "destination is unavailable")
+	case errors.As(err, &pgErr) && pgErr.Code == "HSL09":
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"detail": "This key was previously accepted by the legacy runtime.",
+			"code":   "IDEMPOTENCY_KEY_CONFLICT",
+		})
 	case errors.Is(err, errConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"detail": errConflict.Error(), "code": "IDEMPOTENCY_KEY_CONFLICT",

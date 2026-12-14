@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -70,4 +72,54 @@ func TestSingleSubmissionReturnsRetainedEventAndKeepsCompactReceipt(t *testing.T
 	if err := json.Unmarshal(submit(http.StatusOK), &receipt); err != nil || string(receipt["id"]) != `"`+accepted.ID+`"` || receipt["payload"] != nil {
 		t.Fatalf("pruned event did not return its compact receipt: %v", err)
 	}
+}
+
+
+func TestLegacyAcceptanceReceiptPreventsNewDelivery(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	owner := seedTenant(t, ctx, pool, 10)
+	other := seedTenant(t, ctx, pool, 10)
+	server := httptest.NewServer(api{writes: store, reads: store, publicV2API: true}.routes())
+	defer server.Close()
+	hash := func(key string) string {
+		d := sha256.Sum256([]byte(key))
+		return hex.EncodeToString(d[:])
+	}
+	insert := func(key, endpoint string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.acceptance_receipts
+			(project_id, scope, idempotency_key, fingerprint, result)
+			VALUES ($1, $2, $3, decode(repeat('00', 32), 'hex'), '[]')`,
+			owner.project, "legacy:"+hash(key), endpoint); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("old-single", owner.endpoints[0])
+	insert("fanout:"+hash("old-fanout"), owner.endpoints[0])
+	submit := func(path, token, key string, items any, want int) {
+		t.Helper()
+		body, err := json.Marshal(items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, raw, err := call(server.Client(), server.URL, http.MethodPost, path, token, key, body)
+		if err != nil || status != want {
+			t.Fatalf("status=%d want=%d err=%v body=%s", status, want, err, raw)
+		}
+	}
+	item := delivery{owner.endpoints[0], "test.event", json.RawMessage(`{}`)}
+	submit("/api/v2/events/", owner.key, "old-single", item, http.StatusConflict)
+	submit("/api/v2/events/fanout/", owner.key, "old-fanout", fanoutRequest{
+		Endpoints: owner.endpoints[:2], Type: item.Type, Payload: item.Payload,
+	}, http.StatusConflict)
+	var count int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.events WHERE project_id=$1",
+		owner.project).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("legacy retries created events: %d %v", count, err)
+	}
+	submit("/api/v2/events/", other.key, "old-single",
+		delivery{other.endpoints[0], item.Type, item.Payload}, http.StatusCreated)
+	submit("/api/v2/events/", owner.key, "old-single",
+		delivery{owner.endpoints[1], item.Type, item.Payload}, http.StatusCreated)
 }

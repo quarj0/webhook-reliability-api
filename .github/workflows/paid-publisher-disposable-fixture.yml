@@ -51,11 +51,12 @@ jobs:
           export HOOKSTRIDE_ESCROW_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
           uv run pytest -q -rA --junitxml="$RUNNER_TEMP/paid-publisher.xml" \
             tests/test_go_workspace_escrow.py::GoWorkspaceEscrowIntegrationTests::test_django_reservation_publishes_only_fenced_prepublisher_rows \
-            tests/test_go_workspace_escrow.py::GoWorkspaceEscrowIntegrationTests::test_automatic_paid_preparation_is_retryable_without_activation
+            tests/test_go_workspace_escrow.py::GoWorkspaceEscrowIntegrationTests::test_automatic_paid_preparation_is_retryable_without_activation \
+            tests/test_go_workspace_escrow.py::GoWorkspaceEscrowIntegrationTests::test_legacy_receipts_are_staged_without_events_or_quota
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "paid-publisher.xml").findall(".//testcase")
-          assert len(cases) == 2 and all(len(case) == 0 for case in cases), "fixture did not pass"
+          assert len(cases) == 3 and all(len(case) == 0 for case in cases), "fixture did not pass"
           PY

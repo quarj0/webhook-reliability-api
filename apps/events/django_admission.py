@@ -184,6 +184,10 @@ def read_workspace_drain(*, workspace_id, project_ids, epoch):
     projects = _locked_workspace_scope(workspace_id, project_ids, epoch)
     if any(project.django_admission_epoch != epoch for project in projects):
         raise AdmissionFreezeConflict("Every workspace project must be frozen before draining.")
+    return _workspace_drain_counts(workspace_id)
+
+
+def _workspace_drain_counts(workspace_id):
     counts = Event.objects.filter(endpoint__project__account_id=workspace_id).aggregate(
         pending=Count("pk", filter=Q(status=Event.Status.PENDING)),
         delivering=Count("pk", filter=Q(status=Event.Status.DELIVERING)),
