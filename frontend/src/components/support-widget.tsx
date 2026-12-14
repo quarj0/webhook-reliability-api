@@ -234,6 +234,7 @@ export function SupportWidget() {
   const supportTitleRef = useRef<HTMLHeadingElement | null>(null);
   const supportToggleRef = useRef<HTMLButtonElement | null>(null);
   const appliedScopeRef = useRef<string | null>(null);
+  const pendingMessageSequence = useRef(0);
   const historyRequestVersion = useRef(0);
   const historyListVersion = useRef(0);
   const liveScope = useRef(scope);
@@ -574,7 +575,7 @@ export function SupportWidget() {
     )
       return;
     const requestScope = scope;
-    const id = "pending-" + Date.now();
+    const id = "pending-" + ++pendingMessageSequence.current;
     // A slow restoration response must not overwrite the new conversation.
     historyRequestVersion.current++;
     setBusy(true);
@@ -620,8 +621,7 @@ export function SupportWidget() {
           return;
         }
         if (read.done) break;
-        buffer += decoder
-          .decode(read.value, { stream: true })
+        buffer = (buffer + decoder.decode(read.value, { stream: true }))
           .replace(/\r\n/g, "\n");
         const frames = buffer.split("\n\n");
         buffer = frames.pop() ?? "";
@@ -692,7 +692,9 @@ export function SupportWidget() {
         error instanceof Error ? error.message : "Support could not answer.";
       setMessages((previous) =>
         previous.map((item) =>
-          item.id === id ? { ...item, content: item.content || detail } : item,
+          item.id === id
+            ? { ...item, content: detail, references: [], action: undefined }
+            : item,
         ),
       );
       toast.error(detail);
