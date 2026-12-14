@@ -2,7 +2,10 @@
 # Called only by the disposable, verified rootless builder after dev runtime checks.
 set -Eeuo pipefail
 [[ "$GITHUB_REPOSITORY" == quarj0/webhook-reliability-api && "$GITHUB_EVENT_NAME" == push ]]
-[[ "$GITHUB_REF" == refs/heads/backend-dev || "$GITHUB_REF" == refs/heads/release/backend-dashboard-parity ]]
+case "$GITHUB_REF" in
+  refs/heads/backend-dev|refs/heads/release/backend-dashboard-parity|refs/heads/release/backend-dev-reconciliation) ;;
+  *) echo "Refusing staging image rehearsal from an unexpected branch." >&2; exit 1 ;;
+esac
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 [[ "$DOCKER_HOST" == unix:///var/run/docker.sock && "$DOCKER_CONFIG" == "$RUNNER_TEMP"/hsd.????????/config ]]
