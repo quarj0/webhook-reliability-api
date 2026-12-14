@@ -150,7 +150,6 @@ export function DeliveryContractForm({
             </label>
           )}
           {!transformationsAvailable && <p className="workspace-muted">Flex and Team include original and mapped JSON.</p>}
-          {(transformationsAvailable || format === "envelope") && <DeliveryPayloadPreview projectId={projectId} format={format} mapping={mapping} />}
         </fieldset>
         <fieldset disabled={busy || unconfirmed} className="workspace-form-grid delivery-setup-widget">
           <div className="workspace-full"><h3>04 · Receiver authentication</h3><p className="workspace-muted">HMAC is always applied. Add receiver authentication only if needed.</p></div>
@@ -199,6 +198,9 @@ export function DeliveryContractForm({
           {onFinishLater && <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={onFinishLater}>Finish setup later</button>}
         </div>
       </form>
+      {!busy && !unconfirmed && (transformationsAvailable || format === "envelope") && (
+        <DeliveryPayloadPreview projectId={projectId} format={format} mapping={mapping} />
+      )}
     </section>
   );
 }

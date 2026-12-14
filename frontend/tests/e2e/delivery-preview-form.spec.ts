@@ -53,6 +53,8 @@ test("Enter in the delivery sample submits only the preview form @device-indepen
   });
   const { DeliveryContractForm } = load("components/delivery-contract-form.tsx", {
     "@/components/delivery-payload-preview": preview,
+    "@/lib/bounded-backend-read": {},
+    "@/lib/delivery-contract": load("lib/delivery-contract.ts"),
   }) as { DeliveryContractForm: ComponentType<{
     projectId: string;
     destinationId: string;
