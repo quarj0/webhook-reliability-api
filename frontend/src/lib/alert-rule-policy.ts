@@ -38,3 +38,17 @@ export function alertSettingsAccess(
   )) return "off";
   return "unconfirmed";
 }
+
+/** The old Django contract supports only verified-owner failure email controls. */
+export function legacyFailureEmailSnapshot(value: unknown): boolean {
+  if (!object(value) || Object.hasOwn(value, "alert_entitlements")) return false;
+  return typeof value.enabled === "boolean" &&
+    value.recipient_policy === "verified_workspace_owner_only" &&
+    typeof value.recipient_email === "string" && value.recipient_email.length > 0 &&
+    typeof value.max_alerts_per_hour === "number" && Number.isSafeInteger(value.max_alerts_per_hour) && value.max_alerts_per_hour > 0 &&
+    [value.pending_last_24h, value.suppressed_last_24h].every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0);
+}
+
+export function legacyFailureEmailAccess(initial: unknown, current: unknown): boolean {
+  return legacyFailureEmailSnapshot(initial) && legacyFailureEmailSnapshot(current);
+}

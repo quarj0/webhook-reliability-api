@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { RecoveryAlertSettings, RecoveryAlertUnavailable } from "@/components/recovery-alert-settings";
 import type { RecoveryAlertState } from "@/lib/recovery-alerts";
-import { alertSettingsAccess, parseAlertEntitlements, type RuleState } from "@/lib/alert-rule-policy";
+import { alertSettingsAccess, legacyFailureEmailAccess, legacyFailureEmailSnapshot, parseAlertEntitlements, type RuleState } from "@/lib/alert-rule-policy";
 import { parseNotificationCredits } from "@/lib/notification-credits";
 import { useRef, useState, type ReactNode } from "react";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
@@ -46,7 +46,7 @@ export function FailureAlertSettings({
   const policy = parseAlertEntitlements(state.alert_entitlements);
   // Only an initially absent capability permits the legacy email-only contract.
   // Invalid explicit entitlements or a lost modern snapshot remain fail-closed.
-  const legacy = !Object.hasOwn(initial, "alert_entitlements") && !Object.hasOwn(state, "alert_entitlements");
+  const legacy = legacyFailureEmailAccess(initial, state);
   const settings = alertSettingsAccess(policy, failure, recovery);
   const editable = !rulePending && settings === "enabled";
   const emailEditable = editable || (legacy && !rulePending && failure === "on");
@@ -121,7 +121,7 @@ export function FailureAlertSettings({
       const result = (await response.json()) as FailureAlertState & {
         detail?: string;
       };
-      if (!response.ok || result.enabled !== enabled || (!parseAlertEntitlements(result.alert_entitlements) && !(legacy && !Object.hasOwn(result, "alert_entitlements"))))
+      if (!response.ok || result.enabled !== enabled || (!parseAlertEntitlements(result.alert_entitlements) && !(legacy && legacyFailureEmailSnapshot(result))))
         throw new Error(result.detail || "Could not confirm the alert rule.");
       setState(result);
       setFailure(enabled ? "on" : "off");
@@ -236,7 +236,7 @@ export function FailureAlertSettings({
           <RecoveryAlertUnavailable unconfirmed={policy.recovery_available && recoveryKind === "unavailable"} />)}
         {rulePending ? <p className="muted" role="status">Checking alert settings…</p> :
           settings === "off" ? <p className="muted">Turn on an alert rule to change the limit or channels.</p> :
-          settings === "unconfirmed" && !legacy && <div className="delivery-alerts-rule-setting">
+          settings === "unconfirmed" && (!legacy || failure === "unconfirmed") && <div className="delivery-alerts-rule-setting">
             <p className="muted" role="status">Alert settings could not be confirmed.</p>
             <button type="button" className="workspace-button workspace-button-alt"
               onClick={() => window.location.reload()}>Refresh alert settings</button>
