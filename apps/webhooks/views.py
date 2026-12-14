@@ -15,6 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .allowances import usage_snapshot
 from .intake_transaction import bounded_intake_transaction
 from .log_redaction import safe_text
 from .metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
@@ -48,8 +49,10 @@ class UsageView(APIView):
 
     @extend_schema(responses=UsageMonthlySerializer)
     def get(self, request):
-        usage = get_current_usage(request.auth.project)
-        return Response(UsageMonthlySerializer(usage).data)
+        project = request.auth.project
+        usage = get_current_usage(project)
+        allowance = usage_snapshot(project, current=usage)
+        return Response(UsageMonthlySerializer(usage, context={"allowance": allowance}).data)
 
 
 class EndpointListCreateView(ListCreateAPIView):

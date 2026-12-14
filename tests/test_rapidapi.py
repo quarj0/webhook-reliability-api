@@ -144,3 +144,30 @@ class RapidAPIIngressTests(APITestCase):
 
         self.assertEqual(response.status_code, 401)
         self.assertEqual(ExternalConsumerIdentity.objects.count(), 0)
+
+    @override_settings(RAPIDAPI_ENABLED=False)
+    def test_disabled_provider_cannot_provision(self):
+        response = self.client.get("/rapidapi/v1/project/", **self.headers())
+        self.assertEqual(response.status_code, 401)
+        self.assertFalse(ExternalConsumerIdentity.objects.exists())
+
+    def test_external_quota_is_not_capped_by_direct_free_allowance(self):
+        from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota
+
+        headers = self.headers(subscription="ULTRA")
+        self.assertEqual(self.client.get("/rapidapi/v1/project/", **headers).status_code, 200)
+        project = ExternalConsumerIdentity.objects.get().project
+        consume_event_quota(project, quantity=99999)
+        response = self.client.get("/rapidapi/v1/usage/", **headers)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["event_quota"], 100000)
+        self.assertEqual(response.data["events_remaining"], 1)
+        consume_event_quota(project)
+        with self.assertRaises(EventQuotaExceeded):
+            consume_event_quota(project)
+        headers = self.headers(subscription="CUSTOM")
+        self.assertEqual(self.client.get("/rapidapi/v1/project/", **headers).status_code, 200)
+        consume_event_quota(project, quantity=100001)
+        response = self.client.get("/rapidapi/v1/usage/", **headers)
+        self.assertIsNone(response.data["event_quota"])
+        self.assertIsNone(response.data["events_remaining"])
