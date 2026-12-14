@@ -18,11 +18,23 @@ WITH authorized AS MATERIALIZED (
       AND ($4::text = '' OR e.destination_id = NULLIF($4, '')::uuid)
       AND ($5::text = '' OR $5 = CASE WHEN e.source_id IS NOT NULL THEN 'incoming' WHEN e.replayed_from IS NOT NULL THEN 'replay' ELSE 'api' END)
       AND ($14::text = '' OR e.source_id = NULLIF($14,'')::uuid)
-      AND ($6::text = '' OR strpos(lower(e.event_type), lower($6)) > 0 OR EXISTS (
-          SELECT 1 FROM hookstride_data.destinations d
-          WHERE d.project_id = e.project_id AND d.id = e.destination_id AND strpos(lower(d.name), lower($6)) > 0
-      ))
-      AND ($7::text = '' OR e.id = NULLIF($7, '')::uuid)
+      AND ($15::text = '' OR e.idempotency_key = $15)
+      AND (
+          $6::text = ''
+          OR e.idempotency_key = $6
+          OR ($7::text <> '' AND (
+              e.id = NULLIF($7, '')::uuid
+              OR e.destination_id = NULLIF($7, '')::uuid
+              OR e.source_id = NULLIF($7, '')::uuid
+          ))
+          OR ($7::text = '' AND (
+              strpos(lower(e.event_type), lower($6)) > 0 OR EXISTS (
+                  SELECT 1 FROM hookstride_data.destinations d
+                  WHERE d.project_id = e.project_id AND d.id = e.destination_id
+                    AND strpos(lower(d.name), lower($6)) > 0
+              )
+          ))
+      )
       AND ($8::int = 0 OR EXISTS (
           SELECT 1 FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id AND a.http_status = $8
       ))
