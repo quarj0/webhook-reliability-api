@@ -151,6 +151,36 @@ class DjangoEventAdmissionFenceTests(TransactionTestCase):
         self.project.refresh_from_db()
         self.assertEqual(self.project.django_admission_epoch, self.epoch)
 
+    def test_stale_snapshot_aborts_entire_batch_and_releases_sibling(self):
+        other = self.destination(self.sibling, "other")
+
+        def publish():
+            try:
+                self.freeze()
+            finally:
+                connection.close()
+
+        # A legacy writer has already queued two deferred trigger checks.
+        # Committing a project freeze on a second connection must invalidate
+        # its old snapshot, including the otherwise valid sibling event.
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            self.assertRaises(DatabaseError) as aborted,
+            transaction.atomic(),
+        ):
+            with connection.cursor() as cursor:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                cursor.execute("SET LOCAL lock_timeout = '3s'")
+            self.legacy_event(other)
+            self.legacy_event()
+            pool.submit(publish).result(timeout=5)
+        self.assertEqual(aborted.exception.__cause__.sqlstate, "40001")
+        self.assertFalse(Event.objects.filter(endpoint__in=[self.endpoint, other]).exists())
+        with self.assertRaises(DatabaseError) as retried:
+            self.legacy_event()
+        self.assertEqual(retried.exception.__cause__.sqlstate, "HSF01")
+        self.assertTrue(self.legacy_event(other).pk)
+
     def test_deleted_event_does_not_prevent_same_transaction_erasure(self):
         self.freeze()
         with transaction.atomic():

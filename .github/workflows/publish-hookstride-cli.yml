@@ -19,7 +19,7 @@ jobs:
     outputs:
       release_sha: ${{ steps.verify_release.outputs.release_sha }}
     # Only the owner's main-branch dispatches or stable published releases
-    # can build/publish on the trusted release runner.
+    # can build/publish on the hosted release runner.
     if: >-
       (github.event_name == 'workflow_dispatch' &&
        github.ref == 'refs/heads/main' &&
@@ -28,9 +28,12 @@ jobs:
        !github.event.release.prerelease &&
        startsWith(github.event.release.tag_name, 'cli-v') &&
        github.actor == 'quarj0')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Require GitHub-hosted runner
+        working-directory: ${{ github.workspace }}
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && inputs.release_tag || github.ref }}
@@ -139,7 +142,7 @@ jobs:
        github.ref == 'refs/heads/main' && inputs.release_tag != '')) &&
       github.actor == 'quarj0'
     needs: build
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
       name: pypi
@@ -149,6 +152,9 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - name: Require GitHub-hosted runner
+        working-directory: ${{ github.workspace }}
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - name: Checkout exact verified release commit
         uses: actions/checkout@v4
         with:

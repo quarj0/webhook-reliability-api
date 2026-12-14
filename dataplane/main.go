@@ -96,10 +96,11 @@ func main() {
 	}
 	reader := openPool(startup, dsn, historyMax)
 	defer reader.Close()
-	authReader := reader
+	// Keep webhook lookups off history connections whenever the split is enabled.
+	ingressReader := reader
 	if authMax > 0 {
-		authReader = openPool(startup, dsn, authMax)
-		defer authReader.Close()
+		ingressReader = openPool(startup, dsn, authMax)
+		defer ingressReader.Close()
 	}
 	metrics := openPool(startup, dsn, 2)
 	defer metrics.Close()
@@ -123,7 +124,7 @@ func main() {
 	if idleSelection {
 		managedKey = ""
 	}
-	managedSources, err := configureManagedInbound(reader, pilot, managedKey)
+	managedSources, err := configureManagedInbound(ingressReader, pilot, managedKey)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -133,7 +134,7 @@ func main() {
 	intake := newGroupedIntake(postgresStore{writer})
 	var admission *projectAdmission
 	if admissionEnabled {
-		admission = newProjectAdmission(4, 32, (postgresStore{authReader}).resolveAdmissionProject)
+		admission = newRuntimeAdmission(postgresStore{ingressReader}, os.Getenv("HOOKSTRIDE_GO_BOUNDED_AUTH_WAIT") == "1")
 		if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
 			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
 			admission.enableBoundedLocalWait()
@@ -153,7 +154,7 @@ func main() {
 	}
 	var previewAuthorization func(context.Context, [32]byte, string) error
 	if !idleSelection && os.Getenv("HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED") == "1" {
-		previewAuthorization = (postgresStore{reader}).authorizeDeliveryPreview
+		previewAuthorization = (postgresStore{ingressReader}).authorizeDeliveryPreview
 	}
 	srv := http.Server{
 		Addr: listen,

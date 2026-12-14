@@ -42,3 +42,9 @@ refuses to proceed. There is no supported unfreeze or owner transfer here.
 Keep this migration inactive pending independent security review, tested
 handover and a rollback that reconciles all accepted events and usage.
 Never clear an epoch to recover a worker.
+
+The PostgreSQL repeatable-read regression queues events for two sibling
+projects before a second connection commits a freeze. The deferred check
+must abort the entire batch with SQLSTATE 40001. A fresh transaction must
+reject the frozen project with HSF01 while accepting the sibling. This is
+transactional test evidence only. Independent review is still required.
