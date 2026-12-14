@@ -1,0 +1,44 @@
+.guide {
+  display: grid;
+  gap: 12px;
+  scroll-margin-top: 6rem;
+}
+
+.guide :is(h2, p, ol) {
+  margin: 0;
+}
+
+.choices {
+  display: grid;
+  gap: 10px;
+}
+
+.choices details {
+  min-width: 0;
+  border: 1px solid var(--line, currentColor);
+  border-radius: 8px;
+  padding-inline: 12px;
+}
+
+.choices summary {
+  cursor: pointer;
+  padding-block: 12px;
+  font-weight: 600;
+}
+
+.choices details[open] > :not(summary) {
+  margin-bottom: 12px;
+}
+
+.choices ol {
+  padding-inline-start: 1.5rem;
+}
+
+.choices li + li {
+  margin-block-start: 8px;
+}
+
+.choices a {
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}

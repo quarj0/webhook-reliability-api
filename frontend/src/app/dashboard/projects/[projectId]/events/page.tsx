@@ -2,11 +2,15 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { ActivityResults } from "@/components/activity-results";
+import { destinationReachabilityCapabilities } from "@/lib/destination-reachability";
 import { ActivityDestinationSetup } from "@/components/activity-destination-setup";
 import "@/styles/delivery-inspector.css";
 import { notFound, redirect } from "next/navigation";
 
+import { parseEventPage } from "@/lib/activity-read";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch } from "@/lib/backend";
+import { boundedInspectorJSON, destinationFilterOptions } from "@/lib/inspector-destination-filter";
 import { sessionToken } from "@/lib/session";
 import type {
   DeliveryEvent,
@@ -72,40 +76,22 @@ export default async function EventsPage({
   search.set("page", page);
   const base = "/control/v1/projects/" + projectId + "/";
   const baseLink = "/dashboard/projects/" + projectId + "/events";
-  const optionalGet = (path: string) =>
-    djangoFetch(base + path, { signal: AbortSignal.timeout(3000) }, token);
-  async function optionalJSON<T>(path: string): Promise<T | null> {
-    try {
-      const response = await optionalGet(path);
-      return response.ok ? ((await response.json()) as T) : null;
-    } catch {
-      return null;
-    }
-  }
-  const projectRequest = djangoFetch(base, {}, token).catch(() => null);
+  const optionalJSON = <T,>(path: string): Promise<T | null> =>
+    boundedInspectorJSON<T>(signal => djangoFetch(base + path, { signal }, token));
+  const projectRequest = boundedBackendRead<Project>(signal => djangoFetch(base, { signal }, token), r => r.json(), 5000);
   const destinations = optionalJSON<PageResult<Destination>>("destinations/");
   const sources = optionalJSON<{ sources: IncomingSource[] }>(
     "incoming/sources/",
   );
   const [projectResponse, eventResponse] = await Promise.all([
     projectRequest,
-    djangoFetch(base + "events/?" + search.toString(), {}, token).catch(
-      () => null,
-    ),
+    boundedBackendRead(signal => djangoFetch(base + "events/?" + search.toString(), { signal }, token), async r => parseEventPage(await r.json()), 5000),
   ]);
   if (projectResponse?.status === 401 || eventResponse?.status === 401)
     redirect("/login");
   if (projectResponse?.status === 404) notFound();
-  const [project, events] = await Promise.all([
-    projectResponse?.ok
-      ? (projectResponse.json().catch(() => null) as Promise<Project | null>)
-      : null,
-    eventResponse?.ok
-      ? (eventResponse
-          .json()
-          .catch(() => null) as Promise<PageResult<DeliveryEvent> | null>)
-      : null,
-  ]);
+  const project = projectResponse?.data ?? null;
+  const events = eventResponse?.data ?? null;
   const invalid =
     eventResponse?.status === 400 || eventResponse?.status === 404;
   const forbidden =
@@ -143,6 +129,7 @@ export default async function EventsPage({
   const canExport = ["owner", "admin", "developer"].includes(
     project.role ?? "",
   );
+  const reachability = destinationReachabilityCapabilities(project);
 
   return (
     <div className="workspace-main activity-explorer">
@@ -174,6 +161,7 @@ export default async function EventsPage({
           search={search}
           page={Number(page)}
           canExport={canExport}
+          canStartFirstWebhook={project.is_active && canExport}
           destinations={destinations}
           sources={sources}
         />
@@ -181,7 +169,10 @@ export default async function EventsPage({
       {canExport && (
         <ActivityDestinationSetup
           projectId={projectId}
-          reachabilityRequired={project.destination_reachability}
+          reachabilityAvailable={reachability.available}
+          reachabilityRequired={reachability.required}
+          atomicContractAvailable={project.atomic_destination_contract === true}
+          transformationsAvailable={project.workspace_plan_features?.included.payload_transformations !== false}
         />
       )}
     </div>
@@ -195,6 +186,7 @@ async function DeliveryResultsSection({
   search,
   page,
   canExport,
+  canStartFirstWebhook,
   destinations: destinationRequest,
   sources: sourceRequest,
 }: {
@@ -204,6 +196,7 @@ async function DeliveryResultsSection({
   search: URLSearchParams;
   page: number;
   canExport: boolean;
+  canStartFirstWebhook: boolean;
   destinations: Promise<PageResult<Destination> | null>;
   sources: Promise<{ sources: IncomingSource[] } | null>;
 }) {
@@ -211,9 +204,7 @@ async function DeliveryResultsSection({
     destinationRequest,
     sourceRequest,
   ]);
-  const destinations = Array.isArray(destinationResult?.results)
-    ? destinationResult.results
-    : undefined;
+  const destinationOptions = destinationFilterOptions(destinationResult);
   const sources = Array.isArray(sourceResult?.sources)
     ? sourceResult.sources
     : undefined;
@@ -244,7 +235,9 @@ async function DeliveryResultsSection({
         {
           key: "endpoint",
           label: "Destination",
-          options: destinations?.map((d) => ({ value: d.id, label: d.name })),
+          options: destinationOptions.options,
+          allowDestinationID: true,
+          optionHint: destinationOptions.hint,
         },
         {
           key: "source_id",
@@ -257,6 +250,7 @@ async function DeliveryResultsSection({
       ]}
       initialPage={page}
       canExport={canExport}
+      canStartFirstWebhook={canStartFirstWebhook}
     />
   );
 }

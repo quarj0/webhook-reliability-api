@@ -1,7 +1,9 @@
 "use client";
+import { CopyIconButton } from "@/components/copy-icon-button";
+
+import styles from "./incoming-connections.module.css";
 
 import Link from "next/link";
-import { useState } from "react";
 
 import type {
   IncomingBinding,
@@ -48,7 +50,6 @@ export function IncomingTestGuide({
   bindings,
   ingestOrigin,
 }: Props) {
-  const [copyNotice, setCopyNotice] = useState("");
   const matchingRoutes = routes.filter(
     (r) =>
       source &&
@@ -72,6 +73,8 @@ export function IncomingTestGuide({
     source && ingestOrigin
       ? ingestOrigin + "/ingest/v1/" + source.id + "/"
       : "";
+  const hasAdvanced = matchingRoutes.some(route => route.conditions != null &&
+    (typeof route.conditions !== "object" || Object.keys(route.conditions).length > 0));
   const eventType = sampleEventType(matchingRoutes);
   const selector = matchingRoutes.find((r) => r.is_active && r.match_path);
   const referenceBinding = matchingBindings[0];
@@ -117,20 +120,10 @@ export function IncomingTestGuide({
     "    print(response.status, response.read().decode())",
   ].join("\n");
 
-  async function copy(value: string, kind: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopyNotice(kind + " copied.");
-    } catch {
-      setCopyNotice(
-        "Clipboard access was blocked. Select and copy the text manually.",
-      );
-    }
-  }
 
   return (
     <section
-      className="workspace-card incoming-test-panel"
+      className={`workspace-card incoming-test-panel ${styles.compactCard} ${styles.testPanel}`}
       id="incoming-test"
       aria-labelledby="incoming-test-heading"
     >
@@ -144,6 +137,7 @@ export function IncomingTestGuide({
           </p>
         </div>
       </div>
+      {hasAdvanced && <p role="status" className="workspace-note">This destination has advanced route conditions. The example is a starting point only: adjust the JSON event to satisfy the saved conditions before signing and sending it. A successful ingestion alone does not prove that a route matched.</p>}
       <div
         className="incoming-readiness"
         aria-label="Connection test readiness"
@@ -173,39 +167,18 @@ export function IncomingTestGuide({
             {testGuidance[source.provider] ||
               "Use the external sender's test webhook tool."}
           </p>
-          <div className="incoming-test-url">
-            <label htmlFor="incoming-test-source-id">Source ID</label>
-            <div className="incoming-inline-control">
-              <input
-                id="incoming-test-source-id"
-                readOnly
-                value={source.id}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-              <button
-                type="button"
-                className="workspace-button workspace-button-alt"
-                onClick={() => void copy(source.id, "Source ID")}
-              >
-                Copy ID
-              </button>
+          <div className={styles.copyRows}>
+            <div className={styles.copyRow}>
+              <span>Source ID:</span>
+              <code aria-label="Source ID value" className="hs-copy-value">{source.id}</code><CopyIconButton value={source.id} label="Copy Source ID"/>
             </div>
-          </div>
-          {ingestUrl && (
-            <div className="incoming-test-url">
-              <label htmlFor="incoming-test-ingest">Incoming HTTPS URL</label>
-              <div className="incoming-inline-control">
-                <input id="incoming-test-ingest" readOnly value={ingestUrl} />
-                <button
-                  type="button"
-                  className="workspace-button workspace-button-alt"
-                  onClick={() => void copy(ingestUrl, "Incoming URL")}
-                >
-                  Copy URL
-                </button>
+            {ingestUrl && (
+              <div className={styles.copyRow}>
+                <span>Incoming HTTPS URL:</span>
+                <code aria-label="Incoming HTTPS URL value" className="hs-copy-value">{ingestUrl}</code><CopyIconButton value={ingestUrl} label="Copy webhook URL"/>
               </div>
-            </div>
-          )}
+            )}
+          </div>
           {!isRouted && (
             <p className="incoming-caution" role="note">
               A valid webhook can be accepted without a matching route, but it
@@ -223,13 +196,7 @@ export function IncomingTestGuide({
             <div className="incoming-sample">
               <div className="incoming-inline-heading">
                 <h3>Example: task.updated</h3>
-                <button
-                  type="button"
-                  className="workspace-button workspace-button-alt"
-                  onClick={() => void copy(example, "Python example")}
-                >
-                  Copy Python
-                </button>
+                <CopyIconButton value={example} label="Copy Python example"/>
               </div>
               <p>
                 Run from a trusted terminal after setting{" "}
@@ -258,11 +225,6 @@ export function IncomingTestGuide({
             </div>
           )}
         </div>
-      )}
-      {copyNotice && (
-        <p role="status" className="incoming-help">
-          {copyNotice}
-        </p>
       )}
       <div className="workspace-actions">
         <Link

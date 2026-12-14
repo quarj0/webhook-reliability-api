@@ -1,9 +1,11 @@
 "use client";
 
 import toast from "react-hot-toast";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
+import { isDeliveryID, replayRejection } from "@/lib/activity-read";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 export function ReplayButton({
   projectId,
@@ -14,38 +16,50 @@ export function ReplayButton({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const pending = useRef(false);
 
   async function replay() {
+    if (pending.current || unconfirmed) return;
     if (
       !window.confirm(
         "Replay this event? It will create a new delivery and count toward your quota.",
       )
     )
       return;
+    pending.current = true;
     setBusy(true);
 
     try {
-      const response = await fetch(
+      const response = await boundedBackendRead<{ id?: string; detail?: unknown; code?: unknown }>(signal => fetch(
         "/api/projects/" + projectId + "/events/" + eventId + "/replay",
-        { method: "POST" },
-      );
-      const data = (await response.json()) as { id?: string; detail?: string };
-      if (!response.ok || !data.id) {
-        toast.error(data.detail ?? "Replay failed.");
-        return;
+        { method: "POST", signal },
+      ), r => r.json(), 8000, true);
+      const data = response?.data;
+      if (response && !response.ok) {
+        const rejection = replayRejection(response.status, data);
+        if (rejection !== null) {
+          toast.error(rejection);
+          return;
+        }
+      }
+      if (!response?.ok || !isDeliveryID(data?.id)) {
+        throw new Error("Unconfirmed replay");
       }
       router.push("/dashboard/projects/" + projectId + "/events/" + data.id);
       router.refresh();
     } catch {
-      toast.error("The replay service is unavailable.");
+      setUnconfirmed(true);
+      toast.error("Replay not confirmed. Check delivery logs before attempting another replay.");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
   return (
     <div>
-      <button disabled={busy} onClick={() => void replay()} className="btn">
-        {busy ? "Replaying…" : "Replay event"}
+      <button disabled={busy || unconfirmed} onClick={() => void replay()} className="btn">
+        {busy ? "Replaying…" : unconfirmed ? "Replay unconfirmed" : "Replay event"}
       </button>
     </div>
   );

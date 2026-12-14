@@ -1,12 +1,15 @@
 "use client";
+import { CopyIconButton } from "@/components/copy-icon-button";
 
 import toast from "react-hot-toast";
 
-import { Fragment, FormEvent, useState } from "react";
+import { Fragment, FormEvent, useRef, useState } from "react";
 import Link from "next/link";
 
+import { DestinationSetupContract } from "@/components/destination-setup-contract";
 import { DestinationTestStep } from "@/components/destination-test-step";
 import { DestinationCreateForm } from "@/components/destination-create-form";
+import { DESTINATION_PAGE_SIZE, destinationPageCount, showDestinationNavigation, parseDestinationCapacity, type DestinationCapacity } from "@/lib/destination-pages";
 import type { Destination } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -28,32 +31,102 @@ function errorMessage(body: Feedback, fallback: string) {
 export function DestinationManager({
   projectId,
   initial,
+  pagination,
+  initialCapacity = null,
   canManage,
+  reachabilityAvailable,
   reachabilityRequired,
+  atomicContractAvailable = false,
+  transformationsAvailable,
+  recoveryHealthAvailable = false,
   apiOrigin,
 }: {
   projectId: string;
   initial: Destination[];
+  pagination?: { page: number; count: number };
+  initialCapacity?: DestinationCapacity | null;
   canManage: boolean;
+  reachabilityAvailable?: boolean;
   reachabilityRequired?: boolean;
+  atomicContractAvailable?: boolean;
+  transformationsAvailable?: boolean;
+  recoveryHealthAvailable?: boolean;
   apiOrigin: string | null;
 }) {
   const [items, setItems] = useState(initial);
+  const [capacity, setCapacity] = useState(initialCapacity);
+  const [capacityKnown, setCapacityKnown] = useState(initialCapacity !== null);
+  const [capacityLoading, setCapacityLoading] = useState(false);
+  const capacityGeneration = useRef(0);
+  const [total, setTotal] = useState(pagination?.count ?? initial.length);
+  const [creating, setCreating] = useState(false);
+  const currentPage = pagination?.page ?? 1;
+  const pageCount = destinationPageCount(total);
   const [secret, setSecret] = useState("");
   const [testing, setTesting] = useState<Destination | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editUrl, setEditUrl] = useState("");
+  const [configuring, setConfiguring] = useState<Destination | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, {name: string; url: string}>>({});
+  type RowAction = "edit" | "pause" | "resume" | "delete" | "rotate";
+  const pendingRows = useRef(new Map<string, RowAction>());
+  const [rowActions, setRowActions] = useState<Record<string, RowAction>>({});
+  const createPending = useRef(false);
+  const anyPending = Object.keys(rowActions).length > 0;
+  const hasDrafts = Object.keys(drafts).length > 0;
+  const credentialPending = Object.values(rowActions).includes("rotate");
+  const workflowLocked = creating || Boolean(secret || testing || configuring);
 
-  const [busy, setBusy] = useState(false);
+  function beginRow(id: string, action: RowAction) {
+    if (workflowLocked || createPending.current || pendingRows.current.has(id)) return false;
+    if (action === "rotate" && [...pendingRows.current.values()].includes("rotate")) return false;
+    pendingRows.current.set(id, action);
+    setRowActions(previous => ({...previous, [id]: action}));
+    return true;
+  }
+
+  function endRow(id: string) {
+    pendingRows.current.delete(id);
+    setRowActions(previous => {
+      const next = {...previous};
+      delete next[id];
+      return next;
+    });
+  }
+
+  function closeDraft(id: string) {
+    setDrafts(previous => {
+      const next = {...previous};
+      delete next[id];
+      return next;
+    });
+  }
   const sampleDestination = items.find((item) => item.is_active);
   const base = "/api/projects/" + projectId + "/destinations";
+  const dashboardRoot = "/dashboard/projects/" + projectId + "/destinations";
+  const navigationLocked = workflowLocked || anyPending || hasDrafts;
+
+  async function refreshCapacity() {
+    const generation = ++capacityGeneration.current;
+    setCapacity(null);
+    setCapacityLoading(true);
+    try {
+      const response = await fetch(base + "/?page=1", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (generation !== capacityGeneration.current || !response.ok) return;
+      const next = parseDestinationCapacity(response.headers);
+      setCapacity(next);
+      if (next) setCapacityKnown(true);
+    } catch {
+      // The backend remains authoritative; do not invent a count.
+    } finally {
+      if (generation === capacityGeneration.current) setCapacityLoading(false);
+    }
+  }
 
   function startEdit(item: Destination) {
-    setSecret("");
-    setEditingId(item.id);
-    setEditName(item.name);
-    setEditUrl(item.url);
+    if (workflowLocked || createPending.current || pendingRows.current.has(item.id)) return;
+    setDrafts(previous => ({...previous, [item.id]: {name: item.name, url: item.url}}));
   }
 
   async function saveEdit(
@@ -61,18 +134,19 @@ export function DestinationManager({
     item: Destination,
   ) {
     event.preventDefault();
-    const newName = editName.trim();
-    const newUrl = editUrl.trim();
+    const draft = drafts[item.id];
+    if (!draft) return;
+    const newName = draft.name.trim();
+    const newUrl = draft.url.trim();
     if (!newName || !newUrl.startsWith("https://")) {
       toast.error("Enter a name and a valid HTTPS destination URL.");
       return;
     }
     if (newName === item.name && newUrl === item.url) {
-      setEditingId(null);
+      closeDraft(item.id);
       return;
     }
-    setBusy(true);
-    setSecret("");
+    if (!beginRow(item.id, "edit")) return;
     try {
       const response = await fetch(base + "/" + item.id, {
         method: "PATCH",
@@ -87,24 +161,24 @@ export function DestinationManager({
       setItems((previous) =>
         previous.map((current) => (current.id === item.id ? data : current)),
       );
-      setEditingId(null);
+      closeDraft(item.id);
       toast.success("Destination updated.");
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
-      setBusy(false);
+      endRow(item.id);
     }
   }
 
   async function remove(item: Destination) {
+    if (workflowLocked || createPending.current || pendingRows.current.has(item.id) || drafts[item.id]) return;
     if (
       !window.confirm(
         `Delete "${item.name}"? This cannot be undone. Destinations with delivery history or routing references cannot be deleted; pause them instead.`,
       )
     )
       return;
-    setBusy(true);
-    setSecret("");
+    if (!beginRow(item.id, "delete")) return;
     try {
       const response = await fetch(base + "/" + item.id, {
         method: "DELETE",
@@ -117,19 +191,19 @@ export function DestinationManager({
       setItems((previous) =>
         previous.filter((current) => current.id !== item.id),
       );
-      if (editingId === item.id) setEditingId(null);
+      setTotal(count => Math.max(0, count - 1));
+      closeDraft(item.id);
       toast.success("Destination deleted.");
+      if (capacityKnown) void refreshCapacity();
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
-      setBusy(false);
+      endRow(item.id);
     }
   }
 
   async function toggle(item: Destination) {
-    setBusy(true);
-
-    setSecret("");
+    if (drafts[item.id] || !beginRow(item.id, item.is_active ? "pause" : "resume")) return;
     try {
       const response = await fetch(base + "/" + item.id, {
         method: "PATCH",
@@ -139,6 +213,7 @@ export function DestinationManager({
       const data = (await response.json()) as Destination & Feedback;
       if (!response.ok || !data.id) {
         toast.error(errorMessage(data, "Could not update destination."));
+        if (data.code === "PROJECT_DESTINATION_LIMIT" || capacityKnown) void refreshCapacity();
         return;
       }
       setItems((items) =>
@@ -147,23 +222,24 @@ export function DestinationManager({
       toast.success(
         item.is_active ? "Destination paused." : "Destination activated.",
       );
+      if (capacityKnown) void refreshCapacity();
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
-      setBusy(false);
+      endRow(item.id);
     }
   }
 
   async function rotate(item: Destination) {
+    if (workflowLocked || createPending.current || pendingRows.current.has(item.id) ||
+      drafts[item.id] || [...pendingRows.current.values()].includes("rotate")) return;
     if (
       !window.confirm(
         "Rotate the signing secret? The old secret will stop verifying deliveries.",
       )
     )
       return;
-    setBusy(true);
-
-    setSecret("");
+    if (!beginRow(item.id, "rotate")) return;
     try {
       const response = await fetch(base + "/" + item.id + "/rotate-secret", {
         method: "POST",
@@ -180,7 +256,7 @@ export function DestinationManager({
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
-      setBusy(false);
+      endRow(item.id);
     }
   }
 
@@ -190,21 +266,70 @@ export function DestinationManager({
         <OneTimeSecretModal
           secret={secret}
           title="Save your signing secret"
-          description="This secret is shown only once. Store it in your receiving backend, never your frontend."
+          description={configuring ? "Step 02: save this one-time signing secret in your receiving backend. Select Done to configure delivery." : "This secret is shown only once. Store it in your receiving backend, never your frontend."}
           copyLabel="Copy secret"
           onDone={() => setSecret("")}
         />
       )}
-      {canManage && (
-        <DestinationCreateForm
-          projectId={projectId}
-          reachabilityRequired={reachabilityRequired}
-          onCreated={(destination, signingSecret) => {
-            setTesting(destination);
-            setItems((previous) => [destination, ...previous]);
-            setSecret(signingSecret);
-          }}
-        />
+      {capacityKnown && (
+        <section className="workspace-card" aria-labelledby="destination-capacity-heading">
+          <div className="workspace-card-head">
+            <h2 id="destination-capacity-heading">Active destination capacity</h2>
+            <button type="button" className="workspace-button workspace-button-alt"
+              disabled={capacityLoading || navigationLocked} onClick={() => void refreshCapacity()}>
+              Refresh usage
+            </button>
+          </div>
+          <p role="status">
+            {capacityLoading ? "Refreshing capacity…" : capacity
+              ? capacity.active + " of " + capacity.limit + " active destinations"
+              : "Capacity unavailable. Refresh to check your current allowance."}
+          </p>
+          {capacity && <p>
+            {capacity.active >= capacity.limit
+              ? "No active slots remain. Pause a destination before adding or resuming another."
+              : (capacity.limit - capacity.active) + " active slots available."}
+            {" "}Editing and rotating secrets do not use additional slots.
+          </p>}
+        </section>
+      )}
+      {canManage && currentPage === 1 && (
+        <div id="first-destination" className="scroll-mt-24">
+          <DestinationCreateForm
+            projectId={projectId}
+            reachabilityAvailable={reachabilityAvailable}
+            reachabilityRequired={reachabilityRequired}
+            atomicContractAvailable={atomicContractAvailable}
+            transformationsAvailable={transformationsAvailable}
+            interactionLocked={navigationLocked}
+            beginCreate={() => {
+              if (createPending.current || pendingRows.current.size || navigationLocked) return false;
+              createPending.current = true;
+              return true;
+            }}
+            onBusyChange={setCreating}
+            onCreateSettled={() => { createPending.current = false; }}
+            onCreated={(destination, signingSecret, contractReady) => {
+              // Defensive reset: an inserted row may evict the last edited row.
+              setDrafts({});
+              if (contractReady) setTesting(destination);
+              else setConfiguring(destination);
+              setItems((previous) => {
+                const updated = [destination, ...previous.filter(item => item.id !== destination.id)];
+                return pagination ? updated.slice(0, DESTINATION_PAGE_SIZE) : updated;
+              });
+              setTotal(count => count + 1);
+              setSecret(signingSecret);
+              if (capacityKnown) void refreshCapacity();
+            }}
+          />
+        </div>
+      )}
+      {configuring && !secret && (
+        <DestinationSetupContract key={configuring.id} projectId={projectId} destination={configuring}
+          transformationsAvailable={transformationsAvailable}
+          onContinue={() => { setTesting(configuring); setConfiguring(null); }}
+          onFinishLater={() => setConfiguring(null)} />
       )}
       {testing && !secret && (
         <DestinationTestStep
@@ -220,8 +345,8 @@ export function DestinationManager({
       >
         <div className="workspace-card-head">
           <h2 id="destinations-heading">Your destinations</h2>
-          <span className="workspace-badge">
-            {items.length} {items.length === 1 ? "destination" : "destinations"}
+          <span className="destination-count">
+            {pagination ? total : items.length} {(pagination ? total : items.length) === 1 ? "destination" : "destinations"}
           </span>
         </div>
         {items.length ? (
@@ -236,9 +361,13 @@ export function DestinationManager({
                 </tr>
               </thead>
               <tbody>
-                {items.map((item) => (
-                  <Fragment key={item.id}>
-                    <tr className="destination-row">
+                {items.map((item) => {
+                  const action = rowActions[item.id];
+                  const draft = drafts[item.id];
+                  const rowLocked = workflowLocked || Boolean(action);
+                  const mutationLocked = rowLocked || Boolean(draft);
+                  return <Fragment key={item.id}>
+                    <tr className="destination-row" aria-busy={Boolean(action)}>
                       <td data-label="Destination">
                         <strong>{item.name}</strong>
                         <br />
@@ -248,7 +377,7 @@ export function DestinationManager({
                         {item.url}
                       </td>
                       <td data-label="Status">
-                        <span className="workspace-badge destination-status-badge">
+                        <span className="destination-status" data-active={item.is_active}>
                           {item.is_active ? "Active" : "Paused"}
                         </span>
                       </td>
@@ -256,6 +385,8 @@ export function DestinationManager({
                         <div className="workspace-actions workspace-row-actions destination-actions">
                           <Link
                             className="destination-action"
+                            aria-disabled={navigationLocked}
+                            onClick={event => { if (navigationLocked) event.preventDefault(); }}
                             href={
                               "/dashboard/projects/" +
                               projectId +
@@ -266,14 +397,24 @@ export function DestinationManager({
                           >
                             Delivery settings ↗
                           </Link>
+                          {recoveryHealthAvailable && (
+                            <Link
+                              className="destination-action"
+                              aria-disabled={navigationLocked}
+                              onClick={event => { if (navigationLocked) event.preventDefault(); }}
+                              href={`/dashboard/projects/${projectId}/destinations/${item.id}/health`}
+                            >
+                              Recovery health ↗
+                            </Link>
+                          )}
                           {canManage && (
                             <>
                               {item.is_active && (
                                 <button
                                   type="button"
                                   className="destination-action"
-                                  disabled={busy || Boolean(testing)}
-                                  onClick={() => setTesting(item)}
+                                  disabled={navigationLocked}
+                                  onClick={() => { if (!pendingRows.current.size && !createPending.current && !navigationLocked) setTesting(item); }}
                                 >
                                   Test receiver
                                 </button>
@@ -281,46 +422,42 @@ export function DestinationManager({
                               <button
                                 type="button"
                                 className="destination-action"
-                                disabled={busy}
-                                aria-expanded={editingId === item.id}
-                                onClick={() =>
-                                  editingId === item.id
-                                    ? setEditingId(null)
-                                    : startEdit(item)
-                                }
+                                disabled={rowLocked}
+                                aria-expanded={Boolean(draft)}
+                                onClick={() => draft ? closeDraft(item.id) : startEdit(item)}
                               >
-                                {editingId === item.id ? "Cancel edit" : "Edit"}
+                                {action === "edit" ? "Saving…" : draft ? "Cancel edit" : "Edit"}
                               </button>
                               <button
                                 type="button"
                                 className="destination-action"
-                                disabled={busy}
+                                disabled={mutationLocked}
                                 onClick={() => void toggle(item)}
                               >
-                                {item.is_active ? "Pause" : "Resume"}
+                                {action === "pause" ? "Pausing…" : action === "resume" ? "Resuming…" : item.is_active ? "Pause" : "Resume"}
                               </button>
                               <button
                                 type="button"
                                 className="destination-action destination-action-danger"
-                                disabled={busy}
+                                disabled={mutationLocked || credentialPending}
                                 onClick={() => void rotate(item)}
                               >
-                                Rotate secret
+                                {action === "rotate" ? "Rotating…" : "Rotate secret"}
                               </button>
                               <button
                                 type="button"
                                 className="destination-action destination-action-danger"
-                                disabled={busy}
+                                disabled={mutationLocked}
                                 onClick={() => void remove(item)}
                               >
-                                Delete
+                                {action === "delete" ? "Deleting…" : "Delete"}
                               </button>
                             </>
                           )}
                         </div>
                       </td>
                     </tr>
-                    {canManage && editingId === item.id && (
+                    {canManage && draft && (
                       <tr className="destination-edit-row">
                         <td colSpan={4}>
                           <form
@@ -333,11 +470,12 @@ export function DestinationManager({
                               <input
                                 required
                                 maxLength={120}
-                                value={editName}
-                                disabled={busy}
-                                onChange={(event) =>
-                                  setEditName(event.target.value)
-                                }
+                                value={draft.name}
+                                disabled={rowLocked}
+                                onChange={event => {
+                                  const name = event.target.value;
+                                  setDrafts(previous => previous[item.id] ? {...previous, [item.id]: {...previous[item.id], name}} : previous);
+                                }}
                               />
                             </label>
                             <label className="workspace-field">
@@ -346,26 +484,27 @@ export function DestinationManager({
                                 required
                                 type="url"
                                 maxLength={500}
-                                value={editUrl}
-                                disabled={busy}
-                                onChange={(event) =>
-                                  setEditUrl(event.target.value)
-                                }
+                                value={draft.url}
+                                disabled={rowLocked}
+                                onChange={event => {
+                                  const url = event.target.value;
+                                  setDrafts(previous => previous[item.id] ? {...previous, [item.id]: {...previous[item.id], url}} : previous);
+                                }}
                               />
                             </label>
                             <div className="workspace-actions workspace-full">
                               <button
                                 className="workspace-button"
-                                disabled={busy}
+                                disabled={rowLocked}
                                 type="submit"
                               >
-                                {busy ? "Saving…" : "Save changes"}
+                                {action === "edit" ? "Saving…" : "Save changes"}
                               </button>
                               <button
                                 className="workspace-button workspace-button-alt"
-                                disabled={busy}
+                                disabled={rowLocked}
                                 type="button"
-                                onClick={() => setEditingId(null)}
+                                onClick={() => closeDraft(item.id)}
                               >
                                 Cancel
                               </button>
@@ -378,19 +517,39 @@ export function DestinationManager({
                         </td>
                       </tr>
                     )}
-                  </Fragment>
-                ))}
+                  </Fragment>;
+                })}
               </tbody>
             </table>
           </div>
         ) : (
           <div className="workspace-empty">
-            No destinations yet. Add your first receiving URL to start
-            delivering events.
+            <p>{total === 0 ? "No destinations yet." : "No destinations on this page. Refresh the list or return to the previous page."}</p>
+            {total === 0 && canManage && currentPage === 1 && (
+              <Link href="#first-destination" className="workspace-back">Add your first destination</Link>
+            )}
           </div>
         )}
+        {pagination && showDestinationNavigation(currentPage, total, items.length) && (
+          <nav aria-label="Destination pagination" className="workspace-actions mt-4 flex flex-wrap items-center gap-2">
+            <span className="workspace-muted text-sm" aria-live="polite">
+              Page {currentPage} of {Math.max(currentPage, pageCount)} · {items.length} shown
+            </span>
+            {currentPage > 1 && !navigationLocked && (
+              <Link prefetch={false} className="workspace-button workspace-button-alt" href={`${dashboardRoot}?page=${currentPage - 1}`}>Previous</Link>
+            )}
+            {currentPage < pageCount && !navigationLocked && (
+              <Link prefetch={false} className="workspace-button workspace-button-alt" href={`${dashboardRoot}?page=${currentPage + 1}`}>Next</Link>
+            )}
+            {currentPage > 1 && canManage && !navigationLocked && (
+              <Link prefetch={false} className="workspace-button workspace-button-alt" href={dashboardRoot}>Add a destination</Link>
+            )}
+            <button type="button" className="workspace-button workspace-button-alt" disabled={navigationLocked} onClick={() => window.location.reload()}>Refresh list</button>
+            {navigationLocked && <span className="workspace-muted text-sm">Finish the current action before changing pages.</span>}
+          </nav>
+        )}
       </section>
-      {sampleDestination && apiOrigin && !testing && (
+      {sampleDestination && apiOrigin && !testing && !configuring && (
         <DestinationTestExample
           apiOrigin={apiOrigin}
           destinationId={sampleDestination.id}
@@ -431,13 +590,7 @@ function DestinationTestExample({
             <i />
             <i /> TERMINAL / CURL
           </span>
-          <button
-            type="button"
-            className="copy-code"
-            data-hs-copy="integration-code"
-          >
-            Copy code
-          </button>
+          <CopyIconButton value={integrationCode} label="Copy code"/>
         </div>
         <pre id="integration-code">
           <code>{integrationCode}</code>

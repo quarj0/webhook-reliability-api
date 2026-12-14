@@ -7,10 +7,12 @@ import {
 } from "@/components/delivery-attempt-timeline";
 import { ReplayButton } from "@/components/replay-button";
 import { guidanceForDelivery } from "@/lib/delivery-diagnostics";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
+import { parseEventDetail } from "@/lib/activity-read";
 import { djangoFetch } from "@/lib/backend";
 import { deliveryTimeLabel } from "@/lib/delivery-time";
 import { sessionToken } from "@/lib/session";
-import type { DeliveryEventDetail, Project } from "@/lib/types";
+import type { Project } from "@/lib/types";
 
 export const metadata = { title: "Delivery inspector" };
 
@@ -25,28 +27,19 @@ export default async function EventDetailPage({
   const token = await sessionToken();
   if (!token) redirect("/login");
   const [projectResponse, eventResponse] = await Promise.all([
-    djangoFetch("/control/v1/projects/" + projectId + "/", {}, token),
-    djangoFetch(
-      "/control/v1/projects/" + projectId + "/events/" + eventId + "/",
-      {},
-      token,
-    ),
+    boundedBackendRead<Project>(signal => djangoFetch("/control/v1/projects/" + projectId + "/", { signal }, token), r => r.json(), 5000),
+    boundedBackendRead(signal => djangoFetch("/control/v1/projects/" + projectId + "/events/" + eventId + "/", { signal }, token), async r => parseEventDetail(await r.json(), eventId), 5000),
   ]);
-  if (projectResponse.status === 404 || eventResponse.status === 404)
-    notFound();
-  if (projectResponse.status === 401 || eventResponse.status === 401)
-    redirect("/login");
-  if (!projectResponse.ok || !eventResponse.ok) {
-    return (
-      <p role="alert" className="error">
-        Could not load event details.
-      </p>
-    );
-  }
-  const [project, event] = await Promise.all([
-    projectResponse.json() as Promise<Project>,
-    eventResponse.json() as Promise<DeliveryEventDetail>,
-  ]);
+  if (projectResponse?.status === 404 || eventResponse?.status === 404) notFound();
+  if (projectResponse?.status === 401 || eventResponse?.status === 401) redirect("/login");
+  const project = projectResponse?.data;
+  const event = eventResponse?.data;
+  if (!project || !event) return (
+    <div className="workspace-main">
+      <p role="alert" className="error">Could not load event details.</p>
+      <Link className="workspace-back" href={"/dashboard/projects/" + projectId + "/events"}>Back to delivery logs</Link>
+    </div>
+  );
   const canReplay =
     ["owner", "admin", "developer"].includes(project.role ?? "") &&
     ["delivered", "failed"].includes(event.status);

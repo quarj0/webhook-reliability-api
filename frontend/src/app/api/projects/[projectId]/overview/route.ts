@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
@@ -7,7 +8,7 @@ import type { DeliveryEvent, PageResult, Usage } from "@/lib/types";
 
 const headers = { "Cache-Control": "private, no-store" };
 
-// The overview polls only while its tab is visible. Both reads use the same
+// The overview polls only while its tab is visible. All reads use the same
 // authenticated, project-scoped Control API token; no credentials reach JS.
 export async function GET(
   _request: Request,
@@ -29,36 +30,34 @@ export async function GET(
 
   const root = "/control/v1/projects/" + projectId + "/";
   try {
+    const read = <T,>(path: string, parse: (response: Response) => Promise<T>, timeout: number) =>
+      boundedBackendRead(signal => djangoFetch(root + path, { signal }, token), parse, timeout);
     const [usageResponse, eventsResponse, metricsResponse] = await Promise.all([
-      djangoFetch(root + "usage/", {}, token),
-      djangoFetch(root + "events/?page_size=6", {}, token),
-      djangoFetch(root + "delivery-metrics/?days=1", {}, token).catch(
-        () => null,
-      ),
+      read<Usage>("usage/", response => response.json(), 5000),
+      read<PageResult<DeliveryEvent>>("events/?page_size=6", response => response.json(), 5000),
+      read("delivery-metrics/?days=1", readDeliveryMetrics, 2000),
     ]);
 
-    if (usageResponse.status === 401 || eventsResponse.status === 401)
+    if (usageResponse?.status === 401 || eventsResponse?.status === 401)
       return NextResponse.json(
         { detail: "Not authenticated." },
         { status: 401, headers },
       );
 
-    if (!usageResponse.ok || !eventsResponse.ok)
+    if (!usageResponse?.ok || !eventsResponse?.ok)
       return NextResponse.json(
         { detail: "Delivery overview temporarily unavailable." },
         {
           status:
-            usageResponse.status === 403 || eventsResponse.status === 403
+            usageResponse?.status === 403 || eventsResponse?.status === 403
               ? 403
               : 503,
           headers,
         },
       );
 
-    const [usage, events] = await Promise.all([
-      usageResponse.json() as Promise<Usage>,
-      eventsResponse.json() as Promise<PageResult<DeliveryEvent>>,
-    ]);
+    const usage = usageResponse.data;
+    const events = eventsResponse.data;
     if (!usage?.current || !Array.isArray(events?.results))
       return NextResponse.json(
         { detail: "Delivery overview temporarily unavailable." },
@@ -69,7 +68,7 @@ export async function GET(
       {
         usage,
         events: events.results.slice(0, 6),
-        metrics: await readDeliveryMetrics(metricsResponse),
+        metrics: metricsResponse?.data ?? null,
       },
       { headers },
     );
