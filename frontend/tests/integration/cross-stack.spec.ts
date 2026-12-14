@@ -1001,11 +1001,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
 
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Billing for " + longProject }),
+    page.getByRole("heading", { name: "Billing", level: 1, exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Payment history" }),
-  ).toBeVisible();
+  await expect(page.getByText("Manage plans, allowances and payments for Integration Workspace.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Payment history" })).toBeVisible();
   const currency = page.getByRole("radiogroup", { name: "Display currency" });
   await expect(currency).toBeVisible();
   await currency.locator(".currency-option", { hasText: "USD" }).click();
@@ -1049,7 +1048,11 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
 
   await page.getByRole("link", { name: "Workspace settings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Workspace settings", exact: true })).toBeVisible();
-  await page.goto("/dashboard/projects/" + projectId + "/team");
+  const teamTab = page.getByRole("navigation", { name: "Workspace settings tabs" }).getByRole("link", { name: "Team", exact: true });
+  await teamTab.click();
+  await expect(teamTab).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: "Members", exact: true })).toBeVisible();
+  await page.goto("/dashboard/projects/" + projectId + "/events");
 
   // Real support calls through Next.js and Django, not mocked browser routes.
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
@@ -1160,7 +1163,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.keyboard.press("Escape");
   await expect(inspector).not.toBeVisible();
   await expect(detail).toBeFocused();
-  await page.goto("/dashboard/projects/" + projectId + "/team");
+  await page.goto(listUrl);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
 
   // Server recovery works after the browser's conversation token is lost.
@@ -1220,6 +1223,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     await expect(
       page.getByRole("heading", { name: "Delete account" }),
     ).toBeVisible();
+    page.once("dialog", dialog => dialog.accept());
     await page.getByRole("button", { name: "Email a deletion link" }).click();
     await expect(page.getByRole("status")).toContainText("Check your email");
     const deletionLink = (
@@ -1227,27 +1231,29 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     ).deletion_link;
     const other = await browser.newContext({ ignoreHTTPSErrors: true });
     try {
-      await other.addCookies([browserSession!]);
       const copied = await other.newPage();
       await copied.goto(deletionLink);
-      await copied
-        .getByRole("button", { name: "Permanently delete my account" })
-        .click();
+      await expect(copied).toHaveURL(/\/account\/deletion\/confirm/);
       await expect(
         copied
           .getByRole("region", { name: "Confirm account deletion" })
           .getByRole("alert"),
       ).toContainText("original signed-in browser");
+      await expect(copied.getByRole("button", { name: "Permanently delete my account" })).toHaveCount(0);
+      await other.addCookies([browserSession!]);
+      await copied.goto(deletionLink);
+      await expect(copied.getByRole("region", { name: "Confirm account deletion" }).getByRole("alert")).toContainText("original signed-in browser");
     } finally {
       await other.close();
     }
     await page.goto(deletionLink);
+    page.once("dialog", dialog => dialog.accept());
     await page
       .getByRole("button", { name: "Permanently delete my account" })
       .click();
-    await expect(page.getByRole("status")).toContainText(
-      "Account deletion is queued",
-    );
+    await expect(page).toHaveURL(/\/account\/deletion\/complete/);
+    await expect(page.getByRole("status")).toContainText("Account deletion is queued");
+    expect((await page.context().cookies()).some(c => c.name === "hookstride_web_session")).toBe(false);
     await page.goto("/dashboard");
     await expect(page).toHaveURL(/\/login/);
   }
