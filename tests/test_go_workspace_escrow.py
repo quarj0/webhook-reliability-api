@@ -248,6 +248,34 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
 
         with self.assertRaises(GoEscrowConflict):
             publisher(self.target, **{**scope, "workspace_id": self.foreign.account_id})
+
+        # Exact inert shape written by fleet discovery (#845).
+        with self.target.transaction():
+            self.target.execute(
+                """INSERT INTO hookstride_data.projects
+                   (id, active, monthly_limit, config_expires_at, config_generation)
+                   VALUES (%s, false, 0, TIMESTAMPTZ '1970-01-01 00:00:00+00', 0)""",
+                (project_ids[0],),
+            )
+            self.target.execute(
+                "INSERT INTO hookstride_data.api_keys (project_id, digest) VALUES (%s, %s)",
+                (project_ids[0], hashlib.sha256(uuid4().bytes).digest()),
+            )
+        with self.assertRaisesMessage(GoEscrowConflict, "already has runtime state"):
+            publisher(self.target, **scope)
+        with self.target.transaction():
+            self.assertEqual(self.target.execute(
+                """SELECT active, paid_pending_allocation_id, config_generation
+                   FROM hookstride_data.projects WHERE id = %s""",
+                (project_ids[0],),
+            ).fetchone(), (False, None, 0))
+            self.target.execute(
+                "DELETE FROM hookstride_data.api_keys WHERE project_id = %s",
+                (project_ids[0],),
+            )
+        grant.refresh_from_db()
+        self.assertIsNone(grant.target_id)
+
         publisher(self.target, **scope)
         publisher(self.target, **scope)
         provision(self.target, **scope)

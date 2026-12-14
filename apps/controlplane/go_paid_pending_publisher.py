@@ -77,8 +77,69 @@ def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id)
                        FOR UPDATE""",
                     (project_id,),
                 )
-                if cursor.fetchone() != identity:
+                if cursor.fetchone() == identity:
+                    continue
+                # Fleet discovery can precede a customer's paid reservation.
+                # Adopt only the exact never-published sentinel, after locking
+                # its row. FK inserts cannot race the following empty check.
+                cursor.execute(
+                    """SELECT 1 FROM hookstride_data.projects p
+                       WHERE p.id = %s AND NOT p.active AND p.monthly_limit = 0
+                         AND p.config_generation = 0
+                         AND p.config_expires_at = TIMESTAMPTZ '1970-01-01 00:00:00+00'
+                         AND p.paid_pending_allocation_id IS NULL
+                         AND p.paid_pending_allocation_epoch IS NULL
+                         AND to_jsonb(p)->>'delivery_authority_login' IS NULL
+                         AND to_jsonb(p)->>'delivery_publisher_login' IS NULL
+                         AND to_jsonb(p)->>'delivery_authority_handoff_epoch' IS NULL
+                         AND COALESCE((to_jsonb(p)->>'delivery_authority_epoch')::bigint, 0) = 0
+                       FOR UPDATE""",
+                    (project_id,),
+                )
+                if cursor.fetchone() is None:
                     raise GoEscrowConflict("The target already has different project ownership.")
+                cursor.execute(
+                    """SELECT EXISTS (
+                           SELECT 1 FROM hookstride_data.api_keys WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.dashboard_read_keys
+                               WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.destinations
+                               WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.monthly_usage
+                               WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.acceptance_receipts
+                               WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.events
+                               WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.inbound_source_configs
+                               WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.inbound_receipts
+                               WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.managed_inbound_authority
+                               WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.workspace_intake_projects
+                               WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.workspace_intake_grant_projects
+                               WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.project_request_windows
+                               WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.project_request_buckets
+                               WHERE project_id = %(id)s
+                           UNION ALL SELECT 1 FROM hookstride_data.recovery_notice_sequences
+                               WHERE project_id = %(id)s
+                       )""",
+                    {"id": project_id},
+                )
+                if cursor.fetchone()[0]:
+                    raise GoEscrowConflict("The fleet preparation shell already has runtime state.")
+                cursor.execute(
+                    """UPDATE hookstride_data.projects
+                       SET paid_pending_allocation_id = %s,
+                           paid_pending_allocation_epoch = %s,
+                           config_expires_at = %s
+                       WHERE id = %s""",
+                    (*identity, project_id),
+                )
 
             if allocation.target_id is None:
                 allocation.target_id = target_id
