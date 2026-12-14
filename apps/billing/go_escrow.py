@@ -257,7 +257,8 @@ def renew_workspace_allowance(target, *, workspace_id, expected_target_id):
     previous = allocations.filter(month__lt=now.date().replace(day=1)).order_by("-month").first()
     if previous is None or previous.target_id != expected:
         raise GoEscrowConflict("Renewal requires a previously bound workspace.")
-    for allocation in allocations.filter(consumed__isnull=True, expires_at__lte=now).order_by("epoch"):
+    expired = allocations.filter(consumed__isnull=True, expires_at__lte=now).order_by("epoch")
+    for allocation in expired:
         if allocation.target_id != expected:
             raise GoEscrowConflict("An expired reservation belongs to another target.")
         seal_and_reconcile(target, workspace_id=workspace_id, allocation_id=allocation.pk)
