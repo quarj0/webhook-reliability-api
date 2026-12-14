@@ -265,7 +265,9 @@ class TeamRenewalTests(TestCase):
         later = BillingRecord.objects.get(external_id=payload["reference"])
         other = Account.objects.create(name="Old renewal queue", slug="old-renewal-queue")
         project = Project.objects.create(account=other, name="Old", slug="old")
-        sub = ProjectSubscription.objects.create(project=project, provider="direct", plan_code="team")
+        sub = ProjectSubscription.objects.create(
+            project=project, provider="direct", plan_code="team",
+        )
         BillingRecord.objects.bulk_create([
             BillingRecord(
                 subscription=sub, provider="direct", external_id=f"whr_renew_older_{i}",
