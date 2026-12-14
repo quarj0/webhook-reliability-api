@@ -900,21 +900,16 @@ html[data-theme="dark"] .mfa-theme-control .theme-toggle:hover {
 }
 
 /* Marketing, pricing, help pages, documentation links and public footer. */
-html[data-theme="dark"] .public-site {
   background: #101b27;
   color: #d0e0e5;
 }
-html[data-theme="dark"] .public-site .site-header {
   background: rgba(22, 37, 51, 0.97);
   border-color: #354958;
 }
-html[data-theme="dark"] .public-site :is(.site-nav a, .login-link) {
   color: #c2d3dc;
 }
-html[data-theme="dark"] .public-site :is(.site-nav a, .login-link):hover {
   color: #ff9169;
 }
-html[data-theme="dark"] .public-site :is(.hero, .page-hero, .contact-hero) {
   background:
     radial-gradient(
       circle at 85% 40%,
@@ -924,7 +919,6 @@ html[data-theme="dark"] .public-site :is(.hero, .page-hero, .contact-hero) {
     linear-gradient(120deg, #152d36, #152431 65%, #242631);
   border-color: #354958;
 }
-html[data-theme="dark"] .public-site :is(.steps-section, .product-intro) {
   background: #132230;
   border-color: #354958;
 }
@@ -982,18 +976,14 @@ html[data-theme="dark"]
   :is(.hero-points, .auth-points, .contact-topic a) {
   color: #78d0bc;
 }
-html[data-theme="dark"] .public-site .button-dark {
   background: #304b5e;
   color: #f2f7f8;
   border-color: #526675;
 }
-html[data-theme="dark"] .public-site .button-outline,
-html[data-theme="dark"] .public-site .explainer-jump a {
   background: #1e3645;
   color: #e3eef1;
   border-color: #537081;
 }
-html[data-theme="dark"] .public-site .contact-form :is(input, select, textarea),
 html[data-theme="dark"]
   .public-site
   .contact-form
@@ -1002,17 +992,13 @@ html[data-theme="dark"]
   color: #eaf5f7;
   border-color: #547080;
 }
-html[data-theme="dark"] .public-site .event-icon,
-html[data-theme="dark"] .public-site .contact-topic-icon {
   background: #273e49;
   border-color: #466274;
   color: #85d6c3;
 }
-html[data-theme="dark"] .public-site .explainer-table th {
   background: #25434a;
   color: #e8f4ef;
 }
-html[data-theme="dark"] .public-site .explainer-section code {
   background: #273d48;
   color: #a6e2d0;
 }
@@ -1134,11 +1120,9 @@ html[data-theme="dark"] .console-shell .console-footer {
 }
 
 /* Original CTA and console button contrast should remain readable in dark mode. */
-html[data-theme="dark"] .public-site .cta-section {
   background: #0c1b25;
   color: #e7f0ef;
 }
-html[data-theme="dark"] .public-site .button-light {
   background: #f4f8f7;
   color: #172532;
 }
@@ -1217,8 +1201,12 @@ html[data-theme="dark"] .console-shell .workspace-main .workspace-badge {
 /* Workspace parity additions; the canonical layout lives in workspace-pages.css. */
 .console-shell .workspace-panels {
   display: grid;
-  gap: 0;
+  gap: 18px;
   min-width: 0;
+}
+/* Grid owns spacing between its cards; avoid doubled legacy card margins. */
+.console-shell .workspace-panels > .workspace-card {
+  margin-block: 0;
 }
 .console-shell .workspace-main {
   max-width: 1220px;
@@ -1246,6 +1234,9 @@ html[data-theme="dark"] .console-shell .workspace-main .workspace-badge {
 }
 .console-shell .dashboard-destinations .workspace-card {
   margin: 0 0 20px;
+}
+.console-shell .dashboard-destinations .workspace-panels > .workspace-card {
+  margin-block: 0;
 }
 .console-shell .hs-project-keys {
   align-self: start;
@@ -1458,10 +1449,8 @@ html[data-theme="dark"]
   ) {
   color: #f3f8fa;
 }
-html[data-theme="dark"] .public-site .explainer-flow small {
   color: #b4d0d5;
 }
-html[data-theme="dark"] .public-site .explainer-list li::before {
   color: #ffa37f;
 }
 html[data-theme="dark"]
@@ -1481,12 +1470,10 @@ html[data-theme="dark"]
   :is(.pricing-footnote a, .text-link, .intro-more a, .contact-alt a) {
   color: #8ae6d1;
 }
-html[data-theme="dark"] .public-site .explainer-note {
   background: #263947;
   border-left-color: #ff9169;
   color: #d3e3e9;
 }
-html[data-theme="dark"] .public-site .explainer-table td {
   border-color: #3b5362;
 }
 html[data-theme="dark"]
@@ -1496,7 +1483,6 @@ html[data-theme="dark"]
   border-color: #486576;
   color: #e9f5f6;
 }
-html[data-theme="dark"] .public-site .preview-event strong {
   color: #f3f9fa;
 }
 html[data-theme="dark"]
@@ -1513,21 +1499,16 @@ html[data-theme="dark"]
   :is(.preview-kicker, .preview-live, .section-intro p, .legal-note, .updated) {
   color: #bed2d9;
 }
-html[data-theme="dark"] .public-site .preview-event .event-icon {
   background: #31514f;
   color: #a7f2d7;
 }
-html[data-theme="dark"] .public-site .pricing-grid .pricing-price {
   color: #f5fafb;
 }
-html[data-theme="dark"] .public-site .pricing-grid .pricing-price small {
   color: #c5d9e1;
 }
-html[data-theme="dark"] .public-site .featured-price {
   background: #25404d;
   border-color: #557787 !important;
 }
-html[data-theme="dark"] .public-site .featured-price :is(h3, .pricing-price) {
   color: #f6fbfc;
 }
 
@@ -1631,7 +1612,6 @@ html[data-theme="dark"]
   color: #adbfca;
   opacity: 1;
 }
-html[data-theme="dark"] .public-site .contact-form label {
   color: #e2f0f3;
 }
 html[data-theme="dark"]
@@ -2672,6 +2652,20 @@ html[data-theme="dark"] .console-shell .management-token-status-expired {
 
 
 /* Billing plans are compact rows, not large nested cards. */
+.console-shell .billing-staging-offers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px 20px;
+  margin: 14px 0;
+}
+.console-shell .billing-staging-offers dt {
+  font-weight: 700;
+}
+.console-shell .billing-staging-offers dd {
+  margin: 3px 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .console-shell .billing-plan-options {
   display: block;
   border-top: 1px solid var(--line);
@@ -2680,21 +2674,21 @@ html[data-theme="dark"] .console-shell .management-token-status-expired {
 html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 16px 28px;
+  align-items: start;
+  gap: 12px 22px;
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--line);
   border-radius: 0;
   box-shadow: none;
-  padding: 18px 0;
+  padding: 12px 0;
   min-width: 0;
 }
 .console-shell .billing-plan-options .billing-plan-copy { min-width: 0; }
 .console-shell .billing-plan-options .billing-plan-copy h3 {
   font-size: 17px;
   line-height: 1.3;
-  margin: 4px 0 7px;
+  margin: 0 0 6px;
 }
 .console-shell .billing-plan-options .billing-plan-copy p {
   margin: 5px 0;
@@ -2705,12 +2699,83 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 6px 12px;
   min-width: 0;
 }
-.console-shell .billing-plan-options .billing-plan-controls strong {
-  font-size: 17px;
+.console-shell .billing-plan-options .billing-offer-price {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  gap: 0 4px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 14px;
+}
+.console-shell .billing-display-settings .currency-controls {
+  margin-bottom: 7px;
+}
+.console-shell .billing-currency-note {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.console-shell .billing-plan-options .billing-offer-price .display-price {
+  display: inline;
+  flex: none;
   white-space: nowrap;
+  font-size: 16px;
+  font-weight: 700;
+}
+.console-shell .billing-plan-options .billing-offer-price > span:last-child:not(.display-price) {
+  /* At very narrow widths let the units wrap internally, not below the amount. */
+  min-width: 0;
+  color: var(--muted);
+}
+.console-shell .billing-flex-quantity {
+  display: grid;
+  gap: 4px;
+  width: min(100%, 310px);
+  margin-top: 8px;
+}
+.console-shell .billing-flex-quantity .workspace-field { gap: 4px; }
+
+.console-shell .billing-flex-examples {
+  max-width: 360px;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.console-shell .billing-flex-examples summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--teal-text, var(--teal));
+  font-weight: 700;
+}
+.console-shell .billing-flex-examples p {
+  margin: 5px 0;
+  font-size: inherit;
+}
+.console-shell .billing-flex-examples dl {
+  margin: 0;
+}
+.console-shell .billing-flex-examples dl > div {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line);
+}
+.console-shell .billing-flex-examples dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.console-shell .billing-plan-options .billing-renewal-unavailable {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
 }
 .console-shell .billing-plan-options .billing-plan-controls .workspace-button {
   white-space: nowrap;
@@ -2730,11 +2795,6 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
     grid-template-columns: minmax(0, 1fr);
     justify-items: start;
     gap: 10px;
-  }
-  .console-shell .billing-plan-options .billing-plan-controls strong {
-    font-size: 16px;
-    white-space: normal;
-    max-width: 100%;
   }
   .console-shell .billing-plan-options .billing-plan-controls .workspace-button {
     width: 100%;
@@ -2802,19 +2862,26 @@ html[data-theme="dark"] .console-shell .destination-list-section {
   border: 1px solid var(--line);
   border-radius: 15px;
   box-shadow: none;
-  padding: 22px 24px;
+  padding: 14px 18px;
   overflow: hidden;
 }
 @media (max-width: 650px) {
   .console-shell .destination-list-section,
   html[data-theme="dark"] .console-shell .destination-list-section {
     border-radius: 12px;
-    padding: 18px 15px;
+    padding: 12px 14px;
   }
 }
 .console-shell .destination-list-section .workspace-card-head {
   border-bottom: 1px solid var(--line);
-  padding-bottom: 15px;
+  padding-bottom: 8px;
+  margin-bottom: 0;
+}
+.console-shell .destination-list-section .destination-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 .console-shell .destination-table {
   min-width: 0;
@@ -2826,7 +2893,7 @@ html[data-theme="dark"] .console-shell .destination-list-section {
 .console-shell .destination-table th:nth-child(4) { width: 34%; }
 .console-shell .destination-table td,
 .console-shell .destination-table th {
-  padding: 15px 10px;
+  padding: 9px 8px;
   overflow-wrap: anywhere;
 }
 .console-shell .destination-table td:first-child,
@@ -2842,24 +2909,27 @@ html[data-theme="dark"] .console-shell .destination-list-section {
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.console-shell .destination-table .destination-status-badge {
-  display: inline-flex;
-  min-width: max-content;
+.console-shell .destination-list-section .destination-status {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
-  overflow-wrap: normal;
-  word-break: normal;
+}
+.console-shell .destination-list-section .destination-status[data-active="true"] {
+  color: var(--ink);
+  font-weight: 650;
 }
 .console-shell .workspace-actions.destination-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 15px;
+  gap: 2px 10px;
   margin: 0;
 }
 .console-shell .destination-actions .destination-action {
   display: inline-flex;
   width: auto;
-  min-height: 28px;
+  min-height: 30px;
   flex: 0 0 auto;
   align-items: center;
   padding: 2px 0;
@@ -2867,7 +2937,7 @@ html[data-theme="dark"] .console-shell .destination-list-section {
   border-radius: 0;
   box-shadow: none;
   background: transparent;
-  color: var(--teal-text, var(--teal));
+  color: var(--ink);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -2881,21 +2951,22 @@ html[data-theme="dark"] .console-shell .destination-list-section {
   text-underline-offset: 3px;
 }
 .console-shell .destination-actions .destination-action:focus-visible {
-  outline: 2px solid var(--teal);
-  outline-offset: 3px;
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 .console-shell .destination-actions .destination-action:disabled {
   opacity: 0.5;
   cursor: wait;
 }
 .console-shell .destination-actions .destination-action-danger {
-  color: #bd4a3f;
+  color: var(--muted);
+  font-weight: 500;
 }
-html[data-theme="dark"] .console-shell .destination-actions .destination-action {
-  color: #8edbc6;
-}
-html[data-theme="dark"] .console-shell .destination-actions .destination-action-danger {
-  color: #ffa69d;
+@media (max-width: 650px), (pointer: coarse) {
+  .console-shell .destination-actions .destination-action {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 @media (max-width: 1100px) {
   .console-shell .destination-table,
@@ -2907,7 +2978,7 @@ html[data-theme="dark"] .console-shell .destination-actions .destination-action-
   }
   .console-shell .destination-table thead { display: none; }
   .console-shell .destination-table tr {
-    padding: 14px 0;
+    padding: 10px 0;
     border-bottom: 1px solid var(--line);
   }
   .console-shell .destination-table tr:last-child { border-bottom: 0; }
@@ -2915,9 +2986,9 @@ html[data-theme="dark"] .console-shell .destination-actions .destination-action-
     display: grid;
     grid-template-columns: 108px minmax(0, 1fr);
     align-items: start;
-    gap: 12px;
+    gap: 8px;
     border: 0;
-    padding: 5px 0;
+    padding: 4px 0;
     text-align: left;
   }
   .console-shell .destination-table td::before {
@@ -2930,14 +3001,11 @@ html[data-theme="dark"] .console-shell .destination-actions .destination-action-
 @media (max-width: 480px) {
   .console-shell .destination-table td {
     display: block;
-    padding: 8px 0;
+    padding: 6px 0;
   }
   .console-shell .destination-table td::before {
     display: block;
-    margin-bottom: 5px;
-  }
-  .console-shell .destination-actions {
-    gap: 8px 15px;
+    margin-bottom: 3px;
   }
 }
 
@@ -3259,9 +3327,7 @@ html[data-theme="dark"] .project-create summary { color: var(--teal); }
 html[data-theme="dark"] .billing-project-switch > span { color: var(--muted); }
 
 /* Support page. */
-html[data-theme="dark"] .public-site :is(.contact-hero-grid > div > p, .contact-hero-aside p, .contact-hero-note,
   .contact-topline p, .contact-topic p, .contact-panel > p, .contact-alt) { color: var(--muted); }
-html[data-theme="dark"] .public-site :is(.contact-aside-label, .contact-address, .contact-hero-note > span:first-child,
   .contact-detail-card > a:not(.contact-address)) { color: var(--teal); }
 
 /* The project health line must read as a warning when anything failed. */
@@ -3434,25 +3500,53 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
 .destination-modes label:has(input:disabled) { cursor: default; }
 
 /* Explicit recurring-payment consent; keep the label readable on narrow screens. */
-.billing-renewal-choice {
+.console-shell .billing-plan-options .billing-renewal-choice {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  margin-top: 14px;
+  gap: 8px;
+  margin-top: 8px;
   max-width: 100%;
   cursor: pointer;
+  font-size: 13px;
+  line-height: 1.35;
 }
-.billing-renewal-choice input {
+.console-shell .billing-plan-options .billing-renewal-choice input[type="checkbox"] {
   flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  margin: 3px 0 0;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 1px 0 0;
+  padding: 0;
   accent-color: var(--accent);
 }
 .billing-renewal-choice span { min-width: 0; }
-.billing-renewal-choice strong, .billing-renewal-choice small { display: block; }
-.billing-renewal-choice small { margin-top: 4px; line-height: 1.5; color: var(--muted); }
+.billing-renewal-choice .billing-renewal-title { display: block; font-weight: 600; }
+.billing-renewal-choice small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
 .billing-periods { overflow-wrap: anywhere; }
+
+@media (max-width: 650px) {
+  .console-shell .workspace-panels { gap: 14px; }
+}
+
+/* Overview renders its cards as siblings across Suspense boundaries, not inside
+   workspace-panels. Keep the compact usage/health layout and separate only cards. */
+.console-shell .project-overview > :is(.content-card, .workspace-card)
+  + :is(.content-card, .workspace-card) {
+  margin-block-start: 18px;
+}
+@media (max-width: 650px) {
+  .console-shell .project-overview > :is(.content-card, .workspace-card)
+    + :is(.content-card, .workspace-card) {
+    margin-block-start: 14px;
+  }
+}
+
 /* Billing allowance: the bar represents available units, not confirmed usage. */
 .console-shell .billing-allowance-meter {
   display: block;
@@ -3461,3 +3555,30 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
   margin: 10px 0;
   accent-color: var(--teal);
 }
+
+/* Compact configuration widgets share one form submit and one contract write. */
+.delivery-setup-widget { min-inline-size: 0; margin: 0 0 16px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
+.delivery-setup-widget h3 { margin: 0 0 6px; font-size: 15px; }
+.delivery-setup-widget p { margin: 0; }
+@media (max-width: 650px) { .delivery-setup-widget { padding: 12px; margin-bottom: 12px; } }
+
+/* Contrast for public preview metadata and dashboard controls on light surfaces. */
+html:not([data-theme="dark"]) .console-shell .workspace-field :is(input, textarea)::placeholder { color: #526873; opacity: 1; }
+html[data-theme="dark"] .console-shell .workspace-field :is(input, textarea)::placeholder { color: #a5bbc6; opacity: 1; }
+
+
+/* A compact, consistent copy control for values and code in both themes. */
+button.hs-copy-icon,.hs-secret-dialog-actions button.hs-copy-icon {
+  display:inline-flex;align-items:center;justify-content:center;
+  inline-size:32px;block-size:32px;min-inline-size:32px;min-block-size:32px;
+  padding:0;border:1px solid transparent;border-radius:6px;
+  background:transparent;color:inherit;cursor:pointer;flex-shrink:0;
+}
+button.hs-copy-icon:hover,button.hs-copy-icon:focus-visible {
+  background:var(--console-subtle,var(--surface,#dbe2e8));
+  border-color:var(--console-border,#82929f);
+}
+button.hs-copy-icon:focus-visible{outline:2px solid var(--console-focus,#168777);outline-offset:2px}
+button.hs-copy-icon[data-copied="true"]{color:var(--console-accent,#168777)}
+.hs-copy-row{display:flex;align-items:center;gap:8px;min-width:0}
+.hs-copy-row code,.hs-copy-value{min-width:0;overflow-wrap:anywhere;word-break:break-word;user-select:all}
