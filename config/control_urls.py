@@ -1,0 +1,17 @@
+"""Version the control-plane contract independently of Go's webhook API."""
+
+from django.conf import settings
+from django.urls import include, path
+
+
+def control_urlpatterns():
+    """Use identical views and authorization; never redirect authenticated writes."""
+    routes = []
+    if settings.CONTROL_V1_COMPAT_ENABLED:
+        # A separate reverse namespace prevents generating new v1 links.
+        routes.append(path(
+            "control/v1/",
+            include(("apps.controlplane.urls", "legacy_control"), namespace="legacy_control"),
+        ))
+    routes.append(path("control/v2/", include("apps.controlplane.urls")))
+    return routes
