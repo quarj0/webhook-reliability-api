@@ -194,3 +194,24 @@ def test_staging_image_only_zip_upload_is_optional():
     assert steps[report]["if"] == steps[upload]["if"]
     assert [i for i, step in enumerate(steps) if step.get("continue-on-error")] == [upload]
     assert "docker" in jobs["deploy-staging"]["needs"]
+
+
+def test_hosted_django_deploy_preserves_staging_gates():
+    job = backend_dev_workflow()["deploy-staging"]
+    assert job["runs-on"] == "ubuntu-24.04"
+    assert job["environment"] == "staging"
+    assert job["env"]["STAGING_DJANGO_AUTO_DEPLOY"] == "true"
+    assert set(job["needs"]) == {"api", "docker", "classify-staging-push", "organization-postgres"}
+    assert "refs/heads/backend-dev" in job["if"]
+    assert "HOOKSTRIDE_STAGING_CUTOVER_REHEARSAL" in job["if"]
+    assert "outputs.kind == 'runtime'" in job["if"]
+    steps = job["steps"]
+    verify = next(i for i, step in enumerate(steps) if step.get("id") == "verify")
+    deploy = next(i for i, step in enumerate(steps) if step.get("run") ==
+                  "bash scripts/ci/deploy-coolify-staging.sh django")
+    assert verify < deploy
+    assert steps[deploy]["if"] == (
+        "steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true'"
+    )
+    assert steps[deploy]["env"]["COOLIFY_STAGING_TOKEN"] == "${{ secrets.COOLIFY_STAGING_TOKEN }}"
+    assert all("deploy-coolify-staging.sh go" not in step.get("run", "") for step in steps)

@@ -5,17 +5,10 @@ Answers here cannot inspect systems, mutate accounts or reveal operational detai
 import re
 
 INTRO = (
-    "Hi! I'm **Hookstride Support**. I can help you configure destinations, "
-    "set up incoming connections and routing, send events, read delivery logs, "
-    "use the CLI, and understand your dashboard.\n\n"
-    "I also know how to use API keys, Control API tokens, MFA and recovery "
-    "codes, team permissions, subscriptions, payments, usage allowances, "
-    "and refund policies. I can explain those secure self-service steps "
-    "but cannot perform sensitive changes or ask for your credentials.\n\n"
-    "I can check authorized usage and delivery status, explain self-service "
-    "steps, and help you create a support ticket for human review. "
-    "Project and account changes stay in the dashboard, API or CLI. "
-    "What would you like help with?"
+    "Hi, I'm **Hookstride Support**. I can help you configure destinations, "
+    "receive webhooks, send events or troubleshoot a failed delivery. "
+    "I can also explain billing and account settings.\n\n"
+    "What are you trying to do, and where are you stuck?"
 )
 CLI_HELP = (
     "Yes! Hookstride has an official command-line interface. Install it with "
@@ -148,6 +141,13 @@ def canned_answer(question):
         and re.search(r"\b(?:where|find|locate|get|copy|see|view|show|what)\b", text)
     ):
         return SOURCE_ID_HELP
+    if re.search(
+        r"\b(?:support|agents?|team)\b.{0,30}\b(?:ready|available|online|staffed)\b", text
+    ):
+        return (
+            "I can help here now. I can't verify whether a human agent is online "
+            "or promise a response time. Choose **Talk to a human** to send a request."
+        )
     if re.fullmatch(
         r"(?:hi|hello|hey|good (?:morning|afternoon|evening)|help|"
         r"help me|can you help me|how can you help(?: me)?|"

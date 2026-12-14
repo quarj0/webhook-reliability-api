@@ -22,7 +22,7 @@ jobs:
       (github.event_name == 'push' && github.ref == 'refs/heads/frontend-dev') ||
       (github.event_name == 'workflow_dispatch' &&
        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/frontend-dev'))
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
       run:
@@ -31,15 +31,9 @@ jobs:
       HOOKSTRIDE_LIVE_FRONTEND_URL: https://hookstride-dev.quarjoba.workers.dev
       HOOKSTRIDE_LIVE_BACKEND_URL: https://api-dev.hookstride.com
     steps:
-      - name: Verify separate CI runner user
+      - name: Verify disposable GitHub-hosted runner
         working-directory: ${{ github.workspace }}
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo "::error::CI runner cannot have sudo or Docker-group privileges."
-            exit 1
-          fi
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
