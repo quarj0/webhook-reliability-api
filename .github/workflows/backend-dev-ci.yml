@@ -336,7 +336,7 @@ jobs:
     uses: ./.github/workflows/organization-postgres-acceptance.yml
 
   deploy-staging:
-    name: Deploy verified backend-dev commit to Coolify
+    name: Deploy verified Django staging commit to Coolify
     needs: [api, docker, classify-staging-push, organization-postgres]
     # An operator can fence ordinary staging deployments during the API-slot rehearsal.
     if: >-
@@ -345,8 +345,10 @@ jobs:
       github.repository == 'quarj0/webhook-reliability-api' &&
       vars.HOOKSTRIDE_STAGING_CUTOVER_REHEARSAL != 'true' &&
       needs.classify-staging-push.outputs.kind == 'runtime'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    runs-on: ubuntu-24.04
     environment: staging
+    env:
+      STAGING_DJANGO_AUTO_DEPLOY: 'true'
     concurrency:
       group: coolify-staging
       cancel-in-progress: false
@@ -355,7 +357,9 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -393,16 +397,8 @@ jobs:
           exit 1
 
       - name: Deploy the verified Django staging revision
-        if: steps.verify.outputs.deploy == 'true'
+        if: steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true'
         env:
           COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/deploy-coolify-staging.sh django
-
-      - name: Deploy the verified Go staging revision
-        if: steps.verify.outputs.deploy == 'true'
-        env:
-          COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
-          COOLIFY_GO_STAGING_READ_TOKEN: ${{ secrets.COOLIFY_GO_STAGING_READ_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/deploy-coolify-staging.sh go

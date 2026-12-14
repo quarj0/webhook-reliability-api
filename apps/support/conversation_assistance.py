@@ -421,8 +421,10 @@ def verified_handoff_reply(question, conversation=None):
     ):
         _save_lookup(conversation)
         return (
-            "Of course. I can help you send this conversation to our support "
-            "team. Review the issue summary and submit the ticket when you're ready.",
+            "Use **Talk to a human** to open the **Contact a person** form. "
+            "Describe the last step you tried and any error code. You can choose "
+            "whether to attach this chat. Review the details before submitting. "
+            "Nothing is sent until you submit the form.",
             "ticket",
         )
     if re.search(
