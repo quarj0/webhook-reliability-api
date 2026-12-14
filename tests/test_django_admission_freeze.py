@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event, Lock
+from threading import Event as Signal
+from threading import Lock
 from time import monotonic, sleep
 from uuid import uuid4
 
@@ -14,7 +15,7 @@ from apps.events.django_admission import (
     freeze_workspace_admission,
     read_workspace_drain,
 )
-from apps.webhooks.models import Account, Endpoint, Event as WebhookEvent, Project, UsageMonthly
+from apps.webhooks.models import Account, Endpoint, Event, Project, UsageMonthly
 from apps.webhooks.usage import consume_event_quota, current_period_start
 
 
@@ -124,8 +125,8 @@ class DjangoAdmissionFreezeTests(TransactionTestCase):
         self.assertEqual(self.usage.go_events_ingested, 1)
 
     def test_freeze_waits_for_old_metering_and_fences_a_stale_transaction(self):
-        charged, stale_started, freeze_started = Event(), Event(), Event()
-        allow_old_commit, allow_stale_charge = Event(), Event()
+        charged, stale_started, freeze_started = Signal(), Signal(), Signal()
+        allow_old_commit, allow_stale_charge = Signal(), Signal()
         identifiers, mutex = {}, Lock()
 
         def identify(name):
@@ -213,7 +214,6 @@ class DjangoAdmissionFreezeTests(TransactionTestCase):
         self.assertEqual(self.usage.events_ingested, 1)
         self.assertEqual(self.usage.go_events_ingested, 0)
 
-
     def test_workspace_freeze_is_atomic_and_rejects_stale_scope(self):
         scope = [self.project.pk, self.sibling.pk]
         with self.assertRaises(AdmissionFreezeConflict):
@@ -249,12 +249,18 @@ class DjangoAdmissionFreezeTests(TransactionTestCase):
         endpoint = Endpoint.objects.create(
             project=self.project, name="Receiver", url="https://receiver.example.test/hooks",
         )
-        pending = WebhookEvent.objects.create(
+        pending = Event.objects.create(
             endpoint=endpoint, event_type="test.event", payload={},
         )
-        leased = WebhookEvent.objects.create(
-            endpoint=endpoint, event_type="test.event", payload={},
-            status=WebhookEvent.Status.DELIVERING, delivery_lease_id=uuid4(),
+        archived = Project.objects.create(
+            account=self.workspace, name="Archived", slug="archived", is_active=False,
+        )
+        archived_endpoint = Endpoint.objects.create(
+            project=archived, name="Archived", url="https://receiver.example.test/hooks",
+        )
+        leased = Event.objects.create(
+            endpoint=archived_endpoint, event_type="test.event", payload={},
+            status=Event.Status.DELIVERING, delivery_lease_id=uuid4(),
             delivery_lease_until=timezone.now() - timedelta(minutes=1),
         )
         with self.assertRaises(AdmissionFreezeConflict):
@@ -270,13 +276,20 @@ class DjangoAdmissionFreezeTests(TransactionTestCase):
                 workspace_id=self.workspace.pk, project_ids=scope, epoch=self.epoch,
             )
 
+        archived.refresh_from_db()
+        self.assertEqual(archived.django_admission_epoch, self.epoch)
+        with self.assertRaises(DatabaseError) as blocked, transaction.atomic():
+            Event.objects.create(
+                endpoint=archived_endpoint, event_type="test.event", payload={},
+            )
+        self.assertEqual(blocked.exception.__cause__.sqlstate, "HSF01")
         state = evidence()
         self.assertEqual((state.pending, state.delivering, state.retained_leases), (1, 1, 1))
         self.assertFalse(state.drained)
-        WebhookEvent.objects.filter(pk=pending.pk).update(status=WebhookEvent.Status.DELIVERED)
-        WebhookEvent.objects.filter(pk=leased.pk).update(status=WebhookEvent.Status.FAILED)
+        Event.objects.filter(pk=pending.pk).update(status=Event.Status.DELIVERED)
+        Event.objects.filter(pk=leased.pk).update(status=Event.Status.FAILED)
         self.assertFalse(evidence().drained)
-        WebhookEvent.objects.filter(pk=leased.pk).update(
+        Event.objects.filter(pk=leased.pk).update(
             delivery_lease_id=None, delivery_lease_until=None,
         )
         self.assertTrue(evidence().drained)

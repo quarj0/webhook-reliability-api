@@ -121,6 +121,9 @@ def _locked_workspace_scope(workspace_id, project_ids, epoch):
     if not 0 < len(scope) <= 200:
         raise AdmissionFreezeConflict("Expected between 1 and 200 active projects.")
     _require_admission_guards()
+    with connection.cursor() as cursor:
+        cursor.execute("SET LOCAL lock_timeout = '3s'")
+        cursor.execute("SET LOCAL statement_timeout = '15s'")
     # Match ordinary admission: workspace lock before project locks. The
     # account lock serializes supported project creation and billing changes.
     workspace = Account.objects.select_for_update(no_key=True).filter(
@@ -130,10 +133,10 @@ def _locked_workspace_scope(workspace_id, project_ids, epoch):
         raise AdmissionFreezeConflict("The workspace is inactive or unavailable.")
     projects = list(
         Project.objects.select_for_update(no_key=True).filter(
-            account_id=workspace_id, is_active=True,
-        ).order_by("pk").only("django_admission_epoch")
+            account_id=workspace_id,
+        ).order_by("pk").only("is_active", "django_admission_epoch")
     )
-    if {project.pk for project in projects} != scope:
+    if {project.pk for project in projects if project.is_active} != scope:
         raise AdmissionFreezeConflict("Active project scope changed before the handoff.")
     for project in projects:
         require_django_delivery(project.pk)
@@ -144,7 +147,7 @@ def _locked_workspace_scope(workspace_id, project_ids, epoch):
 
 @transaction.atomic(durable=True)
 def freeze_workspace_admission(*, workspace_id, project_ids, epoch):
-    """Fence the whole reserved scope atomically, not one pilot at a time.
+    """Fence the whole reserved scope and its archived siblings atomically.
 
     Call only after a durable handoff intent and target preparation exist.
     This is irreversible by design: it does not grant Go ownership.
@@ -180,7 +183,7 @@ def read_workspace_drain(*, workspace_id, project_ids, epoch):
     """
     projects = _locked_workspace_scope(workspace_id, project_ids, epoch)
     if any(project.django_admission_epoch != epoch for project in projects):
-        raise AdmissionFreezeConflict("Every active project must be frozen before draining.")
+        raise AdmissionFreezeConflict("Every workspace project must be frozen before draining.")
     counts = Event.objects.filter(endpoint__project__account_id=workspace_id).aggregate(
         pending=Count("pk", filter=Q(status=Event.Status.PENDING)),
         delivering=Count("pk", filter=Q(status=Event.Status.DELIVERING)),
