@@ -625,16 +625,13 @@ func TestPaidClaimAuthorityBindsInactivePreparedGrant(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Compatibility projection of the separate publisher drafts #592/#617.
-	// Synthetic rows here test the worker contract only, not the Django publisher.
+	// The base schema now owns managed_inbound_authority, including its
+	// prepared_allocation_id column. Only the dormant publisher's project
+	// columns are still draft-only. Use the real authority table in this test.
 	exec(`
 		ALTER TABLE hookstride_data.projects
 		    ADD COLUMN paid_pending_allocation_id uuid,
-		    ADD COLUMN paid_pending_allocation_epoch bigint;
-		CREATE TABLE hookstride_data.managed_inbound_authority (
-		    project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id),
-		    prepared_allocation_id uuid NOT NULL, expires_at timestamptz NOT NULL
-		);`, pgx.QueryExecModeSimpleProtocol)
+		    ADD COLUMN paid_pending_allocation_epoch bigint;`, pgx.QueryExecModeSimpleProtocol)
 	exec(deliveryClaimAuthorityDraftSQL, pgx.QueryExecModeSimpleProtocol)
 	exec(retentionSQL, pgx.QueryExecModeSimpleProtocol)
 	t.Cleanup(func() {
@@ -664,13 +661,20 @@ func TestPaidClaimAuthorityBindsInactivePreparedGrant(t *testing.T) {
 			ALTER TABLE hookstride_data.projects DROP COLUMN delivery_authority_epoch, DROP COLUMN delivery_publisher_login;
 			ALTER TABLE hookstride_data.projects DROP COLUMN delivery_authority_login;
 			ALTER TABLE hookstride_data.projects DROP COLUMN paid_pending_allocation_id,
-			    DROP COLUMN paid_pending_allocation_epoch;
-			DROP TABLE hookstride_data.managed_inbound_authority;`, pgx.QueryExecModeSimpleProtocol)
+			    DROP COLUMN paid_pending_allocation_epoch;`, pgx.QueryExecModeSimpleProtocol)
 		if err != nil {
 			t.Error(err)
 		}
 	})
 	tenant := seedTenant(t, ctx, admin, 10)
+	t.Cleanup(func() {
+		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := admin.Exec(end, `DELETE FROM hookstride_data.managed_inbound_authority
+			WHERE project_id=$1::uuid`, tenant.project); err != nil {
+			t.Error(err)
+		}
+	})
 	sibling := seedTenant(t, ctx, admin, 10)
 	event := seedDelivery(t, ctx, postgresStore{admin}, tenant)
 	suffix := strings.ReplaceAll(tenant.project, "-", "")
