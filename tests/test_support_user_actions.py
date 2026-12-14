@@ -344,6 +344,9 @@ class SupportUserActionTests(TestCase):
         from types import SimpleNamespace
 
         body = self.body("team.invite", {"email": "new@example.test", "role": "developer"})
+        self.assertEqual(self.post("preview", body).status_code, 403)
+        self.sub.plan_code = "team"
+        self.sub.save(update_fields=["plan_code"])
         with patch(
             "apps.workspaces.api_views.send_invitation",
             return_value=SimpleNamespace(pk=uuid.uuid4()),

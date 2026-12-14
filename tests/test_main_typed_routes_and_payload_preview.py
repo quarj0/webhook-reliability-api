@@ -103,7 +103,10 @@ class ProductionTypedRoutingTests(TestCase):
         plan.save(update_fields=["status"])
         self.assertEqual(self.control.patch(
             self.control_url(suffix), update, format="json",
-        ).status_code, 400)
+        ).status_code, 403)
+        route.refresh_from_db()
+        self.assertEqual(route.conditions, new_conditions)
+        self.assertEqual(route.event_pattern, "")
 
     @patch("apps.ingress.views.deliver_event.delay")
     def test_paid_typed_route_fails_closed_for_legacy_workers_and_wrong_json_type(self, delay):
@@ -117,7 +120,14 @@ class ProductionTypedRoutingTests(TestCase):
             project=self.project, provider="direct", plan_code="team", status="active",
         )
         self.assertTrue(self.control.get(sources).data["sources"][0]["advanced_conditions"])
-        self.assertEqual(self.control.post(legacy, body, format="json").status_code, 400)
+        # The dashboard-compatible alias must store the same fail-closed representation.
+        aliased = self.control.post(legacy, body, format="json")
+        self.assertEqual(aliased.status_code, 201, aliased.data)
+        alias_route = EventRoute.objects.get(pk=aliased.data["id"])
+        self.assertEqual(alias_route.event_pattern, "")
+        self.assertEqual(alias_route.condition_pattern, "order.*")
+        self.assertEqual(alias_route.conditions, body["conditions"])
+        alias_route.delete()
         self.assertEqual(self.control.post(
             self.control_url("incoming/condition-routes", self.other), body, format="json",
         ).status_code, 404)
