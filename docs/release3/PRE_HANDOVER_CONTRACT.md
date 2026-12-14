@@ -1,0 +1,17 @@
+# R3 tasks 00–01: policy fixture and harness contract
+
+Planning reference: docs/HOOKSTRIDE_RELEASE_3_IMPLEMENTATION_PLAN.md (blob bfb1446d3920453be7aff4f6b190be003038ed5e). Source reconfirmed at backend-dev 6e293d09e6590f68f91da46f938dd8ce38395cc6. This is an isolated synthetic design artifact, not production validation or a new runtime policy.
+
+## 00 — accounting and policy
+- Outgoing: charge per newly accepted delivery child (store.go:133). Incoming: one unit per accepted provider operation even with zero routes (inbound_store.go:94). Manual replay: new linked event, one unit per newly accepted child; single and bulk share source-event receipt scope (replay.go and dead_letter.go). Duplicate receipt, original retry, infrastructure deferral and automatic same-ID recovery add no units (auto_replay.go).
+- The golden fixture deliberately includes zero routes, fan-out, paid siblings and a separate workspace. Accepted child counts and units can differ. It assumes keyed acceptances for this first dry fixture, not universal receipt presence.
+- New policy overrides have no approved commercial capability mapping. No API writes or new feature flags enabled. The policy fixture checks structural examples only (not entitlement, database resolution, actual maximum rate, ownership or synchronization). Approved bounds remain prerequisites to activation.
+- Before task 03 integrate actual singleton/grouped/paid paths, partial replay, conflicting keys, uncertain responses, refunds, period rollover and keyless intake; reconcile with accepted R2 terms.
+
+## 01 — harness manifest and oracle
+For each future run record: exact revision and images, migration leaves and schema checksum, PostgreSQL durability settings, roles, runtime flags, worker and pool totals, CPU/memory limits, seed, fixture workspace/project/grant/period identities, receiver script and controlled fault schedule, offered rate and generator identity, warmup/measurement/drain durations, and stop conditions. No real tenant credentials, production hosts or shared staging load. Capture raw offered/issued/unsent, new/duplicate/rejected/uncertain receipts, child IDs and scope, state, receiver attempts separately, per-project usage and per-grant consumed delta, and pre-prune manifest. Resolve uncertainty by receipt lookup before counting. Record failure reasons and percentile denominators. Future harness must compare against independent expected operations, not derive expectations from live observations.
+
+The standalone contract_dry_run.mjs verifies a synthetic policy fixture and independently specified ledger observations; negative fixtures reject missing IDs, duplicate states, extra usage, grant drift, foreign scope, wrong receipt, missing zero-route receipt, wrong fan-out and duplicate receipt. Grant and usage are independent views, not summed. The script is an initial oracle, not a PostgreSQL integration test. Later tasks must extend it or port it into the actual test harness for multiple periods, opening/closing grants, rejected/uncertain outcomes, no-key requests, pruned records, observed duplicate network sends and replay linkage.
+
+## Handover
+Only 00/01 artifacts are allowed before R2 production acceptance. Task 02 must pin accepted production SHA, image digests, schema, migration leaves, permissions, feature matrix and same-revision test evidence. No migration, deployment, runtime modifications or full CI on this branch. Preserve the earlier independent retry regression branch for task 12 review after the handover; do not merge it early.
