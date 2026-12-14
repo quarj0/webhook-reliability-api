@@ -39,7 +39,18 @@ def customer(db, settings):
     account = Account.objects.create(name="Personal", slug="personal")
     AccountMembership.objects.create(user=user, account=account, role="owner")
     project = Project.objects.create(name="Project", slug="project", account=account)
-    return user, account, project
+    # Django rolls back user rows between tests, but DRF's throttle cache
+    # survives and may reuse the same user ID. Keep each fixture isolated
+    # without changing production throttling or clearing unrelated keys.
+    from rest_framework.throttling import ScopedRateThrottle
+
+    throttle = ScopedRateThrottle()
+    cache_key = throttle.cache_format % {"scope": "account_erasure", "ident": user.pk}
+    throttle.cache.delete(cache_key)
+    try:
+        yield user, account, project
+    finally:
+        throttle.cache.delete(cache_key)
 
 
 def session(user):
