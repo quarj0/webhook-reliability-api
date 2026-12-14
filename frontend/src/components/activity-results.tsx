@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { parseEventPage, readActivity } from "@/lib/activity-read";
 import { ActivityAttempts } from "./activity-attempts";
 import { inspectorTime } from "@/lib/inspector-display";
 import { InspectorFilter, type InspectorField } from "./inspector-filter";
@@ -34,6 +35,7 @@ export function ActivityResults({
   initialFilters,
   initialPage,
   canExport,
+  canStartFirstWebhook = false,
   fields,
 }: {
   projectId: string;
@@ -41,9 +43,10 @@ export function ActivityResults({
   initialFilters: Filters;
   initialPage: number;
   canExport: boolean;
+  canStartFirstWebhook?: boolean;
   fields: InspectorField[];
 }) {
-  const [events, setEvents] = useState(initialEvents);
+  const [events, setEvents] = useState(() => parseEventPage(initialEvents));
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [page, setPage] = useState(initialPage);
   const [busy, setBusy] = useState(false);
@@ -57,7 +60,8 @@ export function ActivityResults({
   const inspectedId = inspection?.id;
 
   const inflight = useRef<AbortController | null>(null);
-  const baseLink = "/dashboard/projects/" + projectId + "/events";
+  const projectLink = "/dashboard/projects/" + projectId;
+  const baseLink = projectLink + "/events";
 
   async function load(
     nextFilters: Filters,
@@ -71,18 +75,12 @@ export function ActivityResults({
 
     const query = queryString(nextFilters, nextPage);
     try {
-      const response = await fetch(
+      const result = await readActivity(
         "/api/projects/" + projectId + "/events" + (query ? "?" + query : ""),
-        { signal: controller.signal, cache: "no-store" },
+        parseEventPage, controller.signal,
       );
-      if (!response.ok)
-        throw new Error(
-          "Could not refresh the delivery logs. Please try again.",
-        );
-      const result = (await response.json()) as PageResult<DeliveryEvent>;
-      if (controller.signal.aborted) return;
-      if (!Array.isArray(result?.results))
-        throw new Error("Could not read the delivery logs.");
+      if (controller.signal.aborted || inflight.current !== controller) return;
+      if (!result) throw new Error("Could not refresh the delivery logs. Please try again.");
       setEvents(result);
       setRefreshFailed(false);
       setFilters(nextFilters);
@@ -105,8 +103,10 @@ export function ActivityResults({
         );
       }
     } finally {
-      if (inflight.current === controller) inflight.current = null;
-      if (!controller.signal.aborted) setBusy(false);
+      if (inflight.current === controller) {
+        inflight.current = null;
+        if (!controller.signal.aborted) setBusy(false);
+      }
     }
   }
 
@@ -171,7 +171,7 @@ export function ActivityResults({
   // Keep the currently selected activity filters and page updated without
   // forcing navigation or showing a loading spinner on every refresh.
   useEffect(() => {
-    if (!live || inspectedId) return;
+    if (!live || inspectedId || view === "Attempts") return;
     let active = true;
     let pending: AbortController | null = null;
 
@@ -187,24 +187,16 @@ export function ActivityResults({
       }
       const controller = new AbortController();
       pending = controller;
-      const timeout = window.setTimeout(() => {
-        if (active) setRefreshFailed(true);
-        controller.abort();
-      }, 8_000);
       try {
         const query = queryString(filters, page);
-        const response = await fetch(
+        const latest = await readActivity(
           "/api/projects/" + projectId + "/events" + (query ? "?" + query : ""),
-          { cache: "no-store", signal: controller.signal },
+          parseEventPage, controller.signal,
         );
-        if (!response.ok) throw new Error("Activity refresh unavailable.");
-        const latest = (await response.json()) as PageResult<DeliveryEvent>;
-        if (!Array.isArray(latest.results))
-          throw new Error("Activity refresh unavailable.");
+        if (!latest) throw new Error("Activity refresh unavailable.");
         if (
           active &&
-          !controller.signal.aborted &&
-          Array.isArray(latest.results)
+          !controller.signal.aborted && !inflight.current
         ) {
           setEvents(latest);
           setRefreshFailed(false);
@@ -213,7 +205,6 @@ export function ActivityResults({
         // Preserve the last known good list during transient network failures.
         if (active && !controller.signal.aborted) setRefreshFailed(true);
       } finally {
-        window.clearTimeout(timeout);
         if (pending === controller) pending = null;
       }
     };
@@ -233,7 +224,7 @@ export function ActivityResults({
       document.removeEventListener("visibilitychange", onVisible);
       pending?.abort();
     };
-  }, [projectId, filters, page, busy, live, inspectedId]);
+  }, [projectId, filters, page, busy, live, inspectedId, view]);
 
   const selected = filters.status ?? "";
   const hasFilters = Object.entries(filters).some(
@@ -324,10 +315,10 @@ export function ActivityResults({
           Updating activity…
         </p>
       )}
-      {events && live && refreshFailed && (
+      {view === "Attempts" && <p className="workspace-muted text-sm">Automatic updates are paused while viewing attempts. <button type="button" className="workspace-back" disabled={busy} onClick={() => void load(filters, page, false)}>Refresh deliveries</button></p>}
+      {events && refreshFailed && (
         <p className="workspace-muted" role="status">
-          Live updates are unavailable. Showing the last available activity;
-          updates retry automatically.
+          Showing the last available activity. {live && view === "Deliveries" ? "Live updates retry automatically." : "Refresh to try again."}
         </p>
       )}
       {!events ? (
@@ -424,11 +415,24 @@ export function ActivityResults({
           </table>
         </div>
       ) : (
-        <p className="workspace-empty">
-          {hasFilters
-            ? "No deliveries match the selected filters."
-            : "No deliveries yet. Send a test event to see it here."}
-        </p>
+        <div className="workspace-empty">
+          {hasFilters ? (
+            <p>No deliveries match the selected filters.</p>
+          ) : refreshFailed ? (
+            <p>No deliveries in the last available results.</p>
+          ) : page === 1 && events.count === 0 ? (
+            <>
+              <p>No deliveries yet. Send a test event to see it here.</p>
+              {canStartFirstWebhook && !busy && (
+                <Link href={projectLink + "#first-webhook"} className="workspace-back">
+                  Set up your first webhook
+                </Link>
+              )}
+            </>
+          ) : (
+            <p>No deliveries on this page.</p>
+          )}
+        </div>
       )}
       <footer className="inspector-list-footer">
         <div className="inspector-export">
