@@ -1,0 +1,37 @@
+name: Organization lifecycle isolated PostgreSQL acceptance
+on:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: hookstride-organization-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  organization-postgres:
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/backend-dev' ||
+       github.ref == 'refs/heads/release/backend-dashboard-parity')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Run the full PostgreSQL regression and signed automatic replay acceptance
+        run: |
+          bash -n scripts/ci/rootless-docker.sh scripts/ci/organization-postgres-acceptance.sh
+          bash -n scripts/ci/organization-postgres-acceptance.sh
+          bash scripts/ci/rootless-docker.sh organization-ci

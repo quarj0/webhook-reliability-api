@@ -22,8 +22,8 @@ if [[ -n "$production_registry_token" ]]; then
   fi
 fi
 case "$mode" in
-  main|backend-dev|production-isolation|ops-postgres) ;;
-  *) echo "Usage: $0 main|backend-dev|production-isolation|ops-postgres" >&2; exit 2 ;;
+  main|backend-dev|production-isolation|ops-postgres|organization-ci) ;;
+  *) echo "Usage: $0 main|backend-dev|production-isolation|ops-postgres|organization-ci" >&2; exit 2 ;;
 esac
 
 # The builder is only invoked after a trusted branch push. Never build PR code
@@ -33,7 +33,8 @@ if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REPOSITORY" != "quarj0/webhook-re
   exit 1
 fi
 if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
-   [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
+   [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
+      "$GITHUB_REF" != refs/heads/release/backend-dashboard-parity ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
@@ -56,6 +57,14 @@ if [[ "$mode" == ops-postgres && "$GITHUB_REF" != refs/heads/feature/ops-console
       "$GITHUB_REF" != refs/heads/main ]]; then
   echo "Refusing PostgreSQL stress tests from an unexpected branch." >&2
   exit 1
+fi
+if [[ "$mode" == organization-ci && "$GITHUB_REF" != refs/heads/backend-dev &&
+      "$GITHUB_REF" != refs/heads/release/backend-dashboard-parity ]]; then
+  echo "Refusing organization acceptance outside its trusted branches." >&2
+  exit 1
+fi
+if [[ "$mode" == organization-ci || "$mode" == backend-dev ]]; then
+  [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || exit 1
 fi
 hosted_rehearsal=0
 if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
@@ -170,6 +179,9 @@ cleanup() {
   local status=$?
   trap - EXIT
   set +e
+  if [[ -n "${go_load_db:-}" ]]; then
+    docker -H "$DOCKER_HOST" rm -f -v "$go_load_db" >/dev/null 2>&1 || true
+  fi
   if [[ -n "${ops_postgres:-}" ]]; then
     docker -H "$DOCKER_HOST" rm -f "$ops_postgres" >/dev/null 2>&1 || true
   fi
@@ -266,6 +278,9 @@ fi
 echo "Verified rootless Docker with private socket and image storage."
 fi
 case "$mode" in
+  organization-ci)
+    source scripts/ci/organization-postgres-acceptance.sh
+    ;;
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
     ;;
@@ -326,7 +341,10 @@ case "$mode" in
     export DJANGO_SECRET_KEY='ci-only-not-a-real-password-and-please-change-for-deploy-1234567890'
     export DJANGO_ALLOWED_HOSTS='api-dev.example.com'
     export POSTGRES_PASSWORD='ci-only-docker-postgres-password'
-    docker -H "$DOCKER_HOST" build -t hookstride-api-dev:ci .
+    docker -H "$DOCKER_HOST" build \
+      --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+      --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+      -t hookstride-api-dev:ci .
     compose_started=1
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml up -d --wait --no-deps egress-proxy
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml exec -T egress-proxy squid -k parse
@@ -368,6 +386,7 @@ case "$mode" in
       hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
     docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null
     hook_worker=""
+    bash scripts/ci/staging-images.sh
     ;;
 esac
 echo "Hookstride $mode image and runtime checks passed."
