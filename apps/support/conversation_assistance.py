@@ -423,7 +423,8 @@ def verified_handoff_reply(question, conversation=None):
         return (
             "Use **Talk to a human** to open the **Contact a person** form. "
             "Describe the last step you tried and any error code. You can choose "
-            "whether to attach this chat. Nothing is sent until you submit the form.",
+            "whether to attach this chat. Review the details before submitting. "
+            "Nothing is sent until you submit the form.",
             "ticket",
         )
     if re.search(
