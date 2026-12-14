@@ -1,6 +1,25 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+
+function CodeExample({ text }: { text: string }) {
+  const [status, setStatus] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus("Copied");
+    } catch {
+      setStatus("Select the code and copy it manually.");
+    }
+  }
+  return (
+    <div className="hs-support-example">
+      <button type="button" onClick={copy}>Copy code</button>
+      <span role="status">{status}</span>
+      <pre aria-label="Code example"><code>{text}</code></pre>
+    </div>
+  );
+}
 
 // Support output is untrusted text. Render a small customer-facing Markdown
 // subset as React elements; never use raw HTML or dangerouslySetInnerHTML.
@@ -126,9 +145,7 @@ export function SupportMarkdown({ content }: { content: string }) {
       while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
       if (i < lines.length) i++;
       blocks.push(
-        <pre key={blocks.length} aria-label="Code example">
-          <code>{code.join("\n")}</code>
-        </pre>,
+        <CodeExample key={blocks.length} text={code.join("\n")} />,
       );
       continue;
     }

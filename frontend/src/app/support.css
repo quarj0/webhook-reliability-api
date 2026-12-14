@@ -344,3 +344,7 @@
   appearance: auto; flex: none; width: 18px; height: 18px; min-height: 0; min-width: 0;
   margin: 0; padding: 0; accent-color: var(--support-focus); cursor: pointer;
 }
+
+.hs-support-example { min-width: 0; max-width: 100%; }
+.hs-support-example button { color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+.hs-support-example [role="status"] { margin-inline-start: 8px; font-size: 0.85em; }
