@@ -1,11 +1,11 @@
 # R3 tasks 00–01: policy fixture and harness contract
 
-Planning reference: docs/HOOKSTRIDE_RELEASE_3_IMPLEMENTATION_PLAN.md (blob bfb1446d3920453be7aff4f6b190be003038ed5e). Source reconfirmed at backend-dev 6e293d09e6590f68f91da46f938dd8ce38395cc6. This is an isolated synthetic design artifact, not production validation or a new runtime policy.
+Planning reference: docs/HOOKSTRIDE_RELEASE_3_IMPLEMENTATION_PLAN.md (updated owner decision: default-on plan-controlled availability). Source reconfirmed at backend-dev 6e293d09e6590f68f91da46f938dd8ce38395cc6. This is an isolated synthetic design artifact, not production validation or a new runtime policy.
 
 ## 00 — accounting and policy
 - Outgoing: charge per newly accepted delivery child (store.go:133). Incoming: one unit per accepted provider operation even with zero routes (inbound_store.go:94). Manual replay: new linked event, one unit per newly accepted child; single and bulk share source-event receipt scope (replay.go and dead_letter.go). Duplicate receipt, original retry, infrastructure deferral and automatic same-ID recovery add no units (auto_replay.go).
 - The golden fixture deliberately includes zero routes, fan-out, paid siblings and a separate workspace. Accepted child counts and units can differ. It assumes keyed acceptances for this first dry fixture, not universal receipt presence.
-- New policy overrides have no approved commercial capability mapping. No API writes or new feature flags enabled. The policy fixture checks structural examples only (not entitlement, database resolution, actual maximum rate, ownership or synchronization). Approved bounds remain prerequisites to activation.
+- New premium policy overrides have no approved commercial capability mapping yet. All accepted included features must be enabled by default across eligible Free, Flex and Team tenants, including newly created projects. Baseline reliability protections are universal. No permanent rollout flags, pilot IDs or manual enablement; validate fresh installation and plan changes without flags. Temporary staging readiness/compatibility gates must be removed or made default-on at release acceptance. This design-only increment does not activate runtime changes; configured channels, consent, authorization, security and quota checks remain mandatory. The policy fixture checks structural examples only (not entitlement, database resolution, actual maximum rate, ownership or synchronization). Approved bounds remain prerequisites to activation.
 - Before task 03 integrate actual singleton/grouped/paid paths, partial replay, conflicting keys, uncertain responses, refunds, period rollover and keyless intake; reconcile with accepted R2 terms.
 
 ## 01 — harness manifest and oracle
