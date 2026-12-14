@@ -31,7 +31,12 @@ def main():
     from apps.ingress.models import EventRoute, IncomingSource
     from apps.ingress.route_conditions import condition_signature
     from apps.webhooks.models import (
-        Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly,
+        Account,
+        DeliveryAttempt,
+        Endpoint,
+        Event,
+        Project,
+        UsageMonthly,
     )
 
     assert connection.vendor == "postgresql"
