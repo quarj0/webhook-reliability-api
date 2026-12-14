@@ -56,7 +56,7 @@ export function DashboardSidebar({
   const requestedProject = match?.[1] ?? query.get("project");
   const eligibleProjects = workspaceMatch ? projects.filter(project => project.account_id === workspaceMatch[1]) : projects;
   const activeProject = (requestedProject ? eligibleProjects.find(project => project.id.toLowerCase() === requestedProject.toLowerCase()) : undefined)
-    ?? (!requestedProject && (!match && pathname !== "/dashboard" ? eligibleProjects[0] : eligibleProjects.length === 1 ? eligibleProjects[0] : undefined));
+    ?? (requestedProject ? undefined : !match && pathname !== "/dashboard" ? eligibleProjects[0] : eligibleProjects.length === 1 ? eligibleProjects[0] : undefined);
   const contextQuery = activeProject ? "?project=" + encodeURIComponent(activeProject.id) : "";
   const projectBase = activeProject
     ? "/dashboard/projects/" + activeProject.id
