@@ -150,9 +150,17 @@ class DashboardResourceContractTests(TestCase):
         source.refresh_from_db()
         self.assertFalse(source.go_managed)
 
-        migration = importlib.import_module("apps.ingress.migrations.0006_typed_route_legacy_fence")
+        migration = importlib.import_module("apps.ingress.migrations.0008_route_conditions")
+        bridge = importlib.import_module("apps.ingress.migrations.0009_dev_typed_route_legacy_fence")
+        from django.db import migrations
+
+        conversion = next(
+            operation for operation in bridge.Migration.operations
+            if isinstance(operation, migrations.RunPython)
+        )
+        self.assertFalse(conversion.reversible)
         with self.assertRaises(RuntimeError):
-            migration.prevent_loss(apps, type("Editor", (), {"connection": connection})())
+            migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
         # A bulk write bypasses model guards; Go projection must still exclude the rule.
         IncomingSource.objects.filter(pk=source.pk).update(go_managed=True)
         key = b"k" * 32
@@ -162,7 +170,7 @@ class DashboardResourceContractTests(TestCase):
         config = json.loads(AESGCM(key).decrypt(sealed[:12], sealed[12:], aad))
         self.assertEqual(config["routes"], [])
         rule.delete()
-        migration.prevent_loss(apps, type("Editor", (), {"connection": connection})())
+        migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
 
     @override_settings(HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=7)
     def test_billing_catalog_reports_only_configured_resource_limits(self):
