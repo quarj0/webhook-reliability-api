@@ -6,6 +6,7 @@ from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
 from apps.operator_dashboard.views import overview as operator_overview
 
+from .control_urls import control_urlpatterns
 from .docs import documentation
 from .health import health, operational_status, readiness
 from .public_pages import contact, home, how_it_works, privacy, support, terms
@@ -161,6 +162,6 @@ urlpatterns = [
         name="reference-register",
     ),
     path("api/v1/", include("apps.webhooks.urls")),
-    path("control/v1/", include("apps.controlplane.urls")),
+    *control_urlpatterns(),
     path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]
