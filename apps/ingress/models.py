@@ -355,11 +355,16 @@ class ReferenceRegistrationKey(models.Model):
         ]
 
     @classmethod
+    @transaction.atomic
     def issue(cls, *, source, endpoint, name, expires_at):
         if source.project_id != endpoint.project_id:
             raise ValidationError("Registration key must target the source project.")
         if source.routing != IncomingSource.Routing.REFERENCE:
             raise ValidationError("Registration key requires reference routing.")
+        from apps.billing.reference_capacity import lock_reference_capacity, require_reference_slot
+
+        lock_reference_capacity(source.project, "registration_key")
+        require_reference_slot(source.project, "registration_key")
         prefix = secrets.token_hex(8)
         raw = f"whrr_{prefix}_{secrets.token_urlsafe(32)}"
         key = cls.objects.create(
