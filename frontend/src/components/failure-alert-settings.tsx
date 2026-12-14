@@ -44,8 +44,12 @@ export function FailureAlertSettings({
     : recoveryKind === "unsupported" ? "unsupported" : "unconfirmed");
   const [rulePending, setRulePending] = useState(false);
   const policy = parseAlertEntitlements(state.alert_entitlements);
+  // Only an initially absent capability permits the legacy email-only contract.
+  // Invalid explicit entitlements or a lost modern snapshot remain fail-closed.
+  const legacy = !Object.hasOwn(initial, "alert_entitlements") && !Object.hasOwn(state, "alert_entitlements");
   const settings = alertSettingsAccess(policy, failure, recovery);
   const editable = !rulePending && settings === "enabled";
+  const emailEditable = editable || (legacy && !rulePending && failure === "on");
   const paid = policy?.tier === "paid";
   const free = policy?.tier === "free";
   const [busy, setBusy] = useState(false);
@@ -104,7 +108,7 @@ export function FailureAlertSettings({
   }
 
   async function update(enabled: boolean) {
-    if (pending.current || rulePending || !policy || failure === "unconfirmed") return;
+    if (pending.current || rulePending || (!policy && !legacy) || failure === "unconfirmed") return;
     pending.current = true;
     setRulePending(true);
     setBusy(true);
@@ -117,7 +121,7 @@ export function FailureAlertSettings({
       const result = (await response.json()) as FailureAlertState & {
         detail?: string;
       };
-      if (!response.ok || result.enabled !== enabled || !parseAlertEntitlements(result.alert_entitlements))
+      if (!response.ok || result.enabled !== enabled || (!parseAlertEntitlements(result.alert_entitlements) && !(legacy && !Object.hasOwn(result, "alert_entitlements"))))
         throw new Error(result.detail || "Could not confirm the alert rule.");
       setState(result);
       setFailure(enabled ? "on" : "off");
@@ -138,7 +142,7 @@ export function FailureAlertSettings({
   }
 
   async function sendTest() {
-    if (pending.current || !editable || failure !== "on") return;
+    if (pending.current || !emailEditable || failure !== "on") return;
     pending.current = true;
     setBusy(true);
     try {
@@ -215,7 +219,7 @@ export function FailureAlertSettings({
             </div>
             {failure === "unconfirmed" ? <span className="pill">Unconfirmed</span> :
               <button type="button" role="switch" aria-label="Failure alerts" aria-checked={failure === "on"}
-                className="delivery-alerts-switch" disabled={busy || rulePending || !policy}
+                className="delivery-alerts-switch" disabled={busy || rulePending || (!policy && !legacy)}
                 onClick={() => void update(failure !== "on")}>
                 <span className="delivery-alerts-switch-track" aria-hidden="true" />
               </button>}
@@ -223,7 +227,7 @@ export function FailureAlertSettings({
           {failure === "on" && <div className="delivery-alerts-rule-setting">
             <span className="muted">Test your failure alert by email.</span>
             <button type="button" className="workspace-button workspace-button-alt"
-              disabled={busy || !editable} onClick={() => void sendTest()}>Send test email</button>
+              disabled={busy || !emailEditable} onClick={() => void sendTest()}>Send test email</button>
           </div>}
         </section>
         {paid && policy?.recovery && (policy.recovery_available && recoveryKind === "ready" ?
@@ -232,7 +236,7 @@ export function FailureAlertSettings({
           <RecoveryAlertUnavailable unconfirmed={policy.recovery_available && recoveryKind === "unavailable"} />)}
         {rulePending ? <p className="muted" role="status">Checking alert settings…</p> :
           settings === "off" ? <p className="muted">Turn on an alert rule to change the limit or channels.</p> :
-          settings === "unconfirmed" && <div className="delivery-alerts-rule-setting">
+          settings === "unconfirmed" && !legacy && <div className="delivery-alerts-rule-setting">
             <p className="muted" role="status">Alert settings could not be confirmed.</p>
             <button type="button" className="workspace-button workspace-button-alt"
               onClick={() => window.location.reload()}>Refresh alert settings</button>
