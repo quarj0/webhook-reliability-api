@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Changes to the classifier itself require runtime validation: a repaired
+# deployment gate must revalidate the current tree, not skip its deployment.
 TOOLING = frozenset({
     b".github/workflows/backend-dev-ci.yml",
     b".github/workflows/ci.yml",
@@ -14,7 +16,6 @@ TOOLING = frozenset({
     b"docs/STAGING_API_IMAGE_ROLLING_PILOT.md",
     b"docs/STAGING_API_PILOT_NETWORK.md",
     b"docs/STAGING_API_RELEASE.md",
-    b"scripts/ci/classify-staging-deploy.py",
     b"scripts/ci/deploy-coolify-staging.sh",
     b"scripts/staging_api_release.py",
     b"scripts/staging_coolify_readiness_evidence.py",
@@ -80,8 +81,10 @@ def verified_diff(before, after):
             raise ValueError("Invalid revision in staging range.")
         git("cat-file", "-e", rev + "^{commit}")
     git("merge-base", "--is-ancestor", before, after)
+    # Compare both paths of a rename as deletion/addition. Git rename similarity
+    # is heuristic; a runtime path must never disappear into a tooling rename.
     return git(
-        "diff", "--name-status", "-z", "--find-renames", "--no-ext-diff", before, after, "--",
+        "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", before, after, "--",
     )
 
 
