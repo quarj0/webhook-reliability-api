@@ -1,3 +1,4 @@
+import { DocsCopyGlyph } from "@/components/docs-copy-glyph";
 import type { Metadata } from "next";
 import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
@@ -34,9 +35,7 @@ function CodeBlock({ id, children }: { id: string; children: string }) {
 }
 function SdkCopyButton({ target, label }: { target: string; label: string }) {
   return (
-    <button type="button" className="mini-copy" data-copy-target={target} aria-label={label}>
-      Copy
-    </button>
+    <button type="button" className="mini-copy docs-copy-icon" data-copy-target={target} aria-label={label}><DocsCopyGlyph /></button>
   );
 }
 function SectionHead({
@@ -129,12 +128,10 @@ export default async function DocsPage() {
               <code id="base-url">{baseUrl}</code>
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="base-url"
                 aria-label="Copy base URL"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
             </div>
           </section>
           <section className="doc-section" id="concepts">
@@ -327,12 +324,10 @@ export default async function DocsPage() {
                 Install{" "}
                 <button
                   type="button"
-                  className="mini-copy"
+                  className="mini-copy docs-copy-icon"
                   data-copy-target="guide-cli-install"
                   aria-label="Copy CLI install command"
-                >
-                  Copy
-                </button>
+                ><DocsCopyGlyph /></button>
               </h3>
               <CodeBlock id="guide-cli-install">
                 {"uv tool install hookstride-cli"}
@@ -341,12 +336,10 @@ export default async function DocsPage() {
                 CLI: run a command{" "}
                 <button
                   type="button"
-                  className="mini-copy"
+                  className="mini-copy docs-copy-icon"
                   data-copy-target="guide-cli-commands"
                   aria-label="Copy CLI commands"
-                >
-                  Copy
-                </button>
+                ><DocsCopyGlyph /></button>
               </h3>
               <CodeBlock id="guide-cli-commands">
                 {[
@@ -363,12 +356,10 @@ export default async function DocsPage() {
                 Interactive console{" "}
                 <button
                   type="button"
-                  className="mini-copy"
+                  className="mini-copy docs-copy-icon"
                   data-copy-target="guide-console-commands"
                   aria-label="Copy console commands"
-                >
-                  Copy
-                </button>
+                ><DocsCopyGlyph /></button>
               </h3>
               <CodeBlock id="guide-console-commands">
                 {[
@@ -492,12 +483,10 @@ export default async function DocsPage() {
               cURL: create a receiver destination{" "}
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="code-receiver"
                 aria-label="Copy receiver cURL example"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
             </h3>
             <CodeBlock id="code-receiver">
               {receiver.replaceAll("https://api.example.com", baseUrl)}
@@ -506,12 +495,10 @@ export default async function DocsPage() {
               cURL: send a booking-confirmed event{" "}
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="guide-send-curl"
                 aria-label="Copy sending cURL example"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
             </h3>
             <CodeBlock id="guide-send-curl">
               {productionExample("guide-send-curl", baseUrl)}
@@ -546,36 +533,30 @@ export default async function DocsPage() {
               cURL: task collaboration event{" "}
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="guide-send-task"
                 aria-label="Copy task update cURL example"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
             </h3>
             <CodeBlock id="guide-send-task">{`curl -X POST '${baseUrl}/api/v1/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: task-T-104-updated' -d '{"endpoint":"DESTINATION_UUID","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}'`}</CodeBlock>
             <h3 className="guide-subheading">
               cURL: IoT gateway alert{" "}
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="guide-send-sensor"
                 aria-label="Copy IoT event cURL example"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
             </h3>
             <CodeBlock id="guide-send-sensor">{`curl -X POST '${baseUrl}/api/v1/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: alert-SENSOR-7-20261103' -d '{"endpoint":"DESTINATION_UUID","event_type":"sensor.temperature.high","payload":{"device_id":"SENSOR-7","temperature_c":42.8}}'`}</CodeBlock>
             <h3 className="guide-subheading">
               Python backend (FastAPI, Django or other services){" "}
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="guide-send-python"
                 aria-label="Copy Python backend example"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
             </h3>
             <CodeBlock id="guide-send-python">
               {productionExample("guide-send-python", baseUrl)}
@@ -584,12 +565,10 @@ export default async function DocsPage() {
               JavaScript / Node.js backend{" "}
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="guide-send-javascript"
                 aria-label="Copy JavaScript backend example"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
             </h3>
             <CodeBlock id="guide-send-javascript">
               {productionExample("guide-send-javascript", baseUrl)}
@@ -635,12 +614,10 @@ export default async function DocsPage() {
               </p>
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="guide-receive-fastapi"
                 aria-label="Copy FastAPI receiver"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
               <CodeBlock id="guide-receive-fastapi">
                 {productionExample("guide-receive-fastapi", baseUrl)}
               </CodeBlock>
@@ -650,12 +627,10 @@ export default async function DocsPage() {
               1. Django model: durable, duplicate-safe receipt{" "}
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="guide-receive-django-model"
                 aria-label="Copy Django receipt model"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
             </h3>
             <CodeBlock id="guide-receive-django-model">
               {productionExample("guide-receive-django-model", baseUrl)}
@@ -664,12 +639,10 @@ export default async function DocsPage() {
               2. Django view: verify before accepting{" "}
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="guide-receive-django-view"
                 aria-label="Copy Django receiver view"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
             </h3>
             <CodeBlock id="guide-receive-django-view">
               {productionExample("guide-receive-django-view", baseUrl)}
@@ -678,12 +651,10 @@ export default async function DocsPage() {
               3. Django URL{" "}
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="guide-receive-django-url"
                 aria-label="Copy Django receiver URL"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
             </h3>
             <CodeBlock id="guide-receive-django-url">
               {productionExample("guide-receive-django-url", baseUrl)}
@@ -705,12 +676,10 @@ export default async function DocsPage() {
               </p>
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="guide-receive-express"
                 aria-label="Copy Express receiver"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
               <CodeBlock id="guide-receive-express">
                 {productionExample("guide-receive-express", baseUrl)}
               </CodeBlock>
@@ -723,12 +692,10 @@ export default async function DocsPage() {
               </p>
               <button
                 type="button"
-                className="mini-copy"
+                className="mini-copy docs-copy-icon"
                 data-copy-target="guide-receive-laravel"
                 aria-label="Copy Laravel receiver"
-              >
-                Copy
-              </button>
+              ><DocsCopyGlyph /></button>
               <CodeBlock id="guide-receive-laravel">
                 {productionExample("guide-receive-laravel", baseUrl)}
               </CodeBlock>

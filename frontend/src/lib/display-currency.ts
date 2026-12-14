@@ -45,6 +45,39 @@ export function displayPrice(
     ? { amount: major * rate, currency: selected, estimated: true }
     : { amount: major, currency: settlementCurrency, estimated: false };
 }
+/** Convert a USD list price for display only; checkout does not use this feed. */
+export function displayUsdListPrice(
+  major: number, selected: DisplayCurrency, rates: DisplayRates | null,
+) {
+  if (major === 0) return { amount: 0, currency: selected, estimated: false };
+  if (selected === "USD" || !rates || rates.USD <= 0 || !Number.isFinite(rates.USD)) {
+    return { amount: major, currency: "USD", estimated: false };
+  }
+  const equivalent = (major / rates.USD) * (selected === "GHS" ? 1 : rates.EUR);
+  // Offer display is in minor units. Avoid falling below an exact half cent
+  // solely through binary floating-point division (e.g. 16.99 / 0.08).
+  const minor = Math.round((equivalent + Number.EPSILON * equivalent) * 100);
+  return Number.isSafeInteger(minor) && minor > 0
+    ? { amount: minor / 100, currency: selected, estimated: true }
+    : { amount: major, currency: "USD", estimated: false };
+}
+
+/** Payment history shows a presentation estimate, never a new settlement amount. */
+export function paymentHistoryDisplay(
+  amountMinor: number,
+  settlementCurrency: string,
+  selected: DisplayCurrency,
+  rates: DisplayRates | null,
+): { label: string; estimated: boolean } {
+  const major = amountMinor / 100;
+  // A recorded zero still belongs to the actual settlement currency.
+  const shown = major === 0
+    ? { amount: major, currency: settlementCurrency, estimated: false }
+    : displayPrice(major, settlementCurrency, selected, rates);
+  const amount = formatMoney(shown.currency, shown.amount).replace(/\u00a0/g, " ");
+  return { label: (shown.estimated ? "≈ " : "") + amount, estimated: shown.estimated };
+}
+
 export function parseDisplayRates(
   value: unknown,
   now = Date.now(),
@@ -76,21 +109,3 @@ export function parseDisplayRates(
     updatedAt: new Date(stamp).toISOString(),
   };
 }
-
-/** Convert a USD list price for display only; checkout does not use this feed. */
-export function displayUsdListPrice(
-  major: number, selected: DisplayCurrency, rates: DisplayRates | null,
-) {
-  if (major === 0) return { amount: 0, currency: selected, estimated: false };
-  if (selected === "USD" || !rates || rates.USD <= 0 || !Number.isFinite(rates.USD)) {
-    return { amount: major, currency: "USD", estimated: false };
-  }
-  const equivalent = (major / rates.USD) * (selected === "GHS" ? 1 : rates.EUR);
-  // Offer display is in minor units. Avoid falling below an exact half cent
-  // solely through binary floating-point division (e.g. 16.99 / 0.08).
-  const minor = Math.round((equivalent + Number.EPSILON * equivalent) * 100);
-  return Number.isSafeInteger(minor) && minor > 0
-    ? { amount: minor / 100, currency: selected, estimated: true }
-    : { amount: major, currency: "USD", estimated: false };
-}
-

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, FlaskConical, X } from "lucide-react";
 
+import { readTestResponse } from "@/lib/destination-test-response";
 import type { Destination } from "@/lib/types";
 
 type DeliveryResult = {
@@ -97,12 +98,14 @@ export function DestinationTestStep({
     };
     let confirming = false;
     try {
-      const preview = await fetch("/api/support/project-actions/preview", {
+      const preview = await readTestResponse(signal => fetch("/api/support/project-actions/preview", {
+        signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(action),
-      });
-      const draft = await preview.json();
+      }), 8000);
+      const draft = preview?.data as { code?: string; approval_id?: string; detail?: string } | null;
+      if (!preview || !draft) throw new Error("Could not prepare a test delivery.");
       if (draft.code === "GO_DELIVERY_REQUIRED") {
         setOutcome({ state: "go" });
         return;
@@ -115,12 +118,14 @@ export function DestinationTestStep({
         );
       }
       confirming = true;
-      const confirmation = await fetch("/api/support/project-actions/confirm", {
+      const confirmation = await readTestResponse(signal => fetch("/api/support/project-actions/confirm", {
+        signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...action, approval_id: draft.approval_id }),
-      });
-      const data = await confirmation.json();
+      }), 8000);
+      if (!confirmation) throw new Error("Test confirmation unavailable.");
+      const data = confirmation.data as { code?: string; detail?: string; result?: { id?: string } };
       if (data.code === "GO_DELIVERY_REQUIRED") setOutcome({ state: "go" });
       else if (confirmation.ok && typeof data.result?.id === "string") {
         setOutcome({ state: "accepted", id: data.result.id });
@@ -159,18 +164,20 @@ export function DestinationTestStep({
     inFlight.current = true;
     setOutcome({ state: "go", submitting: true });
     try {
-      const response = await fetch(
+      const response = await readTestResponse(signal => fetch(
         `/api/projects/${projectId}/destinations/${destination.id}/go-test`,
         {
           method: "POST",
+          signal,
           headers: {
             "Content-Type": "application/json",
             "X-Hookstride-Delivery-Key": key,
           },
           body: JSON.stringify({ request_id: goRequestId.current }),
         },
-      );
-      const result = (await response.json()) as {
+      ), 10000);
+      if (!response) throw new Error("Test confirmation unavailable.");
+      const result = response.data as {
         id?: string;
         detail?: string;
       };
@@ -199,6 +206,7 @@ export function DestinationTestStep({
     >
       <div className="workspace-card-head">
         <div>
+          <p className="incoming-section-label">STEP 05 · TEST RECEIVER</p>
           <h2>
             <FlaskConical size={18} aria-hidden /> Test {destination.name}
           </h2>

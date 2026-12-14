@@ -1,12 +1,17 @@
 "use client";
+import { CopyIconButton } from "@/components/copy-icon-button";
 
 import toast from "react-hot-toast";
+import styles from "./incoming-connections.module.css";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
+import { readIngressCapacity, type IngressCapacity } from "@/lib/ingress-capacity";
 import Link from "next/link";
 import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
-import { advancedRouteAvailable, parseRouteConditions, routeConditionsMatch, routeSubmission } from "@/lib/incoming-route-capabilities";
+import { IncomingDestinationPicker } from "@/components/incoming-destination-picker";
+import { singleDestination } from "@/lib/incoming-destination-picker";
+import { advancedRouteAvailable, parseRouteConditions, routeConditionsMatch, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -16,7 +21,7 @@ import type {
   IncomingRoute,
   IncomingSource,
 } from "@/lib/console-entities";
-import type { Destination } from "@/lib/types";
+import type { Destination, PageResult } from "@/lib/types";
 
 const providers = [
   {
@@ -46,13 +51,14 @@ const providers = [
   {
     value: "shopify",
     label: "Shopify",
-    description: "Receive store events through Go.",
+    description: "Receive signed Shopify store events.",
     Icon: ShoppingBag,
   },
 ] as const;
 type Provider = (typeof providers)[number]["value"];
 type Reply = {
   detail?: unknown;
+  code?: string;
   id?: string;
   signing_secret?: string;
   key?: string;
@@ -73,8 +79,12 @@ function responseError(body: Reply): string {
 export function IncomingManager({
   projectId,
   canManage,
-  destinations,
+  destinationPage,
   initialSources,
+  initialSourceCapacity = null,
+  initialRouteCapacity = null,
+  initialBindingCapacity = null,
+  initialRegistrationCapacity = null,
   shopifyIngestOrigin,
   goCustomEnabled,
   initialRoutes,
@@ -83,8 +93,12 @@ export function IncomingManager({
 }: {
   projectId: string;
   canManage: boolean;
-  destinations: Destination[];
+  destinationPage: PageResult<Destination>;
   initialSources: IncomingSource[];
+  initialSourceCapacity?: IngressCapacity | null;
+  initialRouteCapacity?: IngressCapacity | null;
+  initialBindingCapacity?: IngressCapacity | null;
+  initialRegistrationCapacity?: IngressCapacity | null;
   shopifyIngestOrigin?: string;
   goCustomEnabled?: boolean;
   initialRoutes: IncomingRoute[];
@@ -92,6 +106,16 @@ export function IncomingManager({
   initialKeys: IncomingRegistrationKey[];
 }) {
   const [sources, setSources] = useState(initialSources);
+  const [sourceCapacity, setSourceCapacity] = useState(initialSourceCapacity);
+  const [routeCapacity, setRouteCapacity] = useState(initialRouteCapacity);
+  const [bindingCapacity, setBindingCapacity] = useState(initialBindingCapacity);
+  const [registrationCapacity, setRegistrationCapacity] = useState(initialRegistrationCapacity);
+  const [bindingCapacityKnown, setBindingCapacityKnown] = useState(initialBindingCapacity !== null);
+  const [registrationCapacityKnown, setRegistrationCapacityKnown] = useState(initialRegistrationCapacity !== null);
+  const [sourceCapacityKnown, setSourceCapacityKnown] = useState(initialSourceCapacity !== null);
+  const [routeCapacityKnown, setRouteCapacityKnown] = useState(initialRouteCapacity !== null);
+  const [capacityLoading, setCapacityLoading] = useState(false);
+  const capacityGeneration = useRef(0);
   const [routes, setRoutes] = useState(initialRoutes);
   const [bindings, setBindings] = useState(initialBindings);
   const [keys, setKeys] = useState(initialKeys);
@@ -101,20 +125,27 @@ export function IncomingManager({
   const [routing, setRouting] = useState<string>("rules");
   const [secret, setSecret] = useState("");
   const [sourceId, setSourceId] = useState("");
-  const activeDestinations = destinations.filter((d) => d.is_active);
-  const preferredDestination =
-    activeDestinations.length === 1 ? activeDestinations[0].id : "";
-  const [destinationId, setDestinationId] = useState(preferredDestination);
-  const [defaultDestinationId, setDefaultDestinationId] =
-    useState(preferredDestination);
+  const destinations = destinationPage.results;
+  const preferredDestination = singleDestination(destinationPage);
+  const [selectedDestination, setSelectedDestination] = useState<Destination | undefined>(preferredDestination);
+  const [defaultDestination, setDefaultDestination] = useState<Destination | undefined>(preferredDestination);
+  const destinationId = selectedDestination?.id ?? "";
+  const defaultDestinationId = defaultDestination?.id ?? "";
   const [pattern, setPattern] = useState("*");
   const [matchPath, setMatchPath] = useState("");
   const [matchValue, setMatchValue] = useState("");
-  const [advancedSource, setAdvancedSource] = useState("");
+  const selected = sources.find((item) => item.id === sourceId);
+  const routeMode = sourceRouteMode(selected);
+  const [advanced, setAdvanced] = useState(false);
   const [conditionText, setConditionText] = useState('{"mode":"all","rules":[{"path":"data.status","op":"eq","value":"confirmed"}]}');
   const [routeUnconfirmed, setRouteUnconfirmed] = useState(false);
-  const advanced = sources.some(source => source.id === sourceId && advancedSource === source.id && advancedRouteAvailable(source));
-  const conditions = advanced ? parseRouteConditions(conditionText) : null;
+  const advancedAvailable = advancedRouteAvailable(selected);
+  const [editingRoute, setEditingRoute] = useState<string | null>(null);
+  const [editedConditionText, setEditedConditionText] = useState("");
+  const parsedEditConditions = parseRouteConditions(editedConditionText);
+  const conditions = advanced && advancedAvailable ? parseRouteConditions(conditionText) : null;
+  const basicFields = routeFields(selected, pattern, advanced ? "" : matchPath, advanced ? "" : matchValue);
+  const ruleFields = advanced ? (conditions && basicFields ? {...basicFields, conditions} : null) : basicFields;
   const [reference, setReference] = useState("");
   const [keyName, setKeyName] = useState("");
   const [expiresDays, setExpiresDays] = useState("90");
@@ -130,17 +161,38 @@ export function IncomingManager({
   const root = "/api/control/projects/" + projectId + "/incoming/";
   const ingestOrigin =
     process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN?.replace(/\/$/, "");
+  const shopifyUnavailable = provider === "shopify" && !shopifyIngestOrigin;
   const goRuleOnly =
     provider === "shopify" || (goCustomEnabled && provider === "custom");
 
-  async function copySourceId(id: string) {
-    try {
-      await navigator.clipboard.writeText(id);
-      toast.success("Source ID copied.");
-    } catch {
-      toast.error("Could not copy. Select the Source ID text manually.");
+  async function refreshCapacity() {
+    const generation = ++capacityGeneration.current;
+    setCapacityLoading(true);
+    setSourceCapacity(null);
+    setRouteCapacity(null);
+    setBindingCapacity(null);
+    setRegistrationCapacity(null);
+    async function read(resource: "sources" | "routes" | "bindings" | "registration-keys") {
+      try {
+        const response = await fetch(root + resource, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+        return response.ok ? readIngressCapacity(await response.json()) : null;
+      } catch {
+        return null;
+      }
     }
+    const [source, route, binding, registration] = await Promise.all([read("sources"), read("routes"), read("bindings"), read("registration-keys")]);
+    if (generation !== capacityGeneration.current) return;
+    setSourceCapacity(source);
+    setRouteCapacity(route);
+    setBindingCapacity(binding);
+    setRegistrationCapacity(registration);
+    if (binding) setBindingCapacityKnown(true);
+    if (registration) setRegistrationCapacityKnown(true);
+    if (source) setSourceCapacityKnown(true);
+    if (route) setRouteCapacityKnown(true);
+    setCapacityLoading(false);
   }
+
 
   function webhookURL(source: IncomingSource) {
     const origin =
@@ -165,19 +217,26 @@ export function IncomingManager({
   async function act(
     route: string,
     payload: Record<string, unknown>,
+    method: "POST" | "PATCH" = "POST",
   ): Promise<Reply> {
     const response = await fetch(root + route, {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
     const body = (await response.json()) as Reply;
-    if (!response.ok) throw new Error(responseError(body));
+    if (!response.ok) {
+      if (["PROJECT_SOURCE_LIMIT", "PROJECT_ROUTE_LIMIT", "PROJECT_REFERENCE_BINDING_LIMIT", "PROJECT_REGISTRATION_KEY_LIMIT"].some(code => code === body.code))
+        void refreshCapacity();
+      throw new Error(responseError(body));
+    }
     return body;
   }
 
   async function createSource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || !canManage || shopifyUnavailable ||
+        (provider === "shopify" && !defaultDestination?.is_active)) return;
     setBusy(true);
 
     setNewCredential("");
@@ -213,9 +272,14 @@ export function IncomingManager({
       if (response.default_route)
         setRoutes((old) => [response.default_route!, ...old]);
       setSourceId(response.id);
+      setPattern("*");
+      setMatchPath("");
+      setMatchValue("");
+      setAdvanced(false);
       setSourceName("");
       setSecret("");
       setReferencePath("");
+      if (sourceCapacityKnown || routeCapacityKnown) void refreshCapacity();
       toast.success(
         provider === "stripe" && !secret
           ? "Source created inactive. Set the provider secret after registering its ingest URL."
@@ -242,6 +306,7 @@ export function IncomingManager({
         ),
       );
       toast.success("Provider verification secret saved and source activated.");
+      if (sourceCapacityKnown) void refreshCapacity();
       setNewProviderSecret("");
       setEditingSource(null);
     } catch (e) {
@@ -253,40 +318,34 @@ export function IncomingManager({
 
   async function createRoute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !canManage || routeUnconfirmed || (advanced && !conditions)) return;
+    if (busy || routeUnconfirmed || !canManage || !ruleFields || !selectedDestination?.is_active) return;
     setBusy(true);
 
     try {
-      const submission = routeSubmission(
-        { source: sourceId, endpoint: destinationId, event_pattern: pattern },
-        advanced ? conditionText : null,
-        matchPath,
-        matchValue,
-      );
-      if (!submission) return;
-      // A missing typed endpoint is an error, never a reason to create a broader legacy route.
-      const result = await act(submission.path, submission.payload);
-      if (advanced && (!result.id || !conditions || !routeConditionsMatch(conditions, result.conditions))) {
+      const result = await act(advanced ? "condition-routes" : "routes", {
+        source: sourceId,
+        endpoint: destinationId,
+        ...(advanced ? { event_pattern: ruleFields.event_pattern, conditions } : ruleFields),
+      });
+      if (!result.id || (advanced && (!conditions || !routeConditionsMatch(conditions, result.conditions)))) {
         setRouteUnconfirmed(true);
-        throw new Error("Could not confirm the new route. Refresh before trying again.");
+        throw new Error("Route creation could not be confirmed. Reload before trying again.");
       }
-      if (!result.id) throw new Error("No route was returned.");
       setRoutes((old) => [
         ...old,
         {
           id: result.id!,
           source: sourceId,
           endpoint: destinationId,
-          event_pattern: pattern,
-          match_path: advanced ? "" : matchPath,
-          match_value: advanced ? "" : matchValue,
-          ...(advanced ? { conditions: result.conditions } : {}),
+          ...ruleFields,
           is_active: true,
         },
       ]);
       setMatchPath("");
       setMatchValue("");
+      setAdvanced(false);
       toast.success("Event route created.");
+      if (routeCapacityKnown) void refreshCapacity();
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -294,8 +353,30 @@ export function IncomingManager({
     }
   }
 
+  async function saveRouteConditions(event: FormEvent<HTMLFormElement>, routeId: string) {
+    event.preventDefault();
+    if (busy || !canManage || routeUnconfirmed || !parsedEditConditions) return;
+    setBusy(true);
+    try {
+      const result = await act("routes/" + routeId + "/conditions", { conditions: parsedEditConditions }, "PATCH");
+      if (result.id !== routeId || !routeConditionsMatch(parsedEditConditions, result.conditions)) {
+        setRouteUnconfirmed(true);
+        throw new Error("The route update could not be confirmed. Reload before trying again.");
+      }
+      setRoutes((old) => old.map((route) => route.id === routeId
+        ? { ...route, conditions: parsedEditConditions } : route));
+      setEditingRoute(null);
+      toast.success("Route conditions saved. They take effect after the next routing sync.");
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function createBinding(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || !canManage || selected?.routing !== "reference" || !selectedDestination?.is_active) return;
     setBusy(true);
 
     try {
@@ -305,7 +386,7 @@ export function IncomingManager({
         reference,
       });
       if (!result.id) throw new Error("No binding was returned.");
-      setBindings((old) => [
+      setBindings((old) => old.some(item => item.id === result.id) ? old : [
         ...old,
         {
           id: result.id!,
@@ -315,6 +396,7 @@ export function IncomingManager({
         },
       ]);
       setReference("");
+      if (bindingCapacityKnown) void refreshCapacity();
       toast.success("Reference registered for this source.");
     } catch (e) {
       toast.error((e as Error).message);
@@ -325,6 +407,7 @@ export function IncomingManager({
 
   async function issueKey(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || !canManage || selected?.routing !== "reference" || !selectedDestination?.is_active) return;
     setBusy(true);
 
     setNewCredential("");
@@ -354,6 +437,7 @@ export function IncomingManager({
         },
       ]);
       setKeyName("");
+      if (registrationCapacityKnown) void refreshCapacity();
       toast.success("Registration credential issued.");
     } catch (e) {
       toast.error((e as Error).message);
@@ -373,6 +457,7 @@ export function IncomingManager({
           item.id === key.id ? { ...item, is_active: false } : item,
         ),
       );
+      if (registrationCapacityKnown) void refreshCapacity();
       toast.success("Registration key revoked.");
     } catch (e) {
       toast.error((e as Error).message);
@@ -381,10 +466,7 @@ export function IncomingManager({
     }
   }
 
-  const selected = sources.find((item) => item.id === sourceId);
-  const selectedDestination = activeDestinations.find(
-    (item) => item.id === destinationId,
-  );
+
   const configured = routes.length + bindings.length > 0;
   const providerInstructions: Record<string, string> = {
     custom:
@@ -396,10 +478,31 @@ export function IncomingManager({
     stripe:
       "Use the webhook endpoint signing secret beginning whsec_. You can create the source first, register its URL with Stripe, then return to set the secret.",
     shopify:
-      "Use your Shopify app signing secret. After saving, allow one minute for Go to sync the connection before sending a webhook.",
+      "Use your Shopify app signing secret. After saving, allow up to one minute for the connection to synchronize, then send a test webhook.",
   };
   return (
     <div className="workspace-panels">
+      {(sourceCapacityKnown || routeCapacityKnown || bindingCapacityKnown || registrationCapacityKnown) && (
+        <section className="workspace-card" aria-labelledby="ingress-capacity-heading">
+          <div className="workspace-card-head">
+            <h2 id="ingress-capacity-heading">Incoming capacity</h2>
+            <button type="button" className="workspace-button workspace-button-alt"
+              disabled={capacityLoading || busy || Boolean(newCredential)} onClick={() => void refreshCapacity()}>
+              Refresh usage
+            </button>
+          </div>
+          <div role="status">
+            {sourceCapacityKnown && <p>Active sources: {capacityLoading ? "Refreshing…" : sourceCapacity ? `${sourceCapacity.active} of ${sourceCapacity.limit} · ${Math.max(0, sourceCapacity.limit - sourceCapacity.active)} remaining` : "Capacity unavailable"}</p>}
+            {routeCapacityKnown && <p>Active event routes: {capacityLoading ? "Refreshing…" : routeCapacity ? `${routeCapacity.active} of ${routeCapacity.limit} · ${Math.max(0, routeCapacity.limit - routeCapacity.active)} remaining` : "Capacity unavailable"}</p>}
+          </div>
+          <div role="status">
+            {bindingCapacityKnown && <p>Stored reference bindings: {capacityLoading ? "Refreshing…" : bindingCapacity ? `${bindingCapacity.active} of ${bindingCapacity.limit} · ${Math.max(0, bindingCapacity.limit - bindingCapacity.active)} remaining` : "Capacity unavailable"}</p>}
+            {registrationCapacityKnown && <p>Active unexpired registration keys: {capacityLoading ? "Refreshing…" : registrationCapacity ? `${registrationCapacity.active} of ${registrationCapacity.limit} · ${Math.max(0, registrationCapacity.limit - registrationCapacity.active)} remaining` : "Capacity unavailable"}</p>}
+          </div>
+          <p>Reference retries do not use another slot. Expired or revoked registration credentials release their slots.</p>
+          <p>Creating a connection with a default destination also uses a route slot. An inactive Stripe connection requires an active source slot when you configure its provider secret.</p>
+        </section>
+      )}
       <nav aria-label="Set up a connection" className="incoming-setup-flow">
         <a href="#incoming-source">
           <span className="incoming-flow-index">01</span>
@@ -417,8 +520,8 @@ export function IncomingManager({
           <span>
             <strong>Choose a destination</strong>
             <small>
-              {activeDestinations.length
-                ? activeDestinations.length + " available"
+              {destinationPage.count > 0
+                ? destinationPage.count + " configured"
                 : "Add a receiver"}
             </small>
           </span>
@@ -461,6 +564,7 @@ export function IncomingManager({
             credentialKind === "source" && newSource && webhookURL(newSource)
               ? {
                   label: "Copy webhook URL",
+                  copyValue: webhookURL(newSource),
                   onClick: () => void copyWebhookURL(newSource),
                 }
               : undefined
@@ -487,7 +591,6 @@ export function IncomingManager({
                     type="radio"
                     name="incoming-provider"
                     value={value}
-                    disabled={value === "shopify" && !shopifyIngestOrigin}
                     checked={provider === value}
                     onChange={() => {
                       setProvider(value);
@@ -504,15 +607,17 @@ export function IncomingManager({
                   <Icon size={18} aria-hidden />
                   <span>
                     <strong>{label}</strong>
-                    <small>
-                      {value === "shopify" && !shopifyIngestOrigin
-                        ? "Requires a public HTTPS ingress URL for Go staging."
-                        : description}
-                    </small>
+                    <small>{description}</small>
                   </span>
                 </label>
               ))}
             </fieldset>
+            {shopifyUnavailable ? (
+              <div className="incoming-provider-hint md:col-span-2" role="status">
+                <p>Shopify setup isn’t available for this project yet. When it’s available, Hookstride provides the webhook URL.</p>
+                <Link href="/integrations" className="guide-link">View integration requirements</Link>
+              </div>
+            ) : <>
             <label>
               <span className="mb-2 block text-sm">Source name</span>
               <input
@@ -538,43 +643,19 @@ export function IncomingManager({
               </label>
             )}
             {routing === "rules" && (
-              <label>
-                <span className="mb-2 block text-sm">
-                  Default destination
-                  {provider === "shopify" ? "" : " (optional)"}
-                </span>
-                <select
-                  className="field"
-                  required={provider === "shopify"}
-                  value={defaultDestinationId}
-                  onChange={(e) => setDefaultDestinationId(e.target.value)}
-                >
-                  <option value="">
-                    {provider === "shopify"
-                      ? "Choose an active destination"
-                      : "No default — only events matching your rules"}
-                  </option>
-                  {activeDestinations.map((destination) => (
-                    <option value={destination.id} key={destination.id}>
-                      {destination.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="min-w-0">
+                <IncomingDestinationPicker projectId={projectId} initial={destinationPage}
+                  label={provider === "shopify" ? "Default destination" : "Default destination (optional)"}
+                  placeholder={provider === "shopify" ? "Choose an active destination" : "No default — only events matching your rules"}
+                  required={provider === "shopify"} disabled={busy}
+                  selected={defaultDestination} onSelect={setDefaultDestination} />
                 {provider !== "shopify" && (
-                  <span className="workspace-muted text-sm">
-                    Leave empty to forward only matching events. Add your event
-                    rules below after creating the source.
-                  </span>
+                  <span className="workspace-muted text-sm">Leave empty to forward only matching events. Add your event rules below after creating the source.</span>
                 )}
-                {!activeDestinations.length && (
-                  <Link
-                    href={"/dashboard/projects/" + projectId + "/destinations"}
-                    className="guide-link text-sm"
-                  >
-                    Add a destination first →
-                  </Link>
+                {destinationPage.count === 0 && (
+                  <Link href={"/dashboard/projects/" + projectId + "/destinations"} className="guide-link text-sm">Add a destination first →</Link>
                 )}
-              </label>
+              </div>
             )}
             {provider !== "custom" && (
               <label>
@@ -619,7 +700,8 @@ export function IncomingManager({
                 />
               </label>
             )}
-            <button className="btn md:col-span-2" disabled={busy}>
+            </>}
+            <button className="btn md:col-span-2" disabled={busy || shopifyUnavailable}>
               Create incoming source
             </button>
           </form>
@@ -644,14 +726,7 @@ export function IncomingManager({
                       <code className="select-all break-all font-mono text-xs">
                         {src.id}
                       </code>
-                      <button
-                        type="button"
-                        className="text-xs underline underline-offset-2"
-                        aria-label={`Copy Source ID for ${src.name}`}
-                        onClick={() => void copySourceId(src.id)}
-                      >
-                        Copy ID
-                      </button>
+                      <CopyIconButton value={src.id} label={`Copy Source ID for ${src.name}`}/>
                     </div>
                     <span className="muted text-xs">{src.routing}</span>
                   </td>
@@ -662,14 +737,7 @@ export function IncomingManager({
                         <code className="select-all break-all font-mono text-xs">
                           {webhookURL(src)}
                         </code>
-                        <button
-                          type="button"
-                          className="text-xs underline underline-offset-2"
-                          aria-label={`Copy webhook URL for ${src.name}`}
-                          onClick={() => void copyWebhookURL(src)}
-                        >
-                          Copy URL
-                        </button>
+                        <CopyIconButton value={webhookURL(src)} label={`Copy webhook URL for ${src.name}`}/>
                       </div>
                     ) : (
                       <span className="workspace-muted">
@@ -746,10 +814,10 @@ export function IncomingManager({
           </table>
         </div>
       </section>
-      <section className="workspace-card" id="incoming-destination">
+      <section className={`workspace-card ${styles.compactCard}`} id="incoming-destination">
         <p className="incoming-section-label">STEP 02 · SELECT RECEIVER</p>
         <h2>Choose where events go</h2>
-        {activeDestinations.length === 0 && (
+        {destinationPage.count === 0 && (
           <div className="incoming-caution">
             No active destinations yet.{" "}
             <Link href={"/dashboard/projects/" + projectId + "/destinations"}>
@@ -758,18 +826,25 @@ export function IncomingManager({
           </div>
         )}
         {canManage && (
-          <div id="incoming-routing" className="incoming-routing-controls">
+          <div id="incoming-routing" className={`incoming-routing-controls ${styles.routingControls}`}>
             <p className="incoming-section-label">
               STEP 03 · ROUTE VERIFIED EVENTS
             </p>
             <h3>Configure routing</h3>
-            <div className="mt-5 grid gap-4 md:grid-cols-2">
+            <div className={styles.routingSelectors}>
               <label>
                 <span className="mb-2 block text-sm">Source</span>
                 <select
                   className="field"
                   value={sourceId}
-                  onChange={(e) => setSourceId(e.target.value)}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setSourceId(e.target.value);
+                    setPattern("*");
+                    setMatchPath("");
+                    setMatchValue("");
+                    setAdvanced(false);
+                  }}
                 >
                   <option value="">Select a source</option>
                   {sources.map((src) => (
@@ -779,102 +854,63 @@ export function IncomingManager({
                   ))}
                 </select>
               </label>
-              <label>
-                <span className="mb-2 block text-sm">Destination</span>
-                <select
-                  className="field"
-                  value={destinationId}
-                  onChange={(e) => setDestinationId(e.target.value)}
-                >
-                  <option value="">Select a destination</option>
-                  {destinations
-                    .filter((d) => d.is_active)
-                    .map((d) => (
-                      <option value={d.id} key={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
+              <IncomingDestinationPicker projectId={projectId} initial={destinationPage}
+                label="Destination" placeholder="Select a destination" disabled={busy}
+                selected={selectedDestination} onSelect={setSelectedDestination} />
             </div>
-            {selected?.routing === "rules" && (
-              <form
-                onSubmit={createRoute}
-                className="mt-5 flex flex-wrap items-end gap-3"
-              >
-                <label className="min-w-56 flex-1">
-                  <span className="mb-2 block text-sm">Event pattern</span>
-                  <input
-                    className="field"
-                    required
-                    maxLength={160}
-                    value={pattern}
-                    onChange={(e) => setPattern(e.target.value)}
-                    placeholder="task.* or sensor.*"
-                  />
-                </label>
-                {!advanced && <>
-                <label className="min-w-40 flex-1">
-                  <span className="mb-2 block text-sm">
-                    Match JSON path (optional)
-                  </span>
-                  <input
-                    className="field"
-                    value={matchPath}
-                    maxLength={160}
-                    onChange={(e) => setMatchPath(e.target.value)}
-                    placeholder="data.status"
-                  />
-                </label>
-                <label className="min-w-36 flex-1">
-                  <span className="mb-2 block text-sm">Match value</span>
-                  <input
-                    className="field"
-                    value={matchValue}
-                    maxLength={255}
-                    onChange={(e) => setMatchValue(e.target.value)}
-                    placeholder="confirmed"
-                  />
-                </label>
-                </>}
-                {advancedRouteAvailable(selected) && (
-                  <label className="w-full">
-                    <input
-                      type="checkbox"
-                      checked={advanced}
-                      disabled={busy || routeUnconfirmed}
-                      onChange={(event) => setAdvancedSource(event.target.checked ? sourceId : "")}
-                    />{" "}
-                    Use advanced conditions
+            {routeMode !== "unavailable" && (
+              <form onSubmit={createRoute} className={styles.routeForm}>
+                <div className={`${styles.routeFields} ${routeMode === "conditional" && !advanced ? styles.conditionFields : ""}`}>
+                  <label className={styles.routeField}>
+                    <span>Event pattern</span>
+                    {routeMode === "shopify" ? (
+                      <select className="field" value={pattern} disabled={busy} onChange={e => setPattern(e.target.value)}>
+                        <option value="*">All verified events</option>
+                        <option value="shopify.event">Shopify events</option>
+                      </select>
+                    ) : (
+                      <input className="field" required maxLength={160} value={pattern} disabled={busy}
+                        onChange={e => setPattern(e.target.value)} placeholder="task.* or sensor.*" />
+                    )}
                   </label>
-                )}
-                {advanced && (
-                  <label className="workspace-field w-full">
+                  {routeMode === "conditional" && !advanced && <>
+                    <label className={styles.routeField}>
+                      <span>Match JSON path (optional)</span>
+                      <input className="field" value={matchPath} maxLength={160}
+                        onChange={(e) => setMatchPath(e.target.value)} placeholder="data.status" />
+                    </label>
+                    <label className={styles.routeField}>
+                      <span>Match value</span>
+                      <input className="field" value={matchValue} maxLength={255}
+                        onChange={(e) => setMatchValue(e.target.value)} placeholder="confirmed" />
+                    </label>
+                  </>}
+                  {(!advanced || !advancedAvailable) && (
+                    <button type="submit" className={`workspace-button ${styles.routeSubmit}`}
+                      disabled={busy || routeUnconfirmed || !destinationId || !ruleFields}>
+                      Add event route
+                    </button>
+                  )}
+                </div>
+                {advancedAvailable && <label className="flex gap-2 items-center">
+                  <input type="checkbox" checked={advanced} disabled={busy} onChange={e => setAdvanced(e.target.checked)} />
+                  Use advanced conditions
+                </label>}
+                {advanced && advancedAvailable && <>
+                  <label className={styles.routeField}>
                     <span>Conditions (JSON)</span>
-                    <textarea
-                      className="workspace-contract-json"
-                      rows={5}
-                      maxLength={4096}
-                      spellCheck={false}
-                      value={conditionText}
-                      onChange={(event) => setConditionText(event.target.value)}
-                    />
-                    <span className="workspace-muted">Match all or any of up to five JSON field checks.</span>
-                    {!conditions && <span role="status">Enter valid conditions before adding the route.</span>}
+                    <textarea className="field w-full font-mono" rows={5} maxLength={4096} value={conditionText} disabled={busy}
+                      onChange={e => setConditionText(e.target.value)} />
+                    <span className="workspace-muted text-sm">Combine 1–5 rules using all (every rule) or any (at least one). Use eq for typed equality and exists for field presence. For example, match data.status to paid and require data.id. Use dotted object paths; do not combine with the legacy selector.</span>
+                    {!conditions && <p role="status">Enter valid conditions before creating a route.</p>}
                   </label>
-                )}
-                {routeUnconfirmed && <p role="alert">Refresh to check whether the route was saved before trying again.</p>}
-                <button
-                  disabled={
-                    busy ||
-                    !destinationId ||
-                    routeUnconfirmed ||
-                    (advanced ? !conditions : Boolean(matchPath) !== Boolean(matchValue))
-                  }
-                  className="workspace-button"
-                >
-                  Add event route
-                </button>
+                  <button type="submit" className={`workspace-button ${styles.routeSubmit}`}
+                    disabled={busy || routeUnconfirmed || !destinationId || !ruleFields}>
+                    Add event route
+                  </button>
+                </>}
+                {routeMode !== "conditional" && !advancedAvailable && <p className="workspace-muted text-sm">This connection currently routes by event type. JSON field matching is not available for this source.</p>}
+                {routeMode === "shopify" && advancedAvailable && <p className="workspace-muted text-sm">Shopify conditions use fields in the signed JSON body, not topic headers. To restrict the default destination, edit its existing rule below.</p>}
               </form>
             )}
             {selected?.routing === "reference" && (
@@ -969,26 +1005,52 @@ export function IncomingManager({
               </tr>
             </thead>
             <tbody>
-              {routes.map((r) => (
+              {routes.map((r) => {
+                const routeSource = sources.find((source) => source.id === r.source);
+                const editable = canManage && r.is_active && !r.match_path && !r.match_value &&
+                  routeSource?.runtime === "go" && advancedRouteAvailable(routeSource);
+                const hasConditions = r.conditions && typeof r.conditions === "object" &&
+                  Object.keys(r.conditions).length > 0;
+                return (
                 <tr key={r.id}>
                   <td>
-                    {sources.find((s) => s.id === r.source)?.name || r.source}
+                    {routeSource?.name || r.source}
                   </td>
                   <td>
-                    {destinations.find((d) => d.id === r.endpoint)?.name ||
+                    {[selectedDestination, defaultDestination, ...destinations].find((d) => d?.id === r.endpoint)?.name ||
                       r.endpoint}
                   </td>
                   <td>
                     {r.event_pattern}
-                    {r.conditions && typeof r.conditions === "object" && Object.keys(r.conditions).length > 0 ? (
-                      <details>
-                        <summary>Advanced conditions</summary>
-                        <pre className="whitespace-pre-wrap break-all">{JSON.stringify(r.conditions, null, 2)}</pre>
-                      </details>
-                    ) : null}
+                    {hasConditions ? <details><summary>Advanced conditions</summary><pre className="whitespace-pre-wrap break-all">{JSON.stringify(r.conditions, null, 2)}</pre></details> : null}
+                    {editable && (editingRoute === r.id ? (
+                      <form onSubmit={(event) => saveRouteConditions(event, r.id)} className="mt-3 space-y-2">
+                        <label className="block">
+                          <span className="mb-2 block text-sm">Conditions (JSON)</span>
+                          <textarea className="field w-full font-mono" rows={5} maxLength={4096}
+                            value={editedConditionText} disabled={busy}
+                            onChange={(event) => setEditedConditionText(event.target.value)} />
+                        </label>
+                        <button type="submit" className="workspace-button" disabled={busy || routeUnconfirmed || !parsedEditConditions}>
+                          Save conditions
+                        </button>
+                        <button type="button" className="workspace-button ml-2" disabled={busy} onClick={() => setEditingRoute(null)}>
+                          Cancel
+                        </button>
+                      </form>
+                    ) : (
+                      <button type="button" className="workspace-button mt-2 block" disabled={busy || routeUnconfirmed}
+                        onClick={() => {
+                          setEditedConditionText(hasConditions ? JSON.stringify(r.conditions, null, 2) : "");
+                          setEditingRoute(r.id);
+                        }}>
+                        {hasConditions ? "Edit conditions" : "Add conditions"}
+                      </button>
+                    ))}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
               {routes.length === 0 && (
                 <tr>
                   <td className="muted" colSpan={3}>
@@ -1019,7 +1081,7 @@ export function IncomingManager({
                   </td>
                   <td>{b.reference}</td>
                   <td>
-                    {destinations.find((d) => d.id === b.endpoint)?.name ||
+                    {[selectedDestination, defaultDestination, ...destinations].find((d) => d?.id === b.endpoint)?.name ||
                       b.endpoint}
                   </td>
                 </tr>

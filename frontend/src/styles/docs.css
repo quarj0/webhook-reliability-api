@@ -1541,3 +1541,10 @@
     }
   }
 }
+
+/* Compact documentation copy controls keep the same delegated clipboard behavior. */
+.docs-app .docs-copy-icon { display:inline-flex;align-items:center;justify-content:center;inline-size:30px;block-size:30px;padding:0;flex-shrink:0; }
+.docs-app .docs-copy-icon [data-copy-glyph="check"],.docs-app .docs-copy-icon [data-copy-glyph="error"] {display:none;}
+.docs-app .docs-copy-icon[data-copy-state="copied"] [data-copy-glyph="copy"],.docs-app .docs-copy-icon[data-copy-state="failed"] [data-copy-glyph="copy"] {display:none;}
+.docs-app .docs-copy-icon[data-copy-state="copied"] [data-copy-glyph="check"],.docs-app .docs-copy-icon[data-copy-state="failed"] [data-copy-glyph="error"] {display:inline;}
+.docs-app .docs-copy-icon:focus-visible {outline:2px solid currentColor;outline-offset:2px;}

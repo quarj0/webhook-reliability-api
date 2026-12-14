@@ -1,11 +1,8 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
-import { TeamManager } from "@/components/team-manager";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
-import type { TeamResponse } from "@/lib/console-entities";
 
 export const metadata = { title: "Team" };
 
@@ -39,39 +36,5 @@ export default async function TeamPage({
       </p>
     );
   }
-  const team = await djangoFetch(
-    "/control/v1/workspaces/" + project.account_id + "/team/",
-    {},
-    token,
-  );
-  if (!team.ok)
-    return (
-      <p role="alert" className="error">
-        Team management unavailable.
-      </p>
-    );
-  const details = (await team.json()) as TeamResponse;
-  return (
-    <div className="workspace-main">
-      <header className="workspace-heading">
-        <div>
-          <Link
-            className="workspace-back"
-            href={"/dashboard/projects/" + projectId}
-          >
-            ← Overview
-          </Link>
-          <p className="kicker">WORKSPACE SETTINGS</p>
-          <h1>Team &amp; permissions</h1>
-          <p>
-            Invite collaborators and control access to {project.account_name}.
-          </p>
-        </div>
-        <span className="workspace-badge">
-          Members · {details.members.length}
-        </span>
-      </header>
-      <TeamManager initial={details} />
-    </div>
-  );
+  redirect("/dashboard/workspaces/" + project.account_id + "/settings?tab=team&project=" + projectId);
 }

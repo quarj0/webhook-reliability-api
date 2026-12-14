@@ -7,14 +7,16 @@ import {
   readDeliveryMetrics,
   type DeliveryMetrics,
 } from "@/lib/delivery-metrics";
-import { KeyManager } from "@/components/key-manager";
+import { FirstWebhook } from "@/components/first-webhook";
 import { DeliveryOverview } from "@/components/delivery-overview";
-import { DeleteProject } from "@/components/delete-project";
+import { DashboardUnavailable } from "@/components/dashboard-unavailable";
 import { ProjectIdentifier } from "@/components/project-identifier";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
+import { readProjectOverview } from "@/lib/project-overview-read";
+import { isTransientDashboardStatus } from "@/lib/dashboard-read-retry";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type {
-  ApiKey,
   DeliveryEvent,
   PageResult,
   Project,
@@ -33,46 +35,34 @@ export default async function ProjectPage({
   const token = await sessionToken();
   if (!token) redirect("/login");
   const root = "/control/v1/projects/" + projectId + "/";
-  const response = djangoFetch(root, {}, token);
+  const response = readProjectOverview<Project>(
+    signal => djangoFetch(root, { signal }, token), result => result.json(),
+  );
   const optional = async <T,>(
     path: string,
     parse: (result: Response) => Promise<T>,
   ): Promise<T | null> => {
-    try {
-      const result = await djangoFetch(
-        root + path,
-        { signal: AbortSignal.timeout(3000) },
-        token,
-      );
-      return result.ok ? await parse(result) : null;
-    } catch {
-      return null;
-    }
+    const result = await boundedBackendRead(
+      signal => djangoFetch(root + path, { signal }, token), parse,
+    );
+    return result?.data ?? null;
   };
   const usage = optional<Usage>("usage/", (result) => result.json());
-  const keys = optional<ApiKey[]>("api-keys/", (result) => result.json());
   const events = optional<PageResult<DeliveryEvent>>(
     "events/?page_size=6",
     (result) => result.json(),
   );
   const metrics = optional("delivery-metrics/?days=1", readDeliveryMetrics);
   const projectResponse = await response;
-  if (projectResponse.status === 404) notFound();
-  if (projectResponse.status === 401) redirect("/login");
-  if (!projectResponse.ok) {
-    return (
-      <p role="alert" className="error">
-        The project could not be loaded from the backend.
-      </p>
-    );
+  if (projectResponse?.status === 404) notFound();
+  if (projectResponse?.status === 401) redirect("/login");
+  if (projectResponse?.status === 403)
+    return <p role="alert" className="error">You don’t have access to this project.</p>;
+  if (!projectResponse?.ok || !projectResponse.data) {
+    return <DashboardUnavailable scope="project"
+      transient={!projectResponse || isTransientDashboardStatus(projectResponse.status)} />;
   }
-  const project = (await projectResponse.json()) as Project;
-  const canDelete =
-    project.role === "owner" &&
-    projectResponse.headers
-      .get("allow")
-      ?.split(",")
-      .some((method) => method.trim() === "DELETE");
+  const project = projectResponse.data;
   const canManageKeys = ["owner", "admin", "developer"].includes(
     project.role ?? "",
   );
@@ -105,6 +95,11 @@ export default async function ProjectPage({
           </Link>
         </div>
       </header>
+      {project.is_active && canManageKeys && (
+        <Suspense fallback={null}>
+          <FirstWebhookIfEmpty projectId={projectId} events={events} />
+        </Suspense>
+      )}
       <Suspense
         fallback={
           <p className="workspace-muted" role="status">
@@ -119,22 +114,19 @@ export default async function ProjectPage({
           metrics={metrics}
         />
       </Suspense>
-      <Suspense
-        fallback={
-          <p className="workspace-muted" role="status">
-            Loading API keys…
-          </p>
-        }
-      >
-        <ProjectKeys
-          projectId={projectId}
-          keys={keys}
-          canManage={canManageKeys}
-        />
-      </Suspense>
-      {canDelete ? <DeleteProject id={project.id} name={project.name} /> : null}
+      <div id="keys"><Link className="text-link" href={"/dashboard/projects/" + projectId + "/settings?tab=keys"}>Manage API keys in project settings →</Link></div>
     </div>
   );
+}
+
+async function FirstWebhookIfEmpty({ projectId, events }: {
+  projectId: string;
+  events: Promise<PageResult<DeliveryEvent> | null>;
+}) {
+  const activity = await events;
+  return activity?.count === 0 && Array.isArray(activity.results) && activity.results.length === 0
+    ? <FirstWebhook projectId={projectId} />
+    : null;
 }
 
 async function ProjectDeliverySummary({
@@ -177,25 +169,3 @@ async function ProjectDeliverySummary({
   );
 }
 
-async function ProjectKeys({
-  projectId,
-  keys,
-  canManage,
-}: {
-  projectId: string;
-  keys: Promise<ApiKey[] | null>;
-  canManage: boolean;
-}) {
-  const result = await keys;
-  return Array.isArray(result) ? (
-    <KeyManager
-      projectId={projectId}
-      initialKeys={result}
-      canManage={canManage}
-    />
-  ) : (
-    <p className="error" role="alert">
-      API keys could not be loaded.
-    </p>
-  );
-}

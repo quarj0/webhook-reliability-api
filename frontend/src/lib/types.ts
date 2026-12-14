@@ -15,8 +15,19 @@ export type Subscription = {
   current_period_end?: string | null;
 };
 
+export type WorkspacePlanFeatures = {
+  version: number;
+  plan: "free" | "flex" | "team";
+  included: Record<string, boolean>;
+  available?: Record<string, boolean>;
+};
+
 export type Project = {
   destination_reachability?: boolean;
+  destination_live_url_check?: boolean;
+  destination_reachability_required?: boolean;
+  atomic_destination_contract?: boolean;
+  workspace_plan_features?: WorkspacePlanFeatures | null;
   event_api_origin?: string;
   id: string;
   account_id: string;
@@ -34,6 +45,7 @@ export type ApiKey = {
   name: string;
   masked_key: string;
   is_active: boolean;
+  revoked_at?: string | null;
   expires_at: string | null;
   last_used_at: string | null;
   created_at: string;
@@ -45,6 +57,8 @@ export type Usage = {
     allowance_window?: "prepaid_period" | "calendar_month" | "credits";
     team_periods?: Array<{ start: string; end: string; limit: number | null; used: number; remaining: number | null }>;
     workspace_monthly_events?: number;
+    workspace_events_accepted?: number;
+    workspace_go_events_reconciled?: number;
     workspace_go_events_reserved?: number;
     event_quota: number | null;
     events_remaining: number | null;

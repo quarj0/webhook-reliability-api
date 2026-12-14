@@ -15,6 +15,7 @@ import {
   DISPLAY_CURRENCIES,
   SETTLEMENT_CURRENCY,
   displayPrice,
+  displayUsdListPrice,
   formatMoney,
   validCurrencyChoice,
   type DisplayCurrency,
@@ -29,7 +30,7 @@ const CurrencyContext = createContext<{
 } | null>(null);
 const STORAGE_KEY = "hookstride:display-currency:v1";
 
-export function DisplayCurrencyProvider({ children }: { children: ReactNode }) {
+export function DisplayCurrencyProvider({ children, usdList = false }: { children: ReactNode; usdList?: boolean }) {
   const [currency, setCurrency] = useState<DisplayCurrency>(
     DEFAULT_DISPLAY_CURRENCY,
   );
@@ -61,7 +62,7 @@ export function DisplayCurrencyProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     // Only settlement prices can be displayed without exchange rates.
-    if (!preferenceLoaded || currency === SETTLEMENT_CURRENCY || requested.current)
+    if (!preferenceLoaded || currency === (usdList ? "USD" : SETTLEMENT_CURRENCY) || requested.current)
       return;
     requested.current = true;
     void fetch("/api/display-currency")
@@ -82,7 +83,7 @@ export function DisplayCurrencyProvider({ children }: { children: ReactNode }) {
       .catch(() => {
         if (mounted.current) setFailed(true);
       });
-  }, [currency, preferenceLoaded]);
+  }, [currency, preferenceLoaded, usdList]);
   function choose(value: DisplayCurrency) {
     setCurrency(value);
     try {
@@ -99,15 +100,17 @@ export function DisplayCurrencyProvider({ children }: { children: ReactNode }) {
     </CurrencyContext.Provider>
   );
 }
-function useDisplayCurrency() {
+export function useDisplayCurrency() {
   const value = useContext(CurrencyContext);
   if (!value) throw new Error("Display currency provider missing");
   return value;
 }
-export function CurrencyControls({ compact = false }: { compact?: boolean } = {}) {
+export function CurrencyControls({ usdList = false, compact = false }: { usdList?: boolean; compact?: boolean } = {}) {
   const { currency, choose, rates, loaded } = useDisplayCurrency();
   const name = useId();
   const labelId = useId();
+  const base = usdList ? "USD" : SETTLEMENT_CURRENCY;
+  const fallback = usdList ? "USD list prices" : "Exact GHS prices";
   return (
     <div className="currency-controls">
       <span id={labelId} className="currency-label">
@@ -138,27 +141,24 @@ export function CurrencyControls({ compact = false }: { compact?: boolean } = {}
         ))}
       </div>
       <p className="sr-only" role="status">
-        {currency === SETTLEMENT_CURRENCY
-          ? "Showing exact prices in Ghanaian cedis."
+        {currency === base
+          ? (usdList ? "Showing USD list prices." : "Showing exact prices in Ghanaian cedis.")
           : rates
             ? "Showing estimated prices in " + CURRENCY_NAMES[currency] + "."
             : loaded
-              ? "Conversion is unavailable. Exact GHS prices are shown."
-              : "Loading estimated equivalents. Exact GHS prices remain available."}
+              ? "Conversion is unavailable. " + fallback + " are shown."
+              : "Loading estimated equivalents. " + fallback + " remain available."}
       </p>
       <details className="currency-info">
         <summary>About currency conversion</summary>
         <p>
-          {compact ? (
-            <>Your bank converts the charge into your card’s currency. Its exchange rate and fees may differ.</>
-          ) : (
-            <>Converted USD and EUR prices are estimates. GHS plans are charged in Ghanaian cedis. Your bank converts the charge into your card’s currency; its exchange rate and fees may differ.</>
-          )}
+          {!compact && !usdList && <>Converted USD and EUR prices are estimates. GHS plans are charged in Ghanaian cedis. </>}
+          Your bank converts the charge into your card’s currency. Its exchange rate and fees may differ.
         </p>
-        {currency === SETTLEMENT_CURRENCY ? (
+        {currency === base ? (
           <p>
-            {!compact && <>Prices are shown in Ghanaian cedis, the currency you are charged in.{" "}</>}
-            Choose USD or EUR to see estimated equivalents.
+            {!compact && !usdList && <>Prices are shown in Ghanaian cedis, the currency you are charged in.{" "}</>}
+            Choose {usdList ? "GHS" : "USD"} or EUR to see estimated equivalents.
           </p>
         ) : rates ? (
           <p>
@@ -175,36 +175,42 @@ export function CurrencyControls({ compact = false }: { compact?: boolean } = {}
         ) : (
           <p>
             {loaded
-              ? "Conversion is unavailable. Exact GHS prices are shown."
-              : "Loading estimated equivalents. Exact GHS prices remain available."}
+              ? "Conversion is unavailable. " + fallback + " are shown."
+              : "Loading estimated equivalents. " + fallback + " remain available."}
           </p>
         )}
       </details>
     </div>
   );
 }
+export function CurrencySettlementNote({ className }: { className?: string }) {
+  return (
+    <p className={className}>All payments are charged in GHS.</p>
+  );
+}
+
 export function DisplayPrice({
   amount,
   settlementCurrency = SETTLEMENT_CURRENCY,
+  usdList = false,
   compact = false,
 }: {
   amount: number;
   settlementCurrency?: string;
+  usdList?: boolean;
   compact?: boolean;
 }) {
   const { currency, rates } = useDisplayCurrency();
-  const display = displayPrice(amount, settlementCurrency, currency, rates);
+  const display = usdList
+    ? displayUsdListPrice(amount, currency, rates)
+    : displayPrice(amount, settlementCurrency, currency, rates);
   return (
     <span className="display-price">
       <span>
         {display.estimated ? "≈ " : ""}
         {formatMoney(display.currency, display.amount)}
       </span>
-      {display.estimated && !compact && (
-        <small>
-          Estimated · charged {formatMoney(settlementCurrency, amount)}
-        </small>
-      )}
+      {display.estimated && !compact && !usdList && <small>Estimated · charged {formatMoney(settlementCurrency, amount)}</small>}
     </span>
   );
 }

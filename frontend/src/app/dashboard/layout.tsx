@@ -11,7 +11,8 @@ import { WorkspaceTitle } from "@/components/workspace-title";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { dashboardProfile, dashboardProjects } from "@/lib/dashboard-data";
 import { sessionToken } from "@/lib/session";
-import { ProjectInventoryUnavailable } from "@/components/project-inventory-unavailable";
+import { DashboardUnavailable, ProjectInventoryUnavailable } from "@/components/dashboard-unavailable";
+import { isTransientDashboardStatus } from "@/lib/dashboard-read-retry";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -34,23 +35,16 @@ export default async function DashboardLayout({
       dashboardProjects(token).catch(() => null),
     ]);
   } catch {
-    return (
-      <main className="wrap py-24">
-        <p className="error">The backend is unavailable.</p>
-      </main>
-    );
+    return <DashboardUnavailable transient />;
   }
   if (response.status === 401 || response.status === 403) redirect("/login");
   if (!response.data)
-    return (
-      <main className="wrap py-24">
-        <p className="error">Could not load the developer console.</p>
-      </main>
-    );
-  const me = response.data;
-  // A project-list outage must not remove authenticated account navigation.
+    return <DashboardUnavailable transient={isTransientDashboardStatus(response.status)} />;
+  // The profile is the authentication boundary. Inventory is an independent
+  // read: never replace the authenticated shell with an outage page for it.
   if (projectResponse?.status === 401) redirect("/login");
   const projectsUnavailable = !projectResponse || projectResponse.status !== 200 || !Array.isArray(projectResponse.data);
+  const me = response.data;
   const projects = projectsUnavailable ? [] : projectResponse?.data ?? [];
   return (
     <div className="console-shell hs-dashboard">
@@ -62,6 +56,7 @@ export default async function DashboardLayout({
         workspaceName={me.memberships?.[0]?.account_name}
         projects={projects}
         projectsUnavailable={projectsUnavailable}
+        memberships={me.memberships ?? []}
         supportStaff={Boolean(me.support_staff)}
       />
       <div className="console-content">

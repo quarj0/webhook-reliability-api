@@ -11,6 +11,9 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { readActivity } from "@/lib/activity-read";
+import { WorkspaceAccountingNote } from "@/components/workspace-accounting-note";
+import { parseWorkspaceAllowance } from "@/lib/workspace-allowance";
 import { DeliveryHealth } from "@/components/delivery-health";
 import type { DeliveryMetrics } from "@/lib/delivery-metrics";
 import type { DeliveryEvent, Usage } from "@/lib/types";
@@ -55,21 +58,18 @@ export function DeliveryOverview({
       if (!active || document.visibilityState !== "visible" || pending) return;
       const controller = new AbortController();
       pending = controller;
-      const timeout = window.setTimeout(() => controller.abort(), 8000);
       try {
-        const response = await fetch(
+        const result = await readActivity(
           "/api/projects/" + projectId + "/overview",
-          {
-            cache: "no-store",
-            credentials: "same-origin",
-            signal: controller.signal,
+          (value) => {
+            const data = value as OverviewSnapshot | null;
+            return data?.usage?.current && Array.isArray(data.events)
+              ? data
+              : null;
           },
+          controller.signal,
         );
-        if (!response.ok) throw new Error("Delivery overview unavailable");
-        const result = (await response.json()) as OverviewSnapshot;
-        if (!result?.usage?.current || !Array.isArray(result.events)) {
-          throw new Error("Invalid delivery overview response");
-        }
+        if (!result) throw new Error("Delivery overview unavailable");
         if (active && !controller.signal.aborted) {
           setSnapshot({
             usage: result.usage,
@@ -82,7 +82,6 @@ export function DeliveryOverview({
         // Keep the last known good stats and activity when a refresh fails.
         if (active) setRefreshFailed(true);
       } finally {
-        window.clearTimeout(timeout);
         if (pending === controller) pending = null;
       }
     };
@@ -111,21 +110,26 @@ export function DeliveryOverview({
   const total = Number(current.events_ingested ?? 0);
   const delivered = Number(current.events_delivered ?? 0);
   const failed = Number(current.events_failed ?? 0);
-  const allowance = snapshot.usage.allowance;
+  const allowance = parseWorkspaceAllowance(snapshot.usage.allowance);
+  const invalidAllowance = snapshot.usage.allowance !== undefined && !allowance;
   const prepaid = allowance?.allowance_window === "prepaid_period";
   const isFlex = allowance
     ? allowance.allowance_type === "credits"
     : (snapshot.usage.subscription?.plan_code ?? planCode) === "flex";
   const quota = allowance
     ? allowance.event_quota
-    : typeof current.event_quota === "number"
-      ? current.event_quota
-      : monthlyEventQuota;
-  const remaining = allowance
-    ? isFlex
-      ? allowance.flex_credits_remaining
-      : allowance.events_remaining
-    : current.events_remaining ?? null;
+    : invalidAllowance
+      ? null
+      : typeof current.event_quota === "number"
+        ? current.event_quota
+        : monthlyEventQuota;
+  const remaining = invalidAllowance
+    ? null
+    : allowance
+      ? isFlex
+        ? allowance.flex_credits_remaining
+        : allowance.events_remaining
+      : (current.events_remaining ?? null);
   const base = "/dashboard/projects/" + projectId;
   return (
     <>
@@ -216,6 +220,7 @@ export function DeliveryOverview({
                 </>
               )}
             </p>
+            <WorkspaceAccountingNote allowance={allowance} />
           </div>
         </details>
       </section>
