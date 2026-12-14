@@ -168,7 +168,7 @@ def sync_project(
             (project_id,),
         )
         if cursor.fetchone() is not None:
-            raise ProjectSyncConflict("A fleet-owned project cannot use the legacy pilot publisher.")
+            raise ProjectSyncConflict("Fleet ownership cannot use the legacy pilot publisher.")
         config = read_configuration(project_id, delivery_key, inbound_key)
         if config.disabled_reason:
             cursor.execute(

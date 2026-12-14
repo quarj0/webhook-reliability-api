@@ -24,12 +24,15 @@ from apps.billing.go_escrow import (
     prepare_managed_inbound_project,
     provision,
     reconcile_open_usage,
+    renew_workspace_allowance,
     reserve,
     reserve_remaining_free,
     reserve_remaining_paid,
     seal_and_reconcile,
 )
 from apps.billing.go_escrow_balances import request_refund_seal
+from apps.billing.models import WorkspaceGoAllocation
+from apps.controlplane.go_fleet_commission import commission_workspace
 from apps.controlplane.go_paid_pending_publisher import (
     prepare_paid_workspace,
     publish_inactive_paid_project_shells,
@@ -291,6 +294,54 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                 ).fetchone()[0]
                 self.assertIsNotNone(result)
 
+    def test_monthly_paid_renewal_settles_before_reserving_again(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires two disposable PostgreSQL databases")
+        now = timezone.now().astimezone(UTC)
+        month = now.date().replace(day=1)
+        prior_month = (month - timedelta(days=1)).replace(day=1)
+        expiry = datetime.combine(month, datetime.min.time(), UTC)
+        project_ids = [self.project.pk, self.sibling.pk]
+        with self.target.transaction():
+            target_id = self.target.execute(
+                "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
+            ).fetchone()[0]
+        previous = WorkspaceGoAllocation.objects.create(
+            workspace=self.owner, subscription=self.subscription, source="flex",
+            target_id=target_id, epoch=1, month=prior_month, expires_at=expiry,
+            units=7, project_ids=[str(pk) for pk in project_ids],
+        )
+        with self.target.transaction():
+            # Historical snapshot written before the grant was bound.
+            self.target.execute(
+                """INSERT INTO hookstride_data.monthly_usage (project_id,month,accepted)
+                   VALUES (%s,%s,3)""", (self.project.pk, prior_month),
+            )
+            self.target.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grants
+                   (workspace_id, month, allocated, consumed, expires_at,
+                    allocation_id, allocation_epoch) VALUES (%s,%s,7,3,%s,%s,1)""",
+                (self.owner.pk, prior_month, expiry, previous.pk),
+            )
+            for pk in project_ids:
+                self.target.execute(
+                    """INSERT INTO hookstride_data.workspace_intake_projects
+                       (project_id,workspace_id) VALUES (%s,%s)""", (pk, self.owner.pk),
+                )
+                self.target.execute(
+                    """INSERT INTO hookstride_data.workspace_intake_grant_projects
+                       (allocation_id,project_id) VALUES (%s,%s)""", (previous.pk, pk),
+                )
+        args = {"workspace_id": self.owner.pk, "expected_target_id": target_id}
+        grant = renew_workspace_allowance(self.target, **args)
+        self.assertEqual(grant.units, 7)
+        self.assertEqual(grant.epoch, 2)
+        self.assertEqual(renew_workspace_allowance(self.target, **args).pk, grant.pk)
+        previous.refresh_from_db()
+        self.subscription.refresh_from_db()
+        self.assertEqual(previous.consumed, 3)
+        self.assertEqual(self.subscription.metadata["flex_credits"], 7)
+
     def test_legacy_receipts_are_staged_without_events_or_quota(self):
         if connection.vendor != "postgresql":
             self.skipTest("Requires two disposable PostgreSQL databases")
@@ -342,6 +393,116 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                 "SELECT count(*) FROM hookstride_data.monthly_usage WHERE project_id = %s",
                 (self.project.pk,),
             ).fetchone()[0], 0)
+
+    def test_workspace_commission_waits_for_drain_then_activates_and_refreshes(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires two disposable PostgreSQL databases")
+        self.subscription.delete()
+        consume_event_quota(self.project, quantity=3)
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="Retired", url="https://receiver.example.test/hooks",
+            is_active=False,
+        )
+        pending = Event.objects.create(endpoint=endpoint, event_type="test.event", payload={})
+        scope = [self.project.pk, self.sibling.pk]
+        with self.target.transaction():
+            identity = self.target.execute(
+                "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton",
+            ).fetchone()[0]
+            for table in ("api_keys", "destinations"):
+                self.target.execute(
+                    f"DELETE FROM hookstride_data.{table} WHERE project_id=ANY(%s)", (scope,),
+                )
+            self.target.execute("DELETE FROM hookstride_data.projects WHERE id=ANY(%s)", (scope,))
+            for path in (
+                "dataplane/paid_pending_publisher_draft.sql",
+                "dataplane/delivery_claim_authority_draft.sql",
+                "dataplane/delivery_retention_authority.sql",
+            ):
+                self.target.execute(Path(path).read_text())
+            self.target.execute("CREATE ROLE fleet_worker_fixture LOGIN")
+            self.target.execute("CREATE ROLE fleet_legacy_fixture LOGIN")
+            self.target.execute("CREATE ROLE fleet_publisher_fixture LOGIN")
+            self.target.execute(
+                """GRANT EXECUTE ON FUNCTION hookstride_data.prune_commissioned_history(uuid)
+                   TO fleet_worker_fixture"""
+            )
+            self.target.execute(
+                """INSERT INTO hookstride_data.compatible_delivery_logins
+                   VALUES ('fleet_worker_fixture'::regrole::oid)"""
+            )
+
+        def remove_guards():
+            with self.target.transaction():
+                for table, trigger in (
+                    ("recovery_notice_sequences", "recovery_notice_sequences_delivery_login"),
+                    ("recovery_notices", "recovery_notices_delivery_login"),
+                    ("destination_circuits", "circuits_delivery_login"),
+                    ("destination_dispatch_limits", "dispatch_limits_delivery_login"),
+                    ("destination_permits", "permits_delivery_login"),
+                    ("destination_delivery", "destination_publisher_login"),
+                    ("delivery_outbox", "outbox_delivery_claim_login"),
+                    ("events", "event_delivery_login"),
+                    ("delivery_attempts", "attempt_delivery_login"),
+                    ("projects", "projects_delivery_authority_guard"),
+                ):
+                    self.target.execute(f"DROP TRIGGER {trigger} ON hookstride_data.{table}")
+                self.target.execute(
+                    """DROP FUNCTION hookstride_data.prune_commissioned_history(uuid);
+                       DROP FUNCTION hookstride_data.check_delivery_claim_login();
+                       DROP FUNCTION hookstride_data.check_delivery_authority_change();
+                       DROP FUNCTION hookstride_data.commission_delivery_claim_login(
+                           uuid, name, name, bigint);
+                       DROP FUNCTION hookstride_data.prepare_paid_delivery_claim_login(
+                           uuid, name, name, uuid, uuid, bigint, uuid);
+                       DROP FUNCTION hookstride_data.commission_delivery_claim_login_internal(
+                           uuid, name, name, bigint, uuid, uuid, bigint, uuid);
+                       DROP TABLE hookstride_data.compatible_delivery_logins;
+                       ALTER TABLE hookstride_data.projects
+                           DROP CONSTRAINT projects_delivery_authority_scope,
+                           DROP CONSTRAINT projects_paid_pending_inert,
+                           DROP COLUMN delivery_authority_allocation_id,
+                           DROP COLUMN delivery_authority_grant_epoch,
+                           DROP COLUMN delivery_authority_handoff_epoch,
+                           DROP COLUMN delivery_authority_login,
+                           DROP COLUMN delivery_publisher_login,
+                           DROP COLUMN delivery_authority_epoch,
+                           DROP COLUMN paid_pending_allocation_id,
+                           DROP COLUMN paid_pending_allocation_epoch;
+                       DROP ROLE fleet_worker_fixture;
+                       DROP ROLE fleet_legacy_fixture;
+                       DROP ROLE fleet_publisher_fixture;"""
+                )
+
+        self.addCleanup(remove_guards)
+        args = {
+            "workspace_id": self.owner.pk, "expected_target_id": identity,
+            "worker_login": "fleet_worker_fixture", "legacy_login": "fleet_legacy_fixture",
+            "publisher_login": "fleet_publisher_fixture", "delivery_key": b"d" * 32,
+            "inbound_key": b"i" * 32,
+        }
+        self.assertEqual(commission_workspace(self.target, **args), "draining")
+        with self.target.transaction():
+            self.assertEqual(self.target.execute(
+                "SELECT count(*) FROM hookstride_data.projects WHERE id=ANY(%s) AND active",
+                (scope,),
+            ).fetchone()[0], 0)
+        Event.objects.filter(pk=pending.pk).update(status=Event.Status.DELIVERED)
+        self.assertEqual(commission_workspace(self.target, **args), "activated")
+        self.assertEqual(commission_workspace(self.target, **args), "refreshed")
+        grant = WorkspaceGoAllocation.objects.get(workspace=self.owner)
+        self.assertEqual(grant.units, 7)
+        with self.target.transaction():
+            rows = self.target.execute(
+                """SELECT active, delivery_authority_handoff_epoch,
+                          delivery_authority_epoch, monthly_limit
+                   FROM hookstride_data.projects WHERE id=ANY(%s)""",
+                (scope,),
+            ).fetchall()
+        self.assertEqual(rows, [(True, grant.pk, 1, None)] * 2)
+        self.assertEqual(Project.objects.filter(
+            account=self.owner, django_admission_epoch=grant.pk,
+        ).count(), 2)
 
     def test_automatic_paid_preparation_is_retryable_without_activation(self):
         if connection.vendor != "postgresql":

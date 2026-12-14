@@ -58,6 +58,9 @@ def _require_guards(cursor, worker_login):
                WHERE oid = 'hookstride_data.projects'::regclass
            )
            AND to_regprocedure('hookstride_data.prune_commissioned_history(uuid)') IS NOT NULL
+           AND has_function_privilege(
+               %s, 'hookstride_data.prune_commissioned_history(uuid)', 'EXECUTE'
+           )
            AND EXISTS (
                SELECT FROM hookstride_data.compatible_delivery_logins
                WHERE login_oid = to_regrole(%s)::oid
@@ -92,7 +95,7 @@ def _require_guards(cursor, worker_login):
                      END
                )
            )""",
-        (worker_login,),
+        (worker_login, worker_login),
     )
     if not cursor.fetchone()[0]:
         raise GoEscrowConflict("Go ownership guards or compatible worker credentials are missing.")
