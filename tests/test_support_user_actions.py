@@ -9,7 +9,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from apps.alerts.models import FailureAlertPreference
+from apps.alerts.models import FailureAlertPreference, FailureAlertRateWindow
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
 from apps.ingress.models import EndpointDeliveryContract, IncomingSource, ReferenceBinding
 from apps.support.billing_context import usage_snapshot
@@ -375,7 +375,8 @@ class SupportUserActionTests(TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 response = self.post("confirm", approved)
             self.assertEqual(response.status_code, 200, response.data)
-            send.assert_called_once_with(str(self.project.pk), str(self.user.pk))
+            counter = FailureAlertRateWindow.objects.get(project=self.project)
+            send.assert_called_once_with(str(self.project.pk), str(self.user.pk), counter.pk)
         self.member.role = "admin"
         self.member.save(update_fields=["role"])
         self.assertEqual(
