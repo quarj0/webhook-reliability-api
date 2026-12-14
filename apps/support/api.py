@@ -717,11 +717,8 @@ class SupportTicketView(APIView):
                 from .models import SupportGuestAccess
 
                 SupportGuestAccess.objects.create(ticket=ticket, email_digest=email_binding(email))
-                origin = (settings.HOOKSTRIDE_FRONTEND_ORIGIN or "https://hookstride.com").rstrip("/")
-                confirmation += (
-                    "\n\nTo open your ticket, verify your email at "
-                    f"{origin}/support/ticket?guest_ticket={ticket.pk}"
-                )
+                # Keep the mailbox-verification API available, but do not email
+                # an invitation until the corresponding public frontend exists.
             # The DB outbox survives broker or Resend failures.
             new_notification(
                 ticket, "confirmation", email, "Hookstride support " + ticket.reference,
