@@ -1,0 +1,60 @@
+name: Disposable paid publisher PostgreSQL fixture
+on:
+  push:
+    branches: [coder/prepare-paid-publisher-shell]
+permissions:
+  contents: read
+jobs:
+  paid-publisher-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-fixture-only
+          POSTGRES_DB: hookstride_django_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_django_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      - run: uv sync --frozen --all-groups
+      - name: Create and initialize the separate Go database
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_django_fixture?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
+          uv run python - <<'PY'
+          import os
+          import psycopg
+          with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as connection:
+              connection.execute("CREATE DATABASE hookstride_data_plane_test")
+          PY
+          (cd dataplane && go run . init-schema)
+      - name: Run exact two-database fixture and reject any skip
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+          DJANGO_DEBUG: "1"
+        run: |
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_django_fixture?sslmode=disable"
+          export HOOKSTRIDE_ESCROW_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${FIXTURE_PORT}/hookstride_data_plane_test?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/paid-publisher.xml" \
+            tests/test_go_workspace_escrow.py::GoWorkspaceEscrowIntegrationTests::test_django_reservation_publishes_only_fenced_prepublisher_rows
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "paid-publisher.xml").findall(".//testcase")
+          assert len(cases) == 1 and len(cases[0]) == 0, "exact fixture did not pass"
+          PY

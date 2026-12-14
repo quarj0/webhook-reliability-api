@@ -1,8 +1,7 @@
 name: CI
 
 on:
-  # Only a push to a branch in this repository can schedule code on Contabo.
-  # Fork pull-request code is not executed on the persistent runner.
+  # Run repository branch validation on disposable GitHub-hosted VMs.
   push:
     branches: ['**']
   workflow_dispatch:
@@ -16,22 +15,14 @@ concurrency:
 
 jobs:
   test:
-    # A dedicated, unprivileged runner handles all repository branch tests.
+    # Use a disposable GitHub-hosted VM for branch validation.
     if: github.repository == 'quarj0/webhook-reliability-api'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
       frontend_required: ${{ steps.scope.outputs.frontend_required }}
       integration_required: ${{ steps.scope.outputs.integration_required }}
     steps:
-      - name: Verify separate CI runner user
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo "::error::CI runner cannot have sudo or Docker-group privileges."
-            exit 1
-          fi
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -127,7 +118,7 @@ jobs:
   docker:
     # Production image builds run only after merging into main.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: [test, frontend, cross-stack]
     steps:
@@ -139,5 +130,7 @@ jobs:
       - name: Verify rootless builder script syntax
         run: bash -n scripts/ci/rootless-docker.sh
 
-      - name: Build production image on isolated Contabo engine
-        run: bash scripts/ci/rootless-docker.sh main
+      - name: Build production image on disposable GitHub-hosted engine
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          docker -H unix:///var/run/docker.sock build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
