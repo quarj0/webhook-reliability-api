@@ -26,6 +26,7 @@ from apps.billing.go_escrow import (
     reconcile_open_usage,
     reserve,
     reserve_remaining_paid,
+    reserve_remaining_free,
     seal_and_reconcile,
 )
 from apps.billing.go_escrow_balances import request_refund_seal
@@ -74,6 +75,28 @@ class WorkspaceEscrowCase(TransactionTestCase):
 
 
 class WorkspaceEscrowTests(WorkspaceEscrowCase):
+    def test_free_handoff_preserves_workspace_usage_and_holds_remaining_allowance(self):
+        self.subscription.delete()
+        consume_event_quota(self.sibling, quantity=3)
+        self.sibling.is_active = False
+        self.sibling.save(update_fields=["is_active"])
+        target = uuid4()
+        grant = reserve_remaining_free(workspace_id=self.owner.pk, target_id=target)
+        self.assertEqual(grant.source, "free")
+        self.assertIsNone(grant.subscription_id)
+        self.assertEqual(grant.units, 7)
+        self.assertEqual(grant.project_ids, [str(self.project.pk)])
+        self.assertEqual(
+            reserve_remaining_free(workspace_id=self.owner.pk, target_id=target).pk, grant.pk,
+        )
+        with self.assertRaises(EventQuotaExceeded):
+            consume_event_quota(self.project)
+        go_escrow._settle(self.owner.pk, grant.pk, 2, {str(self.project.pk): 2})
+        self.assertEqual(usage_snapshot(self.project)["events_remaining"], 5)
+        consume_event_quota(self.project, quantity=5)
+        with self.assertRaises(EventQuotaExceeded):
+            consume_event_quota(self.project)
+
     def test_fleet_reserves_only_remaining_flex_and_reuses_same_target(self):
         consume_event_quota(self.sibling, quantity=3)
         target = uuid4()

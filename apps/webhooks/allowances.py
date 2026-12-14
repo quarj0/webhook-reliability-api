@@ -3,7 +3,9 @@
 from django.db.models import Max, Q, Sum
 from django.utils import timezone
 
-from apps.billing.go_escrow_balances import calendar_team_escrow, outstanding_flex_credits
+from apps.billing.go_escrow_balances import (
+    calendar_team_escrow, free_calendar_escrow, outstanding_flex_credits,
+)
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.team_periods import period_balances, period_bounds
 from apps.billing.workspace_entitlements import flex_credits, workspace_entitlement
@@ -52,6 +54,8 @@ def usage_snapshot(project, *, current=None):
     now = timezone.now()
     balances = period_balances(entitlement, now)
     monthly_team = [row for row in entitlement.team if period_bounds(row, now) is None]
+    if entitlement.plan == "free":
+        monthly_used += free_calendar_escrow(project.account_id, period, held=False)
     monthly_available_used = monthly_used
     if monthly_team:
         monthly_available_used += calendar_team_escrow([row.pk for row in monthly_team], period)

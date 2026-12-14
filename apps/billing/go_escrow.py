@@ -1,4 +1,4 @@
-"""Reserve paid allowance in Django before committing a finite Go grant."""
+"""Reserve workspace allowance in Django before committing a finite Go grant."""
 
 from datetime import UTC, datetime, time
 from uuid import UUID, uuid5
@@ -14,7 +14,9 @@ from apps.webhooks.models import Project, UsageMonthly
 from .go_escrow_balances import outstanding_flex_credits, refunds_requiring_review, team_escrow
 from .models import WorkspaceGoAllocation
 from .team_periods import period_bounds, period_used
-from .workspace_entitlements import active_paid_subscriptions, flex_credits, lock_workspace
+from .workspace_entitlements import (
+    active_paid_subscriptions, flex_credits, lock_workspace, workspace_entitlement,
+)
 
 
 class GoEscrowConflict(ValueError):
@@ -164,6 +166,120 @@ def reserve_remaining_paid(*, workspace_id, target_id):
     )
     allocation.target_id = target_id
     allocation.save(update_fields=["target_id"])
+    return allocation
+
+
+
+def _free_balance(workspace_id, now):
+    from apps.webhooks.usage import workspace_monthly_used
+
+    project = Project.objects.filter(
+        account_id=workspace_id, account__is_active=True, is_active=True,
+    ).order_by("pk").first()
+    if project is None:
+        raise GoEscrowConflict("No active workspace project.")
+    entitlement = workspace_entitlement(project)
+    if entitlement.plan != "free" or entitlement.has_paid_plan or entitlement.flex_suspended:
+        raise GoEscrowConflict("The workspace is not eligible for Free allowance.")
+    if ProjectSubscription.objects.filter(
+        project__account_id=workspace_id,
+        provider__in=(ProjectSubscription.Provider.RAPIDAPI, ProjectSubscription.Provider.JOJAPI),
+    ).exists():
+        raise GoEscrowConflict("External billing requires a separate metering handoff.")
+    if timezone.localdate() != now.date():
+        raise GoEscrowConflict("Free workspace and Go metering calendars differ.")
+    used = workspace_monthly_used(workspace_id, now.date().replace(day=1))
+    return max(0, entitlement.monthly_limit - used)
+
+
+@transaction.atomic(durable=True)
+def reserve_remaining_free(*, workspace_id, target_id):
+    """Reserve only unused calendar allowance, including usage of archived siblings."""
+    workspace_id, target_id = UUID(str(workspace_id)), UUID(str(target_id))
+    if not target_id.int:
+        raise GoEscrowConflict("A pinned Go target is required.")
+    lock_workspace(workspace_id, require_active=True)
+    now = timezone.now().astimezone(UTC)
+    month = now.date().replace(day=1)
+    available = _free_balance(workspace_id, now)
+    ids = list(Project.objects.filter(
+        account_id=workspace_id, is_active=True,
+    ).order_by("pk").values_list("pk", flat=True)[:201])
+    if not 0 < len(ids) <= 200:
+        raise GoEscrowConflict("Expected between 1 and 200 active workspace projects.")
+    scope = [str(pk) for pk in ids]
+    allocations = WorkspaceGoAllocation.objects.filter(workspace_id=workspace_id)
+    allocation_id = uuid5(FLEET_ALLOCATION_NAMESPACE, f"{workspace_id}:{month}")
+    existing = allocations.filter(month=month).first()
+    if existing is not None:
+        if (
+            existing.pk != allocation_id or existing.target_id != target_id
+            or existing.source != WorkspaceGoAllocation.Source.FREE
+            or existing.consumed is not None or existing.expires_at <= now
+            or existing.units > available or set(existing.project_ids) != set(scope)
+        ):
+            raise GoEscrowConflict("The existing Free reservation does not match this handoff.")
+        return existing
+    if available <= 0:
+        raise GoEscrowConflict("No Free allowance remains this month.")
+    return allocations.create(
+        id=allocation_id, target_id=target_id, source=WorkspaceGoAllocation.Source.FREE,
+        epoch=allocations.aggregate(epoch=Max("epoch", default=0))["epoch"] + 1,
+        month=month, expires_at=datetime.combine(_next_month(now), time.min, UTC),
+        units=available, project_ids=scope,
+    )
+
+
+def allocation_plan_current(allocation, now):
+    """Recheck the plan before exposing any previously reserved grant."""
+    if allocation.source == WorkspaceGoAllocation.Source.FREE:
+        try:
+            return _free_balance(allocation.workspace_id, now) >= allocation.units
+        except GoEscrowConflict:
+            return False
+    return active_paid_subscriptions(allocation.workspace_id, now=now).filter(
+        pk=allocation.subscription_id, plan_code=allocation.source,
+    ).exists()
+
+
+def renew_workspace_allowance(target, *, workspace_id, expected_target_id):
+    """Settle expired grants and provision the next calendar month exactly once.
+
+    Only an already bound fleet scope can use renewal. New projects require
+    initial ownership preparation. A same-month period change is deliberately
+    rejected by the existing single-grant-per-month ledger.
+    """
+    workspace_id, expected = UUID(str(workspace_id)), UUID(str(expected_target_id))
+    if _target_identity(target) != expected:
+        raise GoEscrowConflict("Go target identity does not match.")
+    now = timezone.now().astimezone(UTC)
+    allocations = WorkspaceGoAllocation.objects.filter(workspace_id=workspace_id)
+    previous = allocations.filter(month__lt=now.date().replace(day=1)).order_by("-month").first()
+    if previous is None or previous.target_id != expected:
+        raise GoEscrowConflict("Renewal requires a previously bound workspace.")
+    for allocation in allocations.filter(consumed__isnull=True, expires_at__lte=now).order_by("epoch"):
+        if allocation.target_id != expected:
+            raise GoEscrowConflict("An expired reservation belongs to another target.")
+        seal_and_reconcile(target, workspace_id=workspace_id, allocation_id=allocation.pk)
+    scope = set(Project.objects.filter(
+        account_id=workspace_id, is_active=True, account__is_active=True,
+    ).values_list("pk", flat=True))
+    if not scope or scope != {UUID(pk) for pk in previous.project_ids}:
+        raise GoEscrowConflict("Workspace project scope changed; prepare new ownership first.")
+    with target.transaction(), target.cursor() as cursor:
+        cursor.execute(
+            """SELECT project_id FROM hookstride_data.workspace_intake_projects
+               WHERE workspace_id = %s AND project_id = ANY(%s)""",
+            (workspace_id, sorted(scope)),
+        )
+        if {row[0] for row in cursor} != scope:
+            raise GoEscrowConflict("Renewal requires the existing target project bindings.")
+    reserve = (
+        reserve_remaining_paid if active_paid_subscriptions(workspace_id).exists()
+        else reserve_remaining_free
+    )
+    allocation = reserve(workspace_id=workspace_id, target_id=expected)
+    provision(target, workspace_id=workspace_id, allocation_id=allocation.pk)
     return allocation
 
 
@@ -329,9 +445,7 @@ def prepare_managed_inbound_project(
                     pk=project_id, account_id=workspace_id,
                     is_active=True, account__is_active=True,
                 ).exists()
-                or not active_paid_subscriptions(workspace_id, now=now).filter(
-                    pk=allocation.subscription_id, plan_code=allocation.source,
-                ).exists()
+                or not allocation_plan_current(allocation, now)
             ):
                 raise GoEscrowConflict("The project has no matching current paid reservation.")
 

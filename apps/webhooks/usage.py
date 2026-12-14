@@ -3,7 +3,9 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 
-from apps.billing.go_escrow_balances import calendar_team_escrow, outstanding_flex_credits
+from apps.billing.go_escrow_balances import (
+    calendar_team_escrow, free_calendar_escrow, outstanding_flex_credits,
+)
 from apps.billing.team_periods import charge_team_periods, period_balances, period_bounds
 from apps.billing.workspace_entitlements import flex_credits, lock_workspace, workspace_entitlement
 from apps.controlplane.models import ProjectSubscription
@@ -101,6 +103,8 @@ def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
             monthly_charge = remainder
         else:
             used = workspace_monthly_used(project.account_id, period)
+            if entitlement.plan == "free":
+                used += free_calendar_escrow(project.account_id, period)
             if monthly_team:
                 used += calendar_team_escrow([row.pk for row in monthly_team], period)
             monthly_charge = min(remainder, max(sum(monthly_limits) - used, 0))

@@ -8,12 +8,15 @@ class WorkspaceGoAllocation(models.Model):
     """Immutable source-side reservation for one Go metering month."""
 
     class Source(models.TextChoices):
+        FREE = "free", "Free calendar month"
         TEAM = "team", "Team prepaid period"
         FLEX = "flex", "Flex credits"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
-    subscription = models.ForeignKey("controlplane.ProjectSubscription", on_delete=models.CASCADE)
+    subscription = models.ForeignKey(
+        "controlplane.ProjectSubscription", on_delete=models.CASCADE, null=True,
+    )
     epoch = models.PositiveBigIntegerField()
     target_id = models.UUIDField(null=True)
     month = models.DateField()
@@ -31,6 +34,11 @@ class WorkspaceGoAllocation(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["workspace", "month"], name="go_escrow_month"),
+            models.CheckConstraint(
+                condition=(models.Q(source="free", subscription__isnull=True)
+                           | models.Q(source__in=["flex", "team"], subscription__isnull=False)),
+                name="go_escrow_source_subscription",
+            ),
             models.UniqueConstraint(fields=["workspace", "epoch"], name="go_escrow_epoch"),
             models.CheckConstraint(
                 condition=models.Q(units__gt=0, epoch__gt=0),

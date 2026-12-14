@@ -8,10 +8,12 @@ from django.utils import timezone
 
 from apps.billing.go_escrow import (
     GoEscrowConflict,
+    allocation_plan_current,
     _lock_target_workspace,
     _target_identity,
     prepare_managed_inbound_project,
     provision,
+    reserve_remaining_free,
     reserve_remaining_paid,
 )
 from apps.billing.models import WorkspaceGoAllocation
@@ -55,9 +57,7 @@ def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id)
             if (
                 allocation is None
                 or allocation.target_id not in (None, target_id)
-                or not active_paid_subscriptions(workspace_id, now=now).filter(
-                    pk=allocation.subscription_id, plan_code=allocation.source,
-                ).exists()
+                or not allocation_plan_current(allocation, now)
             ):
                 raise GoEscrowConflict("No current paid reservation for this publisher target.")
             active = {
@@ -169,7 +169,11 @@ def prepare_paid_workspace(target, *, workspace_id, expected_target_id):
     with target.transaction(), target.cursor() as cursor:
         cursor.execute("SET LOCAL statement_timeout = '5s'")
         _require_dormant_guard(cursor)
-    allocation = reserve_remaining_paid(workspace_id=workspace_id, target_id=expected)
+    reserve = (
+        reserve_remaining_paid if active_paid_subscriptions(workspace_id).exists()
+        else reserve_remaining_free
+    )
+    allocation = reserve(workspace_id=workspace_id, target_id=expected)
     scope = {"workspace_id": allocation.workspace_id, "allocation_id": allocation.pk}
     publish_inactive_paid_project_shells(target, **scope)
     provision(target, **scope)
