@@ -119,11 +119,13 @@ func main() {
 	}
 	pilot := os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID")
 	workerProjects := os.Getenv("HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS")
-	fleet, err := fleetDeliveryMode(os.Getenv("HOOKSTRIDE_GO_DELIVERY_FLEET_MODE"), pilot, workerProjects)
+	fleet, err := fleetDeliveryMode(os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID"), pilot, workerProjects)
 	if err != nil {
 		log.Fatal(err)
 	}
-	publicV2 := os.Getenv("HOOKSTRIDE_GO_PUBLIC_V2_ENABLED") == "1"
+	// V2 is the normal public data-plane API. Tenant authorization and
+	// database ownership, not a deployment feature flag, gate execution.
+	const publicV2 = true
 	managedKey := os.Getenv("HOOKSTRIDE_GO_INBOUND_CONFIG_KEY")
 	idleSelection := !fleet && os.Getenv("HOOKSTRIDE_GO_ALLOW_IDLE_WORKER") == "1" &&
 		pilot == "" && workerProjects == ""

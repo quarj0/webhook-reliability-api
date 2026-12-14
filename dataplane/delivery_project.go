@@ -21,7 +21,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	allowIdle := os.Getenv("HOOKSTRIDE_GO_ALLOW_IDLE_WORKER") == "1"
 	pilot := os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID")
 	list := os.Getenv("HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS")
-	fleet, err := fleetDeliveryMode(os.Getenv("HOOKSTRIDE_GO_DELIVERY_FLEET_MODE"), pilot, list)
+	fleet, err := fleetDeliveryMode(os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID"), pilot, list)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -44,7 +44,17 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	if err != nil {
 		log.Fatal(err)
 	}
-	epoch, err := deliveryWorkerEpoch(os.Getenv("HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY"), os.Getenv("HOOKSTRIDE_GO_DELIVERY_AUTHORITY_EPOCH"))
+	required := os.Getenv("HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY")
+	generation := os.Getenv("HOOKSTRIDE_GO_DELIVERY_AUTHORITY_EPOCH")
+	if fleet {
+		// Commissioning pins generation 1. Never discover a replacement
+		// generation from mutable project rows.
+		required = "1"
+		if generation == "" {
+			generation = "1"
+		}
+	}
+	epoch, err := deliveryWorkerEpoch(required, generation)
 	if err != nil {
 		log.Fatal(err)
 	}

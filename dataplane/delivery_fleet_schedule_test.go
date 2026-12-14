@@ -3,17 +3,19 @@ package main
 import "testing"
 
 func TestFleetModeSelection(t *testing.T) {
-	for _, mode := range []string{"", "0"} {
-		if fleet, err := fleetDeliveryMode(mode, "pilot", "list"); err != nil || fleet {
-			t.Fatalf("legacy selection changed: %v %v", fleet, err)
-		}
+	const target = "11111111-1111-1111-1111-111111111111"
+	if fleet, err := fleetDeliveryMode("", "pilot", "list"); err != nil || fleet {
+		t.Fatalf("legacy selection changed: %v %v", fleet, err)
 	}
-	if fleet, err := fleetDeliveryMode("1", "", ""); err != nil || !fleet {
-		t.Fatalf("fleet rejected: %v %v", fleet, err)
+	if fleet, err := fleetDeliveryMode(target, "", ""); err != nil || !fleet {
+		t.Fatalf("bound fleet rejected: %v %v", fleet, err)
 	}
-	for _, settings := range [][3]string{{"1", "pilot", ""}, {"1", "", "list"}, {"invalid", "", ""}} {
+	for _, settings := range [][3]string{
+		{target, "pilot", ""}, {target, "", "list"},
+		{"invalid", "", ""}, {"00000000-0000-0000-0000-000000000000", "", ""},
+	} {
 		if _, err := fleetDeliveryMode(settings[0], settings[1], settings[2]); err == nil {
-			t.Fatalf("invalid fleet settings accepted: %v", settings)
+			t.Fatalf("invalid fleet binding accepted: %v", settings)
 		}
 	}
 }

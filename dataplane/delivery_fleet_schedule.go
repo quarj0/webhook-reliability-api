@@ -10,16 +10,20 @@ import (
 
 const fleetPageSize = 128
 
-func fleetDeliveryMode(mode, pilot, list string) (bool, error) {
-	switch mode {
-	case "", "0":
+// A pinned database binding selects commissioned ownership automatically.
+// Until the target is provisioned, an explicit pilot can continue serving
+// its own scope. An unbound worker never treats an empty list as all tenants.
+func fleetDeliveryMode(target, pilot, list string) (bool, error) {
+	if target == "" {
 		return false, nil
-	case "1":
-		if pilot == "" && list == "" {
-			return true, nil
-		}
 	}
-	return false, errors.New("fleet mode must not be combined with explicit project selection")
+	if !uuidPattern.MatchString(target) || target == "00000000-0000-0000-0000-000000000000" {
+		return false, errors.New("invalid fleet database identity")
+	}
+	if pilot != "" || list != "" {
+		return false, errors.New("fleet authority cannot be combined with explicit project selection")
+	}
+	return true, nil
 }
 
 // A bounded page, shared by all delivery slots. A poll may advance only once
