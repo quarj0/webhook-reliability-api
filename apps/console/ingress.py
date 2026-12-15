@@ -17,6 +17,7 @@ from rest_framework.exceptions import PermissionDenied
 from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
 from apps.billing.reference_capacity import get_or_create_binding
 from apps.console.common import _console_action, _incoming_uuid, _render_console
+from apps.events.go_history import uses_go_history
 from apps.ingress.control_api import shopify_ingest_origin
 from apps.ingress.models import (
     EventRoute,
@@ -98,17 +99,18 @@ def create_incoming_source(request):
                 projects,
                 error="Stripe's endpoint signing secret starts with whsec_.",
             )
-        if not shopify_ingest_origin(project):
+        go_origin = shopify_ingest_origin(project)
+        if uses_go_history(project) and not go_origin:
             return _render_console(
                 request, project, membership, projects,
                 error="Go ingress is temporarily unavailable. Use the dashboard when ready.",
             )
-        if routing != IncomingSource.Routing.RULES or reference_path:
+        if go_origin and (routing != IncomingSource.Routing.RULES or reference_path):
             return _render_console(
                 request, project, membership, projects,
                 error="Go-managed sources use event-rule routing.",
             )
-        if secret and len(secret) < 16:
+        if go_origin and secret and len(secret) < 16:
             return _render_console(
                 request, project, membership, projects,
                 error="Enter a signing secret of at least 16 characters.",
@@ -135,7 +137,7 @@ def create_incoming_source(request):
                 routing=routing,
                 signing_secret=secret or new_source_secret(),
                 reference_path=reference_path,
-                go_managed=True,
+                go_managed=bool(go_origin),
                 # Stripe supplies whsec_ only after the generated URL is known.
                 is_active=not (
                     provider == IncomingSource.Provider.STRIPE and not secret
