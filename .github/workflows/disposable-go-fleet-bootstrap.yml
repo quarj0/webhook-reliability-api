@@ -9,6 +9,8 @@ on:
       - apps/controlplane/go_fleet_commission.py
       - apps/controlplane/go_paid_pending_publisher.py
       - apps/billing/go_escrow.py
+      - apps/billing/models.py
+      - apps/billing/migrations/**
       - config/hosted_policy.py
       - tests/test_hosted_core_feature_defaults.py
       - docs/GO_FLEET_HOSTED_BOOTSTRAP.md
