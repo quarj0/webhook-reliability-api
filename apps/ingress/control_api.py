@@ -205,7 +205,8 @@ def shopify_ingest_origin(project):
             base = origin._replace(path="").geturl()
             needs_probe = not configured or origin.path.rstrip("/") == "/go"
             if not needs_probe or _managed_ingress_reachable(base):
-                return base
+                # Preserve the advertised origin until all callback consumers migrate.
+                return public_origin.rstrip("/")
     except ValueError:
         pass
     return ""
