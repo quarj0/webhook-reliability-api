@@ -6,6 +6,7 @@ This is a point-in-time inventory, not a commissioning or drain authorization.
 """
 
 import os
+import re
 
 import psycopg
 from django.db import connection, transaction
@@ -21,12 +22,15 @@ def main():
             cursor.execute("SET TRANSACTION READ ONLY")
             cursor.execute("SET LOCAL statement_timeout = '10s'")
         registry = {
-            pk: (active and account_active, epoch)
+            pk: (active, account_active, epoch)
             for pk, active, account_active, epoch in Project.objects.values_list(
                 "pk", "is_active", "account__is_active", "django_admission_epoch",
             )
         }
-        projects = {pk: epoch for pk, (active, epoch) in registry.items() if active}
+        projects = {
+            pk: epoch for pk, (active, account_active, epoch) in registry.items()
+            if active and account_active
+        }
         drain = Event.objects.aggregate(
             pending=Count("pk", filter=Q(status=Event.Status.PENDING)),
             delivering=Count("pk", filter=Q(status=Event.Status.DELIVERING)),
@@ -51,6 +55,12 @@ def main():
         "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID",
         "HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS",
         "HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID",
+        "HOOKSTRIDE_GO_FLEET_HISTORY_KEY",
+        "HOOKSTRIDE_GO_WORKER_DATABASE_PASSWORD",
+        "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY",
+        "HOOKSTRIDE_GO_INBOUND_CONFIG_KEY",
+        "WEBHOOK_INGRESS_ENCRYPTION_KEY",
+        "WEBHOOK_EGRESS_PROXY",
     )
     for name in flags:
         print(name, "SET" if os.getenv(name) else "UNSET")
@@ -67,9 +77,20 @@ def main():
             options="-c default_transaction_read_only=on -c statement_timeout=10000",
             **kwargs,
         ) as target:
+            database, owner = target.execute(
+                """SELECT current_database(), current_user = session_user AND current_user = (
+                       SELECT pg_get_userbyid(relowner) FROM pg_class
+                       WHERE oid='hookstride_data.projects'::regclass
+                   )"""
+            ).fetchone()
+            if database != "hookstride_go_staging":
+                print("STOP: target is not the expected development Go database.")
+                return
+            print("Go schema owner connection:", owner)
             identity = target.execute(
                 "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton"
             ).fetchone()
+            print("Development authority pin (non-secret):", str(identity[0]) if identity else "NONE")
             pin = os.getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID")
             print("Go authority exists:", bool(identity))
             print("Go authority matches configured pin:", bool(
@@ -88,12 +109,44 @@ def main():
             print("Go records absent from control registry:", sum(
                 pk not in registry for pk, _, _ in rows
             ))
-            for table in ("events", "delivery_outbox", "monthly_usage", "workspace_intake_grants"):
+            archived_match = all(
+                not active and pk in registry and not registry[pk][0]
+                and registry[pk][2] is None and epoch is None
+                for pk, active, epoch in rows
+            )
+            tables = (
+                "events", "delivery_outbox", "monthly_usage", "workspace_intake_grants",
+                "acceptance_receipts", "inbound_receipts", "managed_inbound_authority",
+                "workspace_intake_projects", "inbound_source_configs", "dashboard_read_keys",
+            )
+            counts = {}
+            for table in tables:
                 # All identifiers are static, never derived from user input.
-                count = target.execute(
+                counts[table] = target.execute(
                     f"SELECT count(*) FROM hookstride_data.{table}"
                 ).fetchone()[0]
-                print(f"Go {table} rows:", count)
+                print(f"Go {table} rows:", counts[table])
+            live_keys = target.execute(
+                """SELECT count(*) FROM hookstride_data.api_keys WHERE revoked_at IS NULL
+                   AND (expires_at IS NULL OR expires_at > statement_timestamp())"""
+            ).fetchone()[0]
+            print("Live Go API keys:", live_keys)
+            installed, partial = target.execute(
+                """SELECT to_regclass('hookstride_data.fleet_bootstrap_v1') IS NOT NULL,
+                          to_regclass('hookstride_data.compatible_delivery_logins') IS NOT NULL"""
+            ).fetchone()
+            print("Fleet bootstrap marker exists:", installed)
+            print("Inert inventory eligible for initial bootstrap:", (
+                bool(identity) and owner and archived_match and not any(counts.values())
+                and not live_keys and not installed and not partial and not unsettled
+            ))
+            print("History root valid:", bool(re.fullmatch(
+                r"[0-9a-f]{64}", os.getenv("HOOKSTRIDE_GO_FLEET_HISTORY_KEY", ""),
+            )))
+            print("Worker secret length valid:", (
+                len(os.getenv("HOOKSTRIDE_GO_WORKER_DATABASE_PASSWORD", "")) >= 32
+            ))
+            print("Note: worker drain and actual deployment credentials require separate checks.")
             rows = [row for row in rows if row[0] in projects]
             print("Matching Go project records:", len(rows))
             print("Active Go project records:", sum(active for _, active, _ in rows))
