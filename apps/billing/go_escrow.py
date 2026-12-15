@@ -657,10 +657,21 @@ def settle_stale_fleet_grants(target, *, workspace_id, expected_target_id):
                 ):
                     raise GoEscrowConflict("Existing allocation requires explicit reconciliation.")
                 now = timezone.now().astimezone(UTC)
+                # Free entitlement needs an active project to resolve its limit.
+                # Archiving the final project is not a plan transition. Its Go
+                # authority has already been retired by the fleet reconciler;
+                # keep the grant for a possible replacement in this month.
+                idle_free = (
+                    allocation.source == WorkspaceGoAllocation.Source.FREE
+                    and not Project.objects.filter(
+                        account_id=workspace_id, is_active=True,
+                    ).exists()
+                    and not active_paid_subscriptions(workspace_id, now=now).exists()
+                )
                 stale = (
                     allocation.expires_at <= now
                     or allocation.refund_seal_requested_at is not None
-                    or not allocation_plan_current(allocation, now)
+                    or (not idle_free and not allocation_plan_current(allocation, now))
                 )
                 if not stale:
                     # If a previous seal committed but source settlement did
