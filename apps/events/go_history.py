@@ -73,7 +73,7 @@ def history_token_for_project(project):
     return settings.GO_DASHBOARD_READ_TOKEN
 
 
-def go_api_url(path, *, base_origin=None):
+def go_api_url(path, *, base_origin=None, public_v2=False):
     base_origin = settings.GO_DASHBOARD_ORIGIN if base_origin is None else base_origin
     origin = urlsplit(base_origin)
     if (
@@ -86,7 +86,8 @@ def go_api_url(path, *, base_origin=None):
         or origin.path not in ("", "/")
     ):
         raise ValueError("Invalid private Go API origin")
-    return base_origin.rstrip("/") + "/api/v1/" + path
+    prefix = "/api/v2/" if public_v2 else "/api/v1/"
+    return base_origin.rstrip("/") + prefix + path
 
 
 def _read(project, path, params=None, *, event=False):
