@@ -72,7 +72,9 @@ def publish_inactive_paid_project_shells(
 
             selected = active if project_ids is None else {str(pk) for pk in project_ids}
             if not selected or not selected <= active:
-                raise GoEscrowConflict("The dormant project scope is outside the current reservation.")
+                raise GoEscrowConflict(
+                    "The dormant project scope is outside the current reservation."
+                )
             identity = (allocation.pk, allocation.epoch, allocation.expires_at)
             for project_id in sorted(selected):
                 cursor.execute(
