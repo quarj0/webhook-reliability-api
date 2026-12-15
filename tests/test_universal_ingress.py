@@ -127,6 +127,31 @@ class UniversalIngressAPITests(APITestCase):
         )
         self.assertEqual(self.client.get("/api/v1/sources/").status_code, 401)
 
+    def test_managed_provider_creation_returns_go_url(self):
+        with self.settings(
+            GO_DASHBOARD_PROJECT_ID=str(self.project.pk),
+            GO_INBOUND_ORIGIN="https://go-fixture.example.test",
+        ):
+            for provider in ("stripe", "github", "paystack"):
+                with self.subTest(provider=provider):
+                    secret = "whsec_fixture-signing-secret"
+                    response = self.client.post(
+                        "/api/v1/sources/",
+                        {
+                            "name": provider, "provider": provider,
+                            "routing": "rules", "signing_secret": secret,
+                        },
+                        format="json", **self.auth,
+                    )
+                    self.assertEqual(response.status_code, 201, response.data)
+                    source = IncomingSource.objects.get(pk=response.data["id"])
+                    self.assertTrue(source.go_managed)
+                    self.assertEqual(
+                        response.data["ingest_url"],
+                        f"https://go-fixture.example.test/ingest/v2/{source.pk}/",
+                    )
+                    self.assertNotIn("signing_secret", response.data)
+
     def test_provider_source_requires_secret_and_never_echoes_it(self):
         missing = self.client.post(
             "/api/v1/sources/",
