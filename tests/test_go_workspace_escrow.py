@@ -582,6 +582,57 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
             account=self.owner, django_admission_epoch=grant.pk,
         ).count(), 2)
 
+        # Exercise a same-month Free -> Flex successor, including a failed
+        # publication after the reservation and target grant have committed.
+        with self.target.transaction():
+            self.target.execute(
+                """INSERT INTO hookstride_data.monthly_usage (project_id, month, accepted)
+                   VALUES (%s, %s, 2)""", (self.project.pk, grant.month),
+            )
+        ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="flex",
+            metadata={"flex_credits": 10},
+        )
+        with (
+            patch(
+                "apps.controlplane.go_fleet_commission._target_usage",
+                return_value={str(self.project.pk): 3},
+            ),
+            self.assertRaisesRegex(GoEscrowConflict, "does not match project counters"),
+        ):
+            commission_workspace(self.target, **args)
+        grant.refresh_from_db()
+        self.assertEqual(grant.consumed, 2)
+        successor = WorkspaceGoAllocation.objects.get(
+            workspace=self.owner, consumed__isnull=True,
+        )
+        self.assertEqual(successor.units, 10)
+        self.assertEqual(successor.epoch, grant.epoch + 1)
+        with self.target.transaction():
+            self.assertEqual(self.target.execute(
+                """SELECT admission_ready, consumed FROM hookstride_data.workspace_intake_grants
+                   WHERE allocation_id=%s""", (successor.pk,),
+            ).fetchone(), (False, 0))
+        self.assertEqual(commission_workspace(self.target, **args), "refreshed")
+        with self.target.transaction():
+            self.assertEqual(self.target.execute(
+                """SELECT admission_ready, consumed FROM hookstride_data.workspace_intake_grants
+                   WHERE allocation_id=%s""", (successor.pk,),
+            ).fetchone(), (True, 0))
+            self.target.execute(
+                """UPDATE hookstride_data.monthly_usage SET accepted=accepted+4
+                   WHERE project_id=%s AND month=%s""", (self.project.pk, grant.month),
+            )
+        observed = reconcile_open_usage(
+            self.target, workspace_id=self.owner.pk, allocation_id=successor.pk,
+        )
+        self.assertEqual(observed.observed_consumed, 4)
+        self.assertEqual(observed.project_usage, {str(self.project.pk): 4})
+        self.assertEqual(
+            UsageMonthly.objects.get(project=self.project, period_start=grant.month)
+            .go_events_ingested, 6,
+        )
+
     def test_automatic_paid_preparation_is_retryable_without_activation(self):
         if connection.vendor != "postgresql":
             self.skipTest("Requires two disposable PostgreSQL databases")

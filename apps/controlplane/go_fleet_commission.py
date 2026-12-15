@@ -11,10 +11,14 @@ from django.utils import timezone
 
 from apps.billing.go_escrow import (
     GoEscrowConflict,
+    _grant_usage_delta,
     _lock_target_workspace,
+    _prior_month_usage,
     _read_allocation,
     _target_grant,
     _target_identity,
+    _target_usage,
+    _usage_matches_grant,
     _validate_grant_identity,
     allocation_plan_current,
     extend_flex_allowance,
@@ -506,9 +510,18 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 or not retained_scope_matches(workspace_id, scope, allocation.project_ids)
             ):
                 raise GoEscrowConflict("The workspace reservation is no longer current.")
-            sealed, _, expired = _target_grant(cursor, allocation, seal=False)
+            sealed, consumed, expired = _target_grant(cursor, allocation, seal=False)
             if sealed is not None or expired:
                 raise GoEscrowConflict("The target grant is sealed or expired.")
+            # The grant row is locked: no additional usage can commit until
+            # this transaction finishes. Verify the settled baseline before
+            # publishing authority, not only after the grant can admit events.
+            usage = _grant_usage_delta(
+                _target_usage(cursor, workspace_id, allocation.month),
+                _prior_month_usage(allocation),
+            )
+            if not _usage_matches_grant(allocation, consumed, usage):
+                raise GoEscrowConflict("Target consumption does not match project counters.")
             retention = {
                 "free": settings.WEBHOOK_FREE_LOG_RETENTION_DAYS,
                 "flex": settings.WEBHOOK_EVENT_RETENTION_DAYS,
