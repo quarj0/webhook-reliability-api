@@ -21,8 +21,10 @@ from apps.billing.go_escrow import (
     extend_flex_allowance,
     prepare_managed_inbound_project,
     provision,
+    reconcile_open_usage,
     renew_workspace_allowance,
     retained_scope_matches,
+    settle_stale_fleet_grants,
 )
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.workspace_entitlements import active_paid_subscriptions
@@ -209,8 +211,21 @@ def commission_workspace(
     retire_archived_projects(
         target, workspace_id=workspace_id, expected_target_id=expected, worker_login=worker_login,
     )
+    settle_stale_fleet_grants(
+        target, workspace_id=workspace_id, expected_target_id=expected,
+    )
     scope = _active_scope(workspace_id)
+    month = timezone.now().astimezone(UTC).date().replace(day=1)
+    current = WorkspaceGoAllocation.objects.filter(
+        workspace_id=workspace_id, month=month, target_id=expected,
+    ).first()
+    if current is not None and current.consumed is not None:
+        # Do not attempt to reserve the same calendar grant again or hide
+        # a settled billing transition behind a generic commissioning failure.
+        return "billing_paused"
     if not scope:
+        if current is not None:
+            reconcile_open_usage(target, workspace_id=workspace_id, allocation_id=current.pk)
         return "idle"
     if len(scope) > 200:
         raise GoEscrowConflict("Expected between 1 and 200 active projects.")
@@ -266,6 +281,7 @@ def commission_workspace(
             )
         _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                  delivery_key, inbound_key, initial=False)
+        reconcile_open_usage(target, workspace_id=workspace_id, allocation_id=allocation.pk)
         return "refreshed"
 
     # Validate configurations before reserving balances or freezing a workspace.
@@ -290,6 +306,7 @@ def commission_workspace(
     )
     _publish(target, allocation, scope, epoch, worker_login, publisher_login,
              delivery_key, inbound_key, initial=True)
+    reconcile_open_usage(target, workspace_id=workspace_id, allocation_id=allocation.pk)
     return "activated"
 
 
@@ -468,6 +485,7 @@ def _expand_paid_scope(target, allocation, scope, additions, epoch, worker_login
         target, allocation, scope, epoch, worker_login, publisher_login,
         delivery_key, inbound_key, initial=False, additions=additions,
     )
+    reconcile_open_usage(target, workspace_id=workspace_id, allocation_id=allocation.pk)
     return "activated"
 
 
