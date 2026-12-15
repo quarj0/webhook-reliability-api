@@ -20,7 +20,7 @@ def test_install_then_automatically_commission_new_project(
     suffix = uuid4().hex[:12]
     roles = tuple(f"fleet_{kind}_{suffix}" for kind in ("worker", "legacy", "publisher"))
     password = uuid4().hex + uuid4().hex
-    for name, role in zip(("WORKER_LOGIN", "LEGACY_LOGIN", "PUBLISHER_LOGIN"), roles):
+    for name, role in zip(("WORKER_LOGIN", "LEGACY_LOGIN", "PUBLISHER_LOGIN"), roles, strict=True):
         monkeypatch.setenv("HOOKSTRIDE_GO_FLEET_" + name, role)
     monkeypatch.setenv("HOOKSTRIDE_GO_WORKER_DATABASE_PASSWORD", password)
     for kind in ("DELIVERY", "INBOUND"):

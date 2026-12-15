@@ -24,7 +24,8 @@ WORKER_GRANTS = (
     "EXECUTE ON FUNCTION hookstride_data.prune_commissioned_history(uuid)",
     "SELECT ON hookstride_data.projects, hookstride_data.destinations, "
     "hookstride_data.destination_delivery, hookstride_data.delivery_outbox, hookstride_data.events",
-    "UPDATE (lease_token, available_at, payload_contract_snapshot) ON hookstride_data.delivery_outbox",
+    "UPDATE (lease_token, available_at, payload_contract_snapshot) "
+    "ON hookstride_data.delivery_outbox",
     "DELETE, UPDATE (completed_attempts) ON hookstride_data.delivery_outbox",
     "SELECT, INSERT, UPDATE ON hookstride_data.destination_circuits",
     "SELECT, INSERT, UPDATE ON hookstride_data.destination_dispatch_limits",
@@ -47,7 +48,9 @@ def install(target, expected, roles, password):
     with target.transaction(), target.cursor() as cursor:
         cursor.execute("SET LOCAL lock_timeout = '5s'")
         cursor.execute("SET LOCAL statement_timeout = '30s'")
-        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended('hookstride-fleet-bootstrap', 0))")
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended('hookstride-fleet-bootstrap', 0))"
+        )
         cursor.execute(
             """SELECT current_database(), id,
                       current_user = session_user AND current_user = (
@@ -173,5 +176,7 @@ class Command(BaseCommand):
                 if identity != (roles[0],):
                     raise CommandError("Fleet worker credentials do not match the bound login.")
         except (psycopg.Error, GoEscrowConflict, OSError):
-            raise CommandError("Fleet bootstrap failed; check the pinned target and guard schema.") from None
+            raise CommandError(
+                "Fleet bootstrap failed; check the pinned target and guard schema."
+            ) from None
         self.stdout.write("Fleet authority installation verified; no project activated.")
