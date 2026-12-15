@@ -138,7 +138,9 @@ class Command(BaseCommand):
         group = parser.add_mutually_exclusive_group()
         group.add_argument("--init-journal", action="store_true")
         group.add_argument("--restore-offline", action="store_true")
-        group.add_argument("--status", action="store_true", help="Read-only aggregate erasure status.")
+        group.add_argument(
+            "--status", action="store_true", help="Read-only aggregate erasure status.",
+        )
 
     def handle(self, *args, **options):
         if options["status"]:
@@ -152,7 +154,9 @@ class Command(BaseCommand):
                 "draining": confirmed.filter(purge_after__gt=now).count(),
                 "workspaces_total": Account.objects.count(),
                 "workspaces_active": Account.objects.filter(is_active=True).count(),
-                "workspaces_without_members": Account.objects.filter(memberships__isnull=True).count(),
+                "workspaces_without_members": Account.objects.filter(
+                    memberships__isnull=True,
+                ).count(),
                 "projects_total": Project.objects.count(),
                 "projects_active": Project.objects.filter(
                     is_active=True, account__is_active=True,
