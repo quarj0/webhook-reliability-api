@@ -33,7 +33,7 @@ export async function djangoFetch(
 }
 
 export function fetchPublicBillingCatalog(): Promise<Response> {
-  return fetch(new URL("/api/v1/billing/catalog/", origin()), {
+  return fetch(new URL("/control/v2/billing/catalog/", origin()), {
     method: "GET",
     headers: { Accept: "application/json" },
     cache: "no-store",
