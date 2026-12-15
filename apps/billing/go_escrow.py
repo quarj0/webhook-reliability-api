@@ -172,7 +172,12 @@ def reserve_remaining_paid(*, workspace_id, target_id, allow_successor=False):
             or existing.period_start != period_start or existing.expires_at != expiry
             or existing.consumed is not None or existing.refund_seal_requested_at is not None
             or existing.expires_at <= now
-            or not retained_scope_matches(workspace_id, active, existing.project_ids)
+            or (
+                set(existing.project_ids) != active and (
+                    not allow_successor
+                    or not retained_scope_matches(workspace_id, active, existing.project_ids)
+                )
+            )
         ):
             raise GoEscrowConflict("The existing reservation does not match this fleet handoff.")
         return existing
@@ -249,7 +254,12 @@ def reserve_remaining_free(*, workspace_id, target_id, allow_successor=False):
             or existing.source != WorkspaceGoAllocation.Source.FREE
             or existing.consumed is not None or existing.expires_at <= now
             or existing.units > available
-            or not retained_scope_matches(workspace_id, scope, existing.project_ids)
+            or (
+                set(existing.project_ids) != set(scope) and (
+                    not allow_successor
+                    or not retained_scope_matches(workspace_id, scope, existing.project_ids)
+                )
+            )
         ):
             raise GoEscrowConflict("The existing Free reservation does not match this handoff.")
         return existing
