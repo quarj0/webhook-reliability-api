@@ -276,14 +276,16 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data.copy()
         default_destination = data.pop("default_destination", None)
-        go_origin = (
-            shopify_ingest_origin(project) if data["provider"] in ("custom", "shopify") else ""
-        )
-        go_custom = data["provider"] == "custom" and bool(go_origin)
-        if go_custom and (
+        go_origin = shopify_ingest_origin(project)
+        if uses_go_history(project) and not go_origin:
+            raise ValidationError({"provider": "Go ingress is temporarily unavailable for this project."})
+        go_managed = bool(go_origin) and data["provider"] != IncomingSource.Provider.SHOPIFY
+        if go_managed and (
             data["routing"] != IncomingSource.Routing.RULES or data.get("reference_path")
         ):
-            raise ValidationError({"routing": "Go Custom sources use event-rule routing."})
+            raise ValidationError({"routing": "Go-managed sources use event-rule routing."})
+        if go_managed and data.get("signing_secret") and len(data["signing_secret"]) < 16:
+            raise ValidationError({"signing_secret": "Enter a signing secret of at least 16 characters."})
         if data["provider"] == "shopify" and (
             data["routing"] != IncomingSource.Routing.RULES
             or not default_destination
@@ -324,7 +326,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 project=project,
                 signing_secret=secret,
                 is_active=active,
-                go_managed=go_custom,
+                go_managed=go_managed,
                 **data,
             )
             route = (
@@ -361,6 +363,8 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
         secret = serializer.validated_data["signing_secret"]
         if source.provider == "stripe" and not secret.startswith("whsec_"):
             raise ValidationError("Stripe secrets must start with whsec_.")
+        if source.uses_go and len(secret) < 16:
+            raise ValidationError("Enter a signing secret of at least 16 characters.")
         with transaction.atomic():
             locked = lock_ingress_capacity(project)
             if source.provider == "shopify":
