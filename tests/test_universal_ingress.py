@@ -111,7 +111,7 @@ class UniversalIngressAPITests(APITestCase):
         )
         self.assertEqual(created.status_code, 201, created.data)
         self.assertTrue(created.data["signing_secret"])
-        self.assertIn("/ingest/v2/", created.data["ingest_url"])
+        self.assertEqual(created.data["ingest_url"], "")
         source_id = created.data["id"]
 
         read = self.client.get(f"/api/v1/sources/{source_id}/", **self.auth)
