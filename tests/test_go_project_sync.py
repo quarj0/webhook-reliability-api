@@ -619,7 +619,10 @@ def test_prefixed_shopify_origin_requires_managed_edge(settings, monkeypatch):
         unavailable = f"https://unavailable-{probe_id}.example.test/go"
         settings.GO_INBOUND_ORIGIN = unavailable
         assert control_api.shopify_ingest_origin(project) == ""
-        assert str(seen[-1].url) == unavailable + "/ingest/v1/00000000-0000-0000-0000-000000000000/"
+        assert str(seen[-1].url) == (
+            unavailable.removesuffix("/go")
+            + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
+        )
         assert seen[-1].method == "POST" and not seen[-1].content
         headers["X-Hookstride-Managed-Ingress"] = "1"
         available = f"https://available-{probe_id}.example.test/go"
@@ -652,8 +655,8 @@ def test_shopify_reuses_managed_public_go_api_origin(settings, monkeypatch, path
         assert control_api.shopify_ingest_origin(project) == base.rstrip("/")
         assert len(calls) == 1
         assert str(calls[0].url) == (
-            base.rstrip("/") + ("/ingest/v1/" if path else "/ingest/v2/")
-            + "00000000-0000-0000-0000-000000000000/"
+            base.rstrip("/").removesuffix("/go")
+            + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
         )
         assert calls[0].method == "POST" and not calls[0].content
 
@@ -852,9 +855,8 @@ def test_dashboard_managed_source_routes_only_through_go(
         rule = control.patch(route_url, {"conditions": conditions}, format="json")
         assert rule.status_code == 200, rule.json()
         assert rule.json() == {"id": route_id, "conditions": conditions}
-    path = "/ingest/v1/" + source.json()["id"] + "/"
+    path = "/ingest/v2/" + source.json()["id"] + "/"
     assert control.post(path, {}, format="json").status_code == 404
-    path = "/go" + path
     probe = go.post(path, json={})
     assert probe.status_code == 404
     assert probe.headers["X-Hookstride-Managed-Ingress"] == "1"

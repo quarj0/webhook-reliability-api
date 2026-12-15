@@ -363,7 +363,7 @@ jobs:
     uses: ./.github/workflows/organization-postgres-acceptance.yml
 
   deploy-staging:
-    name: Deploy verified Django staging commit to Coolify
+    name: Deploy verified Django and Go staging commit to Coolify
     needs: [api, docker, classify-staging-push, organization-postgres]
     # An operator can fence ordinary staging deployments during the API-slot rehearsal.
     if: >-
@@ -376,6 +376,7 @@ jobs:
     environment: staging
     env:
       STAGING_DJANGO_AUTO_DEPLOY: 'true'
+      STAGING_GO_AUTO_DEPLOY: 'true'
     concurrency:
       group: coolify-staging
       cancel-in-progress: false
@@ -407,20 +408,23 @@ jobs:
               exit 0
             fi
             [[ "$candidate_status" == current ]]
-            runs="$(curl --fail --silent --show-error --retry 2 "${headers[@]}" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=backend-dev&head_sha=$GITHUB_SHA&event=push&per_page=10")"
-            candidate_ci="$(python3 scripts/ci/classify-staging-deploy.py ci-result <<< "$runs")"
-            if [[ "$candidate_ci" != waiting ]]; then
-              conclusion="$candidate_ci"
-              if [[ "$conclusion" != success ]]; then
-                echo "::error::General CI did not pass for this commit."
-                exit 1
-              fi
+            all_passed=true
+            for workflow in ci.yml dev-go-acceptance.yml; do
+              runs="$(curl --fail --silent --show-error --retry 2 "${headers[@]}" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=backend-dev&head_sha=$GITHUB_SHA&event=push&per_page=10")"
+              candidate_ci="$(python3 scripts/ci/classify-staging-deploy.py ci-result <<< "$runs")"
+              case "$candidate_ci" in
+                success) ;;
+                waiting) all_passed=false ;;
+                *) echo "::error::$workflow did not pass for this commit."; exit 1 ;;
+              esac
+            done
+            if [[ "$all_passed" == true ]]; then
               echo "deploy=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             sleep 10
           done
-          echo "::error::General CI did not finish within the verification window."
+          echo "::error::General CI and Go reliability did not finish within the verification window."
           exit 1
 
       - name: Deploy the verified Django staging revision
@@ -429,6 +433,14 @@ jobs:
           COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/deploy-coolify-staging.sh django
+
+      - name: Deploy the verified Go staging revision after Django
+        if: steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true' && env.STAGING_GO_AUTO_DEPLOY == 'true'
+        env:
+          COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
+          COOLIFY_GO_STAGING_READ_TOKEN: ${{ secrets.COOLIFY_GO_STAGING_READ_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/deploy-coolify-staging.sh go
 
   docker-candidate:
     # Rehearse exact release candidate images without registry credentials or deployment access.

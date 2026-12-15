@@ -2,38 +2,20 @@
 set -eu
 
 refresh() {
-    case "${HOOKSTRIDE_GO_DELIVERY_FLEET_MODE:-0}" in
-        0) ;;
-        1)
-            # Fleet discovery cannot silently fall back to a pilot or an idle
-            # sync against an unverified target database.
-            if [ -z "${HOOKSTRIDE_GO_FLEET_TARGET_ID:-}" ] ||
-                [ -n "${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:-}${HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS:-}${HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID:-}" ]; then
-                echo "Fleet sync requires a pinned database identity and no explicit projects." >&2
-                return 1
-            fi
-            ;;
-        *) echo "Invalid fleet mode." >&2; return 1 ;;
-    esac
-    # Discover every active tenant in bounded batches. A pinned database UUID
-    # authorizes preparation only, not delivery, quota or ownership activation.
+    # The pinned database is the ownership binding, not a feature switch.
+    # A bound installation commissions automatically and must never fall back
+    # to the legacy publisher after a failed preflight or partial handoff.
     if [ -n "${HOOKSTRIDE_GO_FLEET_TARGET_ID:-}" ]; then
+        if [ -n "${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:-}${HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS:-}${HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID:-}" ]; then
+            echo "Fleet authority cannot be combined with explicit projects." >&2
+            return 1
+        fi
         python manage.py prepare_go_fleet --apply \
             --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || return 1
+        python manage.py commission_go_fleet --apply \
+            --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID"
+        return $?
     fi
-    case "${HOOKSTRIDE_GO_FLEET_COMMISSION_ENABLED:-0}" in
-        0) ;;
-        1)
-            if [ "${HOOKSTRIDE_GO_DELIVERY_FLEET_MODE:-0}" != 1 ]; then
-                echo "Fleet commissioning requires fleet mode." >&2
-                return 1
-            fi
-            python manage.py commission_go_fleet --apply \
-                --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID"
-            return $?
-            ;;
-        *) echo "Invalid fleet commissioning mode." >&2; return 1 ;;
-    esac
     if [ -n "${HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS:-}" ]; then
         set -- --projects "$HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS"
     elif [ -n "${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:-}" ]; then

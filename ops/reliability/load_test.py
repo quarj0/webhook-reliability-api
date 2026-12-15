@@ -44,7 +44,7 @@ def strict_stage_passed(report, expected):
     )
 
 
-def validate_target(api_origin, receiver_origin, total, concurrency, rate, *, require_go=False):
+def validate_target(api_origin, receiver_origin, total, concurrency, rate, *, require_go=True):
     api = probe_api_origin(api_origin, require_go)
     receiver = secure_origin(receiver_origin)
     hostname = urlsplit(api).hostname or ""
@@ -229,7 +229,7 @@ def main(argv=None):
     parser.add_argument("--rate", type=float, default=1.0)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--confirm-test-only", action="store_true")
-    parser.add_argument("--require-go", action="store_true")
+    parser.add_argument("--require-go", action="store_true", default=True)
     parser.add_argument(
         "--inbound-source", help="UUID of an isolated Custom source routed to the test destination"
     )

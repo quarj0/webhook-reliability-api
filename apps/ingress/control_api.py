@@ -169,8 +169,7 @@ def _managed_ingress_reachable(origin):
     if cached is not None:
         return cached
     # Probe an unassigned source without a signature. It cannot accept an event.
-    version = "v1" if origin.endswith("/go") else "v2"
-    check = f"{origin}/ingest/{version}/00000000-0000-0000-0000-000000000000/"
+    check = origin + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
     try:
         with _ingress_edge.stream("POST", check) as response:
             ready = (
@@ -203,10 +202,11 @@ def shopify_ingest_origin(project):
             and not origin.query
             and not origin.fragment
         ):
-            base = public_origin.rstrip("/")
+            base = origin._replace(path="").geturl()
             needs_probe = not configured or origin.path.rstrip("/") == "/go"
             if not needs_probe or _managed_ingress_reachable(base):
-                return base
+                # Preserve the advertised origin until all callback consumers migrate.
+                return public_origin.rstrip("/")
     except ValueError:
         pass
     return ""
