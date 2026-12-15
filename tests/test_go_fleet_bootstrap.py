@@ -1,16 +1,20 @@
 """Real disposable PostgreSQL bootstrap and new workspace commissioning."""
 
 import base64
+from datetime import timedelta
 from uuid import uuid4
 
 import psycopg
 import pytest
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.utils import timezone
+from rest_framework.test import APIClient
 
 from apps.billing.models import WorkspaceGoAllocation
 from apps.controlplane.go_history_key import fleet_history_token, history_key_digest
-from apps.controlplane.models import ProjectSubscription
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.events import go_history
 from apps.projects.creation import create_project
 from apps.webhooks.models import APIKey, Endpoint
@@ -217,10 +221,63 @@ def test_install_then_automatically_commission_new_project(
     assert free_replacement.django_admission_epoch == project.django_admission_epoch
     assert set(free_grant.project_ids) == {str(project.pk), str(free_replacement.pk)}
     assert WorkspaceGoAllocation.objects.filter(workspace_id=project.account_id).count() == 1
-    assert accept(free_key, free_endpoint, "free-replacement-1").status_code == 201
+    # The existing dashboard action must submit against public Go v2 with the
+    # customer's key, never a private history token or legacy Django delivery.
+    owner = get_user_model().objects.create_user(
+        username="fleet-owner@example.net", email="fleet-owner@example.net",
+    )
+    AccountMembership.objects.create(
+        account=free_replacement.account, user=owner, role=AccountMembership.Role.OWNER,
+    )
+    _, control_token = ControlToken.issue(
+        user=owner, name="Fleet test", expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    control = APIClient()
+    control.credentials(HTTP_AUTHORIZATION=f"Bearer {control_token}")
+    url = (
+        f"/control/v2/projects/{free_replacement.pk}/destinations/"
+        f"{free_endpoint.pk}/go-test/"
+    )
+    body = {"request_id": str(uuid4())}
+    assert control.post(
+        url, body, format="json", HTTP_X_HOOKSTRIDE_DELIVERY_KEY=paid_key,
+    ).status_code == 400
+    first = control.post(
+        url, body, format="json", HTTP_X_HOOKSTRIDE_DELIVERY_KEY=free_key,
+    )
+    assert first.status_code == 202, first.data
+    repeated = control.post(
+        url, body, format="json", HTTP_X_HOOKSTRIDE_DELIVERY_KEY=free_key,
+    )
+    assert repeated.status_code == 202 and repeated.data == first.data
     with psycopg.connect(dsn) as target:
         assert target.execute(
             """SELECT allocated, consumed FROM hookstride_data.workspace_intake_grants
                WHERE allocation_id=%s""",
             (free_grant.pk,),
         ).fetchone() == (50_000, 2)
+
+    # Reconcile actual usage, then simulate an authorized purchase replacing
+    # Free entitlement. The old calendar grant must seal exactly once.
+    call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    free_grant.refresh_from_db()
+    assert free_grant.observed_consumed == 2
+    subscription = ProjectSubscription.objects.get(project=free_replacement)
+    subscription.plan_code = "flex"
+    subscription.metadata = {"flex_credits": 25_000}
+    subscription.save(update_fields=["plan_code", "metadata"])
+    for _ in range(2):
+        with pytest.raises(CommandError, match="ownership or billing reconciliation"):
+            call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+        free_grant.refresh_from_db()
+        assert free_grant.consumed == 2
+        assert free_grant.project_usage == {str(project.pk): 1, str(free_replacement.pk): 1}
+    assert accept(free_key, free_endpoint, "stale-free-allowance").status_code >= 400
+    subscription.refresh_from_db()
+    assert subscription.metadata["flex_credits"] == 25_000
+    with psycopg.connect(dsn) as target:
+        assert target.execute(
+            """SELECT consumed, sealed_at IS NOT NULL
+               FROM hookstride_data.workspace_intake_grants WHERE allocation_id=%s""",
+            (free_grant.pk,),
+        ).fetchone() == (2, True)
