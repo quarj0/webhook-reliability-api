@@ -22,6 +22,7 @@ from apps.billing.go_escrow import (
     prepare_managed_inbound_project,
     provision,
     renew_workspace_allowance,
+    retained_scope_matches,
 )
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.workspace_entitlements import active_paid_subscriptions
@@ -57,7 +58,7 @@ from apps.ingress.models import (
     IncomingSource,
     LocalForwardingSession,
 )
-from apps.webhooks.models import AcceptanceReceipt, Event, Project, UsageMonthly
+from apps.webhooks.models import AcceptanceReceipt, Account, Event, Project, UsageMonthly
 
 
 def _require_guards(cursor, worker_login):
@@ -158,6 +159,36 @@ def _active_scope(workspace_id):
     ).order_by("pk").values_list("pk", flat=True)[:201])
 
 
+def retire_archived_projects(target, *, workspace_id, expected_target_id, worker_login):
+    """Disable only bound, archived projects; preserve usage, grant and history."""
+    if _target_identity(target) != UUID(str(expected_target_id)):
+        raise GoEscrowConflict("Go target identity does not match.")
+    with target.transaction(), target.cursor() as cursor:
+        _lock_target_workspace(cursor, workspace_id)
+        _require_guards(cursor, worker_login)
+        with transaction.atomic(durable=True):
+            if not Account.objects.select_for_update(no_key=True).filter(
+                pk=workspace_id, is_active=True,
+            ).exists():
+                return 0
+            archived = list(Project.objects.select_for_update(no_key=True).filter(
+                account_id=workspace_id, is_active=False,
+            ).values_list("pk", flat=True))
+            if not archived:
+                return 0
+            cursor.execute(
+                """UPDATE hookstride_data.projects p
+                   SET active=false, config_generation=config_generation+1,
+                       config_expires_at=LEAST(config_expires_at, statement_timestamp())
+                   FROM hookstride_data.workspace_intake_projects b
+                   WHERE p.id=b.project_id AND b.workspace_id=%s AND p.id=ANY(%s)
+                     AND p.active AND p.delivery_authority_handoff_epoch IS NOT NULL
+                     AND p.delivery_authority_login=to_regrole(%s)::oid""",
+                (workspace_id, archived, worker_login),
+            )
+            return cursor.rowcount
+
+
 def commission_workspace(
     target, *, workspace_id, expected_target_id, worker_login, legacy_login, publisher_login,
     delivery_key, inbound_key,
@@ -175,8 +206,13 @@ def commission_workspace(
         (worker_login, legacy_login, publisher_login)
     ) or len(delivery_key) != 32 or len(inbound_key) != 32:
         raise GoEscrowConflict("Distinct roles and both configuration keys are required.")
+    retire_archived_projects(
+        target, workspace_id=workspace_id, expected_target_id=expected, worker_login=worker_login,
+    )
     scope = _active_scope(workspace_id)
-    if not 0 < len(scope) <= 200:
+    if not scope:
+        return "idle"
+    if len(scope) > 200:
         raise GoEscrowConflict("Expected between 1 and 200 active projects.")
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
@@ -322,7 +358,8 @@ def _expand_paid_scope(target, allocation, scope, additions, epoch, worker_login
                 )
                 or allocation.consumed is not None or allocation.refund_seal_requested_at
                 or allocation.month != now.date().replace(day=1) or allocation.expires_at <= now
-                or not existing <= previous <= desired
+                or not existing <= previous
+                or not retained_scope_matches(workspace_id, desired, previous | desired)
                 or len(subscriptions) != 1 or subscriptions[0].pk != allocation.subscription_id
                 or not allocation_plan_current(allocation, now)
             ):
@@ -348,8 +385,8 @@ def _expand_paid_scope(target, allocation, scope, additions, epoch, worker_login
                     raise GoEscrowConflict("Existing workspace admission is not fenced.")
             # Source scope is monotone and durable before any new Go membership.
             # A crash leaves the extra projects fenced and retryable, not admitted twice.
-            if previous != desired:
-                allocation.project_ids = sorted(desired)
+            if not desired <= previous:
+                allocation.project_ids = sorted(previous | desired)
                 allocation.save(update_fields=["project_ids"])
     if allocation.source == WorkspaceGoAllocation.Source.FLEX:
         allocation = extend_flex_allowance(
@@ -389,7 +426,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
             if (
                 allocation.consumed is not None or allocation.refund_seal_requested_at is not None
                 or allocation.expires_at <= now or not allocation_plan_current(allocation, now)
-                or set(allocation.project_ids) != {str(pk) for pk in scope}
+                or not retained_scope_matches(workspace_id, scope, allocation.project_ids)
             ):
                 raise GoEscrowConflict("The workspace reservation is no longer current.")
             sealed, _, expired = _target_grant(cursor, allocation, seal=False)
