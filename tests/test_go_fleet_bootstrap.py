@@ -54,9 +54,55 @@ def test_install_then_automatically_commission_new_project(
     with pytest.raises(CommandError, match="authority is not ready"):
         call_command("commission_go_fleet", apply=True, expected_target_id=identity)
 
+    # Existing dev pilot shells must be reconciled without erasing data.
+    archived = staging_project()
+    with psycopg.connect(dsn) as target:
+        target.execute(
+            """INSERT INTO hookstride_data.projects
+               (id, active, monthly_limit, config_generation)
+               VALUES (%s, false, 0, 1)""",
+            (archived.pk,),
+        )
+    with pytest.raises(CommandError, match="Unmatched or previously fenced"):
+        call_command("install_go_fleet_authority", apply=True, expected_target_id=identity)
+    archived.is_active = False
+    archived.save(update_fields=["is_active"])
+    with psycopg.connect(dsn) as target:
+        target.execute(
+            "UPDATE hookstride_data.projects SET active=true WHERE id=%s", (archived.pk,),
+        )
+    with pytest.raises(CommandError, match="Active Go pilot"):
+        call_command("install_go_fleet_authority", apply=True, expected_target_id=identity)
+    with psycopg.connect(dsn) as target:
+        target.execute(
+            "UPDATE hookstride_data.projects SET active=false WHERE id=%s", (archived.pk,),
+        )
+        target.execute(
+            """INSERT INTO hookstride_data.api_keys (digest, project_id)
+               VALUES (%s,%s)""",
+            (b"a" * 32, archived.pk),
+        )
+    with pytest.raises(CommandError, match="retain credentials or metering history"):
+        call_command("install_go_fleet_authority", apply=True, expected_target_id=identity)
+    with psycopg.connect(dsn) as target:
+        target.execute(
+            "UPDATE hookstride_data.api_keys SET revoked_at=clock_timestamp() WHERE project_id=%s",
+            (archived.pk,),
+        )
+
     for _ in range(2):
         call_command("install_go_fleet_authority", apply=True, expected_target_id=identity)
         call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    with psycopg.connect(dsn) as target:
+        assert target.execute(
+            """SELECT active, config_generation, delivery_authority_epoch
+               FROM hookstride_data.projects WHERE id=%s""",
+            (archived.pk,),
+        ).fetchone() == (False, 1, 0)
+        assert target.execute(
+            "SELECT revoked_at IS NOT NULL FROM hookstride_data.api_keys WHERE project_id=%s",
+            (archived.pk,),
+        ).fetchone() == (True,)
 
     project = staging_project()
     project.monthly_event_quota = None
