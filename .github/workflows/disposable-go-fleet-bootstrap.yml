@@ -7,6 +7,12 @@ on:
       - apps/controlplane/management/commands/install_go_fleet_authority.py
       - apps/controlplane/management/commands/commission_go_fleet.py
       - apps/controlplane/go_fleet_commission.py
+      - apps/controlplane/go_paid_pending_publisher.py
+      - apps/billing/go_escrow.py
+      - config/hosted_policy.py
+      - tests/test_hosted_core_feature_defaults.py
+      - docs/GO_FLEET_HOSTED_BOOTSTRAP.md
+      - docs/RELEASE2_HOSTED_FEATURE_DEFAULTS.md
       - apps/controlplane/go_history_key.py
       - apps/events/go_history.py
       - apps/alerts/recovery_tasks.py
