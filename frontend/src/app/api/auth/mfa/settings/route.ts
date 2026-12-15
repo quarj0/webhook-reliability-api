@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
     );
   try {
     const response = await djangoFetch(
-      "/control/v1/security/authenticator/" +
+      "/control/v2/security/authenticator/" +
         (enabling ? "start/" : "disable/"),
       {
         method: "POST",

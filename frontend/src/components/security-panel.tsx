@@ -18,7 +18,7 @@ export default async function AuthenticatorPanel() {
   let status: AuthenticatorStatus;
   try {
     const response = await djangoFetch(
-      "/control/v1/security/authenticator/",
+      "/control/v2/security/authenticator/",
       {},
       token,
     );

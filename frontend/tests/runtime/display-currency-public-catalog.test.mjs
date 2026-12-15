@@ -49,7 +49,7 @@ test("public pricing relay is fixed, uncached, and separate from signed-in quote
   const billing = readFileSync(new URL("../../src/components/billing-manager.tsx", import.meta.url), "utf8");
   assert.match(relay, /"Cache-Control": "no-store"/);
   assert.match(relay, /status: 503/);
-  assert.match(backend, /new URL\("\/api\/v1\/billing\/catalog\/", origin\(\)\)/);
+  assert.match(backend, /new URL\("\/control\/v2\/billing\/catalog\/", origin\(\)\)/);
   assert.match(backend, /redirect: "manual"/);
   assert.doesNotMatch(billing, /(?:parse|fetch)PublicBillingCatalog|\/api\/public-billing-catalog/);
 });
@@ -115,7 +115,7 @@ test("catalog route works with the deployed Workers redirect support and never f
     assert.equal(requestsDevUsdList(value), origin === "https://" + DEV_PRICING_HOST);
     assert.equal(calls.length, index + 1, "exactly one fixed-origin fetch");
     const { url, options } = calls[index];
-    assert.equal(url, "https://backend.example/api/v1/billing/catalog/");
+    assert.equal(url, "https://backend.example/control/v2/billing/catalog/");
     assert.equal(options.method, "GET");
     assert.equal(options.cache, "no-store");
     assert.equal(options.redirect, "manual");

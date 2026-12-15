@@ -46,8 +46,8 @@ export async function POST(request: NextRequest) {
   try {
     const response = await djangoFetch(
       skipping
-        ? "/control/v1/auth/mfa/defer/"
-        : "/control/v1/auth/mfa/complete/",
+        ? "/control/v2/auth/mfa/defer/"
+        : "/control/v2/auth/mfa/complete/",
       {
         method: "POST",
         body: JSON.stringify(

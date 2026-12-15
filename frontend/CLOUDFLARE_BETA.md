@@ -140,7 +140,7 @@ backend or enable inbound webhook processing.
 ## Diagnosing HTTP 503 on email signup
 
 The frontend's `/api/auth/start` route calls the Django
-`/control/v1/auth/email/start/` endpoint. If the Next.js handler cannot
+`/control/v2/auth/email/start/` endpoint. If the Next.js handler cannot
 read its backend binding or `fetch` throws before receiving an HTTP response,
 the browser receives `AUTH_BACKEND_UNREACHABLE` with HTTP 503. Inspect
 `hookstride-dev` Worker logs for the `[hookstride] email-code start proxy failure`

@@ -18,7 +18,7 @@ export async function GET(request: NextRequest, context: Context) {
   const values = request.nextUrl.searchParams.getAll("before");
   const before = alertMuteId(values[0]);
   if (values.length > 1 || (values.length === 1 && before === null)) return reply({ detail: "Invalid cursor." }, 400);
-  const path = "/control/v1/projects/" + project + "/alerts/issues/mutes/" + (before === null ? "" : "?before=" + before);
+  const path = "/control/v2/projects/" + project + "/alerts/issues/mutes/" + (before === null ? "" : "?before=" + before);
   const result = await boundedBackendRead(
     signal => djangoFetch(path, { signal }, token), response => response.json(), 4000,
   );

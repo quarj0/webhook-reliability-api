@@ -47,7 +47,7 @@ export async function POST(request: Request) {
   }
   try {
     const backend = await djangoFetch(
-      "/control/v1/account/deletion/confirm/",
+      "/control/v2/account/deletion/confirm/",
       {
         method: "POST",
         body: JSON.stringify({ browser, token: body.token }),

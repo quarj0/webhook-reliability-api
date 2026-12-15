@@ -74,7 +74,7 @@ export default async function EventsPage({
   );
   const search = new URLSearchParams(filters);
   search.set("page", page);
-  const base = "/control/v1/projects/" + projectId + "/";
+  const base = "/control/v2/projects/" + projectId + "/";
   const baseLink = "/dashboard/projects/" + projectId + "/events";
   const optionalJSON = <T,>(path: string): Promise<T | null> =>
     boundedInspectorJSON<T>(signal => djangoFetch(base + path, { signal }, token));

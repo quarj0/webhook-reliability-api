@@ -82,7 +82,7 @@ async function writeJson(
   }
   try {
     const response = await djangoFetch(
-      "/control/v1/" + route,
+      "/control/v2/" + route,
       {
         method,
         ...(method === "POST" && (route === "projects/" || route === "workspaces/") ? {headers: {"X-Hookstride-Initial-Key": "1"}} : {}),
@@ -118,7 +118,7 @@ export async function DELETE(
   const token = await sessionToken();
   if (!token) return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   try {
-    const response = await djangoFetch("/control/v1/" + route, { method: "DELETE" }, token);
+    const response = await djangoFetch("/control/v2/" + route, { method: "DELETE" }, token);
     return NextResponse.json(await readResponse(response), {
       status: response.status === 204 ? 200 : response.status,
       headers: { "Cache-Control": "no-store" },
@@ -142,7 +142,7 @@ export async function GET(
     const token = await sessionToken();
     if (!token) return reply({ detail: "Not authenticated." }, 401);
     const result = await boundedBackendRead(
-      signal => djangoFetch("/control/v1/" + parts.join("/") + "/", { signal }, token),
+      signal => djangoFetch("/control/v2/" + parts.join("/") + "/", { signal }, token),
       response => response.json(), 5000,
     );
     if (!result?.ok) return reply({ detail: "USD checkout unavailable." },
@@ -155,7 +155,7 @@ export async function GET(
     const token = await sessionToken();
     if (!token) return reply({ detail: "Not authenticated." }, 401);
     const result = await boundedBackendRead(
-      signal => djangoFetch("/control/v1/" + parts.join("/") + "/", { signal }, token),
+      signal => djangoFetch("/control/v2/" + parts.join("/") + "/", { signal }, token),
       response => response.json(), 4000,
     );
     if (!result?.ok) return reply({ detail: "Capacity unavailable." },
@@ -168,7 +168,7 @@ export async function GET(
   const token = await sessionToken();
   if (!token) return reply({ detail: "Not authenticated." }, 401);
   const result = await boundedBackendRead(
-    signal => djangoFetch("/control/v1/" + parts.join("/") + "/", { signal }, token),
+    signal => djangoFetch("/control/v2/" + parts.join("/") + "/", { signal }, token),
     response => response.json(), 4000,
   );
   if (!result?.ok) return reply({ detail: "Delivery settings unavailable." },

@@ -19,7 +19,7 @@ export default async function ControlTokenPanel() {
   let legacyMode = false;
   try {
     const response = await djangoFetch(
-      "/control/v1/security/management-tokens/",
+      "/control/v2/security/management-tokens/",
       {},
       token,
     );

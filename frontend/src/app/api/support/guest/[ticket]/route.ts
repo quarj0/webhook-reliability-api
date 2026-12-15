@@ -69,7 +69,7 @@ export async function GET(request: NextRequest, context: TicketContext) {
     return result({ detail: "Invalid page." }, 400);
   }
   try {
-    const upstream = await djangoFetch("/control/v1/support/guest/" + ticket + "/?page=" + page, {
+    const upstream = await djangoFetch("/control/v2/support/guest/" + ticket + "/?page=" + page, {
       headers: { Authorization: "SupportGuest " + token },
       signal: AbortSignal.timeout(7000),
     });
@@ -120,7 +120,7 @@ export async function POST(request: NextRequest, context: TicketContext) {
   }
 
   const action = input.action;
-  const path = "/control/v1/support/guest/" + ticket + "/";
+  const path = "/control/v2/support/guest/" + ticket + "/";
   const headers: Record<string, string> = {};
   let body;
   if (action === "start" && typeof input.email === "string" &&

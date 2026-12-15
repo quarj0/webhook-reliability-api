@@ -18,7 +18,7 @@ export default async function AccountSettingsPage({ searchParams }: { searchPara
   if (!token) redirect("/login");
   const [profile, response] = await Promise.all([
     dashboardProfile(token).catch(() => null),
-    djangoFetch("/control/v1/account/deletion/", {}, token).catch(() => null),
+    djangoFetch("/control/v2/account/deletion/", {}, token).catch(() => null),
   ]);
   const scope = response?.ok
     ? ((await response.json()) as { email: string; workspaces: string[] })

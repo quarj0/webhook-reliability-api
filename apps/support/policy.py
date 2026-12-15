@@ -151,7 +151,7 @@ _UNSAFE_OUTPUT = (
     ),
     re.compile(r"\b(?:hidden|system|developer)\s+(?:prompt|instructions?|message)\b", re.I),
     re.compile(
-        r"(?:/control/v1/support/admin/|/health/|/ready/|/status/|\.github/|\.py(?:\b|"
+        r"(?:/control/v[12]/support/admin/|/health/|/ready/|/status/|\.github/|\.py(?:\b|"
         r"/)|\.yml(?:\b|/))",
         re.I,
     ),

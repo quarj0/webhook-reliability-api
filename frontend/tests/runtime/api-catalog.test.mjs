@@ -15,16 +15,16 @@ test("documentation catalogs match and contain unique operations", () => {
 test("documented destination, alert and ingress operations remain present", () => {
   const byKey = new Map(endpoints.map(e => [e.method + " " + e.path, e]));
   for (const key of [
-  "DELETE /control/v1/projects/{project_id}/destinations/{destination_id}/",
-  "GET /control/v1/projects/{project_id}/destinations/{destination_id}/health/",
-  "GET /control/v1/projects/{project_id}/alerts/",
-  "PUT /control/v1/projects/{project_id}/alerts/",
-  "PATCH /control/v1/projects/{project_id}/alerts/",
-  "GET /control/v1/projects/{project_id}/recovery-alerts/",
-  "PUT /control/v1/projects/{project_id}/recovery-alerts/",
-  "POST /control/v1/projects/{project_id}/alerts/test/",
-  "POST /control/v1/projects/{project_id}/api-keys/{key_id}/rotate/",
-  "POST /control/v1/projects/{project_id}/api-keys/{key_id}/delete/",
+  "DELETE /control/v2/projects/{project_id}/destinations/{destination_id}/",
+  "GET /control/v2/projects/{project_id}/destinations/{destination_id}/health/",
+  "GET /control/v2/projects/{project_id}/alerts/",
+  "PUT /control/v2/projects/{project_id}/alerts/",
+  "PATCH /control/v2/projects/{project_id}/alerts/",
+  "GET /control/v2/projects/{project_id}/recovery-alerts/",
+  "PUT /control/v2/projects/{project_id}/recovery-alerts/",
+  "POST /control/v2/projects/{project_id}/alerts/test/",
+  "POST /control/v2/projects/{project_id}/api-keys/{key_id}/rotate/",
+  "POST /control/v2/projects/{project_id}/api-keys/{key_id}/delete/",
   "GET /api/v1/routes/{id}/",
   "PATCH /api/v1/routes/{id}/",
   "DELETE /api/v1/routes/{id}/",
@@ -32,7 +32,7 @@ test("documented destination, alert and ingress operations remain present", () =
   "DELETE /api/v1/reference-bindings/{id}/",
   "GET /api/v1/inbound-events/{id}/"
 ]) assert.ok(byKey.has(key), key);
-  const health = byKey.get("GET /control/v1/projects/{project_id}/destinations/{destination_id}/health/");
+  const health = byKey.get("GET /control/v2/projects/{project_id}/destinations/{destination_id}/health/");
   assert.match(health.description, /eligible development projects/);
   assert.match(health.description, /not a delivery guarantee/);
 });
@@ -42,32 +42,32 @@ test("equivalent control operations are cross-referenced rather than duplicated"
   for (const [method, alternative, canonical] of [
   [
     "GET",
-    "/control/v1/projects/{project_id}/destinations/",
+    "/control/v2/projects/{project_id}/destinations/",
     "/api/v1/endpoints/"
   ],
   [
     "POST",
-    "/control/v1/projects/{project_id}/destinations/",
+    "/control/v2/projects/{project_id}/destinations/",
     "/api/v1/endpoints/"
   ],
   [
     "GET",
-    "/control/v1/projects/{project_id}/destinations/{destination_id}/",
+    "/control/v2/projects/{project_id}/destinations/{destination_id}/",
     "/api/v1/endpoints/{id}/"
   ],
   [
     "PATCH",
-    "/control/v1/projects/{project_id}/destinations/{destination_id}/",
+    "/control/v2/projects/{project_id}/destinations/{destination_id}/",
     "/api/v1/endpoints/{id}/"
   ],
   [
     "POST",
-    "/control/v1/projects/{project_id}/destinations/{destination_id}/rotate-secret/",
+    "/control/v2/projects/{project_id}/destinations/{destination_id}/rotate-secret/",
     "/api/v1/endpoints/{id}/rotate-secret/"
   ],
   [
     "GET",
-    "/control/v1/projects/{project_id}/delivery-stats/",
+    "/control/v2/projects/{project_id}/delivery-stats/",
     "/api/v1/stats/"
   ]
 ]) {
@@ -78,14 +78,14 @@ test("equivalent control operations are cross-referenced rather than duplicated"
 
 test("notification limit and recovery documentation use existing contracts, not duplicate delivery cards", () => {
   const byKey = new Map(endpoints.map(e => [e.method + " " + e.path, e]));
-  const limit = byKey.get("PATCH /control/v1/projects/{project_id}/alerts/");
+  const limit = byKey.get("PATCH /control/v2/projects/{project_id}/alerts/");
   assert.deepEqual(limit.body, { alerts_per_hour: 2 });
   assert.equal(limit.response.max_alerts_per_hour, 5);
   assert.match(limit.description, /does not reset/);
-  assert.match(byKey.get("GET /control/v1/projects/{project_id}/recovery-alerts/").description, /otherwise 404/);
+  assert.match(byKey.get("GET /control/v2/projects/{project_id}/recovery-alerts/").description, /otherwise 404/);
   for (const [method, canonical] of [["GET", "GET"], ["POST", "PUT"]]) {
-    assert.ok(!byKey.has(method + " /control/v1/projects/{project_id}/destinations/{destination_id}/delivery/"));
-    assert.ok(byKey.get(canonical + " /api/v1/destinations/{id}/delivery/").description.includes(method + " /control/v1/projects/{project_id}/destinations/{destination_id}/delivery/"));
+    assert.ok(!byKey.has(method + " /control/v2/projects/{project_id}/destinations/{destination_id}/delivery/"));
+    assert.ok(byKey.get(canonical + " /api/v1/destinations/{id}/delivery/").description.includes(method + " /control/v2/projects/{project_id}/destinations/{destination_id}/delivery/"));
   }
 });
 
@@ -107,19 +107,19 @@ test("all static documentation fragments resolve to existing sections or unique 
 
 test("advanced routing and payload preview document capability-dependent contracts", () => {
   const byKey = new Map(endpoints.map(e => [e.method + " " + e.path, e]));
-  const route = byKey.get("POST /control/v1/projects/{project_id}/incoming/routes/");
+  const route = byKey.get("POST /control/v2/projects/{project_id}/incoming/routes/");
   assert.equal(route.auth, "control");
   assert.equal(route.body.conditions.mode, "all");
   assert.deepEqual(route.response.conditions, route.body.conditions);
   assert.match(route.description, /advanced_conditions: true/);
   assert.match(route.description, /older servers may ignore them/);
-  assert.ok(byKey.has("GET /control/v1/projects/{project_id}/incoming/sources/"));
+  assert.ok(byKey.has("GET /control/v2/projects/{project_id}/incoming/sources/"));
   assert.equal(byKey.get("POST /api/v1/routes/").body.conditions, undefined);
-  const preview = byKey.get("POST /control/v1/projects/{project_id}/delivery-preview/");
+  const preview = byKey.get("POST /control/v2/projects/{project_id}/delivery-preview/");
   assert.equal(preview.auth, "control");
   assert.equal(preview.body.payload_format, "mapped");
   assert.equal(Buffer.byteLength(preview.response.body), preview.response.bytes);
   assert.deepEqual(JSON.parse(preview.response.body), {event:"order.completed",order_id:"example-123"});
   assert.match(preview.description, /no delivery/);
-  assert.ok(byKey.has("GET /control/v1/projects/{project_id}/delivery-preview/"));
+  assert.ok(byKey.has("GET /control/v2/projects/{project_id}/delivery-preview/"));
 });

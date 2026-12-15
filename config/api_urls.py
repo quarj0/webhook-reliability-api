@@ -10,6 +10,7 @@ from apps.billing.views import paystack_webhook
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
 
+from .control_urls import control_urlpatterns
 from .health import health, operational_status, readiness
 
 urlpatterns = [
@@ -17,7 +18,7 @@ urlpatterns = [
     path("ready/", readiness, name="readiness"),
     path("status/", operational_status, name="operational-status"),
     path("api/v1/", include("apps.webhooks.urls")),
-    path("control/v1/", include("apps.controlplane.urls")),
+    *control_urlpatterns(),
     path(
         "ingest/v1/<uuid:source_id>/",
         IncomingWebhookView.as_view(),

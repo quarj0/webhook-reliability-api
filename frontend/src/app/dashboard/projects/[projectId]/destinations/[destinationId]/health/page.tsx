@@ -16,7 +16,7 @@ export default async function DestinationHealthPage({
   if (!uuid.test(projectId) || !uuid.test(destinationId)) notFound();
   const token = await sessionToken();
   if (!token) redirect("/login");
-  const base = "/control/v1/projects/" + projectId + "/destinations/" + destinationId + "/";
+  const base = "/control/v2/projects/" + projectId + "/destinations/" + destinationId + "/";
   let snapshot: RecoverySnapshot | null = null;
   try {
     // Confirm the destination independently so a missing health endpoint on

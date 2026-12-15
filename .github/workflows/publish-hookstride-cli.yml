@@ -28,7 +28,7 @@ jobs:
        !github.event.release.prerelease &&
        startsWith(github.event.release.tag_name, 'cli-v') &&
        github.actor == 'quarj0')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -139,7 +139,7 @@ jobs:
        github.ref == 'refs/heads/main' && inputs.release_tag != '')) &&
       github.actor == 'quarj0'
     needs: build
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
       name: pypi

@@ -20,7 +20,7 @@ export async function GET() {
     );
   }
   try {
-    const response = await djangoFetch("/control/v1/projects/", {}, token);
+    const response = await djangoFetch("/control/v2/projects/", {}, token);
     if (!response.ok) {
       return NextResponse.json(await readResponse(response), {
         status: response.status,

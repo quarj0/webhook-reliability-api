@@ -40,7 +40,7 @@ export async function POST(
   }
   try {
     const response = await djangoFetch(
-      `/control/v1/projects/${projectId}/destinations/${destinationId}/go-test/`,
+      `/control/v2/projects/${projectId}/destinations/${destinationId}/go-test/`,
       {
         method: "POST",
         headers: { "X-Hookstride-Delivery-Key": key },

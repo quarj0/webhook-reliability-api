@@ -15,7 +15,7 @@ export async function djangoFetch(
   options: RequestInit = {},
   token?: string,
 ): Promise<Response> {
-  if (!endpoint.startsWith("/control/v1/") || endpoint.includes("..")) {
+  if (!endpoint.startsWith("/control/v2/") || endpoint.includes("..")) {
     throw new Error("Unsupported backend endpoint");
   }
   const headers = new Headers(options.headers);
@@ -33,7 +33,7 @@ export async function djangoFetch(
 }
 
 export function fetchPublicBillingCatalog(): Promise<Response> {
-  return fetch(new URL("/api/v1/billing/catalog/", origin()), {
+  return fetch(new URL("/control/v2/billing/catalog/", origin()), {
     method: "GET",
     headers: { Accept: "application/json" },
     cache: "no-store",

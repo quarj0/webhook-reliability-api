@@ -20,7 +20,7 @@ export default async function NewConnectionPage({ params }: {
   const token = await sessionToken();
   if (!token) redirect("/login");
   const projectRoot = "/dashboard/projects/" + projectId;
-  const root = "/control/v1/projects/" + projectId + "/";
+  const root = "/control/v2/projects/" + projectId + "/";
   const configuration = await Promise.all(
     ["", "destinations/", "incoming/sources/", "incoming/routes/"].map((path) =>
       djangoFetch(root + path, { signal: AbortSignal.timeout(5500) }, token)

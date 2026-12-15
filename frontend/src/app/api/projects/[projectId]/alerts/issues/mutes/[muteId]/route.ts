@@ -18,7 +18,7 @@ export async function DELETE(request: NextRequest, context: Context) {
   const token = await sessionToken();
   if (!token) return error("Not authenticated.", 401);
   const result = await boundedBackendRead(
-    signal => djangoFetch("/control/v1/projects/" + project + "/alerts/issues/mutes/" + id + "/", {
+    signal => djangoFetch("/control/v2/projects/" + project + "/alerts/issues/mutes/" + id + "/", {
       method: "DELETE", signal,
     }, token), async () => null, 4000,
   );

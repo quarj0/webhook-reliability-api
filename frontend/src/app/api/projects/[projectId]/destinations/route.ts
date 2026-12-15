@@ -41,7 +41,7 @@ export async function POST(
   }
   try {
     const response = await djangoFetch(
-      "/control/v1/projects/" + projectId + "/destinations/",
+      "/control/v2/projects/" + projectId + "/destinations/",
       {
         method: "POST",
         body: JSON.stringify({ name: body.name.trim(), url: body.url.trim(),
@@ -85,7 +85,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pro
   const token = await sessionToken();
   if (!token) return NextResponse.json({ detail: "Not authenticated." }, { status: 401, headers: listHeaders });
   try {
-    const response = await djangoFetch("/control/v1/projects/" + projectId + "/destinations/?page=" + page,
+    const response = await djangoFetch("/control/v2/projects/" + projectId + "/destinations/?page=" + page,
       { signal: AbortSignal.timeout(4000) }, token);
     if (!response.ok) {
       const status = [401, 403, 404, 429].includes(response.status) ? response.status : 503;

@@ -32,7 +32,7 @@ async function ProjectHealthLine({
   token: string;
 }) {
   const response = await djangoFetch(
-    "/control/v1/projects/" + projectId + "/delivery-metrics/?days=1",
+    "/control/v2/projects/" + projectId + "/delivery-metrics/?days=1",
     { signal: AbortSignal.timeout(3000) },
     token,
   ).catch(() => null);

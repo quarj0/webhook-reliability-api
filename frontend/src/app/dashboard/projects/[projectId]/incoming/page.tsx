@@ -27,7 +27,7 @@ export default async function IncomingPage({
   if (!/^[a-f0-9-]{36}$/i.test(projectId)) notFound();
   const token = await sessionToken();
   if (!token) redirect("/login");
-  const base = "/control/v1/projects/" + projectId + "/";
+  const base = "/control/v2/projects/" + projectId + "/";
   const responses = await Promise.all([
     djangoFetch(base, {}, token),
     djangoFetch(base + "destinations/", {}, token),

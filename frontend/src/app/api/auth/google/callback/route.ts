@@ -110,7 +110,7 @@ export async function GET(request: NextRequest) {
     if (typeof token.id_token !== "string")
       return fail("Google did not return an identity token.");
 
-    const django = await djangoFetch("/control/v1/auth/google/verify/", {
+    const django = await djangoFetch("/control/v2/auth/google/verify/", {
       method: "POST",
       headers: { "X-Hookstride-MFA-Flow": "next" },
       body: JSON.stringify({

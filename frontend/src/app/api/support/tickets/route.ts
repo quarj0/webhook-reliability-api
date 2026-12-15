@@ -62,7 +62,7 @@ export async function POST(request: NextRequest) {
     if (!token) delete input.inbox_version;
     if (token || input.project_id) delete input.guest_portal;
     const response = await djangoFetch(
-      "/control/v1/support/tickets/",
+      "/control/v2/support/tickets/",
       { method: "POST", body: JSON.stringify(input) },
       token ?? undefined,
     );

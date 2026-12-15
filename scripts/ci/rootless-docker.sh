@@ -27,6 +27,16 @@ if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
   echo "Refusing production isolation tests from an unexpected branch." >&2
   exit 1
 fi
+hosted=0
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  if [[ "${GITHUB_ACTIONS:-}" != true ||
+        ! "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ ||
+        "$(git rev-parse --verify HEAD)" != "$GITHUB_SHA" ]]; then
+    echo "Refusing hosted build outside an exact trusted commit." >&2
+    exit 1
+  fi
+  hosted=1
+else
 expected_user=gha-hookstride
 if [[ "$mode" != main ]]; then
   expected_user=gha-hookstride-ci
@@ -92,9 +102,12 @@ if [[ "$mode" != main ]]; then
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus_path"
 fi
 
+fi # persistent runner prerequisites
+
 umask 077
 base="$(mktemp -d "$RUNNER_TEMP/hsd.XXXXXXXX")"
-mkdir -m 700 -p "$base/run" "$base/data" "$base/exec" "$base/config"
+mkdir -m 700 -p "$base/run" "$base/exec" "$base/config"
+if (( hosted == 0 )); then mkdir -m 700 -p "$base/data"; fi
 export XDG_RUNTIME_DIR="$base/run"
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
 export DOCKER_CONFIG="$base/config"
@@ -156,6 +169,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if (( hosted == 1 )); then
+  export DOCKER_HOST=unix:///var/run/docker.sock
+  unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+  docker -H "$DOCKER_HOST" info >/dev/null
+  echo "Verified local Docker engine on disposable GitHub-hosted VM."
+else
 echo "Starting disposable rootless Docker daemon."
 dockerd-rootless.sh \
   --host="$DOCKER_HOST" \
@@ -187,6 +206,7 @@ if [[ "$security_options" != *rootless* || "$data_root" != "$base/data" ]]; then
 fi
 
 echo "Verified rootless Docker with private socket and image storage."
+fi
 case "$mode" in
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
@@ -247,4 +267,4 @@ case "$mode" in
     hook_worker=""
     ;;
 esac
-echo "Hookstride $mode image and runtime checks passed on rootless Docker."
+echo "Hookstride $mode image and runtime checks passed on isolated CI Docker."

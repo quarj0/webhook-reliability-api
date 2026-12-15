@@ -27,7 +27,7 @@ export async function PUT(
   const { enabled } = data as { enabled: boolean };
   try {
     const response = await djangoFetch(
-      "/control/v1/projects/" + projectId + "/recovery-alerts/",
+      "/control/v2/projects/" + projectId + "/recovery-alerts/",
       { method: "PUT", body: JSON.stringify({ enabled }), signal: AbortSignal.timeout(5000) }, token,
     );
     if (!response.ok) {

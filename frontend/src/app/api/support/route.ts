@@ -59,7 +59,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ detail: "Invalid request." }, { status: 400 });
   }
   try {
-    const response = await djangoFetch("/control/v1/support/contact/", {
+    const response = await djangoFetch("/control/v2/support/contact/", {
       method: "POST",
       body: JSON.stringify(fields),
     });

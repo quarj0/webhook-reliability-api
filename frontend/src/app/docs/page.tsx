@@ -896,7 +896,7 @@ export default async function DocsPage() {
                 generation. Your backend only needs this key to send events.
               </p>
               <p>
-                For advanced account management, <code>/control/v1/</code> uses
+                For advanced account management, <code>/control/v2/</code> uses
                 a separate short-lived control token. Owners and administrators
                 must complete MFA before receiving privileged credentials.
               </p>
@@ -982,7 +982,7 @@ export default async function DocsPage() {
               <pre className="json-preview"><code>{JSON.stringify({"mode":"all","rules":[{"path":"data.status","op":"eq","value":"paid"},{"path":"data.id","op":"exists"}]}, null, 2)}</code></pre>
               <p>Use <code>eq</code> for typed scalar equality and <code>exists</code> to check field presence, including explicit null. Missing fields do not match equality. Numbers, strings and booleans are distinct. Use dotted object paths, not arrays or scripts. Do not combine advanced conditions with the legacy field selector.</p>
               <p>Availability is source-specific. API integrations must first check the selected source advertises advanced_conditions: true and confirm the returned saved conditions before submitting events. If the capability is absent or false, use the supported routing options.</p>
-              <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-incoming-routes">Routing API example →</a>
+              <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-incoming-routes">Routing API example →</a>
             </div>
             <div className="info-card" id="payload-transformation">
               <h3>Choose a destination payload format</h3>
@@ -995,7 +995,7 @@ export default async function DocsPage() {
               <p>Verify the Hookstride signature against the exact bytes your receiver gets, using that destination’s signing secret rather than the upstream provider’s secret.</p>
               <pre className="json-preview"><code>{JSON.stringify({"payload_format":"mapped","field_map":{"order_id":"payload.data.id","event":"event.type"},"event_type":"order.completed","payload":{"data":{"id":"example-123","status":"paid"}}}, null, 2)}</code></pre>
               <p>Where Preview delivery payload is available, use a synthetic sample and select Preview JSON before saving delivery settings. API integrations must first check preview availability. The preview returns the rendered body and byte count with fixed example event metadata. It never sends a webhook, creates an event, saves configuration or consumes event allowance.</p>
-              <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-delivery-preview">Preview API example →</a>
+              <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-delivery-preview">Preview API example →</a>
             </div>
             <div className="info-card">
               <h3>Routing and delivery options</h3>

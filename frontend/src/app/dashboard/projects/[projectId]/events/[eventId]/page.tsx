@@ -27,8 +27,8 @@ export default async function EventDetailPage({
   const token = await sessionToken();
   if (!token) redirect("/login");
   const [projectResponse, eventResponse] = await Promise.all([
-    boundedBackendRead<Project>(signal => djangoFetch("/control/v1/projects/" + projectId + "/", { signal }, token), r => r.json(), 5000),
-    boundedBackendRead(signal => djangoFetch("/control/v1/projects/" + projectId + "/events/" + eventId + "/", { signal }, token), async r => parseEventDetail(await r.json(), eventId), 5000),
+    boundedBackendRead<Project>(signal => djangoFetch("/control/v2/projects/" + projectId + "/", { signal }, token), r => r.json(), 5000),
+    boundedBackendRead(signal => djangoFetch("/control/v2/projects/" + projectId + "/events/" + eventId + "/", { signal }, token), async r => parseEventDetail(await r.json(), eventId), 5000),
   ]);
   if (projectResponse?.status === 404 || eventResponse?.status === 404) notFound();
   if (projectResponse?.status === 401 || eventResponse?.status === 401) redirect("/login");

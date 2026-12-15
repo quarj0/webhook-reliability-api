@@ -24,7 +24,7 @@ export async function readConnectionInventory(projectId: string) {
   if (!uuid(projectId)) notFound();
   const token = await sessionToken();
   if (!token) redirect("/login");
-  const base = "/control/v1/projects/" + projectId + "/";
+  const base = "/control/v2/projects/" + projectId + "/";
   const options = { signal: AbortSignal.timeout(5000) };
   const responses = await Promise.all(
     ["", "incoming/sources/", "incoming/routes/", "incoming/bindings/", "destinations/"].map(
@@ -54,7 +54,7 @@ export async function readRecentSourceDeliveries(projectId: string, sourceId: st
   if (!uuid(projectId) || !uuid(sourceId)) return null;
   const query = new URLSearchParams({ source_id: sourceId, origin: "incoming", page_size: "5" });
   try {
-    const response = await djangoFetch("/control/v1/projects/" + projectId + "/events/?" + query,
+    const response = await djangoFetch("/control/v2/projects/" + projectId + "/events/?" + query,
       { signal: AbortSignal.timeout(5000) }, token);
     return response.ok ? parseEventPage(await response.json()) : null;
   } catch {

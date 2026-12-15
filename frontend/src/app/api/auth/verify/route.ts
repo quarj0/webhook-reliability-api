@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
     );
   }
   try {
-    const response = await djangoFetch("/control/v1/auth/email/verify/", {
+    const response = await djangoFetch("/control/v2/auth/email/verify/", {
       method: "POST",
       headers: { "X-Hookstride-MFA-Flow": "next" },
       body: JSON.stringify({ challenge: body.challenge, code: body.code }),

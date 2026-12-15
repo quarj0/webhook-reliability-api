@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
   }
   try {
     const response = await djangoFetch(
-      "/control/v1/support/project-actions/preview/",
+      "/control/v2/support/project-actions/preview/",
       { method: "POST", body },
       token,
     );

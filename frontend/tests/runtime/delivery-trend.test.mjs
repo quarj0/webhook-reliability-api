@@ -112,5 +112,5 @@ test("the project analytics route renders the same graph for an eligible Free pr
   assert.match(html, /Delivery activity for Free project/);
   assert.match(html, /Accepted, delivered and failed events over time/);
   assert.doesNotMatch(html, /\?days=30/);
-  assert.ok(calls.includes(`/control/v1/projects/${project}/delivery-metrics/?days=1`));
+  assert.ok(calls.includes(`/control/v2/projects/${project}/delivery-metrics/?days=1`));
 });
