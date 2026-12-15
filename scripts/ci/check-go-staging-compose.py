@@ -33,10 +33,14 @@ erasure_members = {
 }
 if args.django:
     assert erasure_members == {"worker"}
-    assert set(services["worker"]["networks"]) == {"default", "egress", "erasure-db"}
+    assert set(services["worker"]["networks"]) == {"default", "egress", "erasure-db", "dashboard"}
     assert networks["dashboard"]["internal"]
     assert not networks["dashboard"].get("external", False)
-    assert dashboard_members == {"api"}
+    assert dashboard_members == {"api", "worker"}
+    assert services["worker"]["environment"]["HOOKSTRIDE_GO_DASHBOARD_ORIGIN"] == (
+        "http://hookstride-go-dashboard:8088"
+    )
+    assert "HOOKSTRIDE_GO_FLEET_HISTORY_KEY" in services["worker"]["environment"]
     assert set(services["api"]["networks"]) == {"default", "dashboard"}
     sys.exit(0)
 
