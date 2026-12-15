@@ -1,0 +1,41 @@
+name: Release 2 dev public smoke
+
+on:
+  push:
+    branches: [test/release2-dev-public-smoke]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify live dev Go health and public authentication
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://api-dev.hookstride.com
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          request() {
+            local label="$1" path="$2" status
+            status="$(curl --silent --show-error --connect-timeout 10 --max-time 20 \
+              --dump-header "$tmp/$label.headers" --output "$tmp/$label.json" \
+              --write-out '%{http_code}' "$base$path")"
+            printf '%s HTTP %s\n' "$label" "$status"
+            printf '%s' "$status" > "$tmp/$label.status"
+            grep -iE '^(x-hookstride-data-plane|x-hookstride-revision|x-hookstride-api-version):' \
+              "$tmp/$label.headers" || true
+          }
+          request health /api/v2/health/
+          test "$(cat "$tmp/health.status")" = 200
+          grep -iq '^x-hookstride-data-plane: go' "$tmp/health.headers"
+          jq -e '.runtime == "go" and .api_version == "v2" and .status == "ok"' "$tmp/health.json"
+          request unauthenticated /api/v2/events/
+          test "$(cat "$tmp/unauthenticated.status")" = 401
+          grep -iq '^x-hookstride-data-plane: go' "$tmp/unauthenticated.headers"
+          echo 'PASS: live Go v2 health and unauthenticated event access rejection.'
+          echo 'No customer credentials, event writes, or production requests were used.'
