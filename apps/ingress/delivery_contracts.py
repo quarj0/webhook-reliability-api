@@ -3,8 +3,6 @@
 import json
 import re
 
-from django.conf import settings
-
 SEGMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 FORBIDDEN = {"__proto__", "prototype", "constructor"}
 EVENT_FIELDS = {"event.id", "event.type", "event.created_at"}
@@ -61,62 +59,3 @@ def validate_field_map(value):
     if len(json.dumps(result, allow_nan=False)) > 4096:
         raise InvalidDeliveryContract("Field map is too large.")
     return result
-
-
-def _get(data, path):
-    current = data
-    for segment in path:
-        if not isinstance(current, dict) or segment not in current:
-            return None
-        current = current[segment]
-    return current
-
-
-def render_body(event, payload_format="envelope", field_map=None):
-    envelope = {
-        "id": str(event.id),
-        "type": event.event_type,
-        "created_at": event.created_at.isoformat(),
-        "data": event.payload,
-    }
-    if payload_format == "envelope":
-        content = envelope
-    elif payload_format == "raw":
-        content = event.payload
-    elif payload_format == "mapped":
-        mapping = validate_field_map(field_map)
-        available = {
-            "event": {
-                "id": str(event.id),
-                "type": event.event_type,
-                "created_at": event.created_at.isoformat(),
-            },
-            "payload": event.payload,
-        }
-        content = {}
-        for key, expression in mapping.items():
-            value = (
-                _get(available, expression.split("."))
-                if isinstance(expression, str)
-                else expression["const"]
-            )
-            target = content
-            parts = key.split(".")
-            for segment in parts[:-1]:
-                target = target.setdefault(segment, {})
-            target[parts[-1]] = value
-    else:
-        raise InvalidDeliveryContract("Unsupported destination payload format.")
-
-    body = json.dumps(
-        content,
-        sort_keys=True,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-    if len(body) > settings.WEBHOOK_MAX_PAYLOAD_BYTES + 1024:
-        raise InvalidDeliveryContract(
-            "Rendered delivery exceeds the maximum body size."
-        )
-    return body

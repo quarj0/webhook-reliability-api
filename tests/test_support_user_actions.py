@@ -72,38 +72,45 @@ class SupportUserActionTests(TestCase):
         self.assertEqual(preview.status_code, 200, preview.data)
         return {**body, "approval_id": preview.data["approval_id"]}
 
-    def test_preview_is_read_only_and_test_event_uses_stored_credentials_once(self):
-        body = self.body("event.test", {"destination_id": str(self.endpoint.pk)})
-        approved = self.approve(body)
+    def test_support_cannot_enqueue_test_or_replay(self):
+        for action in ("event.test", "event.replay"):
+            result = self.post("preview", self.body(action, {}))
+            self.assertIn(result.status_code, (400, 403))
         self.assertFalse(Event.objects.exists())
         self.assertFalse(UsageMonthly.objects.exists())
-        with patch("apps.support.user_actions.deliver_event.delay") as enqueue:
-            with self.captureOnCommitCallbacks(execute=True):
-                result = self.post("confirm", approved)
-            self.assertEqual(result.status_code, 200, result.data)
-            enqueue.assert_called_once()
-        event = Event.objects.get()
-        self.assertEqual(event.endpoint_id, self.endpoint.pk)
-        self.assertEqual(event.payload["source"], "support")
-        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
-        self.assertEqual(self.post("confirm", approved).status_code, 400)
-        self.assertEqual(Event.objects.count(), 1)
-        self.assertNotIn("signing_secret", str(result.data))
+        self.assertFalse(SupportActionApproval.objects.exists())
 
-    def test_replay_uses_existing_handler_and_charges_only_confirmation(self):
-        original = Event.objects.create(
-            endpoint=self.endpoint, event_type="paid", payload={"order": 1}, status="delivered"
+    def test_dashboard_test_preview_hands_off_to_go_without_legacy_write(self):
+        body = self.body("event.test", {"destination_id": str(self.endpoint.pk)})
+        response = self.post("preview", body)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data, {"code": "GO_DELIVERY_REQUIRED"})
+        self.assertFalse(Event.objects.exists())
+        self.assertFalse(UsageMonthly.objects.exists())
+        self.assertFalse(SupportActionApproval.objects.exists())
+        self.assertEqual(self.post("confirm", body).status_code, 400)
+
+        other = Project.objects.create(account=self.account, name="Other", slug="other")
+        foreign = Endpoint.objects.create(
+            project=other, name="Other receiver", url="https://receiver.example.test/other",
         )
-        approved = self.approve(self.body("event.replay", {"event_id": str(original.pk)}))
-        with patch("apps.events.api_views.deliver_event.delay"):
-            response = self.post("confirm", approved)
-        self.assertEqual(response.status_code, 200, response.data)
-        replay = Event.objects.get(replayed_from=original)
-        self.assertEqual(replay.payload, original.payload)
-        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
+        self.assertEqual(
+            self.post("preview", self.body("event.test", {
+                "destination_id": str(foreign.pk),
+            })).status_code, 404,
+        )
+        self.member.role = "viewer"
+        self.member.save(update_fields=["role"])
+        self.assertEqual(self.post("preview", body).status_code, 403)
+
+    def delivery_action(self, destination):
+        return self.body("destination.delivery", {
+            "destination_id": str(destination), "payload_format": "raw", "field_map": {},
+            "expected_payload_format": "envelope", "expected_field_map": {},
+        })
 
     def test_stale_and_revoked_permissions_cannot_confirm(self):
-        approved = self.approve(self.body("event.test", {"destination_id": str(self.endpoint.pk)}))
+        approved = self.approve(self.delivery_action(self.endpoint.pk))
         self.member.role = "viewer"
         self.member.save(update_fields=["role"])
         self.assertEqual(self.post("confirm", approved).status_code, 403)
@@ -117,11 +124,11 @@ class SupportUserActionTests(TestCase):
         )
         self.assertEqual(
             self.post(
-                "preview", self.body("event.test", {"destination_id": str(dest.pk)})
+                "preview", self.delivery_action(dest.pk)
             ).status_code,
             404,
         )
-        approved = self.approve(self.body("event.test", {"destination_id": str(self.endpoint.pk)}))
+        approved = self.approve(self.delivery_action(self.endpoint.pk))
         approved["payload"]["destination_id"] = str(dest.pk)
         self.assertEqual(self.post("confirm", approved).status_code, 400)
 
@@ -135,8 +142,6 @@ class SupportUserActionTests(TestCase):
                 )
             )
             self.assertEqual(self.post("confirm", approved).status_code, 200)
-        approved = self.approve(self.body("event.test", {"destination_id": str(self.endpoint.pk)}))
-        self.assertEqual(self.post("confirm", approved).status_code, 200)
         self.assertEqual(
             self.post(
                 "preview",
@@ -390,7 +395,7 @@ class SupportUserActionTests(TestCase):
         path = "/control/v1/support/project-actions/?project_id=" + str(self.project.pk)
         result = self.client.get(path, HTTP_AUTHORIZATION="Bearer " + self.token)
         self.assertEqual(result.status_code, 200, result.data)
-        self.assertIn("event.test", result.data["available_actions"])
+        self.assertNotIn("event.test", result.data["available_actions"])
         self.assertIn("team.member", result.data["available_actions"])
         self.assertEqual(result.data["usage"]["events_remaining"], 1000)
         self.assertNotIn("signing_secret", str(result.data))
@@ -403,13 +408,6 @@ class SupportUserActionTests(TestCase):
         self.assertIsNone(result.data["alerts"])
         self.assertEqual(result.data["usage"]["events_remaining"], 1000)
 
-    def test_exhausted_quota_does_not_use_approval_or_create_event(self):
-        self.project.monthly_event_quota = 0
-        self.project.save(update_fields=["monthly_event_quota"])
-        approved = self.approve(self.body("event.test", {"destination_id": str(self.endpoint.pk)}))
-        self.assertEqual(self.post("confirm", approved).status_code, 429)
-        self.assertFalse(Event.objects.exists())
-        self.assertIsNone(SupportActionApproval.objects.get().confirmed_at)
 
     def test_privileged_support_actions_do_not_bypass_mfa(self):
         _, token = ControlToken.issue(

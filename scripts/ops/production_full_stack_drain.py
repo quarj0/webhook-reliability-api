@@ -8,7 +8,7 @@ import re
 import time
 
 CONTAINER = re.compile(r"[0-9a-f]{64}")
-ROLES = frozenset({"worker", "beat", "delivery-recovery"})
+ROLES = frozenset({"worker", "beat"})
 
 
 def require(condition, message):

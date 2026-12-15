@@ -82,7 +82,7 @@ test("multi-destination API is documented with truthful event metering", async (
     page.getByText("Send to multiple destinations (optional)"),
   ).toBeVisible();
   await expect(page.locator("#guide-send-fanout")).toContainText(
-    "/api/v1/events/fanout/",
+    "/api/v2/events/fanout/",
   );
   await expect(page.locator("#guide-send-fanout")).toContainText(
     "Idempotency-Key",
@@ -142,13 +142,13 @@ test("production integration cards point to the documented API operations", asyn
   await page.goto("/integrations");
   const routing = page.getByRole("region", { name: "Routing and delivery formats" });
   for (const [heading, link, operation] of [
-    ["Atomic outbound fan-out", /Fan-out API/, "endpoint-post-api-v1-events-fanout"],
+    ["Atomic outbound fan-out", /Fan-out API/, "endpoint-post-api-v2-events-fanout"],
     ["Destination authentication", /Inspect delivery settings/, "endpoint-get-api-v1-destinations-id-delivery"],
   ] as const) {
     await expect(routing.getByRole("heading", { name: heading })).toBeVisible();
     await expect(routing.getByRole("link", { name: link })).toHaveAttribute("href", "/docs/reference#" + operation);
   }
   await page.goto("/docs/reference");
-  await expect(page.locator("#endpoint-post-api-v1-events-fanout")).toHaveCount(1);
+  await expect(page.locator("#endpoint-post-api-v2-events-fanout")).toHaveCount(1);
   await expect(page.locator("#endpoint-get-api-v1-destinations-id-delivery")).toHaveCount(1);
 });

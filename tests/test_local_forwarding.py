@@ -1,9 +1,6 @@
 """Preview security, verified ingress, bounded delivery, and production isolation."""
 
-import hashlib
-import hmac
 import json
-import time
 import uuid
 from datetime import timedelta
 from unittest.mock import patch
@@ -67,20 +64,13 @@ class LocalForwardingTests(APITestCase):
     def poll(self, session):
         return self.post(session, "poll", wait_seconds=0)
 
-    def ingest(self, number=1, *, valid=True, extra="", source=None):
-        source = source or self.source
-        raw = json.dumps({"id": str(number), "type": "test.created", "data": extra}).encode()
-        timestamp = str(int(time.time()))
-        signature = hmac.new(
-            source.get_signing_secret().encode(), timestamp.encode() + b"." + raw, hashlib.sha256
-        ).hexdigest()
-        return self.client.post(
-            f"/ingest/v1/{source.pk}/",
-            raw,
-            content_type="application/json",
-            HTTP_X_WEBHOOK_TIMESTAMP=timestamp,
-            HTTP_X_WEBHOOK_SIGNATURE="sha256=" + (signature if valid else "invalid"),
-        )
+    def ingest(self, number=1, *, extra="", source=None):
+        from rest_framework.response import Response
+
+        from tests.preview_fixture import enqueue_preview
+
+        message = enqueue_preview(source or self.source, number, extra)
+        return Response({"id": str(message.pk)})
 
     def test_success_only_new_verified_events_and_idempotent_ack(self):
         self.assertEqual(self.ingest(0).status_code, 200)
@@ -100,9 +90,9 @@ class LocalForwardingTests(APITestCase):
         self.assertEqual(self.ingest(0).status_code, 200)  # old replay never reaches preview
         self.assertEqual(LocalForwardingDelivery.objects.count(), 1)
 
-    def test_invalid_signature_never_enters_queue(self):
+    def test_retired_ingress_cannot_enqueue_a_preview(self):
         session = self.start()
-        self.assertEqual(self.ingest(valid=False).status_code, 401)
+        self.assertEqual(self.client.post(f"/ingest/v1/{self.source.pk}/").status_code, 404)
         self.assertEqual(self.poll(session).data["events"], [])
         self.assertFalse(UsageMonthly.objects.exists())
 
@@ -111,7 +101,7 @@ class LocalForwardingTests(APITestCase):
         self.ingest()
         self.ingest()
         self.assertEqual(LocalForwardingDelivery.objects.count(), 1)
-        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
+        self.assertFalse(UsageMonthly.objects.exists())
 
     def test_reconnect_reoffers_unacknowledged_stable_id(self):
         session = self.start()
@@ -208,7 +198,7 @@ class LocalForwardingTests(APITestCase):
         self.ingest()
         call_command("prune_local_sessions", verbosity=0)
         self.assertFalse(LocalForwardingSession.objects.exists())
-        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
+        self.assertFalse(UsageMonthly.objects.exists())
 
     def test_automatic_cleanup_preserves_active_session_and_ingress(self):
         expired, active = self.start(), self.start()
@@ -221,7 +211,7 @@ class LocalForwardingTests(APITestCase):
         self.assertTrue(LocalForwardingSession.objects.filter(pk=active).exists())
         self.assertEqual(LocalForwardingDelivery.objects.count(), 1)
         self.assertEqual(len(self.poll(active).data["events"]), 1)
-        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
+        self.assertFalse(UsageMonthly.objects.exists())
         self.assertEqual(prune_local_forwarding_sessions(), 0)
 
     def test_automatic_cleanup_is_disabled_when_either_flag_is_off(self):
@@ -264,7 +254,7 @@ class LocalForwardingTests(APITestCase):
                 received.add(event_id)
                 self.assertEqual(self.post(session, f"events/{event_id}/ack").status_code, 200)
         self.assertEqual(len(received), 24)
-        self.assertEqual(UsageMonthly.objects.get().events_ingested, 24)
+        self.assertFalse(UsageMonthly.objects.exists())
 
     def test_overflow_stops_preview_without_touching_delivery_or_usage(self):
         session = self.start()
@@ -274,14 +264,14 @@ class LocalForwardingTests(APITestCase):
         self.assertEqual(self.poll(session).status_code, 410)
         self.assertEqual(LocalForwardingDelivery.objects.count(), 2)
         self.assertEqual(LocalForwardingSession.objects.get().stop_reason, "queue_full")
-        self.assertEqual(UsageMonthly.objects.get().events_ingested, 3)
+        self.assertFalse(UsageMonthly.objects.exists())
 
     def test_oversize_stops_preview_without_rejecting_ordinary_ingress(self):
         session = self.start()
         self.assertEqual(self.ingest(extra="x" * (65 * 1024)).status_code, 200)
         self.assertEqual(self.poll(session).status_code, 410)
         self.assertFalse(LocalForwardingDelivery.objects.exists())
-        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
+        self.assertFalse(UsageMonthly.objects.exists())
 
     def test_destination_delivery_and_metering_are_unchanged(self):
         endpoint = Endpoint.objects.create(
@@ -289,15 +279,9 @@ class LocalForwardingTests(APITestCase):
         )
         EventRoute.objects.create(source=self.source, endpoint=endpoint)
         self.start()
-        with patch("apps.ingress.views.deliver_event.delay") as scheduled:
-            with self.captureOnCommitCallbacks(execute=True):
-                self.assertEqual(self.ingest().status_code, 200)
-            scheduled.assert_called_once()
-        self.assertEqual(Event.objects.count(), 1)
-        self.assertEqual(Event.objects.get().endpoint_id, endpoint.pk)
-        usage = UsageMonthly.objects.get()
-        self.assertEqual(usage.events_ingested, 1)
-        self.assertEqual(usage.delivery_attempts, 0)
+        self.ingest()
+        self.assertFalse(Event.objects.exists())
+        self.assertFalse(UsageMonthly.objects.exists())
 
     def test_disabled_feature_has_no_queue_or_session_access(self):
         self.start()

@@ -11,8 +11,10 @@ test("public reference shows read-only incoming webhook operations", async ({ pa
   for (const [id, title] of [
     ["endpoint-get-api-v1-routes-id", "Read an event routing rule"],
     ["endpoint-get-api-v1-reference-bindings-id", "Read a trusted reference binding"],
-    ["endpoint-get-api-v1-inbound-events-id", "Read an incoming event"],
+    ["endpoint-get-api-v1-sources", "List connected sources"],
   ]) {
     await expect(page.locator(`details[id="${id}"] summary`).filter({ hasText: title })).toBeVisible();
   }
+  // The removed Django inbound execution history endpoint must not be advertised.
+  await expect(page.locator('details[id="endpoint-get-api-v1-inbound-events-id"]')).toHaveCount(0);
 });

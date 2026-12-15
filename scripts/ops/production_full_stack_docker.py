@@ -22,7 +22,7 @@ MAX_RESPONSE = 8 * 1024 * 1024
 ID = re.compile(r"[0-9a-f]{64}")
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
 MANAGED = "io.hookstride.full-stack-rollout"
-ROLES = frozenset({"worker", "beat", "delivery-recovery"})
+ROLES = frozenset({"worker", "beat"})
 TERM_PROBE = (
     "from pathlib import Path; "
     "fields=dict(line.split(\":\",1) for line in "

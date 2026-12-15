@@ -1,64 +1,41 @@
-"""Tenant-isolated management endpoints and public signed webhook receiver."""
+"""Tenant-scoped configuration for Go ingress."""
 
-import uuid
 
 from django.conf import settings
-from django.core.exceptions import RequestDataTooBig
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
-from rest_framework.exceptions import APIException, ValidationError
+from rest_framework.exceptions import ValidationError
 from rest_framework.generics import (
-    ListAPIView,
     ListCreateAPIView,
     RetrieveAPIView,
     RetrieveUpdateAPIView,
     RetrieveUpdateDestroyAPIView,
 )
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
 from apps.billing.reference_capacity import get_or_create_binding
-from apps.events.delivery_plane import require_django_delivery
-from apps.webhooks.intake_transaction import bounded_intake_transaction
-from apps.webhooks.models import Endpoint, Event
-from apps.webhooks.tasks import deliver_event
-from apps.webhooks.usage import consume_event_quota
+from apps.webhooks.models import Endpoint
 
 from .models import (
     EndpointDeliveryContract,
     EventRoute,
-    IncomingDelivery,
-    IncomingMessage,
-    IncomingReceipt,
-    IncomingRouteReceipt,
     IncomingSource,
     ReferenceBinding,
     new_source_secret,
 )
-from .routing import resolve_destinations
 from .serializers import (
     EndpointDeliveryContractSerializer,
-    IncomingMessageSerializer,
     IncomingSourceCreateSerializer,
     IncomingSourceSerializer,
-    IngressAcceptedSerializer,
-    IngressStatsSerializer,
     ReferenceBindingSerializer,
     RotateSigningSecretSerializer,
     RouteSerializer,
-)
-from .verification import (
-    InvalidPayload,
-    InvalidSignature,
-    parse_message,
-    verify_signature,
 )
 
 
@@ -67,31 +44,6 @@ class IngressEnabledMixin:
         if not settings.WEBHOOK_INGRESS_ENABLED:
             raise Http404("Not found.")
         return super().initial(request, *args, **kwargs)
-
-
-class FanoutLimitExceeded(APIException):
-    status_code = 422
-    default_detail = "Too many matching destinations for this source."
-    default_code = "FANOUT_LIMIT_EXCEEDED"
-
-
-class IngressIPThrottle(SimpleRateThrottle):
-    scope = "webhook_ingress_ip"
-
-    def get_cache_key(self, request, view):
-        addr = request.META.get("REMOTE_ADDR") or "unknown"
-        return self.cache_format % {"scope": self.scope, "ident": addr}
-
-
-class IngressThrottle(SimpleRateThrottle):
-    scope = "webhook_ingress"
-
-    def get_cache_key(self, request, view):
-        # Source and address combined prevent one IP from exhausting global capacity.
-        return self.cache_format % {
-            "scope": self.scope,
-            "ident": f"{view.kwargs['source_id']}:{request.META.get('REMOTE_ADDR', 'unknown')}",
-        }
 
 
 class SourceListCreateView(IngressEnabledMixin, ListCreateAPIView):
@@ -115,7 +67,15 @@ class SourceListCreateView(IngressEnabledMixin, ListCreateAPIView):
         serializer.is_valid(raise_exception=True)
         source = serializer.save()
         data = IncomingSourceSerializer(source).data
-        data["ingest_url"] = request.build_absolute_uri(f"/ingest/v1/{source.id}/")
+        if source.uses_go:
+            from apps.ingress.control_api import shopify_ingest_origin
+
+            origin = shopify_ingest_origin(source.project).removesuffix("/go")
+            data["ingest_url"] = f"{origin}/ingest/v2/{source.id}/" if origin else ""
+        else:
+            # Retain configuration access for migration, without advertising
+            # an execution endpoint that cannot accept an uncommissioned source.
+            data["ingest_url"] = ""
         if source.provider == IncomingSource.Provider.CUSTOM:
             data["signing_secret"] = source.get_signing_secret()
         return Response(data, status=status.HTTP_201_CREATED)
@@ -152,6 +112,12 @@ class SourceRotateSecretView(IngressEnabledMixin, APIView):
             raise ValidationError(
                 {"signing_secret": "Provide the new provider signing secret."}
             )
+        if source.uses_go and secret and (
+            len(secret) < 16
+            or (source.provider == IncomingSource.Provider.STRIPE
+                and not secret.startswith("whsec_"))
+        ):
+            raise ValidationError({"signing_secret": "Invalid provider signing secret."})
         source.signing_secret = secret or new_source_secret()
         source.save(update_fields=["signing_secret", "updated_at"])
         data = {"id": str(source.id), "rotated": True}
@@ -235,263 +201,6 @@ class BindingDetailView(IngressEnabledMixin, RetrieveAPIView):
         binding = self.get_object()
         binding.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-class MessageListView(IngressEnabledMixin, ListAPIView):
-    permission_classes = [IsAuthenticated]
-    serializer_class = IncomingMessageSerializer
-
-    def get_queryset(self):
-        query = IncomingMessage.objects.filter(
-            source__project=self.request.auth.project
-        )
-        raw_source = self.request.query_params.get("source")
-        if raw_source:
-            try:
-                source_id = uuid.UUID(raw_source)
-            except ValueError as exc:
-                raise ValidationError({"source": "Invalid source UUID."}) from exc
-            query = query.filter(source_id=source_id)
-        return query.prefetch_related("deliveries__event")
-
-
-class MessageDetailView(IngressEnabledMixin, RetrieveAPIView):
-    permission_classes = [IsAuthenticated]
-    serializer_class = IncomingMessageSerializer
-    lookup_field = "id"
-
-    def get_queryset(self):
-        return IncomingMessage.objects.filter(
-            source__project=self.request.auth.project
-        ).prefetch_related("deliveries__event")
-
-
-class IngressStatsView(IngressEnabledMixin, APIView):
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(responses=IngressStatsSerializer)
-    def get(self, request):
-        messages = IncomingMessage.objects.filter(source__project=request.auth.project)
-        totals = messages.aggregate(
-            received=Count("id"),
-            unrouted=Count("id", filter=Q(route_count=0)),
-        )
-        deliveries = IncomingDelivery.objects.filter(
-            message__source__project=request.auth.project
-        )
-        grouped = {
-            item["event__status"]: item["total"]
-            for item in deliveries.values("event__status").annotate(total=Count("pk"))
-        }
-        return Response(
-            {
-                "sources": IncomingSource.objects.filter(
-                    project=request.auth.project
-                ).count(),
-                "received": totals["received"],
-                "unrouted": totals["unrouted"],
-                "outbound_deliveries": sum(grouped.values()),
-                "delivery_statuses": {
-                    state: grouped.get(state, 0)
-                    for state in ("delivered", "pending", "delivering", "failed")
-                },
-            }
-        )
-
-
-class MessageRedispatchView(IngressEnabledMixin, APIView):
-    """Safely dispatch a previously ingested message after bindings/rules change."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(request=None, responses={200: IngressAcceptedSerializer})
-    def post(self, request, id):
-        with transaction.atomic():
-            message = get_object_or_404(
-                IncomingMessage.objects.select_for_update().select_related("source"),
-                id=id,
-                source__project=request.auth.project,
-            )
-            source = message.source
-            require_django_delivery(source.project_id)
-            if source.uses_go:
-                raise Http404
-            if not source.is_active:
-                return Response({"detail": "Source is disabled."}, status=409)
-            candidates = resolve_destinations(
-                source, message.event_type, message.payload, message.reference
-            )
-            if len(candidates) > settings.WEBHOOK_MAX_FANOUT:
-                raise FanoutLimitExceeded()
-            already = set(
-                IncomingRouteReceipt.objects.filter(message=message).values_list(
-                    "endpoint_id", flat=True
-                )
-            )
-            new_ids = candidates - already
-            for endpoint_id in sorted(new_ids):
-                IncomingRouteReceipt.objects.create(
-                    message=message, endpoint_id=endpoint_id
-                )
-                event = Event.objects.create(
-                    endpoint_id=endpoint_id,
-                    event_type=message.event_type,
-                    payload=message.payload,
-                    idempotency_key=f"inbound:{message.id}",
-                )
-                IncomingDelivery.objects.create(message=message, event=event)
-                transaction.on_commit(
-                    lambda event_id=str(event.id): deliver_event.delay(event_id),
-                    robust=True,
-                )
-            message.route_count += len(new_ids)
-            message.save(update_fields=["route_count"])
-            IncomingReceipt.objects.filter(
-                source=source, external_id=message.external_id
-            ).update(route_count=message.route_count)
-        return Response(
-            {
-                "id": str(message.id),
-                "event_type": message.event_type,
-                "routed": message.route_count,
-                "duplicate": len(new_ids) == 0,
-            }
-        )
-
-
-class IncomingWebhookView(IngressEnabledMixin, APIView):
-    authentication_classes = []
-    permission_classes = [AllowAny]
-    throttle_classes = [IngressThrottle, IngressIPThrottle]
-
-    @extend_schema(
-        request=OpenApiTypes.OBJECT,
-        responses={200: IngressAcceptedSerializer, 401: OpenApiTypes.OBJECT},
-        description="Signed provider webhook ingestion. Configure sources using project API keys.",
-    )
-    def post(self, request, source_id):
-        source = get_object_or_404(
-            IncomingSource.objects.select_related("project__account"),
-            id=source_id,
-            is_active=True,
-            project__is_active=True,
-            project__account__is_active=True,
-        )
-        if source.uses_go:
-            raise Http404
-        if (request.content_type or "").split(";", 1)[
-            0
-        ].strip().lower() != "application/json":
-            return Response({"detail": "JSON content type required."}, status=415)
-        try:
-            declared_size = int(request.META.get("CONTENT_LENGTH") or "0")
-        except ValueError:
-            return Response({"detail": "Invalid content length."}, status=400)
-        if declared_size > settings.WEBHOOK_MAX_PAYLOAD_BYTES:
-            return Response({"detail": "Payload too large."}, status=413)
-        try:
-            body = request.body
-        except RequestDataTooBig:
-            return Response({"detail": "Payload too large."}, status=413)
-        if len(body) > settings.WEBHOOK_MAX_PAYLOAD_BYTES:
-            return Response({"detail": "Payload too large."}, status=413)
-        try:
-            verify_signature(source, request.headers, body)
-        except InvalidSignature:
-            return Response({"detail": "Webhook signature rejected."}, status=401)
-
-        try:
-            incoming = parse_message(source, request.headers, body)
-        except InvalidPayload as exc:
-            raise ValidationError({"payload": str(exc)}) from exc
-
-        with bounded_intake_transaction():
-            require_django_delivery(source.project_id)
-            # Unique (source, provider event id) guarantees that duplicates
-            # cannot create another fan-out, even with concurrent requests.
-            # Payload-free tombstones prevent duplicate fan-out after old
-            # IncomingMessage payloads have been removed by retention cleanup.
-            receipt, first = IncomingReceipt.objects.get_or_create(
-                source=source,
-                external_id=incoming["external_id"],
-                defaults={
-                    "content_hash": incoming["content_hash"],
-                    "original_message_id": uuid.uuid4(),
-                },
-            )
-            if not first:
-                if receipt.content_hash != incoming["content_hash"]:
-                    return Response(
-                        {
-                            "detail": "The upstream event ID was reused with different content."
-                        },
-                        status=409,
-                    )
-                return Response(
-                    {
-                        "id": str(receipt.original_message_id),
-                        "event_type": incoming["event_type"],
-                        "routed": receipt.route_count,
-                        "duplicate": True,
-                    }
-                )
-            message = IncomingMessage.objects.create(
-                id=receipt.original_message_id,
-                source=source,
-                external_id=incoming["external_id"],
-                payload=incoming["payload"],
-                event_type=incoming["event_type"],
-                reference=incoming["reference"],
-                content_hash=incoming["content_hash"],
-            )
-
-            # Meter each distinct upstream event exactly once, regardless of
-            # how many destinations receive it (and also when none match).
-            consume_event_quota(source.project)
-            endpoint_ids = resolve_destinations(
-                source,
-                incoming["event_type"],
-                incoming["payload"],
-                incoming["reference"],
-            )
-            if len(endpoint_ids) > settings.WEBHOOK_MAX_FANOUT:
-                raise FanoutLimitExceeded()
-
-            # Delivery state, retries, signing, attempts, and replay remain
-            # implemented by the pre-existing project-isolated delivery engine.
-            for endpoint_id in sorted(endpoint_ids):
-                IncomingRouteReceipt.objects.create(
-                    message=message, endpoint_id=endpoint_id
-                )
-                event = Event.objects.create(
-                    endpoint_id=endpoint_id,
-                    event_type=incoming["event_type"],
-                    payload=incoming["payload"],
-                    idempotency_key=f"inbound:{message.id}",
-                )
-                IncomingDelivery.objects.create(message=message, event=event)
-                transaction.on_commit(
-                    lambda event_id=str(event.id): deliver_event.delay(event_id),
-                    robust=True,
-                )
-            message.route_count = len(endpoint_ids)
-            message.save(update_fields=["route_count"])
-            receipt.route_count = len(endpoint_ids)
-            receipt.save(update_fields=["route_count"])
-
-            from .local_forwarding import enqueue_verified_message
-
-            enqueue_verified_message(message)
-
-        return Response(
-            {
-                "id": str(message.id),
-                "event_type": message.event_type,
-                "routed": message.route_count,
-                "duplicate": False,
-            },
-            status=200,
-        )
 
 
 class EndpointDeliveryContractView(IngressEnabledMixin, APIView):

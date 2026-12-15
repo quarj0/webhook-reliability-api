@@ -35,7 +35,10 @@ def seal_managed_sources(project_id, key):
     sealed = []
     sources = IncomingSource.objects.filter(
         Q(provider=IncomingSource.Provider.SHOPIFY) |
-        Q(provider=IncomingSource.Provider.CUSTOM, go_managed=True),
+        Q(provider__in=(
+            IncomingSource.Provider.CUSTOM, IncomingSource.Provider.STRIPE,
+            IncomingSource.Provider.GITHUB, IncomingSource.Provider.PAYSTACK,
+        ), go_managed=True),
         project_id=project_id,
         is_active=True,
         routing=IncomingSource.Routing.RULES,

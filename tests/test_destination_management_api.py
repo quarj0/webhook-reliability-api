@@ -52,57 +52,6 @@ class DestinationManagementAPITests(TestCase):
         self.client = APIClient()
         self.authenticate(self.owner)
 
-    @override_settings(
-        WEBHOOK_INGRESS_ENABLED=True, GO_DELIVERY_PROJECT_ID="", GO_DASHBOARD_PROJECT_ID="",
-    )
-    def test_payload_preview_matches_renderer_without_creating_delivery(self):
-        from types import SimpleNamespace
-
-        from apps.destinations.payload_preview import PREVIEW_ID, PREVIEW_TIME
-        from apps.ingress.delivery_contracts import render_body
-
-        url = f"/control/v1/projects/{self.project.pk}/delivery-preview/"
-        sample = {
-            "payload_format": "mapped",
-            "field_map": {
-                "id": "event.id", "state": "payload.status", "fallback": {"const": "test"},
-            },
-            "event_type": "order.completed",
-            "payload": {"status": "paid", "private": "synthetic"},
-        }
-        count = Event.objects.count()
-        contracts = EndpointDeliveryContract.objects.count()
-        capability = self.client.get(url)
-        self.assertEqual(capability.status_code, 200)
-        self.assertEqual(capability.data, {"available": True})
-        result = self.client.post(url, sample, format="json")
-        self.assertEqual(result.status_code, 200, result.data)
-        event = SimpleNamespace(
-            id=PREVIEW_ID, created_at=PREVIEW_TIME,
-            event_type=sample["event_type"], payload=sample["payload"],
-        )
-        expected = render_body(event, "mapped", sample["field_map"])
-        self.assertEqual(result.data["body"].encode(), expected)
-        self.assertEqual(result.data["bytes"], len(expected))
-        self.assertNotIn("synthetic", result.data["body"])
-        self.assertEqual(Event.objects.count(), count)
-        self.assertEqual(EndpointDeliveryContract.objects.count(), contracts)
-        for invalid, status in (
-            ({**sample, "credential": "never accepted"}, 400),
-            ({**sample, "payload": {"data": "x" * 17000}}, 400),
-            ({**sample, "payload": {"data": "x" * 25000}}, 413),
-            ({**sample, "field_map": {"constructor": "payload.status"}}, 400),
-        ):
-            self.assertEqual(self.client.post(url, invalid, format="json").status_code, status)
-        foreign_url = f"/control/v1/projects/{self.foreign.pk}/delivery-preview/"
-        self.assertEqual(self.client.post(foreign_url, sample, format="json").status_code, 404)
-        self.assertEqual(self.client.get(foreign_url).status_code, 404)
-        with self.settings(GO_DELIVERY_PROJECT_ID=str(self.project.pk)):
-            self.assertEqual(self.client.post(url, sample, format="json").status_code, 404)
-            self.assertEqual(self.client.get(url).status_code, 404)
-        self.authenticate(self.viewer)
-        self.assertEqual(self.client.post(url, sample, format="json").status_code, 403)
-        self.assertEqual(self.client.get(url).status_code, 403)
 
     @override_settings(
         WEBHOOK_INGRESS_ENABLED=True,
@@ -433,7 +382,11 @@ class AtomicDestinationCreationTests(TestCase):
         }
 
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
-    def test_create_contract_and_receiver_together_without_echoing_credential(self, validate):
+    @override_settings(GO_PAYLOAD_CONTRACTS_ENABLED=True)
+    @patch("apps.destinations.capabilities.uses_go_history", return_value=True)
+    def test_create_contract_and_receiver_together_without_echoing_credential(
+        self, go_history, validate,
+    ):
         response = self.client.post(self.url, self.payload, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         endpoint = Endpoint.objects.get(project=self.project)
@@ -448,7 +401,9 @@ class AtomicDestinationCreationTests(TestCase):
         self.assertNotIn("signing_secret", self.client.get(self.url).data["results"][0])
 
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
-    def test_invalid_contract_never_creates_receiver(self, validate):
+    @override_settings(GO_PAYLOAD_CONTRACTS_ENABLED=True)
+    @patch("apps.destinations.capabilities.uses_go_history", return_value=True)
+    def test_invalid_contract_never_creates_receiver(self, go_history, validate):
         for contract in (
             {"auth_mode": "bearer"},
             {"payload_format": "mapped", "field_map": {}},
@@ -462,7 +417,9 @@ class AtomicDestinationCreationTests(TestCase):
             self.assertFalse(Endpoint.objects.filter(project=self.project).exists())
 
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
-    def test_contract_storage_failure_rolls_back_endpoint(self, validate):
+    @override_settings(GO_PAYLOAD_CONTRACTS_ENABLED=True)
+    @patch("apps.destinations.capabilities.uses_go_history", return_value=True)
+    def test_contract_storage_failure_rolls_back_endpoint(self, go_history, validate):
         with (
             patch.object(EndpointDeliveryContract, "save", side_effect=RuntimeError("fixture")),
             self.assertRaises(RuntimeError),

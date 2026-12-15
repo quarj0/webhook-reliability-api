@@ -13,7 +13,7 @@ from pathlib import Path
 
 from production_candidate_admission import IMAGE
 
-ROLES = ("worker", "delivery-recovery", "beat")
+ROLES = ("worker", "beat")
 STOP_ORDER = tuple(reversed(ROLES))
 SHA = re.compile(r"[a-f0-9]{40}")
 CONTAINER = re.compile(r"[a-f0-9]{64}")

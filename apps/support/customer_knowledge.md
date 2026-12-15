@@ -282,7 +282,7 @@ Open the project's Destinations page to add an HTTPS receiver URL and destinatio
 ## Sending events, delivery attempts and activity
 The standard outgoing API sends to one destination. To send one confirmed
 business event to several project destinations, the optional
-`POST /api/v1/events/fanout/` endpoint requires a stable Idempotency-Key,
+`POST /api/v2/events/fanout/` endpoint requires a stable Idempotency-Key,
 checks every destination, and creates independently delivered events. Use
 `deliveries` to assign each destination its own event type and payload; distinct
 destination IDs may share one URL. The original common `endpoints`,
@@ -400,7 +400,7 @@ async function sendPaid(base, authorization, endpoint, orderId) {
   headers.set('Authorization', authorization)
   headers.set('Content-Type', 'application/json')
   headers.set('Idempotency-Key', 'order-paid-' + orderId)
-  const response = await fetch(new URL('/api/v1/events/', base), {
+  const response = await fetch(new URL('/api/v2/events/', base), {
     method: 'POST',
     redirect: 'error',
     headers,

@@ -8,8 +8,6 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from apps.webhooks.delivery_recovery import RECOVERY_HEARTBEAT
-
 from .database_health import database_health
 
 
@@ -74,8 +72,6 @@ def operational_status(request):
             upstream_data["database_probe"]["checked_at"] = None
     checks = upstream_data["checks"]
     checks["delivery_pipeline"] = working
-    if settings.WEBHOOK_INDEPENDENT_RECOVERY:
-        checks["delivery_recovery"] = _fresh_heartbeat(RECOVERY_HEARTBEAT, 30)
     operational = all(checks.values())
     return JsonResponse(
         {

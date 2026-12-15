@@ -17,7 +17,7 @@ class APIOnlyRouteTests(SimpleTestCase):
             "/health/",
             "/ready/",
             "/status/",
-            "/api/v1/events/",
+            "/api/v1/endpoints/",
             "/control/v1/auth/email/start/",
             "/control/v1/projects/",
             "/billing/webhooks/paystack/",

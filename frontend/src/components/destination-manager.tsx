@@ -567,7 +567,7 @@ function DestinationTestExample({
   destinationId: string;
 }) {
   const integrationCode = [
-    "curl -X POST '" + apiOrigin + "/api/v1/events/' \\",
+    "curl -X POST '" + apiOrigin + (apiOrigin.endsWith("/go") ? "/api/v1/events/" : "/api/v2/events/") + "' \\",
     '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\',
     '  -H "Content-Type: application/json" \\',
     '  -H "Idempotency-Key: task-T-104-updated" \\',

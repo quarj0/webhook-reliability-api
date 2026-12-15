@@ -2,27 +2,16 @@ import hashlib
 import hmac
 import json
 import time
-import uuid
-from datetime import timedelta
-from unittest.mock import patch
 
-from django.core.management import call_command
 from django.test import override_settings
-from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.ingress.models import (
     EventRoute,
-    IncomingDelivery,
-    IncomingMessage,
-    IncomingReceipt,
-    IncomingRouteReceipt,
     IncomingSource,
     ReferenceBinding,
-    ReferenceRegistrationKey,
 )
-from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
-from tests.project_fixtures import grant_test_team
+from apps.webhooks.models import Account, APIKey, Endpoint, Project
 
 
 @override_settings(
@@ -122,7 +111,7 @@ class UniversalIngressAPITests(APITestCase):
         )
         self.assertEqual(created.status_code, 201, created.data)
         self.assertTrue(created.data["signing_secret"])
-        self.assertIn("/ingest/v1/", created.data["ingest_url"])
+        self.assertEqual(created.data["ingest_url"], "")
         source_id = created.data["id"]
 
         read = self.client.get(f"/api/v1/sources/{source_id}/", **self.auth)
@@ -137,6 +126,40 @@ class UniversalIngressAPITests(APITestCase):
             404,
         )
         self.assertEqual(self.client.get("/api/v1/sources/").status_code, 401)
+
+    def test_managed_provider_creation_returns_go_url(self):
+        with self.settings(
+            GO_DASHBOARD_PROJECT_ID=str(self.project.pk),
+            GO_INBOUND_ORIGIN="https://go-fixture.example.test",
+        ):
+            for provider in ("stripe", "github", "paystack"):
+                with self.subTest(provider=provider):
+                    secret = "whsec_fixture-signing-secret"
+                    response = self.client.post(
+                        "/api/v1/sources/",
+                        {
+                            "name": provider, "provider": provider,
+                            "routing": "rules", "signing_secret": secret,
+                        },
+                        format="json", **self.auth,
+                    )
+                    self.assertEqual(response.status_code, 201, response.data)
+                    source = IncomingSource.objects.get(pk=response.data["id"])
+                    self.assertTrue(source.go_managed)
+                    self.assertEqual(
+                        response.data["ingest_url"],
+                        f"https://go-fixture.example.test/ingest/v2/{source.pk}/",
+                    )
+                    self.assertNotIn("signing_secret", response.data)
+                    # Reuse the fixture's available source slot rather than
+                    # exceeding its plan cap while testing unrelated providers.
+                    disabled = self.client.patch(
+                        f"/api/v1/sources/{source.pk}/",
+                        {"is_active": False}, format="json", **self.auth,
+                    )
+                    self.assertEqual(disabled.status_code, 200, disabled.data)
+                    source.refresh_from_db()
+                    self.assertFalse(source.is_active)
 
     def test_provider_source_requires_secret_and_never_echoes_it(self):
         missing = self.client.post(
@@ -235,212 +258,14 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(binding.status_code, 400)
         self.assertEqual(ReferenceBinding.objects.count(), 0)
 
-    @patch("apps.ingress.views.deliver_event.delay")
-    def test_signed_fanout_deduplicates_and_bills_one_ingress(self, delay):
-        self.project.monthly_event_quota = 1
-        self.project.save(update_fields=["monthly_event_quota"])
-        source = self.make_source()
-        for endpoint in (self.endpoint, self.second_endpoint):
-            EventRoute.objects.create(
-                source=source, endpoint=endpoint, event_pattern="booking.*"
-            )
-        payload = {"id": "evt-1", "type": "booking.confirmed", "data": {"room": "B-5"}}
 
-        with self.captureOnCommitCallbacks(execute=True):
-            first = self.ingest(source, payload)
-        again = self.ingest(source, payload)
 
-        self.assertEqual(first.status_code, 200, first.data)
-        self.assertEqual(again.status_code, 200)
-        self.assertFalse(first.data["duplicate"])
-        self.assertTrue(again.data["duplicate"])
-        self.assertEqual(first.data["id"], again.data["id"])
-        self.assertEqual(first.data["routed"], 2)
-        self.assertEqual(Event.objects.count(), 2)
-        self.assertEqual(IncomingMessage.objects.count(), 1)
-        self.assertEqual(IncomingDelivery.objects.count(), 2)
-        self.assertEqual(
-            UsageMonthly.objects.get(project=self.project).events_ingested, 1
-        )
-        self.assertEqual(delay.call_count, 2)
-        self.assertEqual(
-            len(set(Event.objects.values_list("idempotency_key", flat=True))), 1
-        )
 
-    def test_signature_required_and_payload_tampering_rejected(self):
-        source = self.make_source()
-        raw = b'{"id":"evt-1","type":"secure.action"}'
-        no_signature = self.client.post(
-            f"/ingest/v1/{source.id}/", raw, content_type="application/json"
-        )
-        self.assertEqual(no_signature.status_code, 401)
-        auth_headers = self.sign(source, raw)
-        tampered = self.client.post(
-            f"/ingest/v1/{source.id}/",
-            b'{"id":"evt-1","type":"secure.evil"}',
-            content_type="application/json",
-            **auth_headers,
-        )
-        self.assertEqual(tampered.status_code, 401)
-        self.assertEqual(IncomingMessage.objects.count(), 0)
 
-    def test_reusing_custom_id_with_different_payload_conflicts(self):
-        source = self.make_source()
-        a = self.ingest(source, {"id": "repeat", "type": "event.a"})
-        b = self.ingest(source, {"id": "repeat", "type": "event.b"})
-        self.assertEqual(a.status_code, 200)
-        self.assertEqual(b.status_code, 409)
-        self.assertEqual(IncomingMessage.objects.count(), 1)
 
-    def test_quota_failure_rolls_back_entire_message(self):
-        self.project.monthly_event_quota = 0
-        self.project.save(update_fields=["monthly_event_quota"])
-        source = self.make_source()
-        reply = self.ingest(source, {"id": "evt-1", "type": "something"})
-        self.assertEqual(reply.status_code, 429)
-        self.assertEqual(IncomingMessage.objects.count(), 0)
 
-    def test_inactive_sources_cannot_ingest(self):
-        source = self.make_source()
-        source.is_active = False
-        source.save(update_fields=["is_active"])
-        self.assertEqual(self.ingest(source, {"type": "event"}).status_code, 404)
 
-    @override_settings(
-        HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=False,
-        WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=False,
-        WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED=False,
-        GO_DELIVERY_PROJECT_ID="",
-        GO_DASHBOARD_PROJECT_ID="",
-    )
-    def test_paid_legacy_typed_route_needs_no_pilot_or_operator_flag(self):
-        from django.core.exceptions import ValidationError
 
-        source = self.make_source()
-        rule = {
-            "mode": "all",
-            "rules": [{"path": "data.paid", "op": "eq", "value": True}],
-        }
-        with self.assertRaises(ValidationError):
-            EventRoute.objects.create(
-                source=source, endpoint=self.endpoint, event_pattern="",
-                condition_pattern="order.*", conditions=rule,
-            )
-
-        grant_test_team(self.account, self.project)
-        source.refresh_from_db()
-        EventRoute.objects.create(
-            source=source, endpoint=self.endpoint, event_pattern="",
-            condition_pattern="order.*", conditions=rule,
-        )
-        EventRoute.objects.create(
-            source=source, endpoint=self.second_endpoint, event_pattern="inventory.*",
-        )
-        matched = self.ingest(source, {
-            "id": "paid-match", "type": "order.updated", "data": {"paid": True},
-        })
-        wrong_type = self.ingest(source, {
-            "id": "paid-wrong-type", "type": "order.updated", "data": {"paid": 1},
-        })
-        basic = self.ingest(source, {"id": "basic", "type": "inventory.updated"})
-        self.assertEqual(matched.data["routed"], 1)
-        self.assertEqual(wrong_type.data["routed"], 0)
-        self.assertEqual(basic.data["routed"], 1)
-        self.assertCountEqual(
-            Event.objects.values_list("endpoint_id", flat=True),
-            [self.endpoint.pk, self.second_endpoint.pk],
-        )
-
-    def test_json_field_filter_and_wildcard_only_route_expected_receiver(self):
-        source = self.make_source()
-        EventRoute.objects.create(
-            source=source,
-            endpoint=self.endpoint,
-            event_pattern="verification.*",
-            match_path="data.result",
-            match_value="approved",
-        )
-        EventRoute.objects.create(
-            source=source,
-            endpoint=self.second_endpoint,
-            event_pattern="booking.*",
-        )
-        accepted = self.ingest(
-            source,
-            {
-                "id": "approve-1",
-                "type": "verification.completed",
-                "data": {"result": "approved"},
-            },
-        )
-        ignored = self.ingest(
-            source,
-            {
-                "id": "decline-1",
-                "type": "verification.completed",
-                "data": {"result": "declined"},
-            },
-        )
-        self.assertEqual(accepted.data["routed"], 1)
-        self.assertEqual(ignored.data["routed"], 0)
-        self.assertEqual(Event.objects.count(), 1)
-        self.assertEqual(Event.objects.first().endpoint_id, self.endpoint.id)
-
-    def test_paystack_reference_binding_ignores_untrusted_app_metadata(self):
-        source = self.make_source(provider="paystack", routing="reference")
-        ReferenceBinding.objects.create(
-            source=source, endpoint=self.endpoint, reference="VE-101"
-        )
-        paystack_payload = {
-            "event": "charge.success",
-            "data": {
-                "reference": "VE-101",
-                "metadata": {"app_id": "lodvex"},
-            },
-        }
-        received = self.ingest(source, paystack_payload)
-        unknown = self.ingest(
-            source,
-            {
-                "event": "charge.success",
-                "data": {
-                    "reference": "UNKNOWN",
-                    "metadata": {"app_id": "voteeasy"},
-                },
-            },
-        )
-        self.assertEqual(received.status_code, 200, received.data)
-        self.assertEqual(received.data["routed"], 1)
-        self.assertEqual(unknown.data["routed"], 0)
-        self.assertEqual(Event.objects.count(), 1)
-        self.assertEqual(Event.objects.first().endpoint_id, self.endpoint.id)
-
-    def test_custom_reference_field_routes_without_provider_specific_code(self):
-        source = self.make_source(provider="custom", routing="reference")
-        source.reference_path = "context.transaction_id"
-        source.save(update_fields=["reference_path"])
-        ReferenceBinding.objects.create(
-            source=source, endpoint=self.second_endpoint, reference="BOOK-2001"
-        )
-        delivered = self.ingest(
-            source,
-            {
-                "type": "booking.paid",
-                "context": {"transaction_id": "BOOK-2001"},
-            },
-        )
-        self.assertEqual(delivered.status_code, 200, delivered.data)
-        self.assertEqual(delivered.data["routed"], 1)
-        self.assertEqual(Event.objects.get().endpoint_id, self.second_endpoint.id)
-        unknown = self.ingest(
-            source,
-            {
-                "type": "booking.paid",
-                "context": {"transaction_id": "UNKNOWN"},
-                "data": {"reference": "BOOK-2001"},
-            },
-        )
-        self.assertEqual(unknown.data["routed"], 0)
 
     def test_bad_reference_field_selector_rejected(self):
         created = self.client.post(
@@ -457,182 +282,10 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(created.status_code, 400)
         self.assertEqual(IncomingSource.objects.count(), 0)
 
-    def test_destination_scoped_reference_key_never_grants_project_access(self):
-        grant_test_team(self.account, self.project)
-        source = self.make_source(routing="reference")
-        created = self.client.post(
-            "/api/v1/reference-registration-keys/",
-            {
-                "source": str(source.id),
-                "endpoint": str(self.endpoint.id),
-                "name": "Voting app",
-            },
-            format="json",
-            **self.auth,
-        )
-        self.assertEqual(created.status_code, 201, created.data)
-        token = created.data["token"]
-        self.assertTrue(token.startswith("whrr_"))
-        self.assertNotIn(token, ReferenceRegistrationKey.objects.get().masked_key)
-        listed = self.client.get("/api/v1/reference-registration-keys/", **self.auth)
-        self.assertNotIn(token, str(listed.data))
-        own_only = self.client.get(
-            "/api/v1/reference-registration-keys/", **self.other_auth
-        )
-        self.assertEqual(own_only.data["results"], [])
 
-        limited = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
-        registered = self.client.post(
-            "/ingest/v1/register-reference/",
-            {"reference": "PAYMENT-A-101"},
-            format="json",
-            **limited,
-        )
-        self.assertEqual(registered.status_code, 201, registered.data)
-        self.assertEqual(
-            ReferenceBinding.objects.get(reference="PAYMENT-A-101").endpoint_id,
-            self.endpoint.id,
-        )
-        retry = self.client.post(
-            "/ingest/v1/register-reference/",
-            {"reference": "PAYMENT-A-101"},
-            format="json",
-            **limited,
-        )
-        self.assertEqual(retry.status_code, 200)
-        self.assertEqual(retry.data["id"], registered.data["id"])
 
-        rejected = self.client.post(
-            "/api/v1/routes/",
-            {"source": str(source.id), "endpoint": str(self.endpoint.id)},
-            format="json",
-            **limited,
-        )
-        self.assertEqual(rejected.status_code, 401)
 
-        other_key = self.client.post(
-            "/api/v1/reference-registration-keys/",
-            {
-                "source": str(source.id),
-                "endpoint": str(self.second_endpoint.id),
-                "name": "Marketplace app",
-            },
-            format="json",
-            **self.auth,
-        )
-        self.assertEqual(other_key.status_code, 201, other_key.data)
-        conflict = self.client.post(
-            "/ingest/v1/register-reference/",
-            {"reference": "PAYMENT-A-101"},
-            format="json",
-            HTTP_AUTHORIZATION=f"Bearer {other_key.data['token']}",
-        )
-        self.assertEqual(conflict.status_code, 409)
-        self.assertEqual(ReferenceBinding.objects.count(), 1)
 
-        revoked = self.client.post(
-            f"/api/v1/reference-registration-keys/{created.data['id']}/revoke/",
-            {},
-            format="json",
-            **self.auth,
-        )
-        self.assertEqual(revoked.status_code, 200)
-        denied = self.client.post(
-            "/ingest/v1/register-reference/",
-            {"reference": "PAYMENT-A-102"},
-            format="json",
-            **limited,
-        )
-        self.assertEqual(denied.status_code, 401)
-        self.assertFalse(
-            ReferenceBinding.objects.filter(reference="PAYMENT-A-102").exists()
-        )
-
-    def test_registration_keys_respect_tenant_and_expiry(self):
-        source = self.make_source(routing="reference")
-        other_denied = self.client.post(
-            "/api/v1/reference-registration-keys/",
-            {"source": str(source.id), "endpoint": str(self.endpoint.id), "name": "X"},
-            format="json",
-            **self.other_auth,
-        )
-        self.assertEqual(other_denied.status_code, 404)
-        created = self.client.post(
-            "/api/v1/reference-registration-keys/",
-            {"source": str(source.id), "endpoint": str(self.endpoint.id), "name": "A"},
-            format="json",
-            **self.auth,
-        )
-        self.assertEqual(created.status_code, 201)
-        registration = ReferenceRegistrationKey.objects.get()
-        registration.expires_at = timezone.now() - timedelta(seconds=1)
-        registration.save(update_fields=["expires_at"])
-        response = self.client.post(
-            "/ingest/v1/register-reference/",
-            {"reference": "EXPIRED-1"},
-            format="json",
-            HTTP_AUTHORIZATION=f"Bearer {created.data['token']}",
-        )
-        self.assertEqual(response.status_code, 401)
-
-    def test_recurring_subscription_notifications_reuse_registered_owner(self):
-        source = self.make_source(provider="custom", routing="reference")
-        source.reference_path = "data.subscription_code"
-        source.save(update_fields=["reference_path"])
-        ReferenceBinding.objects.create(
-            source=source,
-            endpoint=self.second_endpoint,
-            reference="SUB-MARKETPLACE-77",
-        )
-        for index, kind in enumerate(
-            ("subscription.renewed", "subscription.cancelled")
-        ):
-            response = self.ingest(
-                source,
-                {
-                    "id": f"evt-sub-{index}",
-                    "type": kind,
-                    "data": {"subscription_code": "SUB-MARKETPLACE-77"},
-                },
-            )
-            self.assertEqual(response.status_code, 200, response.data)
-            self.assertEqual(response.data["routed"], 1)
-        self.assertEqual(
-            list(Event.objects.values_list("endpoint_id", flat=True)),
-            [self.second_endpoint.id, self.second_endpoint.id],
-        )
-
-    def test_github_signature_header_verified(self):
-        source = self.make_source(provider="github")
-        EventRoute.objects.create(
-            source=source, endpoint=self.endpoint, event_pattern="github.event"
-        )
-        reply = self.ingest(
-            source,
-            {"ref": "refs/heads/main"},
-            HTTP_X_GITHUB_EVENT="push",
-            HTTP_X_GITHUB_DELIVERY=str(uuid.uuid4()),
-        )
-        self.assertEqual(reply.status_code, 200, reply.data)
-        self.assertEqual(reply.data["routed"], 1)
-
-    @patch("apps.ingress.verification.time.time", return_value=1000000)
-    def test_stripe_timestamp_too_old_is_rejected(self, current_time):
-        source = self.make_source(provider="stripe")
-        raw = b'{"id":"evt_1","type":"charge.succeeded"}'
-        stamp = 1000000 - 3600
-        signature = hmac.new(
-            source.get_signing_secret().encode(),
-            f"{stamp}.".encode() + raw,
-            hashlib.sha256,
-        ).hexdigest()
-        reply = self.client.post(
-            f"/ingest/v1/{source.id}/",
-            raw,
-            content_type="application/json",
-            HTTP_STRIPE_SIGNATURE=f"t={stamp},v1={signature}",
-        )
-        self.assertEqual(reply.status_code, 401)
 
     def test_malformed_routing_rules_rejected(self):
         source = self.make_source()
@@ -676,97 +329,10 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(conflicting.status_code, 409)
         self.assertEqual(ReferenceBinding.objects.count(), 1)
 
-    def test_inbound_event_history_is_tenant_isolated(self):
-        source = self.make_source()
-        self.ingest(source, {"type": "test.event", "id": "evt-1"})
-        first = IncomingMessage.objects.get()
-        own = self.client.get(f"/api/v1/inbound-events/{first.id}/", **self.auth)
-        outside = self.client.get(
-            f"/api/v1/inbound-events/{first.id}/", **self.other_auth
-        )
-        self.assertEqual(own.status_code, 200)
-        self.assertEqual(outside.status_code, 404)
-        self.assertNotIn("payload", own.data)
 
-    def test_redispatch_after_registering_reference_does_not_duplicate(self):
-        source = self.make_source(provider="paystack", routing="reference")
-        paystack_payload = {
-            "event": "charge.success",
-            "data": {"reference": "VE-NEW-99"},
-        }
-        before = self.ingest(source, paystack_payload)
-        self.assertEqual(before.status_code, 200)
-        self.assertEqual(before.data["routed"], 0)
 
-        bound = self.client.post(
-            "/api/v1/reference-bindings/",
-            {
-                "source": str(source.id),
-                "endpoint": str(self.endpoint.id),
-                "reference": "VE-NEW-99",
-            },
-            format="json",
-            **self.auth,
-        )
-        self.assertEqual(bound.status_code, 201, bound.data)
-        url = f"/api/v1/inbound-events/{before.data['id']}/redispatch/"
-        first = self.client.post(url, {}, format="json", **self.auth)
-        repeat = self.client.post(url, {}, format="json", **self.auth)
-        self.assertEqual(first.status_code, 200, first.data)
-        self.assertEqual(first.data["routed"], 1)
-        self.assertTrue(repeat.data["duplicate"])
-        self.assertEqual(Event.objects.count(), 1)
 
-    def test_go_pilot_blocks_incoming_writes_and_redispatch(self):
-        source = self.make_source()
-        existing = self.ingest(source, {"type": "pilot.event", "id": "before-go"})
-        self.assertEqual(existing.status_code, 200)
-        EventRoute.objects.create(source=source, endpoint=self.endpoint)
-        redispatch_url = f"/api/v1/inbound-events/{existing.data['id']}/redispatch/"
 
-        with override_settings(GO_DELIVERY_PROJECT_ID=str(source.project_id)):
-            incoming = self.ingest(source, {"type": "pilot.event", "id": "after-go"})
-            redispatch = self.client.post(redispatch_url, {}, format="json", **self.auth)
-
-        for response in (incoming, redispatch):
-            self.assertEqual(response.status_code, 409)
-            self.assertEqual(response.data["code"], "GO_DELIVERY_REQUIRED")
-        self.assertEqual(IncomingMessage.objects.count(), 1)
-        self.assertFalse(Event.objects.exists())
-
-    @override_settings(WEBHOOK_MAX_FANOUT=1)
-    def test_fanout_limit_failure_does_not_charge_or_store_event(self):
-        source = self.make_source()
-        for endpoint in (self.endpoint, self.second_endpoint):
-            EventRoute.objects.create(source=source, endpoint=endpoint)
-        reply = self.ingest(source, {"type": "any.event", "id": "evt-limit"})
-        self.assertEqual(reply.status_code, 422)
-        self.assertEqual(IncomingMessage.objects.count(), 0)
-        self.assertEqual(Event.objects.count(), 0)
-        self.assertEqual(UsageMonthly.objects.count(), 0)
-
-    def test_expired_inbound_payload_is_removed_after_delivery_retention(self):
-        source = self.make_source()
-        EventRoute.objects.create(source=source, endpoint=self.endpoint)
-        response = self.ingest(source, {"type": "old.event", "id": "evt-old"})
-        message = IncomingMessage.objects.get(pk=response.data["id"])
-        event = IncomingDelivery.objects.get(message=message).event
-        Event.objects.filter(pk=event.pk).update(
-            status=Event.Status.DELIVERED,
-            created_at=timezone.now() - timedelta(days=61),
-        )
-        IncomingMessage.objects.filter(pk=message.pk).update(
-            created_at=timezone.now() - timedelta(days=61)
-        )
-        call_command("prune_webhook_data", days=30)
-        call_command("prune_inbound_messages", days=30)
-        self.assertFalse(Event.objects.filter(pk=event.pk).exists())
-        self.assertFalse(IncomingMessage.objects.filter(pk=message.pk).exists())
-        self.assertEqual(IncomingReceipt.objects.count(), 1)
-        repeated = self.ingest(source, {"type": "old.event", "id": "evt-old"})
-        self.assertEqual(repeated.status_code, 200)
-        self.assertTrue(repeated.data["duplicate"])
-        self.assertEqual(Event.objects.count(), 0)
 
     def test_signing_secret_is_encrypted_and_bound_to_source_id(self):
         source = self.make_source(secret="provider-secret-only-in-runtime")
@@ -779,92 +345,8 @@ class UniversalIngressAPITests(APITestCase):
         with self.assertRaises(ValueError):
             decrypt_secret(source.signing_secret, other.id)
 
-    def test_custom_timestamp_is_required_and_old_signature_expires(self):
-        source = self.make_source()
-        raw = b'{"type":"updated"}'
-        signature = hmac.new(
-            source.get_signing_secret().encode(), raw, hashlib.sha256
-        ).hexdigest()
-        absent = self.client.post(
-            f"/ingest/v1/{source.id}/",
-            raw,
-            content_type="application/json",
-            HTTP_X_WEBHOOK_SIGNATURE=f"sha256={signature}",
-        )
-        self.assertEqual(absent.status_code, 401)
-        ts = str(int(time.time()) - 3600)
-        sig = hmac.new(
-            source.get_signing_secret().encode(),
-            ts.encode() + b"." + raw,
-            hashlib.sha256,
-        ).hexdigest()
-        stale = self.client.post(
-            f"/ingest/v1/{source.id}/",
-            raw,
-            content_type="application/json",
-            HTTP_X_WEBHOOK_TIMESTAMP=ts,
-            HTTP_X_WEBHOOK_SIGNATURE=f"sha256={sig}",
-        )
-        self.assertEqual(stale.status_code, 401)
 
-    def test_unsigned_github_event_header_cannot_change_route(self):
-        source = self.make_source(provider="github")
-        EventRoute.objects.create(
-            source=source, endpoint=self.endpoint, event_pattern="github.event"
-        )
-        raw = b'{"action":"opened","repository":{"id":123}}'
-        signed = self.sign(source, raw)
-        reply = self.client.post(
-            f"/ingest/v1/{source.id}/",
-            raw,
-            content_type="application/json",
-            HTTP_X_GITHUB_EVENT="push",
-            **signed,
-        )
-        self.assertEqual(reply.status_code, 200)
-        self.assertEqual(reply.data["event_type"], "github.event")
 
-    def test_redispatch_does_not_repeat_destinations_after_event_pruning(self):
-        source = self.make_source()
-        EventRoute.objects.create(
-            source=source, endpoint=self.endpoint, event_pattern="*"
-        )
-        EventRoute.objects.create(
-            source=source, endpoint=self.second_endpoint, event_pattern="*"
-        )
-        received = self.ingest(source, {"id": "retained-1", "type": "order.created"})
-        self.assertEqual(received.status_code, 200)
-        self.assertEqual(received.data["routed"], 2)
-        message = IncomingMessage.objects.get(pk=received.data["id"])
-        old = timezone.now() - timedelta(days=65)
-        previously_delivered = Event.objects.get(endpoint=self.endpoint)
-        still_pending = Event.objects.get(endpoint=self.second_endpoint)
-        Event.objects.filter(id=previously_delivered.id).update(
-            status=Event.Status.DELIVERED, created_at=old
-        )
-        Event.objects.filter(id=still_pending.id).update(created_at=old)
-        IncomingMessage.objects.filter(pk=message.id).update(created_at=old)
-
-        call_command("prune_webhook_data", days=30)
-        call_command("prune_inbound_messages", days=30, receipt_days=365)
-        self.assertFalse(Event.objects.filter(pk=previously_delivered.id).exists())
-        self.assertTrue(Event.objects.filter(pk=still_pending.id).exists())
-        self.assertTrue(IncomingMessage.objects.filter(pk=message.id).exists())
-        self.assertEqual(
-            IncomingRouteReceipt.objects.filter(message=message).count(), 2
-        )
-
-        retried = self.client.post(
-            f"/api/v1/inbound-events/{message.id}/redispatch/",
-            {},
-            format="json",
-            **self.auth,
-        )
-        self.assertEqual(retried.status_code, 200)
-        self.assertTrue(retried.data["duplicate"])
-        self.assertEqual(retried.data["routed"], 2)
-        self.assertEqual(Event.objects.count(), 1)
-        self.assertEqual(IncomingRouteReceipt.objects.count(), 2)
 
     def test_plaintext_with_ciphertext_prefix_is_always_encrypted(self):
         """A credential's text must never bypass encryption by spoofing its prefix."""
@@ -886,35 +368,6 @@ class UniversalIngressAPITests(APITestCase):
         self.assertNotEqual(source.signing_secret, new_secret)
         self.assertEqual(source.get_signing_secret(), new_secret)
 
-    def test_migration_restores_receipts_from_legacy_messages(self):
-        """A pre-0002 message stays idempotent after the receipt backfill."""
-        from importlib import import_module
-        from types import SimpleNamespace
-
-        from django.apps import apps
-        from django.db import connection
-
-        source = self.make_source()
-        first = self.ingest(source, {"id": "pre-migration", "type": "test.event"})
-        self.assertEqual(first.status_code, 200)
-        message = IncomingMessage.objects.get(pk=first.data["id"])
-        IncomingReceipt.objects.filter(source=source).delete()
-
-        migration = import_module(
-            "apps.ingress.migrations.0002_source_secret_ciphertext_and_receipts"
-        )
-        migration.backfill_incoming_replay_receipts(
-            apps, SimpleNamespace(connection=connection)
-        )
-        receipt = IncomingReceipt.objects.get(source=source)
-        self.assertEqual(receipt.original_message_id, message.id)
-        self.assertEqual(receipt.content_hash, message.content_hash)
-        self.assertEqual(receipt.route_count, message.route_count)
-
-        repeated = self.ingest(source, {"id": "pre-migration", "type": "test.event"})
-        self.assertEqual(repeated.status_code, 200)
-        self.assertTrue(repeated.data["duplicate"])
-        self.assertEqual(IncomingMessage.objects.filter(source=source).count(), 1)
 
     def test_custom_source_rotation_rejects_weak_caller_chosen_secret(self):
         source = self.make_source()
@@ -930,30 +383,6 @@ class UniversalIngressAPITests(APITestCase):
         source.refresh_from_db()
         self.assertEqual(source.get_signing_secret(), previous)
 
-    def test_source_secret_rotation_rejects_previous_sender_signature(self):
-        source = self.make_source()
-        previous = source.get_signing_secret()
-        reply = self.client.post(
-            f"/api/v1/sources/{source.id}/rotate-secret/",
-            {},
-            format="json",
-            **self.auth,
-        )
-        self.assertEqual(reply.status_code, 200)
-        self.assertNotEqual(reply.data["signing_secret"], previous)
-        source.refresh_from_db()
-        self.assertEqual(
-            self.ingest(source, {"id": "fresh", "type": "example"}).status_code, 200
-        )
-        raw = b'{"id":"old","type":"example"}'
-        signature = hmac.new(previous.encode(), raw, hashlib.sha256).hexdigest()
-        stale = self.client.post(
-            f"/ingest/v1/{source.id}/",
-            raw,
-            content_type="application/json",
-            HTTP_X_WEBHOOK_SIGNATURE=f"sha256={signature}",
-        )
-        self.assertEqual(stale.status_code, 401)
 
     def test_route_registration_accepts_default_wildcard(self):
         source = self.make_source()
@@ -966,65 +395,8 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(created.status_code, 201, created.data)
         self.assertEqual(created.data["event_pattern"], "*")
 
-    def test_unsigned_delivery_id_header_cannot_bypass_custom_dedup(self):
-        source = self.make_source()
-        raw = b'{"type":"no.id"}'
-        signed = self.sign(source, raw)
-        first = self.client.post(
-            f"/ingest/v1/{source.id}/",
-            raw,
-            content_type="application/json",
-            HTTP_X_WEBHOOK_ID="header-1",
-            **signed,
-        )
-        replay = self.client.post(
-            f"/ingest/v1/{source.id}/",
-            raw,
-            content_type="application/json",
-            HTTP_X_WEBHOOK_ID="header-2",
-            **signed,
-        )
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(replay.status_code, 200)
-        self.assertTrue(replay.data["duplicate"])
-        self.assertEqual(IncomingMessage.objects.count(), 1)
 
-    def test_unsigned_github_delivery_header_cannot_bypass_dedup(self):
-        source = self.make_source(provider="github")
-        raw = b'{"ref":"refs/heads/main"}'
-        signed = self.sign(source, raw)
-        a = self.client.post(
-            f"/ingest/v1/{source.id}/",
-            raw,
-            content_type="application/json",
-            HTTP_X_GITHUB_EVENT="push",
-            HTTP_X_GITHUB_DELIVERY="one",
-            **signed,
-        )
-        b = self.client.post(
-            f"/ingest/v1/{source.id}/",
-            raw,
-            content_type="application/json",
-            HTTP_X_GITHUB_EVENT="push",
-            HTTP_X_GITHUB_DELIVERY="two",
-            **signed,
-        )
-        self.assertEqual(a.status_code, 200)
-        self.assertTrue(b.data["duplicate"])
-        self.assertEqual(IncomingMessage.objects.count(), 1)
 
-    def test_stats_are_scoped_to_project_and_count_unrouted(self):
-        source = self.make_source()
-        self.ingest(source, {"id": "abc", "type": "ignored"})
-        own = self.client.get("/api/v1/ingress-stats/", **self.auth)
-        other = self.client.get("/api/v1/ingress-stats/", **self.other_auth)
-        self.assertEqual(own.status_code, 200)
-        self.assertEqual(own.data["sources"], 1)
-        self.assertEqual(own.data["received"], 1)
-        self.assertEqual(own.data["unrouted"], 1)
-        self.assertEqual(own.data["outbound_deliveries"], 0)
-        self.assertEqual(other.status_code, 200)
-        self.assertEqual(other.data["received"], 0)
 
 
 @override_settings(WEBHOOK_INGRESS_ENABLED=False)

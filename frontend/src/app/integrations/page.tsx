@@ -172,7 +172,7 @@ export default function IntegrationsPage() {
                   for several destinations, or set a different event type and
                   payload for each. Hookstride tracks each delivery separately.
                 </p>
-                <Link href="/docs/reference#endpoint-post-api-v1-events-fanout">
+                <Link href="/docs/reference#endpoint-post-api-v2-events-fanout">
                   Fan-out API →
                 </Link>
               </div>

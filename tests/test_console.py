@@ -15,7 +15,7 @@ from apps.controlplane.models import (
     EmailChallenge,
     ProjectSubscription,
 )
-from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
+from apps.webhooks.models import Account, APIKey, Endpoint, Project
 
 User = get_user_model()
 
@@ -236,41 +236,6 @@ class ConsoleOnboardingTests(TestCase):
         self.assertNotContains(follow_up, "Your API key")
         self.assertContains(follow_up, key.masked_key)
 
-    @patch("apps.webhooks.serializers.validate_public_webhook_url")
-    def test_create_endpoint_and_deliver_test_event(self, validate_url):
-        self.register()
-        project = Project.objects.get()
-        response = self.client.post(
-            reverse("console-create-endpoint"),
-            {
-                "project_id": str(project.id),
-                "name": "Production receiver",
-                "url": "https://receiver.example/webhooks",
-            },
-        )
-        self.assertEqual(response.status_code, 200)
-        endpoint = Endpoint.objects.get()
-        self.assertEqual(endpoint.project_id, project.id)
-        self.assertContains(response, endpoint.signing_secret)
-        validate_url.assert_called_once()
-        self.assertNotContains(
-            self.client.get(reverse("console")), endpoint.signing_secret
-        )
-
-        with (
-            patch("apps.controlplane.dashboard.deliver_event.delay") as deliver,
-            self.captureOnCommitCallbacks(execute=True),
-        ):
-            response = self.client.post(
-                reverse("console-send-test"),
-                {"project_id": str(project.id), "endpoint_id": str(endpoint.id)},
-            )
-        self.assertEqual(response.status_code, 302)
-        event = Event.objects.get()
-        self.assertEqual(event.event_type, "webhook.test")
-        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
-        deliver.assert_called_once_with(str(event.id))
-        self.assertContains(self.client.get(reverse("console")), "webhook.test")
 
     def test_invalid_project_ids_return_not_found(self):
         self.register()
@@ -347,29 +312,6 @@ class ConsoleOnboardingTests(TestCase):
             403,
         )
 
-    def test_cross_project_endpoint_cannot_be_used_for_test_delivery(self):
-        self.register()
-        project = Project.objects.get()
-        endpoint = Endpoint.objects.create(
-            project=project,
-            name="Protected",
-            url="https://receiver.example/webhook",
-        )
-        self.client.post(reverse("console-logout"))
-        other = User.objects.create_user(
-            username="other@example.com",
-            email="other@example.com",
-            password=None,
-        )
-        self.client.force_login(other)
-        self.assertEqual(
-            self.client.post(
-                reverse("console-send-test"),
-                {"project_id": str(project.id), "endpoint_id": str(endpoint.id)},
-            ).status_code,
-            404,
-        )
-        self.assertEqual(Event.objects.count(), 0)
 
     def test_csrf_protects_credentials(self):
         client = Client(enforce_csrf_checks=True)

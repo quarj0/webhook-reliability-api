@@ -13,7 +13,6 @@ from apps.operator_dashboard.views import overview as operator_overview
 from .control_urls import control_urlpatterns
 from .docs import documentation
 from .health import health, operational_status, readiness
-from .legacy_webhook_urls import legacy_webhook_urlpatterns
 from .public_pages import contact, home, how_it_works, privacy, support, terms
 
 urlpatterns = [
@@ -115,7 +114,6 @@ urlpatterns = [
         dashboard.configure_destination_delivery,
         name="console-destination-delivery",
     ),
-    path("app/events/test/", dashboard.send_test_event, name="console-send-test"),
     path(
         "app/sources/create/",
         dashboard.create_incoming_source,
@@ -174,7 +172,7 @@ urlpatterns = [
     path(
         "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
     ),
-    *legacy_webhook_urlpatterns(),
+    path("api/v1/", include("apps.webhooks.urls")),
     *control_urlpatterns(),
     path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]

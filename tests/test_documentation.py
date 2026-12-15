@@ -47,7 +47,7 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "/app/register/")
         self.assertContains(response, "Account API (advanced)")
         self.assertContains(response, "Webhook API")
-        self.assertContains(response, 'id="post-api-v1-events"')
+        self.assertContains(response, 'id="post-api-v2-events"')
         self.assertContains(response, "Idempotency-Key")
         self.assertContains(response, "JavaScript")
         self.assertContains(response, "Python")

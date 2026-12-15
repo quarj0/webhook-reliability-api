@@ -162,8 +162,6 @@ MIDDLEWARE = [
 # Temporary compatibility for existing clients during the control v2 rollout.
 # Disable at deployment startup after the dashboard and CLI have migrated.
 CONTROL_V1_COMPAT_ENABLED = env_bool("HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED", True)
-# Retire legacy public execution only after the Go cutover and drain are verified.
-LEGACY_WEBHOOK_API_ENABLED = env_bool("HOOKSTRIDE_LEGACY_WEBHOOK_API_ENABLED", True)
 
 ROOT_URLCONF = (
     "config.api_urls" if env_bool("HOOKSTRIDE_API_DEV", False) else "config.urls"
@@ -271,14 +269,6 @@ else:
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
             "LOCATION": "webhook-reliability-api",
         }
-    }
-
-# A stalled Redis connection must not stop the independent recovery loop.
-CACHES["delivery_recovery"] = dict(CACHES["default"])
-if CACHE_URL:
-    CACHES["delivery_recovery"]["OPTIONS"] = {
-        "socket_connect_timeout": 3,
-        "socket_timeout": 3,
     }
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -391,27 +381,13 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = env_optional_int(
     "CELERY_WORKER_PREFETCH_MULTIPLIER", 1
 )
 
-WEBHOOK_MAX_ATTEMPTS = env_optional_int("WEBHOOK_MAX_ATTEMPTS", 6)
-WEBHOOK_REQUEST_TIMEOUT_SECONDS = env_optional_float(
-    "WEBHOOK_REQUEST_TIMEOUT_SECONDS", 10.0
-)
-WEBHOOK_DELIVERY_LEASE_SECONDS = env_optional_int("WEBHOOK_DELIVERY_LEASE_SECONDS", 60)
 WEBHOOK_MAX_PAYLOAD_BYTES = env_optional_int("WEBHOOK_MAX_PAYLOAD_BYTES", 256 * 1024)
-WEBHOOK_MAX_RESPONSE_BODY_BYTES = env_optional_int(
-    "WEBHOOK_MAX_RESPONSE_BODY_BYTES", 4096
-)
 WEBHOOK_EVENT_RETENTION_DAYS = env_optional_int("WEBHOOK_EVENT_RETENTION_DAYS", 30)
 WEBHOOK_FREE_LOG_RETENTION_DAYS = env_optional_int("WEBHOOK_FREE_LOG_RETENTION_DAYS", 7)
 WEBHOOK_TEAM_LOG_RETENTION_DAYS = env_optional_int("WEBHOOK_TEAM_LOG_RETENTION_DAYS", 90)
 WEBHOOK_OUTBOUND_RECEIPT_RETENTION_DAYS = env_optional_int(
     "WEBHOOK_OUTBOUND_RECEIPT_RETENTION_DAYS", 365
 )
-WEBHOOK_RECONCILE_INTERVAL_SECONDS = env_optional_int(
-    "WEBHOOK_RECONCILE_INTERVAL_SECONDS", 60
-)
-WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 500)
-WEBHOOK_INDEPENDENT_RECOVERY = env_optional_bool("WEBHOOK_INDEPENDENT_RECOVERY", False)
-WEBHOOK_RECOVERY_POLL_SECONDS = env_optional_int("WEBHOOK_RECOVERY_POLL_SECONDS", 5)
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
@@ -503,29 +479,11 @@ RAPIDAPI_PLAN_EVENT_QUOTAS = {
     "CUSTOM": env_optional_int("RAPIDAPI_CUSTOM_EVENT_QUOTA", None),
 }
 
-if WEBHOOK_MAX_ATTEMPTS < 1:
-    raise ImproperlyConfigured("WEBHOOK_MAX_ATTEMPTS must be at least 1.")
-if WEBHOOK_REQUEST_TIMEOUT_SECONDS <= 0:
-    raise ImproperlyConfigured(
-        "WEBHOOK_REQUEST_TIMEOUT_SECONDS must be greater than 0."
-    )
-if WEBHOOK_DELIVERY_LEASE_SECONDS < 1:
-    raise ImproperlyConfigured("WEBHOOK_DELIVERY_LEASE_SECONDS must be at least 1.")
 if WEBHOOK_MAX_PAYLOAD_BYTES < 1:
     raise ImproperlyConfigured("WEBHOOK_MAX_PAYLOAD_BYTES must be at least 1.")
-if WEBHOOK_MAX_RESPONSE_BODY_BYTES < 0:
-    raise ImproperlyConfigured("WEBHOOK_MAX_RESPONSE_BODY_BYTES cannot be negative.")
 if min(WEBHOOK_FREE_LOG_RETENTION_DAYS, WEBHOOK_EVENT_RETENTION_DAYS,
        WEBHOOK_TEAM_LOG_RETENTION_DAYS, WEBHOOK_OUTBOUND_RECEIPT_RETENTION_DAYS) < 1:
     raise ImproperlyConfigured("Webhook retention windows must be at least one day.")
-if WEBHOOK_RECONCILE_INTERVAL_SECONDS < 10:
-    raise ImproperlyConfigured(
-        "WEBHOOK_RECONCILE_INTERVAL_SECONDS must be at least 10."
-    )
-if not 1 <= WEBHOOK_RECOVERY_POLL_SECONDS <= 10:
-    raise ImproperlyConfigured("WEBHOOK_RECOVERY_POLL_SECONDS must be between 1 and 10.")
-if WEBHOOK_RECONCILE_BATCH_SIZE < 1:
-    raise ImproperlyConfigured("WEBHOOK_RECONCILE_BATCH_SIZE must be at least 1.")
 if CELERY_WORKER_PREFETCH_MULTIPLIER < 1:
     raise ImproperlyConfigured("CELERY_WORKER_PREFETCH_MULTIPLIER must be at least 1.")
 if CONTROL_TOKEN_TTL_HOURS < 1:
@@ -553,7 +511,6 @@ WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
 WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = env_optional_bool(
     "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED", False,
 )
-WEBHOOK_MAX_FANOUT = env_optional_int("WEBHOOK_MAX_FANOUT", 25)
 WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
     "WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS", 365
 )
@@ -594,8 +551,6 @@ if (
     raise ImproperlyConfigured(
         "Receipt retention must exceed outbound event/payload retention."
     )
-if not 1 <= WEBHOOK_MAX_FANOUT <= 100:
-    raise ImproperlyConfigured("WEBHOOK_MAX_FANOUT must be between 1 and 100.")
 
 WEBHOOK_DATABASE_IDLE_MODE = env_optional_bool("WEBHOOK_DATABASE_IDLE_MODE", False)
 WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS = env_optional_int(
@@ -607,18 +562,10 @@ if WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS not in {1800, 3600, 7200, 21600, 4320
         "21600, 43200 or 86400."
     )
 # Align frequent database maintenance to the same windows so idle serverless
-# compute can suspend between them. Immediate event publication/retries stay on.
+# compute can suspend between them. Go schedules webhook delivery independently.
 _database_maintenance_schedule = crontab(minute="*/30")
 
 CELERY_BEAT_SCHEDULE = {
-    "reconcile-webhook-delivery-queue": {
-        "task": "apps.webhooks.tasks.reconcile_delivery_queue",
-        "schedule": (
-            _database_maintenance_schedule
-            if WEBHOOK_DATABASE_IDLE_MODE
-            else WEBHOOK_RECONCILE_INTERVAL_SECONDS
-        ),
-    },
     "verify-delivery-worker-heartbeat": {
         "task": "apps.webhooks.tasks.record_worker_heartbeat",
         "schedule": 60.0,

@@ -82,7 +82,7 @@ test.describe("deployed billing, destination, ingress and activity security", ()
     request,
   }) => {
     const sourceId = randomUUID();
-    const response = await request.post(api + "/ingest/v1/" + sourceId + "/", {
+    const response = await request.post(api + "/ingest/v2/" + sourceId + "/", {
       headers: { "Content-Type": "application/json" },
       data: { id: randomUUID(), type: "qa.missing_source" },
       timeout: 25_000,

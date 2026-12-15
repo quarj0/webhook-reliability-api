@@ -62,7 +62,4 @@ test("definitive replay rejection retains quota feedback but transport failures 
   }
   assert.match(replayRejection(403, null), /Replay rejected/);
   for (const status of [200, 408, 500, 502, 503, 504]) assert.equal(replayRejection(status, { detail: "unknown" }), null);
-  const form = readFileSync(new URL("../../src/components/replay-button.tsx", import.meta.url), "utf8");
-  assert.match(form, /replayRejection\(response.status, data\)/);
-  assert.match(form, /toast.error\(rejection\);\s*return;/);
 });

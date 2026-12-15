@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -637,23 +638,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const testDestination = page.getByRole("region", {
     name: "Test destination",
   });
-  await testDestination
-    .getByRole("button", { name: "Send signed test" })
-    .click();
-  await expect(testDestination.getByRole("status")).toContainText(
-    "Test accepted for delivery.",
-  );
-  await expect(
-    testDestination.getByRole("link", { name: "View the delivery result" }),
-  ).toHaveAttribute("href", /\/events\/[a-f0-9-]{36}$/);
-  const testStatusRoute = "**/api/projects/" + projectId + "/events/*";
-  await page.route(testStatusRoute, (route) =>
-    route.fulfill({ json: { status: "delivered" } }),
-  );
-  await expect(testDestination.getByRole("status")).toContainText(
-    "Receiver accepted the signed test.",
-  );
-  await page.unroute(testStatusRoute);
+  // This SQLite control-plane fixture deliberately has no Go worker. Verify
+  // the real authorized handoff, not a fabricated Django delivery acceptance.
+  const [testHandoff] = await Promise.all([
+    page.waitForResponse(response =>
+      response.url().endsWith("/api/support/project-actions/preview") &&
+      response.request().method() === "POST"),
+    testDestination.getByRole("button", { name: "Send signed test" }).click(),
+  ]);
+  expect(testHandoff.status()).toBe(409);
+  expect(await testHandoff.json()).toMatchObject({ code: "GO_DELIVERY_REQUIRED" });
+  await expect(testDestination.getByLabel("Project delivery API key")).toBeVisible();
+  await expect(testDestination.getByRole("link", { name: "View the delivery result" })).toHaveCount(0);
   await testDestination.getByRole("button", { name: "Done" }).click();
   // Verify durable backend persistence after a full page reload.
   await projectNavigation.getByRole("link", { name: "Destinations", exact: true }).click();
@@ -855,7 +851,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await connectionSecret.getByRole("button", { name: "Done" }).click();
   const wizardTest = page.getByRole("region", { name: "Confirm a real delivery" });
   await expect(wizardTest.getByLabel("Incoming HTTPS URL value"))
-    .toContainText("/ingest/v1/" + createdSource.id + "/");
+    .toContainText("/ingest/v2/" + createdSource.id + "/");
   let fixtureDelivered = false;
   await page.route(activityRoute, (route) => {
     const query = new URL(route.request().url()).searchParams;
@@ -901,7 +897,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ];
   const addRoute = routing.getByRole("button", { name: "Add event route" });
   await expect(idValue).toHaveText(createdSource.id!);
-  await expect(urlValue).toContainText("/ingest/v1/" + createdSource.id + "/");
+  await expect(urlValue).toContainText("/ingest/v2/" + createdSource.id + "/");
   const expectedIngest = (await urlValue.textContent())?.trim();
   await expect(testStep.getByText("Source ID:", { exact: true })).toBeVisible();
   await expect(testStep.getByText("Incoming HTTPS URL:", { exact: true })).toBeVisible();
@@ -952,7 +948,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await connectionRows.getByRole("link", { name: "CI inbound", exact: true }).click();
   await expect(page.getByRole("heading", { name: "CI inbound", exact: true })).toBeVisible();
   await expect(page.getByLabel("Incoming webhook URL"))
-    .toContainText("/ingest/v1/" + createdSource.id + "/");
+    .toContainText("/ingest/v2/" + createdSource.id + "/");
   await projectNavigation.getByRole("link", { name: "Issues", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Period" })).toBeVisible();
@@ -1175,7 +1171,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   // Exact allowance facts and confirmed Support actions use the real backend.
   await supportQuestion.fill("How many event units remain?");
   await page.getByRole("button", { name: "Send question" }).click();
-  await expect(supportPanel).toContainText("999 event units remaining", {
+  await expect(supportPanel).toContainText("1,000 event units remaining", {
     timeout: 15_000,
   });
   await page
@@ -1185,16 +1181,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     name: "More confirmed actions",
   });
   await expect(userActions).toBeVisible();
-  await userActions
-    .getByLabel("Action", { exact: true })
-    .selectOption("event.test");
-  await userActions
-    .getByLabel("Destination", { exact: true })
-    .selectOption(createdDestination.destination!.id!);
-  await userActions.getByRole("button", { name: "Review this action" }).click();
-  await expect(
-    userActions.getByRole("button", { name: "Confirm this action" }),
-  ).toBeVisible();
+  await expect(userActions.locator('option[value="event.test"], option[value="event.replay"]')).toHaveCount(0);
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(
@@ -1203,22 +1190,17 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
       ),
     ).toBeLessThanOrEqual(3);
   }
-  await userActions
-    .getByRole("button", { name: "Confirm this action" })
-    .click();
-  await expect(
-    userActions.getByText(
-      "Event accepted for delivery. Check Activity for the result.",
-      { exact: true },
-    ),
-  ).toBeVisible();
-  await expect(supportPanel).toContainText("998 of 1000 events remaining");
   await page
     .getByRole("button", { name: "Back to chat", exact: false })
     .click();
   await page.setViewportSize({ width: 1440, height: 1000 });
 
-  // Inspect the accepted event without losing the delivery-list route.
+  // The Go handoff consumed no quota. Seed a separate historical record in
+  // the disposable database to exercise real inspector reads without legacy intake.
+  await expect(supportPanel).toContainText("0 events accepted this month");
+  execFileSync("uv", ["run", "python", "tests/e2e_history_fixture.py", projectId,
+    createdDestination.destination!.id!], { cwd: "..", stdio: "pipe" });
+  // Inspect historical delivery data without losing the delivery-list route.
   await page.goto("/dashboard/projects/" + projectId + "/events");
   const listUrl = page.url();
   const detail = page

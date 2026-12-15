@@ -2,7 +2,6 @@
 
 import json
 from datetime import timedelta
-from unittest.mock import Mock, patch
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
@@ -23,13 +22,11 @@ from apps.webhooks.log_redaction import (
 )
 from apps.webhooks.models import (
     Account,
-    APIKey,
     DeliveryAttempt,
     Endpoint,
     Event,
     Project,
 )
-from apps.webhooks.tasks import deliver_event
 
 urlpatterns = [path("admin/", admin.site.urls)]
 
@@ -330,70 +327,3 @@ class SecureActivityAPITests(TestCase):
             response.status_code, 200, getattr(response, "data", response.content[:500])
         )
         self.assertIn(b"'=HYPERLINK", response.content)
-
-    @patch("apps.webhooks.views.deliver_event.delay")
-    def test_api_key_attribution_is_masked_and_stored_without_credential(self, delay):
-        key, raw = APIKey.issue(project=self.project, name="Integration")
-        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + raw)
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(
-                "/api/v1/events/",
-                {
-                    "endpoint": str(self.endpoint.pk),
-                    "event_type": "test.sent",
-                    "payload": {"foo": "bar"},
-                },
-                format="json",
-                HTTP_USER_AGENT="worker/2.0",
-            )
-        self.assertEqual(response.status_code, 201, response.data)
-        event = Event.objects.get(id=response.data["id"])
-        self.assertEqual(event.api_key_name, "Integration")
-        self.assertEqual(event.api_key_prefix, key.prefix)
-        self.assertEqual(event.client_user_agent, "worker/2.0")
-        self.assertNotIn(raw, str(event.__dict__))
-        delay.assert_called_once()
-
-
-class SecureDeliveryPersistenceTests(TestCase):
-    @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.stream_delivery")
-    def test_worker_persists_redacted_wire_diagnostics(self, stream, validate):
-        account = Account.objects.create(name="Worker", slug="activity-worker")
-        project = Project.objects.create(account=account, name="Test", slug="test")
-        endpoint = Endpoint.objects.create(
-            project=project,
-            name="Receiver",
-            url="https://example.com/webhook?authorization=TOPSECRET",
-        )
-        event = Event.objects.create(
-            endpoint=endpoint,
-            event_type="payment.succeeded",
-            payload={"payment_id": "123", "password": "TOPSECRET"},
-        )
-        response = Mock(
-            status_code=200,
-            headers={"Content-Type": "application/json", "Set-Cookie": "TOPSECRET"},
-        )
-        response.iter_bytes.return_value = [b'{"ok":true,"token":"TOPSECRET"}']
-        stream.return_value.__enter__.return_value = response
-        deliver_event.run(str(event.pk))
-        attempt = DeliveryAttempt.objects.get(event=event)
-        self.assertEqual(attempt.request_method, "POST")
-        self.assertEqual(attempt.response_headers["Set-Cookie"], REDACTED)
-        self.assertEqual(attempt.request_headers["X-Webhook-Signature"], REDACTED)
-        self.assertEqual(json.loads(attempt.request_body)["data"]["password"], REDACTED)
-        self.assertEqual(json.loads(attempt.response_body)["token"], REDACTED)
-        self.assertNotIn(
-            "TOPSECRET",
-            str(
-                {
-                    "url": attempt.request_url,
-                    "request_headers": attempt.request_headers,
-                    "response_headers": attempt.response_headers,
-                    "request_body": attempt.request_body,
-                    "response_body": attempt.response_body,
-                    "error": attempt.error,
-                }
-            ),
-        )

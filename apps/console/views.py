@@ -22,7 +22,6 @@ from apps.console.destinations import (
 )
 from apps.console.events import (
     event_details,
-    send_test_event,
 )
 from apps.console.ingress import (
     configure_incoming_source_secret,
@@ -39,7 +38,6 @@ from apps.console.keys import (
     rotate_key,
 )
 from apps.console.projects import create_project, delete_project
-from apps.webhooks.tasks import deliver_event
 
 __all__ = [
     "_projects",
@@ -57,7 +55,6 @@ __all__ = [
     "update_endpoint",
     "set_endpoint_status",
     "delete_endpoint",
-    "send_test_event",
     "revoke_key",
     "rotate_key",
     "delete_key",
@@ -72,5 +69,4 @@ __all__ = [
     "configure_destination_delivery",
     "KEY_EXPIRY_DAYS",
     "SELECTED_PROJECT_SESSION_KEY",
-    "deliver_event",
 ]

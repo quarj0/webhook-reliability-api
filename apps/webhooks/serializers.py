@@ -9,7 +9,6 @@ from apps.billing.destination_capacity import lock_destination_capacity, require
 from .allowances import usage_snapshot
 from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value
 from .models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
-from .payloads import validate_event_payload, validate_event_type
 from .security import validate_public_webhook_url
 from .usage import workspace_monthly_used
 
@@ -394,41 +393,6 @@ class SafeEventDetailSerializer(SafeEventListSerializer):
             "received_at": message.created_at,
             "route_count": message.route_count,
         }
-
-
-class EventCreateSerializer(serializers.ModelSerializer):
-    event_type = serializers.CharField(max_length=160, validators=[validate_event_type])
-    endpoint = serializers.PrimaryKeyRelatedField(
-        queryset=Endpoint.objects.none(),
-        error_messages={
-            "does_not_exist": (
-                "Destination not found or inactive in this API key's project. "
-                "Check the destination ID in this project's Destinations page, "
-                "or create one and use an API key from the same project."
-            ),
-            "incorrect_type": "Enter a valid destination UUID.",
-        },
-    )
-
-    class Meta:
-        model = Event
-        fields = ["endpoint", "event_type", "payload"]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        request = self.context.get("request")
-        auth = getattr(request, "auth", None) if request is not None else None
-        project = getattr(auth, "project", None)
-        if project is not None:
-            self.fields["endpoint"].queryset = Endpoint.objects.filter(
-                project=project,
-                is_active=True,
-            )
-        else:
-            self.fields["endpoint"].queryset = Endpoint.objects.none()
-
-    def validate_payload(self, value):
-        return validate_event_payload(value)
 
 
 class DeliveryStatsEventsSerializer(serializers.Serializer):

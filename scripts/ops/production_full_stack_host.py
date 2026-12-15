@@ -46,14 +46,6 @@ WORKER_PROBE = (
     "queues=app.control.inspect(destination=[node],timeout=5).active_queues(); "
     "assert queues and queues.get(node)"
 )
-RECOVERY_PROBE = (
-    "import os,sys; os.environ.setdefault('DJANGO_SETTINGS_MODULE','config.settings'); "
-    "import django; django.setup(); from django.core.cache import caches; "
-    "from django.utils.dateparse import parse_datetime; "
-    "from apps.webhooks.delivery_recovery import RECOVERY_HEARTBEAT; "
-    "value=caches['delivery_recovery'].get(RECOVERY_HEARTBEAT); "
-    "assert value and parse_datetime(value)>=parse_datetime(sys.argv[1])"
-)
 BEAT_PROBE = (
     "from pathlib import Path; "
     "raise SystemExit(not any(Path('/tmp').glob('webhook-celerybeat-schedule*')))"
@@ -273,9 +265,6 @@ class FullStackHost:
                 return False
             _docker(["exec", identity, "python", "-B", "-c", ROUTE_PROBE])
             _docker(["exec", identity, "python", "-B", "-c", WORKER_PROBE], 25)
-        elif role == "delivery-recovery":
-            _docker(["exec", identity, "python", "-B", "-c", RECOVERY_PROBE,
-                     obj["State"]["StartedAt"]], 15)
         elif role == "beat":
             _docker(["exec", identity, "python", "-B", "-c", BEAT_PROBE], 15)
         else:

@@ -60,7 +60,7 @@ class DashboardDestinationTests(TestCase):
         validate.assert_called_once()
         page = self.client.get(reverse("console"), secure=True)
         self.assertContains(page, "Updated receiver")
-        self.assertContains(page, "Send test event")
+        self.assertNotContains(page, "Send test event")
         self.assertContains(page, "Pause destination")
         self.assertContains(page, "Delete destination")
 
@@ -73,7 +73,7 @@ class DashboardDestinationTests(TestCase):
             self.client.get(reverse("console"), secure=True),
             "Enable destination",
         )
-        test = self._post("console-send-test")
+        test = self.client.post("/app/events/test/", secure=True)
         self.assertEqual(test.status_code, 404)
         self.assertEqual(Event.objects.count(), 0)
         enabled = self._post("console-endpoint-status", state="active")
@@ -81,17 +81,6 @@ class DashboardDestinationTests(TestCase):
         self.endpoint.refresh_from_db()
         self.assertTrue(self.endpoint.is_active)
 
-    def test_test_delivery_is_real_signed_event_with_activity_record(self):
-        with (
-            patch("apps.controlplane.dashboard.deliver_event.delay") as worker,
-            self.captureOnCommitCallbacks(execute=True),
-        ):
-            response = self._post("console-send-test")
-        self.assertEqual(response.status_code, 302)
-        event = Event.objects.get()
-        self.assertEqual(event.endpoint_id, self.endpoint.id)
-        self.assertEqual(event.event_type, "webhook.test")
-        worker.assert_called_once_with(str(event.pk))
 
     def test_delete_only_unused_destination_preserves_delivery_history(self):
         unused = self._post("console-delete-endpoint")
@@ -129,7 +118,6 @@ class DashboardDestinationTests(TestCase):
             ("console-update-endpoint", {"name": "Bad", "url": "https://example.com"}),
             ("console-endpoint-status", {"state": "paused"}),
             ("console-delete-endpoint", {}),
-            ("console-send-test", {}),
         ):
             response = self._post(route, **data)
             self.assertEqual(response.status_code, 404)

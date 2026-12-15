@@ -9,12 +9,12 @@ test("production reference documents read-only account destination and delivery 
   });
   await page.goto("/docs/reference");
   // The project-key card documents the equivalent control-token operation.
-  for (const [id, title, path] of [
-    ["endpoints", "List endpoints", "destinations/"],
-    ["endpoints-id", "Endpoint details", "destinations/{destination_id}/"],
-    ["stats", "Delivery statistics", "delivery-stats/"],
+  for (const [version, id, title, path] of [
+    ["v1", "endpoints", "List endpoints", "destinations/"],
+    ["v1", "endpoints-id", "Endpoint details", "destinations/{destination_id}/"],
+    ["v2", "stats", "Delivery statistics", "delivery-stats/"],
   ]) {
-    const card = page.locator(`details#endpoint-get-api-v1-${id}`);
+    const card = page.locator(`details#endpoint-get-api-${version}-${id}`);
     const summary = card.locator("summary").filter({ hasText: title });
     await expect(summary).toBeVisible();
     await summary.click();

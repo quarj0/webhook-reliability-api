@@ -737,6 +737,23 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
 class SupportActionPreviewView(ControlPlaneAuthenticatedView):
     @extend_schema(request=ActionInput, responses={200: dict})
     def post(self, request):
+        # Older dashboard clients still use this preview to discover the
+        # Go test flow. Return a scoped handoff only; never create a Django
+        # event, consume quota or issue an action approval.
+        if isinstance(request.data, dict) and request.data.get("action") == "event.test":
+            if set(request.data) != {"action", "project_id", "payload"}:
+                raise ValidationError("Unexpected test fields.")
+            project = _project(request, request.data.get("project_id"), write=True)
+            payload = request.data.get("payload")
+            if not isinstance(payload, dict) or set(payload) != {"destination_id"}:
+                raise ValidationError("Select a destination.")
+            destination_id = serializers.UUIDField().run_validation(payload["destination_id"])
+            get_object_or_404(Endpoint, pk=destination_id, project=project, is_active=True)
+            return Response(
+                {"code": "GO_DELIVERY_REQUIRED"},
+                status=409,
+                headers={"Cache-Control": "private, no-store"},
+            )
         ser = ActionInput(data=request.data)
         ser.is_valid(raise_exception=True)
         data = ser.validated_data

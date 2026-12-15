@@ -1,17 +1,15 @@
 import base64
 import io
 import json
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 from django.test import TestCase, override_settings
 
-from apps.webhooks.metrics import delivery_window_snapshot
-from apps.webhooks.models import Account, Endpoint, Event, Project
+from apps.webhooks.models import Account, Endpoint, Project
 from apps.webhooks.signing_secrets import decrypt_signing_secret
-from apps.webhooks.tasks import deliver_event
 
 OLD = base64.urlsafe_b64encode(b"a" * 32).decode()
 NEW = base64.urlsafe_b64encode(b"b" * 32).decode()
@@ -122,35 +120,6 @@ class DestinationKeyEncryptionTests(TestCase):
         self.assertEqual(self.stored(endpoint)[0], "")
         self.assertNotIn("unchanged-at-the-receiver", output.getvalue())
 
-    @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.stream_delivery")
-    def test_missing_decryption_key_pauses_without_send_or_attempt_and_recovers(
-        self, stream, validate
-    ):
-        endpoint = self.endpoint()
-        event = Event.objects.create(endpoint=endpoint, event_type="test", payload={})
-        with override_settings(
-            WEBHOOK_SIGNING_KEYS=json.dumps({"next": NEW}), WEBHOOK_SIGNING_ACTIVE_KEY_ID="next"
-        ):
-            deliver_event.run(str(event.pk))
-        stream.assert_not_called()
-        event.refresh_from_db()
-        self.assertEqual(event.status, "pending")
-        self.assertEqual(event.attempt_count, 0)
-        self.assertFalse(event.attempts.exists())
-        self.assertEqual(
-            delivery_window_snapshot(project=self.project, days=1)["queue"]["blocked_credentials"],
-            1,
-        )
-        event.next_attempt_at = None
-        event.save(update_fields=["next_attempt_at"])
-        response = Mock(status_code=200, headers={})
-        response.iter_bytes.return_value = [b"ok"]
-        stream.return_value.__enter__.return_value = response
-        deliver_event.run(str(event.pk))
-        event.refresh_from_db()
-        self.assertEqual(event.status, "delivered")
-        self.assertEqual(event.attempt_count, 1)
 
     def test_backfill_rejects_invalid_rows_before_mutating_valid_rows(self):
         with override_settings(

@@ -11,10 +11,10 @@ from django.db.models import Avg, Count, Min, Q
 from django.db.models.functions import Coalesce, TruncDay, TruncHour
 from django.utils import timezone
 
-from .delivery_failure import SIGNING_KEY_UNAVAILABLE
 from .delivery_state import due_pending, interrupted
 from .models import DeliveryAttempt, Event
 
+SIGNING_KEY_UNAVAILABLE = "Destination signing key unavailable."
 ALLOWED_METRIC_WINDOWS = {"1", "7", "30"}
 
 

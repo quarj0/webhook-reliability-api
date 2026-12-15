@@ -99,6 +99,28 @@ class IncomingSourceCreateSerializer(IncomingSourceSerializer):
     def create(self, validated_data):
         project = self.context["request"].auth.project
         secret = validated_data.pop("signing_secret", None)
+        # Import here because control_api also uses ingress serializers.
+        from apps.events.go_history import uses_go_history
+        from apps.ingress.control_api import shopify_ingest_origin
+
+        origin = shopify_ingest_origin(project)
+        if uses_go_history(project) and not origin:
+            raise serializers.ValidationError({
+                "provider": "Go ingress is temporarily unavailable. Use the dashboard when ready.",
+            })
+        if origin and (
+            validated_data.get("routing", IncomingSource.Routing.RULES)
+            != IncomingSource.Routing.RULES
+            or validated_data.get("reference_path")
+        ):
+            raise serializers.ValidationError({
+                "routing": "Go-managed sources use event-rule routing.",
+            })
+        if origin and secret and len(secret) < 16:
+            raise serializers.ValidationError({
+                "signing_secret": "Enter a signing secret of at least 16 characters.",
+            })
+        validated_data["go_managed"] = bool(origin)
         if validated_data["provider"] == IncomingSource.Provider.STRIPE and not secret:
             # An unconfigured Stripe source must never accept inbound events.
             validated_data["is_active"] = False
