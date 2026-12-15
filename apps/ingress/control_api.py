@@ -169,7 +169,7 @@ def _managed_ingress_reachable(origin):
     if cached is not None:
         return cached
     # Probe an unassigned source without a signature. It cannot accept an event.
-    check = origin + "/ingest/v1/00000000-0000-0000-0000-000000000000/"
+    check = origin + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
     try:
         with _ingress_edge.stream("POST", check) as response:
             ready = (
@@ -202,10 +202,11 @@ def shopify_ingest_origin(project):
             and not origin.query
             and not origin.fragment
         ):
-            base = public_origin.rstrip("/")
+            base = origin._replace(path="").geturl()
             needs_probe = not configured or origin.path.rstrip("/") == "/go"
             if not needs_probe or _managed_ingress_reachable(base):
-                return base
+                # Preserve the advertised origin until all callback consumers migrate.
+                return public_origin.rstrip("/")
     except ValueError:
         pass
     return ""
@@ -263,7 +264,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                         project=project,
                     ).select_related("project")
                 ],
-                "ingest_path": "/ingest/v1/<source_id>/",
+                "ingest_path": "/ingest/v2/<source_id>/",
                 "capacity": ingress_capacity(project, "source"),
             }
         )
