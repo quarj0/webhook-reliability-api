@@ -216,11 +216,15 @@ def _free_balance(workspace_id, now):
     if timezone.localdate() != now.date():
         raise GoEscrowConflict("Free workspace and Go metering calendars differ.")
     used = workspace_monthly_used(workspace_id, now.date().replace(day=1))
-    return max(0, entitlement.monthly_limit - used)
+    settled = WorkspaceGoAllocation.objects.filter(
+        workspace_id=workspace_id, month=now.date().replace(day=1),
+        source=WorkspaceGoAllocation.Source.FREE, consumed__isnull=False,
+    ).values_list("consumed", flat=True)
+    return max(0, entitlement.monthly_limit - used - sum(settled))
 
 
 @transaction.atomic(durable=True)
-def reserve_remaining_free(*, workspace_id, target_id):
+def reserve_remaining_free(*, workspace_id, target_id, allow_successor=False):
     """Reserve only unused calendar allowance, including usage of archived siblings."""
     workspace_id, target_id = UUID(str(workspace_id)), UUID(str(target_id))
     if not target_id.int:
@@ -237,16 +241,27 @@ def reserve_remaining_free(*, workspace_id, target_id):
     scope = [str(pk) for pk in ids]
     allocations = WorkspaceGoAllocation.objects.filter(workspace_id=workspace_id)
     allocation_id = uuid5(FLEET_ALLOCATION_NAMESPACE, f"{workspace_id}:{month}")
-    existing = allocations.filter(month=month).first()
+    month_rows = allocations.filter(month=month)
+    existing = month_rows.filter(consumed__isnull=True).first()
     if existing is not None:
         if (
-            existing.pk != allocation_id or existing.target_id != target_id
+            not is_fleet_allocation(existing) or existing.target_id != target_id
             or existing.source != WorkspaceGoAllocation.Source.FREE
             or existing.consumed is not None or existing.expires_at <= now
-            or existing.units > available or set(existing.project_ids) != set(scope)
+            or existing.units > available
+            or not retained_scope_matches(workspace_id, scope, existing.project_ids)
         ):
             raise GoEscrowConflict("The existing Free reservation does not match this handoff.")
         return existing
+    if month_rows.exists():
+        if not allow_successor or len(scope) != 1 or any(
+            row.target_id != target_id or not is_fleet_allocation(row)
+            or row.consumed is None for row in month_rows
+        ):
+            raise GoEscrowConflict("Same-month Free renewal requires one eligible bound project.")
+        _settled_usage_baseline(month_rows.values_list("consumed", "project_usage"))
+        epoch = allocations.aggregate(epoch=Max("epoch", default=0))["epoch"] + 1
+        allocation_id = uuid5(FLEET_ALLOCATION_NAMESPACE, f"{workspace_id}:{month}:{epoch}")
     if available <= 0:
         raise GoEscrowConflict("No Free allowance remains this month.")
     return allocations.create(
@@ -277,37 +292,41 @@ def allocation_plan_current(allocation, now):
             return _free_balance(allocation.workspace_id, now) >= allocation.units
         except GoEscrowConflict:
             return False
-    return active_paid_subscriptions(allocation.workspace_id, now=now).filter(
+    subscription = active_paid_subscriptions(allocation.workspace_id, now=now).filter(
         pk=allocation.subscription_id, plan_code=allocation.source,
-    ).exists()
+    ).first()
+    if subscription is None:
+        return False
+    if allocation.source == WorkspaceGoAllocation.Source.TEAM:
+        bounds = period_bounds(subscription, now)
+        return (
+            bounds is not None and bounds[0] == allocation.period_start
+            and allocation.expires_at <= bounds[1]
+        )
+    return True
 
 
 def renew_workspace_allowance(target, *, workspace_id, expected_target_id):
     """Settle old grants and provision the next eligible paid version.
 
     Only an already bound fleet scope can use renewal. New projects require
-    initial ownership preparation. Same-month Free renewal is not supported.
+    initial ownership preparation. Free successors require one eligible project.
     """
     workspace_id, expected = UUID(str(workspace_id)), UUID(str(expected_target_id))
     if _target_identity(target) != expected:
         raise GoEscrowConflict("Go target identity does not match.")
     now = timezone.now().astimezone(UTC)
     allocations = WorkspaceGoAllocation.objects.filter(workspace_id=workspace_id)
-    previous = allocations.filter(
-        consumed__isnull=False, month__lte=now.date().replace(day=1),
-    ).order_by("-epoch").first()
-    if previous is None:
-        # Preserve the existing next-month path when settlement is still pending.
-        previous = allocations.filter(
-            month__lt=now.date().replace(day=1),
-        ).order_by("-epoch").first()
-    if previous is None or previous.target_id != expected:
-        raise GoEscrowConflict("Renewal requires a previously bound workspace.")
     expired = allocations.filter(consumed__isnull=True, expires_at__lte=now).order_by("epoch")
     for allocation in expired:
         if allocation.target_id != expected:
             raise GoEscrowConflict("An expired reservation belongs to another target.")
         seal_and_reconcile(target, workspace_id=workspace_id, allocation_id=allocation.pk)
+    previous = allocations.filter(
+        consumed__isnull=False, month__lte=now.date().replace(day=1),
+    ).order_by("-epoch").first()
+    if previous is None or previous.target_id != expected:
+        raise GoEscrowConflict("Renewal requires a previously bound workspace.")
     scope = set(Project.objects.filter(
         account_id=workspace_id, is_active=True, account__is_active=True,
     ).values_list("pk", flat=True))
@@ -326,7 +345,9 @@ def renew_workspace_allowance(target, *, workspace_id, expected_target_id):
             workspace_id=workspace_id, target_id=expected, allow_successor=True,
         )
     else:
-        allocation = reserve_remaining_free(workspace_id=workspace_id, target_id=expected)
+        allocation = reserve_remaining_free(
+            workspace_id=workspace_id, target_id=expected, allow_successor=True,
+        )
     provision(target, workspace_id=workspace_id, allocation_id=allocation.pk)
     return allocation
 
