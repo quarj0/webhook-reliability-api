@@ -67,7 +67,15 @@ class SourceListCreateView(IngressEnabledMixin, ListCreateAPIView):
         serializer.is_valid(raise_exception=True)
         source = serializer.save()
         data = IncomingSourceSerializer(source).data
-        data["ingest_url"] = request.build_absolute_uri(f"/ingest/v2/{source.id}/")
+        if source.uses_go:
+            from apps.ingress.control_api import shopify_ingest_origin
+
+            origin = shopify_ingest_origin(source.project).removesuffix("/go")
+            data["ingest_url"] = f"{origin}/ingest/v2/{source.id}/" if origin else ""
+        else:
+            # Retain configuration access for migration, without advertising
+            # an execution endpoint that cannot accept an uncommissioned source.
+            data["ingest_url"] = ""
         if source.provider == IncomingSource.Provider.CUSTOM:
             data["signing_secret"] = source.get_signing_secret()
         return Response(data, status=status.HTTP_201_CREATED)
@@ -104,6 +112,12 @@ class SourceRotateSecretView(IngressEnabledMixin, APIView):
             raise ValidationError(
                 {"signing_secret": "Provide the new provider signing secret."}
             )
+        if source.uses_go and secret and (
+            len(secret) < 16
+            or (source.provider == IncomingSource.Provider.STRIPE
+                and not secret.startswith("whsec_"))
+        ):
+            raise ValidationError({"signing_secret": "Invalid provider signing secret."})
         source.signing_secret = secret or new_source_secret()
         source.save(update_fields=["signing_secret", "updated_at"])
         data = {"id": str(source.id), "rotated": True}
