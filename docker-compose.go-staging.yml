@@ -147,6 +147,7 @@ services:
     command: ["sh", "deploy/go-staging/refresh-project.sh"]
     environment:
       HOOKSTRIDE_RUNTIME_ROLE: hosted-publisher
+      HOOKSTRIDE_GO_FLEET_HISTORY_KEY: "${HOOKSTRIDE_GO_FLEET_HISTORY_KEY:-}"
       DJANGO_DEBUG: "0"
       DJANGO_SECRET_KEY: ${HOOKSTRIDE_GO_STAGING_DJANGO_SECRET_KEY:?}
       DJANGO_ALLOWED_HOSTS: localhost
