@@ -48,7 +48,7 @@ class Command(BaseCommand):
             raise CommandError(str(exc)) from None
         password = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD")
         kwargs = {"password": password} if password else {}
-        counts = {"activated": 0, "draining": 0, "refreshed": 0, "blocked": 0}
+        counts = {"activated": 0, "draining": 0, "refreshed": 0, "idle": 0, "blocked": 0}
         with psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs) as target:
             try:
                 with target.transaction(), target.cursor() as cursor:
@@ -60,8 +60,10 @@ class Command(BaseCommand):
                     _require_guards(cursor, roles["worker_login"])
             except (GoEscrowConflict, psycopg.Error):
                 raise CommandError("Go fleet authority is not ready.") from None
+            # Include active workspaces with only archived projects so their Go
+            # authority is retired even after deletion of the final project.
             ids = Account.objects.filter(
-                is_active=True, projects__is_active=True,
+                is_active=True, projects__isnull=False,
             ).order_by("pk").values_list("pk", flat=True).distinct()
             for workspace in ids.iterator(chunk_size=100):
                 try:
