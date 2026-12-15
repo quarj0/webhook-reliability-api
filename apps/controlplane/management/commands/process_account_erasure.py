@@ -1,5 +1,6 @@
 """Process confirmed erasures and reapply them offline after a restore."""
 
+import json
 from datetime import timedelta
 from secrets import compare_digest
 
@@ -11,6 +12,8 @@ from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.billing.go_escrow import GoEscrowConflict, seal_and_reconcile
+from apps.billing.models import WorkspaceGoAllocation
 from apps.controlplane.account_erasure import (
     expired_challenges,
     purge_django,
@@ -29,16 +32,7 @@ User = get_user_model()
 DRAIN_WINDOW = timedelta(seconds=60)
 
 
-@transaction.atomic
-def process(job_id):
-    job = (
-        AccountErasure.objects.select_for_update(skip_locked=True)
-        .filter(pk=job_id, confirmed_at__isnull=False)
-        .first()
-    )
-    if job is None:
-        return
-    user = User.objects.select_for_update().get(pk=job.user_id)
+def validate_frozen_scope(job, user, *, allow_bound_go=False):
     if user.is_active or Account.objects.filter(id__in=job.workspace_ids, is_active=True).exists():
         raise CommandError("The erasure scope must be frozen before purge.")
     if (
@@ -53,8 +47,58 @@ def process(job_id):
             "id", flat=True
         )
     }
-    if projects != set(job.project_ids) or unsettled_billing(job.workspace_ids):
+    if projects != set(job.project_ids) or unsettled_billing(
+        job.workspace_ids, allow_bound_go=allow_bound_go,
+    ):
         raise CommandError("Workspace scope or billing changed. Review the erasure before purge.")
+
+
+def settle_frozen_go_allocations(job_id):
+    # Settlement commits its own durable Django transactions. Do not wrap it
+    # in the purge transaction or hold the Django workspace lock across Go I/O.
+    with transaction.atomic():
+        job = AccountErasure.objects.filter(pk=job_id, confirmed_at__isnull=False).first()
+        if job is None:
+            return
+        user = User.objects.get(pk=job.user_id)
+        validate_frozen_scope(job, user, allow_bound_go=True)
+        allocations = list(
+            WorkspaceGoAllocation.objects.filter(
+                workspace_id__in=job.workspace_ids, consumed__isnull=True,
+            ).order_by("workspace_id", "epoch").values_list("workspace_id", "pk")
+        )
+    if not allocations:
+        return
+    # The scope is already frozen, so no new grant can be reserved. Disable
+    # execution before sealing intake and reconciling final usage.
+    go_project_erasure(job.project_ids, workspaces=job.workspace_ids, purge=False)
+    with psycopg.connect(
+        settings.ACCOUNT_ERASURE_GO_DATABASE_URL, connect_timeout=5, autocommit=True,
+    ) as target:
+        for workspace_id, allocation_id in allocations:
+            try:
+                seal_and_reconcile(target, workspace_id=workspace_id, allocation_id=allocation_id)
+            except WorkspaceGoAllocation.DoesNotExist:
+                if AccountErasure.objects.filter(pk=job_id).exists():
+                    raise CommandError("The frozen Go allocation disappeared.") from None
+                return
+
+
+@transaction.atomic
+def process(job_id):
+    job = (
+        AccountErasure.objects.select_for_update(skip_locked=True)
+        .filter(pk=job_id, confirmed_at__isnull=False)
+        .first()
+    )
+    if job is None:
+        return
+    user = User.objects.select_for_update().get(pk=job.user_id)
+    validate_frozen_scope(job, user)
+    # Also normalize already-confirmed jobs created before project freezing.
+    Project.objects.filter(account_id__in=job.workspace_ids, is_active=True).update(
+        is_active=False, updated_at=timezone.now(),
+    )
     if job.purge_after is None:
         go_project_erasure(job.project_ids, workspaces=job.workspace_ids, purge=False)
         job.purge_after = timezone.now() + DRAIN_WINDOW
@@ -94,8 +138,34 @@ class Command(BaseCommand):
         group = parser.add_mutually_exclusive_group()
         group.add_argument("--init-journal", action="store_true")
         group.add_argument("--restore-offline", action="store_true")
+        group.add_argument(
+            "--status", action="store_true", help="Read-only aggregate erasure status.",
+        )
 
     def handle(self, *args, **options):
+        if options["status"]:
+            now = timezone.now()
+            confirmed = AccountErasure.objects.filter(confirmed_at__isnull=False)
+            due = confirmed.filter(Q(purge_after__isnull=True) | Q(purge_after__lte=now))
+            self.stdout.write(json.dumps({
+                "enabled": settings.ACCOUNT_ERASURE_ENABLED,
+                "confirmed_pending": confirmed.count(),
+                "due": due.count(),
+                "draining": confirmed.filter(purge_after__gt=now).count(),
+                "workspaces_total": Account.objects.count(),
+                "workspaces_active": Account.objects.filter(is_active=True).count(),
+                "workspaces_without_members": Account.objects.filter(
+                    memberships__isnull=True,
+                ).count(),
+                "projects_total": Project.objects.count(),
+                "projects_active": Project.objects.filter(
+                    is_active=True, account__is_active=True,
+                ).count(),
+                "projects_active_under_inactive_workspace": Project.objects.filter(
+                    is_active=True, account__is_active=False,
+                ).count(),
+            }, sort_keys=True))
+            return
         if not settings.ACCOUNT_ERASURE_ENABLED:
             raise CommandError("Configure and enable account erasure before running this command.")
         try:
@@ -118,8 +188,9 @@ class Command(BaseCommand):
             failed = False
             for job_id in ids:
                 try:
+                    settle_frozen_go_allocations(job_id)
                     process(job_id)
-                except (psycopg.Error, DatabaseError, CommandError) as exc:
+                except (psycopg.Error, DatabaseError, CommandError, GoEscrowConflict) as exc:
                     self.stderr.write(
                         f"Account erasure {job_id} is pending review ({type(exc).__name__})."
                     )
