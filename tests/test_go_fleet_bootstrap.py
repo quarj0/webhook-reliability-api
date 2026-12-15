@@ -232,14 +232,14 @@ def test_install_then_automatically_commission_new_project(
     assert WorkspaceGoAllocation.objects.filter(workspace_id=project.account_id).count() == 1
     # The existing dashboard action must submit against public Go v2 with the
     # customer's key, never a private history token or legacy Django delivery.
-    owner = get_user_model().objects.create_user(
-        username="fleet-owner@example.net", email="fleet-owner@example.net",
+    developer = get_user_model().objects.create_user(
+        username="fleet-developer@example.net", email="fleet-developer@example.net",
     )
     AccountMembership.objects.create(
-        account=free_replacement.account, user=owner, role=AccountMembership.Role.OWNER,
+        account=free_replacement.account, user=developer, role=AccountMembership.Role.DEVELOPER,
     )
     _, control_token = ControlToken.issue(
-        user=owner, name="Fleet test", expires_at=timezone.now() + timedelta(minutes=5),
+        user=developer, name="Fleet test", expires_at=timezone.now() + timedelta(minutes=5),
     )
     control = APIClient()
     control.credentials(HTTP_AUTHORIZATION=f"Bearer {control_token}")
