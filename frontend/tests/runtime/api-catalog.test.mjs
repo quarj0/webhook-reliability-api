@@ -128,7 +128,7 @@ test("advanced routing and payload preview document capability-dependent contrac
 test("v2 is canonical for delivery and inbound execution; v1 is isolated to configuration", () => {
   assert.equal(JSON.parse(raw).version, "v2");
   assert.ok(endpoints.every(e => !e.path.startsWith("/api/v1/") || e.group === "legacy"));
-  assert.ok(endpoints.every(e => !/^\\/api\\/v1\\/(events|stats|delivery-metrics|inbound-events|ingress-stats)\\//.test(e.path)));
+  assert.ok(endpoints.every(e => !["events", "stats", "delivery-metrics", "inbound-events", "ingress-stats"].some(route => e.path.startsWith("/api/v1/" + route + "/"))));
   const keys = new Set(endpoints.map(e => e.method + " " + e.path));
   for (const key of ["POST /api/v2/events/", "POST /api/v2/events/fanout/", "GET /api/v2/events/{id}/", "POST /api/v2/events/{id}/replay/", "GET /api/v2/stats/", "GET /api/v2/delivery-metrics/"]) assert.ok(keys.has(key), key);
   const guide = readFileSync(new URL("../../src/app/docs/page.tsx", import.meta.url), "utf8");

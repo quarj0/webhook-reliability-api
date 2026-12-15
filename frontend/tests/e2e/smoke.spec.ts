@@ -345,7 +345,7 @@ test("full API reference includes both credential families", async ({
     page.getByRole("heading", { name: "Endpoints and request formats" }),
   ).toBeVisible();
   await expect(
-    page.getByText("/api/v1/events/", { exact: true }).first(),
+    page.getByText("/api/v2/events/", { exact: true }).first(),
   ).toBeVisible();
   await expect(
     page.getByText("/control/v2/auth/email/start/", { exact: true }),
@@ -370,7 +370,7 @@ test("Django-style documentation retains theme, mobile navigation and endpoint s
   await search.fill("zzz-no-such-endpoint");
   await expect(page.locator("[data-endpoint-card]:visible")).toHaveCount(0);
   await expect(page.getByText("No matching endpoints.")).toBeVisible();
-  await search.fill("/api/v1/events/");
+  await search.fill("/api/v2/events/");
   await expect(
     page.locator("[data-endpoint-card]:visible").first(),
   ).toBeVisible();

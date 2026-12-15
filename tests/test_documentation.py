@@ -47,7 +47,7 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "/app/register/")
         self.assertContains(response, "Account API (advanced)")
         self.assertContains(response, "Webhook API")
-        self.assertContains(response, 'id="post-api-v1-events"')
+        self.assertContains(response, 'id="post-api-v2-events"')
         self.assertContains(response, "Idempotency-Key")
         self.assertContains(response, "JavaScript")
         self.assertContains(response, "Python")
@@ -146,7 +146,12 @@ class DocumentationTests(SimpleTestCase):
     def test_reference_covers_both_api_families(self):
         catalog = get_catalog()
         groups = {entry["group"] for entry in catalog["endpoints"]}
-        self.assertEqual(groups, {"control", "webhook", "ingress"})
+        self.assertEqual(groups, {"control", "webhook", "ingress", "legacy"})
+        self.assertEqual(catalog["version"], "v2")
+        self.assertTrue(all(
+            entry["group"] == "legacy" for entry in catalog["endpoints"]
+            if entry["path"].startswith("/api/v1/")
+        ))
         endpoints = {(entry["method"], entry["path"]) for entry in catalog["endpoints"]}
         self.assertEqual(len(endpoints), len(catalog["endpoints"]))
         self.assertIn(("POST", "/control/v2/auth/google/verify/"), endpoints)
@@ -163,8 +168,9 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "One URL. Multiple destinations.")
         self.assertContains(response, "/api/v1/sources/")
         self.assertContains(response, "Trusted reference")
-        self.assertContains(response, "Register an application reference")
-        self.assertContains(response, "REGISTRATION_KEY")
+        self.assertContains(response, "Register trusted reference")
+        self.assertNotContains(response, "/ingest/v1/register-reference/")
+        self.assertContains(response, "/ingest/v2/SOURCE_UUID/")
         self.assertNotContains(response, "Swagger UI")
 
     def test_provider_enum_names_match_model_choice_sets(self):

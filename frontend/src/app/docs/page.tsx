@@ -968,12 +968,12 @@ export default async function DocsPage() {
                 reference—not to every application.
               </p>
               <p className="muted-caption">
-                Use a project API key or a limited registration key for the
-                trusted registration request. An untrusted application ID in a
+                Use an authenticated project API key to register the trusted
+                reference before sending. An untrusted application ID in a
                 webhook payload cannot select the destination.
               </p>
-              <a className="guide-link" href="#ingress">
-                Register an application reference →
+              <a className="guide-link" href="#endpoint-post-api-v1-reference-bindings">
+                Register a trusted reference →
               </a>
             </div>
             <div className="info-card" id="advanced-routing">
