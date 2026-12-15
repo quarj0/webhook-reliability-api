@@ -162,8 +162,16 @@ class Command(BaseCommand):
             kwargs["password"] = password
         try:
             with psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs) as target:
-                install(target, options["expected_target_id"], roles,
-                        os.getenv("HOOKSTRIDE_GO_WORKER_DATABASE_PASSWORD", ""))
+                worker_password = os.getenv("HOOKSTRIDE_GO_WORKER_DATABASE_PASSWORD", "")
+                install(target, options["expected_target_id"], roles, worker_password)
+            # The role is bound to the actual secret given to the worker.
+            # Never change passwords during routine reconciliation.
+            with psycopg.connect(
+                dsn, user=roles[0], password=worker_password, connect_timeout=5,
+            ) as worker_connection:
+                identity = worker_connection.execute("SELECT session_user").fetchone()
+                if identity != (roles[0],):
+                    raise CommandError("Fleet worker credentials do not match the bound login.")
         except (psycopg.Error, GoEscrowConflict, OSError):
             raise CommandError("Fleet bootstrap failed; check the pinned target and guard schema.") from None
         self.stdout.write("Fleet authority installation verified; no project activated.")

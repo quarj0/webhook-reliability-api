@@ -45,7 +45,9 @@ class Command(BaseCommand):
         with psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs) as target:
             try:
                 with target.transaction(), target.cursor() as cursor:
-                    cursor.execute("SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton")
+                    cursor.execute(
+                        "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton"
+                    )
                     if cursor.fetchone() != (options["expected_target_id"],):
                         raise GoEscrowConflict("Go target identity does not match.")
                     _require_guards(cursor, roles["worker_login"])

@@ -1,0 +1,7 @@
+# Hosted Go fleet bootstrap (development candidate)
+
+The recurring config-sync service now installs the tested guard schema and restricted worker login on a pinned, **empty** development Go database, verifies credentials, prepares project shells and commissions eligible workspaces. It never changes the configured target or chooses a customer project ID. The initial authority installation is transactional; repeats verify the recorded binding without reinstalling SQL or resetting credentials.
+
+One-time deployment dependencies: independently verify the Go staging database identity, provide its pin, three fresh distinct role names and a separate worker password (at least 32 characters), configure the worker's DSN to use the new worker login, pin its authority epoch to 1 and require delivery authority. Do not pass the old table-owner credentials to the worker. Remove explicit pilot selectors before enabling fleet mode. Existing privileged pilot workers must be stopped and verified drained before switching. Do not use the installer to adopt existing Go records, including inactive records: the current candidate intentionally fails closed and requires reviewed reconciliation. No live database was modified by this change.
+
+The installer does not yet handle existing multi-project workspace scope expansion, existing pilot handoffs, password rotation, or normal production rollout. Those are separate gates. The disposable integration test must pass before using even a new staging database. Never set the fixture database URL to a real deployment.
