@@ -112,7 +112,7 @@ class CapacityTransportTests(unittest.TestCase):
                 opener=opener,
             )
         self.assertEqual(redirected["stage"], "acceptance")
-        self.assertEqual(requests, ["https://api-dev.example.com/api/v1/events/"])
+        self.assertEqual(requests, ["https://api-dev.example.com/api/v2/events/"])
 
     def test_go_probe_reconciles_an_independently_verified_receipt(self):
         go = {"X-Hookstride-Data-Plane": "go"}
@@ -146,7 +146,7 @@ class CapacityTransportTests(unittest.TestCase):
             )
         self.assertEqual(result["stage"], "go_reconciled")
         self.assertEqual(result["event_id"], EVENT_ID)
-        self.assertEqual(paths[-1], f"/api/v1/events/{EVENT_ID}/")
+        self.assertEqual(paths[-1], f"/api/v2/events/{EVENT_ID}/")
 
     def test_go_probe_does_not_submit_to_django(self):
         def server(request):
@@ -177,7 +177,7 @@ class CapacityTransportTests(unittest.TestCase):
             if request.url.path == "/health/":
                 return httpx.Response(200, headers=go, json={"runtime": "go"})
             if request.method == "POST":
-                self.assertEqual(request.url.path, f"/ingest/v1/{source_id}/")
+                self.assertEqual(request.url.path, f"/ingest/v2/{source_id}/")
                 self.assertNotIn("Authorization", request.headers)
                 stamp = request.headers["X-Webhook-Timestamp"].encode()
                 digest = hmac.digest(secret.encode(), stamp + b"." + request.content, "sha256")
@@ -195,7 +195,7 @@ class CapacityTransportTests(unittest.TestCase):
                 return httpx.Response(200, json={
                     "received": True, "event_id": EVENT_ID, "verified": True,
                 })
-            self.assertEqual(request.url.path, f"/api/v1/events/{EVENT_ID}/")
+            self.assertEqual(request.url.path, f"/api/v2/events/{EVENT_ID}/")
             return httpx.Response(200, headers=go, json={
                 "id": EVENT_ID, "endpoint": DESTINATION, "event_type": synthetic.EVENT_TYPE,
                 "status": "delivered", "payload": {"probe_id": probe},
