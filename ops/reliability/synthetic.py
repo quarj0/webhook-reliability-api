@@ -48,7 +48,8 @@ def go_response(response):
 
 def go_is_running(opener, origin):
     try:
-        with opener.open(Request(origin.removesuffix("/go") + "/api/v2/health/"), timeout=5) as response:
+        request = Request(origin.removesuffix("/go") + "/api/v2/health/")
+        with opener.open(request, timeout=5) as response:
             if response.status == 200 and go_response(response):
                 return json.loads(response.read(2048)).get("runtime") == "go"
     except (URLError, OSError, ValueError, AttributeError):
