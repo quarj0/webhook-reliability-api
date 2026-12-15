@@ -234,6 +234,18 @@ def reserve_remaining_free(*, workspace_id, target_id):
     )
 
 
+def retained_scope_matches(workspace_id, active_scope, recorded_scope):
+    """Keep archived project identities in the ledger until final settlement."""
+    active = {str(pk) for pk in active_scope}
+    recorded = {str(pk) for pk in recorded_scope}
+    if not active <= recorded:
+        return False
+    archived = recorded - active
+    return Project.objects.filter(
+        pk__in=archived, account_id=workspace_id, is_active=False,
+    ).count() == len(archived)
+
+
 def allocation_plan_current(allocation, now):
     """Recheck the plan before exposing any previously reserved grant."""
     if allocation.source == WorkspaceGoAllocation.Source.FREE:
@@ -269,7 +281,7 @@ def renew_workspace_allowance(target, *, workspace_id, expected_target_id):
     scope = set(Project.objects.filter(
         account_id=workspace_id, is_active=True, account__is_active=True,
     ).values_list("pk", flat=True))
-    if not scope or scope != {UUID(pk) for pk in previous.project_ids}:
+    if not scope or not retained_scope_matches(workspace_id, scope, previous.project_ids):
         raise GoEscrowConflict("Workspace project scope changed; prepare new ownership first.")
     with target.transaction(), target.cursor() as cursor:
         cursor.execute(
@@ -425,7 +437,7 @@ def extend_flex_allowance(target, *, workspace_id, allocation_id):
                     account_id=workspace_id, is_active=True,
                 ).values_list("pk", flat=True)
             }
-            if scope != set(allocation.project_ids):
+            if not retained_scope_matches(workspace_id, scope, allocation.project_ids):
                 raise GoEscrowConflict("The Flex workspace scope changed.")
             cursor.execute(
                 """SELECT allocation_id, allocation_epoch, allocated, expires_at, sealed_at,
