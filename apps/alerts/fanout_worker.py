@@ -137,9 +137,12 @@ def _finish(delivery, parent, *, status, delay=None):
     _aggregate(parent)
 
 
-def dispatch_due(*, recovery_project_id=None, django_recovery_project_id=None):
-    """Reuse independent channel leases; existing beat calls remain Go-only."""
-    if recovery_project_id is not None and django_recovery_project_id is not None:
+def dispatch_due(
+    *, recovery_project_id=None, django_recovery_project_id=None, all_go_recovery=False,
+):
+    """Reuse independent channel leases with one bounded batch across the Go fleet."""
+    if sum((recovery_project_id is not None, django_recovery_project_id is not None,
+            all_go_recovery)) > 1:
         raise ValueError("Dispatch one recovery source at a time.")
     django_recovery = django_recovery_project_id is not None
     if django_recovery:
@@ -150,17 +153,20 @@ def dispatch_due(*, recovery_project_id=None, django_recovery_project_id=None):
     now = timezone.now()
     due = Q(status=Status.PENDING) & (Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
     stale = Q(status=Status.SENDING) & (Q(lease_until__isnull=True) | Q(lease_until__lte=now))
-    selection = (
-        {
+    recovery = all_go_recovery or recovery_project_id is not None
+    if all_go_recovery:
+        selection = {"recovery__isnull": False, "recovery__django_notice__isnull": True}
+    elif recovery:
+        selection = {
             "recovery__project_id": recovery_project_id,
             "recovery__django_notice__isnull": not django_recovery,
         }
-        if recovery_project_id else {"failure__isnull": False}
-    )
+    else:
+        selection = {"failure__isnull": False}
     ids = list(AlertChannelDelivery.objects.filter(due | stale, **selection)
                .order_by("created_at", "id").values_list("id", flat=True)[:MAX_BATCH])
-    parent_model = RecoveryAlertOutbox if recovery_project_id else FailureAlertOutbox
-    parent_fk = "recovery_id" if recovery_project_id else "failure_id"
+    parent_model = RecoveryAlertOutbox if recovery else FailureAlertOutbox
+    parent_fk = "recovery_id" if recovery else "failure_id"
     for delivery_id in ids:
         parent_id = AlertChannelDelivery.objects.filter(pk=delivery_id).values_list(
             parent_fk, flat=True,
@@ -219,8 +225,8 @@ def dispatch_due(*, recovery_project_id=None, django_recovery_project_id=None):
         if config is not None:
             try:
                 if delivery.channel_kind == "email":
-                    (send_recovery_email if recovery_project_id else _send_email)(parent)
-                elif recovery_project_id:
+                    (send_recovery_email if recovery else _send_email)(parent)
+                elif recovery:
                     send_configured_external(
                         parent, safe_recovery_message(parent), kind=parent.kind, config=config,
                     )
