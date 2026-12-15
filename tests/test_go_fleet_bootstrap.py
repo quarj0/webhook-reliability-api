@@ -157,8 +157,37 @@ def test_install_then_automatically_commission_new_project(
             (grant.pk,),
         ).fetchone() == (3, 1)
     assert accept(added_key, added_endpoint, "paid-added-1").status_code == 201
-    assert accept(paid_key, paid_endpoint, "paid-original-2").status_code == 201
-    rejected = accept(added_key, added_endpoint, "paid-added-over-limit")
+
+    # Archiving a project must not release the credit it already consumed.
+    added.is_active = False
+    added.save(update_fields=["is_active"])
+    call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    assert accept(added_key, added_endpoint, "archived-rejected").status_code >= 400
+    with psycopg.connect(dsn) as target:
+        assert target.execute(
+            "SELECT active FROM hookstride_data.projects WHERE id=%s", (added.pk,),
+        ).fetchone() == (False,)
+        assert target.execute(
+            """SELECT allocated, consumed FROM hookstride_data.workspace_intake_grants
+               WHERE allocation_id=%s""",
+            (grant.pk,),
+        ).fetchone() == (3, 2)
+    replacement = create_project(
+        account_id=other_project.account_id, name="Replacement", slug="replacement",
+    )
+    _, replacement_key = APIKey.issue(project=replacement, name="Replacement")
+    replacement_endpoint = Endpoint.objects.create(
+        project=replacement, name="Replacement", url="https://example.com/webhook",
+    )
+    for _ in range(2):
+        call_command("prepare_go_fleet", apply=True, expected_target_id=identity)
+        call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    grant.refresh_from_db()
+    assert set(grant.project_ids) == {
+        str(other_project.pk), str(added.pk), str(replacement.pk),
+    }
+    assert accept(replacement_key, replacement_endpoint, "replacement-last").status_code == 201
+    rejected = accept(paid_key, paid_endpoint, "paid-original-over-limit")
     assert rejected.status_code in (402, 429), rejected.text
     with psycopg.connect(dsn) as target:
         assert target.execute(
