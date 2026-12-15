@@ -474,6 +474,43 @@ def _target_usage(cursor, workspace_id, month):
     return {str(project_id): accepted for project_id, accepted in cursor}
 
 
+def _settled_usage_baseline(rows):
+    """Sum immutable predecessor deltas, never live reservations or snapshots."""
+    baseline = {}
+    for consumed, usage in rows:
+        if consumed is None or (usage is None and consumed != 0):
+            raise GoEscrowConflict("A predecessor grant must be fully settled.")
+        usage = usage or {}
+        if (
+            not isinstance(usage, dict)
+            or any(type(count) is not int or count < 0 for count in usage.values())
+            or sum(usage.values()) != consumed
+        ):
+            raise GoEscrowConflict("A predecessor grant has inconsistent consumption.")
+        for project_id, count in usage.items():
+            baseline[project_id] = baseline.get(project_id, 0) + count
+    return baseline
+
+
+def _prior_month_usage(allocation):
+    """Prior versions in this UTC month; current schema permits none."""
+    rows = WorkspaceGoAllocation.objects.filter(
+        workspace_id=allocation.workspace_id, month=allocation.month,
+        epoch__lt=allocation.epoch,
+    ).order_by("epoch").values_list("consumed", "project_usage")
+    return _settled_usage_baseline(rows)
+
+
+def _grant_usage_delta(cumulative, baseline):
+    """Convert cumulative project/month counters into grant-local consumption."""
+    if any(cumulative.get(pk, 0) < count for pk, count in baseline.items()):
+        raise GoEscrowConflict("Target cumulative project usage is below its settled baseline.")
+    return {
+        pk: count - baseline.get(pk, 0) for pk, count in cumulative.items()
+        if count > baseline.get(pk, 0)
+    }
+
+
 def _usage_matches_grant(allocation, consumed, usage):
     return (
         0 <= consumed <= allocation.units
@@ -609,6 +646,7 @@ def _seal_target_grant(cursor, allocation):
 
 
 def _settle_sealed_snapshot(allocation, consumed, usage, observed_at):
+    usage = _grant_usage_delta(usage, _prior_month_usage(allocation))
     if not _usage_matches_grant(allocation, consumed, usage):
         raise GoEscrowConflict("Target is sealed but consumption does not match project counters.")
     return _settle(
@@ -711,6 +749,7 @@ def reconcile_open_usage(target, *, workspace_id, allocation_id):
         _validate_grant_identity(allocation, row[:4])
         consumed, observed_at = row[5:]
         usage = _target_usage(cursor, allocation.workspace_id, allocation.month)
+    usage = _grant_usage_delta(usage, _prior_month_usage(allocation))
     if not _usage_matches_grant(allocation, consumed, usage):
         raise GoEscrowConflict("Target consumption does not match project counters.")
     return _publish_open_usage(allocation.workspace_id, allocation_id, consumed, usage, observed_at)
@@ -743,13 +782,14 @@ def _record_project_usage(allocation, usage):
     projects = Project.objects.filter(pk__in=usage, account_id=allocation.workspace_id)
     if projects.count() != len(usage):
         raise GoEscrowConflict("A metered project no longer belongs to the workspace.")
+    baseline = _prior_month_usage(allocation)
     for project_id, accepted in usage.items():
         if accepted == (allocation.project_usage or {}).get(project_id):
             continue
         row, _ = UsageMonthly.objects.get_or_create(
             project_id=project_id, period_start=allocation.month,
         )
-        row.go_events_ingested = accepted
+        row.go_events_ingested = baseline.get(project_id, 0) + accepted
         row.save(update_fields=["go_events_ingested", "updated_at"])
 
 
