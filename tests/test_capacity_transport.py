@@ -120,7 +120,7 @@ class CapacityTransportTests(unittest.TestCase):
 
         def server(request):
             paths.append(request.url.path)
-            if request.url.path == "/health/":
+            if request.url.path == "/api/v2/health/":
                 self.assertNotIn("Authorization", request.headers)
                 return httpx.Response(200, headers=go, json={"runtime": "go"})
             if request.method == "POST":
@@ -150,7 +150,7 @@ class CapacityTransportTests(unittest.TestCase):
 
     def test_go_probe_does_not_submit_to_django(self):
         def server(request):
-            self.assertEqual(request.url.path, "/health/")
+            self.assertEqual(request.url.path, "/api/v2/health/")
             return httpx.Response(200, json={"status": "ok"})
 
         with PooledOpener(transport=httpx.MockTransport(server)) as opener:
@@ -174,7 +174,7 @@ class CapacityTransportTests(unittest.TestCase):
 
         def server(request):
             nonlocal probe
-            if request.url.path == "/health/":
+            if request.url.path == "/api/v2/health/":
                 return httpx.Response(200, headers=go, json={"runtime": "go"})
             if request.method == "POST":
                 self.assertEqual(request.url.path, f"/ingest/v2/{source_id}/")
