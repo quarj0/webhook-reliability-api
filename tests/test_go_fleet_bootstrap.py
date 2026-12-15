@@ -335,3 +335,67 @@ def test_install_then_automatically_commission_new_project(
         project=free_replacement, period_start=successor.month,
     ).go_events_ingested == 2
     assert WorkspaceGoAllocation.objects.filter(workspace_id=free_grant.workspace_id).count() == 2
+
+    # A changed prepaid Team window must not keep the previous window spendable.
+    team_project = staging_project()
+    team_project.monthly_event_quota = 10
+    team_project.save(update_fields=["monthly_event_quota"])
+    now = timezone.now()
+    initial_end = now + timedelta(minutes=5)
+    team = ProjectSubscription.objects.create(
+        project=team_project, provider="direct", plan_code="team",
+        current_period_end=initial_end,
+        metadata={"team_period_start": (initial_end - timedelta(days=30)).isoformat()},
+    )
+    _, team_key = APIKey.issue(project=team_project, name="Team")
+    team_endpoint = Endpoint.objects.create(
+        project=team_project, name="Team", url="https://example.com/team",
+    )
+    call_command("prepare_go_fleet", apply=True, expected_target_id=identity)
+    call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    team_first = WorkspaceGoAllocation.objects.get(workspace_id=team_project.account_id)
+    assert team_first.units == 10
+    assert accept(team_key, team_endpoint, "team-first").status_code == 201
+
+    # Simulate the authoritative billing period having advanced. No real
+    # charge or provider request occurs in the disposable fixture.
+    new_end = now + timedelta(days=30) - timedelta(minutes=1)
+    team.current_period_end = new_end
+    team.metadata = {"team_period_start": (new_end - timedelta(days=30)).isoformat()}
+    team.save(update_fields=["current_period_end", "metadata"])
+    for _ in range(2):
+        call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    team_first.refresh_from_db()
+    team_next = WorkspaceGoAllocation.objects.get(
+        workspace_id=team_project.account_id, consumed__isnull=True,
+    )
+    assert team_first.consumed == 1
+    assert team_next.pk != team_first.pk and team_next.units == 10
+    assert team_next.period_start != team_first.period_start
+    assert accept(team_key, team_endpoint, "team-next").status_code == 201
+    call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    team_next.refresh_from_db()
+    assert team_next.observed_consumed == 1
+
+    # Team expiry permits the ordinary Free policy, not a new paid reservation.
+    team.current_period_end = now - timedelta(seconds=1)
+    team.status = ProjectSubscription.Status.PAST_DUE
+    team.save(update_fields=["current_period_end", "status"])
+    team_project.monthly_event_quota = 50_000
+    team_project.save(update_fields=["monthly_event_quota"])
+    for _ in range(2):
+        call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    team_next.refresh_from_db()
+    downgraded = WorkspaceGoAllocation.objects.get(
+        workspace_id=team_project.account_id, consumed__isnull=True,
+    )
+    assert team_next.consumed == 1
+    assert downgraded.source == "free" and downgraded.units == 50_000
+    assert accept(team_key, team_endpoint, "team-downgraded").status_code == 201
+    call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    downgraded.refresh_from_db()
+    assert downgraded.observed_consumed == 1
+    assert UsageMonthly.objects.get(
+        project=team_project, period_start=downgraded.month,
+    ).go_events_ingested == 3
+
