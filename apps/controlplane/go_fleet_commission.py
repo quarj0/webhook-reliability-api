@@ -268,10 +268,6 @@ def commission_workspace(
                 publisher_login, delivery_key, inbound_key,
             )
         if allocation is None:
-            if current is not None and current.consumed is not None and not (
-                active_paid_subscriptions(workspace_id).exists()
-            ):
-                return "billing_paused"
             allocation = renew_workspace_allowance(
                 target, workspace_id=workspace_id, expected_target_id=expected,
             )
