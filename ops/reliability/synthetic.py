@@ -151,7 +151,9 @@ def send_and_verify(
         signature = hmac.digest(inbound_secret.encode(), stamp.encode() + b"." + body, "sha256")
         headers["X-Webhook-Timestamp"] = stamp
         headers["X-Webhook-Signature"] = "sha256=" + signature.hex()
-    req = Request(api_origin.removesuffix("/go") + endpoint, data=body, headers=headers, method="POST")
+    req = Request(
+        api_origin.removesuffix("/go") + endpoint, data=body, headers=headers, method="POST"
+    )
     submitted = time.monotonic()
     try:
         with api_opener.open(req, timeout=10) as response:
