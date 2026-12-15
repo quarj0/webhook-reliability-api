@@ -325,8 +325,11 @@ class RecoveryAlertTests(TestCase):
                 "project": str(project.pk), "high_water": 2,
                 "results": [
                     {**self.row(1), "destination": str(endpoints[project.pk].pk)},
-                    {**self.row(2, "terminal_failure"), "destination": str(endpoints[project.pk].pk),
-                     "event_id": str(uuid4())},
+                    {
+                        **self.row(2, "terminal_failure"),
+                        "destination": str(endpoints[project.pk].pk),
+                        "event_id": str(uuid4()),
+                    },
                 ],
             }
 
