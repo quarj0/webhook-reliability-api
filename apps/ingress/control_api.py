@@ -278,14 +278,18 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         default_destination = data.pop("default_destination", None)
         go_origin = shopify_ingest_origin(project)
         if uses_go_history(project) and not go_origin:
-            raise ValidationError({"provider": "Go ingress is temporarily unavailable for this project."})
+            raise ValidationError({
+                "provider": "Go ingress is temporarily unavailable for this project.",
+            })
         go_managed = bool(go_origin) and data["provider"] != IncomingSource.Provider.SHOPIFY
         if go_managed and (
             data["routing"] != IncomingSource.Routing.RULES or data.get("reference_path")
         ):
             raise ValidationError({"routing": "Go-managed sources use event-rule routing."})
         if go_managed and data.get("signing_secret") and len(data["signing_secret"]) < 16:
-            raise ValidationError({"signing_secret": "Enter a signing secret of at least 16 characters."})
+            raise ValidationError({
+                "signing_secret": "Enter a signing secret of at least 16 characters.",
+            })
         if data["provider"] == "shopify" and (
             data["routing"] != IncomingSource.Routing.RULES
             or not default_destination
