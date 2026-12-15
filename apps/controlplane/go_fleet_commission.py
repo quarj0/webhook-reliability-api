@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC
-from uuid import UUID, uuid5
+from uuid import UUID
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings
@@ -10,7 +10,6 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.billing.go_escrow import (
-    FLEET_ALLOCATION_NAMESPACE,
     GoEscrowConflict,
     _lock_target_workspace,
     _read_allocation,
@@ -19,6 +18,7 @@ from apps.billing.go_escrow import (
     _validate_grant_identity,
     allocation_plan_current,
     extend_flex_allowance,
+    is_fleet_allocation,
     prepare_managed_inbound_project,
     provision,
     reconcile_open_usage,
@@ -218,13 +218,9 @@ def commission_workspace(
     month = timezone.now().astimezone(UTC).date().replace(day=1)
     current = WorkspaceGoAllocation.objects.filter(
         workspace_id=workspace_id, month=month, target_id=expected,
-    ).first()
-    if current is not None and current.consumed is not None:
-        # Do not attempt to reserve the same calendar grant again or hide
-        # a settled billing transition behind a generic commissioning failure.
-        return "billing_paused"
+    ).order_by("-epoch").first()
     if not scope:
-        if current is not None:
+        if current is not None and current.consumed is None:
             reconcile_open_usage(target, workspace_id=workspace_id, allocation_id=current.pk)
         return "idle"
     if len(scope) > 200:
@@ -272,9 +268,16 @@ def commission_workspace(
                 publisher_login, delivery_key, inbound_key,
             )
         if allocation is None:
+            if current is not None and current.consumed is not None and not (
+                active_paid_subscriptions(workspace_id).exists()
+            ):
+                return "billing_paused"
             allocation = renew_workspace_allowance(
                 target, workspace_id=workspace_id, expected_target_id=expected,
             )
+        else:
+            # Retry if the source reservation committed before target provisioning.
+            provision(target, workspace_id=workspace_id, allocation_id=allocation.pk)
         if allocation.source == WorkspaceGoAllocation.Source.FLEX:
             allocation = extend_flex_allowance(
                 target, workspace_id=workspace_id, allocation_id=allocation.pk,
@@ -433,9 +436,7 @@ def _expand_paid_scope(target, allocation, scope, additions, epoch, worker_login
             )
             if (
                 not (free_replacement or paid_expansion)
-                or allocation.pk != uuid5(
-                    FLEET_ALLOCATION_NAMESPACE, f"{workspace_id}:{allocation.month}",
-                )
+                or not is_fleet_allocation(allocation)
                 or allocation.consumed is not None or allocation.refund_seal_requested_at
                 or allocation.month != now.date().replace(day=1) or allocation.expires_at <= now
                 or not existing <= previous
@@ -446,8 +447,8 @@ def _expand_paid_scope(target, allocation, scope, additions, epoch, worker_login
             cursor.execute(
                 """SELECT allocation_id, allocation_epoch, allocated, expires_at, sealed_at
                    FROM hookstride_data.workspace_intake_grants
-                   WHERE workspace_id=%s AND month=%s FOR UPDATE""",
-                (workspace_id, allocation.month),
+                   WHERE workspace_id=%s AND month=%s AND allocation_id=%s FOR UPDATE""",
+                (workspace_id, allocation.month, allocation.pk),
             )
             row = cursor.fetchone()
             if row is None or row[4] is not None:
@@ -568,3 +569,12 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 )
                 if not sync_inbound_sources(cursor, project_id, config.inbound):
                     raise GoEscrowConflict("An inbound source belongs to another project.")
+            # A successor becomes spendable only after every current project's
+            # keys, entitlements and inbound/delivery authority are committed.
+            cursor.execute(
+                """UPDATE hookstride_data.workspace_intake_grants SET admission_ready=true
+                   WHERE allocation_id=%s AND allocation_epoch=%s AND sealed_at IS NULL""",
+                (allocation.pk, allocation.epoch),
+            )
+            if cursor.rowcount != 1:
+                raise GoEscrowConflict("The grant changed before activation.")
