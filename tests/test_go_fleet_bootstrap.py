@@ -8,6 +8,8 @@ import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
+from apps.controlplane.go_history_key import fleet_history_token, history_key_digest
+from apps.events import go_history
 from apps.webhooks.models import APIKey, Endpoint
 from tests.test_go_project_sync import go_intake, staging_project  # noqa: F401
 
@@ -28,6 +30,10 @@ def test_install_then_automatically_commission_new_project(
             f"HOOKSTRIDE_GO_{kind}_CONFIG_KEY", base64.b64encode(b"k" * 32).decode(),
         )
     settings.CONTROL_DEFAULT_EVENT_QUOTA = 50_000
+    settings.GO_FLEET_HISTORY_KEY = uuid4().hex + uuid4().hex
+    settings.GO_DASHBOARD_ORIGIN = str(client.base_url)
+    settings.GO_DASHBOARD_PROJECT_ID = ""
+    settings.GO_DASHBOARD_READ_TOKEN = ""
     with psycopg.connect(dsn) as target:
         identity = target.execute(
             "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton"
@@ -73,6 +79,27 @@ def test_install_then_automatically_commission_new_project(
         json={"endpoint": str(endpoint.pk), "event_type": "test.created", "payload": {}},
     )
     assert response.status_code == 201, response.text
+
+    # The dashboard reader follows durable ownership, with no pilot ID.
+    assert go_history.uses_go_history(project)
+    event_id = response.json()["id"]
+    assert go_history._read(project, f"events/{event_id}/")["id"] == event_id
+    token = fleet_history_token(settings.GO_FLEET_HISTORY_KEY, project.pk)
+    other_project = staging_project()
+    other_token = fleet_history_token(settings.GO_FLEET_HISTORY_KEY, other_project.pk)
+    assert token != other_token
+    with psycopg.connect(dsn) as target:
+        assert target.execute(
+            "SELECT digest FROM hookstride_data.dashboard_read_keys WHERE project_id=%s",
+            (project.pk,),
+        ).fetchone() == (history_key_digest(token, project.pk),)
+    auth = {"Authorization": f"Bearer {token}", "X-Hookstride-Project": str(project.pk)}
+    assert client.get(f"/api/v1/events/{event_id}/", headers=auth).status_code == 200
+    assert client.get(f"/api/v2/events/{event_id}/", headers=auth).status_code == 401
+    auth["X-Hookstride-Project"] = str(other_project.pk)
+    assert client.get(f"/api/v1/events/{event_id}/", headers=auth).status_code == 401
+    auth = {"Authorization": f"Bearer {other_token}", "X-Hookstride-Project": str(project.pk)}
+    assert client.get(f"/api/v1/events/{event_id}/", headers=auth).status_code == 401
 
     # Password-authenticated restricted worker cannot obtain publication rights.
     with psycopg.connect(dsn, user=roles[0], password=password) as worker:
