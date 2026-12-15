@@ -1021,3 +1021,29 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                 "SELECT sealed_at IS NOT NULL FROM hookstride_data.workspace_intake_grants "
                 "WHERE allocation_id = %s", (grant.pk,),
             ).fetchone()[0])
+
+
+class GrantVersionAccountingTests(TransactionTestCase):
+    def test_successor_snapshot_excludes_prior_grants_without_losing_archived_usage(self):
+        old, shared, new = (str(uuid4()) for _ in range(3))
+        baseline = go_escrow._settled_usage_baseline([
+            (5, {old: 2, shared: 3}),
+            (4, {shared: 4}),
+            (0, None),
+        ])
+        self.assertEqual(baseline, {old: 2, shared: 7})
+        self.assertEqual(
+            go_escrow._grant_usage_delta({old: 2, shared: 10, new: 1}, baseline),
+            {shared: 3, new: 1},
+        )
+        self.assertEqual(go_escrow._grant_usage_delta(baseline, baseline), {})
+
+    def test_successor_rejects_unsettled_or_inconsistent_predecessors(self):
+        pk = str(uuid4())
+        for rows in (
+            [(None, {pk: 1})], [(2, {pk: 1})], [(1, None)], [(0, {pk: -1})],
+        ):
+            with self.subTest(rows=rows), self.assertRaises(GoEscrowConflict):
+                go_escrow._settled_usage_baseline(rows)
+        with self.assertRaises(GoEscrowConflict):
+            go_escrow._grant_usage_delta({pk: 1}, {pk: 2})
