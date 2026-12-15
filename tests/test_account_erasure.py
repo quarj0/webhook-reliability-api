@@ -39,7 +39,18 @@ def customer(db, settings):
     account = Account.objects.create(name="Personal", slug="personal")
     AccountMembership.objects.create(user=user, account=account, role="owner")
     project = Project.objects.create(name="Project", slug="project", account=account)
-    return user, account, project
+    # Django rolls back user rows between tests, but DRF's throttle cache
+    # survives and may reuse the same user ID. Keep each fixture isolated
+    # without changing production throttling or clearing unrelated keys.
+    from rest_framework.throttling import ScopedRateThrottle
+
+    throttle = ScopedRateThrottle()
+    cache_key = throttle.cache_format % {"scope": "account_erasure", "ident": user.pk}
+    throttle.cache.delete(cache_key)
+    try:
+        yield user, account, project
+    finally:
+        throttle.cache.delete(cache_key)
 
 
 def session(user):
@@ -123,6 +134,56 @@ def test_confirmation_and_purge_isolate_account_and_retain_minimum(journal, cust
     retained = RetainedFinancialRecord.objects.get(payment_id=payment.pk)
     assert retained.details["amount_minor"] == 2500
     assert user.email not in str(retained.details)
+
+
+@patch("apps.security.account_erasure_api.journal_scope")
+def test_typed_account_deletion_requires_exact_email_and_revokes_sessions(journal, customer):
+    user, account, _ = customer
+    client, first = session(user)
+    _, second = session(user)
+    url = "/control/v2/account/deletion/"
+    for value in ("wrong@example.test", user.email.upper(), user.email + " "):
+        response = client.delete(url, {"confirmation_email": value}, format="json")
+        assert response.status_code == 400
+    assert not AccountErasure.objects.filter(user=user).exists()
+    with patch("apps.security.account_erasure_api._mail") as sender:
+        response = client.delete(url, {"confirmation_email": user.email}, format="json")
+        assert response.status_code == 202
+        sender.assert_not_called()
+    journal.assert_called_once()
+    for obj in (user, account, first, second):
+        obj.refresh_from_db()
+        assert not obj.is_active
+    assert AccountErasure.objects.get(user=user).confirmed_at is not None
+
+
+def test_typed_account_deletion_rejects_stale_session(customer):
+    user, _, _ = customer
+    client, token = session(user)
+    token.created_at = timezone.now() - timedelta(minutes=30)
+    token.save(update_fields=["created_at"])
+    response = client.delete(
+        "/control/v2/account/deletion/", {"confirmation_email": user.email}, format="json",
+    )
+    assert response.status_code == 403
+    assert not AccountErasure.objects.filter(user=user).exists()
+
+
+def test_typed_account_deletion_rolls_back_on_journal_failure(customer):
+    user, account, _ = customer
+    client, token = session(user)
+    with patch(
+        "apps.security.account_erasure_api.journal_scope",
+        side_effect=psycopg.OperationalError("fixture unavailable"),
+    ):
+        response = client.delete(
+            "/control/v2/account/deletion/", {"confirmation_email": user.email}, format="json",
+        )
+    assert response.status_code == 503
+    for obj in (user, account, token):
+        obj.refresh_from_db()
+        assert obj.is_active
+    assert not AccountErasure.objects.filter(user=user).exists()
 
 
 def test_unsettled_go_allocation_blocks_erasure_before_freeze(customer):

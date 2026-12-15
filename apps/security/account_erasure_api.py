@@ -37,6 +37,10 @@ class StartErasureSerializer(serializers.Serializer):
     browser = serializers.RegexField(r"^[0-9a-f]{64}$")
 
 
+class TypedErasureSerializer(serializers.Serializer):
+    confirmation_email = serializers.CharField(max_length=254, trim_whitespace=False)
+
+
 class ConfirmErasureSerializer(StartErasureSerializer):
     token = serializers.RegexField(r"^[a-zA-Z0-9_-]{43}$")
 
@@ -95,6 +99,42 @@ class AccountErasureStartView(ControlPlaneAuthenticatedView):
             .values_list("account__name", flat=True)
         )
         return Response({"email": request.user.email, "workspaces": list(workspaces)})
+
+    @extend_schema(request=TypedErasureSerializer, responses={202: None})
+    @transaction.atomic
+    def delete(self, request):
+        session = require_browser_session(request, fresh=True)
+        form = TypedErasureSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        user = User.objects.select_for_update().get(pk=request.user.pk)
+        now = timezone.now()
+        if (
+            not user.is_active
+            or not ControlToken.objects.filter(
+                pk=session.pk, user=user, is_active=True,
+                revoked_at__isnull=True, expires_at__gt=now,
+            ).exists()
+        ):
+            raise PermissionDenied("Sign in again before deleting your account.")
+        if form.validated_data["confirmation_email"] != user.email:
+            raise ValidationError({"confirmation_email": "Enter the exact account email."})
+        accounts = current_scope(user)
+        approval, _ = AccountErasure.objects.update_or_create(
+            user=user,
+            defaults={
+                "session": session,
+                "token_digest": "",
+                "browser_digest": "",
+                "expires_at": now,
+                "workspace_ids": [str(value) for value in accounts],
+            },
+        )
+        freeze_account(approval)
+        try:
+            journal_scope(approval)
+        except psycopg.Error:
+            raise ErasureUnavailable() from None
+        return Response(status=202)
 
     @extend_schema(request=StartErasureSerializer, responses={202: None})
     def post(self, request):
