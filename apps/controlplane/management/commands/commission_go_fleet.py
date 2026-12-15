@@ -48,7 +48,10 @@ class Command(BaseCommand):
             raise CommandError(str(exc)) from None
         password = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD")
         kwargs = {"password": password} if password else {}
-        counts = {"activated": 0, "draining": 0, "refreshed": 0, "idle": 0, "blocked": 0}
+        counts = {
+            "activated": 0, "draining": 0, "refreshed": 0, "idle": 0,
+            "billing_paused": 0, "blocked": 0,
+        }
         with psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs) as target:
             try:
                 with target.transaction(), target.cursor() as cursor:
@@ -80,5 +83,5 @@ class Command(BaseCommand):
                     counts["blocked"] += 1
                     self.stderr.write(f"Workspace {workspace} blocked by database guard.")
         self.stdout.write(str(counts))
-        if counts["blocked"]:
-            raise CommandError("Some workspaces could not safely transfer ownership.")
+        if counts["blocked"] or counts["billing_paused"]:
+            raise CommandError("Some workspaces require ownership or billing reconciliation.")
