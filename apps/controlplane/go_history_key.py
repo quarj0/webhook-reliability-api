@@ -1,6 +1,15 @@
+import hmac
 import re
 from hashlib import sha256
 from uuid import UUID
+
+
+def fleet_history_token(root: str, project_id: UUID) -> str:
+    """Derive independent read-only credentials without storing raw tenant tokens."""
+    if not re.fullmatch(r"[0-9a-f]{64}", root):
+        raise ValueError("Configure a separate 32-byte hexadecimal fleet history key.")
+    scope = f"hookstride:go-history:v1:{UUID(str(project_id))}".encode("ascii")
+    return "whdr_" + hmac.digest(bytes.fromhex(root), scope, "sha256").hex()
 
 
 def history_key_digest(token: str, project_id: UUID) -> bytes:
