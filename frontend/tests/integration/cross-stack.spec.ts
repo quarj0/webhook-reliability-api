@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -1170,7 +1171,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   // Exact allowance facts and confirmed Support actions use the real backend.
   await supportQuestion.fill("How many event units remain?");
   await page.getByRole("button", { name: "Send question" }).click();
-  await expect(supportPanel).toContainText("999 event units remaining", {
+  await expect(supportPanel).toContainText("1,000 event units remaining", {
     timeout: 15_000,
   });
   await page
@@ -1194,7 +1195,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     .click();
   await page.setViewportSize({ width: 1440, height: 1000 });
 
-  // Inspect the accepted event without losing the delivery-list route.
+  // The Go handoff consumed no quota. Seed a separate historical record in
+  // the disposable database to exercise real inspector reads without legacy intake.
+  await expect(supportPanel).toContainText("0 events accepted this month");
+  execFileSync("uv", ["run", "python", "tests/e2e_history_fixture.py", projectId,
+    createdDestination.destination!.id!], { cwd: "..", stdio: "pipe" });
+  // Inspect historical delivery data without losing the delivery-list route.
   await page.goto("/dashboard/projects/" + projectId + "/events");
   const listUrl = page.url();
   const detail = page
