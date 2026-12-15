@@ -57,7 +57,7 @@ def go_is_running(opener, origin):
 
 
 def reconcile_go_event(opener, origin, headers, event_id, destination, probe_id=None):
-    request = Request(origin + f"/api/v2/events/{event_id}/", headers=headers)
+    request = Request(origin.removesuffix("/go") + f"/api/v2/events/{event_id}/", headers=headers)
     try:
         with opener.open(request, timeout=5) as response:
             item = json.loads(response.read(4096))
@@ -151,7 +151,7 @@ def send_and_verify(
         signature = hmac.digest(inbound_secret.encode(), stamp.encode() + b"." + body, "sha256")
         headers["X-Webhook-Timestamp"] = stamp
         headers["X-Webhook-Signature"] = "sha256=" + signature.hex()
-    req = Request(api_origin + endpoint, data=body, headers=headers, method="POST")
+    req = Request(api_origin.removesuffix("/go") + endpoint, data=body, headers=headers, method="POST")
     submitted = time.monotonic()
     try:
         with api_opener.open(req, timeout=10) as response:
