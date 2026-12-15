@@ -22,3 +22,14 @@ Additional acceptance: active Go grants must be safely sealed and reconciled dur
 Keep emergency billing pauses, rate limiting, isolation, SSRF protections, signing/encryption, MFA, role checks and opt-in customer notifications. Do not expose unimplemented features or remove safeguards.
 
 Before promoting: verify exact hosted build, all three plans, new and existing accounts, account deletion, single owned workspace, provider ingress, fanout, transformations, alerts and billing. The dashboard must distinguish missing dependencies from plan restrictions and temporary outages. GitHub-hosted CI and independent review remain required. No production changes in this slice.
+
+## Live development preflight
+
+Run `scripts/ops/release2_dev_preflight.py` via Django shell in the development config-sync container, not production. Both connections are read-only; it prints counts and presence indicators, not credentials or customer identifiers. The command is a diagnostic, not authorization to commission or retire a runtime.
+
+```sh
+# From a clone containing this candidate, after selecting the exact dev container.
+docker exec -i "$SYNC" python manage.py shell -c 'exec(__import__("sys").stdin.read())' < scripts/ops/release2_dev_preflight.py
+```
+
+Before retiring Django admission and delivery, require matching active project authority and fence epochs, zero pending/delivering/unknown/leased Django rows, and separately verify broker drain and runtime configuration. A missing pin, a pilot selector, or an active Go project without a handoff requires reconciliation, not a forced enable. Outstanding allocations are an inventory only: normal live allocations are expected and must be reconciled safely on deletion. Confirm erasure journal identity, connectivity and cleanup permissions separately in the hosted control plane before enabling the mandatory deletion setting.
