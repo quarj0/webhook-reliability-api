@@ -17,7 +17,7 @@ from apps.controlplane.go_history_key import fleet_history_token, history_key_di
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.events import go_history
 from apps.projects.creation import create_project
-from apps.webhooks.models import APIKey, Endpoint
+from apps.webhooks.models import APIKey, Endpoint, UsageMonthly
 from tests.test_go_project_sync import go_intake, staging_project  # noqa: F401
 
 
@@ -267,7 +267,7 @@ def test_install_then_automatically_commission_new_project(
         ).fetchone() == (50_000, 2)
 
     # Reconcile actual usage, then simulate an authorized purchase replacing
-    # Free entitlement. The old calendar grant must seal exactly once.
+    # Free entitlement. Its old grant seals and the purchased successor opens.
     call_command("commission_go_fleet", apply=True, expected_target_id=identity)
     free_grant.refresh_from_db()
     assert free_grant.observed_consumed == 2
@@ -276,12 +276,17 @@ def test_install_then_automatically_commission_new_project(
     subscription.metadata = {"flex_credits": 25_000}
     subscription.save(update_fields=["plan_code", "metadata"])
     for _ in range(2):
-        with pytest.raises(CommandError, match="ownership or billing reconciliation"):
-            call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+        call_command("commission_go_fleet", apply=True, expected_target_id=identity)
         free_grant.refresh_from_db()
         assert free_grant.consumed == 2
         assert free_grant.project_usage == {str(project.pk): 1, str(free_replacement.pk): 1}
-    assert accept(free_key, free_endpoint, "stale-free-allowance").status_code >= 400
+    successor = WorkspaceGoAllocation.objects.get(
+        workspace_id=free_grant.workspace_id, consumed__isnull=True,
+    )
+    assert successor.pk != free_grant.pk
+    assert successor.epoch == free_grant.epoch + 1
+    assert successor.source == "flex" and successor.units == 25_000
+    assert successor.observed_consumed == 0
     subscription.refresh_from_db()
     assert subscription.metadata["flex_credits"] == 25_000
     with psycopg.connect(dsn) as target:
@@ -290,3 +295,17 @@ def test_install_then_automatically_commission_new_project(
                FROM hookstride_data.workspace_intake_grants WHERE allocation_id=%s""",
             (free_grant.pk,),
         ).fetchone() == (2, True)
+        assert target.execute(
+            """SELECT allocated, consumed, admission_ready, sealed_at IS NULL
+               FROM hookstride_data.workspace_intake_grants WHERE allocation_id=%s""",
+            (successor.pk,),
+        ).fetchone() == (25_000, 0, True, True)
+    assert accept(free_key, free_endpoint, "paid-successor-1").status_code == 201
+    call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    successor.refresh_from_db()
+    assert successor.observed_consumed == 1
+    assert successor.project_usage == {str(free_replacement.pk): 1}
+    assert UsageMonthly.objects.get(
+        project=free_replacement, period_start=successor.month,
+    ).go_events_ingested == 2
+    assert WorkspaceGoAllocation.objects.filter(workspace_id=free_grant.workspace_id).count() == 2
