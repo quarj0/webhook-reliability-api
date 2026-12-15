@@ -224,6 +224,21 @@ def commission_workspace(
         )
         rows = cursor.fetchall()
     owned = [row for row in rows if row[1]]
+    if not owned:
+        # The last commissioned project may have been archived. Recover its
+        # existing handoff, not a fresh reservation or a new billing epoch.
+        now = timezone.now().astimezone(UTC)
+        allocation = WorkspaceGoAllocation.objects.filter(
+            workspace_id=workspace_id, month=now.date().replace(day=1),
+            target_id=expected, consumed__isnull=True, expires_at__gt=now,
+        ).first()
+        if allocation is not None:
+            epoch = _archived_handoff(target, allocation, scope, worker_login, publisher_login)
+            if epoch is not None:
+                return _expand_paid_scope(
+                    target, allocation, scope, set(scope), epoch, worker_login, legacy_login,
+                    publisher_login, delivery_key, inbound_key,
+                )
     if owned:
         if len({row[2] for row in owned}) != 1 or not owned[0][2]:
             raise GoEscrowConflict("Existing Go ownership requires explicit reconciliation.")
@@ -312,6 +327,45 @@ def _prepare_authority(target, allocation, scope, epoch, worker_login, legacy_lo
             )
 
 
+def _archived_handoff(target, allocation, scope, worker_login, publisher_login):
+    """Require proof of a previously activated, now archived grant member."""
+    archived = set(allocation.project_ids) - {str(pk) for pk in scope}
+    if not archived:
+        return None
+    workspace_id = allocation.workspace_id
+    with target.transaction(), target.cursor() as cursor:
+        _lock_target_workspace(cursor, workspace_id)
+        _require_guards(cursor, worker_login)
+        with transaction.atomic(durable=True):
+            Account.objects.select_for_update(no_key=True).get(pk=workspace_id, is_active=True)
+            projects = dict(Project.objects.filter(
+                account_id=workspace_id, is_active=False, pk__in=archived,
+            ).values_list("pk", "django_admission_epoch"))
+            if len(projects) != len(archived):
+                raise GoEscrowConflict("Archived allocation members do not match the workspace.")
+            cursor.execute(
+                """SELECT p.id, p.delivery_authority_handoff_epoch
+                   FROM hookstride_data.projects p
+                   JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
+                   JOIN hookstride_data.workspace_intake_grant_projects gp ON gp.project_id=p.id
+                   WHERE b.workspace_id=%s AND gp.allocation_id=%s AND p.id=ANY(%s)
+                     AND NOT p.active AND p.config_generation>0
+                     AND p.paid_pending_allocation_id IS NULL
+                     AND p.delivery_authority_epoch=1
+                     AND p.delivery_authority_login=to_regrole(%s)::oid
+                     AND p.delivery_publisher_login=to_regrole(%s)::oid
+                   FOR UPDATE OF p""",
+                (workspace_id, allocation.pk, list(projects), worker_login, publisher_login),
+            )
+            rows = cursor.fetchall()
+            epochs = {epoch for pk, epoch in rows if epoch and projects[pk] == epoch}
+            if len(rows) != len(projects) or len(epochs) != 1 or any(
+                projects[pk] != epoch for pk, epoch in rows
+            ):
+                raise GoEscrowConflict("Archived Go ownership requires explicit reconciliation.")
+            return epochs.pop()
+
+
 def _require_pristine_additions(additions):
     # Only new, never-metered projects are eligible for this additive path.
     # Previously used Django projects require the historical receipt handoff.
@@ -328,7 +382,7 @@ def _require_pristine_additions(additions):
 
 def _expand_paid_scope(target, allocation, scope, additions, epoch, worker_login,
                        legacy_login, publisher_login, delivery_key, inbound_key):
-    """Add pristine projects to the existing grant; never replenish or replace it."""
+    """Add pristine projects or a replacement to the existing grant, without resetting it."""
     workspace_id = allocation.workspace_id
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
@@ -351,8 +405,17 @@ def _expand_paid_scope(target, allocation, scope, additions, epoch, worker_login
             previous = set(allocation.project_ids)
             existing = {str(pk) for pk in set(scope) - additions}
             subscriptions = list(active_paid_subscriptions(workspace_id, now=now)[:2])
+            free_replacement = (
+                allocation.source == "free" and len(scope) == 1
+                and not existing and not subscriptions
+                and bool(previous - desired)
+            )
+            paid_expansion = (
+                allocation.source in ("flex", "team") and len(subscriptions) == 1
+                and subscriptions[0].pk == allocation.subscription_id
+            )
             if (
-                allocation.source not in ("flex", "team")
+                not (free_replacement or paid_expansion)
                 or allocation.pk != uuid5(
                     FLEET_ALLOCATION_NAMESPACE, f"{workspace_id}:{allocation.month}",
                 )
@@ -360,10 +423,9 @@ def _expand_paid_scope(target, allocation, scope, additions, epoch, worker_login
                 or allocation.month != now.date().replace(day=1) or allocation.expires_at <= now
                 or not existing <= previous
                 or not retained_scope_matches(workspace_id, desired, previous | desired)
-                or len(subscriptions) != 1 or subscriptions[0].pk != allocation.subscription_id
                 or not allocation_plan_current(allocation, now)
             ):
-                raise GoEscrowConflict("Expansion requires the same open paid fleet reservation.")
+                raise GoEscrowConflict("Expansion requires the same open fleet reservation.")
             cursor.execute(
                 """SELECT allocation_id, allocation_epoch, allocated, expires_at, sealed_at
                    FROM hookstride_data.workspace_intake_grants
