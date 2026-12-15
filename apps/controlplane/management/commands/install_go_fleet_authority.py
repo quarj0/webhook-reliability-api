@@ -6,10 +6,12 @@ from uuid import UUID
 
 import psycopg
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 from psycopg import sql
 
 from apps.billing.go_escrow import GoEscrowConflict
 from apps.controlplane.go_fleet_commission import _require_guards
+from apps.webhooks.models import Project
 
 SQL_ROOT = Path(__file__).resolve().parents[4] / "dataplane"
 MIGRATIONS = (
@@ -37,6 +39,39 @@ WORKER_GRANTS = (
     "INSERT ON hookstride_data.delivery_attempts",
     "UPDATE (status) ON hookstride_data.events",
 )
+
+
+def _verify_archived_inventory(cursor):
+    """Permit inert, source-confirmed archived shells without removing any row."""
+    cursor.execute("SELECT id, active FROM hookstride_data.projects ORDER BY id FOR UPDATE")
+    rows = cursor.fetchall()
+    if not rows:
+        return
+    if any(active for _, active in rows):
+        raise CommandError("Active Go pilot projects require reviewed reconciliation.")
+    ids = [pk for pk, _ in rows]
+    with transaction.atomic(durable=True):
+        archived = set(Project.objects.select_for_update(no_key=True).filter(
+            pk__in=ids, is_active=False, django_admission_epoch__isnull=True,
+        ).values_list("pk", flat=True))
+        if archived != set(ids):
+            raise CommandError("Unmatched or previously fenced Go projects require reconciliation.")
+        # Source-confirmed archive only. Preserve metadata, but never silently
+        # adopt historical usage, receipt, inbound authority or grant records.
+        cursor.execute(
+            """SELECT EXISTS (SELECT FROM hookstride_data.monthly_usage)
+                 OR EXISTS (SELECT FROM hookstride_data.acceptance_receipts)
+                 OR EXISTS (SELECT FROM hookstride_data.inbound_receipts)
+                 OR EXISTS (SELECT FROM hookstride_data.managed_inbound_authority)
+                 OR EXISTS (SELECT FROM hookstride_data.workspace_intake_projects)
+                 OR EXISTS (SELECT FROM hookstride_data.inbound_source_configs)
+                 OR EXISTS (SELECT FROM hookstride_data.dashboard_read_keys)
+                 OR EXISTS (SELECT FROM hookstride_data.api_keys
+                             WHERE revoked_at IS NULL
+                               AND (expires_at IS NULL OR expires_at > statement_timestamp()))"""
+        )
+        if cursor.fetchone()[0]:
+            raise CommandError("Archived Go projects retain credentials or metering history.")
 
 
 def install(target, expected, roles, password):
@@ -75,12 +110,11 @@ def install(target, expected, roles, password):
             if cursor.fetchone() != (expected, *roles):
                 raise CommandError("Existing fleet installation has a different binding.")
         else:
-            # Never adopt an already-serving or partially migrated store. Existing
-            # authority must follow an independently reviewed handoff procedure.
+            # Never adopt a serving or partially migrated store. Inert archived
+            # metadata can remain only after validating the source and target.
             cursor.execute("LOCK TABLE hookstride_data.projects IN ACCESS EXCLUSIVE MODE")
             cursor.execute(
-                """SELECT EXISTS (SELECT FROM hookstride_data.projects)
-                   OR EXISTS (SELECT FROM hookstride_data.delivery_outbox)
+                """SELECT EXISTS (SELECT FROM hookstride_data.delivery_outbox)
                    OR EXISTS (SELECT FROM hookstride_data.events)
                    OR EXISTS (SELECT FROM hookstride_data.workspace_intake_grants)
                    OR to_regclass('hookstride_data.compatible_delivery_logins') IS NOT NULL
@@ -89,6 +123,7 @@ def install(target, expected, roles, password):
             )
             if cursor.fetchone()[0]:
                 raise CommandError("Existing Go state or roles require reviewed reconciliation.")
+            _verify_archived_inventory(cursor)
             for filename in MIGRATIONS:
                 cursor.execute((SQL_ROOT / filename).read_text(encoding="utf-8"), prepare=False)
             for role in roles:
@@ -145,7 +180,7 @@ def install(target, expected, roles, password):
 
 
 class Command(BaseCommand):
-    help = "Install and verify the initial fleet guard schema on a pinned empty dev target."
+    help = "Install fleet guards on a pinned empty or verified inert development target."
 
     def add_arguments(self, parser):
         parser.add_argument("--expected-target-id", type=UUID, required=True)
