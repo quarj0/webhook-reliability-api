@@ -113,6 +113,8 @@ def test_confirmation_and_purge_isolate_account_and_retain_minimum(journal, cust
     account.refresh_from_db()
     user.refresh_from_db()
     assert not account.is_active and not user.is_active
+    project.refresh_from_db()
+    assert not project.is_active
     job = AccountErasure.objects.get(user=user)
     assert job.token_digest == ""
     with (
@@ -128,6 +130,7 @@ def test_confirmation_and_purge_isolate_account_and_retain_minimum(journal, cust
         go.assert_called_with([str(project.pk)], workspaces=[str(account.pk)], purge=True)
     assert not User.objects.filter(pk=user.pk).exists()
     assert not Account.objects.filter(pk=account.pk).exists()
+    assert not Project.objects.filter(pk=project.pk).exists()
     assert not Event.objects.filter(pk=event.pk).exists()
     assert Account.objects.filter(pk=shared.pk, is_active=True).exists()
     assert not BillingRecord.objects.filter(pk=payment.pk).exists()
@@ -205,6 +208,67 @@ def test_unsettled_go_allocation_blocks_erasure_before_freeze(customer):
     allocation.consumed = 0
     allocation.save(update_fields=["consumed"])
     assert request_link(client)
+
+
+@patch("apps.security.account_erasure_api.journal_scope")
+def test_bound_go_grant_is_settled_automatically(journal, customer):
+    user, account, project = customer
+    now = timezone.now()
+    subscription = ProjectSubscription.objects.create(
+        project=project, plan_code="free", provider="direct",
+    )
+    allocation = WorkspaceGoAllocation.objects.create(
+        workspace=account, subscription=subscription, source=WorkspaceGoAllocation.Source.FREE,
+        epoch=1, units=10, month=now.date().replace(day=1), expires_at=now + timedelta(hours=1),
+        project_ids=[str(project.pk)], target_id=uuid4(),
+    )
+    client, _ = session(user)
+    token = request_link(client)
+    assert client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code == 202
+    project.refresh_from_db()
+    account.refresh_from_db()
+    assert not project.is_active and not account.is_active
+
+    def settle(target, *, workspace_id, allocation_id):
+        assert workspace_id == account.pk and allocation_id == allocation.pk
+        WorkspaceGoAllocation.objects.filter(pk=allocation_id).update(consumed=0)
+
+    command = "apps.controlplane.management.commands.process_account_erasure"
+    with (
+        patch(f"{command}.go_project_erasure") as erase,
+        patch(f"{command}.psycopg.connect"),
+        patch(f"{command}.seal_and_reconcile", side_effect=settle) as reconcile,
+    ):
+        call_command("process_account_erasure")
+        reconcile.assert_called_once()
+        allocation.refresh_from_db()
+        assert allocation.consumed == 0
+        assert AccountErasure.objects.get(user=user).purge_after is not None
+        AccountErasure.objects.filter(user=user).update(purge_after=timezone.now())
+        call_command("process_account_erasure")
+        reconcile.assert_called_once()
+        erase.assert_called_with([str(project.pk)], workspaces=[str(account.pk)], purge=True)
+    assert not User.objects.filter(pk=user.pk).exists()
+    assert not Account.objects.filter(pk=account.pk).exists()
+    assert not Project.objects.filter(pk=project.pk).exists()
+    journal.assert_called_once()
+
+
+def test_erasure_status_is_read_only(customer):
+    import json
+    from io import StringIO
+
+    user, account, project = customer
+    output = StringIO()
+    call_command("process_account_erasure", "--status", stdout=output)
+    status = json.loads(output.getvalue())
+    assert status["enabled"] is True
+    assert status["confirmed_pending"] == 0
+    assert status["workspaces_active"] >= 1
+    assert status["projects_active"] >= 1
+    assert User.objects.filter(pk=user.pk, is_active=True).exists()
+    assert Account.objects.filter(pk=account.pk, is_active=True).exists()
+    assert Project.objects.filter(pk=project.pk, is_active=True).exists()
 
 
 def test_unverified_payment_blocks_erasure(customer):
