@@ -484,6 +484,50 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
         )
 
 
+    # Now erase the previously unrelated tenant using a real, still-open grant.
+    # Confirmation must not depend on an operator manually settling it first.
+    with psycopg.connect(dsn) as go:
+        month, expiry = go.execute(
+            "SELECT month, expires_at FROM hookstride_data.workspace_intake_grants "
+            "WHERE allocation_id = %s",
+            (other_allocation,),
+        ).fetchone()
+    other_user = User.objects.create_user(
+        username="second-erase@example.test", email="second-erase@example.test",
+    )
+    other_account = Account.objects.create(id=other_workspace, name="Second", slug="second")
+    AccountMembership.objects.create(user=other_user, account=other_account, role="owner")
+    Project.objects.create(
+        id=other_project, account=other_account, name="Second", slug="second",
+    )
+    WorkspaceGoAllocation.objects.create(
+        id=other_allocation, workspace=other_account, epoch=1, units=1,
+        source=WorkspaceGoAllocation.Source.FREE, target_id=authority,
+        project_ids=[str(other_project)], month=month, expires_at=expiry,
+    )
+    second_client, _ = session(other_user)
+    second_token = request_link(second_client)
+    assert second_client.post(
+        CONFIRM, {"browser": BROWSER, "token": second_token}, format="json",
+    ).status_code == 202
+    call_command("process_account_erasure")
+    assert WorkspaceGoAllocation.objects.get(pk=other_allocation).consumed == 0
+    with psycopg.connect(dsn) as go:
+        assert go.execute(
+            "SELECT sealed_at IS NOT NULL FROM hookstride_data.workspace_intake_grants "
+            "WHERE allocation_id = %s", (other_allocation,),
+        ).fetchone() == (True,)
+    AccountErasure.objects.filter(user=other_user).update(purge_after=timezone.now())
+    call_command("process_account_erasure")
+    assert not User.objects.filter(pk=other_user.pk).exists()
+    assert not Account.objects.filter(pk=other_workspace).exists()
+    assert not Project.objects.filter(pk=other_project).exists()
+    with psycopg.connect(dsn) as go:
+        assert go.execute(
+            "SELECT id FROM hookstride_data.projects WHERE id = %s", (other_project,),
+        ).fetchone() is None
+
+
 def test_unavailable_journal_rolls_back_confirmation_and_allows_retry(customer):
     user, account, _ = customer
     client, session_token = session(user)
