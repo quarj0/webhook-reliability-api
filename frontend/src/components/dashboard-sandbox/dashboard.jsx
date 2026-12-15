@@ -490,9 +490,7 @@ export default function DashboardSandbox() {
   };
 
   const handleRotateEndpointSecret = (epId) => {
-    const freshSecret = `demo_signing_${Math.random().toString(36).substring(2, 18)}${Math.random()
-      .toString(36)
-      .substring(2, 18)}`;
+    const freshSecret = `demo_signing_${crypto.randomUUID()}`;
     setEndpoints((prev) => prev.map((ep) => (ep.id === epId ? { ...ep, secret: freshSecret } : ep)));
     setRevealedSecrets((prev) => ({ ...prev, [epId]: true }));
     triggerToast('Signing Secret Rotated', 'New HMAC-SHA256 signing credential generated and synced.');
@@ -520,7 +518,7 @@ export default function DashboardSandbox() {
       circuitState: 'Closed',
       queueDepth: 0,
       oldestPending: '0ms',
-      secret: `demo_signing_${Math.random().toString(36).substring(2, 18)}`,
+      secret: `demo_signing_${crypto.randomUUID()}`,
       events24h: 0,
       lastDelivery: 'Never',
       subscribedTypes: ['*'],

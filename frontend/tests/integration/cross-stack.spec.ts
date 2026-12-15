@@ -151,7 +151,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   page.off("request", trackWorkspaceWrite);
   await expect(page.getByRole("heading", { name: longProject })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
-  await expect(page.locator(".hs-console-context").getByRole("link", { name: "Integration Workspace" }))
+  await expect(page.getByRole("link", { name: "Integration Workspace", exact: true }))
     .toHaveAttribute("href", "/dashboard?workspace=" + encodeURIComponent(workspaceId));
   const firstWebhook = page.getByRole("region", { name: "Set up your first webhook" });
   await expect(firstWebhook).toBeVisible();

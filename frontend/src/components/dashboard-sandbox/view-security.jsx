@@ -16,11 +16,12 @@ export function SandboxSecurity({ apiKeys, setApiKeys, newKeyName, setNewKeyName
                     onSubmit={(e) => {
                       e.preventDefault();
                       if (!newKeyName.trim()) return;
+                      const suffix = crypto.randomUUID();
                       const created = {
                         id: `key_${Date.now()}`,
                         name: newKeyName.trim(),
-                        prefix: `demo_key_${Math.random().toString(36).substring(2, 6)}...88a1`,
-                        secret: `demo_key_${Math.random().toString(36).substring(2, 22)}`,
+                        prefix: `demo_key_${suffix.slice(0, 4)}…${suffix.slice(-4)}`,
+                        secret: `demo_key_${suffix}`,
                         scope: 'events:write, events:read',
                         project: activeProject.name,
                         expiresAt: '2027-12-15',

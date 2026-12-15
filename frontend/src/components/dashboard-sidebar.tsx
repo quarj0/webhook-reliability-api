@@ -171,7 +171,7 @@ export function DashboardSidebar({
   return (
     <aside className="console-sidebar" onKeyDown={(event) => {
       if (!expanded) return;
-      const button = event.currentTarget.querySelector<HTMLButtonElement>("[data-hs-workspace-menu]");
+      const button = event.currentTarget.querySelector<HTMLButtonElement>("[data-hs-dashboard-menu]");
       if (event.key === "Escape") {
         event.preventDefault();
         setExpanded(false);
@@ -189,11 +189,12 @@ export function DashboardSidebar({
           <small>Webhook Infrastructure</small>
         </span>
       </Link>
+      {/* The dashboard owns its drawer state; do not bind the legacy menu script. */}
       <button
         className="console-mobile-menu"
-        data-hs-workspace-menu=""
+        data-hs-dashboard-menu=""
         type="button"
-        aria-controls="workspace-navigation"
+        aria-controls="hs-dashboard-navigation"
         aria-expanded={expanded}
         aria-label="Toggle workspace navigation"
         onClick={() => setExpanded((value) => !value)}
@@ -229,7 +230,7 @@ export function DashboardSidebar({
             onClick={() => setExpanded(false)} className="hs-sidebar-workspace-link">{accountName}</Link>
         </div>
         <nav className={"console-nav" + (expanded ? " is-open" : "")}
-          aria-label="Workspace navigation" id="workspace-navigation">
+          aria-label="Workspace navigation" id="hs-dashboard-navigation">
         {!projectBase && <div role="group" aria-labelledby="nav-project-label">
           <span id="nav-project-label" className="nav-group-label">Workspace</span>
           {renderItem(overview)}

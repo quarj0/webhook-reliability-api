@@ -6,7 +6,7 @@ import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 
 const project = {
   id: "10400000-0000-4000-8000-000000000001", account_id: "10400000-0000-4000-8000-000000000002",
@@ -139,21 +139,29 @@ try {
   if (process.env.HOOKSTRIDE_DASHBOARD_HTTP_ONLY !== "1") {
   browser = await chromium.launch({ executablePath: process.env.HOOKSTRIDE_CHROMIUM_EXECUTABLE || undefined });
   const context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
-  await context.addInitScript(() => localStorage.setItem("webhook-docs-theme", "dark"));
   await context.addCookies([{ name: "hookstride_web_session", value: fixtureSession(secret, ownerToken), url: origin, httpOnly: true }]);
   const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
   await page.goto(origin + overview);
   const nav = page.getByRole("navigation", { name: "Workspace navigation" });
   await page.getByRole("heading", { name: project.name }).waitFor();
   await page.getByRole("heading", { name: "Delivery Throughput & Outcomes" }).waitFor();
   await page.getByRole("img", { name: "Delivered, pending and failed events by acceptance time" }).waitFor();
   await page.getByRole("heading", { name: "Configured Destination Endpoints" }).waitFor();
-  assert.equal(await page.getByText("257", { exact: true }).count(), 1);
+  const usage = page.getByRole("region", { name: "Delivery usage" });
+  await expect(usage.locator("dl > div").filter({
+    has: page.getByText("Accepted events", { exact: true }),
+  }).locator("dd")).toHaveText(/^257\s*Includes API events/);
   assert.equal(await page.getByText("Acme Payments Ltd", { exact: true }).count(), 0);
   assert.equal(await nav.getByRole("link", { name: "Overview" }).getAttribute("aria-current"), "page");
   for (const name of ["Sources", "Destinations", "Connections", "Issues", "Delivery logs", "Analytics", "Alerts", "Project settings", "Billing", "Workspace settings", "Account settings"]) {
     assert.equal(await nav.getByRole("link", { name, exact: true }).count(), 1, name);
   }
+  const theme = page.getByRole("button", { name: "Switch to dark mode" });
+  await expect(async () => {
+    if (await theme.isVisible()) await theme.click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark", { timeout: 500 });
+  }).toPass({ timeout: 10_000 });
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   for (const width of [1366, 1024, 768, 390, 320]) {
@@ -161,7 +169,9 @@ try {
     const actual = await page.evaluate(() => document.documentElement.scrollWidth);
     assert.ok(actual <= width + 1, `Dashboard overflows at ${width}px: ${actual}`);
   }
-  await page.getByRole("button", { name: "Toggle workspace navigation" }).click();
+  const menu = page.getByRole("button", { name: "Toggle workspace navigation" });
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
   await nav.getByRole("link", { name: "Test Webhook Studio" }).waitFor();
   await nav.getByRole("link", { name: "Test Webhook Studio" }).focus();
   await page.keyboard.press("Escape");
@@ -187,7 +197,7 @@ try {
   await page.getByText("Customer portal sessions and subscription controls are not available in this deployment.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Send Customer Test Event" }).isEnabled(), false);
   const sandboxCalls = [];
-  await nav.getByRole("link", { name: "Open Test Mode" }).click();
+  await page.getByRole("link", { name: "Open Test Mode", exact: true }).click();
   await page.getByRole("heading", { name: "Delivery Overview & Telemetry" }).waitFor();
   page.on("request", request => {
     if (new URL(request.url()).pathname.startsWith("/api/")) sandboxCalls.push(request.url());
@@ -201,6 +211,10 @@ try {
   const viewer = await browser.newContext();
   await viewer.addCookies([{ name: "hookstride_web_session", value: fixtureSession(secret, viewerToken), url: origin }]);
   const denied = await viewer.newPage();
+  await denied.goto(origin + overview);
+  const viewerNav = denied.getByRole("navigation", { name: "Workspace navigation" });
+  await viewerNav.getByRole("link", { name: "Overview" }).waitFor();
+  await expect(viewerNav.getByRole("link", { name: "Alerts", exact: true })).toHaveCount(0);
   const response = await denied.goto(origin + overview + "/test-studio");
   assert.equal(response.status(), 404);
   assert.equal(mutations.length, 2);
