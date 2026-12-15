@@ -4,12 +4,14 @@ import os
 from uuid import UUID
 
 import psycopg
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
 
 from apps.billing.go_escrow import GoEscrowConflict
 from apps.controlplane.go_delivery_sync import delivery_config_key
 from apps.controlplane.go_fleet_commission import _require_guards, commission_workspace
+from apps.controlplane.go_history_key import fleet_history_token
 from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict
 from apps.events.django_admission import AdmissionFreezeConflict
@@ -37,6 +39,11 @@ class Command(BaseCommand):
         try:
             delivery = delivery_config_key(os.environ.get("HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", ""))
             inbound = inbound_config_key(os.environ.get("HOOKSTRIDE_GO_INBOUND_CONFIG_KEY", ""))
+            if (
+                os.getenv("HOOKSTRIDE_RUNTIME_ROLE") == "hosted-publisher"
+                or settings.GO_FLEET_HISTORY_KEY
+            ):
+                fleet_history_token(settings.GO_FLEET_HISTORY_KEY, UUID(int=0))
         except ValueError as exc:
             raise CommandError(str(exc)) from None
         password = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD")
