@@ -63,17 +63,18 @@ assert postgres["networks"]["erasure-db"]["aliases"] == ["hookstride-go-erasure-
 assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress"}
 assert set(sync["networks"]) == {"control-db", "source-uplink"}
 assert sync["build"]["dockerfile"] == "deploy/go-staging/Dockerfile.sync"
-# The Python projection applies the eligibility gate while sealing typed routes.
-# Go reads the sealed routes and does not consume this Django flag directly.
+# The hosted publisher owns routing capability in application code.
 routing_flag = "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED"
 for manifest in (source, source.with_name("docker-compose.go-staging.registry.yml")):
-    rendered_setting = yaml.safe_load(manifest.read_text())["services"]["config-sync"][
+    publisher_env = yaml.safe_load(manifest.read_text())["services"]["config-sync"][
         "environment"
-    ][routing_flag]
-    assert rendered_setting == "${" + routing_flag + ":-0}", (
-        f"{manifest.name}: map the advanced routing switch to config-sync, default off."
-    )
-assert routing_flag in sync["environment"], "Rendered config-sync must receive the routing switch."
+    ]
+    assert publisher_env["HOOKSTRIDE_RUNTIME_ROLE"] == "hosted-publisher"
+    assert routing_flag not in publisher_env
+assert sync["environment"]["HOOKSTRIDE_RUNTIME_ROLE"] == "hosted-publisher"
+assert routing_flag not in sync["environment"]
+assert sync["environment"]["WEBHOOK_INGRESS_ENCRYPTION_KEY"]
+assert sync["environment"]["WEBHOOK_EGRESS_PROXY"]
 assert networks["dashboard"]["external"]
 assert dashboard_members == {"go-api", "go-destination-probe"}
 assert set(probe["networks"]) == {"dashboard", "delivery-egress"}
@@ -105,9 +106,7 @@ assert labels[
 assert "HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY" not in api["environment"]
 assert not any(":+" in str(value) for value in yaml.safe_load(source.read_text())
                ["services"]["go-api"]["environment"].values())
-assert api["command"] == [
-    "serve-public-ingress" if sync["environment"]["WEBHOOK_INGRESS_ENCRYPTION_KEY"] else "serve"
-]
+assert api["command"] == ["serve-public-ingress"]
 public_api_router = "traefik.http.routers.hookstride-go-staging-api"
 assert labels[f"{public_api_router}.tls"] == "true"
 assert labels[f"{public_api_router}.service"] == labels[f"{router}.service"]
@@ -116,7 +115,9 @@ assert public_api_rule.startswith("Host(`api-dev.hookstride.com`) &&")
 assert "Method(`GET`)" in public_api_rule and "Method(`POST`)" in public_api_rule
 assert "/go/health/" in public_api_rule and "/go/api/v1/events/" in public_api_rule
 assert "PathPrefix" not in public_api_rule and "export" not in public_api_rule
-assert api["environment"]["HOOKSTRIDE_GO_PUBLIC_API_ENABLED"] == "1"
+assert api["environment"]["HOOKSTRIDE_RUNTIME_ROLE"] == "hosted-api"
+assert "HOOKSTRIDE_GO_PUBLIC_API_ENABLED" not in api["environment"]
+assert "HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED" not in api["environment"]
 assert networks["delivery-egress"]["ipam"]["config"][0]["subnet"] == "10.240.245.0/29"
 assert {
     name for name, service in services.items() if "delivery-egress" in service.get("networks", {})
