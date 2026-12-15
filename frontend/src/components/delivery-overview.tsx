@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { readActivity } from "@/lib/activity-read";
 import { WorkspaceAccountingNote } from "@/components/workspace-accounting-note";
 import { parseWorkspaceAllowance } from "@/lib/workspace-allowance";
+import { DeliveryTrendChart } from "@/components/delivery-trend";
 import { DeliveryHealth } from "@/components/delivery-health";
 import type { DeliveryMetrics } from "@/lib/delivery-metrics";
 import type { DeliveryEvent, Usage } from "@/lib/types";
@@ -49,8 +50,10 @@ export function DeliveryOverview({
     metrics: initialMetrics,
   });
   const [refreshFailed, setRefreshFailed] = useState(initialRefreshFailed);
+  const [live, setLive] = useState(true);
 
   useEffect(() => {
+    if (!live) return;
     let active = true;
     let pending: AbortController | null = null;
 
@@ -104,7 +107,7 @@ export function DeliveryOverview({
       document.removeEventListener("visibilitychange", onVisibility);
       pending?.abort();
     };
-  }, [projectId, initialRefreshFailed]);
+  }, [projectId, initialRefreshFailed, live]);
 
   const current = snapshot.usage.current;
   const total = Number(current.events_ingested ?? 0);
@@ -225,24 +228,36 @@ export function DeliveryOverview({
         </details>
       </section>
       <div className="hs-overview-monitoring">
-        <DeliveryHealth
-          metrics={snapshot.metrics ?? null}
-          projectId={projectId}
-          stale={refreshFailed}
-        />
+        <div className="hs-overview-primary">
+          <section className="content-card hs-reference-chart" aria-label="Delivery throughput">
+            <div className="card-head">
+              <div>
+                <h2>Delivery Throughput &amp; Outcomes</h2>
+                <p className="workspace-muted">Last 24 hours across this project.</p>
+              </div>
+              <Link className="step-link" href={base + "/analytics"}>Analytics <ChevronRight size={14} aria-hidden="true" /></Link>
+            </div>
+            <DeliveryTrendChart trend={snapshot.metrics?.trend} variant="stacked" />
+          </section>
+          <DeliveryHealth metrics={snapshot.metrics ?? null} projectId={projectId} stale={refreshFailed} />
+        </div>
+        <div className="hs-reference-activity">
         <section id="activity" className="content-card activity-card">
           <div className="card-head">
             <div>
-              <h2>Recent activity</h2>
+              <h2 className="hs-reference-stream-title">
+                <span className="hs-live-dot" data-live={live && !refreshFailed} aria-hidden="true" /> Live Event Stream
+              </h2>
               {refreshFailed && (
                 <small role="status" className="workspace-muted">
                   Live updates paused. Showing the latest available activity.
                 </small>
               )}
             </div>
-            <Link className="step-link" href={base + "/events"}>
-              View delivery logs <ChevronRight size={15} aria-hidden="true" />
-            </Link>
+            <button type="button" className="workspace-button workspace-button-alt hs-stream-toggle"
+              aria-pressed={!live} onClick={() => setLive((currentLive) => !currentLive)}>
+              {live ? "Pause" : "Resume"}
+            </button>
           </div>
           <div className="activity-list">
             {snapshot.events.map((event) => (
@@ -253,6 +268,7 @@ export function DeliveryOverview({
               >
                 <div className="activity-title">
                   <strong>{event.event_type}</strong>
+                  {event.destination_name && <small>{event.destination_name}</small>}
                   <small>{event.id}</small>
                 </div>
                 <span className={"activity-status status-" + event.status}>
@@ -289,7 +305,11 @@ export function DeliveryOverview({
               </div>
             )}
           </div>
+          <div className="hs-reference-actions">
+            <Link className="workspace-button workspace-button-alt" href={base + "/events"}>View delivery logs <ChevronRight size={14} aria-hidden="true" /></Link>
+          </div>
         </section>
+        </div>
       </div>
     </>
   );

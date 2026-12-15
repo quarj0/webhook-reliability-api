@@ -65,6 +65,13 @@ function parseEvent(
 
 export function SupportWidget() {
   const pathname = usePathname();
+  return pathname === "/dashboard-test" || pathname?.startsWith("/dashboard-test/")
+    ? null
+    : <LiveSupportWidget />;
+}
+
+function LiveSupportWidget() {
+  const pathname = usePathname();
   const projectOnPage = pathname?.match(
     /^\/dashboard\/projects\/([a-f0-9-]{36})(?:\/|$)/i,
   )?.[1];

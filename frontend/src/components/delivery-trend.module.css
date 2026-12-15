@@ -132,3 +132,15 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
+
+.bar_delivered, .bar_pending, .bar_failed { fill: currentColor; }
+.bar_delivered { color: light-dark(#087744, #34d399); }
+.bar_pending { color: light-dark(#4338ca, #818cf8); }
+.bar_failed { color: light-dark(#b12a51, #f8718b); }
+.legend :is(.bar_delivered, .bar_pending, .bar_failed) {
+  inline-size: .65rem;
+  block-size: .65rem;
+  border: 0;
+  border-radius: 2px;
+  background: currentColor;
+}
