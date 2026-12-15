@@ -30,7 +30,7 @@ test("documented destination, alert and ingress operations remain present", () =
   "DELETE /api/v1/routes/{id}/",
   "GET /api/v1/reference-bindings/{id}/",
   "DELETE /api/v1/reference-bindings/{id}/",
-  "GET /api/v1/inbound-events/{id}/"
+  "GET /api/v2/events/{id}/"
 ]) assert.ok(byKey.has(key), key);
   const health = byKey.get("GET /control/v2/projects/{project_id}/destinations/{destination_id}/health/");
   assert.match(health.description, /eligible development projects/);
@@ -68,7 +68,7 @@ test("equivalent control operations are cross-referenced rather than duplicated"
   [
     "GET",
     "/control/v2/projects/{project_id}/delivery-stats/",
-    "/api/v1/stats/"
+    "/api/v2/stats/"
   ]
 ]) {
     assert.ok(!byKey.has(method + " " + alternative));
@@ -122,4 +122,16 @@ test("advanced routing and payload preview document capability-dependent contrac
   assert.deepEqual(JSON.parse(preview.response.body), {event:"order.completed",order_id:"example-123"});
   assert.match(preview.description, /no delivery/);
   assert.ok(byKey.has("GET /control/v2/projects/{project_id}/delivery-preview/"));
+});
+
+
+test("v2 is canonical for delivery and inbound execution; v1 is isolated to configuration", () => {
+  assert.equal(JSON.parse(raw).version, "v2");
+  assert.ok(endpoints.every(e => !e.path.startsWith("/api/v1/") || e.group === "legacy"));
+  assert.ok(endpoints.every(e => !["events", "stats", "delivery-metrics", "inbound-events", "ingress-stats"].some(route => e.path.startsWith("/api/v1/" + route + "/"))));
+  const keys = new Set(endpoints.map(e => e.method + " " + e.path));
+  for (const key of ["POST /api/v2/events/", "POST /api/v2/events/fanout/", "GET /api/v2/events/{id}/", "POST /api/v2/events/{id}/replay/", "GET /api/v2/stats/", "GET /api/v2/delivery-metrics/"]) assert.ok(keys.has(key), key);
+  const guide = readFileSync(new URL("../../src/app/docs/page.tsx", import.meta.url), "utf8");
+  assert.ok(guide.includes("/ingest/v2/SOURCE_UUID/"));
+  assert.ok(!guide.includes("/api/v1/events/") && !guide.includes("/ingest/v1/"));
 });

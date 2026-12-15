@@ -180,7 +180,7 @@ export default function IntegrationsPage() {
                   destination its own event type and payload in one submission.
                   Each recipient has its own delivery lifecycle.
                 </p>
-                <Link href="/docs#endpoint-post-api-v1-events-fanout">
+                <Link href="/docs#endpoint-post-api-v2-events-fanout">
                   Fan-out API →
                 </Link>
               </div>

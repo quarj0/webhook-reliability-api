@@ -7,18 +7,23 @@ const groups = [
   {
     id: "webhook",
     title: "Webhook delivery API",
-    description: "Project API key authentication.",
+    description: "Go v2 event intake, replay and delivery history. Project API key authentication.",
   },
   {
     id: "ingress",
     title: "Incoming webhook gateway",
-    description: "Optional signature verification and routing.",
+    description: "Signed provider callbacks use /ingest/v2/{source_id}/. Configure connections and routing with the control API.",
   },
   {
     id: "control",
     title: "Account Control API",
     description:
       "Workspace and project administration with a separate control token.",
+  },
+  {
+    id: "legacy",
+    title: "Legacy v1 configuration",
+    description: "Existing project-key configuration routes only. Prefer /control/v2/ for new management integrations; do not use v1 for event delivery.",
   },
 ];
 const endpointId = (method: string, path: string) =>
