@@ -104,8 +104,22 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	aad := []byte("hookstride:go-inbound:v1:" + project + ":" + id)
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
-		source.ID != id || source.Project != project || len(source.Secret) < 16 ||
-		(source.Provider != "custom" && (source.Provider != "shopify" || len(source.Routes) == 0)) {
+		source.ID != id || source.Project != project || len(source.Secret) < 16 {
+		return inboundSource{}, false, invalid
+	}
+	// Only providers with an existing raw-body signature verifier are accepted.
+	// This does not enroll legacy sources or bypass the authority fence.
+	switch source.Provider {
+	case "custom", "github", "paystack":
+	case "stripe":
+		if !strings.HasPrefix(source.Secret, "whsec_") {
+			return inboundSource{}, false, invalid
+		}
+	case "shopify":
+		if len(source.Routes) == 0 {
+			return inboundSource{}, false, invalid
+		}
+	default:
 		return inboundSource{}, false, invalid
 	}
 	for _, route := range source.Routes {
