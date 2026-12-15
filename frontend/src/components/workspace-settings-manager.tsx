@@ -3,12 +3,14 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
+import { SettingsDialog } from "@/components/settings-dialog";
 
 export function WorkspaceSettingsManager({id,name}:{id:string;name:string}) {
   const router = useRouter();
   const [value,setValue] = useState(name);
   const [confirmation,setConfirmation] = useState("");
   const [busy,setBusy] = useState(false);
+  const [open,setOpen] = useState(false);
   async function submit(event:FormEvent, method:"PATCH"|"DELETE") {
     event.preventDefault();
     if (busy || (method === "DELETE" && confirmation !== name)) return;
@@ -21,7 +23,7 @@ export function WorkspaceSettingsManager({id,name}:{id:string;name:string}) {
         toast.error(typeof error?.detail === "string" ? error.detail : "Could not update workspace.");return;
       }
       toast.success(method === "PATCH" ? "Workspace renamed." : "Workspace deleted.");
-      if (method === "DELETE") router.replace("/dashboard");
+      if (method === "DELETE") {setOpen(false);router.replace("/dashboard");}
       setConfirmation("");
       router.refresh();
     } catch {toast.error("Workspace service unavailable.");}
@@ -39,11 +41,19 @@ export function WorkspaceSettingsManager({id,name}:{id:string;name:string}) {
     <section className="workspace-card">
       <h2>Delete workspace</h2>
       <p>All projects and members lose access. Future workspace renewals stop. Your Hookstride account stays active; retained billing and delivery records remain subject to retention policies.</p>
-      <form onSubmit={event=>void submit(event,"DELETE")}>
-        <label htmlFor="workspace-confirmation">Type <strong>{name}</strong> to confirm.</label>
-        <input id="workspace-confirmation" value={confirmation} onChange={event=>setConfirmation(event.target.value)} autoComplete="off" spellCheck={false} disabled={busy}/>
-        <button className="workspace-button workspace-button-danger" disabled={busy || confirmation !== name}>Delete workspace</button>
-      </form>
+      <button type="button" className="workspace-button workspace-button-danger" disabled={busy} onClick={()=>{setConfirmation("");setOpen(true);}}>Delete workspace</button>
+      {open && <SettingsDialog title="Delete workspace" busy={busy} onClose={()=>setOpen(false)}>
+        <p>All projects and members will lose access to <strong>{name}</strong>. Your Hookstride account stays active.</p>
+        <form onSubmit={event=>void submit(event,"DELETE")}>
+          <label className="workspace-field" htmlFor="workspace-confirmation">Type <strong>{name}</strong> to confirm deletion.
+            <input id="workspace-confirmation" value={confirmation} onChange={event=>setConfirmation(event.target.value)} autoComplete="off" spellCheck={false} disabled={busy} autoFocus/>
+          </label>
+          <div className="workspace-actions">
+            <button type="submit" className="workspace-button workspace-button-danger" disabled={busy || confirmation !== name}>{busy?"Deleting…":"Delete workspace"}</button>
+            <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={()=>setOpen(false)}>Cancel</button>
+          </div>
+        </form>
+      </SettingsDialog>}
     </section>
   </>;
 }
