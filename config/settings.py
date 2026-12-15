@@ -696,8 +696,12 @@ GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN"
 GO_FLEET_HISTORY_KEY = env_optional_text("HOOKSTRIDE_GO_FLEET_HISTORY_KEY", "")
 # Hosted alerts are product capabilities; recipients still explicitly opt in.
 _hosted_control = os.getenv("HOOKSTRIDE_RUNTIME_ROLE") == "hosted-control"
-GO_RECOVERY_ALERTS_ENABLED = _hosted_control or env_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", False)
-GO_TERMINAL_ALERTS_ENABLED = _hosted_control or env_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", False)
+GO_RECOVERY_ALERTS_ENABLED = _hosted_control or env_bool(
+    "HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", False,
+)
+GO_TERMINAL_ALERTS_ENABLED = _hosted_control or env_bool(
+    "HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", False,
+)
 if GO_RECOVERY_ALERTS_ENABLED or GO_TERMINAL_ALERTS_ENABLED:
     CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.alerts.recovery_tasks")
 if GO_RECOVERY_ALERTS_ENABLED:
