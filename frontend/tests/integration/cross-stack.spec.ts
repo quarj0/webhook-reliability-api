@@ -637,23 +637,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const testDestination = page.getByRole("region", {
     name: "Test destination",
   });
-  await testDestination
-    .getByRole("button", { name: "Send signed test" })
-    .click();
-  await expect(testDestination.getByRole("status")).toContainText(
-    "Test accepted for delivery.",
-  );
-  await expect(
-    testDestination.getByRole("link", { name: "View the delivery result" }),
-  ).toHaveAttribute("href", /\/events\/[a-f0-9-]{36}$/);
-  const testStatusRoute = "**/api/projects/" + projectId + "/events/*";
-  await page.route(testStatusRoute, (route) =>
-    route.fulfill({ json: { status: "delivered" } }),
-  );
-  await expect(testDestination.getByRole("status")).toContainText(
-    "Receiver accepted the signed test.",
-  );
-  await page.unroute(testStatusRoute);
+  // This SQLite control-plane fixture deliberately has no Go worker. Verify
+  // the real authorized handoff, not a fabricated Django delivery acceptance.
+  const [testHandoff] = await Promise.all([
+    page.waitForResponse(response =>
+      response.url().endsWith("/api/support/project-actions/preview") &&
+      response.request().method() === "POST"),
+    testDestination.getByRole("button", { name: "Send signed test" }).click(),
+  ]);
+  expect(testHandoff.status()).toBe(409);
+  expect(await testHandoff.json()).toMatchObject({ code: "GO_DELIVERY_REQUIRED" });
+  await expect(testDestination.getByLabel("Project delivery API key")).toBeVisible();
+  await expect(testDestination.getByRole("link", { name: "View the delivery result" })).toHaveCount(0);
   await testDestination.getByRole("button", { name: "Done" }).click();
   // Verify durable backend persistence after a full page reload.
   await projectNavigation.getByRole("link", { name: "Destinations", exact: true }).click();
