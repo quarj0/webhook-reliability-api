@@ -152,23 +152,29 @@ def reconcile_preference(preference):
         current.save(update_fields=["last_sequence", "history_gap"])
 
 
+def _go_preferences(model):
+    """Discover enabled preferences from durable project ownership, not deployment IDs."""
+    scope = Q(project__django_admission_epoch__isnull=False)
+    try:
+        pilot = uuid.UUID(settings.GO_DASHBOARD_PROJECT_ID)
+    except (ValueError, TypeError):
+        pass
+    else:
+        scope |= Q(project_id=pilot)
+    return model.objects.filter(
+        scope, enabled=True, project__is_active=True, project__account__is_active=True,
+    ).select_related("owner", "project__account").order_by("pk")
+
+
 @shared_task(ignore_result=True)
 def reconcile_recovery_alerts():
-    if not settings.GO_RECOVERY_ALERTS_ENABLED or not settings.GO_DASHBOARD_PROJECT_ID:
+    if not settings.GO_RECOVERY_ALERTS_ENABLED:
         return
-    try:
-        project_id = uuid.UUID(settings.GO_DASHBOARD_PROJECT_ID)
-    except ValueError:
-        return
-    pref = RecoveryAlertPreference.objects.select_related("owner", "project__account").filter(
-        project_id=project_id, enabled=True,
-    ).first()
-    if pref is None:
-        return
-    try:
-        reconcile_preference(pref)
-    except (go_history.GoHistoryUnavailable, httpx.HTTPError):
-        logger.warning("Private recovery notification feed unavailable")
+    for pref in _go_preferences(RecoveryAlertPreference).iterator(chunk_size=100):
+        try:
+            reconcile_preference(pref)
+        except (go_history.GoHistoryUnavailable, httpx.HTTPError):
+            logger.warning("Private recovery notification feed unavailable")
 
 
 def safe_recovery_message(notice):
@@ -243,27 +249,25 @@ def _legacy_go_send_authorized(notice, preference, now):
 
 @shared_task(ignore_result=True)
 def deliver_recovery_alerts():
-    if not settings.GO_RECOVERY_ALERTS_ENABLED or not settings.GO_DASHBOARD_PROJECT_ID:
+    if not settings.GO_RECOVERY_ALERTS_ENABLED:
         return
-    try:
-        project_id = uuid.UUID(settings.GO_DASHBOARD_PROJECT_ID)
-    except ValueError:
-        return
-    dispatch_due(recovery_project_id=project_id)
+    dispatch_due(all_go_recovery=True)
     now = timezone.now()
     due = Q(status=Status.PENDING) & (Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
     stale = Q(status=Status.SENDING) & (Q(lease_until__isnull=True) | Q(lease_until__lte=now))
     ids = list(RecoveryAlertOutbox.objects.filter(
-        due | stale, project_id=project_id, django_notice__isnull=True,
+        due | stale, django_notice__isnull=True,
     ).exclude(channel_kind=FANOUT)
-               .order_by("created_at").values_list("id", flat=True)[:MAX_BATCH])
-    for notice_id in ids:
+               .order_by("created_at", "id").values_list("id", "project_id")[:MAX_BATCH])
+    for notice_id, project_id in ids:
         with transaction.atomic():
             # Lock preference before outbox, matching opt-out and reconciliation.
             pref = RecoveryAlertPreference.objects.select_for_update().select_related(
                 "owner", "project__account",
             ).filter(project_id=project_id).first()
-            notice = RecoveryAlertOutbox.objects.select_for_update().filter(pk=notice_id).first()
+            notice = RecoveryAlertOutbox.objects.select_for_update().filter(
+                pk=notice_id, project_id=project_id, django_notice__isnull=True,
+            ).first()
             if notice is None or notice.status not in (Status.PENDING, Status.SENDING):
                 continue
             now = timezone.now()
@@ -393,18 +397,10 @@ def reconcile_terminal_preference(preference):
 
 @shared_task(ignore_result=True)
 def reconcile_go_terminal_failures():
-    if not settings.GO_TERMINAL_ALERTS_ENABLED or not settings.GO_DASHBOARD_PROJECT_ID:
+    if not settings.GO_TERMINAL_ALERTS_ENABLED:
         return
-    try:
-        project_id = uuid.UUID(settings.GO_DASHBOARD_PROJECT_ID)
-    except ValueError:
-        return
-    preference = FailureAlertPreference.objects.select_related("owner", "project__account").filter(
-        project_id=project_id, enabled=True,
-    ).first()
-    if preference is None:
-        return
-    try:
-        reconcile_terminal_preference(preference)
-    except (go_history.GoHistoryUnavailable, httpx.HTTPError):
-        logger.warning("Private terminal failure notification feed unavailable")
+    for preference in _go_preferences(FailureAlertPreference).iterator(chunk_size=100):
+        try:
+            reconcile_terminal_preference(preference)
+        except (go_history.GoHistoryUnavailable, httpx.HTTPError):
+            logger.warning("Private terminal failure notification feed unavailable")
