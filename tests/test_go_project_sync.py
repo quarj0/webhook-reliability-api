@@ -752,7 +752,7 @@ def test_shopify_default_route_conditions_are_project_and_role_scoped(staging_pr
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("provider", ["shopify", "custom"])
+@pytest.mark.parametrize("provider", ["shopify", "custom", "stripe", "github", "paystack"])
 def test_dashboard_managed_source_routes_only_through_go(
     staging_project, monkeypatch, settings, request, provider
 ):
@@ -797,26 +797,27 @@ def test_dashboard_managed_source_routes_only_through_go(
     control = APIClient()
     control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
     sources = f"/control/v1/projects/{project.id}/incoming/sources/"
-    secret = "sample-shopify-app-secret-not-used-outside-this-test"
+    secret = "whsec_test-only-fixture-secret" if provider == "stripe" else "sample-provider-signing-secret-not-used-outside-this-test"
     config = {
         "name": "Go test source",
         "provider": provider,
         "routing": "rules",
         "default_destination": str(endpoint.id),
     }
-    if provider == "shopify":
+    if provider != "custom":
         config["signing_secret"] = secret
     source = control.post(sources, config, format="json")
     assert source.status_code == 201, source.json()
     assert source.json()["ingest_origin"] == settings.GO_EVENT_API_ORIGIN
     assert source.json()["runtime"] == "go"
-    if provider == "shopify":
-        assert secret not in source.content.decode()
-        assert control.post(sources, config, format="json").status_code == 400
-    else:
+    if provider == "custom":
         secret = source.json()["signing_secret"]
+    else:
+        assert secret not in source.content.decode()
+        if provider == "shopify":
+            assert control.post(sources, config, format="json").status_code == 400
     assert secret not in control.get(sources).content.decode()
-    assert source.json()["advanced_conditions"] is True
+    assert source.json()["advanced_conditions"] is (provider in {"custom", "shopify"})
     conditions = {"mode": "all", "rules": [
         {"path": "test", "op": "eq", "value": True},
         {"path": "id", "op": "exists"},
@@ -833,7 +834,7 @@ def test_dashboard_managed_source_routes_only_through_go(
             }, format="json",
         )
         assert route.status_code == 201, route.json()
-    else:
+    elif provider == "shopify":
         route_id = source.json()["default_route"]["id"]
         route_url = f"/control/v1/projects/{project.id}/incoming/routes/{route_id}/conditions/"
         assert control.patch(route_url, {}, format="json").status_code == 400
@@ -857,20 +858,33 @@ def test_dashboard_managed_source_routes_only_through_go(
 
     call_command("sync_go_project", project=project.id, enable_delivery=True)
     raw = b'{"id":"fixture","type":"hookstride.synthetic.delivery","test":true}'
+    if provider == "paystack":
+        raw = b'{"event":"charge.success","data":{"reference":"fixture"}}'
     headers = {"Content-Type": "application/json"}
     if provider == "shopify":
         headers["X-Shopify-Hmac-Sha256"] = base64.b64encode(
             hmac.digest(secret.encode(), raw, "sha256")
         ).decode()
+    elif provider == "github":
+        headers["X-Hub-Signature-256"] = "sha256=" + hmac.digest(
+            secret.encode(), raw, "sha256"
+        ).hex()
+    elif provider == "paystack":
+        headers["X-Paystack-Signature"] = hmac.digest(secret.encode(), raw, "sha512").hex()
     else:
         stamp = str(int(time.time()))
-        headers["X-Webhook-Timestamp"] = stamp
-        digest = hmac.digest(secret.encode(), stamp.encode() + b"." + raw, "sha256")
-        headers["X-Webhook-Signature"] = "sha256=" + digest.hex()
+        digest = hmac.digest(secret.encode(), stamp.encode() + b"." + raw, "sha256").hex()
+        if provider == "stripe":
+            headers["Stripe-Signature"] = f"t={stamp},v1={digest}"
+        else:
+            headers["X-Webhook-Timestamp"] = stamp
+            headers["X-Webhook-Signature"] = "sha256=" + digest
     assert go.post(path, content=b'{"changed":true}', headers=headers).status_code == 401
     first = go.post(path, content=raw, headers=headers)
     assert first.status_code == 200, first.text
-    event_type = "shopify.event" if provider == "shopify" else "hookstride.synthetic.delivery"
+    event_type = {
+        "shopify": "shopify.event", "github": "github.event", "paystack": "charge.success",
+    }.get(provider, "hookstride.synthetic.delivery")
     assert first.json()["routed"] == 1 and first.json()["event_type"] == event_type
     again = go.post(path, content=raw, headers={**headers, "X-Shopify-Topic": "other/topic"})
     assert again.json()["duplicate"] and again.json()["id"] == first.json()["id"]
