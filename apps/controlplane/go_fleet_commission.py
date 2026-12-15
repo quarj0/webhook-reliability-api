@@ -285,6 +285,7 @@ def _require_pristine_additions(additions):
         or UsageMonthly.objects.filter(project_id__in=additions).filter(
             events_ingested__gt=0,
         ).exists()
+        or UsageMonthly.objects.filter(project_id__in=additions, go_events_ingested__gt=0).exists()
     ):
         raise GoEscrowConflict("Existing project history requires a separate handoff.")
 
