@@ -285,9 +285,11 @@ def test_install_then_automatically_commission_new_project(
             raise GoEscrowConflict("Injected interruption before successor publication.")
         return publish(target, allocation, *args, **kwargs)
 
-    with patch.object(go_fleet_commission, "_publish", side_effect=interrupt_successor):
-        with pytest.raises(CommandError, match="ownership or billing reconciliation"):
-            call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    with (
+        patch.object(go_fleet_commission, "_publish", side_effect=interrupt_successor),
+        pytest.raises(CommandError, match="ownership or billing reconciliation"),
+    ):
+        call_command("commission_go_fleet", apply=True, expected_target_id=identity)
     pending = WorkspaceGoAllocation.objects.get(
         workspace_id=free_grant.workspace_id, consumed__isnull=True,
     )
