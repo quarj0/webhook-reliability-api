@@ -211,6 +211,11 @@ def configure_incoming_source_secret(request):
                 projects,
                 error="Stripe's endpoint signing secret starts with whsec_.",
             )
+        if source.uses_go and len(secret) < 16:
+            return _render_console(
+                request, project, membership, projects,
+                error="Enter a signing secret of at least 16 characters.",
+            )
         with transaction.atomic():
             if lock_ingress_capacity(project):
                 source = get_object_or_404(
