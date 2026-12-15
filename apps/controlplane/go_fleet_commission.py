@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings
@@ -10,16 +10,21 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.billing.go_escrow import (
+    FLEET_ALLOCATION_NAMESPACE,
     GoEscrowConflict,
     _lock_target_workspace,
     _read_allocation,
     _target_grant,
     _target_identity,
+    _validate_grant_identity,
     allocation_plan_current,
     extend_flex_allowance,
+    prepare_managed_inbound_project,
+    provision,
     renew_workspace_allowance,
 )
 from apps.billing.models import WorkspaceGoAllocation
+from apps.billing.workspace_entitlements import active_paid_subscriptions
 from apps.controlplane.go_delivery_sync import sync_destination_delivery
 from apps.controlplane.go_history_key import (
     fleet_history_token,
@@ -30,6 +35,7 @@ from apps.controlplane.go_inbound_sync import sync_inbound_sources
 from apps.controlplane.go_paid_pending_publisher import (
     _require_dormant_guard,
     prepare_paid_workspace,
+    publish_inactive_paid_project_shells,
 )
 from apps.controlplane.go_project_sync import (
     read_locked_configuration,
@@ -51,7 +57,7 @@ from apps.ingress.models import (
     IncomingSource,
     LocalForwardingSession,
 )
-from apps.webhooks.models import Project
+from apps.webhooks.models import AcceptanceReceipt, Event, Project, UsageMonthly
 
 
 def _require_guards(cursor, worker_login):
@@ -183,7 +189,7 @@ def commission_workspace(
         rows = cursor.fetchall()
     owned = [row for row in rows if row[1]]
     if owned:
-        if len(owned) != len(scope) or len({row[2] for row in owned}) != 1 or not owned[0][2]:
+        if len({row[2] for row in owned}) != 1 or not owned[0][2]:
             raise GoEscrowConflict("Existing Go ownership requires explicit reconciliation.")
         epoch = owned[0][2]
         now = timezone.now().astimezone(UTC)
@@ -191,6 +197,14 @@ def commission_workspace(
             workspace_id=workspace_id, month=now.date().replace(day=1),
             target_id=expected, consumed__isnull=True, expires_at__gt=now,
         ).first()
+        additions = set(scope) - {row[0] for row in owned}
+        if additions:
+            if allocation is None:
+                raise GoEscrowConflict("New projects require a current paid fleet grant.")
+            return _expand_paid_scope(
+                target, allocation, scope, additions, epoch, worker_login, legacy_login,
+                publisher_login, delivery_key, inbound_key,
+            )
         if allocation is None:
             allocation = renew_workspace_allowance(
                 target, workspace_id=workspace_id, expected_target_id=expected,
@@ -213,6 +227,24 @@ def commission_workspace(
     if set(allocation.project_ids) != {str(pk) for pk in scope}:
         raise GoEscrowConflict("Workspace scope changed during preparation.")
     epoch = allocation.pk
+    _prepare_authority(
+        target, allocation, scope, epoch, worker_login, legacy_login, publisher_login,
+    )
+    freeze_workspace_admission(workspace_id=workspace_id, project_ids=scope, epoch=epoch)
+    if not read_workspace_drain(workspace_id=workspace_id, project_ids=scope, epoch=epoch).drained:
+        return "draining"
+    stage_legacy_outbound_receipts(
+        target, workspace_id=workspace_id, project_ids=scope, epoch=epoch,
+        expected_target_id=expected,
+    )
+    _publish(target, allocation, scope, epoch, worker_login, publisher_login,
+             delivery_key, inbound_key, initial=True)
+    return "activated"
+
+
+def _prepare_authority(target, allocation, scope, epoch, worker_login, legacy_login,
+                       publisher_login):
+    workspace_id = allocation.workspace_id
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
         _require_guards(cursor, worker_login)
@@ -242,20 +274,105 @@ def commission_workspace(
                 (project_id, worker_login, legacy_login, workspace_id,
                  allocation.pk, allocation.epoch, epoch),
             )
-    freeze_workspace_admission(workspace_id=workspace_id, project_ids=scope, epoch=epoch)
-    if not read_workspace_drain(workspace_id=workspace_id, project_ids=scope, epoch=epoch).drained:
-        return "draining"
-    stage_legacy_outbound_receipts(
-        target, workspace_id=workspace_id, project_ids=scope, epoch=epoch,
-        expected_target_id=expected,
+
+
+def _require_pristine_additions(additions):
+    # Only new, never-metered projects are eligible for this additive path.
+    # Previously used Django projects require the historical receipt handoff.
+    if (
+        Event.objects.filter(endpoint__project_id__in=additions).exists()
+        or AcceptanceReceipt.objects.filter(project_id__in=additions).exists()
+        or UsageMonthly.objects.filter(project_id__in=additions).filter(
+            events_ingested__gt=0,
+        ).exists()
+    ):
+        raise GoEscrowConflict("Existing project history requires a separate handoff.")
+
+
+def _expand_paid_scope(target, allocation, scope, additions, epoch, worker_login,
+                       legacy_login, publisher_login, delivery_key, inbound_key):
+    """Add pristine projects to the existing grant; never replenish or replace it."""
+    workspace_id = allocation.workspace_id
+    with target.transaction(), target.cursor() as cursor:
+        _lock_target_workspace(cursor, workspace_id)
+        _require_guards(cursor, worker_login)
+        # Recheck the already active portion while holding the same target lock.
+        cursor.execute(
+            """SELECT id, active, delivery_authority_handoff_epoch
+               FROM hookstride_data.projects WHERE id=ANY(%s) ORDER BY id FOR UPDATE""",
+            (scope,),
+        )
+        if {
+            row[0] for row in cursor.fetchall() if row[1] and row[2] == epoch
+        } != set(scope) - additions:
+            raise GoEscrowConflict("Go project ownership changed during scope expansion.")
+        with transaction.atomic(durable=True):
+            projects = _locked_workspace_scope(workspace_id, scope, epoch)
+            allocation = _read_allocation(workspace_id, allocation.pk)
+            now = timezone.now().astimezone(UTC)
+            desired = {str(pk) for pk in scope}
+            previous = set(allocation.project_ids)
+            existing = {str(pk) for pk in set(scope) - additions}
+            subscriptions = list(active_paid_subscriptions(workspace_id, now=now)[:2])
+            if (
+                allocation.source not in ("flex", "team")
+                or allocation.pk != uuid5(
+                    FLEET_ALLOCATION_NAMESPACE, f"{workspace_id}:{allocation.month}",
+                )
+                or allocation.consumed is not None or allocation.refund_seal_requested_at
+                or allocation.month != now.date().replace(day=1) or allocation.expires_at <= now
+                or not existing <= previous <= desired
+                or len(subscriptions) != 1 or subscriptions[0].pk != allocation.subscription_id
+                or not allocation_plan_current(allocation, now)
+            ):
+                raise GoEscrowConflict("Expansion requires the same open paid fleet reservation.")
+            cursor.execute(
+                """SELECT allocation_id, allocation_epoch, allocated, expires_at, sealed_at
+                   FROM hookstride_data.workspace_intake_grants
+                   WHERE workspace_id=%s AND month=%s FOR UPDATE""",
+                (workspace_id, allocation.month),
+            )
+            row = cursor.fetchone()
+            if row is None or row[4] is not None:
+                raise GoEscrowConflict("The target grant is missing or sealed.")
+            _validate_grant_identity(allocation, row[:4], allow_flex_lag=True)
+            _require_pristine_additions(additions)
+            for project_id in additions:
+                _configuration(project_id, delivery_key, inbound_key, initial=True)
+            for project in projects:
+                if project.pk in additions and project.django_admission_epoch is None:
+                    project.django_admission_epoch = epoch
+                    project.save(update_fields=["django_admission_epoch"])
+                elif project.django_admission_epoch != epoch:
+                    raise GoEscrowConflict("Existing workspace admission is not fenced.")
+            # Source scope is monotone and durable before any new Go membership.
+            # A crash leaves the extra projects fenced and retryable, not admitted twice.
+            if previous != desired:
+                allocation.project_ids = sorted(desired)
+                allocation.save(update_fields=["project_ids"])
+    if allocation.source == WorkspaceGoAllocation.Source.FLEX:
+        allocation = extend_flex_allowance(
+            target, workspace_id=workspace_id, allocation_id=allocation.pk,
+        )
+    args = {"workspace_id": workspace_id, "allocation_id": allocation.pk}
+    publish_inactive_paid_project_shells(target, **args, project_ids=additions)
+    provision(target, **args)
+    for project_id in sorted(additions):
+        prepare_managed_inbound_project(
+            target, **args, project_id=project_id, allow_existing=True,
+        )
+    _prepare_authority(
+        target, allocation, sorted(additions), epoch, worker_login, legacy_login, publisher_login,
     )
-    _publish(target, allocation, scope, epoch, worker_login, publisher_login,
-             delivery_key, inbound_key, initial=True)
+    _publish(
+        target, allocation, scope, epoch, worker_login, publisher_login,
+        delivery_key, inbound_key, initial=False, additions=additions,
+    )
     return "activated"
 
 
 def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
-             delivery_key, inbound_key, *, initial):
+             delivery_key, inbound_key, *, initial, additions=()):
     workspace_id = allocation.workspace_id
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
@@ -264,7 +381,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
             projects = _locked_workspace_scope(workspace_id, scope, epoch)
             if any(project.django_admission_epoch != epoch for project in projects):
                 raise GoEscrowConflict("Django admission is not fenced for this handoff.")
-            if initial and not _workspace_drain_counts(workspace_id).drained:
+            if (initial or additions) and not _workspace_drain_counts(workspace_id).drained:
                 raise GoEscrowConflict("Django delivery is not drained.")
             allocation = _read_allocation(workspace_id, allocation.pk)
             now = timezone.now()
@@ -282,8 +399,11 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 "flex": settings.WEBHOOK_EVENT_RETENTION_DAYS,
                 "team": settings.WEBHOOK_TEAM_LOG_RETENTION_DAYS,
             }[allocation.source]
+            if additions:
+                _require_pristine_additions(additions)
             for project_id in scope:
-                config = _configuration(project_id, delivery_key, inbound_key, initial=initial)
+                activating = initial or project_id in additions
+                config = _configuration(project_id, delivery_key, inbound_key, initial=activating)
                 cursor.execute(
                     """UPDATE hookstride_data.projects p
                        SET active = true, monthly_limit = NULL,
@@ -305,7 +425,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                              WHERE b.project_id=p.id AND b.workspace_id=%s
                                AND gp.allocation_id=%s
                          )""",
-                    (retention, allocation.pk, allocation.epoch, project_id, not initial,
+                    (retention, allocation.pk, allocation.epoch, project_id, not activating,
                      epoch, worker_login, publisher_login, workspace_id, allocation.pk),
                 )
                 if cursor.rowcount != 1:
@@ -316,7 +436,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                        WHERE project_id=%s AND
                          ((%s AND prepared_allocation_id=%s)
                            OR (NOT %s AND prepared_allocation_id IS NULL))""",
-                    (allocation.expires_at, project_id, initial, allocation.pk, initial),
+                    (allocation.expires_at, project_id, activating, allocation.pk, activating),
                 )
                 if cursor.rowcount != 1:
                     raise GoEscrowConflict("Inbound authority changed.")
