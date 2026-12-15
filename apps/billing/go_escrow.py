@@ -595,6 +595,27 @@ def prepare_managed_inbound_project(
                 raise GoEscrowConflict("The Go project is already prepared or commissioned.")
 
 
+def _seal_target_grant(cursor, allocation):
+    """Seal while holding the target workspace lock and capture the final counters."""
+    _, consumed, _ = _target_grant(cursor, allocation, seal=True)
+    cursor.execute(
+        """UPDATE hookstride_data.workspace_intake_grants SET sealed_at = clock_timestamp()
+           WHERE allocation_id = %s AND allocation_epoch = %s AND sealed_at IS NULL""",
+        (allocation.pk, allocation.epoch),
+    )
+    usage = _target_usage(cursor, allocation.workspace_id, allocation.month)
+    observed_at = cursor.execute("SELECT statement_timestamp()").fetchone()[0]
+    return consumed, usage, observed_at
+
+
+def _settle_sealed_snapshot(allocation, consumed, usage, observed_at):
+    if not _usage_matches_grant(allocation, consumed, usage):
+        raise GoEscrowConflict("Target is sealed but consumption does not match project counters.")
+    return _settle(
+        allocation.workspace_id, allocation.pk, consumed, usage, observed_at=observed_at,
+    )
+
+
 def seal_and_reconcile(target, *, workspace_id, allocation_id):
     """Fence Go intake first, then settle its final counter once in Django."""
     allocation = _read_allocation(workspace_id, allocation_id)
@@ -606,19 +627,55 @@ def seal_and_reconcile(target, *, workspace_id, allocation_id):
         return allocation
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
-        _, consumed, _ = _target_grant(cursor, allocation, seal=True)
-        cursor.execute(
-            """UPDATE hookstride_data.workspace_intake_grants SET sealed_at = clock_timestamp()
-               WHERE allocation_id = %s AND allocation_epoch = %s AND sealed_at IS NULL""",
-            (allocation.pk, allocation.epoch),
-        )
-        usage = _target_usage(cursor, workspace_id, allocation.month)
-        observed_at = cursor.execute("SELECT statement_timestamp()").fetchone()[0]
-    # Even if the counters need investigation, leave the target sealed.
-    # The Django reservation stays intact until the exact snapshot can settle.
-    if not _usage_matches_grant(allocation, consumed, usage):
-        raise GoEscrowConflict("Target is sealed but consumption does not match project counters.")
-    return _settle(workspace_id, allocation_id, consumed, usage, observed_at=observed_at)
+        consumed, usage, observed_at = _seal_target_grant(cursor, allocation)
+    # Never roll back a committed target seal when source accounting needs review.
+    return _settle_sealed_snapshot(allocation, consumed, usage, observed_at)
+
+
+def settle_stale_fleet_grants(target, *, workspace_id, expected_target_id):
+    """Stop expired, refunded or superseded automatic grants before a refresh.
+
+    A same-month replacement needs a versioned ledger; this function only
+    fences and settles the old allowance. It never reopens a sealed grant.
+    """
+    expected = UUID(str(expected_target_id))
+    if _target_identity(target) != expected:
+        raise GoEscrowConflict("Go target identity does not match.")
+    candidates = list(WorkspaceGoAllocation.objects.filter(
+        workspace_id=workspace_id, target_id=expected, consumed__isnull=True,
+    ).order_by("epoch").values_list("pk", flat=True))
+    for allocation_id in candidates:
+        with target.transaction(), target.cursor() as cursor:
+            _lock_target_workspace(cursor, workspace_id)
+            with transaction.atomic(durable=True):
+                lock_workspace(workspace_id, require_active=True)
+                allocation = _read_allocation(workspace_id, allocation_id)
+                if allocation.consumed is not None:
+                    continue
+                if allocation.target_id != expected or allocation.pk != uuid5(
+                    FLEET_ALLOCATION_NAMESPACE, f"{workspace_id}:{allocation.month}",
+                ):
+                    raise GoEscrowConflict("Existing allocation requires explicit reconciliation.")
+                now = timezone.now().astimezone(UTC)
+                stale = (
+                    allocation.expires_at <= now
+                    or allocation.refund_seal_requested_at is not None
+                    or not allocation_plan_current(allocation, now)
+                )
+                if not stale:
+                    # If a previous seal committed but source settlement did
+                    # not, complete that settlement even if the plan changed back.
+                    cursor.execute(
+                        """SELECT sealed_at FROM hookstride_data.workspace_intake_grants
+                           WHERE allocation_id=%s AND allocation_epoch=%s FOR UPDATE""",
+                        (allocation.pk, allocation.epoch),
+                    )
+                    row = cursor.fetchone()
+                    stale = bool(row and row[0] is not None)
+                if not stale:
+                    continue
+                consumed, usage, observed_at = _seal_target_grant(cursor, allocation)
+        _settle_sealed_snapshot(allocation, consumed, usage, observed_at)
 
 
 def reconcile_open_usage(target, *, workspace_id, allocation_id):
