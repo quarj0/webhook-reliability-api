@@ -151,6 +151,15 @@ class UniversalIngressAPITests(APITestCase):
                         f"https://go-fixture.example.test/ingest/v2/{source.pk}/",
                     )
                     self.assertNotIn("signing_secret", response.data)
+                    # Reuse the fixture's available source slot rather than
+                    # exceeding its plan cap while testing unrelated providers.
+                    disabled = self.client.patch(
+                        f"/api/v1/sources/{source.pk}/",
+                        {"is_active": False}, format="json", **self.auth,
+                    )
+                    self.assertEqual(disabled.status_code, 200, disabled.data)
+                    source.refresh_from_db()
+                    self.assertFalse(source.is_active)
 
     def test_provider_source_requires_secret_and_never_echoes_it(self):
         missing = self.client.post(
