@@ -21,6 +21,11 @@ from apps.billing.go_escrow import (
 )
 from apps.billing.models import WorkspaceGoAllocation
 from apps.controlplane.go_delivery_sync import sync_destination_delivery
+from apps.controlplane.go_history_key import (
+    fleet_history_token,
+    history_key_digest,
+    sync_history_key,
+)
 from apps.controlplane.go_inbound_sync import sync_inbound_sources
 from apps.controlplane.go_paid_pending_publisher import (
     _require_dormant_guard,
@@ -316,6 +321,9 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 if cursor.rowcount != 1:
                     raise GoEscrowConflict("Inbound authority changed.")
                 sync_api_keys(cursor, project_id, config.keys)
+                if settings.GO_FLEET_HISTORY_KEY:
+                    token = fleet_history_token(settings.GO_FLEET_HISTORY_KEY, project_id)
+                    sync_history_key(cursor, project_id, history_key_digest(token, project_id))
                 sync_destinations(cursor, project_id, config.destinations)
                 sync_destination_delivery(
                     cursor, project_id, config.delivery, config.delivery_replay_policies,
