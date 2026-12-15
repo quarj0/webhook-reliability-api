@@ -121,6 +121,28 @@ class DashboardIngressTests(TestCase):
         source.refresh_from_db()
         self.assertEqual(source.get_signing_secret(), secret)
 
+    def test_console_creates_managed_provider_with_default_route(self):
+        with self.settings(
+            GO_DASHBOARD_PROJECT_ID=str(self.project.pk),
+            GO_INBOUND_ORIGIN="https://go-fixture.example.test",
+        ):
+            response = self.client.post(reverse("console-source-create"), {
+                "project_id": str(self.project.pk), "name": "GitHub fixture",
+                "provider": "github", "routing": "rules",
+                "signing_secret": "fixture-only-provider-secret",
+                "default_destination": str(self.destination.pk),
+            })
+            self.assertEqual(response.status_code, 302)
+            source = IncomingSource.objects.get()
+            self.assertTrue(source.go_managed)
+            self.assertTrue(EventRoute.objects.filter(
+                source=source, endpoint=self.destination,
+            ).exists())
+            dashboard = self.client.get(reverse("console"))
+            self.assertContains(
+                dashboard, f"https://go-fixture.example.test/ingest/v2/{source.pk}/",
+            )
+
     def test_stripe_source_can_be_created_disabled_before_whsec_exists(self):
         response = self.client.post(
             reverse("console-source-create"),
