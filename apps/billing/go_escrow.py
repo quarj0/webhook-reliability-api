@@ -376,9 +376,35 @@ def _lock_target_workspace(cursor, workspace_id):
 
 def _target_grant(cursor, allocation, *, seal):
     """Create a grant or tombstone and verify immutable metadata under a row lock."""
-    successor = WorkspaceGoAllocation.objects.filter(
-        workspace_id=allocation.workspace_id, month=allocation.month, epoch__lt=allocation.epoch,
-    ).exists()
+    predecessors = {
+        row.pk: row for row in WorkspaceGoAllocation.objects.filter(
+            workspace_id=allocation.workspace_id, month=allocation.month,
+            epoch__lt=allocation.epoch,
+        )
+    }
+    # A source settlement alone is not enough if the target's historical
+    # rows have changed or a different grant has appeared under this month.
+    cursor.execute(
+        """SELECT allocation_id, allocation_epoch, allocated, expires_at, sealed_at, consumed
+           FROM hookstride_data.workspace_intake_grants
+           WHERE workspace_id=%s AND month=%s ORDER BY grant_row_id FOR UPDATE""",
+        (allocation.workspace_id, allocation.month),
+    )
+    seen = set()
+    for row in cursor.fetchall():
+        if row[0] == allocation.pk:
+            continue
+        previous = predecessors.get(row[0])
+        if (
+            previous is None or previous.target_id != allocation.target_id
+            or previous.consumed is None or row[4] is None or row[5] != previous.consumed
+        ):
+            raise GoEscrowConflict("The target already has a different grant for the month.")
+        _validate_grant_identity(previous, row[:4], allow_flex_lag=True)
+        seen.add(previous.pk)
+    if seen != set(predecessors):
+        raise GoEscrowConflict("A settled predecessor grant is missing from the target.")
+    successor = bool(predecessors)
     cursor.execute(
         """INSERT INTO hookstride_data.workspace_intake_grants
            (workspace_id, month, allocation_id, allocation_epoch, allocated, expires_at,
