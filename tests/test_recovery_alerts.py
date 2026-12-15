@@ -336,7 +336,9 @@ class RecoveryAlertTests(TestCase):
         ):
             reconcile_recovery_alerts()
             reconcile_go_terminal_failures()
-            self.assertEqual({call.args[0].pk for call in read.call_args_list}, {first.pk, second.pk})
+            self.assertEqual(
+                {call.args[0].pk for call in read.call_args_list}, {first.pk, second.pk},
+            )
             self.assertEqual(read.call_count, 4)
             self.assertEqual(
                 RecoveryAlertOutbox.objects.get().project_id, second.pk,
