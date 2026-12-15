@@ -77,3 +77,29 @@ def test_failed_install_never_prepares_or_commissions(refresh):
     result, calls = refresh(HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, INSTALL_EXIT="1")
     assert result.returncode != 0
     assert calls == [f"manage.py install_go_fleet_authority --apply --expected-target-id {TARGET}"]
+
+
+@pytest.mark.parametrize("settings", [
+    {},
+    {"HOOKSTRIDE_GO_DELIVERY_PROJECT_ID": TARGET},
+    {"HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS": TARGET},
+    {"HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID": TARGET},
+])
+def test_hosted_publisher_never_runs_unbound_legacy_sync(refresh, settings):
+    result, calls = refresh(HOOKSTRIDE_RUNTIME_ROLE="hosted-publisher", **settings)
+    assert result.returncode != 0
+    assert "requires a pinned Go fleet database" in result.stderr
+    assert not calls
+
+
+def test_hosted_publisher_commissions_without_customer_selector(refresh):
+    result, calls = refresh(
+        HOOKSTRIDE_RUNTIME_ROLE="hosted-publisher",
+        HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET,
+    )
+    assert result.returncode == 0, result.stderr
+    assert calls == [
+        f"manage.py install_go_fleet_authority --apply --expected-target-id {TARGET}",
+        f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+    ]
