@@ -15,13 +15,21 @@ from pooled_transport import PooledOpener  # noqa: E402
 
 EVENT_ID = "00000000-0000-0000-0000-000000000001"
 DESTINATION = "00000000-0000-0000-0000-000000000002"
+GO = {"X-Hookstride-Data-Plane": "go"}
 
 
 class CapacityTransportTests(unittest.TestCase):
     def test_verified_receipt_recovers_a_lost_acceptance_acknowledgement(self):
         def server(request):
+            if request.url.path == "/api/v2/health/":
+                return httpx.Response(200, headers=GO, json={"runtime": "go"})
             if request.method == "POST":
                 raise httpx.ReadTimeout("response lost after durable acceptance")
+            if request.url.path == f"/api/v2/events/{EVENT_ID}/":
+                return httpx.Response(200, headers=GO, json={
+                    "id": EVENT_ID, "endpoint": DESTINATION,
+                    "event_type": synthetic.EVENT_TYPE, "status": "delivered",
+                })
             return httpx.Response(
                 200, json={"received": True, "event_id": EVENT_ID, "verified": True}
             )
@@ -41,6 +49,8 @@ class CapacityTransportTests(unittest.TestCase):
 
     def test_unverified_receipt_cannot_recover_an_unknown_acceptance(self):
         def server(request):
+            if request.url.path == "/api/v2/health/":
+                return httpx.Response(200, headers=GO, json={"runtime": "go"})
             if request.method == "POST":
                 raise httpx.ReadTimeout("ambiguous")
             return httpx.Response(200, json={"received": True, "event_id": EVENT_ID})
@@ -58,8 +68,10 @@ class CapacityTransportTests(unittest.TestCase):
 
     def test_known_event_id_must_match_even_when_the_receiver_claims_verified(self):
         def server(request):
+            if request.url.path == "/api/v2/health/":
+                return httpx.Response(200, headers=GO, json={"runtime": "go"})
             if request.method == "POST":
-                return httpx.Response(201, json={"id": EVENT_ID})
+                return httpx.Response(201, headers=GO, json={"id": EVENT_ID})
             return httpx.Response(
                 200, json={"received": True, "event_id": DESTINATION, "verified": True}
             )
@@ -80,6 +92,8 @@ class CapacityTransportTests(unittest.TestCase):
         requests = []
 
         def server(request):
+            if request.url.path == "/api/v2/health/":
+                return httpx.Response(200, headers=GO, json={"runtime": "go"})
             requests.append(str(request.url))
             return httpx.Response(503, json={"detail": "unavailable"})
 
@@ -99,6 +113,8 @@ class CapacityTransportTests(unittest.TestCase):
         requests.clear()
 
         def redirect(request):
+            if request.url.path == "/api/v2/health/":
+                return httpx.Response(200, headers=GO, json={"runtime": "go"})
             requests.append(str(request.url))
             return httpx.Response(302, headers={"Location": "https://untrusted.example/"})
 
@@ -147,6 +163,13 @@ class CapacityTransportTests(unittest.TestCase):
         self.assertEqual(result["stage"], "go_reconciled")
         self.assertEqual(result["event_id"], EVENT_ID)
         self.assertEqual(paths[-1], f"/api/v2/events/{EVENT_ID}/")
+
+    def test_legacy_probe_mode_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "retired"):
+            synthetic.send_and_verify(
+                "https://api-dev.example.com", "https://receiver.example.com",
+                DESTINATION, "test-only", "test-only", require_go=False,
+            )
 
     def test_go_probe_does_not_submit_to_django(self):
         def server(request):
