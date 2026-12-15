@@ -2,6 +2,7 @@
 
 import base64
 from datetime import timedelta
+from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
@@ -12,7 +13,9 @@ from django.core.management.base import CommandError
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.billing.go_escrow import GoEscrowConflict
 from apps.billing.models import WorkspaceGoAllocation
+from apps.controlplane import go_fleet_commission
 from apps.controlplane.go_history_key import fleet_history_token, history_key_digest
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.events import go_history
@@ -275,6 +278,27 @@ def test_install_then_automatically_commission_new_project(
     subscription.plan_code = "flex"
     subscription.metadata = {"flex_credits": 25_000}
     subscription.save(update_fields=["plan_code", "metadata"])
+    publish = go_fleet_commission._publish
+
+    def interrupt_successor(target, allocation, *args, **kwargs):
+        if allocation.workspace_id == free_grant.workspace_id:
+            raise GoEscrowConflict("Injected interruption before successor publication.")
+        return publish(target, allocation, *args, **kwargs)
+
+    with patch.object(go_fleet_commission, "_publish", side_effect=interrupt_successor):
+        with pytest.raises(CommandError, match="ownership or billing reconciliation"):
+            call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    pending = WorkspaceGoAllocation.objects.get(
+        workspace_id=free_grant.workspace_id, consumed__isnull=True,
+    )
+    assert pending.pk != free_grant.pk
+    with psycopg.connect(dsn) as target:
+        assert target.execute(
+            """SELECT consumed, admission_ready FROM hookstride_data.workspace_intake_grants
+               WHERE allocation_id=%s""",
+            (pending.pk,),
+        ).fetchone() == (0, False)
+    assert accept(free_key, free_endpoint, "pending-successor-rejected").status_code >= 400
     for _ in range(2):
         call_command("commission_go_fleet", apply=True, expected_target_id=identity)
         free_grant.refresh_from_db()
@@ -283,7 +307,7 @@ def test_install_then_automatically_commission_new_project(
     successor = WorkspaceGoAllocation.objects.get(
         workspace_id=free_grant.workspace_id, consumed__isnull=True,
     )
-    assert successor.pk != free_grant.pk
+    assert successor.pk == pending.pk
     assert successor.epoch == free_grant.epoch + 1
     assert successor.source == "flex" and successor.units == 25_000
     assert successor.observed_consumed == 0
