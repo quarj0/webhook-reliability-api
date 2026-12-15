@@ -90,7 +90,8 @@ def main():
             identity = target.execute(
                 "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton"
             ).fetchone()
-            print("Development authority pin (non-secret):", str(identity[0]) if identity else "NONE")
+            authority_pin = str(identity[0]) if identity else "NONE"
+            print("Development authority pin (non-secret):", authority_pin)
             pin = os.getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID")
             print("Go authority exists:", bool(identity))
             print("Go authority matches configured pin:", bool(
