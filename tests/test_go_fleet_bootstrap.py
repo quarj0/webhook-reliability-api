@@ -195,3 +195,32 @@ def test_install_then_automatically_commission_new_project(
                WHERE allocation_id=%s""",
             (grant.pk,),
         ).fetchone() == (3, 3)
+
+    # Free customers can replace their only project without restarting the monthly allowance.
+    free_grant = WorkspaceGoAllocation.objects.get(workspace_id=project.account_id)
+    project.is_active = False
+    project.save(update_fields=["is_active"])
+    call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    assert accept(raw, endpoint, "free-archived").status_code >= 400
+    free_replacement = create_project(
+        account_id=project.account_id, name="Free replacement", slug="free-replacement",
+    )
+    _, free_key = APIKey.issue(project=free_replacement, name="Replacement")
+    free_endpoint = Endpoint.objects.create(
+        project=free_replacement, name="Replacement", url="https://example.com/webhook",
+    )
+    for _ in range(2):
+        call_command("prepare_go_fleet", apply=True, expected_target_id=identity)
+        call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    free_grant.refresh_from_db()
+    free_replacement.refresh_from_db()
+    assert free_replacement.django_admission_epoch == project.django_admission_epoch
+    assert set(free_grant.project_ids) == {str(project.pk), str(free_replacement.pk)}
+    assert WorkspaceGoAllocation.objects.filter(workspace_id=project.account_id).count() == 1
+    assert accept(free_key, free_endpoint, "free-replacement-1").status_code == 201
+    with psycopg.connect(dsn) as target:
+        assert target.execute(
+            """SELECT allocated, consumed FROM hookstride_data.workspace_intake_grants
+               WHERE allocation_id=%s""",
+            (free_grant.pk,),
+        ).fetchone() == (50_000, 2)
