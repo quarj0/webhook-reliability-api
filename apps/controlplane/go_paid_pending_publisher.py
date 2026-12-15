@@ -34,7 +34,9 @@ def _require_dormant_guard(cursor):
         raise GoEscrowConflict("The dormant project database guard is not installed.")
 
 
-def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id):
+def publish_inactive_paid_project_shells(
+    target, *, workspace_id, allocation_id, project_ids=None,
+):
     """Publish only dormant metadata from a durable paid Django reservation.
 
     The standalone PostgreSQL guard must be installed before invoking this primitive.
@@ -68,8 +70,11 @@ def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id)
             if not 0 < len(active) <= 200 or active != set(allocation.project_ids):
                 raise GoEscrowConflict("The workspace does not match the reserved project scope.")
 
+            selected = active if project_ids is None else {str(pk) for pk in project_ids}
+            if not selected or not selected <= active:
+                raise GoEscrowConflict("The dormant project scope is outside the current reservation.")
             identity = (allocation.pk, allocation.epoch, allocation.expires_at)
-            for project_id in sorted(active):
+            for project_id in sorted(selected):
                 cursor.execute(
                     """INSERT INTO hookstride_data.projects
                          (id, active, monthly_limit, config_expires_at,
