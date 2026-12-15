@@ -15,6 +15,7 @@ from apps.billing.go_escrow import (
     provision,
     reserve_remaining_free,
     reserve_remaining_paid,
+    retained_scope_matches,
 )
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
@@ -67,7 +68,10 @@ def publish_inactive_paid_project_shells(
                     account_id=workspace_id, account__is_active=True, is_active=True,
                 ).values_list("pk", flat=True)
             }
-            if not 0 < len(active) <= 200 or active != set(allocation.project_ids):
+            if not 0 < len(active) <= 200 or (
+                active != set(allocation.project_ids) if project_ids is None else
+                not retained_scope_matches(workspace_id, active, allocation.project_ids)
+            ):
                 raise GoEscrowConflict("The workspace does not match the reserved project scope.")
 
             selected = active if project_ids is None else {str(pk) for pk in project_ids}
