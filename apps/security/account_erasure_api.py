@@ -70,7 +70,7 @@ def require_browser_session(request, *, fresh):
 
 def current_scope(user):
     accounts = workspace_scope(user)
-    if unsettled_billing(accounts):
+    if unsettled_billing(accounts, allow_bound_go=True):
         raise ValidationError(
             "Resolve pending payments, refunds, or Go allocations before deleting your account."
         )
