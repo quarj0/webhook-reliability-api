@@ -80,6 +80,29 @@ class SupportUserActionTests(TestCase):
         self.assertFalse(UsageMonthly.objects.exists())
         self.assertFalse(SupportActionApproval.objects.exists())
 
+    def test_dashboard_test_preview_hands_off_to_go_without_legacy_write(self):
+        body = self.body("event.test", {"destination_id": str(self.endpoint.pk)})
+        response = self.post("preview", body)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data, {"code": "GO_DELIVERY_REQUIRED"})
+        self.assertFalse(Event.objects.exists())
+        self.assertFalse(UsageMonthly.objects.exists())
+        self.assertFalse(SupportActionApproval.objects.exists())
+        self.assertEqual(self.post("confirm", body).status_code, 400)
+
+        other = Project.objects.create(account=self.account, name="Other", slug="other")
+        foreign = Endpoint.objects.create(
+            project=other, name="Other receiver", url="https://receiver.example.test/other",
+        )
+        self.assertEqual(
+            self.post("preview", self.body("event.test", {
+                "destination_id": str(foreign.pk),
+            })).status_code, 404,
+        )
+        self.member.role = "viewer"
+        self.member.save(update_fields=["role"])
+        self.assertEqual(self.post("preview", body).status_code, 403)
+
     def delivery_action(self, destination):
         return self.body("destination.delivery", {
             "destination_id": str(destination), "payload_format": "raw", "field_map": {},
