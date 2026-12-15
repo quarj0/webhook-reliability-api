@@ -72,13 +72,20 @@ def workspace_scope(user):
     return sorted(mine)
 
 
-def unsettled_go_escrow(accounts):
-    return WorkspaceGoAllocation.objects.filter(
+def unsettled_go_escrow(accounts, *, allow_bound_go=False):
+    allocations = WorkspaceGoAllocation.objects.filter(
         workspace_id__in=accounts, consumed__isnull=True,
-    ).exists()
+    )
+    if allow_bound_go:
+        # A bound, non-refund grant can be sealed and settled by the erasure
+        # processor after the workspace is frozen. Never guess an unbound target.
+        allocations = allocations.filter(
+            Q(target_id__isnull=True) | Q(refund_seal_requested_at__isnull=False)
+        )
+    return allocations.exists()
 
 
-def unsettled_billing(accounts):
+def unsettled_billing(accounts, *, allow_bound_go=False):
     return (
         BillingRecord.objects.filter(
             subscription__project__account_id__in=accounts,
@@ -91,7 +98,7 @@ def unsettled_billing(accounts):
         )
         .exclude(status__in=[BillingRefund.Status.PROCESSED, BillingRefund.Status.FAILED])
         .exists()
-        or unsettled_go_escrow(accounts)
+        or unsettled_go_escrow(accounts, allow_bound_go=allow_bound_go)
     )
 
 
@@ -111,7 +118,7 @@ def freeze_account(job):
         account_ids
     ):
         raise ErasureBlocked("Workspace ownership changed. Request a new deletion link.")
-    if unsettled_billing(accounts):
+    if unsettled_billing(accounts, allow_bound_go=True):
         raise ErasureBlocked(
             "Resolve pending payments, refunds, or Go allocations before deleting your account."
         )
@@ -125,6 +132,9 @@ def freeze_account(job):
     job.confirmed_at = now
     job.save()
     Account.objects.filter(id__in=accounts).update(is_active=False)
+    Project.objects.filter(account_id__in=accounts, is_active=True).update(
+        is_active=False, updated_at=now,
+    )
     user.is_active = False
     user.save(update_fields=["is_active"])
     ControlToken.objects.filter(user=user).update(is_active=False, revoked_at=now)
