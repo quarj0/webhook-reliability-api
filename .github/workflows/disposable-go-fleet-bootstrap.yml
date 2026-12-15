@@ -23,6 +23,7 @@ on:
       - docker-compose.coolify.staging*.yml
       - docker-compose.go-staging*.yml
       - tests/test_go_fleet_bootstrap.py
+      - tests/test_go_workspace_escrow.py
       - deploy/go-staging/**
       - dataplane/**
 permissions:
