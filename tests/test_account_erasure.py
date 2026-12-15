@@ -214,17 +214,16 @@ def test_unsettled_go_allocation_blocks_erasure_before_freeze(customer):
 def test_bound_go_grant_is_settled_automatically(journal, customer):
     user, account, project = customer
     now = timezone.now()
-    subscription = ProjectSubscription.objects.create(
-        project=project, plan_code="free", provider="direct",
-    )
     allocation = WorkspaceGoAllocation.objects.create(
-        workspace=account, subscription=subscription, source=WorkspaceGoAllocation.Source.FREE,
+        workspace=account, source=WorkspaceGoAllocation.Source.FREE,
         epoch=1, units=10, month=now.date().replace(day=1), expires_at=now + timedelta(hours=1),
         project_ids=[str(project.pk)], target_id=uuid4(),
     )
     client, _ = session(user)
     token = request_link(client)
-    assert client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code == 202
+    assert (
+        client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code == 202
+    )
     project.refresh_from_db()
     account.refresh_from_db()
     assert not project.is_active and not account.is_active
