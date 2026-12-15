@@ -797,7 +797,10 @@ def test_dashboard_managed_source_routes_only_through_go(
     control = APIClient()
     control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
     sources = f"/control/v1/projects/{project.id}/incoming/sources/"
-    secret = "whsec_test-only-fixture-secret" if provider == "stripe" else "sample-provider-signing-secret-not-used-outside-this-test"
+    secret = (
+        "whsec_test-only-fixture-secret" if provider == "stripe"
+        else "sample-provider-signing-secret-not-used-outside-this-test"
+    )
     config = {
         "name": "Go test source",
         "provider": provider,
