@@ -101,6 +101,35 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
         with self.assertRaises(EventQuotaExceeded):
             consume_event_quota(self.project)
 
+    def test_free_successor_reserves_only_unused_calendar_allowance(self):
+        self.subscription.delete()
+        self.sibling.is_active = False
+        self.sibling.save(update_fields=["is_active"])
+        target = uuid4()
+        previous = reserve_remaining_free(workspace_id=self.owner.pk, target_id=target)
+        go_escrow._settle(self.owner.pk, previous.pk, 3, {str(self.project.pk): 3})
+        with self.assertRaises(GoEscrowConflict):
+            reserve_remaining_free(workspace_id=self.owner.pk, target_id=target)
+        successor = reserve_remaining_free(
+            workspace_id=self.owner.pk, target_id=target, allow_successor=True,
+        )
+        self.assertEqual(successor.units, 7)
+        self.assertNotEqual(successor.pk, previous.pk)
+        self.assertEqual(successor.epoch, previous.epoch + 1)
+        self.assertEqual(
+            reserve_remaining_free(
+                workspace_id=self.owner.pk, target_id=target, allow_successor=True,
+            ).pk,
+            successor.pk,
+        )
+        go_escrow._settle(self.owner.pk, successor.pk, 2, {str(self.project.pk): 2})
+        self.assertEqual(usage_snapshot(self.project)["events_remaining"], 5)
+        self.assertEqual(
+            UsageMonthly.objects.get(project=self.project, period_start=successor.month)
+            .go_events_ingested,
+            5,
+        )
+
     def test_fleet_reserves_only_remaining_flex_and_reuses_same_target(self):
         consume_event_quota(self.sibling, quantity=3)
         target = uuid4()
