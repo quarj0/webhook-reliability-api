@@ -94,12 +94,14 @@ def send_and_verify(
     poll_seconds=45,
     opener=None,
     sleep=time.sleep,
-    require_go=False,
+    require_go=True,
     inbound_source=None,
     inbound_secret=None,
     before_submit=None,
 ):
     """Never include tokens or provider HTTP responses in errors/return values."""
+    if not require_go:
+        raise ValueError("Legacy non-Go synthetic probes are retired.")
     api_opener = opener
     if api_opener is None and require_go and urlsplit(api_origin).scheme == "http":
         api_opener = build_opener(ProxyHandler({}), NoRedirect())
@@ -217,8 +219,6 @@ def send_and_verify(
                             and payload.get("verified") is True
                         )
                     ):
-                        if not require_go:
-                            return outcome("delivered", "receiver", event_id=received_id)
                         if payload.get("verified") is not True:
                             return outcome("failed", "receipt_mismatch")
                         event_id = received_id
