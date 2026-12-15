@@ -7,6 +7,14 @@ on:
       - apps/controlplane/management/commands/install_go_fleet_authority.py
       - apps/controlplane/management/commands/commission_go_fleet.py
       - apps/controlplane/go_fleet_commission.py
+      - apps/controlplane/go_history_key.py
+      - apps/events/go_history.py
+      - apps/alerts/recovery_tasks.py
+      - apps/alerts/fanout_worker.py
+      - config/settings.py
+      - tests/test_recovery_alerts.py
+      - docker-compose.coolify.staging*.yml
+      - docker-compose.go-staging*.yml
       - tests/test_go_fleet_bootstrap.py
       - deploy/go-staging/**
       - dataplane/**
@@ -55,7 +63,7 @@ jobs:
       - name: Build disposable Go fixture
         working-directory: dataplane
         run: go build -o "$RUNNER_TEMP/hookstride-go-fleet" .
-      - name: Verify automatic guard installation and new-project admission
+      - name: Verify guard installation, new-project admission and private tenant history
         env:
           DJANGO_PORT: ${{ job.services.django.ports[5432] }}
           GO_PORT: ${{ job.services.go.ports[5432] }}
