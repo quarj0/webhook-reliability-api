@@ -1,5 +1,5 @@
 {
-  "version": "v1",
+  "version": "v2",
   "groups": [
     {
       "id": "webhook",
@@ -15,6 +15,11 @@
       "id": "control",
       "title": "Account API (advanced)",
       "subtitle": "Automate workspace setup if needed"
+    },
+    {
+      "id": "legacy",
+      "title": "Legacy v1 configuration",
+      "subtitle": "Existing project-key configuration only; prefer v2 control APIs."
     }
   ],
   "endpoints": [
@@ -343,7 +348,7 @@
       "status": 204
     },
     {
-      "group": "webhook",
+      "group": "legacy",
       "method": "GET",
       "path": "/api/v1/project/",
       "title": "Project",
@@ -359,7 +364,7 @@
       "status": 200
     },
     {
-      "group": "webhook",
+      "group": "legacy",
       "method": "GET",
       "path": "/api/v1/usage/",
       "title": "Usage",
@@ -383,7 +388,7 @@
       "status": 200
     },
     {
-      "group": "webhook",
+      "group": "legacy",
       "method": "GET",
       "path": "/api/v1/endpoints/",
       "title": "List endpoints",
@@ -406,7 +411,7 @@
       "status": 200
     },
     {
-      "group": "webhook",
+      "group": "legacy",
       "method": "POST",
       "path": "/api/v1/endpoints/",
       "title": "Create endpoint",
@@ -426,7 +431,7 @@
       "status": 201
     },
     {
-      "group": "webhook",
+      "group": "legacy",
       "method": "GET",
       "path": "/api/v1/endpoints/{id}/",
       "title": "Endpoint details",
@@ -442,7 +447,7 @@
       "status": 200
     },
     {
-      "group": "webhook",
+      "group": "legacy",
       "method": "PATCH",
       "path": "/api/v1/endpoints/{id}/",
       "title": "Update endpoint",
@@ -461,7 +466,7 @@
       "status": 200
     },
     {
-      "group": "webhook",
+      "group": "legacy",
       "method": "POST",
       "path": "/api/v1/endpoints/{id}/rotate-secret/",
       "title": "Rotate signing secret",
@@ -477,7 +482,7 @@
     {
       "group": "webhook",
       "method": "GET",
-      "path": "/api/v1/events/",
+      "path": "/api/v2/events/",
       "title": "List events",
       "description": "List paginated events. Filter by status, event_type, or endpoint UUID.",
       "auth": "project",
@@ -500,7 +505,7 @@
     {
       "group": "webhook",
       "method": "POST",
-      "path": "/api/v1/events/fanout/",
+      "path": "/api/v2/events/fanout/",
       "title": "Send events to multiple destinations",
       "description": "Atomic, project-scoped fan-out. Use endpoints/event_type/payload for the same event everywhere, or deliveries for different event types and payloads per destination. Two or more distinct destination IDs, even if they share a URL. Requires Idempotency-Key; one existing event unit per recipient. Invalid destinations, quota shortages, and conflicting retries reject the entire request.",
       "auth": "project",
@@ -545,7 +550,7 @@
     {
       "group": "webhook",
       "method": "POST",
-      "path": "/api/v1/events/",
+      "path": "/api/v2/events/",
       "title": "Send an event",
       "description": "Persist and enqueue a signed webhook. Send an optional Idempotency-Key header to prevent duplicates.",
       "auth": "project",
@@ -571,7 +576,7 @@
     {
       "group": "webhook",
       "method": "GET",
-      "path": "/api/v1/events/{id}/",
+      "path": "/api/v2/events/{id}/",
       "title": "Event details",
       "description": "Retrieve an event with delivery attempts, errors, and timing information.",
       "auth": "project",
@@ -594,7 +599,7 @@
     {
       "group": "webhook",
       "method": "POST",
-      "path": "/api/v1/events/{id}/replay/",
+      "path": "/api/v2/events/{id}/replay/",
       "title": "Replay event",
       "description": "Requeue a delivered or permanently failed event as a new event linked to its original.",
       "auth": "project",
@@ -610,7 +615,7 @@
     {
       "group": "webhook",
       "method": "GET",
-      "path": "/api/v1/stats/",
+      "path": "/api/v2/stats/",
       "title": "Delivery statistics",
       "description": "Retrieve totals, successful deliveries, failures, pending events, and success rate. Control-token alternative: GET /control/v2/projects/{project_id}/delivery-stats/ (workspace member).",
       "auth": "project",
@@ -630,7 +635,7 @@
     {
       "group": "webhook",
       "method": "GET",
-      "path": "/api/v1/delivery-metrics/",
+      "path": "/api/v2/delivery-metrics/",
       "title": "Delivery metrics by time window",
       "description": "Project-scoped rolling 1-, 7- or 30-day accepted-event outcomes, retry recovery and delivery-attempt latency. Requires a project API key. These counts are not billing allowance.",
       "auth": "project",
@@ -668,7 +673,7 @@
       "status": 200
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "GET",
       "path": "/api/v1/sources/",
       "title": "List connected sources",
@@ -688,7 +693,7 @@
       "status": 200
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "POST",
       "path": "/api/v1/sources/",
       "title": "Connect a webhook source",
@@ -702,13 +707,13 @@
       "response": {
         "id": "SOURCE_UUID",
         "name": "Shared sender",
-        "ingest_url": "https://example.com/ingest/v1/SOURCE_UUID/",
+        "ingest_url": "https://example.com/ingest/v2/SOURCE_UUID/",
         "signing_secret": "ONE_TIME_SECRET"
       },
       "status": 201
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "PATCH",
       "path": "/api/v1/sources/{id}/",
       "title": "Update source",
@@ -725,7 +730,7 @@
       "status": 200
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "POST",
       "path": "/api/v1/sources/{id}/rotate-secret/",
       "title": "Rotate source secret",
@@ -740,7 +745,7 @@
       "status": 200
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "POST",
       "path": "/api/v1/routes/",
       "title": "Create event routing rule",
@@ -759,7 +764,7 @@
       "status": 201
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "GET",
       "path": "/api/v1/routes/",
       "title": "List event routing rules",
@@ -772,7 +777,7 @@
       "status": 200
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "POST",
       "path": "/api/v1/reference-bindings/",
       "title": "Register trusted reference",
@@ -790,7 +795,7 @@
       "status": 201
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "GET",
       "path": "/api/v1/reference-bindings/",
       "title": "List trusted references",
@@ -803,57 +808,7 @@
       "status": 200
     },
     {
-      "group": "ingress",
-      "method": "GET",
-      "path": "/api/v1/inbound-events/",
-      "title": "Incoming event history",
-      "description": "Inspect accepted upstream events without exposing their payload by default.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "results": [
-          {
-            "id": "MESSAGE_UUID",
-            "event_type": "order.created",
-            "route_count": 1
-          }
-        ]
-      },
-      "status": 200
-    },
-    {
-      "group": "ingress",
-      "method": "POST",
-      "path": "/api/v1/inbound-events/{id}/redispatch/",
-      "title": "Redispatch an incoming event",
-      "description": "Send a stored upstream event to newly matching destinations without duplicating prior deliveries.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "id": "MESSAGE_UUID",
-        "routed": 1,
-        "duplicate": false
-      },
-      "status": 200
-    },
-    {
-      "group": "ingress",
-      "method": "GET",
-      "path": "/api/v1/ingress-stats/",
-      "title": "Incoming event statistics",
-      "description": "Monitor received, unmatched and delivered events in your project.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "sources": 1,
-        "received": 120,
-        "unrouted": 2,
-        "outbound_deliveries": 118
-      },
-      "status": 200
-    },
-    {
-      "group": "ingress",
+      "group": "legacy",
       "method": "POST",
       "path": "/api/v1/reference-registration-keys/",
       "title": "Create a limited registration key",
@@ -873,7 +828,7 @@
       "status": 201
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "GET",
       "path": "/api/v1/reference-registration-keys/",
       "title": "List limited registration keys",
@@ -892,7 +847,7 @@
       "status": 200
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "POST",
       "path": "/api/v1/reference-registration-keys/{id}/revoke/",
       "title": "Revoke a limited registration key",
@@ -906,23 +861,7 @@
       "status": 200
     },
     {
-      "group": "ingress",
-      "method": "POST",
-      "path": "/ingest/v1/register-reference/",
-      "title": "Register an application reference",
-      "description": "Use the app's limited token to claim its own order, transaction or subscription reference before the provider emits an event. No source or destination ID needed.",
-      "auth": "registration",
-      "body": {
-        "reference": "ORDER-APP-123"
-      },
-      "response": {
-        "id": "BINDING_UUID",
-        "reference": "ORDER-APP-123"
-      },
-      "status": 201
-    },
-    {
-      "group": "ingress",
+      "group": "legacy",
       "method": "GET",
       "path": "/api/v1/destinations/{id}/delivery/",
       "title": "Inspect destination delivery format",
@@ -939,7 +878,7 @@
       "status": 200
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "PUT",
       "path": "/api/v1/destinations/{id}/delivery/",
       "title": "Configure destination delivery",
@@ -1145,7 +1084,7 @@
       "status": 204
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "GET",
       "path": "/api/v1/routes/{id}/",
       "title": "Read an event routing rule",
@@ -1165,7 +1104,7 @@
       "status": 200
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "PATCH",
       "path": "/api/v1/routes/{id}/",
       "title": "Update an event routing rule",
@@ -1187,7 +1126,7 @@
       "status": 200
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "DELETE",
       "path": "/api/v1/routes/{id}/",
       "title": "Delete an event routing rule",
@@ -1198,7 +1137,7 @@
       "status": 204
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "GET",
       "path": "/api/v1/reference-bindings/{id}/",
       "title": "Read a trusted reference binding",
@@ -1215,7 +1154,7 @@
       "status": 200
     },
     {
-      "group": "ingress",
+      "group": "legacy",
       "method": "DELETE",
       "path": "/api/v1/reference-bindings/{id}/",
       "title": "Remove a trusted reference binding",
@@ -1227,34 +1166,6 @@
     },
     {
       "group": "ingress",
-      "method": "GET",
-      "path": "/api/v1/inbound-events/{id}/",
-      "title": "Read an incoming event",
-      "description": "Inspect retained incoming event metadata and related delivery statuses. The original provider payload is not returned by this endpoint.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "id": "MESSAGE_UUID",
-        "source": "SOURCE_UUID",
-        "external_id": "provider-event-123",
-        "event_type": "order.created",
-        "reference": "ORDER-123",
-        "route_count": 1,
-        "created_at": "2026-11-29T10:00:00Z",
-        "deliveries": [
-          {
-            "event_id": "EVENT_UUID",
-            "endpoint_id": "DESTINATION_UUID",
-            "status": "delivered",
-            "attempt_count": 1,
-            "next_attempt_at": null
-          }
-        ]
-      },
-      "status": 200
-    },
-    {
-      "group": "control",
       "method": "POST",
       "path": "/control/v2/projects/{project_id}/incoming/routes/",
       "title": "Create an incoming routing rule",
@@ -1342,7 +1253,7 @@
       "status": 200
     },
     {
-      "group": "control",
+      "group": "ingress",
       "method": "GET",
       "path": "/control/v2/projects/{project_id}/incoming/sources/",
       "title": "Check incoming source capabilities",
@@ -1361,7 +1272,7 @@
             "advanced_conditions": false
           }
         ],
-        "ingest_path": "/ingest/v1/<source_id>/"
+        "ingest_path": "/ingest/v2/<source_id>/"
       },
       "status": 200
     }

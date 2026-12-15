@@ -27,6 +27,7 @@ const apiGroups: DocsSection[] = [
   ["/docs#webhook", "Webhook delivery API"],
   ["/docs#ingress", "Incoming gateway"],
   ["/docs#control", "Account Control API"],
+  ["/docs#legacy", "Legacy v1 configuration"],
 ];
 
 function applyEndpointFilter(term: string) {
