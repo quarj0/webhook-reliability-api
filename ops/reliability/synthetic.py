@@ -57,7 +57,7 @@ def go_is_running(opener, origin):
 
 
 def reconcile_go_event(opener, origin, headers, event_id, destination, probe_id=None):
-    request = Request(origin + f"/api/v1/events/{event_id}/", headers=headers)
+    request = Request(origin + f"/api/v2/events/{event_id}/", headers=headers)
     try:
         with opener.open(request, timeout=5) as response:
             item = json.loads(response.read(4096))
@@ -112,7 +112,7 @@ def send_and_verify(
         "User-Agent": "Hookstride-Synthetic-Probe/1",
     }
     if inbound_source is None:
-        endpoint = "/api/v1/events/"
+        endpoint = "/api/v2/events/"
         event = {
             "endpoint": destination_id,
             "event_type": EVENT_TYPE,
@@ -123,7 +123,7 @@ def send_and_verify(
     else:
         if not require_go or not inbound_secret:
             raise ValueError("Inbound probes require Go and an isolated source secret.")
-        endpoint = f"/ingest/v1/{uuid.UUID(inbound_source)}/"
+        endpoint = f"/ingest/v2/{uuid.UUID(inbound_source)}/"
         event = {"id": probe_id, "type": EVENT_TYPE, **payload}
     body = json.dumps(event, separators=(",", ":")).encode()
     acceptance_confirmed = False
