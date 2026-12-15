@@ -1,12 +1,9 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
-  Activity,
-  ArrowUpRight,
   Bell,
   ChartNoAxesColumn,
   CreditCard,
@@ -14,7 +11,15 @@ import {
   TriangleAlert,
   House,
   Menu,
-  Plug2,
+  FolderKanban,
+  GitBranch,
+  KeyRound,
+  Layers,
+  LifeBuoy,
+  Search,
+  ShieldCheck,
+  Terminal,
+  Webhook,
   Settings,
   Ticket,
   X,
@@ -25,6 +30,7 @@ import type { Project } from "@/lib/types";
 type Props = {
   email?: string;
   workspaceName?: string;
+  environment: string;
   projects?: Project[];
   projectsUnavailable?: boolean;
   supportStaff?: boolean;
@@ -40,6 +46,7 @@ type NavItem = {
 export function DashboardSidebar({
   email,
   workspaceName,
+  environment,
   projects = [],
   projectsUnavailable = false,
   supportStaff = false,
@@ -74,23 +81,33 @@ export function DashboardSidebar({
     active: pathname === "/dashboard" || Boolean(projectPath && pathname === projectPath),
   };
   const route = (suffix: string) => projectBase + suffix;
+  const canTest = activeProject?.is_active && ["owner", "admin", "developer"].includes(role);
   const groups: { label: string; items: NavItem[] }[] = projectBase ? [
-    { label: "Configure", items: [
+    { label: "Observability & Delivery", items: [
+      overview,
+      { label: "Delivery logs", icon: <Search />, href: route("/events") },
+      { label: "Issues", icon: <TriangleAlert />, href: route("/issues") },
+      ...(canTest ? [{ label: "Test Webhook Studio", icon: <Terminal />, href: route("/test-studio") }] : []),
+    ] },
+    { label: "Routing & Endpoints", items: [
       { label: "Sources", icon: <Inbox />, href: route("/sources"),
         active: pathname === route("/incoming") || pathname === route("/sources") || pathname.startsWith(route("/sources/")) },
-      { label: "Destinations", icon: <ArrowUpRight />, href: route("/destinations") },
-      { label: "Connections", icon: <Plug2 />, href: route("/connections") },
+      { label: "Destinations", icon: <Webhook />, href: route("/destinations") },
+      { label: "Connections", icon: <GitBranch />, href: route("/connections") },
+      { label: "Customer Portal", icon: <Layers />, href: route("/customer-portal") },
     ] },
-    { label: "Inspector", items: [
-      { label: "Issues", icon: <TriangleAlert />, href: route("/issues") },
-      { label: "Delivery logs", icon: <Activity />, href: route("/events") },
+    { label: "Operations & Support", items: [
       { label: "Analytics", icon: <ChartNoAxesColumn />, href: route("/analytics") },
-      ...(role === "owner" ? [
-        { label: "Alerts", icon: <Bell />, href: route("/alerts") },
-      ] : []),
+      ...(role === "owner" ? [{ label: "Alerts", icon: <Bell />, href: route("/alerts") }] : []),
+      { label: "Support & Docs", icon: <LifeBuoy />, href: "/support" },
     ] },
-    { label: "Settings", items: [
-      { label: "Project settings", icon: <Settings />, href: route("/settings") },
+    { label: "Administration", items: [
+      { label: "Projects", icon: <FolderKanban />, href: "/dashboard", active: pathname === "/dashboard" },
+      { label: "Project settings", icon: <Settings />, href: route("/settings"),
+        active: (pathname === route("/settings") && query.get("tab") !== "keys") || pathname.startsWith(route("/settings/")) },
+      { label: "API Keys", icon: <KeyRound />, href: route("/settings?tab=keys"),
+        active: pathname === route("/settings") && query.get("tab") === "keys" },
+      ...(["owner", "admin"].includes(role) ? [{ label: "Team", icon: <FolderKanban />, href: route("/team") }] : []),
       ...(role === "owner" ? [{ label: "Billing", icon: <CreditCard />, href: route("/billing") }] : []),
     ] },
   ] : [];
@@ -111,7 +128,13 @@ export function DashboardSidebar({
       label: "Account settings",
       icon: <Settings />,
       href: "/dashboard/account" + contextQuery,
-      active: pathname.startsWith("/dashboard/account"),
+      active: pathname.startsWith("/dashboard/account") && query.get("tab") !== "security",
+    },
+    {
+      label: "Security",
+      icon: <ShieldCheck />,
+      href: "/dashboard/account?tab=security" + (activeProject ? "&project=" + encodeURIComponent(activeProject.id) : ""),
+      active: pathname === "/dashboard/account" && query.get("tab") === "security",
     },
   ];
   function selected(item: NavItem) {
@@ -146,26 +169,32 @@ export function DashboardSidebar({
     );
   }
   return (
-    <aside className="console-sidebar">
+    <aside className="console-sidebar" onKeyDown={(event) => {
+      if (!expanded) return;
+      const button = event.currentTarget.querySelector<HTMLButtonElement>("[data-hs-dashboard-menu]");
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setExpanded(false);
+        button?.focus();
+      }
+    }}>
       <Link
         className="console-brand"
         href="/dashboard"
         aria-label="Hookstride dashboard"
       >
-        <Image
-          className="hs-dashboard-mark"
-          src="/mark.svg"
-          width={32}
-          height={32}
-          alt=""
-        />
-        <strong>Hookstride</strong>
+        <span className="hs-dashboard-monogram" aria-hidden="true">HS</span>
+        <span className="hs-dashboard-brand-text">
+          <strong>Hookstride</strong>
+          <small>Webhook Infrastructure</small>
+        </span>
       </Link>
+      {/* The dashboard owns its drawer state; do not bind the legacy menu script. */}
       <button
         className="console-mobile-menu"
-        data-hs-workspace-menu=""
+        data-hs-dashboard-menu=""
         type="button"
-        aria-controls="workspace-navigation"
+        aria-controls="hs-dashboard-navigation"
         aria-expanded={expanded}
         aria-label="Toggle workspace navigation"
         onClick={() => setExpanded((value) => !value)}
@@ -177,31 +206,36 @@ export function DashboardSidebar({
         )}
         <span className="mobile-menu-text">Menu</span>
       </button>
-      <div className="sidebar-workspace">
-        <span className="workspace-avatar" aria-hidden="true">
-          {accountName.slice(0, 1).toUpperCase()}
-        </span>
-        <span className="hs-workspace-id">
-          <strong>{accountName}</strong>
-          <small>{projectName}</small>
-        </span>
-      </div>
-      <nav
-        className={"console-nav" + (expanded ? " is-open" : "")}
-        aria-label="Workspace navigation"
-        id="workspace-navigation"
-      >
-        <div role="group" aria-labelledby="nav-project-label">
-          <span id="nav-project-label" className="nav-group-label">
-            {projectBase ? "Project" : "Workspace"}
-          </span>
-          {renderItem(overview)}
-          {activeProject && renderItem({label:"Projects",icon:<House />,href:"/dashboard",active:pathname==="/dashboard"})}
-          {eligibleProjects.length > 1 && <div className="hs-project-picker"><select aria-label="Choose project" value={activeProject?.id ?? ""} onChange={event => {if(event.target.value)router.push("/dashboard/projects/" + event.target.value);setExpanded(false);}}>
-            <option value="" disabled>Choose project</option>
-            {eligibleProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-          </select></div>}
+      {expanded && <button type="button" className="hs-sidebar-curtain" tabIndex={-1}
+        aria-label="Close workspace navigation" onClick={() => setExpanded(false)} />}
+      <div className={"hs-sidebar-body" + (expanded ? " is-open" : "")}>
+        <div className="hs-sidebar-context">
+          <div className="hs-sidebar-context-label">Environment</div>
+          <div className="hs-environment-chip" data-environment={environment}>
+            <i aria-hidden="true" /> {environment === "Testing" ? "Development" : environment}
+          </div>
+          <Link href="/dashboard-test" onClick={() => setExpanded(false)} className="hs-sidebar-workspace-link">Open Test Mode</Link>
+          <div className="hs-sidebar-context-label">Active Project</div>
+          {eligibleProjects.length > 1 ? (
+            <div className="hs-project-picker"><select aria-label="Choose project" value={activeProject?.id ?? ""}
+              onChange={(event) => {
+                if (event.target.value) router.push("/dashboard/projects/" + event.target.value);
+                setExpanded(false);
+              }}>
+              <option value="" disabled>Choose project</option>
+              {eligibleProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+            </select></div>
+          ) : <strong className="hs-sidebar-project">{projectName}</strong>}
+          <Link href={workspace ? "/dashboard?workspace=" + encodeURIComponent(workspace.account_id) : "/dashboard"}
+            onClick={() => setExpanded(false)} className="hs-sidebar-workspace-link">{accountName}</Link>
         </div>
+        <nav className={"console-nav" + (expanded ? " is-open" : "")}
+          aria-label="Workspace navigation" id="hs-dashboard-navigation">
+        {!projectBase && <div role="group" aria-labelledby="nav-project-label">
+          <span id="nav-project-label" className="nav-group-label">Workspace</span>
+          {renderItem(overview)}
+          {renderItem({ label: "Support & Docs", icon: <LifeBuoy />, href: "/support" })}
+        </div>}
         {groups.map((group, index) => (
           <div role="group" aria-labelledby={"nav-project-group-" + index} key={group.label}>
             <span id={"nav-project-group-" + index} className="nav-group-label">{group.label}</span>
@@ -216,8 +250,15 @@ export function DashboardSidebar({
         </div>
       </nav>
       <div className="console-sidebar-bottom">
+        {activeProject && (
+          <div className="hs-sidebar-plan">
+            <span>{activeProject.subscription?.plan_code ? activeProject.subscription.plan_code.toUpperCase() + " allowance" : "Workspace allowance"}</span>
+            <Link href={projectBase + (role === "owner" ? "/billing" : "")} onClick={() => setExpanded(false)}>View usage</Link>
+          </div>
+        )}
         <span className="account-email">{email || "Your account"}</span>
         <LogoutButton />
+      </div>
       </div>
     </aside>
   );

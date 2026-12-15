@@ -1,0 +1,82 @@
+import { RotateCcw } from "lucide-react";
+import { StatusPill } from "./primitives";
+
+export function SandboxDlq({ setSelectedEventId, dlqEvents, handleReplayEvent, handleBulkReplay }) {
+  return (
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    Dead Letter Queue & Retrying Deliveries ({dlqEvents.length})
+                  </h2>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Terminally failed or throttled events preserved with zero duplicate credit charges on automatic recovery
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleBulkReplay}
+                  disabled={dlqEvents.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Bulk Replay All ({dlqEvents.length})
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
+                      <th className="py-2.5 px-4">State</th>
+                      <th className="py-2.5 px-4">Event ID & Type</th>
+                      <th className="py-2.5 px-4">Destination</th>
+                      <th className="py-2.5 px-4">Failure Reason</th>
+                      <th className="py-2.5 px-4 text-right">Recovery</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/70 text-xs">
+                    {dlqEvents.map((ev) => (
+                      <tr
+                        key={ev.id}
+                        onClick={() => setSelectedEventId(ev.id)}
+                        className="hover:bg-zinc-900/50 cursor-pointer"
+                      >
+                        <td className="py-3 px-4">
+                          <StatusPill status={ev.status} />
+                        </td>
+                        <td className="py-3 px-4 font-mono">
+                          <div className="text-zinc-100">{ev.id}</div>
+                          <div className="text-indigo-300 text-[11px]">{ev.eventType}</div>
+                        </td>
+                        <td className="py-3 px-4 text-zinc-300">{ev.destinationName}</td>
+                        <td className="py-3 px-4 text-zinc-400">
+                          {ev.attempts[ev.attempts.length - 1]?.note}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleReplayEvent(ev.id);
+                            }}
+                            className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-200 cursor-pointer"
+                          >
+                            Replay Now
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {dlqEvents.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-12 text-center text-zinc-500">
+                          Dead Letter Queue is empty — all accepted events have been delivered.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+}

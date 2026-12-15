@@ -7,6 +7,7 @@ import {
   readDeliveryMetrics,
   type DeliveryMetrics,
 } from "@/lib/delivery-metrics";
+import { parseDestinationPage } from "@/lib/destination-pages";
 import { FirstWebhook } from "@/components/first-webhook";
 import { DeliveryOverview } from "@/components/delivery-overview";
 import { DashboardUnavailable } from "@/components/dashboard-unavailable";
@@ -63,6 +64,7 @@ export default async function ProjectPage({
       transient={!projectResponse || isTransientDashboardStatus(projectResponse.status)} />;
   }
   const project = projectResponse.data;
+  const destinations = optional("destinations/?page=1", async result => parseDestinationPage(await result.json(), 1));
   const canManageKeys = ["owner", "admin", "developer"].includes(
     project.role ?? "",
   );
@@ -113,6 +115,9 @@ export default async function ProjectPage({
           events={events}
           metrics={metrics}
         />
+      </Suspense>
+      <Suspense fallback={<p className="workspace-muted" role="status">Loading destinations…</p>}>
+        <OverviewDestinations path={"/dashboard/projects/" + projectId} destinations={destinations} />
       </Suspense>
       <div id="keys"><Link className="text-link" href={"/dashboard/projects/" + projectId + "/settings?tab=keys"}>Manage API keys in project settings →</Link></div>
     </div>
@@ -169,3 +174,35 @@ async function ProjectDeliverySummary({
   );
 }
 
+
+async function OverviewDestinations({ path, destinations }: {
+  path: string;
+  destinations: Promise<ReturnType<typeof parseDestinationPage>>;
+}) {
+  const page = await destinations;
+  return (
+    <section className="workspace-card hs-overview-destinations">
+      <div className="workspace-card-head">
+        <div>
+          <h2>Configured Destination Endpoints</h2>
+          <p>Routing targets and their current status. Signing secrets and controls stay on each destination.</p>
+        </div>
+        <Link className="workspace-button" href={path + "/destinations"}>Manage destinations</Link>
+      </div>
+      {!page ? <p role="status" className="workspace-muted">Destination inventory is unavailable.</p>
+        : page.results.length === 0 ? <p className="workspace-muted">No destinations configured yet.</p>
+        : <div className="workspace-scroll">
+          <table className="workspace-table">
+            <caption className="sr-only">Configured destination endpoints</caption>
+            <thead><tr><th scope="col">Endpoint</th><th scope="col">Receiving URL</th><th scope="col">Status</th></tr></thead>
+            <tbody>{page.results.slice(0, 6).map(item => <tr key={item.id}>
+              <th scope="row"><Link href={path + "/destinations/" + item.id + "/delivery"}>{item.name}</Link></th>
+              <td className="hs-endpoint-address">{item.url}</td>
+              <td><span className="hs-project-state" data-active={item.is_active}>{item.is_active ? "Active" : "Paused"}</span></td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
+      {page && page.count > 6 && <Link className="workspace-back" href={path + "/destinations"}>Browse all {page.count.toLocaleString()} destinations</Link>}
+    </section>
+  );
+}

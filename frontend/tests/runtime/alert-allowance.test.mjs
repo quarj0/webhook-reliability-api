@@ -22,12 +22,12 @@ test("a write must confirm the exact requested allowance", () => {
   for (const data of [null, {}, { alerts_per_hour: 1, max_alerts_per_hour: 5 }, { alerts_per_hour: "2", max_alerts_per_hour: 5 }]) assert.equal(alertLimitConfirmed(data, 2), false);
 });
 
-test("Inspector alert navigation remains owner-only, and notifications use the shared panel stack", () => {
+test("Project alert navigation remains owner-only, and notifications use the shared panel stack", () => {
   const sidebar = readFileSync(new URL("../../src/components/dashboard-sidebar.tsx", import.meta.url), "utf8");
   const page = readFileSync(new URL("../../src/app/dashboard/projects/[projectId]/alerts/page.tsx", import.meta.url), "utf8");
   const css = readFileSync(new URL("../../src/styles/console.css", import.meta.url), "utf8");
   assert.match(sidebar,
-    /label: "Inspector", items: \[[\s\S]*?\.\.\.\(role === "owner" \? \[\s*\{ label: "Alerts", icon: <Bell \/>, href: route\("\/alerts"\) \},\s*\] : \[\]\)/,
+    /label: "Operations & Support", items: \[[\s\S]*?\.\.\.\(role === "owner" \? \[\s*\{ label: "Alerts", icon: <Bell \/>, href: route\("\/alerts"\) \},?\s*\] : \[\]\)/,
   );
   assert.match(page, /className="workspace-panels">\s*\{active === "settings" && <FailureAlertSettings[\s\S]*?recoveryKind=\{recovery\.kind\}/);
   assert.match(page, /if \(project\.role !== "owner"\)/);
