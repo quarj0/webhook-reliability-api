@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { Activity, Webhook, GitBranch, AlertTriangle, Key, Search, CheckCircle2, Send, X, Layers, CreditCard, Building2, FolderKanban, Bell, LifeBuoy, Radio, Terminal, Menu } from "lucide-react";
 import { INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS, INITIAL_SOURCES, INITIAL_CONNECTIONS, INITIAL_ISSUES, INITIAL_EVENTS, TRAFFIC_WINDOWS, PLAN_TIERS, INITIAL_TEAM, INITIAL_API_KEYS, INITIAL_BILLING_RECORDS } from "./fixtures";
+import { DashboardTopbar } from "../dashboard-frame";
 import { DashboardSidebar } from "./sidebar";
 import { DeliveryOverviewSection } from "./overview";
 import { SearchableLogsSection } from "./logs";
@@ -717,7 +718,7 @@ export default function DashboardSandbox() {
   const maxTrafficVal = Math.max(...trafficSeries.map((d) => d.delivered + d.retried + d.failed), 1);
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-[#09090b] text-zinc-100 flex flex-col lg:flex-row font-sans selection:bg-indigo-500/30 selection:text-indigo-200">
+    <div className="hs-sandbox-frame min-h-screen lg:h-screen lg:overflow-hidden bg-[#09090b] text-zinc-100 flex flex-col lg:flex-row font-sans selection:bg-indigo-500/30 selection:text-indigo-200">
       {/* MODULAR LEFT SIDEBAR (Static + Independent Scroll on Desktop, Slide-Over Drawer on Mobile) */}
       <DashboardSidebar
         currentPlan={currentPlan}
@@ -735,76 +736,26 @@ export default function DashboardSandbox() {
       {/* MAIN CONTENT SHELL (Independent Scroll Viewport)                      */}
       {/* ===================================================================== */}
       <div className="flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-y-auto overscroll-contain">
-        {/* Top Bar */}
-        <header className="h-14 px-3 sm:px-6 border-b border-zinc-800/90 bg-[#09090b]/95 backdrop-blur sticky top-0 z-20 shrink-0 flex items-center justify-between gap-2 sm:gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {/* Mobile Hamburger Button */}
-            <button
-              type="button"
-              onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-2 rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-zinc-200 cursor-pointer shrink-0"
-              aria-label="Open navigation menu"
-            >
-              <Menu className="w-4 h-4" />
+        <DashboardTopbar
+          menu={<button type="button" onClick={() => setMobileNavOpen(true)}
+            className="hs-sandbox-menu lg:hidden rounded-lg border border-zinc-800 bg-[#111113] p-2"
+            aria-expanded={mobileNavOpen} aria-label="Open navigation menu"><Menu size={16} /></button>}
+          heading={<>
+            <h1 className="hs-console-heading" title={pageTitles[activeNav]}>{pageTitles[activeNav]}</h1>
+            <span className="hs-console-project-slug">{activeProject.slug}</span>
+          </>}
+          actions={<>
+            <button type="button" className="hs-dashboard-log-search" onClick={() => setActiveNav('logs')}>
+              <Search size={14} aria-hidden="true" /><span>Search event logs</span>
             </button>
-
-            <h1 className="text-sm sm:text-base font-semibold tracking-tight text-zinc-100 truncate">
-              {pageTitles[activeNav]}
-            </h1>
-            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono bg-zinc-900 border border-zinc-800 text-zinc-400 shrink-0">
-              {activeProject.slug}
+            <button type="button" className="hs-dashboard-test-action" aria-label="Send test event" onClick={() => setActiveNav('test-studio')}>
+              <Send size={14} aria-hidden="true" /><span>Send Test Event</span>
+            </button>
+            <span className="hs-reference-health hidden xl:inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/8 px-2.5 py-1.5 text-xs text-emerald-300">
+              Simulated Delivery Health
             </span>
-          </div>
-
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            {/* Mobile Environment Indicator Pill */}
-            <button
-              type="button"
-              onClick={() => setMobileNavOpen(true)}
-              className={`lg:hidden inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-mono border cursor-pointer ${
-                !isSandboxEnv
-                  ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
-                  : 'bg-amber-500/12 text-amber-300 border-amber-500/25'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  !isSandboxEnv ? 'bg-emerald-400' : 'bg-amber-400'
-                }`}
-              />
-              {!isSandboxEnv ? 'Prod' : 'Test'}
-            </button>
-
-            {/* Quick Log Search Trigger */}
-            <button
-              onClick={() => setActiveNav('logs')}
-              className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 transition-colors cursor-pointer"
-            >
-              <Search className="w-3.5 h-3.5 text-zinc-500" />
-              <span>Search event logs...</span>
-              <kbd className="text-[10px] font-mono px-1.5 py-0.2 bg-zinc-900 border border-zinc-700 rounded text-zinc-500">
-                /
-              </kbd>
-            </button>
-
-            {/* Primary CTA: Send Test Event */}
-            <button
-              onClick={() => setActiveNav('test-studio')}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white shadow-sm shadow-indigo-500/20 transition-colors cursor-pointer"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Send Test Event</span>
-            </button>
-
-            {/* System Health Status Badge */}
-            <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/8 border border-emerald-500/20 text-xs">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-emerald-300 font-medium">Simulated Delivery Health</span>
-              <span className="text-zinc-500">•</span>
-              <span className="font-mono text-emerald-400">99.98%</span>
-            </div>
-          </div>
-        </header>
+          </>}
+        />
 
         {/* Toast Notification */}
         {toast && (

@@ -1,3 +1,4 @@
+import { DashboardMetrics, DashboardMonitoring } from "../dashboard-frame";
 import { Copy, Check, Plus, ArrowUpRight, ArrowDownRight } from "lucide-react";
 import { StatusPill } from "./primitives";
 
@@ -62,13 +63,13 @@ export function DeliveryOverviewSection({
       )}
 
       {/* 4 KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <DashboardMetrics>
         {kpis.map((kpi) => (
           <div
             key={kpi.label}
-            className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-2"
+            className="space-y-2"
           >
-            <div className="flex items-center justify-between text-xs text-zinc-400">
+            <dt className="flex items-center justify-between gap-2 text-xs">
               <span>{kpi.label}</span>
               <span
                 className={`inline-flex items-center gap-0.5 font-mono text-[11px] ${
@@ -82,18 +83,16 @@ export function DeliveryOverviewSection({
                 )}
                 {kpi.delta}
               </span>
-            </div>
-            <div className="text-2xl font-bold font-mono tracking-tight text-zinc-100">
-              {kpi.value}
-            </div>
-            <p className="text-[11px] text-zinc-500">{kpi.sub}</p>
+            </dt>
+            <dd>{kpi.value}</dd>
+            <dd><small>{kpi.sub}</small></dd>
           </div>
         ))}
-      </div>
+      </DashboardMetrics>
 
       {/* Traffic & Outcome Stacked Bar Chart + Live Stream */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 p-5 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-col justify-between space-y-5">
+      <DashboardMonitoring>
+        <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-col justify-between space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-semibold text-zinc-100">
@@ -231,7 +230,7 @@ export function DeliveryOverviewSection({
             Dispatch Synthetic Event
           </button>
         </div>
-      </div>
+      </DashboardMonitoring>
 
       {/* Configured Destination Endpoints Table */}
       <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">

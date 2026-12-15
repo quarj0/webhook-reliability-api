@@ -15,6 +15,7 @@ import { readActivity } from "@/lib/activity-read";
 import { WorkspaceAccountingNote } from "@/components/workspace-accounting-note";
 import { parseWorkspaceAllowance } from "@/lib/workspace-allowance";
 import { DeliveryTrendChart } from "@/components/delivery-trend";
+import { DashboardMetrics, DashboardMonitoring } from "@/components/dashboard-frame";
 import { DeliveryHealth } from "@/components/delivery-health";
 import type { DeliveryMetrics } from "@/lib/delivery-metrics";
 import type { DeliveryEvent, Usage } from "@/lib/types";
@@ -141,7 +142,7 @@ export function DeliveryOverview({
           <h2 id="hs-usage-heading">Event usage</h2>
           <span>Project activity this month</span>
         </div>
-        <dl className="hs-usage-grid">
+        <DashboardMetrics>
           <div>
             <dt>
               <Activity size={15} aria-hidden="true" /> Accepted events
@@ -188,7 +189,7 @@ export function DeliveryOverview({
                   : "Event allowance"}
             </small>
           </div>
-        </dl>
+        </DashboardMetrics>
         <details className="hs-usage-details">
           <summary>How usage is counted</summary>
           <div>
@@ -227,7 +228,7 @@ export function DeliveryOverview({
           </div>
         </details>
       </section>
-      <div className="hs-overview-monitoring">
+      <DashboardMonitoring>
         <div className="hs-overview-primary">
           <section className="content-card hs-reference-chart" aria-label="Delivery throughput">
             <div className="card-head">
@@ -310,7 +311,7 @@ export function DeliveryOverview({
           </div>
         </section>
         </div>
-      </div>
+      </DashboardMonitoring>
     </>
   );
 }

@@ -144,6 +144,12 @@ try {
   page.setDefaultTimeout(10_000);
   await page.goto(origin + overview);
   const nav = page.getByRole("navigation", { name: "Workspace navigation" });
+  const modeSwitch = page.getByRole("navigation", { name: "Dashboard mode" });
+  const sharedChrome = async () => page.locator(".hs-shared-topbar").evaluate((bar) => ({
+    barHeight: bar.getBoundingClientRect().height,
+    metricColumns: getComputedStyle(document.querySelector(".hs-shared-metrics")).gridTemplateColumns.split(" ").length,
+  }));
+  await expect(modeSwitch.getByText("Live dashboard")).toHaveAttribute("aria-current", "page");
   await page.getByRole("heading", { name: project.name }).waitFor();
   await page.getByRole("heading", { name: "Delivery Throughput & Outcomes" }).waitFor();
   await page.getByRole("img", { name: "Delivered, pending and failed events by acceptance time" }).waitFor();
@@ -177,6 +183,7 @@ try {
   await page.keyboard.press("Escape");
   assert.equal(await page.getByRole("button", { name: "Toggle workspace navigation" }).getAttribute("aria-expanded"), "false");
   await page.setViewportSize({ width: 1366, height: 768 });
+  const liveChrome = await sharedChrome();
   await page.getByRole("link", { name: "Send test event" }).click();
   await page.getByRole("heading", { name: "Interactive Test Webhook Studio" }).waitFor();
   const chooser = page.getByRole("combobox", { name: "Destination", exact: true });
@@ -199,6 +206,8 @@ try {
   const sandboxCalls = [];
   await page.getByRole("link", { name: "Open Test Mode", exact: true }).click();
   await page.getByRole("heading", { name: "Delivery Overview & Telemetry" }).waitFor();
+  await expect(modeSwitch.getByText("Testing")).toHaveAttribute("aria-current", "page");
+  assert.deepEqual(await sharedChrome(), liveChrome);
   page.on("request", request => {
     if (new URL(request.url()).pathname.startsWith("/api/")) sandboxCalls.push(request.url());
   });

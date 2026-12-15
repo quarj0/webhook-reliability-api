@@ -14,8 +14,10 @@ dashboard. The prototype is a design source, not a backend or a data source.
 | Customer Portal | Authenticated placeholder showing that portal sessions and subscriptions are not yet available |
 | Support, projects, workspace/team, keys, MFA, billing | Existing pages and control API routes; no sample account, credential, quota or price values |
 
-Both live themes remain available. The sidebar identifies the deployment and
-lets users open Test Mode. Testing uses the split-out reference screens, reserved
+The top bar, brand, mode switch, KPI grid, and monitoring layout are shared
+presentation components. They do not select a data source or invoke APIs.
+Live and Test supply their own navigation, labels, and values. Both live themes
+remain available, and Test Mode keeps the reference's dark palette. Testing uses the split-out reference screens, reserved
 example URLs and in-memory mock data. The sandbox sends no API requests,
 including for simulated replay, delivery, invitations, billing or portal
 actions. The global live support widget is not mounted there. The only shared

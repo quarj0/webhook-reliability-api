@@ -24,13 +24,13 @@ import {
   Ticket,
   X,
 } from "lucide-react";
+import { DashboardBrand, DashboardModeSwitch } from "@/components/dashboard-frame";
 import { LogoutButton } from "@/components/logout-button";
 import type { Project } from "@/lib/types";
 
 type Props = {
   email?: string;
   workspaceName?: string;
-  environment: string;
   projects?: Project[];
   projectsUnavailable?: boolean;
   supportStaff?: boolean;
@@ -46,7 +46,6 @@ type NavItem = {
 export function DashboardSidebar({
   email,
   workspaceName,
-  environment,
   projects = [],
   projectsUnavailable = false,
   supportStaff = false,
@@ -155,7 +154,7 @@ export function DashboardSidebar({
       <Link
         key={item.label}
         href={item.href}
-        className={selected(item) ? "current" : ""}
+        className={"hs-shared-nav-item" + (selected(item) ? " current" : "")}
         aria-current={selected(item) ? "page" : undefined}
         onClick={() => setExpanded(false)}
         onMouseEnter={prefetch}
@@ -169,7 +168,7 @@ export function DashboardSidebar({
     );
   }
   return (
-    <aside className="console-sidebar" onKeyDown={(event) => {
+    <aside className="console-sidebar hs-shared-rail" onKeyDown={(event) => {
       if (!expanded) return;
       const button = event.currentTarget.querySelector<HTMLButtonElement>("[data-hs-dashboard-menu]");
       if (event.key === "Escape") {
@@ -183,11 +182,7 @@ export function DashboardSidebar({
         href="/dashboard"
         aria-label="Hookstride dashboard"
       >
-        <span className="hs-dashboard-monogram" aria-hidden="true">HS</span>
-        <span className="hs-dashboard-brand-text">
-          <strong>Hookstride</strong>
-          <small>Webhook Infrastructure</small>
-        </span>
+        <DashboardBrand />
       </Link>
       {/* The dashboard owns its drawer state; do not bind the legacy menu script. */}
       <button
@@ -210,11 +205,7 @@ export function DashboardSidebar({
         aria-label="Close workspace navigation" onClick={() => setExpanded(false)} />}
       <div className={"hs-sidebar-body" + (expanded ? " is-open" : "")}>
         <div className="hs-sidebar-context">
-          <div className="hs-sidebar-context-label">Environment</div>
-          <div className="hs-environment-chip" data-environment={environment}>
-            <i aria-hidden="true" /> {environment === "Testing" ? "Development" : environment}
-          </div>
-          <Link href="/dashboard-test" onClick={() => setExpanded(false)} className="hs-sidebar-workspace-link">Open Test Mode</Link>
+          <DashboardModeSwitch mode="live" onSwitch={() => setExpanded(false)} />
           <div className="hs-sidebar-context-label">Active Project</div>
           {eligibleProjects.length > 1 ? (
             <div className="hs-project-picker"><select aria-label="Choose project" value={activeProject?.id ?? ""}
@@ -232,18 +223,18 @@ export function DashboardSidebar({
         <nav className={"console-nav" + (expanded ? " is-open" : "")}
           aria-label="Workspace navigation" id="hs-dashboard-navigation">
         {!projectBase && <div role="group" aria-labelledby="nav-project-label">
-          <span id="nav-project-label" className="nav-group-label">Workspace</span>
+          <span id="nav-project-label" className="nav-group-label hs-shared-nav-heading">Workspace</span>
           {renderItem(overview)}
           {renderItem({ label: "Support & Docs", icon: <LifeBuoy />, href: "/support" })}
         </div>}
         {groups.map((group, index) => (
           <div role="group" aria-labelledby={"nav-project-group-" + index} key={group.label}>
-            <span id={"nav-project-group-" + index} className="nav-group-label">{group.label}</span>
+            <span id={"nav-project-group-" + index} className="nav-group-label hs-shared-nav-heading">{group.label}</span>
             {group.items.map(renderItem)}
           </div>
         ))}
         <div role="group" aria-labelledby="nav-account-label">
-          <span id="nav-account-label" className="nav-group-label">
+          <span id="nav-account-label" className="nav-group-label hs-shared-nav-heading">
             Account
           </span>
           {accountItems.map(renderItem)}
