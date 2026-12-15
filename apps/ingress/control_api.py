@@ -202,7 +202,7 @@ def shopify_ingest_origin(project):
             and not origin.query
             and not origin.fragment
         ):
-            base = public_origin.rstrip("/")
+            base = origin._replace(path="").geturl()
             needs_probe = not configured or origin.path.rstrip("/") == "/go"
             if not needs_probe or _managed_ingress_reachable(base):
                 return base
