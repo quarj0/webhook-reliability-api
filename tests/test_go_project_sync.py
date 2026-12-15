@@ -628,8 +628,8 @@ def test_prefixed_shopify_origin_requires_managed_edge(settings, monkeypatch):
         headers["X-Hookstride-Managed-Ingress"] = "1"
         available = f"https://available-{probe_id}.example.test/go"
         settings.GO_INBOUND_ORIGIN = available + "/"
-        assert control_api.shopify_ingest_origin(project) == available.removesuffix("/go")
-        assert control_api.shopify_ingest_origin(project) == available.removesuffix("/go")
+        assert control_api.shopify_ingest_origin(project) == available
+        assert control_api.shopify_ingest_origin(project) == available
         assert control_api.shopify_ingest_origin(SimpleNamespace(id=uuid4())) == ""
         assert len(seen) == 2
 
@@ -653,7 +653,7 @@ def test_shopify_reuses_managed_public_go_api_origin(settings, monkeypatch, path
         monkeypatch.setattr(control_api, "_ingress_edge", client)
         assert control_api.shopify_ingest_origin(SimpleNamespace(id=uuid4())) == ""
         assert calls == []
-        assert control_api.shopify_ingest_origin(project) == base.rstrip("/").removesuffix("/go")
+        assert control_api.shopify_ingest_origin(project) == base.rstrip("/")
         assert len(calls) == 1
         assert str(calls[0].url) == (
             base.rstrip("/").removesuffix("/go")
