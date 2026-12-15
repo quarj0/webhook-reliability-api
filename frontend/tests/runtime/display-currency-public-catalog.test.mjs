@@ -49,7 +49,7 @@ test("public pricing relay is fixed, uncached, and separate from signed-in quote
   const billing = readFileSync(new URL("../../src/components/billing-manager.tsx", import.meta.url), "utf8");
   assert.match(relay, /"Cache-Control": "no-store"/);
   assert.match(relay, /status: 503/);
-  assert.match(backend, /new URL\("\/api\/v1\/billing\/catalog\/", origin\(\)\)/);
+  assert.match(backend, /new URL\("\/control\/v2\/billing\/catalog\/", origin\(\)\)/);
   assert.match(backend, /redirect: "manual"/);
   assert.doesNotMatch(billing, /(?:parse|fetch)PublicBillingCatalog|\/api\/public-billing-catalog/);
 });
