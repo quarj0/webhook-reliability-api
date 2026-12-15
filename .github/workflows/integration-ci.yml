@@ -56,7 +56,19 @@ jobs:
           fi
       - name: Install Chromium
         working-directory: frontend
-        run: pnpm exec playwright install --with-deps chromium
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          # Chromium uses Ubuntu libraries, not the optional Microsoft feed
+          # preconfigured on GitHub-hosted runners. Its 403 can break apt update.
+          # Keep signed Ubuntu repositories enabled; do not ignore apt errors.
+          for source in /etc/apt/sources.list.d/microsoft-prod.list \
+                        /etc/apt/sources.list.d/microsoft-prod.sources; do
+            if [ -f "$source" ]; then
+              sudo mv "$source" "$source.disabled"
+            fi
+          done
+          pnpm exec playwright install --with-deps chromium
       - name: Generate short-lived loopback TLS certificate
         run: |
           set -euo pipefail
