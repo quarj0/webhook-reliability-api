@@ -72,7 +72,7 @@ def test_install_then_automatically_commission_new_project(
         "/api/v2/events/", headers={**headers, "Idempotency-Key": "new-project-smoke"},
         json={"endpoint": str(endpoint.pk), "event_type": "test.created", "payload": {}},
     )
-    assert response.status_code == 202, response.text
+    assert response.status_code == 201, response.text
 
     # Password-authenticated restricted worker cannot obtain publication rights.
     with psycopg.connect(dsn, user=roles[0], password=password) as worker:
