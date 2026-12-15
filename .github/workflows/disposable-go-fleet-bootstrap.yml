@@ -15,6 +15,7 @@ on:
       - docs/RELEASE2_HOSTED_FEATURE_DEFAULTS.md
       - apps/controlplane/go_history_key.py
       - apps/events/go_history.py
+      - apps/destinations/go_test.py
       - apps/alerts/recovery_tasks.py
       - apps/alerts/fanout_worker.py
       - config/settings.py
