@@ -8,8 +8,11 @@ import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
+from apps.billing.models import WorkspaceGoAllocation
 from apps.controlplane.go_history_key import fleet_history_token, history_key_digest
+from apps.controlplane.models import ProjectSubscription
 from apps.events import go_history
+from apps.projects.creation import create_project
 from apps.webhooks.models import APIKey, Endpoint
 from tests.test_go_project_sync import go_intake, staging_project  # noqa: F401
 
@@ -107,3 +110,59 @@ def test_install_then_automatically_commission_new_project(
             "SELECT has_any_column_privilege(session_user, "
             "'hookstride_data.projects', 'INSERT,UPDATE')"
         ).fetchone() == (False,)
+
+    # A new paid project joins the current grant, without replacing it or its usage.
+    ProjectSubscription.objects.create(
+        project=other_project, provider="direct", plan_code="flex",
+        metadata={"flex_credits": 3},
+    )
+    _, paid_key = APIKey.issue(project=other_project, name="Paid")
+    paid_endpoint = Endpoint.objects.create(
+        project=other_project, name="Paid", url="https://example.com/webhook",
+    )
+    call_command("prepare_go_fleet", apply=True, expected_target_id=identity)
+    call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    grant = WorkspaceGoAllocation.objects.get(workspace_id=other_project.account_id)
+    assert grant.units == 3
+
+    def accept(key, destination, idem):
+        return client.post(
+            "/api/v2/events/",
+            headers={"Authorization": "Bearer " + key, "Idempotency-Key": idem},
+            json={"endpoint": str(destination.pk), "event_type": "test.created", "payload": {}},
+        )
+
+    assert accept(paid_key, paid_endpoint, "paid-original-1").status_code == 201
+    added = create_project(
+        account_id=other_project.account_id, name="Added project", slug="added-project",
+    )
+    _, added_key = APIKey.issue(project=added, name="Added")
+    added_endpoint = Endpoint.objects.create(
+        project=added, name="Added", url="https://example.com/webhook",
+    )
+    for _ in range(2):
+        call_command("prepare_go_fleet", apply=True, expected_target_id=identity)
+        call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    added.refresh_from_db()
+    other_project.refresh_from_db()
+    grant.refresh_from_db()
+    assert added.django_admission_epoch == other_project.django_admission_epoch
+    assert set(grant.project_ids) == {str(other_project.pk), str(added.pk)}
+    assert grant.units == 3
+    assert WorkspaceGoAllocation.objects.filter(workspace_id=added.account_id).count() == 1
+    with psycopg.connect(dsn) as target:
+        assert target.execute(
+            """SELECT allocated, consumed FROM hookstride_data.workspace_intake_grants
+               WHERE allocation_id=%s""",
+            (grant.pk,),
+        ).fetchone() == (3, 1)
+    assert accept(added_key, added_endpoint, "paid-added-1").status_code == 201
+    assert accept(paid_key, paid_endpoint, "paid-original-2").status_code == 201
+    rejected = accept(added_key, added_endpoint, "paid-added-over-limit")
+    assert rejected.status_code in (402, 429), rejected.text
+    with psycopg.connect(dsn) as target:
+        assert target.execute(
+            """SELECT allocated, consumed FROM hookstride_data.workspace_intake_grants
+               WHERE allocation_id=%s""",
+            (grant.pk,),
+        ).fetchone() == (3, 3)
