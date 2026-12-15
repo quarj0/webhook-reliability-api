@@ -9,7 +9,7 @@ from django.db import DatabaseError
 
 from apps.billing.go_escrow import GoEscrowConflict
 from apps.controlplane.go_delivery_sync import delivery_config_key
-from apps.controlplane.go_fleet_commission import commission_workspace
+from apps.controlplane.go_fleet_commission import _require_guards, commission_workspace
 from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict
 from apps.events.django_admission import AdmissionFreezeConflict
@@ -43,6 +43,14 @@ class Command(BaseCommand):
         kwargs = {"password": password} if password else {}
         counts = {"activated": 0, "draining": 0, "refreshed": 0, "blocked": 0}
         with psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs) as target:
+            try:
+                with target.transaction(), target.cursor() as cursor:
+                    cursor.execute("SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton")
+                    if cursor.fetchone() != (options["expected_target_id"],):
+                        raise GoEscrowConflict("Go target identity does not match.")
+                    _require_guards(cursor, roles["worker_login"])
+            except (GoEscrowConflict, psycopg.Error):
+                raise CommandError("Go fleet authority is not ready.") from None
             ids = Account.objects.filter(
                 is_active=True, projects__is_active=True,
             ).order_by("pk").values_list("pk", flat=True).distinct()
