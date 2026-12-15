@@ -205,6 +205,15 @@ def test_install_then_automatically_commission_new_project(
     project.is_active = False
     project.save(update_fields=["is_active"])
     call_command("commission_go_fleet", apply=True, expected_target_id=identity)
+    free_grant.refresh_from_db()
+    assert free_grant.consumed is None
+    assert free_grant.observed_consumed == 1
+    with psycopg.connect(dsn) as target:
+        assert target.execute(
+            """SELECT allocated, consumed, sealed_at IS NULL
+               FROM hookstride_data.workspace_intake_grants WHERE allocation_id=%s""",
+            (free_grant.pk,),
+        ).fetchone() == (50_000, 1, True)
     assert accept(raw, endpoint, "free-archived").status_code >= 400
     free_replacement = create_project(
         account_id=project.account_id, name="Free replacement", slug="free-replacement",
