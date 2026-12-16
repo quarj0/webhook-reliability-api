@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ExternalLink, Sparkles } from "lucide-react";
+import { DashboardSupportTicketForm } from "@/components/dashboard-support-ticket-form";
 import { safeSupportHref, SupportMarkdown } from "@/components/support-markdown";
 
 const panel = "space-y-4 rounded-xl border border-zinc-200 bg-white p-5 text-zinc-900 [html[data-theme=dark]_&]:border-zinc-800/90 [html[data-theme=dark]_&]:bg-[#111113] [html[data-theme=dark]_&]:text-zinc-100";
@@ -124,17 +125,9 @@ export function DashboardSupport() {
     }
   }
 
-  async function createTicket(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function createTicket({ subject, description }: { subject: string; description: string }) {
     if (ticketsUnavailable || ticketRequest.current) return;
-    const fields = new FormData(event.currentTarget);
-    const subject = String(fields.get("subject") ?? "").trim();
-    const description = String(fields.get("description") ?? "").trim();
     setTicketError("");
-    if (subject.length < 5 || description.length < 15) {
-      setTicketError("Enter at least 5 characters for the subject and 15 for the description.");
-      return;
-    }
     const controller = new AbortController();
     ticketRequest.current = controller;
     setTicketBusy(true);
@@ -190,15 +183,8 @@ export function DashboardSupport() {
         <p className="text-xs leading-relaxed text-zinc-600 [html[data-theme=dark]_&]:text-zinc-400">Need help with outage recovery, billing reconciliation, or high-volume onboarding?</p>
         {!showForm && <button type="button" className={secondary} disabled={ticketsUnavailable} onClick={() => { setTicket(""); setShowForm(true); }}>Create Support Ticket</button>}
         {!showForm && ticketsUnavailable && <p role="status" className="text-xs">Unavailable in Live Mode</p>}
-        {showForm && <form onSubmit={createTicket} className="space-y-3">
-          <label className="block space-y-1 text-xs">Subject<input autoFocus className={field + " block w-full"} name="subject" required minLength={5} maxLength={160} disabled={ticketBusy} /></label>
-          <label className="block space-y-1 text-xs">What happened?<textarea className={field + " block w-full"} name="description" required minLength={15} maxLength={4000} rows={4} disabled={ticketBusy} /></label>
-          {ticketError && <p role="alert" className="text-xs text-red-700 [html[data-theme=dark]_&]:text-red-300">{ticketError}</p>}
-          <div className="flex flex-wrap gap-3">
-            <button type="submit" disabled={ticketBusy || ticketsUnavailable} className={primary}>{ticketBusy ? "Sending…" : "Send ticket"}</button>
-            <button type="button" disabled={ticketBusy} className="text-xs underline" onClick={() => { setShowForm(false); setTicketError(""); }}>Cancel</button>
-          </div>
-        </form>}
+        {showForm && <DashboardSupportTicketForm onSubmit={createTicket} onCancel={() => { setShowForm(false); setTicketError(""); }}
+          busy={ticketBusy} unavailable={ticketsUnavailable} error={ticketError} />}
         {ticket && <p role="status" className="break-words text-xs">Support ticket created. Reference: <strong>{ticket}</strong></p>}
         <p className="flex flex-wrap gap-3 text-xs">
           <a href="/docs" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline">API docs <ExternalLink aria-label="opens in a new tab" className="size-3" /></a>

@@ -38,6 +38,8 @@ const buckets = Array.from({ length: 25 }, (_, index) => ({
 }));
 const apiProject = "/control/v2/projects/" + project.id + "/";
 const actions = "/control/v2/support/project-actions/";
+const replayedFixtureId = "10400000-0000-4000-8000-000000000007";
+const replayWrites = [];
 const mutations = [];
 let projectInventory = "sample";
 const recoveryWrites = [];
@@ -95,6 +97,14 @@ const fixture = createServer(async (req, res) => {
   if (pathname === apiProject + "destinations/") return send(200, {
     count: 2, next: null, previous: null, results: [firstDestination, secondDestination],
   });
+  if (pathname === apiProject + "events/" + event.id + "/replay/" && req.method === "POST") {
+    if (viewer) return send(403, {});
+    replayWrites.push(event.id);
+    return send(201, { id: replayedFixtureId });
+  }
+  if (pathname === apiProject + "events/" + replayedFixtureId + "/") {
+    return send(200, { ...event, id: replayedFixtureId, replayed_from: event.id, attempts: [], inbound: null });
+  }
   if (pathname === apiProject + "events/") return send(200, { count: 1, next: null, previous: null, results: [event] });
   if (pathname === apiProject + "events/" + event.id + "/") return send(200, { ...event, attempts: [], inbound: null });
   if (pathname === apiProject + "delivery-metrics/") return send(200, {
@@ -246,6 +256,18 @@ try {
     await liveInspector.getByRole("button", { name, exact: true }).click();
     await expect(liveInspector.getByRole("region", { name, exact: true })).toBeVisible();
   }
+  await liveInspector.getByRole("button", { name: "Replay Event", exact: true }).click();
+  const replayConfirm = page.getByRole("dialog", { name: "Replay delivery?", exact: true });
+  await expect(replayConfirm).toBeVisible();
+  await replayConfirm.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.deepEqual(replayWrites, [], "Canceling a Live replay never sends it");
+  await liveInspector.getByRole("button", { name: "Replay Event", exact: true }).click();
+  await replayConfirm.getByRole("button", { name: "Confirm replay", exact: true }).click();
+  await expect(replayConfirm).toHaveCount(0);
+  await liveInspector.getByRole("button", { name: "Overview", exact: true }).click();
+  await expect(liveInspector.getByText(replayedFixtureId, { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(origin + overview);
+  assert.deepEqual(replayWrites, [event.id], "One confirmation opens the replay in the same drawer");
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "Send test event", exact: true }).click();
   await page.getByRole("heading", { name: "Interactive Test Webhook Studio" }).waitFor();
@@ -271,7 +293,9 @@ try {
   assert.deepEqual(recoveryWrites, [{ enabled: false, destination_id: firstDestination.id }]);
   recoveryApiAvailable = false;
   await page.reload();
-  const missingRecovery = page.getByRole("group", { name: "Automatic Outage Replay", exact: true });
+  await page.getByRole("button", { name: "Register Destination", exact: true }).click();
+  const registration = page.getByRole("dialog", { name: "Register Outbound Destination", exact: true });
+  const missingRecovery = registration.getByRole("group", { name: "Automatic Outage Replay", exact: true });
   await expect(missingRecovery.getByText("Unavailable", { exact: true }).first()).toBeVisible();
   await expect(missingRecovery.getByRole("switch", { name: "Automatic replay", exact: true })).toBeDisabled();
   await expect(missingRecovery.getByRole("combobox", { name: "Auto-Replay trigger" })).toBeDisabled();
@@ -285,6 +309,7 @@ try {
   assert.equal(unsupportedCreate.status(), 400);
   assert.equal((await unsupportedCreate.json()).detail, "Automatic replay settings are unavailable for destination creation.");
   recoveryApiAvailable = true;
+  await registration.getByRole("button", { name: "Close", exact: true }).click();
 
   await nav.getByRole("link", { name: /Customer Portal/ }).click();
   await page.getByText("Customer portal sessions and subscription controls are not available in this deployment.").waitFor();
@@ -514,7 +539,7 @@ try {
     await expect(empty.getByRole("heading")).toHaveText(emptySandboxHeading);
   }
   await empty.getByRole("link", { name: "Create First Project" }).click();
-  await expect(page.getByRole("heading", { name: "Create a project", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Create Application Project", exact: true })).toBeVisible();
   projectInventory = "error";
   await page.goto(origin + "/dashboard");
   await expect(page.getByText("Projects could not be loaded.", { exact: false })).toBeVisible();

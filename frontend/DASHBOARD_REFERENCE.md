@@ -136,3 +136,21 @@ support and billing with a signed isolated session. It also checks the absence
 of app API requests from Test actions. Separate workspace and account/billing
 fixtures cover paired layouts and authorization. This evidence does not claim
 an authenticated deployment of these changes or identical production data.
+
+## Action-to-result parity
+
+Use the Test workflow as the interaction contract: open, enter valid and
+invalid input, cancel and reopen, confirm, check the resulting view, then
+reload where the action is persistent. In a signed fixture, verify no write
+before confirmation and exactly one write after confirmation. Run
+`node tests/dashboard-project-create/check.mjs` for both project-creation
+flows, including permission/capacity gates and the Live starter credential.
+
+| Test action performed | Corresponding Live behavior |
+| --- | --- |
+| Provision a project; cancel a second draft; select the new project | Same modal and draft lifecycle. Live validates workspace access and capacity and shows the one-time starter key, if returned, before opening the new project. |
+| Register, edit, pause, resume and inspect a receiver; cancel an unsaved receiver | Registration opens the same dialog, retains real URL/contract validation, and shows the result in the destination list. Unconfirmed writes are not retried automatically. |
+| Send a simulated 503 and recover it; manually replay and inspect the new record | Signed Test Studio preserves review/confirmation. Live manual replay keeps its confirmation and shows the new event in the active Inspector drawer, leaving the original intact. Scheduled replay and receiver simulation are disabled in Live if unsupported. |
+| Open, discard and submit a support ticket | Same input and explicit submission contract. Live reports the API reference; Test makes a locally persisted ticket without contacting Support. |
+| Switch modes, reload, rename/delete Test projects, change Test policies | Mode switches do not reload the document; local configuration persists for the same signed Test scope. Live uses current authorized records, not restored Test data. |
+| Edit team settings, exercise alert activity and allowances, configure mock billing and account options | Authorized Live edits stay on their real API routes. The fixture covers those paths without sending notifications or paying. Test uses local confirmations, no real emails or charges. |

@@ -144,6 +144,14 @@ export async function verifySandboxActions({ browser, origin, cookieValue }) {
     await button("Inspect mock deliveries").click();
     await expect(page.getByText(/simulated events:.*delivered/)).toBeVisible();
     await button("Create Test Support Ticket").click();
+    await page.getByLabel("Subject").fill("Cancelled ticket draft");
+    await button("Cancel").click();
+    await expect(page.getByText("No simulated tickets yet.")).toBeVisible();
+    await button("Create Test Support Ticket").click();
+    await page.getByLabel("Subject").fill("Action suite ticket");
+    await page.getByLabel("What happened?").fill("A fixture delivery needs further investigation.");
+    await button("Create simulated ticket").click();
+    await expect(page.getByText("Simulated ticket created. Reference:", { exact: false })).toBeVisible();
     await expect(page.getByRole("list", { name: "Simulated support tickets" })).toContainText("Action suite ticket");
 
     await go("Billing & Quota");

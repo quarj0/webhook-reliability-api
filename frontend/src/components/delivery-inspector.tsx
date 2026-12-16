@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Link2, X } from "lucide-react";
+import { Copy, Link2, RotateCcw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 
@@ -17,12 +17,14 @@ export function DeliveryInspector({
   eventId,
   initialAttempt,
   canReplay,
+  onReplayed,
   onClose,
 }: {
   projectId: string;
   eventId: string;
   initialAttempt?: number;
   canReplay: boolean;
+  onReplayed?: (id: string) => void;
   onClose: () => void;
 }) {
   const [result, setResult] = useState<
@@ -82,6 +84,17 @@ export function DeliveryInspector({
       <header className="delivery-inspector-header">
         <h2 id="delivery-inspector-heading">Delivery details</h2>
         <div className="inspector-detail-actions">
+          <button type="button" className="inspector-icon-button" aria-label="Copy event ID" title="Copy event ID"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(eventId);
+                toast.success("Event ID copied.");
+              } catch {
+                toast.error("Could not copy the event ID.");
+              }
+            }}>
+            <Copy size={16} aria-hidden="true" />
+          </button>
           <button
             type="button"
             className="inspector-icon-button"
@@ -100,11 +113,10 @@ export function DeliveryInspector({
           >
             <Link2 size={16} aria-hidden />
           </button>
-          {canReplay &&
-            event &&
-            ["delivered", "failed"].includes(event.status) && (
-              <ReplayButton projectId={projectId} eventId={eventId} />
-            )}
+          {canReplay && event && ["delivered", "failed"].includes(event.status) ? (
+            <ReplayButton projectId={projectId} eventId={eventId} label="Replay Event" iconOnly className="inspector-icon-button" onReplayed={onReplayed} />
+          ) : <button type="button" className="inspector-icon-button" disabled aria-label="Replay Event unavailable"
+            title="Replay is unavailable for this delivery or role"><RotateCcw size={16} aria-hidden="true" /></button>}
           <button
             type="button"
             className="inspector-icon-button"

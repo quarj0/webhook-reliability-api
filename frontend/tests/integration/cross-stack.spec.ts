@@ -105,7 +105,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await recoveryDialog.getByRole("button", { name: "Done" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(
-    page.getByRole("heading", { name: "Integration Workspace", level: 1 }),
+    page.getByRole("heading", { name: /^Workspace Projects/, level: 1 }),
   ).toBeVisible();
 
   const browserSession = (await page.context().cookies()).find(
@@ -128,13 +128,11 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.locator("details#new-workspace")).toHaveCount(0);
   await expect(page.getByText("Create another workspace", { exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Add project", exact: true }).click();
-  const create = page.getByRole("region", { name: "Create project" });
-  if (!(await create.isVisible())) {
-    await page.getByText("Create a project", { exact: true }).click();
-  }
+  const create = page.getByRole("dialog", { name: "Create Application Project" });
+  await expect(create).toBeVisible();
   await expect(page.getByText(/don’t need to create a new workspace to add another project/)).toBeVisible();
   const workspaceId = await create.getByRole("combobox", { name: "Workspace", exact: true }).inputValue();
-  await create.getByLabel("Project name").fill(longProject);
+  await create.getByLabel("Project Display Name").fill(longProject);
   const workspaceWrites: string[] = [];
   const trackWorkspaceWrite = (request: Request) => {
     if (request.method() === "POST" && new URL(request.url()).pathname === "/api/control/workspaces") {
@@ -144,7 +142,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   page.on("request", trackWorkspaceWrite);
   const projectCreated = page.waitForRequest(request =>
     request.method() === "POST" && new URL(request.url()).pathname === "/api/control/projects");
-  await create.getByRole("button", { name: /Create project/ }).click();
+  await create.getByRole("button", { name: "Provision Project" }).click();
   expect((await projectCreated).postDataJSON()).toEqual({ account_id: workspaceId, name: longProject });
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
   expect(workspaceWrites).toEqual([]);
@@ -1349,7 +1347,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).not.toContainText(createdSource.id!);
 
   // The real project and its long name are scoped by the existing Django
-  // fixture; the heading identifies the workspace without renaming the project.
+  // fixture; the shared projects heading and workspace label remain separate.
   await page.goto("/dashboard");
   const projectCardLink = page.locator(`.hs-project-index .setup-step a[href="/dashboard/projects/${projectId}"]`);
   await expect(projectCardLink.getByRole("heading", { name: longProject, exact: true })).toBeVisible();
@@ -1362,7 +1360,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
   await expect(page.getByRole("navigation", { name: "Switch workspace" })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Integration Workspace", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Workspace Projects/, level: 1 })).toBeVisible();
   await expect(projectCardLink.getByRole("heading", { name: longProject, exact: true })).toBeVisible();
   await expect(projectCardLink.locator(".hs-project-card-context")).toHaveText("Workspace: Integration Workspace");
   const settings = page.getByRole("region", { name: "Workspace settings" });
@@ -1372,7 +1370,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   expect(await settings.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(2);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/dashboard?workspace=" + encodeURIComponent(workspaceId));
-  await expect(page.getByRole("heading", { name: "Integration Workspace", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Workspace Projects/, level: 1 })).toBeVisible();
   await expect(settings).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Switch workspace" })).toHaveCount(0);
 

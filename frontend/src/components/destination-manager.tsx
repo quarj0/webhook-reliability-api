@@ -3,7 +3,7 @@ import { CopyIconButton } from "@/components/copy-icon-button";
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Eye, Pause, Play, Plus, Send } from "lucide-react";
 import { DestinationInventoryCard, DestinationInventoryCards, DestinationInventoryHeader, DestinationInventoryMetric, destinationRegisterClass, destinationCardActionClass } from "@/components/destination-inventory-layout";
@@ -13,6 +13,7 @@ import { DestinationTestStep } from "@/components/destination-test-step";
 import { ProjectRecoverySettings } from "@/components/project-recovery-settings";
 import { DashboardRecoveryBadge } from "@/components/dashboard-recovery-policy";
 import type { RecoverySettings } from "@/lib/project-recovery";
+import { DestinationRegistrationDialog } from "@/components/destination-registration-dialog";
 import { DestinationCreateForm } from "@/components/destination-create-form";
 import { DESTINATION_PAGE_SIZE, destinationPageCount, showDestinationNavigation, parseDestinationCapacity, type DestinationCapacity } from "@/lib/destination-pages";
 import type { Destination } from "@/lib/types";
@@ -69,6 +70,8 @@ export function DestinationManager({
   const capacityGeneration = useRef(0);
   const [total, setTotal] = useState(pagination?.count ?? initial.length);
   const [creating, setCreating] = useState(false);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [createUnconfirmed, setCreateUnconfirmed] = useState(false);
   const currentPage = pagination?.page ?? 1;
   const pageCount = destinationPageCount(total);
   const [secret, setSecret] = useState("");
@@ -112,6 +115,31 @@ export function DestinationManager({
   const base = "/api/projects/" + projectId + "/destinations";
   const dashboardRoot = "/dashboard/projects/" + projectId + "/destinations";
   const navigationLocked = workflowLocked || anyPending || hasDrafts;
+
+  const canRegister = canManage && !navigationLocked && !createUnconfirmed;
+  const registerHere = currentPage === 1;
+  useEffect(() => {
+    if (!canRegister || !registerHere) return;
+    const openAnchor = () => {
+      if (window.location.hash === "#first-destination") setCreateDialogOpen(true);
+    };
+    const frame = window.requestAnimationFrame(openAnchor);
+    window.addEventListener("hashchange", openAnchor);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("hashchange", openAnchor);
+    };
+  }, [canRegister, registerHere]);
+
+  function closeRegistration() {
+    if (window.location.hash === "#first-destination")
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    setCreateDialogOpen(false);
+  }
+
+  function cancelRegistration() {
+    if (!createPending.current) closeRegistration();
+  }
 
   async function refreshCapacity() {
     const generation = ++capacityGeneration.current;
@@ -302,8 +330,9 @@ export function DestinationManager({
           </p>}
         </section>
       )}
-      {canManage && currentPage === 1 && (
-        <div id="first-destination" className="scroll-mt-24">
+      {canManage && currentPage === 1 && <div id="first-destination" className="scroll-mt-24" />}
+      {canManage && registerHere && createDialogOpen && (
+        <DestinationRegistrationDialog wide busy={creating} onCancel={cancelRegistration}>
           <DestinationCreateForm
             projectId={projectId}
             reachabilityAvailable={reachabilityAvailable}
@@ -311,15 +340,20 @@ export function DestinationManager({
             atomicContractAvailable={atomicContractAvailable}
             recovery={recovery}
             transformationsAvailable={transformationsAvailable}
-            interactionLocked={navigationLocked}
+            interactionLocked={navigationLocked || createUnconfirmed}
+            onCancel={cancelRegistration}
             beginCreate={() => {
-              if (createPending.current || pendingRows.current.size || navigationLocked) return false;
+              if (createPending.current || pendingRows.current.size || navigationLocked || createUnconfirmed) return false;
               createPending.current = true;
               return true;
             }}
             onBusyChange={setCreating}
-            onCreateSettled={() => { createPending.current = false; }}
+            onCreateSettled={knownOutcome => {
+              createPending.current = false;
+              if (!knownOutcome) setCreateUnconfirmed(true);
+            }}
             onCreated={(destination, signingSecret, contractReady) => {
+              closeRegistration();
               // Defensive reset: an inserted row may evict the last edited row.
               setDrafts({});
               if (contractReady) setTesting(destination);
@@ -333,7 +367,7 @@ export function DestinationManager({
               if (capacityKnown) void refreshCapacity();
             }}
           />
-        </div>
+        </DestinationRegistrationDialog>
       )}
       {configuring && !secret && (
         <DestinationSetupContract key={configuring.id} projectId={projectId} destination={configuring}
@@ -357,10 +391,17 @@ export function DestinationManager({
         <DestinationInventoryHeader
           summary={capacity ? <>Using <strong className="font-mono">{capacity.active}</strong> of <span className="font-mono">{capacity.limit}</span> active destinations</> :
             <><strong className="destination-count">{total}</strong> {total === 1 ? "destination" : "destinations"}</>}
-          action={canManage ? navigationLocked ? <button disabled type="button" className={destinationRegisterClass}>Register Destination</button> :
-            <Link href={currentPage === 1 ? "#first-destination" : dashboardRoot + "#first-destination"}
-              className={destinationRegisterClass}><Plus className="size-3.5" aria-hidden="true" /> Register Destination</Link> : undefined}
+          action={canManage ? registerHere || !canRegister ?
+            <button type="button" className={destinationRegisterClass} disabled={!canRegister}
+              aria-haspopup="dialog" onClick={() => setCreateDialogOpen(true)}>
+              <Plus className="size-3.5" aria-hidden="true" /> Register Destination
+            </button> : <Link href={dashboardRoot + "#first-destination"} className={destinationRegisterClass}>
+              <Plus className="size-3.5" aria-hidden="true" /> Register Destination
+            </Link> : undefined}
         />
+        {createUnconfirmed && <p role="alert">
+          Destination creation could not be confirmed. <button type="button" className="workspace-back" onClick={() => window.location.reload()}>Reload destinations</button> before trying again.
+        </p>}
         {items.length ? (
           <DestinationInventoryCards>
             {items.map(item => {
@@ -532,7 +573,7 @@ export function DestinationManager({
           <div className="workspace-empty">
             <p>{total === 0 ? "No destinations yet." : "No destinations on this page. Refresh the list or return to the previous page."}</p>
             {total === 0 && canManage && currentPage === 1 && (
-              <Link href="#first-destination" className="workspace-back">Add your first destination</Link>
+              <button type="button" disabled={!canRegister} className="workspace-back" onClick={() => setCreateDialogOpen(true)}>Add your first destination</button>
             )}
           </div>
         )}
@@ -548,7 +589,7 @@ export function DestinationManager({
               <Link prefetch={false} className="workspace-button workspace-button-alt" href={`${dashboardRoot}?page=${currentPage + 1}`}>Next</Link>
             )}
             {currentPage > 1 && canManage && !navigationLocked && (
-              <Link prefetch={false} className="workspace-button workspace-button-alt" href={dashboardRoot}>Add a destination</Link>
+              <Link prefetch={false} className="workspace-button workspace-button-alt" href={dashboardRoot + "#first-destination"}>Add a destination</Link>
             )}
             <button type="button" className="workspace-button workspace-button-alt" disabled={navigationLocked} onClick={() => window.location.reload()}>Refresh list</button>
             {navigationLocked && <span className="workspace-muted text-sm">Finish the current action before changing pages.</span>}
