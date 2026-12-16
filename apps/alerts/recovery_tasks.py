@@ -156,9 +156,9 @@ def reconcile_preference(preference):
 def reconcile_recovery_alerts():
     if not settings.GO_RECOVERY_ALERTS_ENABLED:
         return
-    preferences = RecoveryAlertPreference.objects.select_related("owner", "project__account").filter(
-        enabled=True, project__is_active=True, project__account__is_active=True,
-    )
+    preferences = RecoveryAlertPreference.objects.select_related(
+        "owner", "project__account",
+    ).filter(enabled=True, project__is_active=True, project__account__is_active=True)
     for pref in preferences.iterator(chunk_size=100):
         try:
             reconcile_preference(pref)
