@@ -1,7 +1,8 @@
 import { useId, useState } from "react";
 import { DashboardBillingHistory } from "../dashboard-billing-history";
+import { DashboardFlexCreditPanel, DashboardPlanCards } from "../dashboard-plan-cards";
 import { DashboardBillingTabs } from "../dashboard-billing-tabs";
-import { Check, CreditCard } from "lucide-react";
+import { CreditCard } from "lucide-react";
 import { StatusPill } from "./primitives";
 import { PLAN_TIERS, FLEX_PRESET_AMOUNTS } from "./fixtures";
 
@@ -41,99 +42,33 @@ export function SandboxBilling({
                 </>
               )}
               {tab === "plans" && <section className="space-y-6" aria-label="Plans and credits">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {PLAN_TIERS.map((plan) => {
-                  const isCurrent = plan.id === currentPlanId;
-                  const isFlex = plan.id === 'flex';
-                  return (
-                    <div
-                      key={plan.id}
-                      className={`p-5 rounded-xl bg-[#111113] border flex flex-col justify-between space-y-4 ${
-                        isCurrent ? 'border-indigo-500/60' : 'border-zinc-800/90'
-                      }`}
-                    >
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm font-semibold text-zinc-100">{plan.name}</span>
-                          {isCurrent && (
-                            <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-mono">
-                              {isFlex
-                                ? `Active • ${flexPurchasedBalance.toLocaleString()} cr`
-                                : 'Current Plan'}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-baseline gap-1">
-                          <span className="text-2xl font-bold font-mono text-zinc-100">
-                            {isFlex ? `$${flexComputedPrice}` : plan.price}
-                          </span>
-                          <span className="text-xs text-zinc-500">
-                            {isFlex
-                              ? `for ${formattedCredits} credits`
-                              : plan.period}
-                          </span>
-                        </div>
-                        <p className="text-xs font-mono text-emerald-400">
-                          {isFlex
-                            ? `${formattedCredits} prepaid credits`
-                            : plan.allowanceLabel}
-                        </p>
-                        <ul className="space-y-1.5 pt-2 text-xs text-zinc-400">
-                          {plan.features.map((f) => (
-                            <li key={f} className="flex items-start gap-2">
-                              <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />
-                              <span>{f}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      {isFlex ? (
-                        <button
-                          type="button"
-                          onClick={purchase}
-                          disabled={!validCreditAmount}
-                          className="w-full py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          {isCurrent
-                            ? `Top Up +${formattedCredits} Credits ($${flexComputedPrice})`
-                            : `Buy ${formattedCredits} Flex Credits ($${flexComputedPrice})`}
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => {
-                            setCurrentPlanId(plan.id);
-                            triggerToast(
-                              'Simulated plan updated',
-                              `Test Mode switched to ${plan.name} (${plan.allowanceLabel}). No live plan was changed.`
-                            );
-                          }}
-                          disabled={isCurrent}
-                          className={`w-full py-2 rounded-lg text-xs font-medium cursor-pointer ${
-                            isCurrent
-                              ? 'bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-default'
-                              : 'bg-indigo-600 hover:bg-indigo-500 text-white'
-                          }`}
-                        >
-                          {isCurrent ? 'Active Subscription' : `Switch to ${plan.name}`}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Flex Prepaid Credits of Choice Configurator */}
+              <DashboardPlanCards plans={PLAN_TIERS.map(plan => {
+                const isCurrent = plan.id === currentPlanId;
+                const isFlex = plan.id === "flex";
+                return {
+                  id: plan.id, name: plan.name,
+                  badge: isCurrent ? "Current plan" : undefined,
+                  price: isFlex ? `$${flexComputedPrice}` : plan.price,
+                  period: isFlex ? "one-time prepaid" : plan.period,
+                  allowance: isFlex ? `${formattedCredits} prepaid credits` : plan.allowanceLabel,
+                  features: <ul className="plan-feature-list" aria-label={plan.name + " plan features"}>{plan.features.map(feature => <li key={feature}><span aria-hidden="true" className="plan-feature-mark">✓</span><span>{feature}</span></li>)}</ul>,
+                  actions: isFlex ? <button type="button" className="workspace-button" onClick={purchase} disabled={!validCreditAmount}>
+                    {isCurrent ? `Top Up +${formattedCredits} Credits ($${flexComputedPrice})` : `Buy ${formattedCredits} Flex Credits ($${flexComputedPrice})`}
+                  </button> : <button type="button" className="workspace-button" disabled={isCurrent} onClick={() => {
+                    setCurrentPlanId(plan.id);
+                    triggerToast("Simulated plan updated", `Test Mode switched to ${plan.name} (${plan.allowanceLabel}). No live plan was changed.`);
+                  }}>{isCurrent ? "Active Subscription" : `Switch to ${plan.name}`}</button>,
+                };
+              })} />
+              <DashboardFlexCreditPanel>
               <form
                 onSubmit={purchase}
-                className="p-5 rounded-xl bg-[#111113] border border-indigo-500/30 space-y-4 text-xs"
+                className="space-y-4 text-xs"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono text-[10px] uppercase">
-                        Flex Credit Builder
-                      </span>
+
                       <h3 className="text-sm font-semibold text-zinc-100">
                         Purchase Prepaid Credits of Choice
                       </h3>
@@ -207,6 +142,7 @@ export function SandboxBilling({
                   </button>
                 </div>
               </form>
+              </DashboardFlexCreditPanel>
               </section>}
               {tab === "history" && <DashboardBillingHistory simulated
                 description="These are simulated transactions. No payment was made."

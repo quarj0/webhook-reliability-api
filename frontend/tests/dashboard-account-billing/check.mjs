@@ -159,11 +159,31 @@ try {
   await assertProfile();
   await expect(page.getByRole("button", { name: "Delete account", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Send Verification", exact: true })).toBeDisabled();
+  await page.route("**/billing/usd-quote", route => route.fulfill({ json: {
+    settlement_currency: "GHS", auto_renew: false, rates_attribution_url: "https://www.exchangerate-api.com",
+    offers: [
+      { plan_code: "flex", flex_bundles: 1, list_currency: "USD", list_amount_minor: 543, credits_per_purchase: 12345, monthly_event_quota: null },
+      { plan_code: "team", flex_bundles: 1, list_currency: "USD", list_amount_minor: 2187, credits_per_purchase: 0, monthly_event_quota: 234567 },
+    ],
+  } }));
   await page.goto(origin + overview + "/billing");
   await expect(page.getByRole("heading", { name: "Workspace allowance", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Payment history", exact: true }).click();
   await expect(page.getByRole("columnheader", { name: "Description", exact: true })).toBeVisible();
   await expect(page.getByText("fixture-paid-001", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Plans & credits", exact: true }).click();
+  const cards = page.getByRole("region", { name: "Compare plans", exact: true });
+  await expect(cards.getByRole("heading", { level: 3 })).toHaveCount(3);
+  await expect(cards.getByText(/5\.43/)).toBeVisible();
+  await expect(cards.getByText("12,345 event credits")).toBeVisible();
+  await expect(cards.getByText("234,567 events")).toBeVisible();
+  const liveBuilder = page.getByRole("region", { name: "Flex Credit Builder", exact: true });
+  await expect(liveBuilder.getByRole("spinbutton", { name: "Custom Credit Amount" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Get Flex quote", exact: true })).toBeEnabled();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.setViewportSize({ width: 1366, height: 844 });
+
   await page.goto(origin + "/dashboard-test");
   const nav = page.getByRole("navigation", { name: "Workspace navigation" });
   await nav.getByRole("button", { name: /Account Settings/i }).first().click();
@@ -205,6 +225,9 @@ try {
   await nav.getByRole("button", { name: "Billing & Quota", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Workspace allowance", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Plans & credits", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Compare plans", exact: true }).getByRole("heading", { level: 3 })).toHaveCount(3);
+  await expect(page.getByRole("region", { name: "Flex Credit Builder", exact: true }).getByRole("spinbutton", { name: "Custom Credit Amount" })).toBeEnabled();
+
   await page.getByRole("button", { name: /^Buy .*Flex Credits/ }).click();
   await page.getByRole("button", { name: "Payment history", exact: true }).click();
   await expect(page.getByRole("columnheader", { name: "Description", exact: true })).toBeVisible();

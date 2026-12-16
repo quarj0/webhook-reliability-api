@@ -3,8 +3,10 @@ import { CopyIconButton } from "@/components/copy-icon-button";
 
 import toast from "react-hot-toast";
 
-import { Fragment, FormEvent, useRef, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import Link from "next/link";
+import { Eye, Plus } from "lucide-react";
+import { DestinationInventoryCard, DestinationInventoryCards, DestinationInventoryHeader, DestinationInventoryMetric, destinationRegisterClass } from "@/components/destination-inventory-layout";
 
 import { DestinationSetupContract } from "@/components/destination-setup-contract";
 import { DestinationTestStep } from "@/components/destination-test-step";
@@ -349,55 +351,24 @@ export function DestinationManager({
         className="workspace-card destination-list-section"
         aria-labelledby="destinations-heading"
       >
-        <div className="workspace-card-head">
-          <h2 id="destinations-heading">Your destinations</h2>
-          <span className="destination-count">
-            {pagination ? total : items.length} {(pagination ? total : items.length) === 1 ? "destination" : "destinations"}
-          </span>
-        </div>
+        <h2 id="destinations-heading">Your destinations</h2>
+        <DestinationInventoryHeader
+          summary={capacity ? <>Using <strong className="font-mono">{capacity.active}</strong> of <span className="font-mono">{capacity.limit}</span> active destinations</> :
+            <><strong className="destination-count">{total}</strong> {total === 1 ? "destination" : "destinations"}</>}
+          action={canManage ? navigationLocked ? <button disabled type="button" className={destinationRegisterClass}>Register Destination</button> :
+            <Link href={currentPage === 1 ? "#first-destination" : dashboardRoot + "#first-destination"}
+              className={destinationRegisterClass}><Plus className="size-3.5" aria-hidden="true" /> Register Destination</Link> : undefined}
+        />
         {items.length ? (
-          <div className="workspace-scroll destination-list-scroll">
-            <table className="workspace-table destination-table">
-              <thead>
-                <tr>
-                  <th scope="col">Destination</th>
-                  <th scope="col">Receiving URL</th>
-                  <th scope="col">Status &amp; Recovery</th>
-                  <th scope="col">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => {
-                  const action = rowActions[item.id];
-                  const draft = drafts[item.id];
-                  const rowLocked = workflowLocked || Boolean(action);
-                  const mutationLocked = rowLocked || Boolean(draft);
-                  return <Fragment key={item.id}>
-                    <tr className="destination-row" aria-busy={Boolean(action)}>
-                      <td data-label="Destination">
-                        <strong>{item.name}</strong>
-                        <br />
-                        <code className="workspace-muted">{item.id}</code>
-                      </td>
-                      <td className="workspace-url" data-label="Receiving URL">
-                        {item.url}
-                      </td>
-                      <td data-label="Status">
-                        <span className="destination-status" data-active={item.is_active}>
-                          {item.is_active ? "Active" : "Paused"}
-                        </span>
-                        {recovery?.destinations.some(row => row.id === item.id) ?
-                          <ProjectRecoverySettings projectId={projectId} initial={recovery} destinationId={item.id}
-                            canManage={canManage && !mutationLocked} compact active={item.is_active} />
-                          : <div className="hs-recovery-inline">
-                            <DashboardRecoveryBadge state={recovery && typeof item.auto_replay_enabled === "boolean"
-                              ? { ...recovery, destinations: [{ id: item.id, name: item.name, active: item.is_active,
-                                enabled: item.auto_replay_enabled, effective: item.is_active && item.auto_replay_enabled && recovery.available }] }
-                              : recovery} destinationId={item.id} active={item.is_active} />
-                          </div>}
-                      </td>
-                      <td data-label="Actions">
-                        <div className="workspace-actions workspace-row-actions destination-actions">
+          <DestinationInventoryCards>
+            {items.map(item => {
+              const action = rowActions[item.id];
+              const draft = drafts[item.id];
+              const rowLocked = workflowLocked || Boolean(action);
+              const mutationLocked = rowLocked || Boolean(draft);
+              return <DestinationInventoryCard key={item.id} name={item.name} url={item.url} reference={item.id} busy={Boolean(action)}
+                status={<span className="destination-status" data-active={item.is_active}>{item.is_active ? "Active" : "Paused"}</span>}
+                actions={<div className="workspace-actions workspace-row-actions destination-actions">
                           <Link
                             className="destination-action"
                             aria-disabled={navigationLocked}
@@ -420,7 +391,7 @@ export function DestinationManager({
                           >
                             Delivery settings ↗
                           </Link>
-                          {recoveryHealthAvailable && (
+                          {recoveryHealthAvailable ? (
                             <Link
                               className="destination-action"
                               aria-disabled={navigationLocked}
@@ -429,7 +400,7 @@ export function DestinationManager({
                             >
                               Recovery health ↗
                             </Link>
-                          )}
+                          ) : <button type="button" className="destination-action" disabled title="Recovery health is unavailable">Recovery health</button>}
                           {canManage && (
                             <>
                               {item.is_active && (
@@ -477,13 +448,27 @@ export function DestinationManager({
                               </button>
                             </>
                           )}
-                        </div>
-                      </td>
-                    </tr>
-                    {canManage && draft && (
-                      <tr className="destination-edit-row">
-                        <td colSpan={4}>
-                          <form
+                        </div>}
+                metrics={<>
+                  <DestinationInventoryMetric label="Success / Latency">Unavailable</DestinationInventoryMetric>
+                  <DestinationInventoryMetric label="Rate & Concurrency">Unavailable</DestinationInventoryMetric>
+                  <DestinationInventoryMetric label="Queue">{recoveryHealthAvailable ? "See recovery health" : "Unavailable"}</DestinationInventoryMetric>
+                  <DestinationInventoryMetric label="HMAC Signing Secret"
+                    controls={<button type="button" title="Existing signing secret cannot be revealed" aria-label="Reveal signing secret unavailable" disabled className="opacity-50"><Eye className="size-3.5" aria-hidden="true" /></button>}>
+                    One-time reveal
+                  </DestinationInventoryMetric>
+                </>}
+              >
+                {recovery?.destinations.some(row => row.id === item.id) ?
+                          <ProjectRecoverySettings projectId={projectId} initial={recovery} destinationId={item.id}
+                            canManage={canManage && !mutationLocked} compact active={item.is_active} />
+                          : <div className="hs-recovery-inline">
+                            <DashboardRecoveryBadge state={recovery && typeof item.auto_replay_enabled === "boolean"
+                              ? { ...recovery, destinations: [{ id: item.id, name: item.name, active: item.is_active,
+                                enabled: item.auto_replay_enabled, effective: item.is_active && item.auto_replay_enabled && recovery.available }] }
+                              : recovery} destinationId={item.id} active={item.is_active} />
+                          </div>}
+                {canManage && draft && <form
                             className="workspace-form-grid destination-edit-form"
                             onSubmit={(event) => void saveEdit(event, item)}
                             aria-label={`Edit ${item.name}`}
@@ -536,15 +521,10 @@ export function DestinationManager({
                               Changes apply to future deliveries. Existing
                               attempts stay in history.
                             </p>
-                          </form>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>;
-                })}
-              </tbody>
-            </table>
-          </div>
+                          </form>}
+              </DestinationInventoryCard>;
+            })}
+          </DestinationInventoryCards>
         ) : (
           <div className="workspace-empty">
             <p>{total === 0 ? "No destinations yet." : "No destinations on this page. Refresh the list or return to the previous page."}</p>
