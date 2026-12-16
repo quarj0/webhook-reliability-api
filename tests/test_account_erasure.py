@@ -77,8 +77,12 @@ def test_typed_account_deletion_and_purge_isolate_account_and_retain_minimum(jou
     client, _ = session(user)
     assert client.get(START).data["workspaces"] == ["Personal"]
     another, _ = session(user)
-    assert client.delete(START, {"confirmation_email": user.email}, format="json").status_code == 202
-    assert another.delete(START, {"confirmation_email": user.email}, format="json").status_code == 403
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
+    assert another.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 403
     account.refresh_from_db()
     user.refresh_from_db()
     project.refresh_from_db()
@@ -86,7 +90,9 @@ def test_typed_account_deletion_and_purge_isolate_account_and_retain_minimum(jou
     job = AccountErasure.objects.get(user=user)
     assert job.token_digest == ""
     journal.assert_called_once()
-    with patch("apps.controlplane.management.commands.process_account_erasure.go_project_erasure") as go:
+    with patch(
+        "apps.controlplane.management.commands.process_account_erasure.go_project_erasure"
+    ) as go:
         call_command("process_account_erasure")
         go.assert_called_once_with([str(project.pk)], workspaces=[str(account.pk)], purge=False)
         AccountErasure.objects.filter(pk=job.pk).update(purge_after=timezone.now())
@@ -112,7 +118,9 @@ def test_typed_account_deletion_requires_exact_email_and_revokes_sessions(journa
         assert response.status_code == 400
     assert client.post(START, {}, format="json").status_code == 405
     assert not AccountErasure.objects.filter(user=user).exists()
-    assert client.delete(START, {"confirmation_email": user.email}, format="json").status_code == 202
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
     journal.assert_called_once()
     for obj in (user, account, first, second):
         obj.refresh_from_db()
@@ -148,18 +156,24 @@ def test_typed_account_deletion_rolls_back_on_journal_failure(customer):
 def test_unsettled_go_allocation_blocks_erasure_before_freeze(customer):
     user, account, project = customer
     now = timezone.now()
-    subscription = ProjectSubscription.objects.create(project=project, plan_code="flex", provider="direct")
+    subscription = ProjectSubscription.objects.create(
+        project=project, plan_code="flex", provider="direct"
+    )
     allocation = WorkspaceGoAllocation.objects.create(
         workspace=account, subscription=subscription, source=WorkspaceGoAllocation.Source.FLEX,
         epoch=1, units=10, month=now.date().replace(day=1), expires_at=now + timedelta(hours=1),
         project_ids=[str(project.pk)],
     )
     client, _ = session(user)
-    assert client.delete(START, {"confirmation_email": user.email}, format="json").status_code == 400
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 400
     assert not AccountErasure.objects.filter(user=user).exists()
     allocation.consumed = 0
     allocation.save(update_fields=["consumed"])
-    assert client.delete(START, {"confirmation_email": user.email}, format="json").status_code == 202
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
 
 @patch("apps.security.account_erasure_api.journal_scope")
 def test_bound_go_grant_is_settled_automatically(journal, customer):
@@ -171,7 +185,9 @@ def test_bound_go_grant_is_settled_automatically(journal, customer):
         project_ids=[str(project.pk)], target_id=uuid4(),
     )
     client, _ = session(user)
-    assert client.delete(START, {"confirmation_email": user.email}, format="json").status_code == 202
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
     project.refresh_from_db()
     account.refresh_from_db()
     assert not project.is_active and not account.is_active
@@ -224,7 +240,9 @@ def test_last_owner_must_transfer_shared_workspace(customer):
     other = User.objects.create_user(username="member@example.test", email="member@example.test")
     AccountMembership.objects.create(user=other, account=account, role="viewer")
     client, _ = session(user)
-    assert client.delete(START, {"confirmation_email": user.email}, format="json").status_code == 400
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 400
     assert not AccountErasure.objects.filter(user=user).exists()
 
 @patch("apps.security.account_erasure_api.journal_scope")
@@ -234,7 +252,9 @@ def test_typed_account_deletion_and_ingress_purge(journal, customer):
         project=project, provider="custom", name="Test", signing_secret="example-test-secret",
     )
     client, _ = session(user)
-    assert client.delete(START, {"confirmation_email": user.email}, format="json").status_code == 202
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
     AccountErasure.objects.filter(user=user).update(purge_after=timezone.now())
     with patch("apps.controlplane.management.commands.process_account_erasure.go_project_erasure"):
         call_command("process_account_erasure")
@@ -434,14 +454,18 @@ def test_unavailable_journal_rolls_back_typed_erasure_and_allows_retry(customer)
         "apps.security.account_erasure_api.journal_scope",
         side_effect=psycopg.OperationalError("fixture journal unavailable"),
     ):
-        assert client.delete(START, {"confirmation_email": user.email}, format="json").status_code == 503
+        assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 503
     user.refresh_from_db()
     account.refresh_from_db()
     session_token.refresh_from_db()
     assert user.is_active and account.is_active and session_token.is_active
     assert not AccountErasure.objects.filter(user=user).exists()
     with patch("apps.security.account_erasure_api.journal_scope") as journal:
-        assert client.delete(START, {"confirmation_email": user.email}, format="json").status_code == 202
+        assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
         journal.assert_called_once()
     user.refresh_from_db()
     assert not user.is_active
