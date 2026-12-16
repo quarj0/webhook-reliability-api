@@ -1,5 +1,4 @@
 import base64
-import hashlib
 import json
 import os
 import socket
@@ -74,7 +73,8 @@ def test_source_scope_and_eligibility(staging_project):
     config = read_configuration(project.id)
     assert config.disabled_reason is None
     assert config.limit == 1
-    assert config.keys == ((hashlib.sha256(raw.encode()).digest(), key.expires_at),)
+    assert key.matches(raw)
+    assert config.keys == ((bytes.fromhex(key.key_hash), key.expires_at),)
     assert config.destinations == ((dest.id, dest.name),)
     assert read_configuration(uuid4()).disabled_reason
 
@@ -338,8 +338,9 @@ def test_sync_rolls_back_when_digest_belongs_to_another_project(staging_project,
     _, dsn = go_intake
     project = staging_project()
     seed = uuid4()
-    _, raw = APIKey.issue(project=project, name="Original")
-    digest = hashlib.sha256(raw.encode()).digest()
+    key, raw = APIKey.issue(project=project, name="Original")
+    assert key.matches(raw)
+    digest = bytes.fromhex(key.key_hash)
     with psycopg.connect(dsn) as target:
         target.execute("INSERT INTO hookstride_data.projects (id) VALUES (%s)", (seed,))
         target.execute(
