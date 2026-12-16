@@ -162,7 +162,7 @@ func main() {
 		}
 	}
 	var previewAuthorization func(context.Context, [32]byte, string) error
-	if !idleSelection && os.Getenv("HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED") == "1" {
+	if !idleSelection {
 		previewAuthorization = (postgresStore{ingressReader}).authorizeDeliveryPreview
 	}
 	srv := http.Server{
