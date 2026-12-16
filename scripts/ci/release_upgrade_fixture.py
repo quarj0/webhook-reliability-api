@@ -27,6 +27,8 @@ def main():
     from apps.alerts.models import FailureAlertRateWindow
     from apps.billing.purchase_terms import snapshot_purchase_terms
     from apps.controlplane.models import BillingRecord, BillingRefund, ProjectSubscription
+    from apps.ingress.models import EventRoute, IncomingSource
+    from apps.ingress.route_conditions import condition_signature
     from apps.webhooks.models import Account, Endpoint, Event, Project, UsageMonthly
 
     assert connection.vendor == "postgresql"
@@ -84,6 +86,17 @@ def main():
                     project=project, name="Receiver", url="https://example.invalid/hook",
                     signing_secret="fixture-only-signing-material",
                 )
+                source = IncomingSource(
+                    project=project, name="Historical source", provider="custom",
+                    routing="rules", signing_secret="fixture-only-opaque-source-secret",
+                )
+                IncomingSource.objects.bulk_create([source])
+                conditions = {"mode": "all", "rules": [{"path": "id", "op": "exists"}]}
+                EventRoute.objects.bulk_create([EventRoute(
+                    source=source, endpoint=endpoint, event_pattern="",
+                    condition_pattern="fixture.*", conditions=conditions,
+                    condition_signature=condition_signature(conditions),
+                )])
                 Event.objects.create(
                     endpoint=endpoint, event_type="fixture.retained", payload={"sequence": 1},
                     status="delivered", idempotency_key="fixture-idempotency",
@@ -120,6 +133,12 @@ def main():
         assert team.current_period_end is not None
         assert UsageMonthly.objects.count() == Event.objects.count() == 2
         assert Endpoint.objects.count() == 2
+        assert IncomingSource.objects.count() == EventRoute.objects.count() == 2
+        for route in EventRoute.objects.all():
+            assert route.event_pattern == route.match_path == route.match_value == ""
+            assert route.condition_pattern == "fixture.*"
+            assert route.conditions == {"mode": "all", "rules": [{"path": "id", "op": "exists"}]}
+            assert route.condition_signature == condition_signature(route.conditions)
         for usage in UsageMonthly.objects.all():
             assert (usage.events_ingested, usage.events_delivered, usage.delivery_attempts) == (
                 1000, 1000, 1001,
