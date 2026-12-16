@@ -21,7 +21,14 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	allowIdle := os.Getenv("HOOKSTRIDE_GO_ALLOW_IDLE_WORKER") == "1"
 	pilot := os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID")
 	list := os.Getenv("HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS")
-	projects, err := stagingDeliveryProjects(pilot, list, allowIdle)
+	fleet, err := fleetDeliveryMode(os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID"), pilot, list)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var projects []string
+	if !fleet {
+		projects, err = stagingDeliveryProjects(pilot, list, allowIdle)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -37,24 +44,37 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	if err != nil {
 		log.Fatal(err)
 	}
-	epoch, err := deliveryWorkerEpoch(os.Getenv("HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY"), os.Getenv("HOOKSTRIDE_GO_DELIVERY_AUTHORITY_EPOCH"))
+	required := os.Getenv("HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY")
+	generation := os.Getenv("HOOKSTRIDE_GO_DELIVERY_AUTHORITY_EPOCH")
+	if fleet {
+		// Commissioning pins generation 1. Never discover a replacement
+		// generation from mutable project rows.
+		required = "1"
+		if generation == "" {
+			generation = "1"
+		}
+	}
+	epoch, err := deliveryWorkerEpoch(required, generation)
 	if err != nil {
 		log.Fatal(err)
 	}
+	if fleet && (epoch == "" || os.Getenv("HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER") != "1") {
+		log.Fatal("fleet delivery requires pinned authority and isolated worker networking")
+	}
 	pool := openPoolWithEpoch(startup, dsn, int32(parallelism), epoch)
 	defer pool.Close()
-	if !(postgresStore{pool}).projectWorkerReady(startup, projects, allowIdle) {
+	if !(postgresStore{pool}).projectWorkerReady(startup, projects, allowIdle || fleet) {
 		log.Fatal("delivery schema or synced project is unavailable")
 	}
 
-	if len(projects) == 0 {
+	if !fleet && len(projects) == 0 {
 		log.Print("Go staging delivery worker idle: no projects selected")
 		<-ctx.Done()
 		return
 	}
 
 	if epoch != "" {
-		if err := (postgresStore{pool}).requireDeliveryAuthority(startup, projects); err != nil {
+		if err := (postgresStore{pool}).checkDeliveryAuthority(startup, projects, fleet); err != nil {
 			log.Fatal(err)
 		}
 	}
@@ -65,13 +85,6 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	}
 	client := deliveryReceiverClient(proxy, parallelism)
 	defer client.CloseIdleConnections()
-	retentionDone := make(chan struct{})
-	go func() {
-		defer close(retentionDone)
-		runDeliveryRetention(ctx, pool, projects, epoch != "")
-	}()
-	defer func() { <-retentionDone }()
-	log.Printf("Go staging delivery worker started for %d project(s)", len(projects))
 	worker := deliveryWorker{
 		store: postgresStore{pool},
 		client: client, notify: deliveryNotificationsEnabled(),
@@ -80,9 +93,22 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
 		extendedRecovery: extendedRecovery,
-		terminalNotices: os.Getenv("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED") == "1",
+		terminalNotices: true,
 		observeHTTP: configuredDeliveryHTTPObserver(),
 	}
+	if fleet {
+		log.Print("Go commissioned fleet worker started")
+		runCommissionedFleet(ctx, worker, key, parallelism)
+		return
+	}
+
+	retentionDone := make(chan struct{})
+	go func() {
+		defer close(retentionDone)
+		runDeliveryRetention(ctx, pool, projects, epoch != "")
+	}()
+	defer func() { <-retentionDone }()
+	log.Printf("Go staging delivery worker started for %d project(s)", len(projects))
 	workers := make([]deliveryWorker, len(projects))
 	for i, project := range projects {
 		resolver, err := newProjectDeliveryResolver(project, key)

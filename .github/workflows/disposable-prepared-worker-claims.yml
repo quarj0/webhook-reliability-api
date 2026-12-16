@@ -1,7 +1,7 @@
 name: Disposable prepared paid worker claims
 on:
   push:
-    branches: [coder/prepared-paid-worker-authority, release/backend-dashboard-parity]
+    branches: [coder/prepared-paid-worker-authority, release/backend-dashboard-parity, release/backend-dev-reconciliation, fix/dev-remove-pinned-project-env]
 permissions:
   contents: read
 jobs:
@@ -36,3 +36,28 @@ jobs:
           go test -count=1 -timeout=120s -v -run '^Test(DeliveryClaimAuthorityFencesLegacyWorkerBeforeV2|PaidClaimAuthorityBindsInactivePreparedGrant)$' . | tee "$RUNNER_TEMP/prepared-workers.log"
           grep -q '^--- PASS: TestDeliveryClaimAuthorityFencesLegacyWorkerBeforeV2 ' "$RUNNER_TEMP/prepared-workers.log"
           grep -q '^--- PASS: TestPaidClaimAuthorityBindsInactivePreparedGrant ' "$RUNNER_TEMP/prepared-workers.log"
+      - name: Rehearse guarded staging bootstrap against an empty disposable database
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: disposable-fixture-only
+        run: |
+          set -euo pipefail
+          createdb hookstride_go_staging
+          export PGDATABASE=hookstride_go_staging
+          export HOOKSTRIDE_DATA_PLANE_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${PGPORT}/hookstride_go_staging?sslmode=disable"
+          (cd dataplane && go build -o "$RUNNER_TEMP/hookstride-bootstrap" .)
+          "$RUNNER_TEMP/hookstride-bootstrap" init-schema
+          target="$(psql -XAtc 'SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton')"
+          sh deploy/go-staging/render-fleet-bootstrap.sh 00000000-0000-0000-0000-000000000001 > "$RUNNER_TEMP/wrong.sql"
+          if psql -X -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/wrong.sql"; then
+            echo "Unexpected acceptance of wrong target"; exit 1
+          fi
+          sh deploy/go-staging/render-fleet-bootstrap.sh "$target" > "$RUNNER_TEMP/bootstrap.sql"
+          psql -X -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/bootstrap.sql"
+          test "$(psql -XAtc "SELECT count(*) FROM pg_roles WHERE rolname IN ('hookstride_go_fleet_worker','hookstride_go_fleet_legacy','hookstride_go_fleet_publisher') AND rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)")" = 3
+          test "$(psql -XAtc "SELECT count(*) FROM hookstride_data.compatible_delivery_logins")" = 0
+          if psql -X -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/bootstrap.sql"; then
+            echo "Unexpected acceptance of already provisioned target"; exit 1
+          fi

@@ -11,6 +11,7 @@ from apps.alerts.issue_api import (
 )
 from apps.alerts.recovery_api import ProjectRecoveryAlertsView
 from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotateView
+from apps.billing.catalog_api import public_billing_catalog
 from apps.billing.control_api import (
     BillingCheckoutView,
     BillingOverviewView,
@@ -113,6 +114,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path("billing/catalog/", public_billing_catalog, name="control-public-billing-catalog"),
     path(
         "projects/<uuid:project_id>/recovery-settings/",
         ProjectRecoverySettingsView.as_view(), name="control-project-recovery-settings",

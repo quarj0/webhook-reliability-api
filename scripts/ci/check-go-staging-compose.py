@@ -59,17 +59,18 @@ assert postgres["networks"]["erasure-db"]["aliases"] == ["hookstride-go-erasure-
 assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress"}
 assert set(sync["networks"]) == {"control-db", "source-uplink"}
 assert sync["build"]["dockerfile"] == "deploy/go-staging/Dockerfile.sync"
-# The Python projection applies the eligibility gate while sealing typed routes.
-# Go reads the sealed routes and does not consume this Django flag directly.
-routing_flag = "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED"
-for manifest in (source, source.with_name("docker-compose.go-staging.registry.yml")):
-    rendered_setting = yaml.safe_load(manifest.read_text())["services"]["config-sync"][
-        "environment"
-    ][routing_flag]
-    assert rendered_setting == "${" + routing_flag + ":-0}", (
-        f"{manifest.name}: map the advanced routing switch to config-sync, default off."
-    )
-assert routing_flag in sync["environment"], "Rendered config-sync must receive the routing switch."
+# Feature availability is enforced by application entitlements, not deployment flags.
+retired_flags = {
+    "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID",
+    "HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS",
+    "HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID",
+    "HOOKSTRIDE_GO_INBOUND_CONFIG_FILE",
+    "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED",
+    "HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED",
+    "HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED",
+}
+for service in services.values():
+    assert not retired_flags.intersection(service.get("environment", {}))
 assert networks["dashboard"]["external"]
 assert dashboard_members == {"go-api", "go-destination-probe"}
 assert set(probe["networks"]) == {"dashboard", "delivery-egress"}
@@ -102,8 +103,11 @@ assert "HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY" not in api["environment"]
 assert not any(":+" in str(value) for value in yaml.safe_load(source.read_text())
                ["services"]["go-api"]["environment"].values())
 assert api["command"] == [
-    "serve-public-ingress" if sync["environment"]["WEBHOOK_INGRESS_ENCRYPTION_KEY"] else "serve"
+    "staging-serve-public-ingress"
+    if sync["environment"]["WEBHOOK_INGRESS_ENCRYPTION_KEY"]
+    else "staging-serve"
 ]
+assert worker["command"] == ["staging-deliver-project"]
 public_api_router = "traefik.http.routers.hookstride-go-staging-api"
 assert labels[f"{public_api_router}.tls"] == "true"
 assert labels[f"{public_api_router}.service"] == labels[f"{router}.service"]

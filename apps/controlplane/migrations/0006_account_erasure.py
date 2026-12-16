@@ -7,7 +7,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("controlplane", "0005_billing_record_purchase_terms"),
+        ("controlplane", "0005_retire_external_marketplaces"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

@@ -15,6 +15,7 @@ from apps.ingress.models import (
     ReferenceBinding,
 )
 from apps.webhooks.models import Account, Endpoint, Project
+from tests.project_fixtures import grant_test_team
 
 User = get_user_model()
 
@@ -109,9 +110,9 @@ class DashboardIngressTests(TestCase):
             GO_INBOUND_ORIGIN="https://go-fixture.example.test",
         ):
             console = self.client.get(reverse("console"))
-            self.assertContains(console, f"https://go-fixture.example.test/ingest/v1/{source.pk}/")
-            self.assertContains(console, f"http://testserver/ingest/v1/{legacy_source.pk}/")
-            self.assertNotContains(console, f"http://testserver/ingest/v1/{source.pk}/")
+            self.assertContains(console, f"https://go-fixture.example.test/ingest/v2/{source.pk}/")
+            self.assertNotContains(console, f"http://testserver/ingest/v1/{legacy_source.pk}/")
+            self.assertNotContains(console, f"http://testserver/ingest/v2/{legacy_source.pk}/")
         self.assertContains(self.client.get(reverse("console")), "Go ingress URL unavailable.")
         rotation = self.client.post(reverse("console-source-secret"), {
             "project_id": str(self.project.id), "source_id": str(source.id),
@@ -377,6 +378,7 @@ class DashboardIngressTests(TestCase):
         self.assertFalse(key.is_active)
 
     def test_configure_existing_destination_without_learning_a_new_api(self):
+        grant_test_team(self.account, self.project)
         response = self.client.post(
             reverse("console-destination-delivery"),
             {

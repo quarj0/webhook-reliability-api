@@ -314,7 +314,7 @@ class HookstrideConsole:
         self.logged_out.discard(self.environment)
         try:
             with self._token_scope():
-                info = cli._request(self.session, "/control/v1/me/")
+                info = cli._request(self.session, "/control/v2/me/")
         except (cli.CLIError, ValueError, TypeError):
             if previous is None:
                 self.tokens.pop(self.environment, None)

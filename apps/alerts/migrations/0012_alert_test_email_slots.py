@@ -2,7 +2,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("alerts", "0002_alter_failurealertpreference_id_and_more")]
+    dependencies = [("alerts", "0011_alert_channel_fanout")]
 
     operations = [
         migrations.AddField(

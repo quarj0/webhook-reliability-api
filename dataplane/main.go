@@ -14,10 +14,15 @@ import (
 )
 
 func main() {
-	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|check-health|check-worker-network}"
+	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-worker-network}"
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
+	command, err := stagingRuntimeCommand(os.Args[1])
+	if err != nil {
+		log.Fatal("could not clear retired staging project selectors")
+	}
+	os.Args[1] = command
 	switch os.Args[1] {
 	case "serve-probes":
 		runDestinationProbeServer()
@@ -64,7 +69,7 @@ func main() {
 	}
 
 	var schemaReady bool
-	err := writer.QueryRow(startup, `
+	err = writer.QueryRow(startup, `
 		SELECT to_regclass('hookstride_data.events') IS NOT NULL
 		AND to_regclass('hookstride_data.delivery_attempts') IS NOT NULL
 		AND to_regclass('hookstride_data.history_keys') IS NOT NULL
@@ -118,13 +123,22 @@ func main() {
 		log.Fatal(err)
 	}
 	pilot := os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID")
+	workerProjects := os.Getenv("HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS")
+	fleet, err := fleetDeliveryMode(os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID"), pilot, workerProjects)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// V2 is the normal public data-plane API. Tenant authorization and
+	// database ownership, not a deployment feature flag, gate execution.
+	const publicV2 = true
 	managedKey := os.Getenv("HOOKSTRIDE_GO_INBOUND_CONFIG_KEY")
-	idleSelection := os.Getenv("HOOKSTRIDE_GO_ALLOW_IDLE_WORKER") == "1" &&
-		pilot == "" && os.Getenv("HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS") == ""
+	idleSelection := !fleet && os.Getenv("HOOKSTRIDE_GO_ALLOW_IDLE_WORKER") == "1" &&
+		pilot == "" && workerProjects == ""
 	if idleSelection {
 		managedKey = ""
 	}
-	managedSources, err := configureManagedInbound(ingressReader, pilot, managedKey)
+	managedSources, err := configureRuntimeManagedInbound(ingressReader, pilot, managedKey,
+		fleet, publicV2, os.Args[1] == "serve-public-ingress", len(sources) > 0)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -153,7 +167,7 @@ func main() {
 		}
 	}
 	var previewAuthorization func(context.Context, [32]byte, string) error
-	if !idleSelection && os.Getenv("HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED") == "1" {
+	if !idleSelection {
 		previewAuthorization = (postgresStore{ingressReader}).authorizeDeliveryPreview
 	}
 	srv := http.Server{
@@ -162,6 +176,7 @@ func main() {
 			publicManagedIngress: os.Args[1] == "serve-public-ingress",
 			previewAuthorization: previewAuthorization,
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
+			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:            admission,
 			destinationHealthReader: postgresStore{metrics},

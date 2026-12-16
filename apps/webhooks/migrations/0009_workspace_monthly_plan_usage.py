@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('webhooks', '0009_delivery_attempt_timing'),
+        ('webhooks', '0008_delivery_attempt_timing'),
     ]
 
     operations = [

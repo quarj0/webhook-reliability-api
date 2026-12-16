@@ -185,6 +185,8 @@ class SupportUserActionTests(TestCase):
         self.assertEqual(self.project.slug, "project")
 
     def test_binding_and_delivery_format_preserve_existing_authentication(self):
+        self.sub.plan_code = "team"
+        self.sub.save(update_fields=["plan_code"])
         source = IncomingSource.objects.create(
             project=self.project,
             name="Ref",

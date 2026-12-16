@@ -25,6 +25,7 @@ type api struct {
 	managedSources       *managedInboundSources
 	publicManagedIngress bool
 	publicProjectAPI     bool
+	publicV2API          bool
 	inbound              inboundAcceptor
 	writes               ingressStore
 	reads                ingressStore
@@ -43,11 +44,15 @@ func (a api) routes() http.Handler {
 		receive := bounded(make(chan struct{}, 8), a.receiveInbound)
 		mux.HandleFunc("POST /ingest/v1/{source}/{$}", receive)
 		if a.publicManagedIngress && a.managedSources != nil && len(a.sources) == 0 {
-			mux.HandleFunc("POST /go/ingest/v1/{source}/{$}", func(w http.ResponseWriter, r *http.Request) {
+			publicReceive := func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
 				w.Header().Set("X-Hookstride-Managed-Ingress", "1")
 				receive(w, r)
-			})
+			}
+			mux.HandleFunc("POST /go/ingest/v1/{source}/{$}", publicReceive)
+			if a.publicV2API {
+				mux.HandleFunc("POST /ingest/v2/{source}/{$}", publicReceive)
+			}
 		}
 	}
 	singles := make(chan struct{}, 128)
@@ -77,15 +82,19 @@ func (a api) routes() http.Handler {
 			handler = a.admission.wrap(handler)
 		}
 		mux.HandleFunc(method+" "+path, handler)
+		publicHandler := func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if _, ok := keyDigest(r); !ok {
+				writeStoreError(w, errAuthorization)
+				return
+			}
+			handler(w, r)
+		}
 		if a.publicProjectAPI {
-			mux.HandleFunc(method+" /go"+path, func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Cache-Control", "no-store")
-				if _, ok := keyDigest(r); !ok {
-					writeStoreError(w, errAuthorization)
-					return
-				}
-				handler(w, r)
-			})
+			mux.HandleFunc(method+" /go"+path, publicHandler)
+		}
+		if a.publicV2API {
+			mux.HandleFunc(method+" "+strings.Replace(path, "/api/v1/", "/api/v2/", 1), publicHandler)
 		}
 	}
 	projectRoute("POST", "/api/v1/events/{$}", intakeTiming(bounded(singles, a.acceptSingle)))
@@ -103,6 +112,11 @@ func (a api) routes() http.Handler {
 		mux.HandleFunc("GET /go/health/{$}", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "runtime": "go"})
+		})
+	}
+	if a.publicV2API {
+		mux.HandleFunc("GET /api/v2/health/{$}", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "runtime": "go", "api_version": "v2"})
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +158,11 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusUnauthorized, "invalid API key")
 	case errors.Is(err, errDestination):
 		writeError(w, http.StatusBadRequest, "destination is unavailable")
+	case errors.As(err, &pgErr) && pgErr.Code == "HSL09":
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"detail": "This key was previously accepted by the legacy runtime.",
+			"code":   "IDEMPOTENCY_KEY_CONFLICT",
+		})
 	case errors.Is(err, errConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{
 			"detail": errConflict.Error(), "code": "IDEMPOTENCY_KEY_CONFLICT",

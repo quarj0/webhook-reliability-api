@@ -23,6 +23,20 @@ CREATE TABLE IF NOT EXISTS hookstride_data.inbound_source_configs (
 CREATE INDEX IF NOT EXISTS inbound_source_configs_project_idx
     ON hookstride_data.inbound_source_configs(project_id);
 
+-- This table is empty until a trusted ownership controller commissions a project.
+-- Routine config sync cannot grant ownership. After expiry or revocation a new
+-- activation ID is required, so work from an older lease stays fenced.
+CREATE TABLE IF NOT EXISTS hookstride_data.managed_inbound_authority (
+    project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
+    activation_id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+    expires_at timestamptz NOT NULL CHECK (isfinite(expires_at))
+);
+
+-- Non-null identifies a staged escrow reservation, not active ownership.
+-- No reader or writer may treat one of these rows as commissioned inbound.
+ALTER TABLE hookstride_data.managed_inbound_authority
+    ADD COLUMN IF NOT EXISTS prepared_allocation_id uuid;
+
 CREATE TABLE IF NOT EXISTS hookstride_data.api_keys (
     digest bytea PRIMARY KEY CHECK (octet_length(digest) = 32),
     project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),
@@ -74,6 +88,39 @@ ALTER TABLE hookstride_data.acceptance_receipts
     ADD COLUMN IF NOT EXISTS expires_at timestamptz NOT NULL DEFAULT (statement_timestamp() + interval '365 days');
 CREATE INDEX IF NOT EXISTS acceptance_receipts_expiry_idx
     ON hookstride_data.acceptance_receipts (project_id, expires_at);
+
+-- Legacy Django receipts retain only hashed keys. Protect these keys without
+-- attempting to reverse them or treating incompatible payload hashes as equal.
+CREATE OR REPLACE FUNCTION hookstride_data.guard_legacy_acceptance_receipt()
+RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+DECLARE
+    legacy_scope text;
+BEGIN
+    IF NEW.scope = 'fanout' THEN
+        legacy_scope := 'legacy:' || encode(sha256(convert_to(
+            'fanout:' || encode(sha256(convert_to(NEW.idempotency_key, 'UTF8')), 'hex'),
+            'UTF8')), 'hex');
+    ELSIF NEW.scope ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN
+        legacy_scope := 'legacy:' || encode(sha256(convert_to(NEW.idempotency_key, 'UTF8')), 'hex');
+    ELSE
+        RETURN NEW;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM hookstride_data.acceptance_receipts
+        WHERE project_id = NEW.project_id AND scope = legacy_scope
+          AND (NEW.scope = 'fanout' OR idempotency_key = NEW.scope)
+          AND expires_at > clock_timestamp()
+    ) THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSL09',
+            MESSAGE = 'idempotency key belongs to a retained legacy receipt';
+    END IF;
+    RETURN NEW;
+END;
+$function$;
+DROP TRIGGER IF EXISTS legacy_acceptance_receipt_guard ON hookstride_data.acceptance_receipts;
+CREATE TRIGGER legacy_acceptance_receipt_guard
+BEFORE INSERT ON hookstride_data.acceptance_receipts
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_legacy_acceptance_receipt();
 
 CREATE TABLE IF NOT EXISTS hookstride_data.events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
