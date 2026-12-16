@@ -59,7 +59,7 @@ class GoHistoryReadOnly(APIException):
 
 
 def uses_go_history(project):
-    return bool(project.django_admission_epoch) or (
+    return bool(getattr(project, "django_admission_epoch", None)) or (
         str(project.id) == settings.GO_DASHBOARD_PROJECT_ID.lower()
     )
 
@@ -83,7 +83,7 @@ def go_api_url(path, *, base_origin=None):
 def _read(project, path, params=None, *, event=False):
     try:
         token = settings.GO_DASHBOARD_READ_TOKEN
-        if project.django_admission_epoch:
+        if getattr(project, "django_admission_epoch", None):
             token = fleet_history_token(token, project.id)
         history_key_digest(token, project.id)
         with _client.stream(
