@@ -1225,8 +1225,6 @@ def test_fleet_shopify_setup_ignores_obsolete_pilot_restrictions(staging_project
     settings.GO_DASHBOARD_PROJECT_ID = ""
     settings.GO_INBOUND_ORIGIN = "https://ingress.example.test"
     project = staging_project()
-    project.django_admission_epoch = uuid4()
-    project.save(update_fields=["django_admission_epoch"])
     ProjectSubscription.objects.create(
         project=project, provider="direct", plan_code=plan,
         metadata={"flex_credits": 25000} if plan == "flex" else {},
@@ -1235,6 +1233,8 @@ def test_fleet_shopify_setup_ignores_obsolete_pilot_restrictions(staging_project
     UsageMonthly.objects.create(
         project=project, period_start=timezone.localdate().replace(day=1), events_ingested=1,
     )
+    project.django_admission_epoch = uuid4()
+    project.save(update_fields=["django_admission_epoch"])
     user = get_user_model().objects.create_user(username="fleet-shopify-" + plan)
     AccountMembership.objects.create(account=project.account, user=user, role="developer")
     _, token = ControlToken.issue(
@@ -1269,15 +1269,22 @@ def test_fleet_shopify_setup_ignores_obsolete_pilot_restrictions(staging_project
 
     # No permission to set up Shopify merely by holding a legacy pilot ID
     # when the pilot's actual single-project/free-quota prerequisites fail.
-    project.django_admission_epoch = None
-    project.save(update_fields=["django_admission_epoch"])
-    settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
-    assert not control_api.shopify_setup_available(project)
-    assert client.get(path).json()["shopify_ingest_origin"] == ""
-    assert client.post(path, {
+    legacy = staging_project()
+    AccountMembership.objects.create(account=legacy.account, user=user, role="developer")
+    legacy_endpoint = Endpoint.objects.create(
+        project=legacy, name="Legacy receiver", url="https://example.com/webhook",
+    )
+    UsageMonthly.objects.create(
+        project=legacy, period_start=timezone.localdate().replace(day=1), events_ingested=1,
+    )
+    settings.GO_DASHBOARD_PROJECT_ID = str(legacy.pk)
+    legacy_path = f"/control/v2/projects/{legacy.pk}/incoming/sources/"
+    assert not control_api.shopify_setup_available(legacy)
+    assert client.get(legacy_path).json()["shopify_ingest_origin"] == ""
+    assert client.post(legacy_path, {
         "name": "Blocked", "provider": "shopify", "routing": "rules",
-        "default_destination": str(endpoint.pk), "signing_secret": "fixture-another-shopify-secret",
+        "default_destination": str(legacy_endpoint.pk),
+        "signing_secret": "fixture-another-shopify-secret",
     }, format="json").status_code == 400
-    project.environment = Project.Environment.TESTING
-    project.django_admission_epoch = uuid4()
-    assert not control_api.shopify_setup_available(project)
+    testing = SimpleNamespace(environment=Project.Environment.TESTING, django_admission_epoch=uuid4())
+    assert not control_api.shopify_setup_available(testing)
