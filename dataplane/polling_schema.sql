@@ -318,3 +318,105 @@ $function$;
 REVOKE ALL ON FUNCTION hookstride_data.authorize_polling_consumer(bytea, uuid, uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.poll_with_credential(bytea, uuid, uuid, uuid, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.ack_with_credential(bytea, uuid, uuid, uuid, bigint) FROM PUBLIC;
+
+-- Trusted control-plane provisioning primitives. No public execution grants.
+-- Lock order: project, destination, stream, consumer, credential. The caller
+-- must authenticate membership and resolve the current canonical workspace
+-- entitlement before publishing a group limit or invoking management.
+CREATE OR REPLACE FUNCTION hookstride_data.lock_polling_management_stream(
+    target_project uuid, target_destination uuid
+) RETURNS bigint LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+DECLARE
+    initial_position bigint;
+BEGIN
+    PERFORM 1 FROM hookstride_data.projects
+    WHERE id = target_project AND active
+        AND (config_expires_at IS NULL OR config_expires_at > clock_timestamp())
+    FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling project unavailable';
+    END IF;
+    PERFORM 1 FROM hookstride_data.destinations
+    WHERE project_id = target_project AND id = target_destination AND active
+        AND transport = 'polling'
+    FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling destination unavailable';
+    END IF;
+    SELECT retained_from - 1 INTO initial_position
+    FROM hookstride_data.polling_streams
+    WHERE project_id = target_project AND destination_id = target_destination
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling stream unavailable';
+    END IF;
+    RETURN initial_position;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION hookstride_data.create_polling_consumer(
+    target_project uuid, target_destination uuid, consumer_name text
+) RETURNS uuid LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+DECLARE
+    initial_position bigint;
+    consumer_id uuid;
+BEGIN
+    IF consumer_name IS NULL OR length(btrim(consumer_name)) NOT BETWEEN 1 AND 120
+        OR consumer_name <> btrim(consumer_name) THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid polling consumer name';
+    END IF;
+    initial_position := hookstride_data.lock_polling_management_stream(
+        target_project, target_destination);
+    -- New groups start at the oldest retained event, not a silently skipped
+    -- backlog. The capacity trigger atomically enforces the published limit.
+    INSERT INTO hookstride_data.polling_consumers
+        (project_id, destination_id, name, acknowledged_position, delivered_position)
+    VALUES (target_project, target_destination, consumer_name, initial_position, initial_position)
+    RETURNING id INTO consumer_id;
+    RETURN consumer_id;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION hookstride_data.issue_polling_credential(
+    target_project uuid, target_destination uuid, target_consumer uuid,
+    key_digest bytea, allow_read boolean, allow_ack boolean, expiration timestamptz
+) RETURNS void LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    IF key_digest IS NULL OR octet_length(key_digest) <> 32
+        OR allow_read IS NULL OR allow_ack IS NULL OR NOT (allow_read OR allow_ack)
+        OR expiration IS NULL OR expiration <= clock_timestamp()
+        OR NOT isfinite(expiration) THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid polling credential grant';
+    END IF;
+    PERFORM hookstride_data.lock_polling_management_stream(target_project, target_destination);
+    PERFORM 1 FROM hookstride_data.polling_consumers
+    WHERE project_id = target_project AND destination_id = target_destination
+        AND id = target_consumer FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling consumer unavailable';
+    END IF;
+    INSERT INTO hookstride_data.polling_credentials
+        (digest, project_id, destination_id, consumer_id, can_read, can_ack, expires_at)
+    VALUES (key_digest, target_project, target_destination, target_consumer,
+        allow_read, allow_ack, expiration);
+END;
+$function$;
+
+-- Revocation is monotonic and remains possible for an inactive project.
+-- The complete ownership tuple prevents cross-consumer credential mutation.
+CREATE OR REPLACE FUNCTION hookstride_data.revoke_polling_credential(
+    target_project uuid, target_destination uuid, target_consumer uuid, key_digest bytea
+) RETURNS boolean LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    UPDATE hookstride_data.polling_credentials
+    SET revoked_at = COALESCE(revoked_at, clock_timestamp())
+    WHERE digest = key_digest AND project_id = target_project
+        AND destination_id = target_destination AND consumer_id = target_consumer;
+    RETURN FOUND;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION hookstride_data.lock_polling_management_stream(uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.create_polling_consumer(uuid, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.issue_polling_credential(uuid, uuid, uuid, bytea, boolean, boolean, timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.revoke_polling_credential(uuid, uuid, uuid, bytea) FROM PUBLIC;
