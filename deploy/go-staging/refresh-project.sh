@@ -6,24 +6,13 @@ refresh() {
     # A bound installation commissions automatically and must never fall back
     # to the legacy publisher after a failed preflight or partial handoff.
     if [ -n "${HOOKSTRIDE_GO_FLEET_TARGET_ID:-}" ]; then
-        if [ -n "${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:-}${HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS:-}${HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID:-}" ]; then
-            echo "Fleet authority cannot be combined with explicit projects." >&2
-            return 1
-        fi
         python manage.py prepare_go_fleet --apply \
             --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || return 1
         python manage.py commission_go_fleet --apply \
             --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID"
         return $?
     fi
-    if [ -n "${HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS:-}" ]; then
-        set -- --projects "$HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS"
-    elif [ -n "${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:-}" ]; then
-        set -- --project "$HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"
-    else
-        set --
-    fi
-    python manage.py sync_go_project "$@" --enable-delivery --allow-idle
+    python manage.py sync_go_project --enable-delivery --allow-idle
 }
 
 if [ "${1:-}" = --once ]; then
