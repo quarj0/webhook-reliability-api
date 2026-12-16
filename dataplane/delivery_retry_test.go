@@ -19,6 +19,8 @@ func TestDeliveryRetryPolicy(t *testing.T) {
 		{name: "retry budget exhausted", outcome: "failed", attempt: 6, status: http.StatusServiceUnavailable},
 		{name: "retry-after cap", outcome: "retry", attempt: 1, status: http.StatusTooManyRequests,
 			retryAfter: "999999", minimum: 24 * time.Hour, maximum: 24 * time.Hour},
+		{name: "retry-after max uint64", outcome: "retry", attempt: 1, status: http.StatusTooManyRequests,
+			retryAfter: "18446744073709551615", minimum: 24 * time.Hour, maximum: 24 * time.Hour},
 		{name: "retry-after timestamp", outcome: "retry", attempt: 1, status: http.StatusServiceUnavailable,
 			retryAfter: now.Add(time.Minute).Format(http.TimeFormat), minimum: time.Minute, maximum: time.Minute},
 	}
