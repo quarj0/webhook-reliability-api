@@ -5,7 +5,7 @@ from django.db.models import Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from apps.webhooks.models import UsageMonthly
+from apps.webhooks.models import Project, UsageMonthly
 
 from .go_escrow_balances import team_escrow
 
@@ -43,6 +43,7 @@ def period_used(subscription, start):
     # in overlapping months conservatively rather than grant a second allowance.
     return UsageMonthly.objects.filter(
         project__account_id=subscription.project.account_id,
+        project__environment=Project.Environment.PRODUCTION,
         period_start__gte=start.date().replace(day=1),
         period_start__lte=timezone.localdate().replace(day=1),
     ).aggregate(used=Sum(Coalesce("monthly_plan_events", "events_ingested"), default=0))["used"]

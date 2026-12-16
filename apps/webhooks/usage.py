@@ -13,6 +13,7 @@ from apps.billing.workspace_entitlements import flex_credits, lock_workspace, wo
 from apps.controlplane.models import ProjectSubscription
 from apps.events.delivery_plane import require_django_delivery
 from apps.events.django_admission import require_unfrozen_django_admission
+from apps.projects.environments import require_production_accounting
 
 from .models import Project, UsageMonthly
 
@@ -52,6 +53,7 @@ def _get_or_create_usage(project_id) -> UsageMonthly:
 def workspace_monthly_used(account_id, period_start):
     return UsageMonthly.objects.filter(
         project__account_id=account_id, period_start=period_start,
+        project__environment=Project.Environment.PRODUCTION,
     ).aggregate(
         used=models.Sum(Coalesce("monthly_plan_events", "events_ingested"), default=0),
     )["used"]
@@ -59,6 +61,7 @@ def workspace_monthly_used(account_id, period_start):
 
 @transaction.atomic
 def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
+    require_production_accounting(project)
     require_django_delivery(project.pk)
     lock_workspace(project.account_id, require_active=True)
     require_unfrozen_django_admission(project.pk)

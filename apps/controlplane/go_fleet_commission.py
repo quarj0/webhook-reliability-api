@@ -325,7 +325,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                     sync_history_key(cursor, project_id, history_key_digest(token, project_id))
                 else:
                     sync_history_key(cursor, project_id, None)
-                sync_api_keys(cursor, project_id, config.keys)
+                sync_api_keys(cursor, project_id, config.keys, key_scopes=config.key_scopes)
                 sync_destinations(cursor, project_id, config.destinations)
                 sync_destination_delivery(
                     cursor, project_id, config.delivery, config.delivery_replay_policies,

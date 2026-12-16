@@ -281,7 +281,6 @@ class OptionalEnvironmentTests(unittest.TestCase):
                 "WEBHOOK_INGRESS_ENABLED": "0",
                 "HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED": "",
                 "HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED": " ",
-                "RAPIDAPI_ENABLED": "0",
             }
         )
         script = (

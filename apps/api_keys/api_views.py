@@ -10,6 +10,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 
+from apps.api_keys.scopes import scope_catalog
 from apps.billing.resource_limits import active_api_key_limit, lock_api_key_capacity
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
@@ -20,6 +21,14 @@ from apps.controlplane.serializers import (
     ControlAPIKeySerializer,
 )
 from apps.webhooks.models import APIKey
+
+
+class ProjectAPIKeyScopeCatalogView(ControlPlaneAuthenticatedView):
+    @extend_schema(responses=dict)
+    def get(self, request, project_id):
+        _, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.DEVELOPER)
+        return Response(scope_catalog(), headers={"Cache-Control": "private, no-store"})
 
 
 class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
@@ -38,6 +47,7 @@ class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
     @extend_schema(
         request=APIKeyIssueSerializer, responses={201: APIKeyIssuedResponseSerializer}
     )
+    @transaction.atomic
     def post(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
@@ -54,12 +64,14 @@ class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
             expires_at=timezone.now() + timedelta(days=expires_days) if expires_days > 0 else None,
         )
 
+        _audit_key(project=project, actor=request.user, api_key=api_key, action="api_key.created")
         return Response(
             {
                 "api_key": ControlAPIKeySerializer(api_key).data,
                 "key": raw_key,
             },
             status=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "private, no-store"},
         )
 
 
@@ -124,6 +136,11 @@ class ProjectAPIKeyRevokeView(ControlPlaneAuthenticatedView):
 class RotationSerializer(serializers.Serializer):
     expires_days = serializers.IntegerField(required=False, min_value=1, max_value=3650)
 
+    def validate(self, attrs):
+        if not isinstance(self.initial_data, dict) or set(self.initial_data) - {"expires_days"}:
+            raise serializers.ValidationError("Rotation cannot change API key permissions.")
+        return attrs
+
 
 def _audit_key(*, project, actor, api_key, action):
     WorkspaceAuditEvent.objects.create(
@@ -135,6 +152,7 @@ def _audit_key(*, project, actor, api_key, action):
             "project_id": str(project.pk),
             "name": api_key.name,
             "masked_key": api_key.masked_key,
+            "scopes": api_key.scopes,
         },
     )
 
@@ -160,6 +178,11 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
                     {"detail": "Cannot rotate an expired or revoked key."},
                     status=status.HTTP_409_CONFLICT,
                 )
+            if old.scopes is not None:
+                return Response(
+                    {"detail": "Scoped key rotation requires cross-stack authorization."},
+                    status=status.HTTP_409_CONFLICT,
+                )
             days = serializer.validated_data.get("expires_days")
             new, raw = APIKey.issue(
                 project=project, name=old.name, replacing=old,
@@ -180,6 +203,7 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
         return Response(
             {"api_key": ControlAPIKeySerializer(new).data, "key": raw},
             status=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "private, no-store"},
         )
 
 

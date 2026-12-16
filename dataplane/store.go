@@ -61,13 +61,20 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 
 	var project string
 	var limit *int64
+	var canRead bool
+	requiredScope := "events:write"
+	if input.ReplayedFrom != "" {
+		requiredScope = "events:replay"
+	}
 	err = tx.QueryRow(ctx, `
-		SELECT p.id::text, p.monthly_limit
+		SELECT p.id::text, p.monthly_limit,
+		       hookstride_data.key_scope_allowed(k.scopes, 'events:read')
 		FROM hookstride_data.projects p JOIN hookstride_data.api_keys k ON k.project_id = p.id
 		WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
+		  AND hookstride_data.key_scope_allowed(k.scopes, $2::text)
 		  AND (p.config_expires_at IS NULL OR p.config_expires_at > transaction_timestamp())
 		  AND (k.expires_at IS NULL OR k.expires_at > transaction_timestamp())
-		FOR SHARE OF p, k`, key[:]).Scan(&project, &limit)
+		FOR SHARE OF p, k`, key[:], requiredScope).Scan(&project, &limit, &canRead)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, errAuthorization
 	}
@@ -81,7 +88,7 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 			return nil, false, err
 		}
 		if prior != nil {
-			if input.WithDetail {
+			if input.WithDetail && canRead {
 				prior[0].detail, err = queryEventDetail(ctx, tx, key, prior[0].ID)
 				if err != nil && !errors.Is(err, errNotFound) {
 					return nil, false, err
@@ -120,6 +127,10 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		return nil, false, errDestination
 	}
 
+	// Replay permission does not authorize reading the original payload.
+	if input.ReplayedFrom != "" && !canRead {
+		input.WithDetail = false
+	}
 	accepted, err := writeOutbox(ctx, tx, project, items, input)
 	if err != nil {
 		return nil, false, err

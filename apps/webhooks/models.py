@@ -37,11 +37,25 @@ class Account(models.Model):
 
 
 class Project(models.Model):
+    class Environment(models.TextChoices):
+        PRODUCTION = "production", "Production"
+        TESTING = "testing", "Testing"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="projects")
     name = models.CharField(max_length=120)
     slug = models.SlugField(max_length=80)
     is_active = models.BooleanField(default=True)
+    # Testing remains unavailable until both execution and accounting paths
+    # enforce environment isolation. The database default also preserves
+    # inserts from older application binaries during additive rollout.
+    environment = models.CharField(
+        max_length=10,
+        choices=Environment.choices,
+        default=Environment.PRODUCTION,
+        db_default=Environment.PRODUCTION,
+        editable=False,
+    )
     monthly_event_quota = models.PositiveBigIntegerField(null=True, blank=True)
     # A persisted prerequisite for a future per-project delivery handoff.
     django_admission_epoch = models.UUIDField(null=True, editable=False)
@@ -54,7 +68,13 @@ class Project(models.Model):
             models.UniqueConstraint(
                 fields=["account", "slug"],
                 name="uniq_project_account_slug",
-            )
+            ),
+            # Replace with the complete environment constraint only in the
+            # coordinated cross-stack activation migration.
+            models.CheckConstraint(
+                condition=models.Q(environment="production"),
+                name="wh_project_environment_production_only",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -68,6 +88,9 @@ class APIKey(models.Model):
     prefix = models.CharField(max_length=16, unique=True, editable=False)
     key_hash = models.CharField(max_length=64, unique=True, editable=False)
     last_four = models.CharField(max_length=4, editable=False)
+    # NULL means the existing legacy credential, not an unrestricted new grant.
+    # Explicit grants stay fenced until every Go authorization path is upgraded.
+    scopes = models.JSONField(null=True, editable=False)
     is_active = models.BooleanField(default=True)
     expires_at = models.DateTimeField(null=True, blank=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
@@ -76,16 +99,27 @@ class APIKey(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(scopes__isnull=True),
+                name="wh_api_key_legacy_scope_only",
+            ),
+        ]
 
     @classmethod
     @transaction.atomic
     def issue(
-        cls, *, project: Project, name: str, expires_at=None, replacing=None,
+        cls, *, project: Project, name: str, expires_at=None, replacing=None, scopes=None,
     ) -> tuple[APIKey, str]:
         from rest_framework.exceptions import PermissionDenied
 
         from apps.billing.resource_limits import lock_api_key_capacity, require_api_key_slot
 
+        if scopes is not None:
+            raise PermissionDenied({
+                "detail": "Scoped API key issuance requires cross-stack authorization.",
+                "code": "SCOPED_API_KEYS_UNAVAILABLE",
+            })
         lock_api_key_capacity(project)
         if replacing is None:
             require_api_key_slot(project)
@@ -98,6 +132,11 @@ class APIKey(models.Model):
                 raise PermissionDenied({
                     "detail": "Cannot replace an expired, revoked or foreign API key.",
                     "code": "API_KEY_REPLACEMENT_INVALID",
+                })
+            if old.scopes is not None:
+                raise PermissionDenied({
+                    "detail": "Cannot replace a scoped credential with an unrestricted key.",
+                    "code": "API_KEY_SCOPE_REPLACEMENT_INVALID",
                 })
             old.revoke()
         raw_key, prefix, digest = generate_api_key_material()
@@ -152,10 +191,20 @@ class EndpointQuerySet(models.QuerySet):
 
 
 class Endpoint(models.Model):
+    class Transport(models.TextChoices):
+        HTTP = "http", "HTTP"
+        POLLING = "polling", "Polling"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="endpoints")
     name = models.CharField(max_length=120)
     url = models.URLField(max_length=500)
+    # The HTTP-only constraint prevents mixed-version workers from
+    # treating a pull destination as an HTTP receiver during rollout.
+    transport = models.CharField(
+        max_length=7, choices=Transport.choices, default=Transport.HTTP,
+        db_default=Transport.HTTP, editable=False,
+    )
     # Keep the existing SQL column for an explicit, temporary fleet upgrade.
     signing_secret_legacy = models.CharField(
         db_column="signing_secret",
@@ -262,6 +311,12 @@ class Endpoint(models.Model):
         ordering = ["-created_at"]
         indexes = [
             models.Index(fields=["project", "created_at"], name="wh_ep_proj_created_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(transport="http"),
+                name="wh_endpoint_http_transport_only",
+            ),
         ]
 
     def __str__(self) -> str:
