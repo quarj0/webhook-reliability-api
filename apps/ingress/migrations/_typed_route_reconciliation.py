@@ -1,7 +1,6 @@
 """Join historical typed-route migrations without weakening the legacy fence."""
 from django.db import migrations
 
-
 _FIELDS = {"conditions", "condition_pattern", "condition_signature"}
 _UNIQUE_COLUMNS = {
     "source_id", "endpoint_id", "event_pattern", "match_path", "match_value",
@@ -11,7 +10,7 @@ _UNIQUE_COLUMNS = {
 
 def final_state(state, app_label):
     model = state.models[app_label, "eventroute"]
-    return _FIELDS <= model.fields.keys() and any(
+    return model.fields.keys() >= _FIELDS and any(
         constraint.name == "ing_condition_legacy_safe"
         for constraint in model.options.get("constraints", [])
     )
@@ -42,13 +41,15 @@ class ReconcileTypedRoutes(migrations.SeparateDatabaseAndState):
                 selector = constraints.get("uniq_ing_route_selector", {})
                 fence = constraints.get("ing_condition_legacy_safe", {})
                 if (
-                    not _FIELDS <= columns.keys()
+                    not columns.keys() >= _FIELDS
                     or any(columns[name].null_ok for name in _FIELDS)
                     or not selector.get("unique")
                     or set(selector.get("columns", [])) != _UNIQUE_COLUMNS
                     or not fence.get("check")
                 ):
-                    raise RuntimeError("Existing typed-route schema is incompatible with the legacy fence.")
+                    raise RuntimeError(
+                        "Existing typed-route schema is incompatible with the legacy fence."
+                    )
                 return
         if final_state(from_state, app_label):
             raise RuntimeError("Typed-route migration state does not match its database schema.")
