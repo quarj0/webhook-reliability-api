@@ -302,3 +302,37 @@ test('delivery contract uses backend preview and saves payload format without ch
   await page.getByRole('button',{name:'Configure delivery for Receiver'}).click();
   await expect(dialog.getByLabel('Payload Format')).toHaveValue('mapped');
 });
+
+test('delivery inspector filters and paginates authoritative history and inspects redacted attempts',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const eventId='99999999-9999-9999-9999-999999999999';
+  const event={id:eventId,event_type:'payment.succeeded',destination_name:'Receiver',status:'failed',attempt_count:2,origin:'incoming',created_at:'2026-12-16T12:00:00Z'};
+  const queries:URLSearchParams[]=[];
+  await page.route('**/api/dashboard/live**',async route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(url.searchParams.get('section')==='logs'){
+      queries.push(url.searchParams);
+      return route.fulfill({json:{results:[event],count:26,page:Number(url.searchParams.get('page')??1),hasNext:url.searchParams.get('page')!=='2',hasPrevious:url.searchParams.get('page')==='2'}});
+    }
+    if(url.searchParams.get('section')==='event-detail')return route.fulfill({json:{event,payload_json:'{"order_id":9007199254740993,"token":"[redacted]"}',attempts:[{attempt_number:2,status_code:503,duration_ms:42,error:'Receiver unavailable',request_headers:{authorization:'[redacted]'}}]}});
+    if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/Delivery Inspector/}).click();
+  await page.getByLabel('Search deliveries').fill('payment');
+  await page.getByLabel('Delivery status').selectOption('failed');
+  await page.getByRole('button',{name:'Apply Filters'}).click();
+  await expect.poll(()=>queries.some(q=>q.get('q')==='payment'&&q.get('status')==='failed')).toBe(true);
+  await page.getByRole('button',{name:'Next',exact:true}).click();
+  await expect(page.getByText('Page 2 · 26 deliveries')).toBeVisible();
+  expect(queries.at(-1)?.get('status')).toBe('failed');
+  await page.getByRole('button',{name:/payment.succeeded/}).click();
+  const dialog=page.getByRole('dialog',{name:'Delivery Details'});
+  await expect(dialog.getByTestId('event-payload')).toContainText('9007199254740993');
+  await dialog.getByText('Attempt 2 · HTTP 503 · 42 ms').click();
+  await expect(dialog.getByText('Error: Receiver unavailable')).toBeVisible();
+  await expect(dialog.getByText('Replay is not connected here:',{exact:false})).toBeVisible();
+  await dialog.getByRole('button',{name:'Close delivery details'}).click();
+  await expect(dialog).toHaveCount(0);
+});
