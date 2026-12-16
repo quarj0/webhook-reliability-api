@@ -19,15 +19,15 @@ def main():
         "database-gateway", "go-api", "go-worker", "go-destination-probe", "egress-proxy",
     }, "Unexpected production Go services")
     require("volumes" not in compose or not compose["volumes"], "Unexpected data volume")
-    for name, service in services.items():
+    for service in services.values():
         require(not service.get("ports") and not service.get("network_mode"),
                 "No host ports or network-mode bypass allowed")
         require(not service.get("privileged"), "Privileged service forbidden")
         require(not any(key.startswith("traefik.") for key in service.get("labels", {})),
                 "Private candidate must not advertise public routes")
-        if name != "egress-proxy":
-            require(re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", service.get("image", "")),
-                    "Runtime image must be pinned by digest")
+        require(not service.get("build"), "Production runtime must not build images on the host")
+        require(re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", service.get("image", "")),
+                "Runtime image must be pinned by digest")
     go_images = {
         services[name]["image"] for name in ("go-api", "go-worker", "go-destination-probe")
     }
