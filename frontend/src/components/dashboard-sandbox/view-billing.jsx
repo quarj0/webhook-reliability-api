@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { DashboardBillingHistory } from "../dashboard-billing-history";
 import { DashboardBillingTabs } from "../dashboard-billing-tabs";
 import { Check, CreditCard } from "lucide-react";
 import { StatusPill } from "./primitives";
@@ -21,22 +22,23 @@ export function SandboxBilling({
     if (validCreditAmount) handlePurchaseFlexCredits(event);
   }
   return (
-            <div className="space-y-6">
+            <div className="workspace-panels">
               <p className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-xs text-amber-200">Billing preview with mock data. No payment is made in Test Mode, and automatic replay does not use another event credit.</p>
               <DashboardBillingTabs active={tab} onChange={setTab} />
               {tab === "overview" && (
-                <section className="space-y-3 rounded-xl border border-zinc-800 bg-[#111113] p-5" aria-label="Current plan">
-                  <h2 className="text-sm font-semibold text-zinc-100">Current plan: {activePlan.name}</h2>
-                  <dl className="text-xs text-zinc-400">
-                    <dt>Workspace allowance</dt>
-                    <dd className="mt-1 font-mono text-zinc-100">
-                      {currentPlanId === "flex" ? `${flexPurchasedBalance.toLocaleString()} prepaid credits` : activePlan.allowanceLabel}
-                    </dd>
-                  </dl>
-                  <button type="button" onClick={() => setTab("plans")} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-500">
-                    Manage simulated plan
-                  </button>
-                </section>
+                <>
+                  <section className="workspace-card" aria-labelledby="current-plan-heading">
+                    <div className="workspace-card-head"><h2 id="current-plan-heading">Current plan: {activePlan.name}</h2><span className="workspace-badge">Active</span></div>
+                    <p>Current simulated subscription. No live plan or payment changes.</p>
+                  </section>
+                  <section className="workspace-card" aria-labelledby="workspace-allowance-heading">
+                    <div className="workspace-card-head"><h2 id="workspace-allowance-heading">Workspace allowance</h2></div>
+                    <p>{currentPlanId === "flex" ? `${flexPurchasedBalance.toLocaleString()} prepaid credits` : activePlan.allowanceLabel}</p>
+                  </section>
+                  <div className="workspace-actions"><button type="button" onClick={() => setTab("plans")} className="workspace-button">
+                    {currentPlanId === "team" ? "Manage plan" : "Upgrade or buy credits"}
+                  </button></div>
+                </>
               )}
               {tab === "plans" && <section className="space-y-6" aria-label="Plans and credits">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -206,45 +208,11 @@ export function SandboxBilling({
                 </div>
               </form>
               </section>}
-              {tab === "history" && <section className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden" aria-label="Simulated payment history">
-                <div className="p-4 border-b border-zinc-800/90 flex items-center justify-between">
-                  <div>
-                    <h3 className="text-sm font-semibold text-zinc-100">
-                      Payment history
-                    </h3>
-                    <p className="text-xs text-zinc-400 mt-0.5">
-                      These are simulated transactions. No payment was made.
-                    </p>
-                  </div>
-                </div>
-                <div className="overflow-x-auto"><table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
-                      <th className="py-2.5 px-4">Date</th>
-                      <th className="py-2.5 px-4">Description</th>
-                      <th className="py-2.5 px-4">Reference</th>
-                      <th className="py-2.5 px-4">Amount</th>
-                      <th className="py-2.5 px-4 text-right">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-800/70 text-xs">
-                    {!billingRecords.length && <tr><td className="p-4 text-zinc-400" colSpan={5}>No simulated payments yet.</td></tr>}
-                    {billingRecords.map((rec) => (
-                      <tr key={rec.id}>
-                        <td className="py-3 px-4 font-mono text-zinc-400">{rec.date}</td>
-                        <td className="py-3 px-4 text-zinc-200">{rec.description}</td>
-                        <td className="py-3 px-4 font-mono text-[11px] text-zinc-500">
-                          {rec.reference}
-                        </td>
-                        <td className="py-3 px-4 font-mono text-zinc-100">{rec.amount}</td>
-                        <td className="py-3 px-4 text-right">
-                          <StatusPill status={rec.status} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table></div>
-              </section>}
+              {tab === "history" && <DashboardBillingHistory simulated
+                description="These are simulated transactions. No payment was made."
+                empty="No simulated payments yet."
+                rows={billingRecords.map(rec => ({ ...rec, status: <StatusPill status={rec.status} /> }))}
+              />}
             </div>
   );
 }

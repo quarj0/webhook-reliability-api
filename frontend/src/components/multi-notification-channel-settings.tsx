@@ -1,5 +1,7 @@
 "use client";
 
+import { alertChannelCardClass, alertChannelGridClass } from "@/components/dashboard-alert-panels";
+
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import toast from "react-hot-toast";
 import Image from "next/image";
@@ -211,7 +213,7 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
         disabled={refreshing || busyKinds.size > 0} onClick={() => void refresh()}>{refreshing ? "Refreshing…" : "Refresh channels"}</button>}
       </div>
 
-      <ul className="delivery-alerts-channel-list delivery-alerts-tile-grid">
+      <ul className={"delivery-alerts-channel-list " + alertChannelGridClass}>
         {snapshot.channels.map(row => {
           const { kind } = row;
           const label = labels[kind];
@@ -219,7 +221,7 @@ function ChannelSettings({ root, initial }: { root: string; initial: ChannelSnap
           const uncertain = uncertainKinds.has(kind);
           const connection = !row.eligible ? "Unavailable for this project" :
             kind === "email" ? "Owner email" : row.configured ? "Connected" : kind === "webhook" ? "URL needed" : "Not connected";
-          return <li key={kind} className="delivery-alerts-channel delivery-alerts-channel-tile" data-editing={editing === kind}>
+          return <li key={kind} className={alertChannelCardClass + " data-[editing=true]:col-span-full"} data-editing={editing === kind}>
             <div className="delivery-alerts-channel-head">
               <div className="delivery-alerts-channel-identity">
                 {kind !== "pagerduty" && <span aria-hidden="true" className="delivery-alerts-channel-icon" data-kind={kind}>{badges[kind]}</span>}

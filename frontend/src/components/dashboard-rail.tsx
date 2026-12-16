@@ -3,11 +3,11 @@ import { DashboardBrand } from "./dashboard-frame";
 
 export const dashboardRailLink = "hs-rail-item hs-shared-nav-item";
 
-export function DashboardRailHeader({ brand, mode, project, close, workspace }: {
-  brand?: ReactNode; mode: ReactNode; project: ReactNode; close?: ReactNode; workspace?: ReactNode;
+export function DashboardRailHeader({ brand, mode, project, close, workspace, settings }: {
+  brand?: ReactNode; mode: ReactNode; project: ReactNode; close?: ReactNode; workspace?: ReactNode; settings?: ReactNode;
 }) {
   return <div className="hs-rail-header">
-    <div className="hs-rail-brand">{brand ?? <DashboardBrand />}{close}</div>
+    <div className="hs-rail-brand">{brand ?? <DashboardBrand />}<span className="hs-rail-header-actions">{settings}{close}</span></div>
     {mode}
     <div className="hs-rail-project">
       <span className="hs-rail-label">Active Project</span>

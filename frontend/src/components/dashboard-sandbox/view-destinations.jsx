@@ -1,3 +1,4 @@
+import { DestinationSections } from "@/components/dashboard-entity-detail";
 import { useState } from "react";
 import { RefreshCw, Eye, EyeOff, Plus, Play, Pause, Send } from "lucide-react";
 import { StatusPill } from "./primitives";
@@ -151,7 +152,6 @@ export function SandboxDestinations({ endpoints, revealedSecrets, setRevealedSec
 const secondaryButton = "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs text-zinc-200 cursor-pointer disabled:opacity-50";
 const field = "w-full rounded-lg bg-[#09090b] border border-zinc-800 px-3 py-2 text-xs text-zinc-100";
 const card = "rounded-xl bg-[#111113] border border-zinc-800/90 p-4 space-y-3";
-const tabs = ["General", "Delivery", "Health"];
 
 function mockDestinationHealth(events) {
   const delivered = events.filter(event => event.status === "Delivered").length;
@@ -245,10 +245,7 @@ function SandboxDestinationDetail({ destination, events, paidFeatures, onBack, o
         <StatusPill status={destination.status} />
         <span className="text-xs text-amber-300">Test Mode</span>
       </div>
-      <nav className="inspector-detail-tabs" aria-label="Destination sections">
-        {tabs.map(item => <button key={item} type="button" aria-pressed={tab === item}
-          onClick={() => { setTab(item); setMessage(""); }}>{item}</button>)}
-      </nav>
+      <DestinationSections active={tab} select={item => { setTab(item); setMessage(""); }} />
       {message && <p className="text-xs text-zinc-300" role={error ? "alert" : "status"}>{message}</p>}
       <section className={card} aria-label={tab}>
         {tab === "General" && <>

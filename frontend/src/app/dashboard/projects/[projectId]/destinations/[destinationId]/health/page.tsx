@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { LiveDestinationHeader } from "@/components/dashboard-entity-detail";
 import { DestinationRecoveryHealth, parseRecoverySnapshot, type RecoverySnapshot } from "@/components/destination-recovery-health";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
@@ -17,6 +18,7 @@ export default async function DestinationHealthPage({
   const token = await sessionToken();
   if (!token) redirect("/login");
   const base = "/control/v2/projects/" + projectId + "/destinations/" + destinationId + "/";
+  let name = "Destination recovery";
   let snapshot: RecoverySnapshot | null = null;
   try {
     // Confirm the destination independently so a missing health endpoint on
@@ -25,6 +27,8 @@ export default async function DestinationHealthPage({
     if (destination.status === 401) redirect("/login");
     if (destination.status === 404 || destination.status === 403) notFound();
     if (destination.ok) {
+      const data = await destination.json().catch(() => null);
+      if (typeof data?.name === "string") name = data.name;
       const response = await djangoFetch(base + "health/", {}, token);
       if (response.status === 401) redirect("/login");
       if (response.ok) {
@@ -35,15 +39,10 @@ export default async function DestinationHealthPage({
     if (error && typeof error === "object" && "digest" in error) throw error;
   }
   return (
-    <div className="workspace-main">
-      <header className="workspace-heading">
-        <div>
-          <Link className="workspace-back" href={`/dashboard/projects/${projectId}/destinations`}>← Destinations</Link>
-          <p className="kicker">DELIVERY OPERATIONS</p>
-          <h1>Destination recovery</h1>
-          <p>Inspect outstanding work, receiver backpressure and recovery state.</p>
-        </div>
-      </header>
+    <div className="workspace-main space-y-4">
+      <LiveDestinationHeader projectId={projectId} destinationId={destinationId} title={name} active="Health">
+        <p className="text-xs">Inspect outstanding work, receiver backpressure and recovery state.</p>
+      </LiveDestinationHeader>
       <DestinationRecoveryHealth snapshot={snapshot} />
       <p className="workspace-muted">
         <Link className="underline underline-offset-4" href="/docs#delivery-recovery">Recovery and diagnostics guide</Link>

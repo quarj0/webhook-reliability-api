@@ -14,7 +14,7 @@ export function DashboardBrand() {
   );
 }
 
-export function DashboardModeSwitch({ mode, onSwitch }: { mode: "live" | "test"; onSwitch?: () => void }) {
+export function DashboardModeSwitch({ mode, href, onSwitch }: { mode: "live" | "test"; href?: string; onSwitch?: () => void }) {
   const common = "rounded-md px-2 py-1.5 text-center font-mono text-[11px] leading-tight";
   const inactive = common + " text-[var(--console-muted)] hover:text-[var(--console-text)]";
   return (
@@ -24,13 +24,13 @@ export function DashboardModeSwitch({ mode, onSwitch }: { mode: "live" | "test";
         {mode === "live" ? (
           <span aria-current="page" className={common + " border border-emerald-500/30 bg-emerald-500/15 text-[var(--hs-success)]"}>Live dashboard</span>
         ) : (
-          // Use a plain navigation in Test Mode. Next Link prefetch must not call live routes.
-          <a href="/dashboard" className={inactive}>Live dashboard</a>
+          // Soft navigation without prefetch: only enter Live if the user switches.
+          <Link href={href ?? "/dashboard"} prefetch={false} className={inactive} onClick={onSwitch}>Live dashboard</Link>
         )}
         {mode === "test" ? (
           <span aria-current="page" className={common + " border border-amber-500/30 bg-amber-500/15 text-[var(--hs-test-mode)]"}>Testing</span>
         ) : (
-          <Link href="/dashboard-test" prefetch={false} className={inactive} onClick={onSwitch}>Open Test Mode</Link>
+          <Link href={href ?? "/dashboard-test"} prefetch={false} className={inactive} onClick={onSwitch}>Open Test Mode</Link>
         )}
       </nav>
     </div>

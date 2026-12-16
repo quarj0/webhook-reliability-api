@@ -1,7 +1,7 @@
 import Link from "next/link";
 
-import styles from "@/components/connection-inventory.module.css";
-import { connectionInventory } from "@/lib/connection-inventory";
+import { LiveSourceInventory } from "@/components/live-source-inventory";
+import { connectionInventory, inventoryWebhookUrl } from "@/lib/connection-inventory";
 import { readConnectionInventory } from "@/lib/read-connection-inventory";
 
 export const metadata = { title: "Sources" };
@@ -25,15 +25,12 @@ export default async function SourcesPage({ params }: { params: Promise<{ projec
     </section> : !config.sources.length ? <section className="workspace-card">
       <h2>No sources yet</h2><p>A source gives your provider or service a webhook URL.</p>
       {canManage && <Link href={base + "/connections/new"}>Set up your first source</Link>}
-    </section> : <section className="workspace-card" aria-label="Incoming webhook sources">
-      <ul className={styles.list}>
-        {config.sources.map(source => <li className={styles.row} key={source.id}>
-          <div><small>{source.provider}</small><Link href={base + "/sources/" + source.id}>{source.name}</Link></div>
-          <div><small>Routing</small>{source.routing === "reference" ? "Reference mapping" : source.routing === "rules" ? "Event rules" : "Unavailable"}</div>
-          <div><small>Configured connections</small>{counts.get(source.id) ?? 0}</div>
-          <span className="workspace-badge">{source.is_active ? "Active" : "Inactive"}</span>
-        </li>)}
-      </ul>
-    </section>}
+    </section> : <LiveSourceInventory key={projectId} base={base} canManage={Boolean(canManage)}
+      sources={config.sources.map(source => ({
+        id: source.id, name: source.name, provider: source.provider, routing: source.routing,
+        active: source.is_active, connections: counts.get(source.id) ?? 0,
+        url: inventoryWebhookUrl(source, process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN ?? ""),
+      }))} />}
+
   </div>;
 }

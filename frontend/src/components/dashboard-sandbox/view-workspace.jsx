@@ -1,150 +1,127 @@
 import { useState } from "react";
 import { DashboardRouteTabs, dashboardWorkspaceTabs } from "../dashboard-route-tabs";
 import { DashboardWorkspaceGrid } from "../dashboard-workspace-grid";
-
+import {
+  DashboardWorkspaceInvite, DashboardWorkspaceInvitations, DashboardWorkspacePanel,
+  DashboardWorkspaceProfile, DashboardWorkspaceRoster, workspaceAssignableRoles,
+} from "../dashboard-workspace-panels";
 import { StatusPill } from "./primitives";
 
-export function SandboxWorkspace({ workspace, setWorkspace, workspaceNameInput, setWorkspaceNameInput, teamMembers, setTeamMembers, inviteEmail, setInviteEmail, inviteRole, setInviteRole, triggerToast }) {
+const toRoleLabel = value => value.slice(0, 1).toUpperCase() + value.slice(1);
+const newExpiry = () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+export function SandboxWorkspace({
+  workspace, setWorkspace, workspaceNameInput, setWorkspaceNameInput,
+  teamMembers, setTeamMembers, inviteEmail, setInviteEmail, inviteRole, setInviteRole,
+  triggerToast, canInvite = true,
+}) {
   const [tab, setTab] = useState("general");
-  return (
-            <div className="space-y-6">
-              <DashboardRouteTabs label="Workspace settings tabs" active={tab} items={dashboardWorkspaceTabs} onChange={setTab} />
-              <DashboardWorkspaceGrid profile={tab === "general" &&
-                <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4">
-                  <h2 className="text-sm font-semibold text-zinc-100">Organization Profile</h2>
-                  <div className="space-y-3 text-xs">
-                    <div>
-                      <label className="text-zinc-400 block mb-1">Workspace Name</label>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={workspaceNameInput}
-                          onChange={(e) => setWorkspaceNameInput(e.target.value)}
-                          className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
-                        />
-                        <button
-                          onClick={() => {
-                            setWorkspace((w) => ({ ...w, name: workspaceNameInput }));
-                            triggerToast('Workspace Updated', 'Organization display name saved.');
-                          }}
-                          className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
-                        >
-                          Save
-                        </button>
-                      </div>
-                    </div>
+  const [roleDraft, setRoleDraft] = useState({});
 
-                    <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-zinc-400">Delivery Data Plane</span>
-                        <span className="font-mono text-emerald-400">{workspace.dataPlaneStatus}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-zinc-400">Tenant Isolation</span>
-                        <span className="font-mono text-zinc-200">{workspace.tenantIsolation}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-zinc-400">Default Protection</span>
-                        <span className="font-mono text-indigo-300">Durable Outbox + Optional Auto-Replay</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+  function rename(event) {
+    event.preventDefault();
+    const name = workspaceNameInput.trim();
+    if (!name || name.length > 120 || name === workspace.name) return;
+    setWorkspace(previous => ({ ...previous, name }));
+    setWorkspaceNameInput(name);
+    triggerToast("Test workspace renamed", "No real workspace was changed.");
+  }
 
-                } invitation={
-                <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4">
-                  <h2 className="text-sm font-semibold text-zinc-100">Invite Team Collaborator</h2>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!inviteEmail.trim()) return;
-                      setTeamMembers((prev) => [
-                        ...prev,
-                        {
-                          id: `mem_${Date.now()}`,
-                          name: inviteEmail.split('@')[0],
-                          email: inviteEmail.trim(),
-                          role: inviteRole,
-                          mfaEnabled: false,
-                          projectAccess: 'All Projects',
-                          status: 'Pending Invite',
-                        },
-                      ]);
-                      setInviteEmail('');
-                      triggerToast('Invitation simulated', `Added a mock invitation for ${inviteEmail}. No email was sent.`);
-                    }}
-                    className="space-y-3 text-xs"
-                  >
-                    <input
-                      type="email"
-                      value={inviteEmail}
-                      onChange={(e) => setInviteEmail(e.target.value)}
-                      placeholder="colleague@company.com"
-                      className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
-                    />
-                    <div className="flex gap-2">
-                      <select
-                        value={inviteRole}
-                        onChange={(e) => setInviteRole(e.target.value)}
-                        className="bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-200"
-                      >
-                        <option value="Admin">Role: Admin</option>
-                        <option value="Developer">Role: Developer</option>
-                        <option value="Viewer">Role: Viewer</option>
-                      </select>
-                      <button
-                        type="submit"
-                        className="flex-1 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
-                      >
-                        Send Workspace Invite
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              } />
+  function invite(event) {
+    event.preventDefault();
+    const email = inviteEmail.trim();
+    const role = workspaceAssignableRoles.find(([id]) => id === inviteRole.toLowerCase())?.[0];
+    if (!canInvite || !email || email.length > 150 || !role) return;
+    if (teamMembers.some(member => member.email.toLowerCase() === email.toLowerCase())) {
+      triggerToast("Test teammate already exists", "Remove the mock member or revoke the mock invite before inviting them again.");
+      return;
+    }
+    const pending = {
+      id: "mem_" + crypto.randomUUID(), name: email.split("@")[0], email,
+      role: toRoleLabel(role), mfaEnabled: false, projectAccess: "All Projects",
+      status: "Pending Invite", expiresAt: newExpiry(),
+    };
+    setTeamMembers(previous => previous.some(member => member.email.toLowerCase() === email.toLowerCase())
+      ? previous : [...previous, pending]);
+    setInviteEmail("");
+    triggerToast("Invitation simulated", "A pending Test Mode invitation was added. No email was sent.");
+  }
 
-              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
-                      <th className="py-2.5 px-4">Member</th>
-                      <th className="py-2.5 px-4">Role</th>
-                      <th className="py-2.5 px-4">Project Access</th>
-                      <th className="py-2.5 px-4">MFA</th>
-                      <th className="py-2.5 px-4 text-right">Status</th>
-                      <th className="py-2.5 px-4 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-800/70 text-xs">
-                    {teamMembers.map((m) => (
-                      <tr key={m.id}>
-                        <td className="py-3 px-4">
-                          <div className="font-medium text-zinc-100">{m.name}</div>
-                          <div className="text-zinc-500 font-mono text-[11px]">{m.email}</div>
-                        </td>
-                        <td className="py-3 px-4 font-mono text-indigo-300">{m.role}</td>
-                        <td className="py-3 px-4 text-zinc-400">{m.projectAccess}</td>
-                        <td className="py-3 px-4 font-mono">
-                          {m.mfaEnabled ? (
-                            <span className="text-emerald-400">TOTP Enabled</span>
-                          ) : (
-                            <span className="text-zinc-500">Not Enrolled</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <StatusPill status={m.status} />
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          {m.role !== 'Owner' && <button type="button" className="text-indigo-300" onClick={() => {
-                            setTeamMembers(previous => previous.filter(member => member.id !== m.id));
-                            triggerToast("Test roster updated", "No real member or invitation was changed.");
-                          }}>{m.status === 'Pending Invite' ? 'Revoke invite' : 'Remove member'}</button>}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          );
+  function remove(member, pending) {
+    if (member.role === "Owner") return;
+    const message = pending ? "Revoke this simulated invitation?" : "Remove this simulated teammate?";
+    if (!window.confirm(message)) return;
+    setTeamMembers(previous => previous.filter(row => row.id !== member.id || row.role === "Owner"));
+    triggerToast("Test roster updated", "No real member or invitation was changed.");
+  }
+
+  function saveRole(member, role) {
+    if (member.role === "Owner" || !workspaceAssignableRoles.some(([id]) => id === role)) return;
+    setTeamMembers(previous => previous.map(row => row.id === member.id && row.role !== "Owner"
+      ? { ...row, role: toRoleLabel(role) } : row));
+    triggerToast("Test role updated", "No real workspace role was changed.");
+  }
+
+  function resend(invitation) {
+    if (!canInvite || invitation.status !== "Pending Invite") return;
+    const expiresAt = newExpiry();
+    setTeamMembers(previous => previous.map(row => row.id === invitation.id && row.status === "Pending Invite"
+      ? { ...row, expiresAt } : row));
+    triggerToast("Invitation resend simulated", "The mock expiry was refreshed. No email was sent.");
+  }
+
+  const invitation = <DashboardWorkspaceInvite
+    email={inviteEmail} role={inviteRole.toLowerCase()} simulated
+    unavailable={canInvite ? undefined : "Team invitations are unavailable on this plan. Team and Flex support invitations."}
+    onEmailChange={setInviteEmail} onRoleChange={value => setInviteRole(toRoleLabel(value))}
+    onInvite={invite}
+  />;
+  const profile = <DashboardWorkspaceProfile
+    name={workspaceNameInput} onNameChange={setWorkspaceNameInput} onSave={rename}
+    disabled={!workspaceNameInput.trim() || workspaceNameInput.trim() === workspace.name}
+    details={[
+      { caption: "Delivery Data Plane", value: workspace.dataPlaneStatus },
+      { caption: "Tenant Isolation", value: workspace.tenantIsolation },
+      { caption: "Default Protection", value: "Durable Outbox + Optional Auto-Replay" },
+    ]}
+    lifecycle={<details><summary>Delete workspace</summary>
+      <p>Only the simulated projects and members can be removed individually.</p>
+      <button type="button" disabled>Delete workspace</button> · Unavailable
+    </details>}
+  />;
+
+  return <div className="space-y-6">
+    <DashboardRouteTabs label="Workspace settings tabs" active={tab} items={dashboardWorkspaceTabs} onChange={setTab} />
+    {tab === "general" ? <DashboardWorkspaceGrid profile={profile} invitation={invitation} /> : invitation}
+    <DashboardWorkspaceRoster members={teamMembers.filter(member => member.status !== "Pending Invite").map(member => {
+      const selected = roleDraft[member.id] ?? member.role.toLowerCase();
+      const actions = member.role === "Owner" ? "Workspace owner" : <div data-workspace-actions="">
+        <label className="sr-only" htmlFor={"test-role-" + member.id}>Role for {member.email}</label>
+        <select id={"test-role-" + member.id} value={selected}
+          onChange={event => setRoleDraft(previous => ({ ...previous, [member.id]: event.target.value }))}>
+          {workspaceAssignableRoles.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+        <button type="button" disabled={selected === member.role.toLowerCase()} onClick={() => saveRole(member, selected)}>Save role</button>
+        <button type="button" onClick={() => remove(member, false)}>Remove member</button>
+      </div>;
+      return {
+        ...member, access: member.projectAccess, mfa: member.mfaEnabled ? "TOTP Enabled" : "Not Enrolled",
+        status: <StatusPill status={member.status} />, actions,
+      };
+    })} />
+    {teamMembers.some(member => member.role !== "Owner" && member.status !== "Pending Invite") &&
+      <DashboardWorkspacePanel title="Transfer workspace ownership" description="Ownership transfer with a real authenticator is unavailable in Test Mode.">
+        <button type="button" disabled>Transfer workspace ownership</button>
+      </DashboardWorkspacePanel>}
+    <DashboardWorkspaceInvitations invitations={teamMembers.filter(member => member.status === "Pending Invite").map(invitation => ({
+      id: invitation.id, email: invitation.email, role: invitation.role,
+      expires: invitation.expiresAt ? new Date(invitation.expiresAt).toLocaleDateString("en-GB", {
+        day: "numeric", month: "short", year: "numeric",
+      }) : "Not recorded",
+      actions: <div data-workspace-actions="">
+        <button type="button" onClick={() => remove(invitation, true)}>Revoke invite</button>
+        <button type="button" disabled={!canInvite} onClick={() => resend(invitation)}>Resend</button>
+      </div>,
+    }))} />
+  </div>;
 }

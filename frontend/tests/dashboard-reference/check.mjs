@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
+import { verifySandboxActions } from "./sandbox-actions.mjs";
 
 const project = {
   id: "10400000-0000-4000-8000-000000000001", account_id: "10400000-0000-4000-8000-000000000002",
@@ -162,6 +163,7 @@ try {
   console.log("Authenticated server rendering, unavailable portal state and deny-by-default studio access passed.");
   if (process.env.HOOKSTRIDE_DASHBOARD_HTTP_ONLY !== "1") {
   browser = await chromium.launch({ executablePath: process.env.HOOKSTRIDE_CHROMIUM_EXECUTABLE || undefined });
+  await verifySandboxActions({ browser, origin, cookieValue: fixtureSession(secret, "whrctl_browser_fixture_test_actions") });
   const context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
   await context.addCookies([{ name: "hookstride_web_session", value: fixtureSession(secret, ownerToken), url: origin, httpOnly: true }]);
   const page = await context.newPage();
@@ -207,13 +209,13 @@ try {
     const actual = await page.evaluate(() => document.documentElement.scrollWidth);
     assert.ok(actual <= width + 1, `Dashboard overflows at ${width}px: ${actual}`);
   }
-  const menu = page.getByRole("button", { name: "Toggle workspace navigation" });
+  const menu = page.getByRole("button", { name: "Open navigation menu" });
   await menu.click();
   await expect(menu).toHaveAttribute("aria-expanded", "true");
   await nav.getByRole("link", { name: "Test Webhook Studio" }).waitFor();
   await nav.getByRole("link", { name: "Test Webhook Studio" }).focus();
   await page.keyboard.press("Escape");
-  assert.equal(await page.getByRole("button", { name: "Toggle workspace navigation" }).getAttribute("aria-expanded"), "false");
+  assert.equal(await page.getByRole("button", { name: "Open navigation menu" }).getAttribute("aria-expanded"), "false");
   await page.setViewportSize({ width: 1366, height: 768 });
   const liveChrome = await sharedChrome();
   await page.getByRole("region", { name: "Live Event Stream" }).getByRole("link", { name: new RegExp(event.event_type) }).click();
@@ -265,11 +267,19 @@ try {
   await nav.getByRole("link", { name: /Customer Portal/ }).click();
   await page.getByText("Customer portal sessions and subscription controls are not available in this deployment.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Send Customer Test Event" }).isEnabled(), false);
+  await nav.getByRole("link", { name: "Support & Docs", exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard\/help(?:\?|$)/);
+  await expect(nav).toBeVisible();
   const sandboxCalls = [];
+  const navigationCount = () => page.evaluate(() => performance.timeOrigin);
+  const modeSwitchDocument = await navigationCount();
   await page.getByRole("link", { name: "Open Test Mode", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "AI Troubleshooting & Support Tickets", exact: true })).toBeVisible();
+  await nav.getByRole("button", { name: "Overview", exact: true }).click();
   await page.getByRole("heading", { name: "Delivery Overview & Telemetry" }).waitFor();
   await expect(modeSwitch.getByText("Testing")).toHaveAttribute("aria-current", "page");
   assert.deepEqual(await sharedChrome(), liveChrome);
+  assert.equal(await navigationCount(), modeSwitchDocument, "Live → Test uses the same browser document");
   page.on("request", request => {
     if (new URL(request.url()).pathname.startsWith("/api/")) sandboxCalls.push(request.url());
   });
@@ -367,7 +377,7 @@ try {
   await page.getByRole("button", { name: "Save Test Connection" }).click();
   await expect(page.getByText(/fixture.durable/)).toBeVisible();
   await simulatePage(/^Analytics$/);
-  for (const name of ["7d", "30d", "24h"]) {
+  for (const name of ["7 days", "30 days", "1 day"]) {
     const range = page.getByRole("button", { name, exact: true });
     await range.click();
     await expect(range).toHaveAttribute("aria-pressed", "true");
@@ -439,8 +449,10 @@ try {
   await page.getByRole("button", { name: "Provision Project" }).click();
   await expect(projectPicker.locator("option:checked")).toHaveText("Saved sandbox project");
   assert.deepEqual(sandboxCalls, [], "Creating a Test Mode project never uses a live API");
+  const backToLiveDocument = await navigationCount();
   await modeSwitch.getByRole("link", { name: "Live dashboard", exact: true }).click();
   await expect(modeSwitch.getByText("Live dashboard")).toHaveAttribute("aria-current", "page");
+  assert.equal(await navigationCount(), backToLiveDocument, "Test → Live uses the same browser document");
   await modeSwitch.getByRole("link", { name: "Open Test Mode", exact: true }).click();
   await expect(projectPicker.locator("option:checked")).toHaveText("Saved sandbox project");
   await expect(projectPicker.getByRole("option", { name: "Checkout Core" })).toHaveCount(0);

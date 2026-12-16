@@ -7,7 +7,7 @@ export function SandboxProjects({ projects, activeProjectId, setActiveProjectId,
   return <div className="space-y-4">
     <DashboardProjectListHeader title={`Workspace Projects (${projects.length} / ${currentPlan.projectLimit})`}
       description="Each project has its own inbound sources, destinations and delivery history."
-      action={<button type="button" onClick={create} className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500">
+      action={<button type="button" onClick={create} className="hs-project-create-action">
         <Plus size={14} aria-hidden="true" /> New Project
       </button>} />
     {projects.length === 0 ? <DashboardNoProjects onCreate={create} /> : (
@@ -21,7 +21,7 @@ export function SandboxProjects({ projects, activeProjectId, setActiveProjectId,
               : <button type="button" onClick={() => setActiveProjectId(project.id)}
                   className="text-xs text-indigo-400 hover:text-indigo-300">Switch to project →</button>}
             <button type="button" onClick={() => onDeleteProject(project)} aria-label={`Delete ${project.name}`}
-              className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:border-rose-500/30 hover:bg-rose-500/15 hover:text-rose-300">
+              className="hs-project-card-delete">
               <Trash2 size={14} aria-hidden="true" />
             </button>
           </div>}

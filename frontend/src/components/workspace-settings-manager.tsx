@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
+import { DashboardWorkspaceProfile } from "@/components/dashboard-workspace-panels";
 import { SettingsDialog } from "@/components/settings-dialog";
 
 export function WorkspaceSettingsManager({id,name}:{id:string;name:string}) {
@@ -29,17 +30,15 @@ export function WorkspaceSettingsManager({id,name}:{id:string;name:string}) {
     } catch {toast.error("Workspace service unavailable.");}
     finally {setBusy(false);}
   }
-  return <>
-    <section className="workspace-card">
-      <h2>Workspace name</h2>
-      <form onSubmit={event=>void submit(event,"PATCH")}>
-        <label htmlFor="workspace-name">Organization name</label>
-        <input id="workspace-name" value={value} maxLength={120} required onChange={event=>setValue(event.target.value)} disabled={busy}/>
-        <button className="workspace-button" disabled={busy || !value.trim() || value.trim() === name}>Save changes</button>
-      </form>
-    </section>
-    <section className="workspace-card">
-      <h2>Delete workspace</h2>
+  return <DashboardWorkspaceProfile
+    name={value} onNameChange={setValue} onSave={event => void submit(event, "PATCH")}
+    disabled={busy || !value.trim() || value.trim() === name}
+    details={[
+      { caption: "Delivery Data Plane", value: "Unavailable" },
+      { caption: "Tenant Isolation", value: "Workspace-scoped projects" },
+      { caption: "Default Protection", value: "Managed per project" },
+    ]}
+    lifecycle={<details><summary>Delete workspace</summary>
       <p>All projects and members lose access. Future workspace renewals stop. Your Hookstride account stays active; retained billing and delivery records remain subject to retention policies.</p>
       <button type="button" className="workspace-button workspace-button-danger" disabled={busy} onClick={()=>{setConfirmation("");setOpen(true);}}>Delete workspace</button>
       {open && <SettingsDialog title="Delete workspace" busy={busy} onClose={()=>setOpen(false)}>
@@ -54,6 +53,6 @@ export function WorkspaceSettingsManager({id,name}:{id:string;name:string}) {
           </div>
         </form>
       </SettingsDialog>}
-    </section>
-  </>;
+    </details>}
+  />;
 }

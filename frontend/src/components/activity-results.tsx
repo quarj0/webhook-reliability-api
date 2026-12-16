@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { parseEventPage, readActivity } from "@/lib/activity-read";
+import { DashboardInspectorToolbar } from "@/components/dashboard-inspector-toolbar";
 import { DashboardInspectorViews } from "./dashboard-inspector-views";
 import { ActivityAttempts } from "./activity-attempts";
 import { inspectorTime } from "@/lib/inspector-display";
@@ -245,8 +246,27 @@ export function ActivityResults({
       aria-label="Delivery results"
       aria-busy={busy}
     >
-      <div className="inspector-view-row">
-        <DashboardInspectorViews current={view} onChange={setView} />
+      <DashboardInspectorViews current={view} onChange={setView} />
+      <DashboardInspectorToolbar primary={<>
+        <div className="hs-inspector-filter-slot">        <InspectorFilter
+          fields={fields}
+          filters={filters}
+          apply={(next) => void load(next, 1)}
+        />
+        </div>
+        <select aria-label="Search scope" value="indexed" disabled title="Exact field filters are available in search; payload and header search are unavailable.">
+          <option value="indexed">Scope: Indexed Log Fields</option>
+          <option value="payload">Scope: JSON Payload · Unavailable</option>
+          <option value="headers">Scope: Request Headers · Unavailable</option>
+          <option value="response">Scope: Receiver Response · Unavailable</option>
+        </select>
+        <div className="inspector-export">
+          {["json", "csv"].map(format => canExport && events && events.count > 0
+            ? <a key={format} href={exportLink(format as "json" | "csv")}>Export {format.toUpperCase()}</a>
+            : <button key={format} className="hs-inspector-export-disabled" type="button" disabled
+                title={canExport ? "No deliveries to export" : "Unavailable for your role"}>Export {format.toUpperCase()}</button>)}
+        </div>
+      </>} secondary={<>
         <nav
           className="inspector-status-filters"
           aria-label="Filter delivery status"
@@ -269,13 +289,12 @@ export function ActivityResults({
             </button>
           ))}
         </nav>
-      </div>
-      <div className="inspector-search-row">
-        <InspectorFilter
-          fields={fields}
-          filters={filters}
-          apply={(next) => void load(next, 1)}
-        />
+        <div className="hs-inspector-quick">
+          <span>Quick:</span>
+          {[["invoice.paid", "event_type"], ["429", "http_status"], ["503", "http_status"]].map(([value, key]) =>
+            <button type="button" key={value} disabled={busy} onClick={() => void load({ ...filters, [key]: value }, 1)}>{value}</button>)}
+          <button type="button" disabled title="Payload content search is unavailable in Live">NGN</button>
+        </div>
         <span
           className="workspace-muted inspector-result-count"
           aria-live="polite"
@@ -298,7 +317,8 @@ export function ActivityResults({
             <Play size={16} aria-hidden />
           )}
         </button>
-      </div>
+
+      </>} />
 
       {busy && (
         <p className="workspace-muted" role="status">
@@ -426,12 +446,6 @@ export function ActivityResults({
       )}
       <footer className="inspector-list-footer">
         <div className="inspector-export">
-          {canExport && events && events.count > 0 && (
-            <>
-              <a href={exportLink("csv")}>Export CSV</a>
-              <a href={exportLink("json")}>Export JSON</a>
-            </>
-          )}
           {canExport && events && events.count > 200 && (
             <small className="workspace-muted">
               Export limits are 200 events for JSON and 2,000 for CSV.

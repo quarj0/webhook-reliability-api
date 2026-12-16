@@ -402,6 +402,14 @@ export function DestinationManager({
                             className="destination-action"
                             aria-disabled={navigationLocked}
                             onClick={event => { if (navigationLocked) event.preventDefault(); }}
+                            href={dashboardRoot + "/" + item.id}
+                          >
+                            Details
+                          </Link>
+                          <Link
+                            className="destination-action"
+                            aria-disabled={navigationLocked}
+                            onClick={event => { if (navigationLocked) event.preventDefault(); }}
                             href={
                               "/dashboard/projects/" +
                               projectId +

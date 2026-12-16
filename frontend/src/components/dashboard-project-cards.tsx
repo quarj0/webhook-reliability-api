@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 export function DashboardProjectListHeader({ title, description, action, titleLevel = 2 }: {
@@ -18,7 +19,7 @@ export function DashboardProjectCard({ name, environment, identifier, context, a
   </div>;
   return <article className="hs-project-reference-card setup-step" data-selected={active || undefined}>
     <div className="hs-project-reference-card-head">
-      <div>{mainHref ? <a href={mainHref} className="block">{identity}{context}<span className="step-link">Open project →</span></a> : identity}{identifier}</div>
+      <div>{mainHref ? <Link href={mainHref} className="block">{identity}{context}<span className="step-link">Open project →</span></Link> : identity}{identifier}</div>
       {action}
     </div>
     <div className="hs-project-reference-stats">

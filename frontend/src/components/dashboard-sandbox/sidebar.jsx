@@ -1,5 +1,6 @@
 import { DashboardModeSwitch } from "../dashboard-frame";
 import { DashboardRailHeader, DashboardRailGroup, DashboardRailRow, DashboardRailNoProject, dashboardRailLink } from "../dashboard-rail";
+import { ThemeToggle } from "../theme-toggle";
 import { X } from "lucide-react";
 
 export function DashboardSidebar({
@@ -13,6 +14,7 @@ export function DashboardSidebar({
   onSelectNav,
   mobileOpen,
   onCloseMobile,
+  liveHref,
 }) {
   const activeProj = projects.find((p) => p.id === activeProjectId) || projects[0];
   const usagePct = Math.min(100, Math.round(((activeProj?.eventsThisPeriod ?? 0) / currentPlan.quotaLimit) * 100));
@@ -20,8 +22,9 @@ export function DashboardSidebar({
   const sidebarContent = (
     <aside className="hs-shared-rail w-64 h-full bg-[#0c0c0e] border-r border-zinc-800/90 flex flex-col justify-between overflow-hidden">
       <DashboardRailHeader
-        mode={<DashboardModeSwitch mode="test" />}
+        mode={<DashboardModeSwitch mode="test" href={liveHref} onSwitch={onCloseMobile} />}
         workspace={<button type="button" onClick={() => { onSelectNav("workspace"); onCloseMobile(); }}>{workspaceName}</button>}
+        settings={<ThemeToggle className="console-theme-toggle" />}
         close={<button type="button" onClick={onCloseMobile}
           className="lg:hidden p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-900"
           aria-label="Close navigation menu"><X size={16} /></button>}
@@ -35,7 +38,7 @@ export function DashboardSidebar({
             className="hs-rail-new-project"><DashboardRailNoProject /></button>
         )}
       />
-      <nav aria-label="Workspace navigation" className="hs-rail-navigation">
+      <nav aria-label="Workspace navigation" id="hs-test-navigation" className="hs-rail-navigation">
         {navSections.map((section) => (
           <DashboardRailGroup key={section.label} label={section.label}>
             {section.items.map((item) => {

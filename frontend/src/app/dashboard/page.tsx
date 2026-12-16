@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CreditCard, Plus } from "lucide-react";
+import { CreditCard, Plus, Trash2 } from "lucide-react";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
@@ -105,6 +105,8 @@ export default async function DashboardPage({ searchParams }: {
       parseProjectAllowance(member.project_allowance)?.remaining_project_slots !== 0,
   );
 
+  const selectedAllowance = parseProjectAllowance(selectedWorkspace?.project_allowance);
+  const projectHeading = selectedAllowance?.active_project_limit != null ? `Workspace Projects (${visibleProjects.length} / ${selectedAllowance.active_project_limit})` : "Workspace Projects";
   const empty = !loadError && !needsFirstWorkspace && visibleProjects.length === 0;
   const scopedUrl = selectedWorkspace
     ? "/dashboard?workspace=" + encodeURIComponent(selectedWorkspace.account_id) + "&"
@@ -129,10 +131,13 @@ export default async function DashboardPage({ searchParams }: {
       {!loadError && (
         <div className="setup-section">
           <DashboardProjectListHeader
-            title={selectedWorkspace?.account_name ?? "Projects"}
+            title={needsFirstWorkspace ? "Projects" : projectHeading}
             titleLevel={1}
             description={needsFirstWorkspace ? "Create a workspace to get started." : "Each project has its own inbound sources, destinations and delivery history."}
-            action={availableWorkspaces.length > 0 && <a className="workspace-button" href="#new-project"><Plus size={14} aria-hidden="true" /> Add project</a>}
+            action={availableWorkspaces.length > 0
+              ? <a className="hs-project-create-action" href="#new-project" aria-label="Add project"><Plus size={14} aria-hidden="true" /> New Project</a>
+              : !needsFirstWorkspace && <button className="hs-project-create-action" type="button" disabled
+                  title="Project creation is unavailable for this workspace or permission level"><Plus size={14} aria-hidden="true" /> New Project <small>Unavailable</small></button>}
           />
           {memberships.length > 1 && (
             <nav aria-labelledby="workspace-switcher-label" className="hs-workspace-switcher mb-4">
@@ -157,6 +162,7 @@ export default async function DashboardPage({ searchParams }: {
           {(selectedWorkspace || billingProject) && (
             <section className="hs-workspace-switcher mb-4" aria-labelledby="workspace-settings-label">
               <h2 id="workspace-settings-label">Workspace settings</h2>
+              {selectedWorkspace && <p className="workspace-muted">{selectedWorkspace.account_name}</p>}
               <div className="workspace-actions">
                 {selectedWorkspace && <Link href={"/dashboard/workspaces/" + selectedWorkspace.account_id + "/settings"}>Workspace settings</Link>}
                 {billingProject && <Link href={"/dashboard/projects/" + billingProject.id + "/billing"}>Billing and plan</Link>}
@@ -177,6 +183,9 @@ export default async function DashboardPage({ searchParams }: {
                 return <DashboardProjectCard key={project.id} name={project.name} environment={project.is_active ? "Live" : "Paused"}
                   mainHref={projectHref}
                   context={<p className="hs-project-card-context">Workspace: <strong>{project.account_name}</strong></p>}
+                  action={project.role === "owner" ? <Link href={projectHref + "/settings#delete-project-heading"}
+                    className="hs-project-card-delete" aria-label={"Delete " + project.name}><Trash2 size={14} aria-hidden="true" /></Link>
+                    : <button type="button" className="hs-project-card-delete" disabled title="Only a project owner can delete it" aria-label={"Delete " + project.name + " unavailable"}><Trash2 size={14} aria-hidden="true" /></button>}
                   identifier={<ProjectIdentifier id={project.id} name={project.name} className="mt-2"/>}
                   metadata={[
                     <><span>Workspace &amp; Access</span>{project.account_name} · {titleCase(project.role, "Member")}</>,

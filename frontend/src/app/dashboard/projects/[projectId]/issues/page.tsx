@@ -2,6 +2,8 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { isDeliveryID, parseEventPage } from "@/lib/activity-read";
+import { DashboardDlqTable } from "@/components/dashboard-dlq-table";
+import { RotateCcw } from "lucide-react";
 import { DashboardRecoverySummary, DashboardRecoveryBadge } from "@/components/dashboard-recovery-policy";
 import { readProjectRecovery } from "@/lib/project-recovery-read";
 import { IssueBulkReplay } from "@/components/issue-bulk-replay";
@@ -76,6 +78,9 @@ export default async function IssuesPage({ params, searchParams }: {
   const bulkAvailable = bulk?.included === true && bulk.available === true && Number.isInteger(bulk.max_batch) && bulk.max_batch > 0 && bulk.max_batch <= 100;
   const bulkGroups = visible.map(issue=>({id:issue.id,destination:issue.destination || "Unnamed destination",error:issue.error,events:events.filter(event=>event.endpoint===issue.endpoint && (event.last_error.trim().replace(/\s+/g," ") || "No error details recorded")===issue.error).map(event=>({id:event.id,event_type:event.event_type}))}));
   const issueURL = base + "/issues";
+  const issueEvents = events.filter(event => event.status === "failed" &&
+    (!search || (event.destination_name + " " + event.last_error).toLowerCase().includes(search.toLowerCase())));
+  const replayReason = bulk?.included === false ? "Unavailable on this plan" : "Unavailable";
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
@@ -91,8 +96,23 @@ export default async function IssuesPage({ params, searchParams }: {
       </header>
       {forbidden ? <p role="alert">You don’t have access to this delivery history.</p> :
         !issues || !page ? <section className="workspace-card"><p role="alert">Issues are temporarily unavailable.</p><Link href={issueURL}>Retry issues →</Link></section> : <>
-          <DashboardRecoverySummary state={recovery} action={<Link className="workspace-button workspace-button-alt"
-            href={base + "/destinations"}>Configure Policies</Link>} />
+          <DashboardRecoverySummary state={recovery} count={issueEvents.length} action={<div className="hs-dlq-policy-actions">
+            <Link className="hs-dlq-configure" href={base + "/destinations"}>Configure Policies</Link>
+            {canReplay && bulkAvailable && issueEvents.length > 0
+              ? <a className="hs-dlq-bulk" href="#issue-bulk-replay"><RotateCcw size={14} aria-hidden="true" /> Bulk Replay ({issueEvents.length})</a>
+              : <button type="button" className="hs-dlq-bulk" title={!canReplay || !bulkAvailable ? replayReason : "No failed deliveries"} disabled>
+                <RotateCcw size={14} aria-hidden="true" /> Bulk Replay ({issueEvents.length}){(!canReplay || !bulkAvailable) && <small>Unavailable</small>}
+              </button>}
+          </div>} />
+          <DashboardDlqTable empty="No failed deliveries match this view." rows={issueEvents.map(event => ({
+            id: event.id,
+            state: <span className="hs-recovery-badge">Failed / DLQ</span>,
+            event: <Link className="hs-dlq-event" href={base + "/events/" + event.id}><code>{event.id}</code><span>{event.event_type}</span></Link>,
+            destination: <><div>{event.destination_name || "Unnamed destination"}</div><DashboardRecoveryBadge state={recovery} destinationId={event.endpoint} /></>,
+            failure: event.last_error || "No error details recorded",
+            recovery: canReplay ? <ReplayButton projectId={projectId} eventId={event.id} label="Replay Now" className="hs-dlq-configure" />
+              : <button type="button" className="hs-dlq-configure" disabled title="Unavailable for your role">Replay Now · Unavailable</button>,
+          }))} />
           <div className={styles.summary}>
             <section className="workspace-card"><span>Failed deliveries</span><strong>{page.count.toLocaleString()}</strong></section>
             <section className="workspace-card"><span>Failure groups{partial ? " (sample)" : ""}</span><strong>{issues.length.toLocaleString()}</strong></section>
@@ -113,7 +133,7 @@ export default async function IssuesPage({ params, searchParams }: {
               {" "}Historical failures remain visible after a successful replay; this is not a live incident-resolution tracker.
             </p>
             {endpoint && <p>Filtered by destination. <Link href={issueURL}>Show all destinations</Link></p>}
-            {canReplay && visible.length > 0 && (bulkAvailable && bulk ? <IssueBulkReplay key={issueURL+"?"+new URLSearchParams({days:String(days),q:search,sort,endpoint})} projectId={projectId} groups={bulkGroups} limit={bulk.max_batch}/> : bulk?.included === false ? <p className="workspace-muted">Bulk replay is included with Flex and Team. Individual replay remains available.</p> : <p className="workspace-muted">Bulk replay is temporarily unavailable.</p>)}
+            {canReplay && visible.length > 0 && (bulkAvailable && bulk ? <div id="issue-bulk-replay"><IssueBulkReplay key={issueURL+"?"+new URLSearchParams({days:String(days),q:search,sort,endpoint})} projectId={projectId} groups={bulkGroups} limit={bulk.max_batch}/></div> : bulk?.included === false ? <p className="workspace-muted">Bulk replay is included with Flex and Team. Individual replay remains available.</p> : <p className="workspace-muted">Bulk replay is temporarily unavailable.</p>)}
             {visible.length === 0 ? <div className="empty-state"><h3>{issues.length ? "No matching issues" : "No issues in this period"}</h3><p>{issues.length ? "Try a different search." : "No terminal delivery failures were found. Pending deliveries and retries are tracked in Delivery logs."}</p></div> : <ul className={styles.list}>
               {visible.map(issue => {
                 const destinationFilter = new URLSearchParams(filter);

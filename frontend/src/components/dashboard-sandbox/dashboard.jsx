@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from "react";
-import { Activity, ChartNoAxesColumn, Trash2, Webhook, GitBranch, AlertTriangle, Key, Search, CheckCircle2, Send, X, UserCog, ExternalLink, Layers, CreditCard, Building2, FolderKanban, Bell, LifeBuoy, Radio, Terminal, Menu } from "lucide-react";
+import { Activity, ChartNoAxesColumn, Trash2, Webhook, GitBranch, AlertTriangle, Key, Search, CheckCircle2, X, UserCog, Layers, CreditCard, Building2, FolderKanban, Bell, LifeBuoy, Radio, Terminal } from "lucide-react";
 import { INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS, INITIAL_SOURCES, INITIAL_CONNECTIONS, INITIAL_ISSUES, INITIAL_EVENTS, PLAN_TIERS, INITIAL_TEAM, INITIAL_API_KEYS, INITIAL_BILLING_RECORDS } from "./fixtures";
 import { CustomerPortalUnavailable, DashboardNoProjects } from "../dashboard-reference-states";
-import { ThemeToggle } from "../theme-toggle";
+import { liveModeHref } from "../../lib/dashboard-mode-navigation";
+import { DashboardMenuButton, DashboardTopbarActions } from "../dashboard-topbar-controls";
 import { DashboardTopbar } from "../dashboard-frame";
 import { simulateSandboxAutoReplay } from "./sandbox-auto-replay";
 import { sandboxEventId, sandboxOutcomeSeries, sandboxHeadlineMetrics } from "./sandbox-telemetry";
@@ -72,7 +73,7 @@ function validSandboxState(value) {
     Number.isFinite(value.flexPurchasedBalance);
 }
 
-export default function DashboardSandbox({ storageScope }) {
+export default function DashboardSandbox({ storageScope, modeNavigation }) {
   const store = useMemo(
     () => createSandboxStore(storageScope, INITIAL_SANDBOX_STATE, validSandboxState),
     [storageScope]
@@ -81,10 +82,10 @@ export default function DashboardSandbox({ storageScope }) {
   if (!snapshot.ready) {
     return <main className="hs-sandbox-frame min-h-screen p-8 text-zinc-100" role="status">Loading Test Mode…</main>;
   }
-  return <SandboxDashboardContent store={store} snapshot={snapshot} />;
+  return <SandboxDashboardContent store={store} snapshot={snapshot} modeNavigation={modeNavigation} />;
 }
 
-function SandboxDashboardContent({ store, snapshot }) {
+function SandboxDashboardContent({ store, snapshot, modeNavigation }) {
   const {
     workspace, projects, activeProjectId, projectData: allProjectData, teamMembers,
     mfaEnabled, currentPlanId, billingRecords, flexPurchasedBalance,
@@ -102,7 +103,7 @@ function SandboxDashboardContent({ store, snapshot }) {
   const setMfaEnabled = (value) => setSandboxField('mfaEnabled', value);
   const setCurrentPlanId = (value) => setSandboxField('currentPlanId', value);
 
-  const [activeNav, setActiveNav] = useState('overview');
+  const [activeNav, setActiveNav] = useState(modeNavigation?.view ?? 'overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const isSandboxEnv = true;
@@ -429,29 +430,6 @@ function SandboxDashboardContent({ store, snapshot }) {
     });
     return counts;
   }, [sources]);
-
-  // Computed Transformation Preview
-  const transformedOutputPreview = useMemo(() => {
-    try {
-      const parsed = JSON.parse(transformInputJson);
-      if (transformEnvelopeMode === 'passthrough') {
-        return JSON.stringify(parsed, null, 2);
-      }
-      return JSON.stringify(
-        {
-          hookstride_schema: '2026-12',
-          topic: transformTopicRename || parsed.event || 'custom.event',
-          account_ref: parsed?.data?.customer || 'cus_unknown',
-          settled_minor_units: parsed?.data?.amount_paid ?? 0,
-          currency: (parsed?.data?.currency || 'usd').toUpperCase(),
-        },
-        null,
-        2
-      );
-    } catch {
-      return '// Invalid JSON input — fix syntax on the left to preview output';
-    }
-  }, [transformInputJson, transformEnvelopeMode, transformTopicRename]);
 
   // ============================================================================
   // ACTION HANDLERS
@@ -926,6 +904,7 @@ function SandboxDashboardContent({ store, snapshot }) {
         onSelectNav={setActiveNav}
         mobileOpen={mobileNavOpen}
         onCloseMobile={() => setMobileNavOpen(false)}
+        liveHref={liveModeHref(activeNav, modeNavigation)}
       />
 
       {/* ===================================================================== */}
@@ -933,27 +912,18 @@ function SandboxDashboardContent({ store, snapshot }) {
       {/* ===================================================================== */}
       <div className="flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-y-auto overscroll-contain">
         <DashboardTopbar
-          menu={<button type="button" onClick={() => setMobileNavOpen(true)}
-            className="hs-sandbox-menu lg:hidden rounded-lg border border-zinc-800 bg-[#111113] p-2"
-            aria-expanded={mobileNavOpen} aria-label="Open navigation menu"><Menu size={16} /></button>}
+          menu={<DashboardMenuButton open={mobileNavOpen} navigationId="hs-test-navigation" onOpen={() => setMobileNavOpen(!mobileNavOpen)} />}
           heading={<>
             <h1 className="hs-console-heading" title={pageTitles[activeNav]}>{pageTitles[activeNav]}</h1>
             <span className={"hs-console-project-slug" + (activeProject ? "" : " hs-no-project-slug")}>{activeProject?.slug ?? "no-project"}</span>
           </>}
-          actions={<>
-            <button type="button" className="hs-dashboard-log-search" onClick={() => setActiveNav('logs')}>
-              <Search size={14} aria-hidden="true" /><span>Search event logs</span>
-            </button>
-            <button type="button" className="hs-dashboard-test-action" aria-label="Send test event" onClick={() => setActiveNav('test-studio')}>
-              <Send size={14} aria-hidden="true" /><span>Send Test Event</span>
-            </button>
-            <button type="button" onClick={() => setActiveNav('account')} aria-label="Account Settings"
-              className="hs-console-account hidden items-center text-xs sm:inline-flex">
-              <UserCog size={14} aria-hidden="true" /><span>Demo account</span>
-            </button>
-            <ThemeToggle className="console-theme-toggle" />
-            <a className="hs-console-docs" href="/docs">API docs <ExternalLink size={13} aria-hidden="true" /></a>
-          </>}
+          actions={<DashboardTopbarActions
+            search={{ onClick: () => setActiveNav('logs') }}
+            test={{ onClick: () => setActiveNav('test-studio') }}
+            account={{ onClick: () => setActiveNav('account') }}
+            accountName="demo@example.test"
+            mobileMode={<DashboardMenuButton mode="test" open={mobileNavOpen} navigationId="hs-test-navigation" onOpen={() => setMobileNavOpen(!mobileNavOpen)} />}
+          />}
         />
 
         {/* Toast Notification */}
@@ -1139,7 +1109,6 @@ function SandboxDashboardContent({ store, snapshot }) {
               setTransformEnvelopeMode={setTransformEnvelopeMode}
               transformTopicRename={transformTopicRename}
               setTransformTopicRename={setTransformTopicRename}
-              transformedOutputPreview={transformedOutputPreview}
              />
           </>}
 
@@ -1195,6 +1164,7 @@ function SandboxDashboardContent({ store, snapshot }) {
           {/* 12. WORKSPACE & TEAM MANAGEMENT VIEW                              */}
           {/* ----------------------------------------------------------------- */}
           {activeNav === 'workspace' && <SandboxWorkspace
+              canInvite={["flex", "team"].includes(currentPlan.id)}
               workspace={workspace}
               setWorkspace={setWorkspace}
               workspaceNameInput={workspaceNameInput}
@@ -1235,7 +1205,8 @@ function SandboxDashboardContent({ store, snapshot }) {
           {/* ----------------------------------------------------------------- */}
           {/* 14. BILLING & QUOTA VIEW                                          */}
           {/* ----------------------------------------------------------------- */}
-          {activeNav === 'account' && <SandboxAccount mfaEnabled={mfaEnabled} setMfaEnabled={setMfaEnabled}
+          {activeNav === 'account' && <SandboxAccount accountProfile={snapshot.state.accountProfile}
+            setAccountProfile={(value) => setSandboxField('accountProfile', value)} mfaEnabled={mfaEnabled} setMfaEnabled={setMfaEnabled}
               controlTokens={snapshot.state.controlTokens ?? []}
               setControlTokens={(updater) => setSandboxField('controlTokens', (values = []) => updater(values))}
               triggerToast={triggerToast} />}

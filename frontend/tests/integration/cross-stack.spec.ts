@@ -253,7 +253,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  const menu = page.getByRole("button", { name: "Toggle workspace navigation" });
+  const menu = page.getByRole("button", { name: "Open navigation menu" });
   await expect(projectNavigation).toBeHidden();
   await menu.click();
   await expect(menu).toHaveAttribute("aria-expanded", "true");

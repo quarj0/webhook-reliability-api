@@ -4,6 +4,8 @@ import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { dashboardProfile } from "@/lib/dashboard-data";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
+import { DashboardWorkspaceGrid } from "@/components/dashboard-workspace-grid";
+import { DashboardWorkspaceInvite, DashboardWorkspaceProfile } from "@/components/dashboard-workspace-panels";
 import { WorkspaceSettingsManager } from "@/components/workspace-settings-manager";
 import { TeamManager } from "@/components/team-manager";
 import type { TeamResponse } from "@/lib/console-entities";
@@ -33,27 +35,37 @@ export default async function WorkspaceSettings({params,searchParams}:{params:Pr
     workspace = {id:member.account_id,name:member.account_name,role:member.role};
   } else return <p role="alert">Workspace settings are temporarily unavailable.</p>;
   const manageTeam = ["owner","admin"].includes(workspace.role);
-  const active = manageTeam && tab === "team" ? "team" : "general";
+  const active = tab === "team" ? "team" : "general";
   const team = manageTeam ? await boundedBackendRead<TeamResponse>(
     signal => djangoFetch(root+"team/", {signal}, token), result => result.json(),
   ) : null;
-  const roster = team?.ok && team.data && Array.isArray(team.data.members) && Array.isArray(team.data.invitations)
-    ? team.data : null;
+  if (team?.status === 401) redirect("/login");
+  const roster = team?.ok && team.data?.account?.id?.toLowerCase() === accountId.toLowerCase() && team.data.role === workspace.role &&
+    Array.isArray(team.data.members) && Array.isArray(team.data.invitations) ? team.data : null;
   const organization = workspace.role === "owner" && lifecycleAvailable
     ? <WorkspaceSettingsManager key={workspace.name} id={workspace.id} name={workspace.name}/>
-    : <section className="workspace-card"><h2>Organization Profile</h2><p>{workspace.name}</p>
-        <p>Your role: {workspace.role}</p>
-        {workspace.role === "owner" && !lifecycleAvailable && <p role="status">Workspace editing and deletion are temporarily unavailable.</p>}
-      </section>;
+    : <DashboardWorkspaceProfile name={workspace.name} details={[
+        { caption: "Delivery Data Plane", value: "Unavailable" },
+        { caption: "Tenant Isolation", value: "Workspace-scoped projects" },
+        { caption: "Default Protection", value: "Managed per project" },
+      ]} message={workspace.role === "owner"
+        ? "Workspace editing and deletion are temporarily unavailable."
+        : "Only the workspace owner can change the workspace name."}
+      lifecycle={<p><button type="button" disabled>Delete workspace</button> · Unavailable</p>}
+    />;
+  const unavailable = <DashboardWorkspaceInvite unavailable={manageTeam
+    ? "Team management is temporarily unavailable."
+    : "Only workspace owners and admins can manage team invitations."} />;
   const href = (section:string) => "/dashboard/workspaces/"+accountId+"/settings?tab="+section+(project?"&project="+encodeURIComponent(project):"");
   return <div className="workspace-main">
     <header className="workspace-heading"><div><h1>Workspace settings</h1><p>{workspace.name}</p></div></header>
     <DashboardRouteTabs label="Workspace settings tabs" active={active} items={dashboardWorkspaceTabs
-      .filter(tab => tab.id !== "team" || manageTeam).map(tab => ({ ...tab, href: href(tab.id) }))} />
+      .map(tab => ({ ...tab, href: href(tab.id) }))} />
 
-    {active === "team"
-      ? roster ? <TeamManager initial={roster} /> : <p role="alert">Team management is unavailable.</p>
-      : roster ? <TeamManager initial={roster} organization={<div className="workspace-panels">{organization}</div>} /> : organization}
+    {roster
+      ? <TeamManager key={accountId + ":" + active} initial={roster} organization={active === "general" ? organization : undefined} />
+      : active === "team" ? unavailable : <DashboardWorkspaceGrid profile={organization} invitation={unavailable} />}
+
 
   </div>;
 }

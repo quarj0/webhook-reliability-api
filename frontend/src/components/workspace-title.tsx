@@ -1,7 +1,6 @@
 "use client";
 
-import Link from "next/link";
-import { ChevronRight, Search, Send } from "lucide-react";
+import { DashboardTopbarActions, LiveDashboardMenuButton } from "@/components/dashboard-topbar-controls";
 import { usePathname, useSearchParams } from "next/navigation";
 import { emptyDashboardSection, unscopedDashboardSections } from "@/lib/dashboard-sections";
 import type { Project } from "@/lib/types";
@@ -19,7 +18,8 @@ function useWorkspaceContext(projects: Project[]) {
   const id = match?.[1] ?? query.get("project");
   const project = id
     ? projects.find((item) => item.id.toLowerCase() === id.toLowerCase())
-    : undefined;
+    : (projects.filter(item => !query.get("workspace") || item.account_id === query.get("workspace")).length === 1
+      ? projects.find(item => !query.get("workspace") || item.account_id === query.get("workspace")) : undefined);
   return { pathname, match, project };
 }
 
@@ -27,7 +27,7 @@ export function WorkspaceTitle({ projects, inventoryAvailable = true }: { projec
   const { pathname, match, project } = useWorkspaceContext(projects);
   const query = useSearchParams();
   const workspaceId = query.get("workspace");
-  const noProject = pathname === "/dashboard" && inventoryAvailable &&
+  const noProject = inventoryAvailable &&
     !projects.some(item => !workspaceId || item.account_id === workspaceId);
   const section = emptyDashboardSection(query.get("section"));
   const title = match
@@ -35,47 +35,33 @@ export function WorkspaceTitle({ projects, inventoryAvailable = true }: { projec
     : pathname.includes("/workspaces/") ? "Workspace Settings & Collaborators"
       : pathname.startsWith("/dashboard/account") ? "Account Settings"
       : pathname.startsWith("/dashboard/security") ? "Platform Security"
-      : pathname.startsWith("/dashboard/support") ? "Support & Docs"
-      : noProject && query.get("view") !== "projects" ? unscopedDashboardSections[section ?? "overview"]
+      : pathname.startsWith("/dashboard/help") ? "AI Troubleshooting & Support Tickets"
+      : pathname.startsWith("/dashboard/support") ? "Support inbox"
+      : pathname === "/dashboard" && noProject && query.get("view") !== "projects" ? unscopedDashboardSections[section ?? "overview"]
       : "Project Management & Provisioning";
 
   return (
     <>
       <strong className="hs-console-heading" title={title}>{title}</strong>
       {noProject && <span className="hs-console-project-slug hs-no-project-slug">no-project</span>}
-      {project && (
-        <Link className="hs-console-project-slug"
-          href={"/dashboard?workspace=" + encodeURIComponent(project.account_id)}
-          title={project.account_name}
-        >
-          {project.slug}
-          <ChevronRight size={11} aria-hidden="true" />
-        </Link>
-      )}
+      {project && <span className="hs-console-project-slug" title={project.account_name}>{project.slug}</span>}
     </>
   );
 }
 
-export function DashboardQuickActions({ projects, inventoryAvailable = true }: { projects: Project[]; inventoryAvailable?: boolean }) {
+export function DashboardQuickActions({ projects, inventoryAvailable = true, email }: { projects: Project[]; inventoryAvailable?: boolean; email: string }) {
   const { project, pathname } = useWorkspaceContext(projects);
   const query = useSearchParams();
-  const workspaceId = query.get("workspace");
-  const empty = inventoryAvailable && pathname === "/dashboard" &&
-    !projects.some(item => !workspaceId || item.account_id === workspaceId);
-  if (!project?.is_active && !empty) return null;
+  const workspaceId = query.get("workspace") ?? pathname.match(/^\/dashboard\/workspaces\/([^/]+)/)?.[1];
+  const empty = inventoryAvailable && !projects.some(item => !workspaceId || item.account_id === workspaceId);
   const base = project ? "/dashboard/projects/" + project.id : "";
   const scope = workspaceId ? "/dashboard?workspace=" + encodeURIComponent(workspaceId) + "&" : "/dashboard?";
-  const canTest = empty || ["developer", "admin", "owner"].includes(project?.role ?? "");
-  return (
-    <>
-      <Link className="hs-dashboard-log-search" href={empty ? scope + "section=events" : base + "/events"}>
-        <Search size={14} aria-hidden="true" /> <span>Search event logs</span>
-      </Link>
-      {canTest && (
-        <Link className="hs-dashboard-test-action" href={empty ? scope + "section=test-studio" : base + "/test-studio"} aria-label="Send test event">
-          <Send size={14} aria-hidden="true" /> <span>Send Test Event</span>
-        </Link>
-      )}
-    </>
-  );
+  const canTest = empty || Boolean(project?.is_active && ["developer", "admin", "owner"].includes(project.role ?? ""));
+  return <DashboardTopbarActions
+    search={empty ? { href: scope + "section=events" } : project?.is_active ? { href: base + "/events" } : {}}
+    test={canTest ? { href: empty ? scope + "section=test-studio" : base + "/test-studio" } : {}}
+    account={{ href: "/dashboard/account" + (project ? "?project=" + encodeURIComponent(project.id) : "") }}
+    accountName={email}
+    mobileMode={<LiveDashboardMenuButton mode="live" />}
+  />;
 }

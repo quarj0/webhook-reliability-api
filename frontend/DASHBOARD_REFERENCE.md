@@ -106,3 +106,33 @@ using only recorded mock outcomes. A successful simulated Studio delivery can al
 failures for that same destination. Automatic attempts are appended to the
 original delivery; they do not receive another ID, use credits, call an API,
 or contact a receiver. Manual replay is separate.
+
+## Test-first redesign verification
+
+Jerome’s updated prototype is the visual source of truth. Browsing the dev
+site before these changes showed all 17 Test sections, a public Support &
+Docs jump in Live, two different headers, and distinct workspace, analytics,
+delivery-detail and operations layouts. Live was checked both before project
+creation and using a dedicated dev QA project. No real sends, paid checkouts,
+account deletions, or third-party notifications are part of the audit.
+
+| Area | Shared design and permitted difference |
+| --- | --- |
+| Header, rail, environment switch | One mobile/desktop top bar and action positioning; soft navigation opens the corresponding section. Test never prefetches Live. Real project authorization still runs only on an explicit Live navigation. |
+| Overview, Analytics | Reference chart and telemetry panels. Live API reads and reporting windows remain real; Test uses saved simulations. Live timing is never inferred from fixture numbers. |
+| Delivery Inspector and DLQ | Shared inspector toolbar, drawer tabs, queue table and recovery overview. Live retains paging, advanced server filters and group inspection. Payload/header/response search scopes are unavailable unless supported. |
+| Sources and Destinations | Reference inventory controls and detail panels; shared destination General/Delivery/Health navigation. Existing credentials and routing/API enforcement remain intact. Unimplemented source updates are visible but disabled in Live. |
+| Test Webhook Studio | Both review a signed test before dispatch; the Test receiver status is simulated. A real dispatch needs an independently authorized QA destination. |
+| Routing & Transforms | Same local transform preview. Actual saved route conditions and transformations still use the existing Live API. The editor preview does not write configuration. |
+| Alerts & Issues and Customer Portal | Reference channel cards, issue rows and activity styling; operational writes use existing permissions. Customer Portal renders Unavailable in both modes. |
+| Support & Docs | Dashboard route and two-panel layout; public documentation is an explicit link. Test diagnostics and tickets are local simulations. |
+| Projects, Workspace & Team | Shared project cards and workspace profile, invitations, member and pending-invite sections. Live roles/quotas use verified data; Test changes are local. |
+| Settings, Account, Billing | Shared tabs, account profile layout, allowance and payment history panels. Live-only confirmation and permission details remain. Checkout and real security workflows are not simulated as if they executed. |
+
+Run `node tests/dashboard-reference/check.mjs` for the shell and simulator
+sweep. The loopback fixture exercises navigation, tabs, test events, replay,
+project and receiver configuration, routing preview, alerts, account controls,
+support and billing with a signed isolated session. It also checks the absence
+of app API requests from Test actions. Separate workspace and account/billing
+fixtures cover paired layouts and authorization. This evidence does not claim
+an authenticated deployment of these changes or identical production data.

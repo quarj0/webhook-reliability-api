@@ -4,6 +4,10 @@ import toast from "react-hot-toast";
 
 import { FormEvent, useRef, useState, type ReactNode } from "react";
 import { DashboardWorkspaceGrid } from "@/components/dashboard-workspace-grid";
+import {
+  DashboardWorkspaceInvite, DashboardWorkspaceRoster, DashboardWorkspaceInvitations,
+  workspaceAssignableRoles,
+} from "@/components/dashboard-workspace-panels";
 import { pastedVerification } from "@/lib/pasted-verification";
 import type {
   TeamInvitation,
@@ -11,12 +15,6 @@ import type {
   TeamResponse,
 } from "@/lib/console-entities";
 
-const roles = [
-  ["viewer", "Viewer — read only"],
-  ["contributor", "Contributor — test events"],
-  ["developer", "Developer — manage integrations"],
-  ["admin", "Admin — manage team"],
-] as const;
 const nameOf = (role: string) => role.charAt(0).toUpperCase() + role.slice(1);
 
 export function TeamManager({ initial, organization }: { initial: TeamResponse; organization?: ReactNode }) {
@@ -37,7 +35,7 @@ export function TeamManager({ initial, organization }: { initial: TeamResponse; 
   const transferSubmitting = useRef(false);
   const canInvite = initial.can_invite !== false;
   const root = "/api/control/workspaces/" + initial.account.id;
-  const choices = roles.filter(
+  const choices = workspaceAssignableRoles.filter(
     ([value]) => value !== "admin" || initial.role === "owner",
   );
 
@@ -186,111 +184,27 @@ export function TeamManager({ initial, organization }: { initial: TeamResponse; 
     }
   }
 
-  const invitePanel = canInvite ? (
-        <section className="workspace-card" aria-labelledby="invite-heading">
-          <div className="workspace-card-head">
-            <div>
-              <h2 id="invite-heading">Invite a teammate</h2>
-              <p>Each person receives an invitation to their email address.</p>
-            </div>
-            <span className="workspace-badge">Secure invitation</span>
-          </div>
-          <form onSubmit={invite}>
-            <div className="workspace-form-grid">
-              <label className="workspace-field">
-                <span>Email address</span>
-                <input
-                  name="email"
-                  type="email"
-                  maxLength={150}
-                  autoComplete="email"
-                  placeholder="teammate@company.com"
-                  required
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                />
-              </label>
-              <label className="workspace-field">
-                <span>Workspace role</span>
-                <select
-                  name="role"
-                  required
-                  value={role}
-                  onChange={(event) => setRole(event.target.value)}
-                >
-                  {choices.map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="workspace-actions">
-              <button
-                className="workspace-button"
-                disabled={busy}
-                type="submit"
-              >
-                {busy ? "Sending…" : "Send invitation →"}
-              </button>
-              <span className="workspace-muted">
-                Invitations expire automatically.
-              </span>
-            </div>
-          </form>
-        </section>
-      ) : (
-        <section className="workspace-card">
-          <h2>Team invitations</h2>
-          <p>Team and Flex workspaces can invite new members.</p>
-        </section>
-      );
+  const invitePanel = <DashboardWorkspaceInvite
+    email={email} role={role} roles={choices} busy={busy}
+    unavailable={canInvite ? undefined : "Team invitations are unavailable on this plan. Team and Flex support invitations."}
+    onEmailChange={setEmail} onRoleChange={setRole} onInvite={invite}
+  />;
   return (
     <div className="workspace-panels">
       {organization ? <DashboardWorkspaceGrid profile={organization} invitation={invitePanel} /> : invitePanel}
-      <section className="workspace-card" aria-labelledby="member-heading">
-        <div className="workspace-card-head">
-          <div>
-            <h2 id="member-heading">Members</h2>
-            <p>Role changes take effect immediately.</p>
-          </div>
-        </div>
-        <div className="workspace-scroll">
-          <table className="workspace-table">
-            <thead>
-              <tr>
-                <th scope="col">Member</th>
-                <th scope="col">Current role</th>
-                <th scope="col">Manage access</th>
-              </tr>
-            </thead>
-            <tbody>
-              {members.map((member) => (
-                <tr key={member.id}>
-                  <td>
-                    <strong>{member.email}</strong>
-                  </td>
-                  <td>
-                    <span className="workspace-badge">
-                      {nameOf(member.role)}
-                    </span>
-                  </td>
-                  <td>
-                    {member.role === "owner" ? (
+      <DashboardWorkspaceRoster members={members.map(member => ({
+        id: member.id, email: member.email, role: nameOf(member.role), access: "All projects",
+        mfa: <span title="The workspace team API does not expose member MFA status.">Unavailable</span>,
+        status: "Member",
+        actions: member.role === "owner" ? (
                       <span className="workspace-muted">Workspace owner</span>
                     ) : member.role === "admin" && initial.role !== "owner" ? (
                       <span className="workspace-muted">
                         Owner manages administrators
                       </span>
                     ) : (
-                      <div className="workspace-actions workspace-row-actions">
-                        <label
-                          className="sr-only"
-                          htmlFor={"role-" + member.id}
-                        >
-                          Role
-                        </label>
+                      <div className="workspace-actions workspace-row-actions" data-workspace-actions="">
+                        <label className="sr-only" htmlFor={"role-" + member.id}>Role for {member.email}</label>
                         <select
                           id={"role-" + member.id}
                           disabled={busy}
@@ -326,22 +240,11 @@ export function TeamManager({ initial, organization }: { initial: TeamResponse; 
                           disabled={busy}
                           onClick={() => void changeMember(member, "remove")}
                         >
-                          Remove
+                          Remove member
                         </button>
                       </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {members.length === 0 && (
-                <tr>
-                  <td colSpan={3}>No members yet.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+                    ),
+      }))} />
       {initial.role === "owner" &&
         members.some((member) => member.role !== "owner") && (
           <section
@@ -421,67 +324,18 @@ export function TeamManager({ initial, organization }: { initial: TeamResponse; 
             </form>
           </section>
         )}
-      <section className="workspace-card" aria-labelledby="invitations-heading">
-        <div className="workspace-card-head">
-          <div>
-            <h2 id="invitations-heading">Pending invitations</h2>
-            <p>Invitations that haven&apos;t been accepted yet.</p>
-          </div>
-        </div>
-        {invitations.length ? (
-          <div className="workspace-scroll">
-            <table className="workspace-table">
-              <thead>
-                <tr>
-                  <th scope="col">Invitee</th>
-                  <th scope="col">Role</th>
-                  <th scope="col">Expires</th>
-                  <th scope="col">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {invitations.map((invite) => (
-                  <tr key={invite.id}>
-                    <td>{invite.email}</td>
-                    <td>{nameOf(invite.role)}</td>
-                    <td>
-                      {new Date(invite.expires_at).toLocaleDateString("en-GB", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })}
-                    </td>
-                    <td>
-                      <button
-                        className="workspace-button workspace-button-alt"
-                        disabled={busy}
-                        type="button"
-                        onClick={() => void revoke(invite.id)}
-                      >
-                        Revoke invite
-                      </button>
-                      {canInvite && (
-                        <button
-                          className="workspace-button workspace-button-alt"
-                          disabled={busy}
-                          type="button"
-                          onClick={() => void resend(invite)}
-                        >
-                          Resend
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="workspace-empty">
-            No pending invitations. Your next teammate will appear here.
-          </div>
-        )}
-      </section>
+      <DashboardWorkspaceInvitations invitations={invitations.map(invite => ({
+        id: invite.id, email: invite.email, role: nameOf(invite.role),
+        expires: new Date(invite.expires_at).toLocaleDateString("en-GB", {
+          day: "numeric", month: "short", year: "numeric",
+        }),
+        actions: <div className="workspace-actions workspace-row-actions" data-workspace-actions="">
+          <button className="workspace-button workspace-button-alt" type="button" disabled={busy}
+            onClick={() => void revoke(invite.id)}>Revoke invite</button>
+          {canInvite && <button className="workspace-button workspace-button-alt" type="button" disabled={busy}
+            onClick={() => void resend(invite)}>Resend</button>}
+        </div>,
+      }))} />
     </div>
   );
 }

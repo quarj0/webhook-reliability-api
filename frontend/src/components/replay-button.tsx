@@ -10,9 +10,13 @@ import { useRef, useState } from "react";
 export function ReplayButton({
   projectId,
   eventId,
+  label = "Replay event",
+  className = "btn",
 }: {
   projectId: string;
   eventId: string;
+  label?: string;
+  className?: string;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -58,8 +62,8 @@ export function ReplayButton({
   }
   return (
     <div>
-      <button disabled={busy || unconfirmed} onClick={() => void replay()} className="btn">
-        {busy ? "Replaying…" : unconfirmed ? "Replay unconfirmed" : "Replay event"}
+      <button disabled={busy || unconfirmed} onClick={() => void replay()} className={className}>
+        {busy ? "Replaying…" : unconfirmed ? "Replay unconfirmed" : label}
       </button>
     </div>
   );

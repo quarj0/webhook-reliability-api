@@ -2,6 +2,7 @@
 
 import toast from "react-hot-toast";
 import { Info } from "lucide-react";
+import { DashboardBillingHistory } from "@/components/dashboard-billing-history";
 import { DashboardBillingTabs, type DashboardBillingTab } from "@/components/dashboard-billing-tabs";
 import { UsdSandboxCheckout, useUsdCheckout } from "@/components/usd-sandbox-checkout";
 import {
@@ -163,27 +164,28 @@ function BillingManagerContent({
     (allowance.allowance_window === "calendar_month" ||
       (!allowance.allowance_window && allowance.effective_plan === "free"));
   const [clock, setClock] = useState<{ now: number; monthEnd: number } | null>(null);
+  const monthBoundary = useRef<number | null>(null);
   useEffect(() => {
     if (!calendarAllowance && !prepaid) return;
     const update = () => {
       const now = Date.now();
-      setClock(previous => ({ now, monthEnd: previous?.monthEnd ?? nextUtcMonth(now) }));
+      const previousBoundary = monthBoundary.current;
+      const monthEnd = nextUtcMonth(now);
+      monthBoundary.current = monthEnd;
+      setClock({ now, monthEnd });
+      // A countdown never grants units. Re-read the authoritative balance once
+      // when a visible/tab timer observes a calendar rollover.
+      if (calendarAllowance && previousBoundary !== null && now >= previousBoundary) router.refresh();
     };
-    update();
+    const first = window.setTimeout(update, 0);
     const interval = window.setInterval(update, 15_000);
     document.addEventListener("visibilitychange", update);
     return () => {
+      window.clearTimeout(first);
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", update);
     };
-  }, [calendarAllowance, prepaid]);
-  // A countdown never grants units. At a calendar boundary, refresh the
-  // authoritative balance once rather than displaying a fabricated reset.
-  useEffect(() => {
-    if (!calendarAllowance || !clock || clock.now < clock.monthEnd) return;
-    router.refresh();
-    setClock(previous => previous && ({ ...previous, monthEnd: nextUtcMonth(previous.now) }));
-  }, [calendarAllowance, clock, router]);
+  }, [calendarAllowance, prepaid, router]);
 
   async function act(endpoint: string, data: Record<string, string | boolean | number>) {
     const response = await fetch(base + endpoint, {
@@ -768,68 +770,22 @@ function BillingManagerContent({
           </div>
         </section>
       )}
-      <section hidden={billingTab !== "history"} className="workspace-card" aria-labelledby="history-heading">
-        <div className="workspace-card-head">
-          <div>
-            <h2 id="history-heading">Payment history</h2>
-            <p>
-              Payment attempts for{" "}
-              <strong>{projectLabel || "this project"}</strong>.
-            </p>
-            {hasConvertedPayments && (
-              <p>Converted amounts use current rates. Select GHS to see the original amounts.</p>
-            )}
-          </div>
-        </div>
-        {initial.records.length ? (
-          <div className="workspace-scroll billing-history-scroll">
-            <table className="workspace-table billing-history-table">
-              <thead>
-                <tr>
-                  <th scope="col">Date</th>
-                  <th scope="col">Reference</th>
-                  <th scope="col">Plan</th>
-                  <th scope="col">Amount</th>
-                  <th scope="col">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paymentHistory.map(({ record: item, display }) => (
-                  <tr key={item.reference}>
-                    <td data-label="Date">
-                      {new Date(item.created_at).toLocaleDateString("en-GB", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })}
-                    </td>
-                    <td data-label="Reference">
-                      <code>{item.reference}</code>
-                    </td>
-                    <td data-label="Plan">{title(item.plan_code)}</td>
-                    <td data-label="Amount">
-                      {display.label}
-                    </td>
-                    <td data-label="Status">
-                      <span
-                        className={
-                          "billing-status billing-status-" + item.status
-                        }
-                      >
-                        {paymentStatusLabel(item.status)}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="workspace-empty">
-            No payments recorded for this project.
-          </div>
-        )}
-      </section>
+      <DashboardBillingHistory
+        hidden={billingTab !== "history"}
+        description={<>Payment attempts for <strong>{projectLabel || "this project"}</strong>.</>}
+        note={hasConvertedPayments ? "Converted amounts use current rates. Select GHS to see the original amounts." : undefined}
+        empty="No payments recorded for this project."
+        rows={paymentHistory.map(({ record: item, display }) => ({
+          id: item.reference,
+          reference: item.reference,
+          date: new Date(item.created_at).toLocaleDateString("en-GB", {
+            day: "numeric", month: "short", year: "numeric",
+          }),
+          description: title(item.plan_code),
+          amount: display.label,
+          status: <span className={"billing-status billing-status-" + item.status}>{paymentStatusLabel(item.status)}</span>,
+        }))}
+      />
     </div>
   );
 }

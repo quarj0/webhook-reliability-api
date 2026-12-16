@@ -1,2 +1,2 @@
 import type { ReactElement } from "react";
-export default function DashboardSandbox(props: { storageScope: string }): ReactElement;
+export default function DashboardSandbox(props: { storageScope: string; modeNavigation?: { view: string; project: string; workspace: string } }): ReactElement;

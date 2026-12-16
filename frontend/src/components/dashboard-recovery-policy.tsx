@@ -8,12 +8,12 @@ export function DashboardRecoveryBadge({ state, destinationId, active }: {
   return <span className="hs-recovery-badge" data-on={status === "Auto-Replay ON"}>{status}</span>;
 }
 
-export function DashboardRecoverySummary({ state, action }: { state: RecoverySettings | null; action?: ReactNode }) {
+export function DashboardRecoverySummary({ state, action, count }: { state: RecoverySettings | null; action?: ReactNode; count?: number }) {
   const total = state?.destinations.length ?? 0;
   const active = state?.included && state.available ? state.destinations.filter(item => item.active && item.effective).length : 0;
   return <section className="hs-recovery-policy-bar" aria-label="Automatic replay summary">
     <div>
-      <h2>Dead Letter Queue &amp; Outage Recovery</h2>
+      <h2>Dead Letter Queue &amp; Outage Recovery{count !== undefined ? ` (${count})` : ""}</h2>
       {state?.included && state.available
         ? <p><span className="hs-recovery-badge" data-on={active > 0}>Auto-Replay Active on {active}/{total} Destinations</span></p>
         : <p><span className="hs-recovery-badge">{state && !state.included ? "Manual Only" : "Auto-Replay Unavailable"}</span></p>}

@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch } from "@/lib/backend";
-import { DeliveryTrendChart } from "@/components/delivery-trend";
+import { DashboardAnalytics, dashboardAnalyticsBuckets } from "@/components/dashboard-analytics";
 import { DeliveryTiming } from "@/components/delivery-timing";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
@@ -81,37 +81,26 @@ export default async function AnalyticsPage({
           Delivery logs
         </Link>
       </header>
-      <div className="workspace-panels">
-        <section
-          className="workspace-card"
-          aria-labelledby="analytics-performance"
-        >
+      <DashboardAnalytics
+        buckets={dashboardAnalyticsBuckets(metrics?.trend)}
+        totals={metrics?.events ?? null}
+        range={windowDays === "1" ? "24h" : windowDays === "30" ? "30d" : "7d"}
+        rangeBase={analyticsPath}
+        canUseExtendedWindow={canUseExtendedWindow}
+        inspectorHref={projectPath + "/events"}
+        description="Delivery outcomes grouped by acceptance time (UTC)."
+        timing={<DeliveryTiming metrics={metrics} />}
+        supplemental={<div className="workspace-panels">
+        <section className="workspace-card" aria-labelledby="analytics-performance">
           <div className="workspace-card-head">
             <div>
               <h2 id="analytics-performance">Delivery performance</h2>
               <p className="workspace-muted">Reporting windows use UTC.</p>
               {!canUseExtendedWindow && <p className="workspace-muted">Team includes 30-day analytics.</p>}
             </div>
-            <nav aria-label="Reporting window" className="workspace-actions">
-              {reportingWindows.filter(value => canUseExtendedWindow || value !== "30").map((value) => (
-                <Link
-                  key={value}
-                  href={analyticsPath + "?days=" + value}
-                  className={
-                    windowDays === value
-                      ? "workspace-button"
-                      : "workspace-button workspace-button-alt"
-                  }
-                  aria-current={windowDays === value ? "page" : undefined}
-                >
-                  {value === "1" ? "1 day" : value + " days"}
-                </Link>
-              ))}
-            </nav>
           </div>
           {metrics ? (
             <>
-              <DeliveryTrendChart trend={metrics.trend} />
               <div className="stats-row analytics-stats">
                 {[
                   ["Accepted", metrics.events.total.toLocaleString()],
@@ -185,8 +174,8 @@ export default async function AnalyticsPage({
           )}
         </section>
 
-        <DeliveryTiming metrics={metrics} />
-      </div>
+        </div>}
+      />
     </div>
   );
 }
