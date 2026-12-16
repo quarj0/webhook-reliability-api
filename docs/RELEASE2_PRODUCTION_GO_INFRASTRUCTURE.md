@@ -10,10 +10,10 @@ The production API and all Django workers remain unchanged during preparation.
   digests. The separate Go receipt is published only by a successful exact main
   push using the existing private R2 release transport. The trusted read-only
   verifier accepts it only with matching successful job evidence and checksum:
-  `python scripts/ops/verify_production_candidate.py RUN_ID --kind go`.
-  Use the returned `images.go` and `images.go_egress` as the two Go image
-  references, alongside the independently verified Django receipt for the same
-  revision and attempt. Never build a runtime image on the deployment host.
+  `python scripts/ops/verify_production_candidate.py RUN_ID --kind runtime`.
+  The unified verifier requires Django, Go and Go egress receipts from the same
+  successful CI attempt and rechecks main after reading both receipts. Use
+  `images.django`, `images.go` and `images.go_egress` as the image references. Never build a runtime image on the deployment host.
   The image rehearsal proves schema initialization on disposable PostgreSQL,
   required database configuration and Squid configuration parsing, not full
   production topology or commissioning. Verify the actual deployed restricted
@@ -95,3 +95,21 @@ recovery exercise in a disposable environment. No manual configuration or
 new release-specific scripts between the two merges. Until those checks have
 passed, report the architecture as incomplete. A test with simulated services
 does not replace the live repeat-deployment evidence.
+
+
+### Forward migration implementation
+
+The reusable `production_expand_schema` management command accepts only atomic
+forward additions of nullable, unconstrained scalar columns without defaults.
+The read-only invocation reports an exact pending migration plan. Application
+requires its fingerprint, the expected database, the same plan under a
+PostgreSQL transaction advisory lock, and bounded DDL timeouts. It refuses
+arbitrary Python/SQL, destructive operations, data rewrites and other changes.
+The hosted PostgreSQL rehearsal applies a generated nullable-column fixture,
+checks that the column is present and rejects stale plans and wrong databases.
+
+The command is not yet called by the installed rollout timer. Before enabling
+automatic migration, the controller must bind the operation to authenticated
+candidate image evidence, verify the serving runtime remains compatible, and
+retain additive schema changes during an application rollback. Never use a
+destructive reverse migration as automated recovery.
