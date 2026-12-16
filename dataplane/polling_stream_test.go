@@ -123,6 +123,32 @@ func TestPollingStreamFoundation(t *testing.T) {
 	reject(ack, "HSP02", tenant.project, destination, consumer, 1)
 	checkRead(consumer, 1)
 	checkRead(consumer, 1) // Unacknowledged events remain available.
+	// Synthetic digests, not usable API tokens. Each grant is independently
+	// bound to this consumer and expires or revokes without touching offsets.
+	readDigest, ackDigest := make([]byte, 32), make([]byte, 32)
+	readDigest[0], ackDigest[0] = 1, 2
+	exec(`INSERT INTO hookstride_data.polling_credentials
+		(digest,project_id,destination_id,consumer_id,can_read,can_ack,expires_at)
+		VALUES($1,$3::uuid,$4::uuid,$5::uuid,true,false,now()+interval '1 hour'),
+		      ($2,$3::uuid,$4::uuid,$5::uuid,false,true,now()+interval '1 hour')`,
+		readDigest, ackDigest, tenant.project, destination, consumer)
+	const securedRead = "SELECT item_position FROM hookstride_data.poll_with_credential($1,$2::uuid,$3::uuid,$4::uuid,$5)"
+	const securedAck = "SELECT hookstride_data.ack_with_credential($1,$2::uuid,$3::uuid,$4::uuid,$5)"
+	var position int64
+	if err := tx.QueryRow(ctx, securedRead, readDigest, tenant.project, destination, consumer, 1).Scan(&position); err != nil || position != 1 {
+		t.Fatalf("authorized poll=%d err=%v", position, err)
+	}
+	reject(securedRead, "HSP03", ackDigest, tenant.project, destination, consumer, 1)
+	reject(securedAck, "HSP03", readDigest, tenant.project, destination, consumer, 1)
+	reject(securedRead, "HSP03", readDigest, tenant.project, destination, another, 1)
+	reject(securedRead, "HSP03", readDigest, other.project, destination, consumer, 1)
+	if err := tx.QueryRow(ctx, securedAck, ackDigest, tenant.project, destination, consumer, 1).Scan(&position); err != nil || position != 1 {
+		t.Fatalf("authorized ack=%d err=%v", position, err)
+	}
+	exec("UPDATE hookstride_data.polling_credentials SET revoked_at=now() WHERE digest=$1", readDigest)
+	reject(securedRead, "HSP03", readDigest, tenant.project, destination, consumer, 1)
+	exec("UPDATE hookstride_data.polling_credentials SET created_at=now()-interval '2 hours',expires_at=now()-interval '1 hour' WHERE digest=$1", ackDigest)
+	reject(securedAck, "HSP03", ackDigest, tenant.project, destination, consumer, 1)
 	reject(ack, "HSP02", tenant.project, destination, consumer, 2)
 	checkAck(consumer, 1, 1)
 	checkAck(consumer, 0, 1) // A delayed acknowledgement cannot rewind progress.

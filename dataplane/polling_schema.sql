@@ -184,3 +184,83 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION hookstride_data.read_polling_batch(uuid, uuid, uuid, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.acknowledge_polling_position(uuid, uuid, uuid, bigint) FROM PUBLIC;
+
+-- Dedicated consumer credentials cannot be used as project API keys.
+-- The complete ownership tuple is fixed at creation. Only digests are stored.
+CREATE TABLE IF NOT EXISTS hookstride_data.polling_credentials (
+    digest bytea PRIMARY KEY CHECK (octet_length(digest) = 32),
+    project_id uuid NOT NULL,
+    destination_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    can_read boolean NOT NULL DEFAULT false,
+    can_ack boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    expires_at timestamptz NOT NULL,
+    revoked_at timestamptz,
+    FOREIGN KEY(project_id, destination_id, consumer_id)
+        REFERENCES hookstride_data.polling_consumers(project_id, destination_id, id),
+    CHECK (can_read OR can_ack),
+    CHECK (expires_at > created_at)
+);
+CREATE INDEX IF NOT EXISTS polling_credentials_consumer_idx
+    ON hookstride_data.polling_credentials(project_id, destination_id, consumer_id);
+
+-- Caller supplies the digest of an independently parsed high-entropy polling
+-- token, never a digest from a project/history credential parser.
+-- Bind to the exact consumer and hold the credential lock until the
+-- read/ack transaction commits. Revocation linearizes against this lock.
+CREATE OR REPLACE FUNCTION hookstride_data.authorize_polling_consumer(
+    key_digest bytea, target_project uuid, target_destination uuid,
+    target_consumer uuid, action text
+) RETURNS void LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    IF key_digest IS NULL OR octet_length(key_digest) <> 32
+        OR action IS NULL OR action NOT IN ('read', 'ack') THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSP03', MESSAGE = 'invalid polling credential';
+    END IF;
+    PERFORM 1 FROM hookstride_data.polling_credentials k
+    JOIN hookstride_data.projects p ON p.id = k.project_id
+    JOIN hookstride_data.destinations d ON d.project_id = k.project_id
+        AND d.id = k.destination_id
+    WHERE k.digest = key_digest AND k.project_id = target_project
+        AND k.destination_id = target_destination AND k.consumer_id = target_consumer
+        AND k.revoked_at IS NULL AND k.expires_at > clock_timestamp()
+        AND p.active AND (p.config_expires_at IS NULL OR p.config_expires_at > clock_timestamp())
+        AND d.active AND d.transport = 'polling'
+        AND CASE action WHEN 'read' THEN k.can_read WHEN 'ack' THEN k.can_ack ELSE false END
+    FOR SHARE OF k, p, d;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSP03', MESSAGE = 'invalid polling credential';
+    END IF;
+END;
+$function$;
+
+-- Authenticated operations are single transaction statements. They are not
+-- yet exposed over HTTP. Raw read/ack remain internal, owner-only primitives.
+CREATE OR REPLACE FUNCTION hookstride_data.poll_with_credential(
+    key_digest bytea, target_project uuid, target_destination uuid,
+    target_consumer uuid, batch_limit integer
+) RETURNS TABLE(item_position bigint, item_event_id uuid, item_payload jsonb)
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    PERFORM hookstride_data.authorize_polling_consumer(
+        key_digest, target_project, target_destination, target_consumer, 'read');
+    RETURN QUERY SELECT * FROM hookstride_data.read_polling_batch(
+        target_project, target_destination, target_consumer, batch_limit);
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION hookstride_data.ack_with_credential(
+    key_digest bytea, target_project uuid, target_destination uuid,
+    target_consumer uuid, requested_position bigint
+) RETURNS bigint LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    PERFORM hookstride_data.authorize_polling_consumer(
+        key_digest, target_project, target_destination, target_consumer, 'ack');
+    RETURN hookstride_data.acknowledge_polling_position(
+        target_project, target_destination, target_consumer, requested_position);
+END;
+$function$;
+REVOKE ALL ON FUNCTION hookstride_data.authorize_polling_consumer(bytea, uuid, uuid, uuid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.poll_with_credential(bytea, uuid, uuid, uuid, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.ack_with_credential(bytea, uuid, uuid, uuid, bigint) FROM PUBLIC;
