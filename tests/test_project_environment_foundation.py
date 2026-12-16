@@ -33,9 +33,8 @@ class ProjectEnvironmentFoundationTests(TestCase):
         project = Project.objects.create(account=self.account, name="Existing", slug="existing")
         original_id = project.pk
         for value in (Project.Environment.TESTING, "unknown"):
-            with self.subTest(value=value):
-                with self.assertRaises(IntegrityError), transaction.atomic():
-                    Project.objects.filter(pk=original_id).update(environment=value)
+            with self.subTest(value=value), self.assertRaises(IntegrityError), transaction.atomic():
+                Project.objects.filter(pk=original_id).update(environment=value)
         project.refresh_from_db()
         self.assertEqual(project.pk, original_id)
         self.assertEqual(project.environment, Project.Environment.PRODUCTION)

@@ -170,6 +170,7 @@ class ControlProjectSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "slug",
+            "environment",
             "is_active",
             "monthly_event_quota",
             "account_id",
@@ -224,7 +225,14 @@ class ControlProjectSerializer(serializers.ModelSerializer):
         return settings.GO_EVENT_API_ORIGIN if uses_go_history(obj) else ""
 
 
-class ProjectCreateSerializer(serializers.Serializer):
+class ProjectEnvironmentFilterSerializer(serializers.Serializer):
+    environment = serializers.ChoiceField(
+        choices=Project.Environment.choices,
+        default=Project.Environment.PRODUCTION,
+    )
+
+
+class ProjectCreateSerializer(ProjectEnvironmentFilterSerializer):
     account_id = serializers.UUIDField()
     name = serializers.CharField(max_length=120)
     slug = serializers.SlugField(max_length=80, required=False, allow_blank=True)

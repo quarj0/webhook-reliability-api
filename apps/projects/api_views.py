@@ -14,6 +14,7 @@ from apps.controlplane.models import AccountMembership
 from apps.controlplane.serializers import (
     ControlProjectSerializer,
     ProjectCreateSerializer,
+    ProjectEnvironmentFilterSerializer,
     ProjectSubscriptionSerializer,
     ProjectUpdateSerializer,
     ProjectUsageResponseSerializer,
@@ -28,8 +29,14 @@ from apps.webhooks.usage import get_current_usage
 
 
 class ProjectListCreateView(ControlPlaneAuthenticatedView):
-    @extend_schema(responses=ControlProjectSerializer(many=True))
+    @extend_schema(
+        parameters=[ProjectEnvironmentFilterSerializer],
+        responses=ControlProjectSerializer(many=True),
+    )
     def get(self, request):
+        filters = ProjectEnvironmentFilterSerializer(data=request.query_params)
+        filters.is_valid(raise_exception=True)
+        environment = filters.validated_data["environment"]
         memberships = AccountMembership.objects.filter(
             user=request.user,
             is_active=True,
@@ -38,7 +45,7 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         role_map = {str(item.account_id): item.role for item in memberships}
         projects = (
             Project.objects.select_related("account", "subscription")
-            .filter(account_id__in=role_map, is_active=True)
+            .filter(account_id__in=role_map, is_active=True, environment=environment)
             .order_by("account__name", "name")
         )
         return Response(
@@ -73,7 +80,10 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
 
         try:
             project = create_project(
-                account_id=membership.account_id, name=data["name"], slug=data["slug"]
+                account_id=membership.account_id,
+                name=data["name"],
+                slug=data["slug"],
+                environment=data["environment"],
             )
         except IntegrityError as exc:
             raise ValidationError(
