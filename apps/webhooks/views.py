@@ -15,7 +15,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.api_keys.scopes import key_allows_scope
 from apps.billing.workspace_entitlements import lock_workspace
+from apps.controlplane.models import ExternalConsumerIdentity
 from apps.events.delivery_plane import require_django_delivery
 
 from .acceptance_receipts import active_receipts, compact_receipt, payload_digest
@@ -38,6 +40,23 @@ from .serializers import (
 )
 from .tasks import deliver_event
 from .usage import consume_event_quota, get_current_usage
+
+
+def event_acceptance_response(event, api_key, *, created, replay=False):
+    """A submission receipt is not permission to read delivery history."""
+    # RapidAPI has its own authenticated, project-bound consumer identity;
+    # it does not use project API keys or their scope vocabulary.
+    if isinstance(api_key, ExternalConsumerIdentity):
+        return EventSerializer(event).data
+    scopes = getattr(api_key, "scopes", [])
+    if key_allows_scope(scopes, "events:read") or (created and not replay):
+        return EventSerializer(event).data
+    return {
+        "id": str(event.id),
+        "endpoint": str(event.endpoint_id),
+        "event_type": event.event_type,
+        "status": event.status,
+    }
 
 
 class ProjectDetailView(APIView):
@@ -242,9 +261,8 @@ class EventListView(ListCreateAPIView):
                     robust=True,
                 )
 
-        output = EventSerializer(event, context={"request": request})
         return Response(
-            output.data,
+            event_acceptance_response(event, request.auth, created=created),
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 
@@ -295,7 +313,7 @@ class EventReplayView(APIView):
             )
 
         return Response(
-            EventSerializer(replay, context={"request": request}).data,
+            event_acceptance_response(replay, request.auth, created=True, replay=True),
             status=status.HTTP_201_CREATED,
         )
 

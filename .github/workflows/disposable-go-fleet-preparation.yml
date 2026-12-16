@@ -85,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|DestinationTransportFoundation|PollingStreamFoundation)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -96,6 +96,7 @@ jobs:
               "TestProjectExecutionEnvironmentFoundation",
               "TestNonProductionCannotUseLegacyWorkspaceAccounting",
               "TestDatabaseKeyScopePolicy",
+              "TestRestrictedKeyHTTPBoundaries",
               "TestDestinationTransportFoundation",
               "TestPollingStreamFoundation",
           }

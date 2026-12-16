@@ -26,9 +26,7 @@ DJANGO_ROUTE_SCOPES = {
     "project-detail": {"GET": "usage:read"},
     "usage": {"GET": "usage:read"},
     "endpoint-list-create": {"GET": "destinations:read", "POST": "destinations:write"},
-    "endpoint-detail": {
-        "GET": "destinations:read", "PUT": "destinations:write", "PATCH": "destinations:write",
-    },
+    "endpoint-detail": {"GET": "destinations:read", "PATCH": "destinations:write"},
     "destination-delivery-contract": {
         "GET": "destinations:read", "PUT": "destinations:write", "PATCH": "destinations:write",
     },
@@ -39,12 +37,10 @@ DJANGO_ROUTE_SCOPES = {
     "delivery-stats": {"GET": "metrics:read"},
     "delivery-window-metrics": {"GET": "metrics:read"},
     "ingress-sources": {"GET": "sources:read", "POST": "sources:write"},
-    "ingress-source-detail": {
-        "GET": "sources:read", "PUT": "sources:write", "PATCH": "sources:write",
-    },
+    "ingress-source-detail": {"GET": "sources:read", "PATCH": "sources:write"},
     "ingress-routes": {"GET": "routes:read", "POST": "routes:write"},
     "ingress-route-detail": {
-        "GET": "routes:read", "PUT": "routes:write", "PATCH": "routes:write",
+        "GET": "routes:read", "PATCH": "routes:write",
         "DELETE": "routes:write",
     },
     "ingress-bindings": {"GET": "routes:read", "POST": "routes:write"},
@@ -65,12 +61,19 @@ def valid_explicit_scopes(scopes):
     )
 
 
+def key_allows_scope(scopes, required):
+    """Legacy keys retain their grants; malformed explicit grants always deny."""
+    return scopes is None or (
+        valid_explicit_scopes(scopes) and required in scopes
+    )
+
+
 def require_django_key_scope(scopes, *, route_name, method):
     if scopes is None:
         return  # Preserve existing legacy behavior.
     action = "GET" if method == "HEAD" else method
     required = DJANGO_ROUTE_SCOPES.get(route_name, {}).get(action)
-    if not valid_explicit_scopes(scopes) or required is None or required not in scopes:
+    if required is None or not key_allows_scope(scopes, required):
         raise PermissionDenied({
             "detail": "This API key does not have permission for this operation.",
             "code": "API_KEY_SCOPE_REQUIRED",
