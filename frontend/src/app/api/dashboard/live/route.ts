@@ -49,6 +49,11 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const section = query.get("section");
   const projectId = query.get("project");
+  if (section === "reference-routing") {
+    const page=query.get("page")??"1";
+    if(!projectId||!uuid.test(projectId)||!/^[1-9]\d{0,3}$/.test(page)||[...query.keys()].some(k=>!["section","project","page"].includes(k)||query.getAll(k).length!==1))return failure(400);
+    return referenceInventory(token,projectId,page);
+  }
   if (section === "logs" || section === "event-detail") {
     if(!projectId||!uuid.test(projectId)||query.getAll("project").length!==1||query.getAll("section").length!==1)return failure(400);
     return inspectorRead(token,projectId,section,query);
@@ -164,6 +169,7 @@ export async function POST(request: NextRequest) {
   if (record(body) && typeof body.key_action === "string") return keyMutation(token, body);
   if (record(body) && typeof body.destination_action === "string") return destinationMutation(token, body);
   if (record(body) && typeof body.ingress_action === "string") return ingressMutation(token, body);
+  if (record(body) && typeof body.reference_action === "string") return referenceMutation(token,body);
   if (record(body) && typeof body.contract_action === "string") return deliveryContractMutation(token, body);
   if (!record(body) || typeof body.account_id !== "string" || !uuid.test(body.account_id) ||
     typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120 ||
@@ -685,4 +691,99 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
   const items=data.results.map(eventSummary);
   if(items.some(item=>item===null))return failure(502);
   return reply({results:items,count:data.count,page:Number(page),hasNext:data.next!==null,hasPrevious:data.previous!==null});
+}
+
+function validReferenceBinding(v:unknown):v is Row {
+  return record(v)&&[v.id,v.source,v.endpoint].every(id=>typeof id==="string"&&uuid.test(id))&&typeof v.reference==="string";
+}
+function validRegistrationKey(v:unknown):v is Row {
+  return record(v)&&[v.id,v.source,v.endpoint].every(id=>typeof id==="string"&&uuid.test(id))&&
+    typeof v.name==="string"&&typeof v.masked_key==="string"&&typeof v.is_active==="boolean"&&typeof v.expires_at==="string";
+}
+async function referenceAccess(token:string,projectId:string){
+  const inventory=await read(token,"/control/v2/projects/?environment=production");
+  if(inventory.status!==200)return {error:failure(inventory.status)};
+  const projects=productionProjects(inventory.data);
+  if(!projects)return {error:failure(502)};
+  const project=projects.find(p=>p.id===projectId);
+  if(!project)return {error:failure(404)};
+  return {root:"/control/v2/projects/"+projectId+"/",canManage:["owner","admin","developer"].includes(String(project.role))};
+}
+async function referenceInventory(token:string,projectId:string,page:string){
+  const access=await referenceAccess(token,projectId);
+  if(access.error)return access.error;
+  const root=access.root!;
+  const [sourceResult,bindingResult,keyResult,destResult]=await Promise.all([
+    read(token,root+"incoming/sources/"),read(token,root+"incoming/bindings/"),
+    read(token,root+"incoming/registration-keys/"),read(token,root+"destinations/?page="+page)]);
+  for(const result of [sourceResult,bindingResult,keyResult,destResult])if(result.status!==200)return failure(result.status);
+  const a=sourceResult.data,b=bindingResult.data,k=keyResult.data,d=destResult.data;
+  if(!record(a)||!Array.isArray(a.sources)||!a.sources.every(validSource)||
+     !record(b)||!Array.isArray(b.bindings)||!b.bindings.every(validReferenceBinding)||
+     !record(k)||!Array.isArray(k.keys)||!k.keys.every(validRegistrationKey)||
+     !record(d)||!Array.isArray(d.results)||!d.results.every(validDestination)||
+     !(d.next===null||typeof d.next==="string")||!(d.previous===null||typeof d.previous==="string"))return failure(502);
+  const sources=a.sources.filter(src=>src.routing==="reference");
+  const ids=new Set(sources.map(src=>src.id));
+  if(b.bindings.some(item=>!ids.has(item.source))||k.keys.some(item=>!ids.has(item.source)))return failure(502);
+  const active=k.keys.find(item=>item.is_active===true);
+  const [createBinding,createKey,revoke]=await Promise.all([
+    access.canManage&&supportsMethod(token,root+"incoming/bindings/","POST"),
+    access.canManage&&supportsMethod(token,root+"incoming/registration-keys/","POST"),
+    access.canManage&&!!active&&supportsMethod(token,root+"incoming/registration-keys/"+active.id+"/revoke/","POST")]);
+  return reply({sources:sources.map(src=>sourceMetadata(src,a.ingest_path)),
+    bindings:b.bindings.map(item=>({id:item.id,source:item.source,endpoint:item.endpoint,reference:item.reference})),
+    keys:k.keys.map(item=>({id:item.id,source:item.source,endpoint:item.endpoint,name:item.name,masked_key:item.masked_key,expires_at:item.expires_at,is_active:item.is_active})),
+    bindingCapacity:b.capacity,keyCapacity:k.capacity,destinations:d.results.map(destinationMetadata),page:Number(page),
+    hasNext:d.next!==null,hasPrevious:d.previous!==null,
+    capabilities:{createBinding:!!createBinding,createKey:!!createKey,revoke:!!revoke}});
+}
+async function referenceMutation(token:string,body:Row){
+  const action=body.reference_action,projectId=body.project_id;
+  if(typeof projectId!=="string"||!uuid.test(projectId)||!["bind","issue","revoke"].includes(String(action)))return failure(400);
+  const fields=["reference_action","project_id",...(action==="revoke"?["key_id","confirmation_name"]:
+    ["source_id","destination_id",...(action==="bind"?["reference"]:["name","expires_days"])])];
+  if(Object.keys(body).some(k=>!fields.includes(k)))return failure(400);
+  if(action==="revoke"){
+    if(typeof body.key_id!=="string"||!uuid.test(body.key_id)||!shortString(body.confirmation_name,120))return failure(400);
+  }else{
+    if(typeof body.source_id!=="string"||!uuid.test(body.source_id)||typeof body.destination_id!=="string"||!uuid.test(body.destination_id))return failure(400);
+    if(action==="bind"&&!shortString(body.reference,255))return failure(400);
+    if(action==="issue"&&(!shortString(body.name,120)||typeof body.expires_days!=="number"||!Number.isInteger(body.expires_days)||body.expires_days<1||body.expires_days>365))return failure(400);
+  }
+  const gate=await environmentGate(token);if(gate)return gate;
+  const access=await referenceAccess(token,projectId);
+  if(access.error)return access.error;if(!access.canManage)return failure(403);
+  const root=access.root!;
+  const sources=await read(token,root+"incoming/sources/");
+  if(sources.status!==200)return failure(sources.status);
+  if(!record(sources.data)||!Array.isArray(sources.data.sources)||!sources.data.sources.every(validSource))return failure(502);
+  let path:string,payload:Row;
+  if(action==="revoke"){
+    const inventory=await read(token,root+"incoming/registration-keys/");
+    if(inventory.status!==200)return failure(inventory.status);
+    if(!record(inventory.data)||!Array.isArray(inventory.data.keys)||!inventory.data.keys.every(validRegistrationKey))return failure(502);
+    const key=inventory.data.keys.find(k=>k.id===body.key_id);
+    if(!key||!sources.data.sources.some(src=>src.id===key.source&&src.routing==="reference"))return failure(404);
+    if(key.name!==body.confirmation_name||key.is_active!==true)return failure(409);
+    path=root+"incoming/registration-keys/"+body.key_id+"/revoke/";payload={};
+  }else{
+    if(!sources.data.sources.some(src=>src.id===body.source_id&&src.routing==="reference"&&src.is_active===true&&src.runtime!=="go"))return failure(409);
+    const endpoint=await read(token,root+"destinations/"+body.destination_id+"/");
+    if(endpoint.status!==200)return failure(endpoint.status);
+    if(!validDestination(endpoint.data)||endpoint.data.id!==body.destination_id||!endpoint.data.is_active)return failure(409);
+    path=root+(action==="bind"?"incoming/bindings/":"incoming/registration-keys/");
+    payload={source:body.source_id,endpoint:body.destination_id,...(action==="bind"?{reference:body.reference}:{name:body.name,expires_days:body.expires_days})};
+  }
+  if(!await supportsMethod(token,path,"POST"))return failure(405);
+  try{
+    const response=await djangoFetch(path,{method:"POST",signal:AbortSignal.timeout(10000),body:JSON.stringify(payload)},token);
+    if(!(action==="bind"?[200,201]:action==="issue"?[201]:[200]).includes(response.status))return failure(response.status);
+    const data:unknown=await response.json();
+    if(!record(data))return failure(502);
+    if(action==="revoke")return data.revoked===true?reply({revoked:true}):failure(502);
+    if(typeof data.id!=="string"||!uuid.test(data.id))return failure(502);
+    if(action==="bind")return typeof data.created==="boolean"?reply({id:data.id,created:data.created},response.status):failure(502);
+    return typeof data.key==="string"&&data.key?reply({id:data.id,key:data.key},201):failure(502);
+  }catch{return failure(503);}
 }
