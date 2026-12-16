@@ -11,7 +11,7 @@ import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
 import { IncomingDestinationPicker } from "@/components/incoming-destination-picker";
 import { singleDestination } from "@/lib/incoming-destination-picker";
-import { advancedRouteAvailable, parseRouteConditions, referenceRoutingAvailable, routeConditionsMatch, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
+import { advancedRouteAvailable, effectiveIncomingRouting, parseRouteConditions, referenceRoutingAvailable, routeConditionsMatch, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -163,6 +163,7 @@ export function IncomingManager({
     process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN?.replace(/\/$/, "");
   const shopifyUnavailable = provider === "shopify" && !shopifyIngestOrigin;
   const goRuleOnly = !referenceRoutingAvailable(provider, Boolean(shopifyIngestOrigin), Boolean(goCustomEnabled));
+  const effectiveRouting = effectiveIncomingRouting(provider, routing, Boolean(shopifyIngestOrigin), Boolean(goCustomEnabled));
 
   async function refreshCapacity() {
     const generation = ++capacityGeneration.current;
@@ -243,10 +244,10 @@ export function IncomingManager({
       const payload = {
         name: sourceName,
         provider,
-        routing,
+        routing: effectiveRouting,
         signing_secret: secret,
-        reference_path: referencePath,
-        ...(routing === "rules" && defaultDestinationId
+        reference_path: effectiveRouting === "rules" ? "" : referencePath,
+        ...(effectiveRouting === "rules" && defaultDestinationId
           ? { default_destination: defaultDestinationId }
           : {}),
       };
@@ -256,8 +257,8 @@ export function IncomingManager({
         id: response.id,
         name: sourceName,
         provider,
-        routing,
-        reference_path: referencePath,
+        routing: effectiveRouting,
+        reference_path: effectiveRouting === "rules" ? "" : referencePath,
         is_active: provider !== "stripe" || Boolean(secret),
         created_at: new Date().toISOString(),
         ingest_origin: response.ingest_origin,
