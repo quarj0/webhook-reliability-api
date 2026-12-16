@@ -90,6 +90,10 @@ jobs:
     if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || (github.event_name == 'pull_request' && github.base_ref == 'release/backend-dashboard-parity'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        topology: [separate, shared]
     services:
       django-postgres:
         image: postgres:18
@@ -114,6 +118,7 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       DJANGO_DEBUG: '1'
+      HOOKSTRIDE_TEST_SHARED_POSTGRES: ${{ matrix.topology == 'shared' && '1' || '0' }}
     steps:
       - name: Require disposable hosted runner and bind both fixture databases
         env:
