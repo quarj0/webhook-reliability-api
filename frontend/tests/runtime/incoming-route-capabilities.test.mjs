@@ -9,7 +9,7 @@ const source = readFileSync(new URL("../../src/lib/incoming-route-capabilities.t
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 const m = { exports: {} };
 vm.runInNewContext(compiled, { exports: m.exports, module: m, require });
-const { sourceRouteMode, routeFields, referenceRoutingAvailable, effectiveIncomingRouting } = m.exports;
+const { sourceRouteMode, routeFields, referenceRoutingAvailable, effectiveIncomingRouting, canonicalGoIngressOrigin, goIngressUrl } = m.exports;
 test("routing form matches the selected source contract", () => {
   const legacy = { provider: "custom", routing: "rules" };
   const go = { ...legacy, runtime: "go" };
@@ -51,4 +51,31 @@ test("Go rule-only providers keep the effective default destination selector vis
   const component = readFileSync(new URL("../../src/components/incoming-manager.tsx", import.meta.url), "utf8");
   assert.match(component, /\{effectiveRouting === "rules" && \(/);
   assert.doesNotMatch(component, /\{routing === "rules" && \(/);
+});
+
+
+test("new provider callbacks use the canonical Go v2 path without a legacy /go prefix", () => {
+  assert.equal(canonicalGoIngressOrigin("https://api-dev.hookstride.com/go"), "https://api-dev.hookstride.com");
+  assert.equal(canonicalGoIngressOrigin("https://api-dev.hookstride.com/go/"), "https://api-dev.hookstride.com");
+  assert.equal(canonicalGoIngressOrigin("https://api-dev.hookstride.com/"), "https://api-dev.hookstride.com");
+  assert.equal(goIngressUrl("https://api-dev.hookstride.com/go", "source-1"), "https://api-dev.hookstride.com/ingest/v2/source-1/");
+  assert.equal(goIngressUrl(undefined, "source-1"), "");
+  assert.equal(goIngressUrl("https://api-dev.hookstride.com", undefined), "");
+});
+
+test("frontend callback consumers never generate Django v1 ingress URLs", () => {
+  for (const path of [
+    "../../src/components/incoming-manager.tsx",
+    "../../src/components/incoming-test-guide.tsx",
+    "../../src/components/connection-wizard.tsx",
+  ]) {
+    const component = readFileSync(new URL(path, import.meta.url), "utf8");
+    assert.doesNotMatch(component, /\/ingest\/v1\//, path);
+  }
+  const manager = readFileSync(new URL("../../src/components/incoming-manager.tsx", import.meta.url), "utf8");
+  const guide = readFileSync(new URL("../../src/components/incoming-test-guide.tsx", import.meta.url), "utf8");
+  const wizard = readFileSync(new URL("../../src/components/connection-wizard.tsx", import.meta.url), "utf8");
+  assert.match(manager, /goIngressUrl\(source\.ingest_origin, source\.id\)/);
+  assert.match(guide, /goIngressUrl\(ingestOrigin \|\| source\.ingest_origin, source\.id\)/);
+  assert.match(wizard, /goIngressUrl\(origin, created\.source\.id\)/);
 });
