@@ -102,9 +102,15 @@ export function LiveDashboardContent({ section, projectId, account, memberships,
   </div>;
 }
 
-function LiveKeys({projectId, initial}) {
+export function LiveKeys({projectId, initial}) {
   const [snapshot,setSnapshot] = useState(initial);
   const [error,setError] = useState('');
+  useEffect(()=>{
+    if(initial!==undefined||!projectId)return;
+    const controller=new AbortController();
+    liveRequest(root+'?'+new URLSearchParams({section:'security',project:projectId}),{signal:controller.signal}).then(data=>{if(!controller.signal.aborted){setSnapshot(data);setError('');}}).catch(e=>{if(!controller.signal.aborted)setError(e.message||'API key inventory unavailable.');});
+    return()=>controller.abort();
+  },[initial,projectId]);
   const keys = Array.isArray(snapshot?.keys) ? snapshot.keys.map(k => ({
     id:k.id, name:text(k.name), maskedKey:text(k.masked_key), prefix:'', last4:'',
     scopes:Array.isArray(k.scopes) ? k.scopes.filter(s=>typeof s==='string') : [],
@@ -125,10 +131,64 @@ function LiveKeys({projectId, initial}) {
     }
     return result;
   }
-  if (!Array.isArray(snapshot?.keys)) return <Notice>API key inventory unavailable.</Notice>;
+  if (!Array.isArray(snapshot?.keys)) return <><ApiKeysSection environment="Production" projectId={projectId} apiKeys={[]} setApiKeys={()=>{}} live={{canManage:false,canCreate:false,canEdit:false,canDelete:false,mutate}}/>{error&&<Notice>{error}</Notice>}</>;
   return <div className="space-y-5">
     {error && <Notice>{error}</Notice>}
     <ApiKeysSection environment="Production" projectId={projectId} apiKeys={keys} setApiKeys={()=>{}} live={{canManage:snapshot.canManage===true,canCreate:snapshot.create===true,canEdit:snapshot.edit===true,canDelete:snapshot.remove===true,mutate}}/>
-    <section className={card}><h2 className="text-sm font-semibold">Permissions (Scopes)</h2>{Array.isArray(snapshot?.catalog?.scopes) ? <><p className="text-xs text-zinc-400">Canonical backend scope catalog. Restricted issuance is not integrated.</p><div className="max-h-60 overflow-y-auto space-y-2">{snapshot.catalog.scopes.map(s=><div key={s.id} className="text-xs border-b border-zinc-800 pb-2"><code>{text(s.id)}</code> · {s.available===true?'Available':'Unavailable'}<p className="text-zinc-400">{text(s.description)}</p></div>)}</div></> : <p className="text-xs text-zinc-400">Scope catalog unavailable.</p>}</section>
+
   </div>;
+}
+
+
+// The original dashboard's data model, not a second presentation layer.
+const providerNames={custom:'Custom HMAC',stripe:'Stripe',paystack:'Paystack',github:'GitHub',shopify:'Shopify'};
+const shown=v=>typeof v==='number'||typeof v==='string'?v:'—';
+export function liveEventRecord(event,detail){
+  const attempts=(detail?.attempts??[]).map(a=>({attempt:a.attempt_number,timestamp:a.created_at,status:shown(a.status_code),durationMs:shown(a.duration_ms),note:a.error||''}));
+  const last=detail?.attempts?.at(-1);
+  return {id:event.id,eventType:event.event_type,source:detail?.inbound?.provider??event.origin??'—',
+    destinationId:event.endpoint,destinationName:event.destination_name??'—',destinationUrl:detail?.endpoint_url??'—',
+    status:({delivered:'Delivered',failed:'Failed / DLQ',pending:'Pending',delivering:'Delivering'})[event.status]??event.status,
+    httpCode:shown(last?.status_code),latencyMs:shown(last?.duration_ms),timestamp:event.created_at,
+    idempotencyKey:'—',payload:detail?.payload_json??'—',payloadIsRaw:typeof detail?.payload_json==='string',
+    headers:last?.request_headers??{},attempts,attemptCount:event.attempt_count,
+    timing:{dnsMs:'—',tcpMs:'—',tlsMs:'—',receiverMs:shown(last?.receiver_response_ms)}};
+}
+const noResources=Object.freeze({sources:[],destinations:[],connections:[],events:[],eventCount:null,overview:null,destinationCapabilities:{},loading:false});
+export function useLiveResources(enabled,projectId){
+  const [snapshot,setSnapshot]=useState(null);
+  const [version,setVersion]=useState(0);
+  const refresh=useCallback(()=>{setSnapshot(prev=>prev?{...prev,loading:true}:prev);setVersion(v=>v+1);},[]);
+  useEffect(()=>{
+    if(!enabled||!projectId)return;
+    const controller=new AbortController();
+    const get=(section,params={})=>liveRequest(root+'?'+new URLSearchParams({section,project:projectId,...params}),{signal:controller.signal});
+    async function destinations(){
+      const result=await get('destinations');
+      if(!Array.isArray(result?.results))throw Error('Invalid destinations');
+      const items=[...result.results];let page=1,next=result.hasNext;
+      while(next&&page<40){const more=await get('destinations',{page:String(++page)});if(!Array.isArray(more?.results))throw Error('Invalid destinations');items.push(...more.results);next=more.hasNext;}
+      if(next)throw Error('Destination inventory exceeds the supported read limit.');
+      return {...result,results:items};
+    }
+    setSnapshot(prev=>({...((prev?.projectId===projectId)?prev:noResources),projectId,loading:true}));
+    Promise.allSettled([destinations(),get('sources'),get('logs'),get('overview')]).then(results=>{
+      if(controller.signal.aborted)return;
+      const [d,ingress,logs,overview]=results.map(x=>x.status==='fulfilled'?x.value:null);
+      const sources=(Array.isArray(ingress?.sources)?ingress.sources:[]).map(src=>({id:src.id,name:src.name,provider:providerNames[src.provider]??src.provider,ingestUrl:src.ingest_url??'—',
+        status:src.is_active?'Active':'Paused',verification:'—',deduplication:null,accepted24h:'—',routing:src.routing}));
+      const rows=(Array.isArray(d?.results)?d.results:[]).map(ep=>({id:ep.id,name:ep.name,url:ep.url,status:ep.is_active?'Active':'Paused',
+        successRate:'—',avgLatency:'—',rateLimit:'—',concurrency:'—',circuitState:'—',queueDepth:'—',oldestPending:'—',secret:'',
+        events24h:'—',lastDelivery:'—',subscribedTypes:[],autoReplayAvailable:ep.auto_replay_available===true,
+        autoReplay:{enabled:ep.auto_replay_enabled===true,mode:'',maxAttempts:'',windowHours:null}}));
+      const connections=(Array.isArray(ingress?.routes)?ingress.routes:[]).map(route=>({id:route.id,sourceId:route.source,destinationId:route.endpoint,
+        sourceName:sources.find(x=>x.id===route.source)?.name??route.source,destinationName:rows.find(x=>x.id===route.endpoint)?.name??route.endpoint,
+        eventFilter:route.event_pattern,contractMode:'—',forwarded24h:'—',conditions:Array.isArray(route.conditions?.rules)?route.conditions.rules:[]}));
+      setSnapshot({projectId,loading:false,sources,destinations:rows,connections,events:(Array.isArray(logs?.results)?logs.results:[]).map(ev=>liveEventRecord(ev)),
+        eventCount:typeof logs?.count==='number'?logs.count:null,overview,destinationCapabilities:d?.capabilities??{},
+        failed:results.some(x=>x.status==='rejected')});
+    });
+    return()=>controller.abort();
+  },[enabled,projectId,version]);
+  return {...(snapshot?.projectId===projectId?snapshot:{...noResources,loading:enabled&&!!projectId}),refresh};
 }
