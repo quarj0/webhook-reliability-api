@@ -112,6 +112,10 @@ function requestFixtureDryRun() {
     (o,t)=>o[2].receipt="invented",(o,t)=>o[3].resolution=null,
     (o,t)=>o[4].units=1,(o,t)=>o[5].children=["bad"],
     (o,t)=>o[6].units=1,(o,t)=>o[8].source="b",
+    // Explicitly prove that zero-route incoming acceptance still costs one unit,
+    // while producing no delivery child; replay must create a distinct child.
+    (o,t)=>o[7].units=0,(o,t)=>o[7].children=["unexpected"],
+    (o,t)=>o[8].children=["a"],(o,t)=>o[8].units=0,
     (o,t)=>{t.periods[0].units--;t.periods[1].units++;},
     (o,t)=>{t.grants[0].units--;t.grants[1].units++;},
     (o,t)=>o[0].workspace="other"
