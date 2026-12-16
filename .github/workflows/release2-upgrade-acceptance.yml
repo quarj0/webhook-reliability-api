@@ -59,8 +59,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           main_sha="$(git rev-parse refs/remotes/origin/main)"
-          # Rehearse the current production schema even before main is reconciled into the candidate.
-          git cat-file -e "$main_sha^{commit}"
+          # A final production candidate must include the exact current main history.
+          git merge-base --is-ancestor "$main_sha" "$GITHUB_SHA"
           printf 'Main base: %s\nCandidate: %s\n' "$main_sha" "$GITHUB_SHA"
           git worktree add --detach "$RUNNER_TEMP/release2-main" "$main_sha"
           cd "$RUNNER_TEMP/release2-main"
@@ -139,6 +139,9 @@ jobs:
           cache-dependency-path: dataplane/go.sum
       - run: uv python install 3.14.6
       - run: uv sync --frozen --all-groups
+      - name: Verify destination probe authorization and mandatory filtering proxy
+        working-directory: dataplane
+        run: go test -count=1 -run '^(TestDestinationProbe|TestDelegatedDestinationProbe)' .
       - name: Build actual Go data plane
         working-directory: dataplane
         run: go build -o "$RUNNER_TEMP/hookstride-go" .
