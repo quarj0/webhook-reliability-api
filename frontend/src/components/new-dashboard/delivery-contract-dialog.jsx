@@ -22,7 +22,7 @@ export function DeliveryContractDialog({projectId,item,request,close}){
     request(root+'?'+new URLSearchParams({section:'delivery-contract',project:projectId,destination:item.id}),{signal:controller.signal}).then(data=>{
       if(controller.signal.aborted)return;
       if(!data?.contract)throw new Error('Delivery format unavailable.');
-      setState(data);setFormat(data.contract.payload_format);setMapping(JSON.stringify(data.contract.field_map,null,2));
+      setState(data);setFormat(data.contract.payload_format);setMapping(data.contract.field_map_json);
     }).catch(e=>{if(!controller.signal.aborted)setError(e.message||'Delivery format unavailable.');});
     return ()=>controller.abort();
   },[projectId,item.id,request]);
@@ -36,10 +36,10 @@ export function DeliveryContractDialog({projectId,item,request,close}){
     }catch(e){setError(e.message||'Invalid JSON.');return;}
     setBusy(true);setError('');setNotice('');setPreview(null);
     try{
-      const result=await request(root,{method:'POST',body:JSON.stringify({contract_action:action,project_id:projectId,destination_id:item.id,payload_format:format,field_map:fieldMap,...(action==='preview'?{event_type:eventType,payload}:{})})});
+      const result=await request(root,{method:'POST',body:JSON.stringify({contract_action:action,project_id:projectId,destination_id:item.id,payload_format:format,field_map_json:format==='mapped'?mapping:'{}',...(action==='preview'?{event_type:eventType,payload_json:sample}:{})})});
       if(action==='save'){
         if(!result?.contract)throw Error('No saved contract was returned.');
-        setState(prev=>({...prev,contract:result.contract}));setFormat(result.contract.payload_format);setMapping(JSON.stringify(result.contract.field_map,null,2));setNotice('Delivery format saved.');
+        setState(prev=>({...prev,contract:result.contract}));setFormat(result.contract.payload_format);setMapping(result.contract.field_map_json);setNotice('Delivery format saved.');
       }else{
         if(typeof result?.body!=='string')throw Error('Preview unavailable.');
         setPreview(result);

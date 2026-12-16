@@ -260,7 +260,7 @@ test('live inbound source and routing use authoritative inventory and one-time c
 test('delivery contract uses backend preview and saves payload format without changing receiver auth',async({page,context})=>{
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   const destinationId='55555555-5555-5555-5555-555555555555';
-  let contract={endpoint:destinationId,payload_format:'envelope',field_map:{},auth_mode:'bearer',credential_configured:true};
+  let contract={endpoint:destinationId,payload_format:'envelope',field_map:{},field_map_json:'{}',auth_mode:'bearer',credential_configured:true};
   let rejectSave=true;
   const writes:Record<string,unknown>[]=[];
   await page.route('**/api/dashboard/live**',async route=>{
@@ -269,7 +269,7 @@ test('delivery contract uses backend preview and saves payload format without ch
       const body=req.postDataJSON();writes.push(body);
       if(body.contract_action==='preview')return route.fulfill({json:{body:'{"order_id":"sample-123"}',bytes:25,payload_format:'mapped'}});
       if(rejectSave)return route.fulfill({status:403,json:{detail:'This operation is unavailable for your current plan or role.'}});
-      contract={...contract,payload_format:body.payload_format,field_map:body.field_map};
+      contract={...contract,payload_format:body.payload_format,field_map:JSON.parse(body.field_map_json),field_map_json:body.field_map_json};
       return route.fulfill({json:{contract}});
     }
     if(url.searchParams.get('section')==='delivery-contract')return route.fulfill({json:{contract,canSave:true,canPreview:true}});
@@ -282,7 +282,8 @@ test('delivery contract uses backend preview and saves payload format without ch
   await page.getByRole('button',{name:'Configure delivery for Receiver'}).click();
   const dialog=page.getByRole('dialog',{name:'Delivery Format'});
   await dialog.getByLabel('Payload Format').selectOption('mapped');
-  await dialog.getByLabel('Field Map JSON').fill('{"order_id":"payload.order.id"}');
+  await dialog.getByLabel('Field Map JSON').fill('{"order_id":{"const":9007199254740993}}');
+  await dialog.getByLabel('Sample Payload').fill('{"order":{"id":9007199254740993}}');
   await dialog.getByRole('button',{name:'Preview Payload'}).click();
   await expect(dialog.getByTestId('delivery-preview')).toHaveText('{"order_id":"sample-123"}');
   await dialog.getByRole('button',{name:'Save Delivery Format'}).click();
@@ -294,6 +295,8 @@ test('delivery contract uses backend preview and saves payload format without ch
   expect(contract.payload_format).toBe('mapped');
   expect(contract.auth_mode).toBe('bearer');
   expect(writes.map(w=>w.contract_action)).toEqual(['preview','save','save']);
+  expect(writes[0].payload_json).toContain('9007199254740993');
+  expect(writes[2].field_map_json).toContain('9007199254740993');
   expect(writes.every(w=>!('auth_mode' in w)&&!('credential' in w)&&w.project_id===projectId&&w.destination_id===destinationId)).toBe(true);
   await dialog.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Configure delivery for Receiver'}).click();

@@ -500,7 +500,7 @@ function fieldMapValid(format:unknown, value:unknown): boolean {
   const keys=Object.keys(value);
   return entries.every(([target,source])=>mapPath(target,5)&&
     !keys.some(other=>other!==target&&(other.startsWith(target+".")||target.startsWith(other+".")))&&
-    (typeof source==="string" ? mapPath(source,8)&&(["event.id","event.type","event.created_at"].includes(source)||source.startsWith("payload.")) :
+    (typeof source==="string" ? mapPath(source,8)&&(["event.id","event.type","event.created_at"].includes(source)||(source==="payload"||source.startsWith("payload."))) :
       record(source)&&Object.keys(source).length===1&&"const" in source&&
       (source.const===null||typeof source.const==="boolean"||(typeof source.const==="string"&&source.const.length<=255)||
       (typeof source.const==="number"&&Number.isFinite(source.const)))));
@@ -518,18 +518,18 @@ async function contractAccess(token:string, projectId:string, destination:string
   if(!validDestination(result.data)||result.data.id!==destination)return {error:failure(502)};
   return {root, path:root+"destinations/"+destination+"/delivery/", canManage:["owner","admin","developer"].includes(String(project.role))};
 }
-function contractMetadata(data:unknown,destination:string) {
-  if(!record(data)||data.endpoint!==destination||!fieldMapValid(data.payload_format,data.field_map)||
+function contractMetadata(data:unknown,destination:string,fieldMapJson:string) {
+  if(!record(data)||data.endpoint!==destination||!formatValid(data.payload_format)||!record(data.field_map)||
      !["signed","bearer","api_key"].includes(String(data.auth_mode))||typeof data.credential_configured!=="boolean")return null;
   return {endpoint:data.endpoint,payload_format:data.payload_format,field_map:data.field_map,
-    auth_mode:data.auth_mode,credential_configured:data.credential_configured};
+    auth_mode:data.auth_mode,credential_configured:data.credential_configured,field_map_json:fieldMapJson};
 }
 async function deliveryContractRead(token:string,projectId:string,destination:string) {
   const access=await contractAccess(token,projectId,destination);
   if(access.error)return access.error;
-  const data=await read(token,access.path!);
+  const data=await readContract(token,access.path!,destination);
   if(data.status!==200)return failure(data.status);
-  const contract=contractMetadata(data.data,destination);
+  const contract=data.contract;
   if(!contract)return failure(502);
   const [save,preview]=await Promise.all([access.canManage&&supportsMethod(token,access.path!,"POST"),
     access.canManage?read(token,access.root!+"delivery-preview/"):Promise.resolve({status:403,data:null})]);
@@ -538,19 +538,23 @@ async function deliveryContractRead(token:string,projectId:string,destination:st
 async function deliveryContractMutation(token:string,body:Row) {
   const action=body.contract_action, project=body.project_id, destination=body.destination_id;
   if((action!=="save"&&action!=="preview")||typeof project!=="string"||!uuid.test(project)||typeof destination!=="string"||!uuid.test(destination))return failure(400);
-  const allowed=["contract_action","project_id","destination_id","payload_format","field_map",...(action==="preview"?["event_type","payload"]:[])];
-  if(Object.keys(body).some(k=>!allowed.includes(k))||!fieldMapValid(body.payload_format,body.field_map))
+  const allowed=["contract_action","project_id","destination_id","payload_format","field_map_json",...(action==="preview"?["event_type","payload_json"]:[])];
+  let mapping:unknown;
+  try { if(typeof body.field_map_json!=="string"||body.field_map_json.length>4096)return failure(400); mapping=JSON.parse(body.field_map_json); } catch{return failure(400);}
+  if(Object.keys(body).some(k=>!allowed.includes(k))||!fieldMapValid(body.payload_format,mapping))
     return reply({detail:"Choose a valid format and bounded field map."},400);
-  if(action==="preview"&&(!shortString(body.event_type,160)||!("payload" in body)||
-      new TextEncoder().encode(JSON.stringify(body.payload)).length>16384))return failure(400);
+  if(action==="preview"){
+    if(!shortString(body.event_type,160)||typeof body.payload_json!=="string"||new TextEncoder().encode(body.payload_json).length>16384)return failure(400);
+    try{JSON.parse(body.payload_json);}catch{return failure(400);}
+  }
   const gate=await environmentGate(token);
   if(gate)return gate;
   const access=await contractAccess(token,project,destination);
   if(access.error)return access.error;
   if(!access.canManage)return failure(403);
-  const current=await read(token,access.path!);
+  const current=await readContract(token,access.path!,destination);
   if(current.status!==200)return failure(current.status);
-  if(!contractMetadata(current.data,destination))return failure(502);
+  if(!current.contract)return failure(502);
   const path=action==="save"?access.path!:access.root!+"delivery-preview/";
   if(action==="preview"){
     const available=await read(token,path);
@@ -559,18 +563,44 @@ async function deliveryContractMutation(token:string,body:Row) {
   }
   if(!await supportsMethod(token,path,"POST"))return failure(405);
   // Do not send auth_mode or credential: transformation changes must preserve existing receiver auth.
-  const payload={payload_format:body.payload_format,field_map:body.field_map,
-    ...(action==="preview"?{event_type:body.event_type,payload:body.payload}:{})};
+  const payload='{"payload_format":'+JSON.stringify(body.payload_format)+',"field_map":'+body.field_map_json+
+    (action==="preview"?',"event_type":'+JSON.stringify(body.event_type)+',"payload":'+body.payload_json:"")+ "}";
+  if(new TextEncoder().encode(payload).length>24576)return failure(400);
   try{
-    const response=await djangoFetch(path,{method:"POST",signal:AbortSignal.timeout(10000),body:JSON.stringify(payload)},token);
+    const response=await djangoFetch(path,{method:"POST",signal:AbortSignal.timeout(10000),body:payload},token);
     if(response.status!==200)return response.status===403?reply({detail:"This operation is unavailable for your current plan or role."},403):failure(response.status);
-    const data:unknown=await response.json();
+    const raw=await response.text();
+    const data:unknown=JSON.parse(raw);
     if(action==="save"){
-      const contract=contractMetadata(data,destination);
+      const mapJson=rawObjectMember(raw,"field_map");
+      const contract=mapJson===null?null:contractMetadata(data,destination,mapJson);
       return contract&&contract.payload_format===body.payload_format?reply({contract}):failure(502);
     }
     if(!record(data)||typeof data.body!=="string"||typeof data.bytes!=="number"||data.bytes<0||data.bytes>65536||
       new TextEncoder().encode(data.body).length!==data.bytes||data.payload_format!==body.payload_format)return failure(502);
     return reply({body:data.body,bytes:data.bytes,payload_format:data.payload_format});
   }catch{return failure(503);}
+}
+
+// Locate an exact top-level JSON value without reserializing its numeric tokens.
+// JSON.parse validates syntax first; this scanner only identifies value boundaries.
+function rawObjectMember(raw:string,key:string):string|null {
+  let i=0;const ws=()=>{while(i<raw.length&&/\s/.test(raw[i]))i++;};
+  const stringEnd=()=>{i++;while(i<raw.length){const ch=raw[i++];if(ch==="\\")i++;else if(ch==='"')return;}throw Error("Invalid JSON string");};
+  const valueEnd=()=>{const start=i;if(raw[i]==='"'){stringEnd();return;}
+    if(raw[i]==="{"||raw[i]==="["){let depth=0;do{const ch=raw[i];if(ch==='"'){stringEnd();continue;}if(ch==="{"||ch==="[")depth++;else if(ch==="}"||ch==="]")depth--;i++;}while(i<raw.length&&depth>0);return;}
+    while(i<raw.length&&!/[\s,}\]]/.test(raw[i]))i++;if(start===i)throw Error("Invalid JSON value");};
+  try{ws();if(raw[i++]!=="{")return null;ws();let found:string|null=null;
+    while(raw[i]!=="}"&&i<raw.length){if(raw[i]!=='"')return null;const start=i;stringEnd();const name=JSON.parse(raw.slice(start,i));ws();if(raw[i++]!==":")return null;ws();const valueStart=i;valueEnd();
+      if(name===key)found=raw.slice(valueStart,i);
+      ws();if(raw[i]===","){i++;ws();}else if(raw[i]!=="}")return null;
+    }return found;
+  }catch{return null;}
+}
+async function readContract(token:string,path:string,destination:string){
+  try{const response=await djangoFetch(path,{signal:AbortSignal.timeout(5000)},token);
+    if(response.status!==200)return {status:response.status,contract:null};
+    const raw=await response.text(), data:unknown=JSON.parse(raw), map=rawObjectMember(raw,"field_map");
+    return {status:200,contract:map===null?null:contractMetadata(data,destination,map)};
+  }catch{return {status:503,contract:null};}
 }
