@@ -59,7 +59,8 @@ def main():
                     monthly_event_quota=quota,
                 )
                 FailureAlertRateWindow.objects.create(
-                    project=project, window_start=timezone.now().replace(minute=0, second=0, microsecond=0),
+                    project=project,
+                    window_start=timezone.now().replace(minute=0, second=0, microsecond=0),
                     reserved_count=3, test_email_count=2,
                 )
                 sub = ProjectSubscription.objects.create(
