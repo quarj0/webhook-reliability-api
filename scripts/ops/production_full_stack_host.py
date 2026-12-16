@@ -1,8 +1,8 @@
-"""Managed Django full-stack rollout; schema-neutral releases only.
+"""Managed Django full-stack rollout with guarded additive schema expansion.
 
 The root-owned controller, credentials and systemd recovery entrypoint must
 be installed and reviewed separately from the application image. This module
-never activates Go ownership, migrates data, or replaces Redis/PostgreSQL.
+never activates Go ownership, reverses migrations, or replaces Redis/PostgreSQL.
 """
 import argparse
 import os
@@ -14,8 +14,8 @@ import time
 
 from discover_production_candidate import main_revision
 from production_deploy_host import ProductionHost, discover_release
-from production_deploy_orchestration import HOST_CONTROL, changed_paths, run_once
-from production_deploy_private import _docker
+from production_deploy_orchestration import HOST_CONTROL, _revision_tree, changed_paths, run_once
+from production_deploy_private import _docker, expand_candidate_schema
 from production_deploy_shadow import HOST_HOME
 from production_full_stack_docker import DockerEngine, verify_peer
 from production_full_stack_preflight import PROJECT, build_plan
@@ -77,9 +77,14 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def supported_paths(paths):
-    """Block new migrations, infrastructure, Go authority and settings changes."""
+MIGRATION_PATH = re.compile(r"apps/([A-Za-z0-9_]+)/migrations/([0-9][A-Za-z0-9_]*)\.py")
+
+
+def supported_paths(paths, *, allow_expansion=False):
+    """Allow guarded expansions, but not infrastructure or ownership changes."""
     for path in paths:
+        if allow_expansion and MIGRATION_PATH.fullmatch(path):
+            continue
         if path in HOST_CONTROL or path in HOST_FILES:
             continue
         if path.startswith(("frontend/", ".github/", "scripts/ci/", "tests/", "docs/")):
@@ -94,6 +99,23 @@ def supported_paths(paths):
             continue
         return False
     return bool(paths)
+
+
+def new_migration_files(github, before, after, paths):
+    """Reject changes to historical migrations, including renames and deletions."""
+    migrations = {path for path in paths if "/migrations/" in path}
+    if not migrations:
+        return set()
+    old_tree = _revision_tree(github, before)
+    new_tree = _revision_tree(github, after)
+    result = set()
+    for path in migrations:
+        match = MIGRATION_PATH.fullmatch(path)
+        entry = new_tree.get(path)
+        require(match and path not in old_tree and entry and entry[:2] == ("blob", "100644"),
+                "Only new regular migration files are eligible for automatic expansion")
+        result.add(match.groups())
+    return result
 
 
 def _private_dir(path):
@@ -215,7 +237,7 @@ class FullStackHost:
                 "Gateway compatibility requires separate review")
         return services, image
 
-    def prepare(self, active, candidate):
+    def prepare(self, active, candidate, *, migrations=None):
         """Prepare stopped peers under the existing writer lock."""
         require(self.require_recovery_fence(), "Install and verify the recovery unit first")
         require(not os.path.lexists(PENDING) and not os.path.lexists(self.route_journal),
@@ -223,7 +245,20 @@ class FullStackHost:
         require(not any(HOST_HOME.glob("full-stack-" + self.revision + "-*.json")),
                 "This release already has a terminal receipt")
         slot = "hookstride-prod-private-candidate-" + self.revision[:7]
-        self.host.stage_private(active, candidate, slot)
+        if migrations:
+            def before_ready():
+                def fresh():
+                    return (
+                        self.host.active() == active
+                        and self.host.public_healthy(active["slot"])
+                        and discover_release(self.host.github, active["revision"])
+                        == {"status": "verified", **candidate}
+                    )
+                expand_candidate_schema(active, candidate, slot, fresh=fresh,
+                                        allowed_migrations=migrations)
+            self.host.stage_private(active, candidate, slot, before_ready=before_ready)
+        else:
+            self.host.stage_private(active, candidate, slot)
         require(self.host.compatible(active, candidate, slot), "Schema parity failed")
         services, image = self._preflight(candidate, slot)
         old = {role: services[role]["Id"] for role in ROLES}
@@ -353,10 +388,12 @@ def run_full_stack(host, github, explicit=None):
         revision = candidate["revision"]
         if explicit is not None:
             require(explicit == revision, "Operator approval is not current main")
-        require(supported_paths(changed_paths(github, active["revision"], revision)),
+        paths = changed_paths(github, active["revision"], revision)
+        require(supported_paths(paths, allow_expansion=True),
                 "Runtime diff requires manual release planning")
+        migrations = new_migration_files(github, active["revision"], revision, paths)
         adapter = FullStackHost(host, revision)
-        plan = adapter.prepare(active, candidate)
+        plan = adapter.prepare(active, candidate, migrations=migrations)
     result = apply(adapter, Journal(PENDING), plan, approved_revision=revision)
     require(finish(host) == result, "Terminal full-stack reconciliation failed")
     return result
