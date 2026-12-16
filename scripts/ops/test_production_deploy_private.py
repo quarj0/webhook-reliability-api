@@ -5,7 +5,12 @@ import unittest
 from unittest.mock import patch
 
 from production_deploy_private import (
-    MANAGED_LABEL, _env, _ready, compatible, expand_candidate_schema, stage_private,
+    MANAGED_LABEL,
+    _env,
+    _ready,
+    compatible,
+    expand_candidate_schema,
+    stage_private,
 )
 from production_deploy_shadow import DOMAIN, NETWORKS
 
