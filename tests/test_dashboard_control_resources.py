@@ -156,8 +156,14 @@ class DashboardResourceContractTests(TestCase):
         )
         from django.db import migrations
 
+        # Production reconciliation wraps historical operations so either
+        # migration history can be upgraded without dropping the shared fence.
+        for module in (migration, bridge):
+            wrapper, = module.Migration.operations
+            self.assertIsInstance(wrapper, migrations.SeparateDatabaseAndState)
+            self.assertFalse(wrapper.reversible)
         conversion = next(
-            operation for operation in bridge.Migration.operations
+            operation for operation in bridge.Migration.operations[0].database_operations
             if isinstance(operation, migrations.RunPython)
         )
         self.assertFalse(conversion.reversible)
