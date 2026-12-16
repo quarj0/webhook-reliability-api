@@ -207,9 +207,9 @@ def test_unverified_payment_blocks_erasure(customer):
     )
     assert unsettled_billing([account.pk])
     client, _ = session(user)
-    with patch("apps.security.account_erasure_api._mail") as sender:
-        assert client.post(START, {"browser": BROWSER}, format="json").status_code == 400
-        sender.assert_not_called()
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 400
     assert not AccountErasure.objects.filter(user=user).exists()
     record.status = BillingRecord.Status.FAILED
     record.save(update_fields=["status"])
@@ -302,10 +302,9 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
         list(journal_entries())
     settings.ACCOUNT_ERASURE_JOURNAL_ID = str(journal_id)
     client, _ = session(user)
-    token = request_link(client)
-    assert (
-        client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code == 202
-    )
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
     job = AccountErasure.objects.get(user_id=user_id)
     extra_account, extra_project = uuid4(), uuid4()
     # Record newly confirmed scope when the original response did not finish.
@@ -408,9 +407,8 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
         project_ids=[str(other_project)], month=month, expires_at=expiry,
     )
     second_client, _ = session(other_user)
-    second_token = request_link(second_client)
-    assert second_client.post(
-        CONFIRM, {"browser": BROWSER, "token": second_token}, format="json",
+    assert second_client.delete(
+        START, {"confirmation_email": other_user.email}, format="json",
     ).status_code == 202
     call_command("process_account_erasure")
     assert WorkspaceGoAllocation.objects.get(pk=other_allocation).consumed == 0
