@@ -194,6 +194,28 @@ try {
     if (await theme.isVisible()) await theme.click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark", { timeout: 500 });
   }).toPass({ timeout: 10_000 });
+  // Exports send filtered text as native form fields to the fixed project URL.
+  // Printing a filter or reading it back into a URL must not reinterpret it.
+  const exportPage = await context.newPage();
+  const filterText = "invoice & tax + 2026 / id";
+  const exportPath = overview.replace("/dashboard/", "/api/") + "/events/export";
+  await exportPage.route("**" + exportPath + "?*", route => route.fulfill({
+    status: 200, body: "event_id\n", headers: {
+      "Content-Type": "text/csv", "Content-Disposition": "attachment; filename=fixture.csv",
+    },
+  }));
+  await exportPage.goto(origin + overview + "/events?q=" + encodeURIComponent(filterText));
+  const csv = exportPage.getByRole("button", { name: "Export CSV", exact: true });
+  await expect(csv).toBeEnabled();
+  const [downloadRequest] = await Promise.all([exportPage.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === exportPath && url.searchParams.has("export_type");
+  }), csv.click()]);
+  const sentQuery = new URL(downloadRequest.url()).searchParams;
+  assert.equal(sentQuery.get("q"), filterText);
+  assert.equal(sentQuery.get("export_type"), "csv");
+  await exportPage.close();
+
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   const defaultOverviewRoute = "**/api/projects/" + project.id + "/overview";

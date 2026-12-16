@@ -5,8 +5,8 @@ import toast from "react-hot-toast";
 
 import { FormEvent, useRef, useState } from "react";
 import Link from "next/link";
-import { Eye, Plus } from "lucide-react";
-import { DestinationInventoryCard, DestinationInventoryCards, DestinationInventoryHeader, DestinationInventoryMetric, destinationRegisterClass } from "@/components/destination-inventory-layout";
+import { Eye, Pause, Play, Plus, Send } from "lucide-react";
+import { DestinationInventoryCard, DestinationInventoryCards, DestinationInventoryHeader, DestinationInventoryMetric, destinationRegisterClass, destinationCardActionClass } from "@/components/destination-inventory-layout";
 
 import { DestinationSetupContract } from "@/components/destination-setup-contract";
 import { DestinationTestStep } from "@/components/destination-test-step";
@@ -17,6 +17,8 @@ import { DestinationCreateForm } from "@/components/destination-create-form";
 import { DESTINATION_PAGE_SIZE, destinationPageCount, showDestinationNavigation, parseDestinationCapacity, type DestinationCapacity } from "@/lib/destination-pages";
 import type { Destination } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
+
+const cardAction = destinationCardActionClass();
 
 type SecretResponse = {
   destination?: Destination;
@@ -368,87 +370,88 @@ export function DestinationManager({
               const mutationLocked = rowLocked || Boolean(draft);
               return <DestinationInventoryCard key={item.id} name={item.name} url={item.url} reference={item.id} busy={Boolean(action)}
                 status={<span className="destination-status" data-active={item.is_active}>{item.is_active ? "Active" : "Paused"}</span>}
-                actions={<div className="workspace-actions workspace-row-actions destination-actions">
-                          <Link
-                            className="destination-action"
-                            aria-disabled={navigationLocked}
-                            onClick={event => { if (navigationLocked) event.preventDefault(); }}
-                            href={dashboardRoot + "/" + item.id}
-                          >
-                            Details
-                          </Link>
-                          <Link
-                            className="destination-action"
-                            aria-disabled={navigationLocked}
-                            onClick={event => { if (navigationLocked) event.preventDefault(); }}
-                            href={
-                              "/dashboard/projects/" +
-                              projectId +
-                              "/destinations/" +
-                              item.id +
-                              "/delivery"
-                            }
-                          >
-                            Delivery settings ↗
-                          </Link>
-                          {recoveryHealthAvailable ? (
-                            <Link
-                              className="destination-action"
-                              aria-disabled={navigationLocked}
-                              onClick={event => { if (navigationLocked) event.preventDefault(); }}
-                              href={`/dashboard/projects/${projectId}/destinations/${item.id}/health`}
-                            >
-                              Recovery health ↗
-                            </Link>
-                          ) : <button type="button" className="destination-action" disabled title="Recovery health is unavailable">Recovery health</button>}
-                          {canManage && (
-                            <>
-                              {item.is_active && (
-                                <button
-                                  type="button"
-                                  className="destination-action"
-                                  disabled={navigationLocked}
-                                  onClick={() => { if (!pendingRows.current.size && !createPending.current && !navigationLocked) setTesting(item); }}
-                                >
-                                  Test receiver
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="destination-action"
-                                disabled={rowLocked}
-                                aria-expanded={Boolean(draft)}
-                                onClick={() => draft ? closeDraft(item.id) : startEdit(item)}
-                              >
-                                {action === "edit" ? "Saving…" : draft ? "Cancel edit" : "Edit"}
-                              </button>
-                              <button
-                                type="button"
-                                className="destination-action"
-                                disabled={mutationLocked}
-                                onClick={() => void toggle(item)}
-                              >
-                                {action === "pause" ? "Pausing…" : action === "resume" ? "Resuming…" : item.is_active ? "Pause" : "Resume"}
-                              </button>
-                              <button
-                                type="button"
-                                className="destination-action destination-action-danger"
-                                disabled={mutationLocked || credentialPending}
-                                onClick={() => void rotate(item)}
-                              >
-                                {action === "rotate" ? "Rotating…" : "Rotate secret"}
-                              </button>
-                              <button
-                                type="button"
-                                className="destination-action destination-action-danger"
-                                disabled={mutationLocked}
-                                onClick={() => void remove(item)}
-                              >
-                                {action === "delete" ? "Deleting…" : "Delete"}
-                              </button>
-                            </>
-                          )}
-                        </div>}
+                actions={<div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    className={cardAction}
+                    aria-disabled={navigationLocked}
+                    onClick={event => { if (navigationLocked) event.preventDefault(); }}
+                    href={dashboardRoot + "/" + item.id}
+                  >
+                    Details
+                  </Link>
+                  <Link
+                    className={cardAction}
+                    aria-disabled={navigationLocked}
+                    onClick={event => { if (navigationLocked) event.preventDefault(); }}
+                    href={
+                      "/dashboard/projects/" +
+                      projectId +
+                      "/destinations/" +
+                      item.id +
+                      "/delivery"
+                    }
+                  >
+                    Delivery settings ↗
+                  </Link>
+                  {recoveryHealthAvailable ? (
+                    <Link
+                      className={cardAction}
+                      aria-disabled={navigationLocked}
+                      onClick={event => { if (navigationLocked) event.preventDefault(); }}
+                      href={`/dashboard/projects/${projectId}/destinations/${item.id}/health`}
+                    >
+                      Recovery health ↗
+                    </Link>
+                  ) : <button type="button" className={cardAction} disabled title="Recovery health is unavailable">Recovery health</button>}
+                  {canManage && (
+                    <>
+                      {item.is_active && (
+                        <button
+                          type="button"
+                          className={cardAction}
+                          disabled={navigationLocked}
+                          onClick={() => { if (!pendingRows.current.size && !createPending.current && !navigationLocked) setTesting(item); }}
+                        >
+                          <Send className="size-3 text-indigo-500" aria-hidden="true" /> Test receiver
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={cardAction}
+                        disabled={rowLocked}
+                        aria-expanded={Boolean(draft)}
+                        onClick={() => draft ? closeDraft(item.id) : startEdit(item)}
+                      >
+                        {action === "edit" ? "Saving…" : draft ? "Cancel edit" : "Edit"}
+                      </button>
+                      <button
+                        type="button"
+                        className={cardAction}
+                        disabled={mutationLocked}
+                        onClick={() => void toggle(item)}
+                      >
+                        {item.is_active ? <Pause className="size-3 text-amber-600" aria-hidden="true" /> : <Play className="size-3 text-emerald-600" aria-hidden="true" />}
+                        {action === "pause" ? "Pausing…" : action === "resume" ? "Resuming…" : item.is_active ? "Pause" : "Resume"}
+                      </button>
+                      <button
+                        type="button"
+                        className={cardAction + " text-red-700 [html[data-theme=dark]_&]:text-red-300"}
+                        disabled={mutationLocked || credentialPending}
+                        onClick={() => void rotate(item)}
+                      >
+                        {action === "rotate" ? "Rotating…" : "Rotate secret"}
+                      </button>
+                      <button
+                        type="button"
+                        className={cardAction + " text-red-700 [html[data-theme=dark]_&]:text-red-300"}
+                        disabled={mutationLocked}
+                        onClick={() => void remove(item)}
+                      >
+                        {action === "delete" ? "Deleting…" : "Delete"}
+                      </button>
+                    </>
+                  )}
+                </div>}
                 metrics={<>
                   <DestinationInventoryMetric label="Success / Latency">Unavailable</DestinationInventoryMetric>
                   <DestinationInventoryMetric label="Rate & Concurrency">Unavailable</DestinationInventoryMetric>
@@ -460,68 +463,68 @@ export function DestinationManager({
                 </>}
               >
                 {recovery?.destinations.some(row => row.id === item.id) ?
-                          <ProjectRecoverySettings projectId={projectId} initial={recovery} destinationId={item.id}
-                            canManage={canManage && !mutationLocked} compact active={item.is_active} />
-                          : <div className="hs-recovery-inline">
-                            <DashboardRecoveryBadge state={recovery && typeof item.auto_replay_enabled === "boolean"
-                              ? { ...recovery, destinations: [{ id: item.id, name: item.name, active: item.is_active,
-                                enabled: item.auto_replay_enabled, effective: item.is_active && item.auto_replay_enabled && recovery.available }] }
-                              : recovery} destinationId={item.id} active={item.is_active} />
-                          </div>}
+                  <ProjectRecoverySettings projectId={projectId} initial={recovery} destinationId={item.id}
+                    canManage={canManage && !mutationLocked} compact active={item.is_active} />
+                  : <div className="hs-recovery-inline">
+                    <DashboardRecoveryBadge state={recovery && typeof item.auto_replay_enabled === "boolean"
+                      ? { ...recovery, destinations: [{ id: item.id, name: item.name, active: item.is_active,
+                        enabled: item.auto_replay_enabled, effective: item.is_active && item.auto_replay_enabled && recovery.available }] }
+                      : recovery} destinationId={item.id} active={item.is_active} />
+                  </div>}
                 {canManage && draft && <form
-                            className="workspace-form-grid destination-edit-form"
-                            onSubmit={(event) => void saveEdit(event, item)}
-                            aria-label={`Edit ${item.name}`}
-                          >
-                            <label className="workspace-field">
-                              <span>Destination name</span>
-                              <input
-                                required
-                                maxLength={120}
-                                value={draft.name}
-                                disabled={rowLocked}
-                                onChange={event => {
-                                  const name = event.target.value;
-                                  setDrafts(previous => previous[item.id] ? {...previous, [item.id]: {...previous[item.id], name}} : previous);
-                                }}
-                              />
-                            </label>
-                            <label className="workspace-field">
-                              <span>HTTPS webhook URL</span>
-                              <input
-                                required
-                                type="url"
-                                maxLength={500}
-                                value={draft.url}
-                                disabled={rowLocked}
-                                onChange={event => {
-                                  const url = event.target.value;
-                                  setDrafts(previous => previous[item.id] ? {...previous, [item.id]: {...previous[item.id], url}} : previous);
-                                }}
-                              />
-                            </label>
-                            <div className="workspace-actions workspace-full">
-                              <button
-                                className="workspace-button"
-                                disabled={rowLocked}
-                                type="submit"
-                              >
-                                {action === "edit" ? "Saving…" : "Save changes"}
-                              </button>
-                              <button
-                                className="workspace-button workspace-button-alt"
-                                disabled={rowLocked}
-                                type="button"
-                                onClick={() => closeDraft(item.id)}
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                            <p className="workspace-muted workspace-full destination-edit-help">
-                              Changes apply to future deliveries. Existing
-                              attempts stay in history.
-                            </p>
-                          </form>}
+                    className="workspace-form-grid destination-edit-form"
+                    onSubmit={(event) => void saveEdit(event, item)}
+                    aria-label={`Edit ${item.name}`}
+                  >
+                    <label className="workspace-field">
+                      <span>Destination name</span>
+                      <input
+                        required
+                        maxLength={120}
+                        value={draft.name}
+                        disabled={rowLocked}
+                        onChange={event => {
+                          const name = event.target.value;
+                          setDrafts(previous => previous[item.id] ? {...previous, [item.id]: {...previous[item.id], name}} : previous);
+                        }}
+                      />
+                    </label>
+                    <label className="workspace-field">
+                      <span>HTTPS webhook URL</span>
+                      <input
+                        required
+                        type="url"
+                        maxLength={500}
+                        value={draft.url}
+                        disabled={rowLocked}
+                        onChange={event => {
+                          const url = event.target.value;
+                          setDrafts(previous => previous[item.id] ? {...previous, [item.id]: {...previous[item.id], url}} : previous);
+                        }}
+                      />
+                    </label>
+                    <div className="workspace-actions workspace-full">
+                      <button
+                        className="workspace-button"
+                        disabled={rowLocked}
+                        type="submit"
+                      >
+                        {action === "edit" ? "Saving…" : "Save changes"}
+                      </button>
+                      <button
+                        className="workspace-button workspace-button-alt"
+                        disabled={rowLocked}
+                        type="button"
+                        onClick={() => closeDraft(item.id)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <p className="workspace-muted workspace-full destination-edit-help">
+                      Changes apply to future deliveries. Existing
+                      attempts stay in history.
+                    </p>
+                  </form>}
               </DestinationInventoryCard>;
             })}
           </DestinationInventoryCards>

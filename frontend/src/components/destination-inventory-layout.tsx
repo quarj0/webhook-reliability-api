@@ -13,6 +13,12 @@ const colors = {
 type Mode = keyof typeof colors;
 export const destinationRegisterClass = "inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50";
 
+export function destinationCardActionClass(mode: Mode = "live") {
+  const layout = "inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 aria-disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 max-sm:min-h-11";
+  return layout + (mode === "test" ? " border-zinc-700/80 bg-zinc-900 text-zinc-200 hover:bg-zinc-800" :
+    " border-zinc-300 bg-zinc-50 text-zinc-800 hover:bg-zinc-100 [html[data-theme=dark]_&]:border-zinc-700/80 [html[data-theme=dark]_&]:bg-zinc-900 [html[data-theme=dark]_&]:text-zinc-200 [html[data-theme=dark]_&]:hover:bg-zinc-800");
+}
+
 export function DestinationInventoryHeader({ summary, action }: { summary: ReactNode; action?: ReactNode }) {
   return <header className="flex flex-wrap items-center justify-between gap-3">
     <p className="text-xs text-zinc-500 [html[data-theme=dark]_&]:text-zinc-400">{summary}</p>

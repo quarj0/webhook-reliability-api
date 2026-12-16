@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { parseEventPage, readActivity } from "@/lib/activity-read";
+import { isDeliveryID, parseEventPage, readActivity } from "@/lib/activity-read";
 import { DashboardInspectorToolbar } from "@/components/dashboard-inspector-toolbar";
 import { DashboardInspectorViews } from "./dashboard-inspector-views";
 import { ActivityAttempts } from "./activity-attempts";
@@ -232,13 +232,9 @@ export function ActivityResults({
   const hasFilters = Object.entries(filters).some(
     ([key, value]) => key !== "page_size" && value,
   );
-  const exportQuery = new URLSearchParams(filters);
-  const exportBase = "/api/projects/" + projectId + "/events/export?";
-  const exportLink = (format: string) => {
-    const params = new URLSearchParams(exportQuery);
-    params.set("export_type", format);
-    return exportBase + params.toString();
-  };
+  const exportFields = fields.filter(field => filters[field.key]);
+  const exportEnabled = canExport && isDeliveryID(projectId) && Boolean(events && events.count > 0);
+  const exportAction = exportEnabled ? `/api/projects/${projectId}/events/export` : undefined;
 
   return (
     <section
@@ -248,11 +244,8 @@ export function ActivityResults({
     >
       <DashboardInspectorViews current={view} onChange={setView} />
       <DashboardInspectorToolbar primary={<>
-        <div className="hs-inspector-filter-slot">        <InspectorFilter
-          fields={fields}
-          filters={filters}
-          apply={(next) => void load(next, 1)}
-        />
+        <div className="hs-inspector-filter-slot">
+          <InspectorFilter fields={fields} filters={filters} apply={(next) => void load(next, 1)} />
         </div>
         <select aria-label="Search scope" value="indexed" disabled title="Exact field filters are available in search; payload and header search are unavailable.">
           <option value="indexed">Scope: Indexed Log Fields</option>
@@ -260,12 +253,11 @@ export function ActivityResults({
           <option value="headers">Scope: Request Headers · Unavailable</option>
           <option value="response">Scope: Receiver Response · Unavailable</option>
         </select>
-        <div className="inspector-export">
-          {["json", "csv"].map(format => canExport && events && events.count > 0
-            ? <a key={format} href={exportLink(format as "json" | "csv")}>Export {format.toUpperCase()}</a>
-            : <button key={format} className="hs-inspector-export-disabled" type="button" disabled
-                title={canExport ? "No deliveries to export" : "Unavailable for your role"}>Export {format.toUpperCase()}</button>)}
-        </div>
+        <form className="inspector-export" action={exportAction} method="get" aria-label="Export delivery records">
+          {exportFields.map(field => <input type="hidden" key={field.key} name={field.key} value={filters[field.key]} />)}
+          <button className="hs-inspector-export-action" type="submit" name="export_type" value="json" disabled={!exportEnabled}>Export JSON</button>
+          <button className="hs-inspector-export-action" type="submit" name="export_type" value="csv" disabled={!exportEnabled}>Export CSV</button>
+        </form>
       </>} secondary={<>
         <nav
           className="inspector-status-filters"

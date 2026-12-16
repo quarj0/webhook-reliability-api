@@ -1,4 +1,4 @@
-import { DestinationInventoryCard, DestinationInventoryCards, DestinationInventoryHeader, DestinationInventoryMetric, destinationRegisterClass } from "@/components/destination-inventory-layout";
+import { DestinationInventoryCard, DestinationInventoryCards, DestinationInventoryHeader, DestinationInventoryMetric, destinationRegisterClass, destinationCardActionClass } from "@/components/destination-inventory-layout";
 import { DestinationSections } from "@/components/dashboard-entity-detail";
 import { useState } from "react";
 import { RefreshCw, Eye, EyeOff, Plus, Play, Pause, Send } from "lucide-react";
@@ -74,7 +74,7 @@ export function SandboxDestinations({ endpoints, revealedSecrets, setRevealedSec
   </div>;
 }
 
-const secondaryButton = "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs text-zinc-200 cursor-pointer disabled:opacity-50";
+const secondaryButton = destinationCardActionClass("test");
 const field = "w-full rounded-lg bg-[#09090b] border border-zinc-800 px-3 py-2 text-xs text-zinc-100";
 const card = "rounded-xl bg-[#111113] border border-zinc-800/90 p-4 space-y-3";
 
