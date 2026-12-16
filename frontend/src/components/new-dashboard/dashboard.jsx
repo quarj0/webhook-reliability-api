@@ -2672,10 +2672,31 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     triggerToast('Inbound Source Created', `Dedicated ingestion URL provisioned for "${created.name}".`);
   };
 
+  const [liveSourceBusy,setLiveSourceBusy]=useState(false);
+  const sourceWriteRef=useRef(false);
+  const canRenameSource=!live||(!liveSourceBusy&&!liveResources.loading&&liveResources.sourceCapabilities?.renameSource===true);
+  async function renameLiveSource(id,name){
+    if(!live||sourceWriteRef.current||!activeProjectId||!canRenameSource)throw Error('Operation unavailable.');
+    sourceWriteRef.current=true;setLiveSourceBusy(true);
+    try{
+      const result=await liveRequest('/api/dashboard/live',{method:'POST',body:JSON.stringify({ingress_action:'rename_source',project_id:activeProjectId,source_id:id,name})});
+      if(result?.id!==id||result?.name!==name)throw Error('Invalid source response. Refresh before retrying.');
+      if(activeScopeRef.current!==scope)throw Error('Project selection changed. The backend accepted the operation.');
+      liveResources.refresh();
+    }finally{sourceWriteRef.current=false;setLiveSourceBusy(false);}
+  }
+
   const saveResourceEdit = async (kind, id, values) => {
     const name = values.name.trim();
     if (!name) return;
-    if(live){if(kind!=='destination'||!canDestination('edit'))return;try{await mutateDestination('edit',{destination_id:id,name,url:values.url.trim()});setResourceEdit(null);triggerToast('Configuration saved','Destination updated.');}catch(e){triggerToast('Update failed',e.message);}return;}
+    if(live){
+      if(kind==='source'){
+        if(!canRenameSource)return;
+        try{await renameLiveSource(id,name);setResourceEdit(null);triggerToast('Configuration saved','Source updated.');}catch(e){triggerToast('Update failed',e.message);}
+        return;
+      }
+      if(kind!=='destination'||!canDestination('edit'))return;try{await mutateDestination('edit',{destination_id:id,name,url:values.url.trim()});setResourceEdit(null);triggerToast('Configuration saved','Destination updated.');}catch(e){triggerToast('Update failed',e.message);}return;
+    }
     if (kind === 'source') {
       setSources(prev => prev.map(item => item.id === id ? { ...item, name, deduplication: values.deduplication } : item));
       setConnections(prev => prev.map(c => c.sourceId === id ? { ...c, sourceName: name } : c));
@@ -3497,7 +3518,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                             <td className="py-2.5 px-4 text-right">
                               <div className="flex justify-end gap-2">
                                 <button type="button" disabled={live} onClick={() => setSources(prev => prev.map(item => item.id === src.id ? {...item,status:item.status === 'Active' ? 'Paused' : 'Active'} : item))} className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-xs text-zinc-200">{src.status === 'Active' ? 'Pause' : 'Resume'}</button>
-                                <button type="button" disabled={live} aria-label={'Edit source '+src.name} onClick={() => setResourceEdit({kind:'source',item:src})} className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-xs text-zinc-200">Edit</button>
+                                <button type="button" disabled={!canRenameSource} aria-label={'Edit source '+src.name} onClick={() => setResourceEdit({kind:'source',item:src})} className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-xs text-zinc-200">Edit</button>
                                 <button type="button" disabled={live} aria-label={'Delete source '+src.name} onClick={() => setResourceDelete({kind:'source',item:src})} className="px-2 py-1 rounded bg-zinc-900 border border-zinc-800 text-rose-300"><Trash2 className="w-3.5 h-3.5"/></button>
                               </div>
                             </td>
@@ -3555,7 +3576,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         <span>Routes: {src.connectedDestinations} destinations</span>
                         <span className="text-emerald-400">Dedup: {live&&src.deduplication==null?'—':src.deduplication ? 'ON' : 'OFF'}</span>
                       </div>
-                      <div className="flex flex-wrap gap-2 text-xs"><button type="button" disabled={live} onClick={() => setSources(prev => prev.map(item => item.id === src.id ? {...item,status:item.status === 'Active' ? 'Paused' : 'Active'} : item))} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">{src.status === 'Active' ? 'Pause' : 'Resume'}</button><button type="button" disabled={live} aria-label={'Edit source '+src.name} onClick={() => setResourceEdit({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">Edit</button><button type="button" disabled={live} aria-label={'Delete source '+src.name} onClick={() => setResourceDelete({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-rose-300">Delete</button></div>
+                      <div className="flex flex-wrap gap-2 text-xs"><button type="button" disabled={live} onClick={() => setSources(prev => prev.map(item => item.id === src.id ? {...item,status:item.status === 'Active' ? 'Paused' : 'Active'} : item))} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">{src.status === 'Active' ? 'Pause' : 'Resume'}</button><button type="button" disabled={!canRenameSource} aria-label={'Edit source '+src.name} onClick={() => setResourceEdit({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">Edit</button><button type="button" disabled={live} aria-label={'Delete source '+src.name} onClick={() => setResourceDelete({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-rose-300">Delete</button></div>
                     </div>
                   ))}
                 </div>
@@ -4891,7 +4912,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       {/* MODAL: REGISTER INBOUND SOURCE                                        */}
       {/* ===================================================================== */}
       {memberToRemove && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label="Remove team member" className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold text-zinc-100">{memberToRemove.status==='Pending Invite'?'Cancel invitation?':'Remove team member?'}</h3><p className="text-xs text-zinc-400 break-all">{memberToRemove.email} will be removed from this environment's local team.</p><div className="flex justify-end gap-2"><button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 text-xs" onClick={()=>setMemberToRemove(null)}>Cancel</button><button type="button" className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs" onClick={()=>{setTeamMembers(prev=>prev.filter(m=>m.id!==memberToRemove.id||m.role==='Owner'));setMemberToRemove(null);}}>Confirm Removal</button></div></div></div>}
-      {resourceEdit && <ResourceEditDialog key={scope+':'+resourceEdit.item.id} kind={resourceEdit.kind} item={resourceEdit.item} onCancel={() => setResourceEdit(null)} onSave={values => saveResourceEdit(resourceEdit.kind, resourceEdit.item.id, values)} />}
+      {resourceEdit && <ResourceEditDialog key={scope+':'+resourceEdit.item.id} kind={resourceEdit.kind} item={resourceEdit.item} deduplicationReadOnly={live&&resourceEdit.kind==='source'} saving={live&&resourceEdit.kind==='source'&&liveSourceBusy} onCancel={() => setResourceEdit(null)} onSave={values => saveResourceEdit(resourceEdit.kind, resourceEdit.item.id, values)} />}
       {resourceDelete && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label={'Delete '+resourceDelete.kind} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold text-zinc-100">Delete {resourceDelete.kind}?</h3><p className="text-xs text-zinc-400 break-words">{resourceDelete.item.name} and its connected routes will be removed from this project. Historical event records will remain.</p><div className="flex justify-end gap-2"><button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 text-xs" onClick={() => setResourceDelete(null)}>Cancel</button><button type="button" className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs" onClick={confirmResourceDeletion}>Confirm Deletion</button></div></div></div>}
       {showAddSourceModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
