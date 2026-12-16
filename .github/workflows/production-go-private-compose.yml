@@ -9,6 +9,13 @@ on:
       - deploy/egress/Dockerfile.go-production
       - deploy/go-production/**
       - scripts/ci/check-go-production-compose.py
+      - scripts/ci/production-go-images.sh
+      - scripts/ci/production_candidate.py
+      - scripts/ops/production_candidate_admission.py
+      - scripts/ops/production_receipt_r2.py
+      - scripts/ops/verify_production_candidate.py
+      - dataplane/**
+      - .github/workflows/ci.yml
       - .github/workflows/production-go-private-compose.yml
 permissions:
   contents: read
@@ -155,3 +162,16 @@ jobs:
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','public.webhooks_project','SELECT') OR has_table_privilege('hookstride_prod_go_api','public.webhooks_project','SELECT')")" = f
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.events','SELECT')")" = t
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.projects','UPDATE')")" = f
+
+  rehearse-exact-go-images:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Rehearse actual Go and egress images without registry credentials
+        run: |
+          bash -n scripts/ci/production-go-images.sh
+          bash scripts/ci/production-go-images.sh rehearse
