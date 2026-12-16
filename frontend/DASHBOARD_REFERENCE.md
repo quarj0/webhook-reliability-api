@@ -17,16 +17,14 @@ dashboard. The prototype is a design source, not a backend or a data source.
 The top bar, brand, mode switch, KPI grid, and monitoring layout are shared
 presentation components. They do not select a data source or invoke APIs.
 Live and Test supply their own navigation, labels, and values. Both live themes
-remain available, and Test Mode keeps the reference's dark palette. Testing uses the split-out reference screens, reserved
-example URLs and in-memory mock data. The sandbox sends no API requests,
+remain available, and Test Mode keeps the reference's dark palette. Testing uses the split-out reference screens, reserved example URLs and browser-local mock data. The sandbox sends no API requests,
 including for simulated replay, delivery, invitations, billing or portal
 actions. The global live support widget is not mounted there. The only shared
 credential check is validating the existing local session cookie at the route
 boundary; no project or backend data is loaded for the sandbox.
 
 The zero-project onboarding card is the same component in both modes. Test
-Mode project setup, typed deletion and sample Flex purchases only change
-in-memory data. In Live mode the onboarding card is rendered only when the
+Mode project setup, typed deletion and sample Flex purchases only change isolated local data. In Live mode the onboarding card is rendered only when the
 authenticated inventory successfully reports no projects in scope. Creation
 uses the existing scoped project form and permission checks; inventory failures
 keep the existing error state.
@@ -50,3 +48,37 @@ node tests/dashboard-reference/check.mjs
 The fixture serves an in-memory, loopback-only control API and runs the real
 Next routes and signed-test request/receipt flow. It does not contact hosted
 staging or production, send a real webhook, or verify a hosted deployment.
+
+
+## Live/Test implementation audit
+
+The default dashboard aims to reuse presentation, not make the production
+control-plane APIs behave like mocks. Demo configuration is entirely local to
+this browser and signed session. On entering Test Mode, load that snapshot
+before rendering either the starter data or an explicitly empty workspace. A
+new sign-in or different device does not share that snapshot. Sample keys and
+test tokens are never real credentials.
+
+| Screen or tab | Current coverage and remaining parity work |
+| --- | --- |
+| Mode switch, project picker, navigation and no-project views | Shared header, rail pieces, project cards and empty state. Live keeps real permissions and error states; Test keeps its own projects. |
+| Overview and activity | Shared metric, chart and stream presentation; Live pulls API buckets and shows unavailable percentiles rather than inventing them. Test derives chart and counts from saved simulated events. The 1h control is visibly unavailable while subhourly analytics is unsupported. |
+| Analytics | Live has a dedicated view, timing stages, totals and allowance; Test has a dedicated analytics view using the shared chart and local totals; actual network timing stages are unavailable. |
+| Delivery Inspector list and event details | The event drawer shares Request, Response, Attempts and Overview tabs. Both expose Deliveries/Attempts tabs and CSV/JSON exports. Live also has server paging and a full event detail page. Test keeps local mock search and a distinct record per simulated replay. |
+| DLQ & Recovery | Live groups recent issues and enforces plan and role. Test has local failed/retrying rows, with simulated bulk replay limited to Flex and Team; time windows and grouping still differ. |
+| Test Webhook Studio | Both review before dispatch. Live uses the real signed-test confirmation flow; Test simulates selectable response status and never sends outbound requests. Empty destinations disable dispatch. |
+| Inbound Sources | Live source detail has credentials, routes, recent deliveries and signed test. Test has local source add/edit/pause, filters, copy, routing summary, and scoped recent deliveries. Live credentials and complete routing controls are not shared. |
+| Destinations, Delivery and Health | Test uses local destination edit and policy, typed delete, and health derived from mock events. A reachability probe remains unavailable in Test. Live retains real destination delivery and health routes. |
+| Routing & Transforms | Test can save, pause and delete local connections and preview a JSON transform; it does not have the full Live connection wizard or execute a backend transform. |
+| Customer Portal | Shared Unavailable panel and disabled controls. |
+| Alerts Settings, Activity, Muted issues | Shared tabs. Test has local mutes and simulated notification records. Real channel credentials, thresholds, budgets and recovery remain in Live and are not submitted by Test. |
+| Support & Docs | Live uses public help and customer support; the staff inbox remains staff-only. Test diagnostics use only the active project's mock events and keep mock tickets locally. |
+| Workspace settings General and Team | Shared tabs and organization/invitation grid. Test can rename and manage mock invitations/roster. Live retains owner/admin operations; ownership transfer and workspace lifecycle are not simulated yet. |
+| Project settings General, Access, Usage, API keys, Recovery | Shared tab names and styling. Test can rename, see local roster and usage, make mock keys and store a mock recovery preference. Live retains actual permissions, advanced recovery settings and key lifecycle. |
+| Billing Overview, Plans & credits, Payment history | Shared tabs. Test plan changes and purchases use a local ledger, no checkout. The payment/refund/renewal subflows remain Live-only. |
+| Account General, Security, Control tokens | Shared tabs and unavailable email/session controls. Test can toggle a mock authenticator preference and create/revoke nonfunctional tokens; it does not perform real account erasure, enrolment or recovery. |
+| Operational and legacy routes | Staff support inbox, confirmation links and legacy security/token routes stay permission-gated Live flows. They are not cloned into the customer Test sandbox. |
+
+The page inventory distinguishes reusable presentation, verified interactions,
+and remaining differences. Do not interpret green fixture tests as
+pixel-for-pixel equivalence across all screens or as proof of a deployment.

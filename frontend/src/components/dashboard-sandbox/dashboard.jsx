@@ -1,10 +1,13 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
-import { Activity, Trash2, Webhook, GitBranch, AlertTriangle, Key, Search, CheckCircle2, Send, X, UserCog, Layers, CreditCard, Building2, FolderKanban, Bell, LifeBuoy, Radio, Terminal, Menu } from "lucide-react";
-import { INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS, INITIAL_SOURCES, INITIAL_CONNECTIONS, INITIAL_ISSUES, INITIAL_EVENTS, TRAFFIC_WINDOWS, PLAN_TIERS, INITIAL_TEAM, INITIAL_API_KEYS, INITIAL_BILLING_RECORDS } from "./fixtures";
-import { CustomerPortalUnavailable, DashboardNoProjects, DashboardUnavailableAccountControls } from "../dashboard-reference-states";
+import { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from "react";
+import { Activity, ChartNoAxesColumn, Trash2, Webhook, GitBranch, AlertTriangle, Key, Search, CheckCircle2, Send, X, UserCog, ExternalLink, Layers, CreditCard, Building2, FolderKanban, Bell, LifeBuoy, Radio, Terminal, Menu } from "lucide-react";
+import { INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS, INITIAL_SOURCES, INITIAL_CONNECTIONS, INITIAL_ISSUES, INITIAL_EVENTS, PLAN_TIERS, INITIAL_TEAM, INITIAL_API_KEYS, INITIAL_BILLING_RECORDS } from "./fixtures";
+import { CustomerPortalUnavailable, DashboardNoProjects } from "../dashboard-reference-states";
+import { ThemeToggle } from "../theme-toggle";
 import { DashboardTopbar } from "../dashboard-frame";
+import { sandboxEventId, sandboxOutcomeSeries, sandboxHeadlineMetrics } from "./sandbox-telemetry";
+import { createSandboxStore } from "./sandbox-store";
 import { DashboardSidebar } from "./sidebar";
 import { DeliveryOverviewSection } from "./overview";
 import { SearchableLogsSection } from "./logs";
@@ -15,11 +18,15 @@ import { SandboxDlq } from "./view-dlq";
 import { SandboxTestStudio } from "./view-test-studio";
 import { SandboxSources } from "./view-sources";
 import { SandboxDestinations } from "./view-destinations";
+import { SandboxConnectionManager } from "./view-connections";
 import { SandboxRouting } from "./view-routing";
+import { SandboxAnalytics } from "./view-analytics";
 import { SandboxAlerts } from "./view-alerts";
 import { SandboxSupport } from "./view-support";
+import { SandboxProjectSettings } from "./view-project-settings";
 import { SandboxProjects } from "./view-projects";
 import { SandboxWorkspace } from "./view-workspace";
+import { SandboxAccount } from "./view-account";
 import { SandboxSecurity } from "./view-security";
 import { SandboxBilling } from "./view-billing";
 import { SandboxShowAddSourceModal } from "./view-add-source-modal";
@@ -34,41 +41,92 @@ const SEED_PROJECTS = {
   },
 };
 
-function useSandboxProjectData(projectId) {
-  const [data, setData] = useState(SEED_PROJECTS);
-  const updateProject = useCallback((key, updater) => {
-    if (!projectId) return;
-    setData(prev => {
-      const current = prev[projectId] ?? EMPTY_PROJECT;
-      return { ...prev, [projectId]: {
-        ...current,
-        [key]: typeof updater === "function" ? updater(current[key]) : updater,
-      } };
-    });
-  }, [projectId]);
-  return [data[projectId] ?? EMPTY_PROJECT, updateProject, setData];
+const INITIAL_SANDBOX_STATE = {
+  workspace: INITIAL_WORKSPACE,
+  projects: INITIAL_PROJECTS,
+  activeProjectId: INITIAL_PROJECTS[0].id,
+  projectData: SEED_PROJECTS,
+  teamMembers: INITIAL_TEAM,
+  mfaEnabled: true,
+  currentPlanId: 'team',
+  billingRecords: INITIAL_BILLING_RECORDS,
+  flexPurchasedBalance: 0,
+};
+
+function validSandboxState(value) {
+  return value &&
+    typeof value.workspace?.name === 'string' &&
+    Array.isArray(value.projects) && value.projects.every(project =>
+      typeof project?.id === 'string' && typeof project.name === 'string' && typeof project.slug === 'string') &&
+    (value.activeProjectId === null || value.projects.some(project => project.id === value.activeProjectId)) &&
+    value.projectData && typeof value.projectData === 'object' && !Array.isArray(value.projectData) &&
+    Object.values(value.projectData).every(project =>
+      project && Object.keys(EMPTY_PROJECT).every(field => Array.isArray(project[field]))) &&
+    Array.isArray(value.teamMembers) && Array.isArray(value.billingRecords) &&
+    typeof value.mfaEnabled === 'boolean' &&
+    PLAN_TIERS.some(plan => plan.id === value.currentPlanId) &&
+    Number.isFinite(value.flexPurchasedBalance);
 }
 
-export default function DashboardSandbox() {
-  // Sandbox state stays in memory and never operates on an account.
+export default function DashboardSandbox({ storageScope }) {
+  const store = useMemo(
+    () => createSandboxStore(storageScope, INITIAL_SANDBOX_STATE, validSandboxState),
+    [storageScope]
+  );
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
+  if (!snapshot.ready) {
+    return <main className="hs-sandbox-frame min-h-screen p-8 text-zinc-100" role="status">Loading Test Mode…</main>;
+  }
+  return <SandboxDashboardContent store={store} snapshot={snapshot} />;
+}
+
+function SandboxDashboardContent({ store, snapshot }) {
+  const {
+    workspace, projects, activeProjectId, projectData: allProjectData, teamMembers,
+    mfaEnabled, currentPlanId, billingRecords, flexPurchasedBalance,
+  } = snapshot.state;
+  function setSandboxField(field, value) {
+    store.update(state => ({
+      ...state,
+      [field]: typeof value === 'function' ? value(state[field]) : value,
+    }));
+  }
+  const setWorkspace = (value) => setSandboxField('workspace', value);
+  const setActiveProjectId = (value) => store.update(state =>
+    state.projects.some(project => project.id === value) ? { ...state, activeProjectId: value } : state);
+  const setTeamMembers = (value) => setSandboxField('teamMembers', value);
+  const setMfaEnabled = (value) => setSandboxField('mfaEnabled', value);
+  const setCurrentPlanId = (value) => setSandboxField('currentPlanId', value);
+
   const [activeNav, setActiveNav] = useState('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [probingRoute, setProbingRoute] = useState(false);
 
   const isSandboxEnv = true;
 
   // Workspace & Project State
-  const [workspace, setWorkspace] = useState(INITIAL_WORKSPACE);
-  const [workspaceNameInput, setWorkspaceNameInput] = useState(INITIAL_WORKSPACE.name);
-  const [projects, setProjects] = useState(INITIAL_PROJECTS);
-  const [activeProjectId, setActiveProjectId] = useState(INITIAL_PROJECTS[0].id);
+  const [workspaceNameInput, setWorkspaceNameInput] = useState(workspace.name);
   const [projectToDelete, setProjectToDelete] = useState(null);
   const [deleteConfirmSlug, setDeleteConfirmSlug] = useState('');
   const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectEnv, setNewProjectEnv] = useState('Production');
 
-  const [projectData, updateProject, setProjectData] = useSandboxProjectData(activeProjectId);
+  const projectData = allProjectData[activeProjectId] ?? EMPTY_PROJECT;
+  const updateProject = useCallback((key, updater) => {
+    if (!activeProjectId) return;
+    store.update(state => {
+      if (!state.projects.some(project => project.id === activeProjectId)) return state;
+      const current = state.projectData[activeProjectId] ?? EMPTY_PROJECT;
+      if (typeof key === 'function') {
+        const next = key(current);
+        return next === current ? state : { ...state, projectData: { ...state.projectData, [activeProjectId]: next } };
+      }
+      return { ...state, projectData: { ...state.projectData, [activeProjectId]: {
+        ...current,
+        [key]: typeof updater === 'function' ? updater(current[key]) : updater,
+      } } };
+    });
+  }, [activeProjectId, store]);
   const { sources, endpoints, connections, issues, events, apiKeys } = projectData;
   const setSources = (value) => updateProject('sources', value);
   const setEndpoints = (value) => updateProject('endpoints', value);
@@ -76,6 +134,11 @@ export default function DashboardSandbox() {
   const setEvents = useCallback((value) => updateProject('events', value), [updateProject]);
   const setApiKeys = (value) => updateProject('apiKeys', value);
   const [selectedEventId, setSelectedEventId] = useState(null);
+  const [attemptSelection, setAttemptSelection] = useState(null);
+  const openLog = (eventId, attempt) => {
+    setSelectedEventId(eventId);
+    setAttemptSelection(attempt ? { eventId, attempt } : null);
+  };
 
   // Inbound Sources High-Scale Filtering, View Mode & Pagination (100+ sources support)
   const [sourceQuery, setSourceQuery] = useState('');
@@ -148,29 +211,28 @@ export default function DashboardSandbox() {
   const [newDestUrl, setNewDestUrl] = useState('');
 
   // Team, Security, Billing & Support State
-  const [teamMembers, setTeamMembers] = useState(INITIAL_TEAM);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('Developer');
   const [newKeyName, setNewKeyName] = useState('');
-  const [mfaEnabled, setMfaEnabled] = useState(true);
-  const [currentPlanId, setCurrentPlanId] = useState('team');
-  const [billingRecords, setBillingRecords] = useState(INITIAL_BILLING_RECORDS);
   const [flexCreditsChoice, setFlexCreditsChoice] = useState(50000);
-  const [flexPurchasedBalance, setFlexPurchasedBalance] = useState(0);
   const desiredFlexCredits = Math.min(250000, Math.max(5000, Math.round(Number(flexCreditsChoice) || 25000)));
   const flexComputedPrice = (desiredFlexCredits * 2.99 / 25000).toFixed(2);
   const handlePurchaseFlexCredits = (event) => {
     event?.preventDefault();
-    setCurrentPlanId('flex');
-    setFlexPurchasedBalance(previous => (currentPlanId === 'flex' ? previous : 0) + desiredFlexCredits);
-    setBillingRecords(previous => [{
+    const record = {
       id: crypto.randomUUID(),
       date: new Date().toISOString().slice(0, 10),
       description: `Simulated Flex credit purchase (+${desiredFlexCredits.toLocaleString()})`,
       reference: 'Test Mode',
       amount: `$${flexComputedPrice}`,
       status: 'Active',
-    }, ...previous]);
+    };
+    store.update(state => ({
+      ...state,
+      currentPlanId: 'flex',
+      flexPurchasedBalance: (state.currentPlanId === 'flex' ? state.flexPurchasedBalance : 0) + desiredFlexCredits,
+      billingRecords: [record, ...state.billingRecords],
+    }));
     triggerToast('Flex purchase simulated', 'No payment was made and no live credits were added.');
   };
   const [supportPrompt, setSupportPrompt] = useState('');
@@ -192,7 +254,10 @@ export default function DashboardSandbox() {
   );
 
   const selectedEvent = useMemo(
-    () => events.find((e) => e.id === selectedEventId) || null,
+    () => {
+      const event = events.find(e => e.id === selectedEventId || sandboxEventId(e.id) === selectedEventId);
+      return event ? { ...event, id: sandboxEventId(event.id) } : null;
+    },
     [events, selectedEventId]
   );
 
@@ -211,21 +276,24 @@ export default function DashboardSandbox() {
 
   // Simulated Live Event Stream when active
   useEffect(() => {
-    if (!liveStreamActive || !activeProject || !endpoints.length) return;
+    if (!liveStreamActive || !activeProject || !endpoints.length || activeProject.id !== INITIAL_PROJECTS[0].id) return;
+    const activeEndpoints = endpoints.filter(endpoint => endpoint.status !== "Paused");
+    if (activeEndpoints.length === 0) return;
     const interval = setInterval(() => {
       const sampleTypes = [
-        { source: 'Stripe', type: 'charge.succeeded', ep: endpoints[0], code: 200, status: 'Delivered' },
-        { source: 'Paystack', type: 'transfer.success', ep: endpoints[0], code: 200, status: 'Delivered' },
-        { source: 'GitHub', type: 'push', ep: endpoints[1], code: 202, status: 'Delivered' },
-        { source: 'Resend', type: 'email.delivered', ep: endpoints[2], code: 200, status: 'Delivered' },
+        { source: 'Stripe', type: 'charge.succeeded', ep: activeEndpoints[0], code: 200, status: 'Delivered' },
+        { source: 'Paystack', type: 'transfer.success', ep: activeEndpoints[0], code: 200, status: 'Delivered' },
+        { source: 'GitHub', type: 'push', ep: activeEndpoints[1], code: 202, status: 'Delivered' },
+        { source: 'Resend', type: 'email.delivered', ep: activeEndpoints[2], code: 200, status: 'Delivered' },
       ];
       const pick = sampleTypes[Math.floor(Math.random() * sampleTypes.length)];
       if (!pick.ep) return;
-      const randId = `evt_01J9X${Math.random().toString(36).substring(2, 12).toUpperCase()}`;
+      const randId = `evt_test_${crypto.randomUUID()}`;
       const latency = 72 + Math.floor(Math.random() * 95);
       const newEvt = {
         id: randId,
         direction: 'Inbound -> Outbound',
+        generated: true,
         source: pick.source,
         eventType: pick.type,
         destinationId: pick.ep.id,
@@ -261,7 +329,7 @@ export default function DashboardSandbox() {
           processed_at: new Date().toISOString(),
         },
       };
-      setEvents((prev) => [newEvt, ...prev.slice(0, 39)]);
+      setEvents(prev => prev.filter(event => event.generated).length >= 40 ? prev : [newEvt, ...prev]);
     }, 6500);
     return () => clearInterval(interval);
   }, [liveStreamActive, endpoints, activeProject, setEvents]);
@@ -271,7 +339,7 @@ export default function DashboardSandbox() {
     if (!isSandboxEnv) return events;
     return events.map((ev) => ({
       ...ev,
-      id: ev.id.replace('evt_01', 'evt_test_'),
+      id: sandboxEventId(ev.id),
     }));
   }, [events, isSandboxEnv]);
 
@@ -398,13 +466,15 @@ export default function DashboardSandbox() {
 
     const httpCode = Number(testSimulateStatus);
     const status = httpCode >= 200 && httpCode < 300 ? 'Delivered' : httpCode === 429 ? 'Retrying' : 'Failed / DLQ';
-    const newId = `evt_01J9X${Math.random().toString(36).substring(2, 12).toUpperCase()}`;
+    const newId = `evt_test_${crypto.randomUUID()}`;
     const latency = httpCode === 200 ? 89 : 512;
 
+    const simulatedSource = sources.find(source => source.id === testSource);
     const dispatched = {
       id: newId,
       direction: 'Test Studio',
-      source: testSource,
+      source: simulatedSource?.provider ?? testSource,
+      sourceId: simulatedSource?.id,
       eventType: testEventType,
       destinationId: dest.id,
       destinationName: dest.name,
@@ -446,65 +516,35 @@ export default function DashboardSandbox() {
     );
   };
 
-  const handleReplayEvent = async (eventId) => {
-    setEvents((prev) =>
-      prev.map((ev) => {
-        if (ev.id !== eventId && ev.id.replace('evt_01', 'evt_test_') !== eventId) {
-          return ev;
-        }
-        const nextAttempt = ev.attempts.length + 1;
-        return {
-          ...ev,
-          status: 'Delivered',
-          httpCode: 200,
-          latencyMs: 94,
-          relativeTime: 'just now',
-          attempts: [
-            ...ev.attempts,
-            {
-              attempt: nextAttempt,
-              timestamp: new Date().toTimeString().split(' ')[0],
-              status: 200,
-              durationMs: 94,
-              note: 'Manual Replay — 200 OK acknowledged by receiver',
-            },
-          ],
-        };
-      })
-    );
-    triggerToast(
-      isSandboxEnv ? 'Testing Sandbox Replay' : 'Event Replayed',
-      `Dispatched replay for ${eventId} and recorded 200 OK.`
-    );
+  const simulateReplay = (original) => {
+    const id = `evt_test_${crypto.randomUUID()}`;
+    const now = new Date();
+    return {
+      ...original, id, parentEventId: sandboxEventId(original.id), generated: false,
+      direction: 'Simulated replay', httpCode: 200, status: 'Delivered', latencyMs: 94,
+      timestamp: now.toISOString(), relativeTime: 'just now',
+      idempotencyKey: `idem_test_${crypto.randomUUID()}`,
+      headers: { ...original.headers, 'X-HookStride-Event-Id': id, 'X-HookStride-Test': 'true' },
+      attempts: [{ attempt: 1, timestamp: now.toTimeString().split(' ')[0], status: 200,
+        durationMs: 94, note: 'Simulated replay. No request was sent.' }],
+    };
   };
 
+  const handleReplayEvent = (eventId) => {
+    const original = events.find(event => sandboxEventId(event.id) === eventId || event.id === eventId);
+    if (!original) return;
+    const replayed = simulateReplay(original);
+    setEvents(previous => [replayed, ...previous]);
+    setSelectedEventId(replayed.id);
+    triggerToast('Replay simulated', 'The original and the replay are both in Delivery Inspector. No request was sent.');
+  };
+
+  const canBulkReplay = currentPlanId === "flex" || currentPlanId === "team";
   const handleBulkReplay = () => {
-    const count = dlqEvents.length;
-    if (count === 0) return;
-    setEvents((prev) =>
-      prev.map((ev) =>
-        ev.status === 'Failed / DLQ' || ev.status === 'Retrying'
-          ? {
-              ...ev,
-              status: 'Delivered',
-              httpCode: 200,
-              latencyMs: 105,
-              relativeTime: 'just now',
-              attempts: [
-                ...ev.attempts,
-                {
-                  attempt: ev.attempts.length + 1,
-                  timestamp: new Date().toTimeString().split(' ')[0],
-                  status: 200,
-                  durationMs: 105,
-                  note: 'Bulk Recovery Replay — 200 OK',
-                },
-              ],
-            }
-          : ev
-      )
-    );
-    triggerToast('Bulk Replay Dispatched', `Queued ${count} eligible recovery events for immediate delivery.`);
+    if (!canBulkReplay || !dlqEvents.length) return;
+    const replays = dlqEvents.map(simulateReplay);
+    setEvents(previous => [...replays, ...previous]);
+    triggerToast('Bulk replay simulated', `Recorded ${replays.length} simulated replays. No requests were sent.`);
   };
 
   const handleToggleEndpoint = (epId) => {
@@ -592,8 +632,11 @@ export default function DashboardSandbox() {
       sourcesCount: 0,
       activeKeysCount: 0,
     };
-    setProjects((prev) => [...prev, created]);
-    setActiveProjectId(created.id);
+    store.update(state => ({
+      ...state,
+      projects: [...state.projects, created],
+      activeProjectId: created.id,
+    }));
     setNewProjectName('');
     setShowCreateProjectModal(false);
     triggerToast(
@@ -607,13 +650,17 @@ export default function DashboardSandbox() {
     if (!projectToDelete || deleteConfirmSlug.trim() !== projectToDelete.slug) return;
     const id = projectToDelete.id;
     const remaining = projects.filter(project => project.id !== id);
-    setProjects(remaining);
-    setProjectData(prev => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
+    store.update(state => {
+      const projects = state.projects.filter(project => project.id !== id);
+      const projectData = { ...state.projectData };
+      delete projectData[id];
+      return {
+        ...state,
+        projects,
+        projectData,
+        activeProjectId: state.activeProjectId === id ? projects[0]?.id ?? null : state.activeProjectId,
+      };
     });
-    if (activeProjectId === id) setActiveProjectId(remaining[0]?.id ?? null);
     setSelectedEventId(null);
     setProjectToDelete(null);
     setDeleteConfirmSlug('');
@@ -621,21 +668,26 @@ export default function DashboardSandbox() {
     triggerToast('Test project deleted', 'Only mock data was removed.');
   };
 
-  const handleProbeEndpointReadiness = (endpointPath) => {
-    setProbingRoute(true);
-    triggerToast('Test mode only', endpointPath + ' is a reference route. No API request was sent.');
-    setProbingRoute(false);
-  };
-
-  const handleExportLogs = () => {
-    const blob = new Blob([JSON.stringify(filteredEvents, null, 2)], { type: 'application/json' });
+  const handleExportLogs = (format) => {
+    const csvCell = (value) => {
+      let text = String(value ?? "");
+      if (/^[\s]*[=+@-]/.test(text)) text = "'" + text;
+      return '"' + text.replaceAll('"', '""') + '"';
+    };
+    const csv = () => [
+      ["Event ID", "Event type", "Destination", "Status", "HTTP", "Attempts"].join(","),
+      ...filteredEvents.map(event => [event.id, event.eventType, event.destinationName, event.status,
+        event.httpCode, event.attempts.length].map(csvCell).join(",")),
+    ].join("\n");
+    const blob = new Blob([format === "csv" ? csv() : JSON.stringify(filteredEvents, null, 2)],
+      { type: format === "csv" ? "text/csv" : "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `hookstride-logs-${activeProject.slug}.json`;
+    link.download = `hookstride-test-logs-${activeProject.slug}.${format === "csv" ? "csv" : "json"}`;
     link.click();
     URL.revokeObjectURL(url);
-    triggerToast('Logs Exported', `Exported ${filteredEvents.length} filtered log records as JSON.`);
+    triggerToast('Logs Exported', `Exported ${filteredEvents.length} filtered Test Mode log records.`);
   };
 
   const handleCreateSource = (e) => {
@@ -736,6 +788,7 @@ export default function DashboardSandbox() {
     {
       label: 'Operations & Support',
       items: [
+        { id: 'analytics', label: 'Analytics', icon: ChartNoAxesColumn },
         { id: 'alerts', label: 'Alerts & Issues', icon: Bell, badge: issues.filter((i) => !i.muted).length || null },
         { id: 'support', label: 'Support & Docs', icon: LifeBuoy },
       ],
@@ -744,6 +797,7 @@ export default function DashboardSandbox() {
       label: 'Administration',
       items: [
         { id: 'projects', label: 'Projects', icon: FolderKanban },
+        { id: 'project-settings', label: 'Project settings', icon: Key },
         { id: 'workspace', label: 'Workspace & Team', icon: Building2 },
         { id: 'security', label: 'API Keys & Security', icon: Key },
         { id: 'billing', label: 'Billing & Quota', icon: CreditCard },
@@ -762,26 +816,34 @@ export default function DashboardSandbox() {
     routing: 'Conditional Routing & Payload Transforms',
     portal: 'Customer-Facing Webhook Portal',
     alerts: 'Failure Alerts & Notification Channels',
+    analytics: 'Delivery Analytics',
     support: 'AI Troubleshooting & Support Tickets',
     projects: 'Project Management & Provisioning',
+    'project-settings': 'Project Settings',
     workspace: 'Workspace Settings & Collaborators',
     security: 'Scoped API Keys, MFA & Platform Security',
     billing: 'Billing, Prepaid Credits & Plan Quota',
     account: 'Account Settings',
   };
 
-  const sampleSeries = TRAFFIC_WINDOWS[timeWindow] || TRAFFIC_WINDOWS['24h'];
-  const trafficSeries = activeProject?.id === INITIAL_PROJECTS[0].id
-    ? sampleSeries
-    : sampleSeries.map(({ label }) => ({ label, delivered: 0, retried: 0, failed: 0 }));
+  const [telemetry, setTelemetry] = useState(() => ({ now: 0 }));
+  useEffect(() => {
+    const tick = () => setTelemetry({ now: Date.now() });
+    const timer = setInterval(tick, 30_000);
+    const first = setTimeout(tick, 0);
+    return () => { clearInterval(timer); clearTimeout(first); };
+  }, []);
+  const latestTimestamp = events.reduce((latest, event) => Math.max(latest, Date.parse(event.timestamp) || 0), telemetry.now);
+  const trafficSeries = sandboxOutcomeSeries(events, timeWindow, latestTimestamp);
+  const headlineMetrics = sandboxHeadlineMetrics(events, latestTimestamp);
   const showNoProjectEmptyState = !activeProject && !['projects', 'workspace', 'billing', 'support', 'account'].includes(activeNav);
-  const maxTrafficVal = Math.max(...trafficSeries.map((d) => d.delivered + d.retried + d.failed), 1);
 
   return (
-    <div className="hs-sandbox-frame min-h-screen lg:h-screen lg:overflow-hidden bg-[#09090b] text-zinc-100 flex flex-col lg:flex-row font-sans selection:bg-indigo-500/30 selection:text-indigo-200">
+    <div className="hs-sandbox-frame min-h-screen lg:h-screen lg:overflow-hidden bg-[var(--console-canvas)] text-[var(--console-text)] flex flex-col lg:flex-row font-sans selection:bg-indigo-500/30 selection:text-indigo-200">
       {/* MODULAR LEFT SIDEBAR (Static + Independent Scroll on Desktop, Slide-Over Drawer on Mobile) */}
       <DashboardSidebar
         currentPlan={currentPlan}
+        workspaceName={workspace.name}
         projects={projects}
         activeProjectId={activeProjectId}
         onSelectProject={setActiveProjectId}
@@ -812,9 +874,11 @@ export default function DashboardSandbox() {
               <Send size={14} aria-hidden="true" /><span>Send Test Event</span>
             </button>
             <button type="button" onClick={() => setActiveNav('account')} aria-label="Account Settings"
-              className="hidden items-center gap-1.5 rounded-lg border border-zinc-800 bg-[#111113] px-2.5 py-1.5 text-xs text-zinc-300 sm:inline-flex">
+              className="hs-console-account hidden items-center text-xs sm:inline-flex">
               <UserCog size={14} aria-hidden="true" /><span>Demo account</span>
             </button>
+            <ThemeToggle className="console-theme-toggle" />
+            <a className="hs-console-docs" href="/docs">API docs <ExternalLink size={13} aria-hidden="true" /></a>
           </>}
         />
 
@@ -839,6 +903,9 @@ export default function DashboardSandbox() {
         {/* MAIN VIEWPORT                                                       */}
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+          {!snapshot.persistent && <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
+            Browser storage is unavailable. Test Mode changes may not be saved if you leave this page.
+          </p>}
           {showNoProjectEmptyState && <DashboardNoProjects
             onCreate={() => setShowCreateProjectModal(true)}
             onManage={() => setActiveNav('projects')}
@@ -846,11 +913,9 @@ export default function DashboardSandbox() {
           {/* 1. OVERVIEW VIEW */}
           {!showNoProjectEmptyState && activeNav === 'overview' && (
             <DeliveryOverviewSection
-              dlqEvents={dlqEvents}
               timeWindow={timeWindow}
               setTimeWindow={setTimeWindow}
               trafficSeries={trafficSeries}
-              maxTrafficVal={maxTrafficVal}
               endpoints={endpoints}
               events={envScopedEvents}
               liveStreamActive={liveStreamActive}
@@ -862,10 +927,12 @@ export default function DashboardSandbox() {
               onSelectEvent={setSelectedEventId}
               onNavigate={setActiveNav}
               isSandboxEnv={isSandboxEnv}
-              hasSampleTelemetry={activeProject?.id === INITIAL_PROJECTS[0].id}
+              headlineMetrics={headlineMetrics}
             />
           )}
 
+          {!showNoProjectEmptyState && activeNav === 'analytics' && <SandboxAnalytics
+            buckets={trafficSeries} range={timeWindow} onChange={setTimeWindow} onInspect={() => setActiveNav('logs')} />}
           {/* 2. SEARCHABLE LOGS VIEW */}
           {!showNoProjectEmptyState && activeNav === 'logs' && (
             <SearchableLogsSection
@@ -886,7 +953,7 @@ export default function DashboardSandbox() {
               totalEventsCount={envScopedEvents.length}
               historyDays={currentPlan.historyDays}
               onExportLogs={handleExportLogs}
-              onSelectEvent={setSelectedEventId}
+              onSelectEvent={openLog}
               onReplayEvent={handleReplayEvent}
             />
           )}
@@ -897,11 +964,13 @@ export default function DashboardSandbox() {
               dlqEvents={dlqEvents}
               handleReplayEvent={handleReplayEvent}
               handleBulkReplay={handleBulkReplay}
+              canBulkReplay={canBulkReplay}
              />}
 
           {/* 4. INTERACTIVE TEST WEBHOOK STUDIO VIEW */}
-          {!showNoProjectEmptyState && activeNav === 'test-studio' && <SandboxTestStudio
+          {!showNoProjectEmptyState && activeNav === 'test-studio' && <SandboxTestStudio key={activeProject.id}
               endpoints={endpoints}
+              sources={sources}
               testDestId={testDestId}
               setTestDestId={setTestDestId}
               testSource={testSource}
@@ -921,6 +990,9 @@ export default function DashboardSandbox() {
           {!showNoProjectEmptyState && activeNav === 'sources' && <SandboxSources
               sources={sources}
               setSources={setSources}
+              events={events}
+              onSelectEvent={setSelectedEventId}
+              onOpenRouting={() => setActiveNav('routing')}
               connections={connections}
               sourceQuery={sourceQuery}
               setSourceQuery={setSourceQuery}
@@ -950,11 +1022,20 @@ export default function DashboardSandbox() {
           {/* ----------------------------------------------------------------- */}
           {!showNoProjectEmptyState && activeNav === 'destinations' && <SandboxDestinations
               endpoints={endpoints}
+              events={events}
+              onUpdateDestination={(id, patch) => setEndpoints(rows => rows.map(row => row.id === id ? { ...row, ...patch } : row))}
+              onDeleteDestination={(id, confirmationName) => updateProject((current) => {
+                const destination = current.endpoints.find(row => row.id === id);
+                if (!destination || destination.name !== confirmationName) return current;
+                return { ...current, endpoints: current.endpoints.filter(row => row.id !== id),
+                  connections: current.connections.filter(row => row.destinationId !== id) };
+              })}
               revealedSecrets={revealedSecrets}
               setRevealedSecrets={setRevealedSecrets}
               setShowAddDestModal={setShowAddDestModal}
               currentPlan={currentPlan}
               triggerToast={triggerToast}
+              onTestDestination={(id) => { setTestDestId(id); setActiveNav('test-studio'); }}
               handleToggleEndpoint={handleToggleEndpoint}
               handleRotateEndpointSecret={handleRotateEndpointSecret}
              />}
@@ -962,8 +1043,14 @@ export default function DashboardSandbox() {
           {/* ----------------------------------------------------------------- */}
           {/* 7. ROUTING & INTERACTIVE TRANSFORMATION STUDIO                    */}
           {/* ----------------------------------------------------------------- */}
-          {!showNoProjectEmptyState && activeNav === 'routing' && <SandboxRouting
-              probingRoute={probingRoute}
+          {!showNoProjectEmptyState && activeNav === 'routing' && <>
+            <SandboxConnectionManager connections={connections} sources={sources} endpoints={endpoints}
+              transformMode={transformEnvelopeMode}
+              addConnection={(connection) => updateProject('connections', rows => [connection, ...rows])}
+              setConnectionEnabled={(id, enabled) => updateProject('connections', rows => rows.map(row => row.id === id ? { ...row, enabled } : row))}
+              removeConnection={(id) => updateProject('connections', rows => rows.filter(row => row.id !== id))}
+            />
+            <SandboxRouting
               transformInputJson={transformInputJson}
               setTransformInputJson={setTransformInputJson}
               transformEnvelopeMode={transformEnvelopeMode}
@@ -971,8 +1058,8 @@ export default function DashboardSandbox() {
               transformTopicRename={transformTopicRename}
               setTransformTopicRename={setTransformTopicRename}
               transformedOutputPreview={transformedOutputPreview}
-              handleProbeEndpointReadiness={handleProbeEndpointReadiness}
-             />}
+             />
+          </>}
 
           {/* ----------------------------------------------------------------- */}
           {/* 8. INTERACTIVE CUSTOMER-FACING WEBHOOK PORTAL                     */}
@@ -984,6 +1071,8 @@ export default function DashboardSandbox() {
           {/* ----------------------------------------------------------------- */}
           {!showNoProjectEmptyState && activeNav === 'alerts' && <SandboxAlerts
               issues={issues}
+              alertActivity={projectData.alertActivity ?? []}
+              onSimulateAlert={(activity) => updateProject('alertActivity', (rows = []) => [activity, ...rows].slice(0, 100))}
               setIssues={setIssues}
               triggerToast={triggerToast}
              />}
@@ -995,6 +1084,9 @@ export default function DashboardSandbox() {
               supportPrompt={supportPrompt}
               setSupportPrompt={setSupportPrompt}
               supportReply={supportReply}
+              events={events}
+              tickets={snapshot.state.supportTickets ?? []}
+              onCreateTicket={(ticket) => setSandboxField('supportTickets', (tickets = []) => [ticket, ...tickets].slice(0, 100))}
               setSupportReply={setSupportReply}
               activeProject={activeProject}
               triggerToast={triggerToast}
@@ -1035,7 +1127,17 @@ export default function DashboardSandbox() {
           {/* ----------------------------------------------------------------- */}
           {/* 13. API KEYS & SECURITY VIEW                                      */}
           {/* ----------------------------------------------------------------- */}
-          {!showNoProjectEmptyState && activeNav === 'security' && <SandboxSecurity
+          {!showNoProjectEmptyState && ['security', 'project-settings'].includes(activeNav) &&
+            <SandboxProjectSettings key={activeProject.id + activeNav}
+              project={activeProject} team={teamMembers} metrics={headlineMetrics}
+              initialTab={activeNav === 'security' ? 'keys' : 'general'}
+              onRename={(name) => setSandboxField('projects', (current) => current.map(project =>
+                project.id === activeProject.id ? { ...project, name } : project))}
+              onOpenWorkspace={() => setActiveNav('workspace')}
+              recovery={Boolean(projectData.simulatedRecovery)}
+              onUpdateRecovery={(enabled) => updateProject('simulatedRecovery', enabled)}
+              canConfigureRecovery={canBulkReplay}
+              apiKeysPanel={<SandboxSecurity
               apiKeys={apiKeys}
               setApiKeys={setApiKeys}
               newKeyName={newKeyName}
@@ -1044,18 +1146,15 @@ export default function DashboardSandbox() {
               setMfaEnabled={setMfaEnabled}
               activeProject={activeProject}
               triggerToast={triggerToast}
-             />}
+             />} />}
 
           {/* ----------------------------------------------------------------- */}
           {/* 14. BILLING & QUOTA VIEW                                          */}
           {/* ----------------------------------------------------------------- */}
-          {activeNav === 'account' && <div className="space-y-4">
-            <section className="rounded-xl border border-zinc-800 bg-[#111113] p-5 text-xs">
-              <h2 className="text-sm font-semibold">Profile and access</h2>
-              <p className="mt-1 text-zinc-400">Demo account · demo@example.test</p>
-            </section>
-            <DashboardUnavailableAccountControls />
-          </div>}
+          {activeNav === 'account' && <SandboxAccount mfaEnabled={mfaEnabled} setMfaEnabled={setMfaEnabled}
+              controlTokens={snapshot.state.controlTokens ?? []}
+              setControlTokens={(updater) => setSandboxField('controlTokens', (values = []) => updater(values))}
+              triggerToast={triggerToast} />}
 
           {activeNav === 'billing' && <SandboxBilling
               currentPlanId={currentPlanId}
@@ -1140,10 +1239,11 @@ export default function DashboardSandbox() {
       {/* MODULAR SLIDE-OVER EVENT INSPECTOR DRAWER */}
       <EventInspectorDrawer
         selectedEvent={selectedEvent}
+        initialAttempt={attemptSelection?.eventId === selectedEvent?.id ? attemptSelection?.attempt : undefined}
         copiedId={copiedId}
         onCopy={copyToClipboard}
         onReplay={handleReplayEvent}
-        onClose={() => setSelectedEventId(null)}
+        onClose={() => { setSelectedEventId(null); setAttemptSelection(null); }}
       />
 
       {/* ===================================================================== */}

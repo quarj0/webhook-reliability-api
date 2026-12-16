@@ -1,3 +1,5 @@
+import { useId, useState } from "react";
+import { DashboardBillingTabs } from "../dashboard-billing-tabs";
 import { Check, CreditCard } from "lucide-react";
 import { StatusPill } from "./primitives";
 import { PLAN_TIERS, FLEX_PRESET_AMOUNTS } from "./fixtures";
@@ -6,9 +8,37 @@ export function SandboxBilling({
   currentPlanId, setCurrentPlanId, billingRecords, triggerToast, handlePurchaseFlexCredits,
   flexCreditsChoice, setFlexCreditsChoice, flexComputedPrice, flexPurchasedBalance,
 }) {
+  const [tab, setTab] = useState("overview");
+  const amountId = useId();
+  const amountHelpId = useId();
+  const activePlan = PLAN_TIERS.find(plan => plan.id === currentPlanId) ?? PLAN_TIERS[0];
+  const enteredAmount = Number(flexCreditsChoice);
+  const creditAmount = Math.min(250000, Math.max(5000, Math.round(enteredAmount || 25000)));
+  const formattedCredits = creditAmount.toLocaleString();
+  const validCreditAmount = Number.isInteger(enteredAmount) && enteredAmount >= 5000 && enteredAmount <= 250000;
+  function purchase(event) {
+    event.preventDefault();
+    if (validCreditAmount) handlePurchaseFlexCredits(event);
+  }
   return (
             <div className="space-y-6">
               <p className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-xs text-amber-200">Billing preview with mock data. No payment is made in Test Mode.</p>
+              <DashboardBillingTabs active={tab} onChange={setTab} />
+              {tab === "overview" && (
+                <section className="space-y-3 rounded-xl border border-zinc-800 bg-[#111113] p-5" aria-label="Current plan">
+                  <h2 className="text-sm font-semibold text-zinc-100">Current plan: {activePlan.name}</h2>
+                  <dl className="text-xs text-zinc-400">
+                    <dt>Workspace allowance</dt>
+                    <dd className="mt-1 font-mono text-zinc-100">
+                      {currentPlanId === "flex" ? `${flexPurchasedBalance.toLocaleString()} prepaid credits` : activePlan.allowanceLabel}
+                    </dd>
+                  </dl>
+                  <button type="button" onClick={() => setTab("plans")} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-500">
+                    Manage simulated plan
+                  </button>
+                </section>
+              )}
+              {tab === "plans" && <section className="space-y-6" aria-label="Plans and credits">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {PLAN_TIERS.map((plan) => {
                   const isCurrent = plan.id === currentPlanId;
@@ -37,13 +67,13 @@ export function SandboxBilling({
                           </span>
                           <span className="text-xs text-zinc-500">
                             {isFlex
-                              ? `for ${Number(flexCreditsChoice || 25000).toLocaleString()} credits`
+                              ? `for ${formattedCredits} credits`
                               : plan.period}
                           </span>
                         </div>
                         <p className="text-xs font-mono text-emerald-400">
                           {isFlex
-                            ? `${Number(flexCreditsChoice || 25000).toLocaleString()} prepaid credits`
+                            ? `${formattedCredits} prepaid credits`
                             : plan.allowanceLabel}
                         </p>
                         <ul className="space-y-1.5 pt-2 text-xs text-zinc-400">
@@ -59,20 +89,21 @@ export function SandboxBilling({
                       {isFlex ? (
                         <button
                           type="button"
-                          onClick={handlePurchaseFlexCredits}
-                          className="w-full py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+                          onClick={purchase}
+                          disabled={!validCreditAmount}
+                          className="w-full py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           {isCurrent
-                            ? `Top Up +${Number(flexCreditsChoice || 25000).toLocaleString()} Credits ($${flexComputedPrice})`
-                            : `Buy ${Number(flexCreditsChoice || 25000).toLocaleString()} Flex Credits ($${flexComputedPrice})`}
+                            ? `Top Up +${formattedCredits} Credits ($${flexComputedPrice})`
+                            : `Buy ${formattedCredits} Flex Credits ($${flexComputedPrice})`}
                         </button>
                       ) : (
                         <button
                           onClick={() => {
                             setCurrentPlanId(plan.id);
                             triggerToast(
-                              'Plan Updated',
-                              `Switched workspace subscription to ${plan.name} (${plan.allowanceLabel}).`
+                              'Simulated plan updated',
+                              `Test Mode switched to ${plan.name} (${plan.allowanceLabel}). No live plan was changed.`
                             );
                           }}
                           disabled={isCurrent}
@@ -92,7 +123,7 @@ export function SandboxBilling({
 
               {/* Flex Prepaid Credits of Choice Configurator */}
               <form
-                onSubmit={handlePurchaseFlexCredits}
+                onSubmit={purchase}
                 className="p-5 rounded-xl bg-[#111113] border border-indigo-500/30 space-y-4 text-xs"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -147,45 +178,46 @@ export function SandboxBilling({
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-zinc-400 block">
-                      Custom Credit Amount (min 5,000)
+                    <label htmlFor={amountId} className="text-zinc-400 block">
+                      Custom Credit Amount
                     </label>
                     <input
-                      type="number"
+                      type="number" id={amountId} aria-describedby={amountHelpId}
                       min={5000} max={250000}
-                      step={5000}
+                      step={1}
                       required
                       value={flexCreditsChoice}
                       onChange={(e) => setFlexCreditsChoice(e.target.value)}
                       className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:outline-none focus:border-indigo-500/60"
                     />
+                    <p id={amountHelpId} className="text-zinc-400">Enter a whole amount from 5,000 to 250,000.</p>
                   </div>
 
                   <button
-                    type="submit"
-                    className="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center justify-center gap-2 cursor-pointer"
+                    type="submit" disabled={!validCreditAmount}
+                    className="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <CreditCard className="w-3.5 h-3.5" />
                     <span>
-                      Purchase {Number(flexCreditsChoice || 25000).toLocaleString()} Credits • $
+                      Purchase {formattedCredits} Credits • $
                       {flexComputedPrice}
                     </span>
                   </button>
                 </div>
               </form>
-
-              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
+              </section>}
+              {tab === "history" && <section className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden" aria-label="Simulated payment history">
                 <div className="p-4 border-b border-zinc-800/90 flex items-center justify-between">
                   <div>
                     <h3 className="text-sm font-semibold text-zinc-100">
-                      Prepaid & Subscription Payment History
+                      Payment history
                     </h3>
                     <p className="text-xs text-zinc-400 mt-0.5">
-                      Prepaid and fixed-period billing with zero postpaid overage fees
+                      These are simulated transactions. No payment was made.
                     </p>
                   </div>
                 </div>
-                <table className="w-full text-left border-collapse">
+                <div className="overflow-x-auto"><table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
                       <th className="py-2.5 px-4">Date</th>
@@ -196,6 +228,7 @@ export function SandboxBilling({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/70 text-xs">
+                    {!billingRecords.length && <tr><td className="p-4 text-zinc-400" colSpan={5}>No simulated payments yet.</td></tr>}
                     {billingRecords.map((rec) => (
                       <tr key={rec.id}>
                         <td className="py-3 px-4 font-mono text-zinc-400">{rec.date}</td>
@@ -210,8 +243,8 @@ export function SandboxBilling({
                       </tr>
                     ))}
                   </tbody>
-                </table>
-              </div>
+                </table></div>
+              </section>}
             </div>
   );
 }

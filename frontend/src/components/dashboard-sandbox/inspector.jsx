@@ -1,141 +1,148 @@
-import { useEffect } from "react";
-import { X, RotateCcw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Copy, RotateCcw, X } from "lucide-react";
+
+import { JsonPanel } from "../delivery-attempt-timeline";
+import { DeliveryInspectorTabs } from "../delivery-inspector-tabs";
+import { inspectorTime } from "../../lib/inspector-display";
 import { StatusPill } from "./primitives";
 
-export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay, onClose }) {
+const appearance = {
+  "--surface": "var(--console-panel)",
+  "--ink": "var(--console-text)",
+  "--line": "var(--console-border)",
+  "--muted": "var(--console-muted)",
+  "--soft": "var(--console-canvas)",
+  "--teal": "var(--console-accent)",
+};
+
+function NotRecorded() {
+  return <p className="text-xs text-[var(--console-muted)]">Not recorded for simulated deliveries.</p>;
+}
+
+export function EventInspectorDrawer(props) {
+  return props.selectedEvent
+    ? <SandboxDeliveryInspector key={props.selectedEvent.id} {...props} />
+    : null;
+}
+
+function SandboxDeliveryInspector({ selectedEvent: event, copiedId, onCopy, onReplay, onClose, initialAttempt }) {
+  const dialog = useRef(null);
+  const [section, setSection] = useState("Request");
+  const [attemptNumber, setAttemptNumber] = useState(initialAttempt);
+  const attempts = event.attempts ?? [];
+  const attempt = attempts.find(item => item.attempt === attemptNumber) ??
+    attempts.reduce((latest, item) => (!latest || item.attempt > latest.attempt ? item : latest), undefined);
+  const acceptedAt = Date.parse(event.timestamp);
+  const hasPayload = event.payload !== undefined;
+  const hasHeaders = event.headers != null;
+
   useEffect(() => {
-    if (!selectedEvent) return;
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedEvent, onClose]);
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
 
-  if (!selectedEvent) return null;
-
-  const timing = selectedEvent.timing;
-  const attempts = selectedEvent.attempts || [];
+  function dismiss() {
+    dialog.current?.close();
+    onClose();
+  }
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex justify-end"
-      onClick={onClose}
+    <dialog
+      ref={dialog}
+      className="delivery-inspector"
+      style={appearance}
+      aria-labelledby="delivery-inspector-heading"
+      onCancel={e => { e.preventDefault(); dismiss(); }}
+      onClick={e => {
+        if (e.target !== e.currentTarget) return;
+        const bounds = e.currentTarget.getBoundingClientRect();
+        if (e.clientX < bounds.left || e.clientX > bounds.right) dismiss();
+      }}
     >
-      <div
-        className="w-full max-w-2xl bg-[#0e0e11] border-l border-zinc-800 h-full flex flex-col justify-between overflow-hidden shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <StatusPill status={selectedEvent.status} />
-              <span className="font-mono text-xs text-zinc-200">{selectedEvent.id}</span>
-            </div>
-            <p className="text-xs text-zinc-400 mt-1">
-              {selectedEvent.eventType} → {selectedEvent.destinationName}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onReplay(selectedEvent.id)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Replay Event
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+      <header className="delivery-inspector-header">
+        <h2 id="delivery-inspector-heading">Delivery details</h2>
+        <div className="inspector-detail-actions">
+          <button type="button" className="inspector-icon-button" aria-label="Copy event ID"
+            title={copiedId === "inspector-event-id" ? "Copied" : "Copy event ID"}
+            onClick={() => onCopy(event.id, "inspector-event-id")}>
+            <Copy size={16} aria-hidden />
+          </button>
+          <button type="button" className="inspector-icon-button" onClick={() => onReplay(event.id)}
+            aria-label="Replay Event" title="Simulate replay">
+            <RotateCcw size={16} aria-hidden />
+          </button>
+          <button type="button" className="inspector-icon-button" aria-label="Close" onClick={dismiss}>
+            <X size={17} aria-hidden />
+          </button>
         </div>
-
-        <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
-              <span className="text-[10px] font-mono uppercase text-zinc-500 block">HMAC Auth</span>
-              <span className="font-mono text-emerald-400 mt-0.5 block">Verified</span>
-            </div>
-            <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
-              <span className="text-[10px] font-mono uppercase text-zinc-500 block">DNS / TCP / TLS</span>
-              <span className="font-mono text-zinc-200 mt-0.5 block">
-                {timing ? `${timing.dnsMs}/${timing.tcpMs}/${timing.tlsMs}ms` : "—"}
-              </span>
-            </div>
-            <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
-              <span className="text-[10px] font-mono uppercase text-zinc-500 block">Receiver Time</span>
-              <span className="font-mono text-zinc-200 mt-0.5 block">
-                {timing ? `${timing.receiverMs}ms` : "—"}
-              </span>
-            </div>
-            <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
-              <span className="text-[10px] font-mono uppercase text-zinc-500 block">Idempotency</span>
-              <span className="font-mono text-zinc-300 truncate block mt-0.5">
-                {selectedEvent.idempotencyKey}
-              </span>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <h4 className="font-mono text-[11px] uppercase text-zinc-400">Delivery Attempt History</h4>
-            <div className="space-y-2">
-              {attempts.map((att) => (
-                <div
-                  key={att.attempt}
-                  className="p-3 rounded-lg bg-[#141418] border border-zinc-800 flex items-start justify-between gap-3"
-                >
-                  <div>
-                    <span className="font-mono font-semibold text-zinc-200">
-                      Attempt #{att.attempt} • HTTP {att.status}
-                    </span>
-                    <p className="text-zinc-400 mt-0.5">{att.note}</p>
-                  </div>
-                  <span className="font-mono text-[11px] text-zinc-500 shrink-0">
-                    {att.timestamp} ({att.durationMs}ms)
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h4 className="font-mono text-[11px] uppercase text-zinc-400">Outbound HTTP Headers</h4>
-              <button
-                type="button"
-                onClick={() => onCopy(JSON.stringify(selectedEvent.headers, null, 2), 'hdr')}
-                className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 cursor-pointer"
-              >
-                {copiedId === 'hdr' ? 'Copied' : 'Copy JSON'}
+      </header>
+      <div className="delivery-inspector-content">
+        <dl className="inspector-summary">
+          <div><dt>Event</dt><dd><code>{event.eventType}</code></dd></div>
+          <div><dt>Status</dt><dd><StatusPill status={event.status} /></dd></div>
+          <div><dt>HTTP</dt><dd>{attempt?.status ?? "—"}</dd></div>
+          <div><dt>Attempt duration</dt><dd>{typeof attempt?.durationMs === "number" ? attempt.durationMs + " ms" : "—"}</dd></div>
+          <div><dt>Destination</dt><dd>{event.destinationName || "—"}</dd></div>
+          <div><dt>URL</dt><dd><code>{event.destinationUrl || "—"}</code></dd></div>
+          <div><dt>Origin</dt><dd>{event.source || event.direction || "Test Mode"}</dd></div>
+        </dl>
+        <DeliveryInspectorTabs section={section} onChange={setSection} />
+        <section className="inspector-detail-section" aria-label={section}>
+          {section === "Overview" && <>
+            <dl className="inspector-summary">
+              <div><dt>Event ID</dt><dd><code>{event.id}</code></dd></div>
+              {event.parentEventId && <div><dt>Replayed from</dt><dd><code>{event.parentEventId}</code></dd></div>}
+              <div><dt>Accepted</dt><dd>{Number.isFinite(acceptedAt) ? inspectorTime(event.timestamp) + " UTC" : "—"}</dd></div>
+              {event.idempotencyKey && <div><dt>Idempotency</dt><dd><code>{event.idempotencyKey}</code></dd></div>}
+              {typeof event.signatureVerified === "boolean" && <div><dt>HMAC</dt><dd>{event.signatureVerified ? "Verified (simulated)" : "Not verified"}</dd></div>}
+              {event.timing && <>
+                <div><dt>DNS / TCP / TLS</dt><dd>{[event.timing.dnsMs, event.timing.tcpMs, event.timing.tlsMs]
+                  .map(value => Number.isFinite(value) ? value + " ms" : "—").join(" / ")}</dd></div>
+                <div><dt>Receiver time</dt><dd>{Number.isFinite(event.timing.receiverMs) ? event.timing.receiverMs + " ms" : "—"}</dd></div>
+              </>}
+            </dl>
+            {hasPayload ? <>
+              <button type="button" className="inspector-icon-button" aria-label="Copy event payload"
+                onClick={() => onCopy(JSON.stringify(event.payload, null, 2), "pay")} title={copiedId === "pay" ? "Copied" : "Copy event payload"}>
+                <Copy size={16} aria-hidden />
               </button>
-            </div>
-            <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
-              {JSON.stringify(selectedEvent.headers, null, 2)}
-            </pre>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h4 className="font-mono text-[11px] uppercase text-zinc-400">Event JSON Payload</h4>
-              <button
-                type="button"
-                onClick={() => onCopy(JSON.stringify(selectedEvent.payload, null, 2), 'pay')}
-                className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 cursor-pointer"
-              >
-                {copiedId === 'pay' ? 'Copied' : 'Copy Payload'}
+              <JsonPanel label="Event payload (simulated)" value={event.payload} />
+            </> : <NotRecorded />}
+          </>}
+          {section === "Attempts" && <>
+            <h3>Delivery timeline</h3>
+            {attempts.length === 0 && <p>No delivery attempts yet.</p>}
+            {attempts.map(item => (
+              <button key={item.attempt} className="inspector-attempt-button" type="button" aria-pressed={item.attempt === attempt?.attempt}
+                onClick={() => { setAttemptNumber(item.attempt); setSection("Request"); }}>
+                <strong>Attempt {item.attempt}</strong>
+                <span>{item.status != null ? "HTTP " + item.status : "No HTTP status"} · {typeof item.durationMs === "number" ? item.durationMs + " ms" : "—"}</span>
+                {(item.timestamp || item.note) && <small>{[item.timestamp, item.note].filter(Boolean).join(" · ")}</small>}
               </button>
-            </div>
-            <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto">
-              {JSON.stringify(selectedEvent.payload, null, 2)}
-            </pre>
-          </div>
-        </div>
+            ))}
+          </>}
+          {(section === "Request" || section === "Response") && (!attempt ? <p>No delivery attempts yet.</p> :
+            section === "Request" ? <>
+              <h3>Request · attempt {attempt.attempt}</h3>
+              <p className="text-xs text-[var(--console-muted)]">This shows simulated event data. No network traffic leaves Test Mode.</p>
+              {hasHeaders && <>
+                <button type="button" className="inspector-icon-button" aria-label="Copy request headers"
+                  onClick={() => onCopy(JSON.stringify(event.headers, null, 2), "hdr")} title={copiedId === "hdr" ? "Copied" : "Copy request headers"}>
+                  <Copy size={16} aria-hidden />
+                </button>
+                <JsonPanel label="Headers (simulated)" value={event.headers} />
+              </>}
+              {hasPayload && <JsonPanel label="Body (simulated)" value={event.payload} />}
+              {!hasHeaders && !hasPayload && <NotRecorded />}
+            </> : <>
+              <h3>Response · attempt {attempt.attempt}</h3>
+              {attempt.status != null && <p>Simulated HTTP {attempt.status}</p>}
+              {attempt.note && <p>{attempt.note}</p>}
+              <NotRecorded />
+            </>)}
+        </section>
       </div>
-    </div>
+    </dialog>
   );
 }

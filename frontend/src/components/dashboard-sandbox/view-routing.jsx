@@ -1,16 +1,13 @@
-import { FeaturePendingNotice } from "./primitives";
+import { GitBranch } from "lucide-react";
+import { DashboardFeatureUnavailable } from "../dashboard-reference-states";
 
-export function SandboxRouting({ probingRoute, transformInputJson, setTransformInputJson, transformEnvelopeMode, setTransformEnvelopeMode, transformTopicRename, setTransformTopicRename, transformedOutputPreview, handleProbeEndpointReadiness }) {
+export function SandboxRouting({ transformInputJson, setTransformInputJson, transformEnvelopeMode, setTransformEnvelopeMode, transformTopicRename, setTransformTopicRename, transformedOutputPreview }) {
   return (
             <div className="space-y-4">
-              <FeaturePendingNotice
-                title="Advanced Conditional Routing & Bounded JSON Transformations"
-                endpointContract="POST /api/control/projects/{projectId}/route-transforms"
-                description="Test your declarative JSON mappings and envelope transformations interactively below. Saving rules will bind automatically once the backend route is merged."
-                onProbeEndpoint={() =>
-                  handleProbeEndpointReadiness('/api/control/projects/{projectId}/route-transforms')
-                }
-                probing={probingRoute}
+              <DashboardFeatureUnavailable icon={GitBranch}
+                title="API readiness check"
+                description="Test Mode previews transforms locally. It does not probe a backend API."
+                controls={<button type="button" className="rounded-lg border border-zinc-700 p-2">Test API Readiness</button>}
               />
 
               <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-wrap items-center gap-3 text-xs">

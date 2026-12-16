@@ -89,6 +89,10 @@ jobs:
         run: pnpm run build:vinext
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
+      - name: Dashboard Live and Test Mode acceptance
+        timeout-minutes: 5
+        if: steps.scope.outputs.e2e_only != 'true'
+        run: node tests/dashboard-reference/check.mjs
       - name: Browser smoke tests (desktop and mobile)
         if: steps.scope.outputs.e2e_only != 'true'
         timeout-minutes: 25

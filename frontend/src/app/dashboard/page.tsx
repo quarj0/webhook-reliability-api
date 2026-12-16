@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { CreditCard, Plus } from "lucide-react";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { DashboardNoProjects } from "@/components/dashboard-reference-states";
+import { DashboardFeatureUnavailable, DashboardNoProjects } from "@/components/dashboard-reference-states";
+import { DashboardProjectListHeader, DashboardProjectCard } from "@/components/dashboard-project-cards";
 import { CreateWorkspace } from "@/components/create-workspace";
 import { CreateProject } from "@/components/create-project";
 import { ProjectIdentifier } from "@/components/project-identifier";
@@ -60,7 +61,7 @@ async function ProjectHealthLine({
 }
 
 export default async function DashboardPage({ searchParams }: {
-  searchParams: Promise<{ workspace?: string | string[]; view?: string | string[] }>;
+  searchParams: Promise<{ workspace?: string | string[]; view?: string | string[]; section?: string | string[] }>;
 }) {
   const token = await sessionToken();
   if (!token) redirect("/login");
@@ -84,7 +85,7 @@ export default async function DashboardPage({ searchParams }: {
   }
   if (unauthorized) redirect("/login");
   const needsFirstWorkspace = memberships.length === 0 && projects.length === 0;
-  const { workspace, view } = await searchParams;
+  const { workspace, view, section } = await searchParams;
   const selectedWorkspace = memberships.find(member => member.account_id === workspace) ?? (memberships.length === 1 ? memberships[0] : undefined);
   const visibleProjects = selectedWorkspace
     ? projects.filter(project => project.account_id === selectedWorkspace.account_id)
@@ -108,6 +109,13 @@ export default async function DashboardPage({ searchParams }: {
   const scopedUrl = selectedWorkspace
     ? "/dashboard?workspace=" + encodeURIComponent(selectedWorkspace.account_id) + "&"
     : "/dashboard?";
+  if (empty && section === "billing" && view !== "projects") {
+    return <DashboardFeatureUnavailable
+      title="Billing & Quota"
+      description="Create or open a project to view its workspace billing and event allowance."
+      icon={CreditCard}
+    />;
+  }
   if (empty && view !== "projects") {
     return <DashboardNoProjects
       workspaceReady
@@ -120,25 +128,12 @@ export default async function DashboardPage({ searchParams }: {
     <div className="hs-project-index">
       {!loadError && (
         <div className="setup-section">
-          <div className="section-line">
-            <div>
-              <h1>{selectedWorkspace ? selectedWorkspace.account_name : "Projects"}</h1>
-              <p className="workspace-muted">
-                {selectedWorkspace
-                  ? "Viewing projects in this workspace."
-                  : needsFirstWorkspace
-                    ? "Create a workspace to get started."
-                    : "Viewing projects across all your workspaces."}
-              </p>
-              <p className="section-description">
-                Each project keeps its own API keys, destinations and delivery
-                logs.
-              </p>
-            </div>
-            {availableWorkspaces.length > 0 && (
-              <a className="workspace-button" href="#new-project">Add project</a>
-            )}
-          </div>
+          <DashboardProjectListHeader
+            title={selectedWorkspace?.account_name ?? "Projects"}
+            titleLevel={1}
+            description={needsFirstWorkspace ? "Create a workspace to get started." : "Each project has its own inbound sources, destinations and delivery history."}
+            action={availableWorkspaces.length > 0 && <a className="workspace-button" href="#new-project"><Plus size={14} aria-hidden="true" /> Add project</a>}
+          />
           {memberships.length > 1 && (
             <nav aria-labelledby="workspace-switcher-label" className="hs-workspace-switcher mb-4">
               <h2 id="workspace-switcher-label">Switch workspace</h2>
@@ -176,45 +171,20 @@ export default async function DashboardPage({ searchParams }: {
               createHref={availableWorkspaces.length > 0 ? "#new-project" : undefined}
             />
           ) : (
-            <div className="setup-grid">
-              {visibleProjects.map((project, index) => (
-                <div key={project.id} className="setup-step">
-                  <Link
-                    href={"/dashboard/projects/" + project.id}
-                    className="block"
-                  >
-                    <span className="hs-project-state" data-active={project.is_active}>
-                      <i aria-hidden="true" />
-                      {project.is_active ? "Active" : "Paused"}
-                    </span>
-                    <h2>{selectedWorkspace ? project.name : project.account_name}</h2>
-                    <p className="hs-project-card-context">
-                      {selectedWorkspace ? "Workspace: " : "Project: "}
-                      <strong>{selectedWorkspace ? project.account_name : project.name}</strong>
-                    </p>
-                    <p>
-                      {titleCase(project.role, "Member")} ·{" "}
-                      Project plan: {titleCase(project.subscription?.plan_code, "Unconfigured")}
-                    </p>
-                    {index < 12 && (
-                      <Suspense fallback={null}>
-                        <ProjectHealthLine
-                          projectId={project.id}
-                          token={token}
-                        />
-                      </Suspense>
-                    )}
-                    <span className="step-link">
-                      Open project <ArrowRight size={13} className="inline" />
-                    </span>
-                  </Link>
-                  <ProjectIdentifier
-                    id={project.id}
-                    name={project.name}
-                    className="mt-3"
-                  />
-                </div>
-              ))}
+            <div className="hs-project-reference-grid setup-grid">
+              {visibleProjects.map((project, index) => {
+                const projectHref = "/dashboard/projects/" + project.id;
+                return <DashboardProjectCard key={project.id} name={project.name} environment={project.is_active ? "Live" : "Paused"}
+                  mainHref={projectHref}
+                  context={<p className="hs-project-card-context">Workspace: <strong>{project.account_name}</strong></p>}
+                  identifier={<ProjectIdentifier id={project.id} name={project.name} className="mt-2"/>}
+                  metadata={[
+                    <><span>Workspace &amp; Access</span>{project.account_name} · {titleCase(project.role, "Member")}</>,
+                    <><span>Plan &amp; Recent Usage</span>{titleCase(project.subscription?.plan_code, "Unconfigured")}
+                      {index < 12 && <Suspense fallback={null}><ProjectHealthLine projectId={project.id} token={token} /></Suspense>}</>,
+                  ]}
+                />;
+              })}
             </div>
           )}
         </div>

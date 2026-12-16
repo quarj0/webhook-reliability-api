@@ -55,7 +55,6 @@ export default async function DashboardLayout({
       </a>
       <DashboardSidebar
         email={me.email}
-        workspaceName={me.memberships?.[0]?.account_name}
         projects={projects}
         projectsUnavailable={projectsUnavailable}
         memberships={me.memberships ?? []}
@@ -63,15 +62,15 @@ export default async function DashboardLayout({
       />
       <div className="console-content">
         <DashboardTopbar heading={<WorkspaceTitle projects={projects} inventoryAvailable={!projectsUnavailable} />} actions={<>
-          <DashboardQuickActions projects={projects} />
-          <Link href="/dashboard/account" className="hidden items-center gap-1.5 sm:inline-flex" aria-label="Account Settings">
+          <DashboardQuickActions projects={projects} inventoryAvailable={!projectsUnavailable} />
+          <Link href="/dashboard/account" className="hs-console-account hidden items-center sm:inline-flex" aria-label="Account Settings">
             <UserCog size={14} aria-hidden="true" /><span className="max-w-[120px] truncate">{me.email}</span>
           </Link>
           <ThemeToggle className="console-theme-toggle" />
-          <Link href="/docs">API docs <ExternalLink size={13} aria-hidden="true" /></Link>
+          <Link className="hs-console-docs" href="/docs">API docs <ExternalLink size={13} aria-hidden="true" /></Link>
           <span className="hs-mobile-signout"><LogoutButton /></span>
         </>} />
-        <main id="main" tabIndex={-1} className="console-main">
+        <main id="main" tabIndex={-1} className="console-main hs-reference-main">
           <CustomerAnnouncements />
           {projectsUnavailable && <ProjectInventoryUnavailable />}
           {children}

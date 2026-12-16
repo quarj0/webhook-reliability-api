@@ -1,10 +1,15 @@
+import { useState } from "react";
+import { DashboardRouteTabs, dashboardWorkspaceTabs } from "../dashboard-route-tabs";
+import { DashboardWorkspaceGrid } from "../dashboard-workspace-grid";
 
 import { StatusPill } from "./primitives";
 
 export function SandboxWorkspace({ workspace, setWorkspace, workspaceNameInput, setWorkspaceNameInput, teamMembers, setTeamMembers, inviteEmail, setInviteEmail, inviteRole, setInviteRole, triggerToast }) {
+  const [tab, setTab] = useState("general");
   return (
             <div className="space-y-6">
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <DashboardRouteTabs label="Workspace settings tabs" active={tab} items={dashboardWorkspaceTabs} onChange={setTab} />
+              <DashboardWorkspaceGrid profile={tab === "general" &&
                 <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4">
                   <h2 className="text-sm font-semibold text-zinc-100">Organization Profile</h2>
                   <div className="space-y-3 text-xs">
@@ -46,6 +51,7 @@ export function SandboxWorkspace({ workspace, setWorkspace, workspaceNameInput, 
                   </div>
                 </div>
 
+                } invitation={
                 <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4">
                   <h2 className="text-sm font-semibold text-zinc-100">Invite Team Collaborator</h2>
                   <form
@@ -65,7 +71,7 @@ export function SandboxWorkspace({ workspace, setWorkspace, workspaceNameInput, 
                         },
                       ]);
                       setInviteEmail('');
-                      triggerToast('Invitation Sent', `Sent workspace invitation to ${inviteEmail}.`);
+                      triggerToast('Invitation simulated', `Added a mock invitation for ${inviteEmail}. No email was sent.`);
                     }}
                     className="space-y-3 text-xs"
                   >
@@ -95,9 +101,9 @@ export function SandboxWorkspace({ workspace, setWorkspace, workspaceNameInput, 
                     </div>
                   </form>
                 </div>
-              </div>
+              } />
 
-              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
+              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
@@ -106,6 +112,7 @@ export function SandboxWorkspace({ workspace, setWorkspace, workspaceNameInput, 
                       <th className="py-2.5 px-4">Project Access</th>
                       <th className="py-2.5 px-4">MFA</th>
                       <th className="py-2.5 px-4 text-right">Status</th>
+                      <th className="py-2.5 px-4 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/70 text-xs">
@@ -126,6 +133,12 @@ export function SandboxWorkspace({ workspace, setWorkspace, workspaceNameInput, 
                         </td>
                         <td className="py-3 px-4 text-right">
                           <StatusPill status={m.status} />
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          {m.role !== 'Owner' && <button type="button" className="text-indigo-300" onClick={() => {
+                            setTeamMembers(previous => previous.filter(member => member.id !== m.id));
+                            triggerToast("Test roster updated", "No real member or invitation was changed.");
+                          }}>{m.status === 'Pending Invite' ? 'Revoke invite' : 'Remove member'}</button>}
                         </td>
                       </tr>
                     ))}

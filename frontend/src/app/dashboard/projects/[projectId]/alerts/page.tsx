@@ -1,5 +1,7 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+
+import { dashboardAlertTabs } from "@/components/dashboard-alert-tabs";
+import { DashboardRouteTabs } from "@/components/dashboard-route-tabs";
 
 import {
   FailureAlertSettings,
@@ -91,9 +93,10 @@ export default async function AlertsPage({
           </p>
         </div>
       </header>
-      <nav className="workspace-actions hs-alert-tabs" aria-label="Alert sections">
-        {[["settings","Settings"],["activity","Activity"],["muted","Muted issues"]].map(([id,label]) => <Link key={id} href={base+"?tab="+id} aria-current={active===id?"page":undefined} className="workspace-button workspace-button-alt">{label}</Link>)}
-      </nav>
+      <div className="hs-alert-tabs">
+        <DashboardRouteTabs label="Alert sections" active={active}
+          items={dashboardAlertTabs.map(item => ({ ...item, href: base + "?tab=" + item.id }))} />
+      </div>
       {issueParam !== undefined && <div className="workspace-panels mb-4">
         {issueId ? <AlertIssueActions key={issueId} projectId={projectId} notificationId={issueId} initial={issueSnapshot} /> :
           <p role="status" className="muted">This alert link is invalid.</p>}

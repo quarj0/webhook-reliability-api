@@ -6,12 +6,11 @@ import { useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 
 import { JsonPanel } from "@/components/delivery-attempt-timeline";
+import { DeliveryInspectorTabs, type DeliveryInspectorSection } from "@/components/delivery-inspector-tabs";
 import { ReplayButton } from "@/components/replay-button";
 import { attemptDuration, attemptTimingLabel, inspectorTime } from "@/lib/inspector-display";
 import { parseEventDetail, readActivity } from "@/lib/activity-read";
 import type { DeliveryEventDetail } from "@/lib/types";
-
-const sections = ["Request", "Response", "Attempts", "Overview"] as const;
 
 export function DeliveryInspector({
   projectId,
@@ -30,7 +29,7 @@ export function DeliveryInspector({
     DeliveryEventDetail | "unavailable" | null
   >(null);
   const [retry, setRetry] = useState(0);
-  const [section, setSection] = useState<(typeof sections)[number]>("Request");
+  const [section, setSection] = useState<DeliveryInspectorSection>("Request");
   const [attemptNumber, setAttemptNumber] = useState(initialAttempt);
   const dialog = useRef<HTMLDialogElement>(null);
   const detailPath = `/projects/${projectId}/events/${eventId}`;
@@ -173,21 +172,7 @@ export function DeliveryInspector({
                 <dd>{event.origin}</dd>
               </div>
             </dl>
-            <nav
-              className="inspector-detail-tabs"
-              aria-label="Delivery detail sections"
-            >
-              {sections.map((item) => (
-                <button
-                  type="button"
-                  key={item}
-                  aria-pressed={item === section}
-                  onClick={() => setSection(item)}
-                >
-                  {item}
-                </button>
-              ))}
-            </nav>
+            <DeliveryInspectorTabs section={section} onChange={setSection} />
             <section className="inspector-detail-section" aria-label={section}>
               {section === "Overview" && (
                 <>

@@ -66,6 +66,7 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
       type="button"
       className={("theme-toggle " + className).trim()}
       data-hs-theme-toggle=""
+      suppressHydrationWarning
       onClick={toggleTheme}
       aria-label={label}
       aria-pressed={theme === "dark"}
