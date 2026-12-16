@@ -54,7 +54,8 @@ output="$(docker run --rm --network none "$go_image" serve-public-ingress 2>&1)"
 probe="$(docker run -d --network none "$go_image" serve-probes)"
 ready=0
 for _ in {1..30}; do
-  if docker exec "$probe" /hookstride-data-plane check-signal-ready >/dev/null 2>&1; then
+  if docker logs "$probe" 2>&1 | grep -Fq "Go destination probe shutdown handler installed" &&
+     docker exec "$probe" /hookstride-data-plane check-signal-ready >/dev/null 2>&1; then
     ready=1; break
   fi
   sleep 1
