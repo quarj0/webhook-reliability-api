@@ -104,6 +104,19 @@ class GoLifecycleTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][-2:],
                              ["/hookstride-data-plane", "check-signal-ready"])
 
+    def test_go_gateway_uses_python_signal_probe(self):
+        engine = DockerEngine("hookstride-go-production")
+        engine.inspect = Mock(return_value={
+            "Id": OLD, "Config": {"Labels": {
+                "com.docker.compose.project": engine.project,
+                "com.docker.compose.service": "database-gateway",
+            }},
+        })
+        with patch("production_full_stack_docker.subprocess.run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(engine.term_ready(OLD))
+            self.assertEqual(run.call_args.args[0][-4:-1], ["python", "-B", "-c"])
+
     def test_go_project_cannot_operate_django_roles(self):
         engine = DockerEngine("hookstride-go-production")
         engine.request = Mock()
