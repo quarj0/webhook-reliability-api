@@ -846,6 +846,7 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(revoked.status_code, 200, revoked.data)
 
     def test_destination_delivery_contract_hides_credential_and_scopes_project(self):
+        grant_test_team(self.production.account, self.production)
         url = self.url(f"destinations/{self.endpoint.pk}/delivery/")
         defaults = self.client.get(url)
         self.assertEqual(defaults.status_code, 200, defaults.data)
