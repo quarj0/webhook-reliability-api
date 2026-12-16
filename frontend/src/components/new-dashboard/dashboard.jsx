@@ -46,6 +46,8 @@ import {
 // ============================================================================
 // The supplied prototype defines the future contracts. No legacy endpoint is called.
 import { hookstrideApi } from './preview-client';
+import { ApiKeysSection } from './api-keys-section';
+import { ConnectionsSection } from './connections-section';
 
 // ============================================================================
 // 2. SEED DATA & PLAN ENTITLEMENT CONSTANTS
@@ -1656,9 +1658,18 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
 
   // Per-project, per-environment resources; no shared event or destination arrays.
   const scope = activeEnvironment + ':' + activeProjectId;
-  const [sources, setSources, clearSources] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_SOURCES });
+  const [rawSources, setSources, clearSources] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_SOURCES });
   const [endpoints, setEndpoints, clearEndpoints] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_ENDPOINTS });
-  const [connections, , clearConnections] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_CONNECTIONS });
+  const [connections, setConnections, clearConnections] = useScopedList(scope, {
+    [INITIAL_SCOPE]: INITIAL_CONNECTIONS.map(c => ({
+      ...c,
+      sourceId: INITIAL_SOURCES.find(src => src.name === c.sourceName)?.id,
+      destinationId: INITIAL_ENDPOINTS.find(ep => ep.name === c.destinationName)?.id,
+    })),
+  });
+  const sources = useMemo(() => rawSources.map(src => ({
+    ...src, connectedDestinations: new Set(connections.filter(c => c.sourceId === src.id).map(c => c.destinationId)).size,
+  })), [rawSources, connections]);
   const [issues, setIssues, clearIssues] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_ISSUES });
   const [events, setEvents, clearEvents] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_EVENTS });
 
@@ -1763,17 +1774,19 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('Developer');
   const [apiKeys, setApiKeys, clearApiKeys] = useScopedList(scope, {
-    [INITIAL_SCOPE]: INITIAL_API_KEYS.map(key => ({ ...key, prefix: key.prefix.replace('hsk_live_', 'hsk_test_') })),
-    ['Production:' + INITIAL_PROJECTS[0].id]: INITIAL_API_KEYS.map(key => ({ ...key, prefix: key.prefix.replace('hsk_live_', 'hsk_preview_') })),
+    [INITIAL_SCOPE]: [{
+      id: 'key_01', name: 'Primary Backend Worker', prefix: 'hs_test_9a4f1c...',
+      last4: '8e2b', scopes: ['webhooks:write', 'webhooks:read', 'replay:execute'],
+      createdAt: '2026-11-02', expiresAt: '2027-05-02', status: 'active',
+    }],
   });
-  const [newKeyName, setNewKeyName] = useState('');
   const [mfaEnabled, setMfaEnabled] = useState(true);
   const [ssrfProtection, setSsrfProtection] = useState(true);
   const [payloadRedaction, setPayloadRedaction] = useState(true);
   const [currentPlanId, setCurrentPlanId] = useState('team');
   const [flexCreditsChoice, setFlexCreditsChoice] = useState(50000);
   const [flexPurchasedBalance, setFlexPurchasedBalance] = useState(50000);
-  const [billingRecords, setBillingRecords] = useState(INITIAL_BILLING_RECORDS);
+  const [billingRecords, setBillingRecords] = useScopedList(activeEnvironment, { Testing: INITIAL_BILLING_RECORDS });
   const [supportPrompt, setSupportPrompt] = useState('');
   const [supportReply, setSupportReply] = useState(
     'Ask any question about delivery retries, auto-replay policies, HMAC verification, or paste an Event ID for troubleshooting.'
@@ -2125,6 +2138,10 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   // ============================================================================
   const handleDispatchTestWebhook = (e) => {
     e?.preventDefault();
+    if (!isSandboxEnv) {
+      triggerToast('Testing Only', 'Switch to Testing to simulate delivery. Production has no connected data flow.');
+      return;
+    }
     if (endpoints.filter(ep => ep.status !== 'Paused').length === 0) {
       triggerToast(
         'No Destination Configured',
@@ -2384,7 +2401,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
       eventsThisPeriod: 0,
       destinationsCount: 0,
       sourcesCount: 0,
-      activeKeysCount: 1,
+      activeKeysCount: 0,
     };
     setProjects((prev) => [...prev, created]);
     setActiveProjectId(created.id);
@@ -2480,7 +2497,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
       verification: verifications[newSourceProvider] || 'HMAC-SHA256',
       deduplication: true,
       accepted24h: 0,
-      connectedDestinations: 1,
+      connectedDestinations: 0,
       status: 'Active',
     };
     setSources((prev) => [created, ...prev]);
@@ -2491,8 +2508,10 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   };
 
   const handlePopulateScaleSources = () => {
+    if (!isSandboxEnv) return;
     if (sources.length > 50) {
       setSources(scope === INITIAL_SCOPE ? INITIAL_SOURCES : []);
+      setConnections(prev => prev.filter(c => scope === INITIAL_SCOPE && INITIAL_SOURCES.some(src => src.id === c.sourceId)));
       setSourcePage(1);
       triggerToast('Reset Sources', 'Restored default project sources.');
       return;
@@ -2679,7 +2698,10 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
       <DashboardSidebar
         currentPlan={currentPlan}
         effectiveQuotaLimit={effectiveQuotaLimit}
-        projects={projects}
+        projects={projects.map(p => ({
+          ...p,
+          eventsThisPeriod: isSandboxEnv ? p.eventsThisPeriod : 0,
+        }))}
         activeProjectId={activeProjectId}
         onSelectProject={setActiveProjectId}
         activeEnvironment={activeEnvironment}
@@ -3116,6 +3138,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
                     <button
                       type="button"
                       onClick={handlePopulateScaleSources}
+                      disabled={!isSandboxEnv}
                       className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-300 cursor-pointer"
                     >
                       {sources.length > 50 ? 'Reset Sources' : 'Simulate 108 Sources'}
@@ -3396,51 +3419,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
                 </div>
               </div>
 
-              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
-                <div className="p-4 border-b border-zinc-800/90">
-                  <h3 className="text-sm font-semibold text-zinc-100">
-                    Active Source-to-Destination Connections
-                  </h3>
-                  <p className="text-xs text-zinc-400 mt-0.5">
-                    Event filtering and frozen delivery contract modes per connected destination
-                  </p>
-                </div>
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
-                      <th className="py-2.5 px-4">Source</th>
-                      <th className="py-2.5 px-4">Destination</th>
-                      <th className="py-2.5 px-4">Event Filter</th>
-                      <th className="py-2.5 px-4">Contract Mode</th>
-                      <th className="py-2.5 px-4 text-right">Forwarded (24h)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-800/70 text-xs">
-                    {connections.map((c) => (
-                      <tr key={c.id} className="hover:bg-zinc-900/50">
-                        <td className="py-3 px-4 font-medium text-zinc-200">{c.sourceName}</td>
-                        <td className="py-3 px-4 text-zinc-300">{c.destinationName}</td>
-                        <td className="py-3 px-4 font-mono text-[11px] text-indigo-300">
-                          {c.eventFilter}
-                        </td>
-                        <td className="py-3 px-4 font-mono text-[11px] text-zinc-400">
-                          {c.contractMode}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono text-zinc-200">
-                          {c.forwarded24h.toLocaleString()}
-                        </td>
-                      </tr>
-                    ))}
-                    {connections.length === 0 && (
-                      <tr>
-                        <td colSpan={5} className="py-8 text-center text-zinc-500">
-                          No active source-to-destination connections yet.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              <ConnectionsSection key={scope} sources={sources} destinations={endpoints} connections={connections} setConnections={setConnections} />
             </div>
           )}
 
@@ -4110,7 +4089,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
                             Period Usage & Resources
                           </span>
                           <span className="font-mono text-zinc-200 mt-0.5 block">
-                            {proj.eventsThisPeriod.toLocaleString()} ev • {proj.destinationsCount} dest
+                            {(isSandboxEnv ? proj.eventsThisPeriod : 0).toLocaleString()} ev • {isSandboxEnv ? proj.destinationsCount : (proj.id === activeProjectId ? endpoints.length : 0)} dest
                           </span>
                         </div>
                       </div>
@@ -4260,81 +4239,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
           {/* 13. API KEYS & SECURITY VIEW */}
           {!showNoProjectEmptyState && activeNav === 'security' && (
             <div className="space-y-6">
-              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
-                <div className="p-4 border-b border-zinc-800/90 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-zinc-100">Scoped Project API Keys</h2>
-                    <p className="text-xs text-zinc-400 mt-0.5">
-                      Authenticate event ingestion and management APIs with least-privilege scopes
-                    </p>
-                  </div>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!newKeyName.trim()) return;
-                      const created = {
-                        id: `key_${Date.now()}`,
-                        name: newKeyName.trim(),
-                        prefix: `hsk_${isSandboxEnv ? 'test' : 'preview'}_${Math.random().toString(36).substring(2, 6)}...88a1`,
-                        secret: `hsk_${isSandboxEnv ? 'test' : 'preview'}_${Math.random().toString(36).substring(2, 22)}`,
-                        scope: 'events:write, events:read',
-                        project: activeProject?.name || 'Workspace',
-                        expiresAt: '2027-12-15',
-                        lastUsed: 'Never',
-                        status: 'Active',
-                      };
-                      setApiKeys((prev) => [created, ...prev]);
-                      setNewKeyName('');
-                      triggerToast(
-                        'API Key Created',
-                        `Issued "${created.name}" for ${activeProject?.name || 'workspace'}.`
-                      );
-                    }}
-                    className="flex gap-2"
-                  >
-                    <input
-                      type="text"
-                      value={newKeyName}
-                      onChange={(e) => setNewKeyName(e.target.value)}
-                      placeholder="Key label (e.g. Worker Prod)"
-                      className="bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-100"
-                    />
-                    <button
-                      type="submit"
-                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
-                    >
-                      Generate Key
-                    </button>
-                  </form>
-                </div>
-
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
-                      <th className="py-2.5 px-4">Label</th>
-                      <th className="py-2.5 px-4">Token Prefix</th>
-                      <th className="py-2.5 px-4">Scopes</th>
-                      <th className="py-2.5 px-4">Expires</th>
-                      <th className="py-2.5 px-4 text-right">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-800/70 text-xs">
-                    {apiKeys.map((k) => (
-                      <tr key={k.id}>
-                        <td className="py-3 px-4 font-medium text-zinc-100">{k.name}</td>
-                        <td className="py-3 px-4 font-mono text-zinc-300">{k.prefix}</td>
-                        <td className="py-3 px-4 font-mono text-[11px] text-indigo-300">
-                          {k.scope}
-                        </td>
-                        <td className="py-3 px-4 font-mono text-zinc-400">{k.expiresAt}</td>
-                        <td className="py-3 px-4 text-right">
-                          <StatusPill status={k.status} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ApiKeysSection key={scope} environment={activeEnvironment} projectId={activeProjectId} apiKeys={apiKeys} setApiKeys={setApiKeys} />
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs">

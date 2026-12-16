@@ -96,3 +96,56 @@ test('testing resources remain isolated by project and environment', async ({ pa
   await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toBeVisible();
   expect(requests).toEqual([]);
 });
+
+test('scoped API keys are created, revealed once, rotated and revoked; production starts empty', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'API Keys & Security');
+  await page.getByRole('button',{name:'Create API Key'}).click();
+  const dialog=page.getByRole('dialog',{name:'Create Scoped API Key'});
+  await dialog.getByLabel('Key Name').fill('Preview worker');
+  await dialog.getByText('replay:execute',{exact:true}).click();
+  await dialog.getByLabel('Expiration',{exact:true}).selectOption('never');
+  await dialog.getByRole('button',{name:'Generate Secret Key'}).click();
+  const secret=page.getByTestId('one-time-api-key');
+  await expect(secret).toHaveText(/^hs_test_[0-9a-f]{48}$/);
+  const original=await secret.textContent();
+  await page.getByRole('button',{name:'Dismiss secret banner'}).click();
+  await expect(secret).toHaveCount(0);
+  const row=page.getByRole('row').filter({hasText:'Preview worker'});
+  await expect(row).toContainText('replay:execute');
+  await expect(row).toContainText('No expiration');
+  await row.getByRole('button',{name:'Rotate'}).click();
+  await page.getByRole('button',{name:'Confirm Rotation'}).click();
+  await expect(secret).not.toHaveText(original!);
+  await row.getByRole('button',{name:'Revoke'}).click();
+  await page.getByRole('button',{name:'Confirm Revocation'}).click();
+  await expect(row).toContainText('Revoked');
+  await expect(secret).toHaveCount(0);
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByText('No API keys in this environment yet.')).toBeVisible();
+  await page.getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(row).toContainText('Revoked');
+});
+
+test('connection create edit and delete update scoped routing inventory', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Inbound Sources');
+  await page.getByRole('button',{name:'Add Connection'}).click();
+  const dialog=page.getByRole('dialog',{name:'Create Connection'});
+  await dialog.getByLabel('Source',{exact:true}).selectOption('src_github_deploy');
+  await dialog.getByLabel('Destination',{exact:true}).selectOption('ep_02');
+  await dialog.getByLabel('Event Filter').fill('push');
+  await dialog.getByRole('button',{name:'Save Connection'}).click();
+  const row=page.getByRole('row').filter({hasText:'GitHub Release Events'}).filter({hasText:'Ledger & Payout Worker'});
+  await expect(row).toContainText('push');
+  await row.getByRole('button',{name:'Edit',exact:true}).click();
+  const edit=page.getByRole('dialog',{name:'Edit Connection'});
+  await edit.getByLabel('Event Filter').fill('release.*');
+  await edit.getByRole('button',{name:'Save Connection'}).click();
+  await expect(row).toContainText('release.*');
+  await row.getByRole('button',{name:'Delete',exact:true}).click();
+  await page.getByRole('button',{name:'Confirm Deletion'}).click();
+  await expect(row).toHaveCount(0);
+});
