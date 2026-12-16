@@ -693,10 +693,10 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
   return reply({results:items,count:data.count,page:Number(page),hasNext:data.next!==null,hasPrevious:data.previous!==null});
 }
 
-function validReferenceBinding(v:unknown):v is Row {
+function validReferenceBinding(v:unknown):v is Row & {id:string;source:string;endpoint:string;reference:string} {
   return record(v)&&[v.id,v.source,v.endpoint].every(id=>typeof id==="string"&&uuid.test(id))&&typeof v.reference==="string";
 }
-function validRegistrationKey(v:unknown):v is Row {
+function validRegistrationKey(v:unknown):v is Row & {id:string;source:string;endpoint:string;name:string;masked_key:string;is_active:boolean;expires_at:string} {
   return record(v)&&[v.id,v.source,v.endpoint].every(id=>typeof id==="string"&&uuid.test(id))&&
     typeof v.name==="string"&&typeof v.masked_key==="string"&&typeof v.is_active==="boolean"&&typeof v.expires_at==="string";
 }

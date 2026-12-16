@@ -377,3 +377,62 @@ test('live API key edit preserves permissions and deletion requires confirmation
   expect(writes[2]).toEqual({key_action:'delete',project_id:projectId,key_id:id,confirmation_name:'Renamed key'});
   await expect(page.getByTestId('one-time-api-key')).toHaveCount(0);
 });
+
+test('reference routing persists bindings and issues and revokes one-time registration keys',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const sourceId='66666666-6666-6666-6666-666666666666',destinationId='77777777-7777-7777-7777-777777777777';
+  const bindingId='88888888-8888-8888-8888-888888888888',keyId='33333333-3333-3333-3333-333333333333';
+  const source={id:sourceId,name:'Reference source',provider:'stripe',routing:'reference',is_active:true,reference_path:'data.customer'};
+  const destination={id:destinationId,name:'Receiver',is_active:true,url:'https://receiver.example.invalid'};
+  const secret='fixture-registration-key-not-real';
+  let bindings:Record<string,unknown>[]=[];let keys:Record<string,unknown>[]=[];let conflict=true;
+  const writes:Record<string,unknown>[]=[];
+  await page.route('**/api/dashboard/live**',async route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(req.method()==='POST'){
+      const body=req.postDataJSON();writes.push(body);
+      if(body.reference_action==='bind'){
+        if(conflict)return route.fulfill({status:409,json:{detail:'Reference already assigned.'}});
+        bindings=[{id:bindingId,source:sourceId,endpoint:destinationId,reference:body.reference}];
+        return route.fulfill({status:201,json:{id:bindingId,created:true}});
+      }
+      if(body.reference_action==='issue'){
+        keys=[{id:keyId,source:sourceId,endpoint:destinationId,name:body.name,masked_key:'reg_…1234',expires_at:'2099-01-01T00:00:00Z',is_active:true}];
+        return route.fulfill({status:201,json:{id:keyId,key:secret}});
+      }
+      if(body.reference_action==='revoke'){keys=keys.map(k=>({...k,is_active:false}));return route.fulfill({json:{revoked:true}});}
+      return route.fulfill({status:400,json:{detail:'Unsupported action'}});
+    }
+    if(url.searchParams.get('section')==='reference-routing')return route.fulfill({json:{sources:[source],destinations:[destination],bindings,keys,page:1,hasNext:false,hasPrevious:false,capabilities:{createBinding:true,createKey:true,revoke:true}}});
+    if(url.searchParams.get('section')==='routing')return route.fulfill({json:{sources:[source],routes:[],destinations:[destination],destinationPage:1,hasNext:false,hasPrevious:false,capabilities:{createRoute:true,createConditions:true}}});
+    if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/Routing & Transforms/}).click();
+  await page.getByRole('button',{name:'Add Binding'}).click();
+  const binding=page.getByRole('dialog',{name:'Add Reference Binding'});
+  await binding.getByLabel('Binding Destination').selectOption(destinationId);
+  await binding.getByLabel('Reference',{exact:true}).fill('customer-123');
+  await binding.getByRole('button',{name:'Save Binding'}).click();
+  await expect(binding.getByRole('alert')).toContainText('Reference already assigned.');
+  conflict=false;
+  await binding.getByRole('button',{name:'Save Binding'}).click();
+  await expect(page.getByRole('cell',{name:'customer-123',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Issue Registration Key'}).click();
+  const issue=page.getByRole('dialog',{name:'Issue Registration Key'});
+  await issue.getByLabel('Binding Destination').selectOption(destinationId);
+  await issue.getByLabel('Registration Key Name').fill('Customer registration');
+  await issue.getByRole('button',{name:'Generate Registration Key'}).click();
+  await expect(page.getByTestId('one-time-registration-key')).toHaveText(secret);
+  await page.getByRole('button',{name:'Dismiss registration key'}).click();
+  await page.getByRole('button',{name:'Revoke Key',exact:true}).click();
+  const revoke=page.getByRole('dialog',{name:'Revoke Registration Key'});
+  await expect(revoke.getByRole('button',{name:'Confirm Revocation'})).toBeDisabled();
+  await revoke.getByLabel('Confirm registration key name').fill('Customer registration');
+  await revoke.getByRole('button',{name:'Confirm Revocation'}).click();
+  await expect(page.getByRole('cell',{name:'Revoked',exact:true})).toBeVisible();
+  expect(writes.map(x=>x.reference_action)).toEqual(['bind','bind','issue','revoke']);
+  expect(writes.every(x=>x.project_id===projectId)).toBe(true);
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(secret);
+});
