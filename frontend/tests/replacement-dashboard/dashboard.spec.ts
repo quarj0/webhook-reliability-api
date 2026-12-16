@@ -288,3 +288,33 @@ test('conditional routes persist and transform matching payloads', async ({page}
   await page.getByText('Transformed payload',{exact:true}).click();
   await expect(page.locator('pre').filter({hasText:'"amount": 42'})).toBeVisible();
 });
+
+test('alert channel settings persist and are isolated from production', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Alerts & Issues');
+  await page.getByRole('button',{name:'Add Channel'}).click();
+  const dialog=page.getByRole('dialog',{name:'Configure notification channel'});
+  await dialog.getByLabel('Notification destination').fill('alerts@example.invalid');
+  await dialog.getByRole('button',{name:'Save Channel'}).click();
+  await expect(page.getByText('alerts@example.invalid',{exact:true})).toBeVisible();
+  await page.reload();
+  await navigate(page,'Alerts & Issues');
+  await expect(page.getByText('alerts@example.invalid',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByText('alerts@example.invalid',{exact:true})).toHaveCount(0);
+});
+test('support ticket creation persists locally', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/dashboard');
+  await navigate(page,'Support & Docs',true);
+  await page.getByRole('button',{name:'Create Support Ticket'}).click();
+  const dialog=page.getByRole('dialog',{name:'Create Support Ticket'});
+  await dialog.getByLabel('Subject').fill('Acceptance support issue');
+  await dialog.getByLabel('Message').fill('Verify delivery investigation.');
+  await dialog.getByRole('button',{name:'Save Ticket'}).click();
+  await expect(page.getByText('Acceptance support issue',{exact:true})).toBeVisible();
+  await page.reload();
+  await navigate(page,'Support & Docs',true);
+  await expect(page.getByText('Acceptance support issue',{exact:true})).toBeVisible();
+});

@@ -49,6 +49,8 @@ import { hookstrideApi } from './preview-client';
 import { ApiKeysSection } from './api-keys-section';
 import { ConnectionsSection } from './connections-section';
 import { RoutingPreview } from './routing-preview';
+import { AlertChannels } from './alert-channels';
+import { SupportTickets } from './support-tickets';
 import { canReplay, recoverPreviewEvents, replayEntitlements } from './replay-policy';
 
 // ============================================================================
@@ -1736,6 +1738,12 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     ...src, connectedDestinations: new Set(connections.filter(c => c.sourceId === src.id).map(c => c.destinationId)).size,
   })), [rawSources, connections]);
   const [issues, setIssues, clearIssues] = useScopedList(scope, 'issues', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_ISSUES } : {});
+  const [alertChannels, setAlertChannels, clearAlertChannels] = useScopedList(scope, 'alert-channels', isSandboxEnv ? { [INITIAL_SCOPE]: [
+    {id:'alert_email',type:'email',target:INITIAL_USER_ACCOUNT.email,enabled:true,failure:true,recovery:true},
+    {id:'alert_slack',type:'slack',target:'#webhook-alerts',enabled:true,failure:true,recovery:true},
+    {id:'alert_webhook',type:'webhook',target:'https://ops.example.invalid/incidents',enabled:true,failure:true,recovery:true}
+  ] } : {});
+  const [supportTickets, setSupportTickets] = usePersistentState(activeEnvironment, 'support-tickets', []);
   const [events, setEvents, clearEvents] = useScopedList(scope, 'events', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_EVENTS } : {});
 
   const [selectedEventId, setSelectedEventId] = useState(null);
@@ -2217,7 +2225,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     for (const project of projects) {
       clearSources(project.id); clearEndpoints(project.id); clearConnections(project.id); clearIssues(project.id); clearEvents(project.id); clearApiKeys(project.id); clearProjectConfiguration(project.id);
     }
-    setProjects([]); setActiveProjectId(''); setTeamMembers([]); setBillingRecords([]);
+    setProjects([]); setActiveProjectId(''); setTeamMembers([]); setBillingRecords([]); setSupportTickets([]);
     setUserAccount(prev => ({ ...prev, activeSessions: [], pendingEmail: '' }));
     setAccountDeletedScreen(true);
   };
@@ -2449,7 +2457,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   };
 
   const clearProjectConfiguration = projectId => {
-    clearTestPayload(projectId); clearTransformInput(projectId); clearTransformEnvelope(projectId); clearTransformTopic(projectId); clearPortalSubscriptions(projectId); clearPortalUrl(projectId); clearStreamActive(projectId); clearTestSource(projectId); clearTestEventType(projectId); clearTestStatus(projectId); clearTestDestination(projectId);
+    clearTestPayload(projectId); clearTransformInput(projectId); clearTransformEnvelope(projectId); clearTransformTopic(projectId); clearPortalSubscriptions(projectId); clearPortalUrl(projectId); clearStreamActive(projectId); clearTestSource(projectId); clearTestEventType(projectId); clearTestStatus(projectId); clearTestDestination(projectId); clearAlertChannels(projectId);
   };
 
   const handleConfirmDeleteProject = async (e) => {
@@ -3913,47 +3921,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {[
-                  {
-                    name: 'Email Failure & Recovery Alerts',
-                    target: userAccount.email,
-                    status: 'Active',
-                  },
-                  {
-                    name: 'Slack #webhook-alerts',
-                    target: '#webhook-alerts',
-                    status: 'Active',
-                  },
-                  {
-                    name: 'Custom Operational Webhook',
-                    target: 'https://ops.acme-corp.io/incidents',
-                    status: 'Active',
-                  },
-                ].map((ch) => (
-                  <div
-                    key={ch.name}
-                    className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-2.5"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-zinc-100">{ch.name}</span>
-                      <StatusPill status={ch.status} />
-                    </div>
-                    <p className="font-mono text-[11px] text-zinc-400 truncate">{ch.target}</p>
-                    <button
-                      onClick={() =>
-                        triggerToast(
-                          'Test Alert Dispatched',
-                          `Sent verification notification to ${ch.target}.`
-                        )
-                      }
-                      className="text-xs text-indigo-400 hover:text-indigo-300 cursor-pointer"
-                    >
-                      Send test notification →
-                    </button>
-                  </div>
-                ))}
-              </div>
+              <AlertChannels key={scope} channels={alertChannels} setChannels={setAlertChannels} environment={activeEnvironment} plan={currentPlanId} />
             </div>
           )}
 
@@ -3999,25 +3967,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 </form>
               </div>
 
-              <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3">
-                <h3 className="text-sm font-semibold text-zinc-100">
-                  Escalate to Human Engineering
-                </h3>
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  Need help with custom outage recovery, billing reconciliation, or high-volume onboarding?
-                </p>
-                <button
-                  onClick={() =>
-                    triggerToast(
-                      'Support Ticket Opened',
-                      'Ticket #HS-4819 created and linked to your active project context.'
-                    )
-                  }
-                  className="w-full py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 cursor-pointer"
-                >
-                  Create Support Ticket
-                </button>
-              </div>
+              <SupportTickets key={activeEnvironment} tickets={supportTickets} setTickets={setSupportTickets} projectId={activeProjectId} environment={activeEnvironment} />
             </div>
           )}
 
