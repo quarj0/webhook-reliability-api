@@ -1,0 +1,11 @@
+# New dashboard — API integration checkpoint 1
+
+Backend contract reviewed at backend-dev 44193c2a58d9d46542c1e0833806bfc155c72f3c. Frontend baseline 705a51102291c617968aa77a87a75eea488ed9bd.
+
+The existing replacement dashboard remains the entry point, including its shell, navigation, project inventory and project dialogs. Signed-in /dashboard opens Production using authenticated control/v2 reads; Testing remains the isolated local preview until its execution and accounting gates are available. No separate Live dashboard route is introduced.
+
+Connected: me and memberships, Production projects list and create, existing typed-name-confirmed project deletion, usage/allowance, 24h delivery metrics, first event-history page, destination inventory, API key metadata and read-only canonical scope catalog. Other sections are explicitly unconnected rather than displaying simulated Production records. The browser does not persist real Production data, and selection of a resource is validated against the backend's authorized Production project list. Production project writes report success only after successful backend responses; no local fallback. No new backend endpoints are proposed: the Next route is a same-origin session-authenticated adapter for existing v2 endpoints.
+
+Remaining integration: existing source/routing, destination mutations, delivery detail/replay, team mutations, alert and support operations, billing settlement, and standard key issuance/rotation/revocation; confirm contracts individually. Restricted key issuance, polling execution, portal and persistent Testing remain gated. No backend modifications or main promotion. The first read-only panels use replacement styles; further work should connect the corresponding full-featured existing components instead of replacing the design.
+
+Runtime compatibility: frontend-dev's bundled Python code predates these contracts. The adapter requires an explicit environment validation error for an invalid environment, rejects unqualified inventory, and checks authenticated OPTIONS Allow before creating/deleting. Old deployments fail closed with a clear compatibility message. Owner/admin eligibility uses the authorized membership role when the optional allowance flag is absent; an explicit false still disables creation. Backend permission and quota enforcement remain authoritative.
