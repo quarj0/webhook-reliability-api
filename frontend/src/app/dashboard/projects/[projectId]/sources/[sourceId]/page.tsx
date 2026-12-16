@@ -18,7 +18,7 @@ export default async function SourcePage({ params }: { params: Promise<{ project
   </section>;
   const source = config.sources.find(item => item.id.toLowerCase() === sourceId.toLowerCase());
   if (!source) notFound();
-  const url = inventoryWebhookUrl(source, process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN ?? "");
+  const url = inventoryWebhookUrl(source);
   const recent = await readRecentSourceDeliveries(projectId, source.id, config.token);
   const canManage = ["owner", "admin", "developer"].includes(config.project.role ?? "");
   const eventQuery = new URLSearchParams({ origin: "incoming", source_id: source.id });
