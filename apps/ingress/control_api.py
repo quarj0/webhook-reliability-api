@@ -244,7 +244,9 @@ def _source_dict(source, go_origin=""):
         "is_active": source.is_active,
         "created_at": source.created_at,
         "advanced_conditions": advanced_route_available(source),
-        **({"ingest_origin": go_origin, "runtime": "go"} if source.uses_go else {}),
+        "ingest_origin": go_origin if source.uses_go else "",
+        "runtime": "go" if source.uses_go and go_origin else "unavailable",
+        "ingest_available": bool(source.uses_go and go_origin),
     }
 
 
@@ -258,13 +260,15 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             {
                 "shopify_ingest_origin": shopify_origin,
                 "go_custom_enabled": bool(go_origin),
+                "ingest_available": bool(go_origin),
+                "routing_modes": ["rules"] if go_origin else [],
                 "sources": [
                     _source_dict(src, go_origin)
                     for src in IncomingSource.objects.filter(
                         project=project,
                     ).select_related("project")
                 ],
-                "ingest_path": "/ingest/v2/<source_id>/",
+                "ingest_path": "/ingest/v2/<source_id>/" if go_origin else "",
                 "capacity": ingress_capacity(project, "source"),
             }
         )
@@ -277,7 +281,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         data = serializer.validated_data.copy()
         default_destination = data.pop("default_destination", None)
         go_origin = shopify_ingest_origin(project)
-        if uses_go_history(project) and not go_origin:
+        if not go_origin:
             raise ValidationError({
                 "provider": "Go ingress is temporarily unavailable for this project.",
             })
