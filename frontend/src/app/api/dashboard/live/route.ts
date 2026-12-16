@@ -13,7 +13,7 @@ const failure = (status: number) => reply({ detail: status === 401 ? "Session ex
 async function read(token: string, path: string) {
   try {
     const response = await djangoFetch(path, { signal: AbortSignal.timeout(5000) }, token);
-    return { status: response.status, data: await response.json().catch(() => null) as unknown };
+    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1" };
   } catch { return { status: 503, data: null }; }
 }
 function productionProjects(value: unknown): Row[] | null {
@@ -120,7 +120,13 @@ export async function GET(request: NextRequest) {
     }));
     const canManage = projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role)));
     const create = canManage && await supportsMethod(token, root + "api-keys/", "POST");
-    return reply({ keys: list, catalog: catalog.status === 200 ? catalog.data : null, canManage, create });
+    const activeKey = list.find(k => typeof k.id === "string" && uuid.test(k.id) && k.is_active === true && !k.revoked_at);
+    const anyKey = list.find(k => typeof k.id === "string" && uuid.test(k.id));
+    const [edit, remove] = await Promise.all([
+      canManage && keys.keyEdit === true && !!activeKey && supportsMethod(token, root + "api-keys/" + activeKey.id + "/", "PATCH"),
+      canManage && !!anyKey && supportsMethod(token, root + "api-keys/" + anyKey.id + "/delete/", "POST"),
+    ]);
+    return reply({ keys: list, catalog: catalog.status === 200 ? catalog.data : null, canManage, create, edit: !!edit, remove: !!remove });
   }
   if (section === "sources" || section === "routing") {
     return ingressInventory(token, root, projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role))), page ?? "1");
@@ -214,9 +220,9 @@ async function keyMutation(token: string, body: Row) {
   const action = body.key_action;
   const projectId = body.project_id;
   if (typeof projectId !== "string" || !uuid.test(projectId) ||
-      !["create", "rotate", "revoke"].includes(String(action))) return failure(400);
+      !["create", "rotate", "revoke", "edit", "delete"].includes(String(action))) return failure(400);
   const allowed = action === "create" ? ["key_action", "project_id", "name", "expires_days"] :
-    ["key_action", "project_id", "key_id"];
+    ["key_action", "project_id", "key_id", ...(action === "edit" ? ["name", "expires_days"] : action === "delete" ? ["confirmation_name"] : [])];
   if (Object.keys(body).some(k => !allowed.includes(k))) return failure(400);
   const keyId = body.key_id;
   if (action === "create") {
@@ -224,6 +230,10 @@ async function keyMutation(token: string, body: Row) {
         typeof body.expires_days !== "number" || !Number.isInteger(body.expires_days) ||
         body.expires_days < 1 || body.expires_days > 3650) return failure(400);
   } else if (typeof keyId !== "string" || !uuid.test(keyId)) return failure(400);
+  if (action === "edit" && ((body.name === undefined && body.expires_days === undefined) ||
+      (body.name !== undefined && !shortString(body.name,120)) ||
+      (body.expires_days !== undefined && (typeof body.expires_days !== "number" || !Number.isInteger(body.expires_days) || body.expires_days < 1 || body.expires_days > 3650)))) return failure(400);
+  if (action === "delete" && typeof body.confirmation_name !== "string") return failure(400);
   const gate = await environmentGate(token);
   if (gate) return gate;
   const inventory = await read(token, "/control/v2/projects/?environment=production");
@@ -240,18 +250,26 @@ async function keyMutation(token: string, body: Row) {
     if (!Array.isArray(keys.data)) return failure(502);
     const key = keys.data.find(k => record(k) && k.id === keyId);
     if (!record(key)) return failure(404);
+    if (action === "edit" && (keys.keyEdit !== true || key.is_active !== true || key.revoked_at || (typeof key.expires_at === "string" && Date.parse(key.expires_at) <= Date.now()))) return failure(409);
+    if (action === "delete" && key.name !== body.confirmation_name) return failure(400);
     if (action === "rotate" && key.scopes !== null) return reply({detail:"Only explicitly standard project keys can be rotated by this integration."}, 409);
   }
-  const path = action === "create" ? root : root + keyId + (action === "rotate" ? "/rotate/" : "/");
-  const method = action === "revoke" ? "DELETE" : "POST";
+  const path = action === "create" ? root : root + keyId + (action === "rotate" ? "/rotate/" : action === "delete" ? "/delete/" : "/");
+  const method = action === "revoke" ? "DELETE" : action === "edit" ? "PATCH" : "POST";
   if (!await supportsMethod(token, path, method)) return failure(405);
   try {
     const response = await djangoFetch(path, {
       method, signal: AbortSignal.timeout(10000),
       ...(action === "create" ? {body: JSON.stringify({name: (body.name as string).trim(), expires_days: body.expires_days})} :
-        action === "rotate" ? {body: "{}"} : {}),
+        action === "edit" ? {body: JSON.stringify({...(typeof body.name === "string" ? {name:body.name.trim()} : {}), ...(body.expires_days !== undefined ? {expires_days:body.expires_days} : {})})} :
+        action === "rotate" || action === "delete" ? {body: "{}"} : {}),
     }, token);
-    if (action === "revoke") return response.status === 204 ? new NextResponse(null, {status:204, headers}) : failure(response.status);
+    if (action === "revoke" || action === "delete") return response.status === 204 ? new NextResponse(null, {status:204, headers}) : failure(response.status);
+    if (action === "edit") {
+      if (response.status !== 200) return failure(response.status);
+      const changed: unknown = await response.json();
+      return record(changed) && changed.id === keyId ? reply({id:keyId}) : failure(502);
+    }
     if (response.status !== 201) return failure(response.status);
     const issued: unknown = await response.json();
     if (!record(issued) || typeof issued.key !== "string" || !issued.key ||
