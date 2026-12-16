@@ -6,7 +6,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 
-from production_full_stack_transaction import ROLES, Journal, apply, recover
+from production_full_stack_transaction import ROLES, RUNTIME_ROLES, Journal, apply, recover
 
 OLD = "a" * 40
 NEW = "b" * 40
@@ -204,6 +204,66 @@ class FullStackTests(unittest.TestCase):
         os.chmod(self.journal.path.parent, 0o755)
         with self.assertRaises(ValueError):
             Journal(self.journal.path)
+
+
+class RuntimeTransactionTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.journal = Journal(Path(temp.name) / "pending.json")
+        self.plan = plan()
+        self.plan.update(
+            schema_version=2,
+            images={
+                "django": self.plan["image"],
+                "go": "ghcr.io/quarj0/hookstride-production-go@sha256:" + "a" * 64,
+                "go_egress": "ghcr.io/quarj0/hookstride-production-go-egress@sha256:" + "b" * 64,
+            },
+            old={r: f"{i:064x}" for i, r in enumerate(RUNTIME_ROLES, 100)},
+            new={r: f"{i:064x}" for i, r in enumerate(RUNTIME_ROLES, 200)},
+        )
+        self.host = FakeHost(self.plan)
+
+    def test_existing_adapter_cannot_apply_or_recover_full_runtime(self):
+        with self.assertRaisesRegex(ValueError, "not been commissioned"):
+            apply(self.host, self.journal, self.plan, approved_revision=NEW)
+        self.assertFalse(self.journal.exists())
+        self.journal.begin(self.plan)
+        with self.assertRaisesRegex(ValueError, "commissioned adapter"):
+            recover(self.host, self.journal)
+        self.assertEqual(self.host.actions, [])
+
+    def test_dependency_order_and_recovery_in_simulation(self):
+        self.host.supports_runtime_v2 = True
+        self.assertEqual(
+            apply(self.host, self.journal, self.plan, approved_revision=NEW), "committed",
+        )
+        expected = [("stop", self.plan["old"][r]) for r in reversed(RUNTIME_ROLES)]
+        expected += [("start", self.plan["new"][r]) for r in RUNTIME_ROLES]
+        expected += [("route", self.plan["new_slot"])]
+        self.assertEqual(self.host.actions, expected)
+        self.assertEqual(recover(self.host, self.journal), "committed")
+
+    def test_interrupted_runtime_update_restores_previous_generation(self):
+        self.host.supports_runtime_v2 = True
+        self.host.crash = ("start", self.plan["new"]["go-worker"])
+        with self.assertRaises(SimulatedCrash):
+            apply(self.host, self.journal, self.plan, approved_revision=NEW)
+        self.assertEqual(recover(self.host, self.journal), "rolled-back")
+        self.assertTrue(self.host.verify_restored(self.plan))
+
+    def test_incomplete_or_wrong_runtime_image_set_refused(self):
+        self.host.supports_runtime_v2 = True
+        for invalid in (
+            {"go": self.plan["images"]["go"]},
+            {**self.plan["images"], "go": self.plan["images"]["go_egress"]},
+            {**self.plan["images"], "django": self.plan["images"]["go"]},
+        ):
+            spec = copy.deepcopy(self.plan)
+            spec["images"] = invalid
+            with self.assertRaises(ValueError):
+                apply(self.host, self.journal, spec, approved_revision=NEW)
+        self.assertEqual(self.host.actions, [])
 
 
 if __name__ == "__main__":
