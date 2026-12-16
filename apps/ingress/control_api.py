@@ -105,8 +105,8 @@ class RouteInput(serializers.Serializer):
             raise ValidationError({"match_path": "Invalid selector fields."})
         try:
             conditions = validate_conditions(attrs.get("conditions", {}))
-        except ValueError as exc:
-            raise ValidationError({"conditions": str(exc)}) from None
+        except ValueError:
+            raise ValidationError({"conditions": "Invalid typed routing conditions."}) from None
         if conditions and (path or value):
             raise ValidationError({"conditions": "Choose advanced or legacy matching, not both."})
         attrs["conditions"] = conditions
@@ -128,8 +128,8 @@ class ConditionRouteInput(serializers.Serializer):
             raise ValidationError({"event_pattern": "Use an exact event type or trailing *."})
         try:
             conditions = validate_conditions(attrs["conditions"])
-        except ValueError as exc:
-            raise ValidationError({"conditions": str(exc)}) from None
+        except ValueError:
+            raise ValidationError({"conditions": "Invalid typed routing conditions."}) from None
         if not conditions:
             raise ValidationError({"conditions": "Provide at least one typed condition."})
         return {**attrs, "conditions": conditions}
@@ -445,8 +445,8 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                         match_path=data.get("match_path", ""),
                         match_value=data.get("match_value", ""),
                     )
-        except DjangoValidationError as exc:
-            raise ValidationError({"conditions": exc.messages}) from None
+        except DjangoValidationError:
+            raise ValidationError({"conditions": "Invalid or unavailable typed route."}) from None
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
         return Response(
@@ -487,8 +487,8 @@ class IncomingConditionRoutesView(ControlPlaneAuthenticatedView):
                 )
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
-        except DjangoValidationError as exc:
-            raise ValidationError({"conditions": exc.messages}) from None
+        except DjangoValidationError:
+            raise ValidationError({"conditions": "Invalid or unavailable typed route."}) from None
         return Response(
             {"id": str(route.pk), "conditions": route.conditions},
             status=status.HTTP_201_CREATED,
@@ -520,8 +520,8 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
                     raise Http404
                 try:
                     conditions = validate_conditions(serializer.validated_data["conditions"])
-                except ValueError as exc:
-                    raise ValidationError({"conditions": str(exc)}) from None
+                except ValueError:
+                    raise ValidationError({"conditions": "Invalid typed routing conditions."}) from None
                 pattern = route.effective_event_pattern
                 if route.match_path or route.match_value or (
                     source.provider == "shopify" and pattern not in ("*", "shopify.event")
@@ -545,8 +545,8 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
                     ])
                 else:
                     raise ValidationError({"conditions": "A typed Django route needs conditions."})
-        except DjangoValidationError as exc:
-            raise ValidationError({"conditions": exc.messages}) from None
+        except DjangoValidationError:
+            raise ValidationError({"conditions": "Invalid or unavailable typed route."}) from None
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
         return Response({"id": str(route.pk), "conditions": route.conditions})
