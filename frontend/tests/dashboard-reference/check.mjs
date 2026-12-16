@@ -563,8 +563,10 @@ try {
     await expect(entry).toHaveAttribute("aria-current", "page");
     await expect(empty.getByRole("heading")).toHaveText(emptySandboxHeading);
   }
-  await nav.getByRole("link", { name: "API Keys & Security", exact: true }).click();
-  const beforeSecurity = page.url();
+  const securityEntry = nav.getByRole("link", { name: "API Keys & Security", exact: true });
+  const beforeSecurity = origin + await securityEntry.getAttribute("href");
+  await securityEntry.click();
+  await expect(page).toHaveURL(beforeSecurity);
   await modeSwitch.getByRole("link", { name: "Open Test Mode", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Scoped API Keys, MFA & Platform Security", exact: true })).toBeVisible();
   await modeSwitch.getByRole("link", { name: "Live dashboard", exact: true }).click();
