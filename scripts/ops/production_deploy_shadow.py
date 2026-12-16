@@ -15,6 +15,7 @@ from production_route_transaction import (
     PRODUCTION_ROUTE,
     _read_route,
     identify,
+    identify_runtime,
     writer_lease,
 )
 from verify_production_candidate import GitHub
@@ -37,7 +38,7 @@ def _run(args, limit=30):
     return result.stdout
 
 
-def _probe(origin, path, expected, expected_revision):
+def _probe(origin, path, expected, expected_revision, *, data_plane=None):
     args = ["/usr/bin/curl", "-q", "--noproxy", "*", "--proto", "=https",
             "--silent", "--show-error", "--connect-timeout", "3", "--max-time", "8",
             "-H", "Cache-Control: no-cache", "--output", "/dev/null", "--dump-header", "-"]
@@ -49,7 +50,10 @@ def _probe(origin, path, expected, expected_revision):
     codes = [match[1] for line in lines if (match := pattern.fullmatch(line))]
     headers = [line.partition(":")[2].strip() for line in lines
                if line.partition(":")[0].lower() == "x-hookstride-api-release"]
-    return codes == [str(expected)] and headers == [expected_revision]
+    plane_headers = [line.partition(":")[2].strip() for line in lines
+                     if line.partition(":")[0].lower() == "x-hookstride-data-plane"]
+    return (codes == [str(expected)] and headers == [expected_revision]
+            and (data_plane is None or plane_headers == [data_plane]))
 
 
 def _check_layout(route):
@@ -112,6 +116,33 @@ class ShadowHost:
         return all(_probe(origin, path, status, revision)
                    for origin in (True, False)
                    for path, status in (("/ready/", 200), ("/api/v1/events/", 401)))
+
+
+class RuntimeShadowHost(ShadowHost):
+    """Read-only observation of a commissioned, generation-matched runtime route."""
+
+    def active(self):
+        route, _ = _read_route(self.route)
+        slot = identify_runtime(route)
+        revision = _active_revision(slot)
+        go_slot = "hookstride-prod-managed-go-api-" + revision[:7]
+        go_revision = _docker_field(
+            go_slot, '{{json (index .Config.Labels "org.opencontainers.image.revision")}}',
+        )
+        running = _docker_field(go_slot, "{{json .State.Running}}")
+        if go_revision != revision or running is not True or slot.rsplit("-", 1)[1] != revision[:7]:
+            raise RuntimeError("Serving Go and Django generations differ")
+        return {"slot": slot, "revision": revision}
+
+    def public_healthy(self, slot):
+        revision = slot.rsplit("-", 1)[1]
+        return all(
+            _probe(origin, "/ready/", 200, revision)
+            and _probe(origin, "/control/v2/me/", 401, revision)
+            and _probe(origin, "/api/v2/health/", 200, revision, data_plane="go")
+            and _probe(origin, "/api/v2/events/", 401, revision, data_plane="go")
+            for origin in (True, False)
+        )
 
 
 def main():
