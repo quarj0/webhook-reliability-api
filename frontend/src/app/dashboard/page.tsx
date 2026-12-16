@@ -1,7 +1,6 @@
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
-import Dashboard from '@/components/new-dashboard/dashboard';
 import { sessionToken } from '@/lib/session';
+import Dashboard from '@/components/new-dashboard/dashboard';
 import '@/components/new-dashboard/dashboard.css';
 
 export const metadata: Metadata = {
@@ -10,7 +9,6 @@ export const metadata: Metadata = {
 };
 
 export default async function DashboardPage() {
-  // Signed-in users must never mistake the local preview for real project data.
-  if (await sessionToken()) redirect('/dashboard/live');
-  return <Dashboard initialEnvironment="Testing" />;
+  const authenticated = Boolean(await sessionToken());
+  return <Dashboard initialEnvironment={authenticated ? 'Production' : 'Testing'} authenticated={authenticated} />;
 }

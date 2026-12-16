@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, createContext, useContext } from 'react';
 import {
   Activity,
   Webhook,
@@ -46,6 +46,7 @@ import {
 // ============================================================================
 // The supplied prototype defines the future contracts. No legacy endpoint is called.
 import { hookstrideApi } from './preview-client';
+import { useLiveInventory, LiveDashboardContent, liveRequest } from './live-dashboard-api';
 import { ApiKeysSection } from './api-keys-section';
 import { ConnectionsSection } from './connections-section';
 import { RoutingPreview } from './routing-preview';
@@ -674,6 +675,7 @@ export function DashboardSidebar({
   mobileOpen,
   onCloseMobile,
   userAccount,
+  live = false,
 }) {
   const activeProj = projects.find((p) => p.id === activeProjectId) || projects[0] || null;
   const quotaCap = effectiveQuotaLimit;
@@ -839,7 +841,7 @@ export function DashboardSidebar({
           </div>
         </button>
 
-        <div className="space-y-1.5">
+        {!live && <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-medium text-zinc-300">{isFlex ? 'Flex credits remaining' : currentPlan.name + ' Allowance'}</span>
             <span className="font-mono text-zinc-400">{isFlex ? quotaCap.toLocaleString() : `${usagePct}%`}</span>
@@ -851,7 +853,7 @@ export function DashboardSidebar({
             <span data-testid="account-usage">{accountUsage.toLocaleString()} used</span>
             {!isFlex && <span>{quotaCap.toLocaleString()}</span>}
           </div>
-        </div>
+        </div>}
       </div>
     </aside>
   );
@@ -1602,6 +1604,7 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
 const EMPTY_RESOURCE_LIST = Object.freeze([]);
 const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
 const STORAGE_PREFIX = 'hookstride.dashboard.preview.v2';
+const LiveStateContext = createContext(false);
 function slugSafe(name) { return /[a-z0-9]/i.test(name); }
 function generatePreviewSigningSecret() {
   return 'whsec_' + Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -1620,15 +1623,17 @@ function readPreviewState(environment, field, initial) {
 }
 function usePersistentState(environment, field, initial) {
   // Mounted only after hydration; storage is never accessed during SSR.
-  const [value, setValue] = useState(() => readPreviewState(environment, field, initial));
+  const live = useContext(LiveStateContext);
+  const [value, setValue] = useState(() => live ? initial : readPreviewState(environment, field, initial));
   useEffect(() => {
+    if (live) return;
     try {
       window.localStorage.setItem(storageKey(environment, field), JSON.stringify(value));
     } catch (error) {
       console.error('Unable to persist dashboard preview state', error);
       window.dispatchEvent(new CustomEvent('hookstride-preview-storage-error'));
     }
-  }, [environment, field, value]);
+  }, [environment, field, value, live]);
   return [value, setValue];
 }
 // Configurations are stored in a map of project IDs, inside the environment namespace.
@@ -1673,7 +1678,7 @@ function useScopedList(scope, field, seed) {
   return [items, setItems, removeProject, records];
 }
 
-export default function App({ initialEnvironment = 'Testing' } = {}) {
+export default function App({ initialEnvironment = 'Testing', authenticated = false } = {}) {
   const [ready, setReady] = useState(false);
   const [activeEnvironment, setActiveEnvironment] = useState(initialEnvironment);
   const [activeNav, setActiveNav] = useState('overview');
@@ -1681,10 +1686,13 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
     setReady(true);
   }, []);
   if (!ready) return <div className="hs-dashboard min-h-screen bg-[#09090b]" aria-busy="true" />;
-  return <EnvironmentDashboard key={activeEnvironment} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} />;
+  const live = authenticated && activeEnvironment === 'Production';
+  return <LiveStateContext.Provider value={live}><EnvironmentDashboard key={activeEnvironment} live={live} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} /></LiveStateContext.Provider>;
 }
 
-function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeNav, setActiveNav }) {
+function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, live }) {
+  const liveInventory = useLiveInventory(live);
+  const [projectSaving, setProjectSaving] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [probingRoute, setProbingRoute] = useState(false);
   const [storageError, setStorageError] = useState(false);
@@ -1697,7 +1705,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const isSandboxEnv = activeEnvironment === 'Testing';
 
   // User Account Management State
-  const [userAccount, setUserAccount] = usePersistentState(activeEnvironment, 'account', isSandboxEnv ? INITIAL_USER_ACCOUNT : { id: 'preview_account', fullName: 'Preview account', email: 'preview@example.invalid', pendingEmail: '', authProvider: 'Not connected', createdAt: '—', activeSessions: [] });
+  const [previewUserAccount, setUserAccount] = usePersistentState(activeEnvironment, 'account', isSandboxEnv ? INITIAL_USER_ACCOUNT : { id: 'preview_account', fullName: 'Preview account', email: 'preview@example.invalid', pendingEmail: '', authProvider: 'Not connected', createdAt: '—', activeSessions: [] });
+  const userAccount = live ? liveInventory.account : previewUserAccount;
   const [profileNameInput, setProfileNameInput] = useState(userAccount.fullName);
   const [newEmailInput, setNewEmailInput] = useState('');
   const [emailVerifyCode, setEmailVerifyCode] = useState('');
@@ -1709,7 +1718,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   // Workspace & Project State
   const [workspace, setWorkspace] = usePersistentState(activeEnvironment, 'workspace', isSandboxEnv ? INITIAL_WORKSPACE : { id: 'preview_workspace', name: 'Workspace', slug: 'workspace', dataPlaneStatus: 'Not connected', tenantIsolation: 'Preview' });
   const [workspaceNameInput, setWorkspaceNameInput] = useState(workspace.name);
-  const [projects, setProjects] = usePersistentState(activeEnvironment, 'projects', isSandboxEnv ? INITIAL_PROJECTS.map(p => ({ ...p, environment: 'Testing' })) : []);
+  const [previewProjects, setProjects] = usePersistentState(activeEnvironment, 'projects', isSandboxEnv ? INITIAL_PROJECTS.map(p => ({ ...p, environment: 'Testing' })) : []);
+  const projects = live ? liveInventory.projects : previewProjects;
   const [accountUsage, setAccountUsage] = usePersistentState(activeEnvironment, 'account-usage', projects.reduce((sum,p) => sum + (p.eventsThisPeriod || 0),0));
   const [storedProjectId, setActiveProjectId] = usePersistentState(activeEnvironment, 'selected-project', isSandboxEnv ? INITIAL_PROJECTS[0].id : '');
   const activeProjectId = projects.some(p => p.id === storedProjectId) ? storedProjectId : (projects[0]?.id || '');
@@ -1864,10 +1874,10 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       createdAt: '2026-11-02', expiresAt: '2027-05-02', status: 'active',
     }],
   } : {});
-  const projectInventory = useMemo(() => projects.map(p => {
+  const projectInventory = useMemo(() => live ? projects : projects.map(p => {
     const key = activeEnvironment + ':' + p.id;
     return {...p, destinationsCount:(destinationRecords[key] || []).length, sourcesCount:(sourceRecords[key] || []).length, activeKeysCount:(keyRecords[key] || []).filter(k=>k.status==='active' && (!k.expiresAt || k.expiresAt >= new Date().toISOString().slice(0,10))).length};
-  }),[projects,activeEnvironment,destinationRecords,sourceRecords,keyRecords]);
+  }),[live,projects,activeEnvironment,destinationRecords,sourceRecords,keyRecords]);
   const [mfaEnabled, setMfaEnabled] = usePersistentState(activeEnvironment, 'mfa', true);
   const [ssrfProtection, setSsrfProtection] = usePersistentState(activeEnvironment, 'ssrf', true);
   const [payloadRedaction, setPayloadRedaction] = usePersistentState(activeEnvironment, 'redaction', true);
@@ -1889,6 +1899,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   );
 
   const hasProjects = projects.length > 0 && activeProject !== null;
+  const liveMembership = liveInventory.memberships.find(m => m.account_id === activeProject?.accountId) || (liveInventory.memberships.length === 1 ? liveInventory.memberships[0] : null);
+  const canCreateLive = liveInventory.status === 'ready' && liveMembership?.can_create_project === true;
 
   const currentPlan = useMemo(
     () => PLAN_TIERS.find((p) => p.id === currentPlanId) || PLAN_TIERS[2],
@@ -2457,9 +2469,20 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     );
   };
 
-  const handleCreateProject = (e) => {
+  const handleCreateProject = async (e) => {
     e.preventDefault();
-    if (!newProjectName.trim()) return;
+    if (!newProjectName.trim() || projectSaving) return;
+    if (live) {
+      if (!canCreateLive) return;
+      setProjectSaving(true);
+      try {
+        const created = await liveRequest('/api/dashboard/live', { method: 'POST', body: JSON.stringify({account_id: liveMembership.account_id, name: newProjectName.trim()}) });
+        setActiveProjectId(created.id); setShowCreateProjectModal(false); setNewProjectName('');
+        liveInventory.refresh(); triggerToast('Project created', 'Project created on the backend.');
+      } catch (error) { triggerToast('Project creation failed', error.message); }
+      finally { setProjectSaving(false); }
+      return;
+    }
     if (!slugSafe(newProjectName)) { triggerToast('Invalid Project Name', 'Use at least one letter or number.'); return; }
     if (projects.length >= currentPlan.projectLimit) {
       triggerToast(
@@ -2498,7 +2521,18 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   const handleConfirmDeleteProject = async (e) => {
     e.preventDefault();
-    if (!projectToDelete) return;
+    if (!projectToDelete || projectSaving) return;
+    if (live) {
+      if (projectToDelete.role !== 'owner' || deleteConfirmSlug !== projectToDelete.name) return;
+      setProjectSaving(true);
+      try {
+        await liveRequest('/api/projects/' + projectToDelete.id, {method: 'DELETE', body: JSON.stringify({confirmation_name: deleteConfirmSlug})});
+        setProjectToDelete(null); setDeleteConfirmSlug(''); setActiveProjectId('');
+        liveInventory.refresh(); triggerToast('Project deleted', 'The backend confirmed deletion.');
+      } catch (error) { triggerToast('Project deletion failed', error.message); }
+      finally { setProjectSaving(false); }
+      return;
+    }
     if (deleteConfirmSlug.trim() !== projectToDelete.slug) {
       triggerToast('Slug Mismatch', `Type "${projectToDelete.slug}" exactly to confirm deletion.`);
       return;
@@ -2810,7 +2844,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
           setActiveEnvironment(nextEnv);
           
         }}
-        navSections={navSections}
+        navSections={live ? navSections.map(group => ({...group, items: group.items.map(item => ({...item, badge: item.id === 'projects' && liveInventory.status === 'ready' ? String(projects.length) : null}))})) : navSections}
+        live={live}
         activeNav={activeNav}
         onSelectNav={setActiveNav}
         mobileOpen={mobileNavOpen}
@@ -2918,6 +2953,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         {/* MAIN VIEWPORT                                                       */}
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+          {live && (liveInventory.status !== 'ready' ? <div role="status" className="rounded-xl border border-zinc-800 p-5 text-sm text-zinc-300">{liveInventory.status === 'loading' ? 'Loading workspace and projects…' : <>{liveInventory.error} <button className="underline text-indigo-300" onClick={liveInventory.refresh}>Retry</button></>}</div> : activeNav !== 'projects' ? <LiveDashboardContent key={activeProjectId + ':' + activeNav} section={activeNav} projectId={activeProjectId} account={liveInventory.account} memberships={liveInventory.memberships} onNavigate={setActiveNav} /> : null)}
+          {(!live || (liveInventory.status === 'ready' && activeNav === 'projects')) && <>
           {storageError && <p role="alert" className="p-3 rounded-xl border border-rose-500/30 text-rose-300 text-xs">Browser storage is unavailable. Recent changes may not survive a reload.</p>}
           {/* ZERO-PROJECT WORKSPACE EMPTY STATE */}
           {showNoProjectEmptyState && (
@@ -2939,6 +2976,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                 <button
                   type="button"
+                  disabled={live && !canCreateLive}
                   onClick={() => setShowCreateProjectModal(true)}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white shadow-sm shadow-indigo-500/20 cursor-pointer"
                 >
@@ -4018,13 +4056,14 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-zinc-100">
-                    Workspace Projects ({projects.length} / {currentPlan.projectLimit})
+                    Workspace Projects ({projects.length}{live ? '' : ' / ' + currentPlan.projectLimit})
                   </h2>
                   <p className="text-xs text-zinc-400 mt-0.5">
                     Manage projects with isolated policies, resources and retention.
                   </p>
                 </div>
                 <button
+                  disabled={live && !canCreateLive}
                   onClick={() => setShowCreateProjectModal(true)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
                 >
@@ -4044,7 +4083,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   </p>
                   <button
                     type="button"
-                    onClick={() => setShowCreateProjectModal(true)}
+                    disabled={live && !canCreateLive}
+                  onClick={() => setShowCreateProjectModal(true)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -4088,6 +4128,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                               setDeleteConfirmSlug('');
                             }}
                             className="p-1.5 rounded-lg bg-zinc-900 hover:bg-rose-500/15 border border-zinc-800 hover:border-rose-500/30 text-zinc-400 hover:text-rose-300 transition-colors cursor-pointer"
+                            disabled={live && proj.role !== 'owner'}
                             title={`Delete ${proj.name}`}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -4101,7 +4142,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                             Data Plane Provisioning
                           </span>
                           <span className="font-mono text-emerald-400 mt-0.5 block">
-                            {proj.engineProvisioned ? `Synced (${proj.syncedAt})` : 'Pending'}
+                            {live ? 'Not reported' : proj.engineProvisioned ? `Synced (${proj.syncedAt})` : 'Pending'}
                           </span>
                         </div>
                         <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
@@ -4109,7 +4150,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                             Period Usage & Resources
                           </span>
                           <span className="font-mono text-zinc-200 mt-0.5 block">
-                            {(proj.eventsThisPeriod || 0).toLocaleString()} ev • {proj.destinationsCount} dest • {proj.sourcesCount} sources • {proj.activeKeysCount} keys
+                            {live ? 'Open project to view live usage' : <>{(proj.eventsThisPeriod || 0).toLocaleString()} ev • {proj.destinationsCount} dest • {proj.sourcesCount} sources • {proj.activeKeysCount} keys</>}
                           </span>
                         </div>
                       </div>
@@ -4752,6 +4793,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               </div>
             </div>
           )}
+          </>}
         </main>
       </div>
 
@@ -4989,9 +5031,10 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               </button>
               <button
                 type="submit"
+                disabled={projectSaving || (live && !canCreateLive)}
                 className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
               >
-                Provision Project
+                {projectSaving ? 'Provisioning…' : 'Provision Project'}
               </button>
             </div>
           </form>
@@ -5031,14 +5074,14 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               </p>
               <div>
                 <label className="text-zinc-400 block mb-1">
-                  Type <span className="font-mono text-rose-300">{projectToDelete.slug}</span> to confirm:
+                  Type <span className="font-mono text-rose-300">{live ? projectToDelete.name : projectToDelete.slug}</span> to confirm:
                 </label>
                 <input
                   type="text"
                   required
                   value={deleteConfirmSlug}
                   onChange={(e) => setDeleteConfirmSlug(e.target.value)}
-                  placeholder={projectToDelete.slug}
+                  placeholder={live ? projectToDelete.name : projectToDelete.slug}
                   className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:outline-none focus:border-rose-500/60"
                 />
               </div>
@@ -5057,7 +5100,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               </button>
               <button
                 type="submit"
-                disabled={deleteConfirmSlug.trim() !== projectToDelete.slug}
+                disabled={projectSaving || (live ? deleteConfirmSlug !== projectToDelete.name : deleteConfirmSlug.trim() !== projectToDelete.slug)}
                 className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
               >
                 Delete Project
