@@ -1,17 +1,23 @@
 """Safe, bounded JSON delivery formats; no eval, templates, or arbitrary code."""
 
 import json
-import re
 
 from django.conf import settings
 
-SEGMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 FORBIDDEN = {"__proto__", "prototype", "constructor"}
 EVENT_FIELDS = {"event.id", "event.type", "event.created_at"}
 
 
 class InvalidDeliveryContract(ValueError):
     pass
+
+
+def _valid_segment(part):
+    return (
+        bool(part)
+        and (part[0] == "_" or "A" <= part[0] <= "Z" or "a" <= part[0] <= "z")
+        and all(char == "_" or char.isascii() and char.isalnum() for char in part)
+    )
 
 
 def _segments(value, *, maximum=6):
@@ -21,7 +27,7 @@ def _segments(value, *, maximum=6):
         )
     parts = value.split(".")
     if not 1 <= len(parts) <= maximum or any(
-        not SEGMENT.fullmatch(part) or part in FORBIDDEN for part in parts
+        not _valid_segment(part) or part in FORBIDDEN for part in parts
     ):
         raise InvalidDeliveryContract("Field path contains unsupported components.")
     return parts
