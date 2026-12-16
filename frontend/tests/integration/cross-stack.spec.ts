@@ -297,7 +297,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toHaveAttribute("aria-current", "page");
   await page.goto(deliveryLogs + "?q=history-outage-fixture&page_size=10");
   await expect(
-    page.getByRole("heading", { name: "Delivery inspector", exact: true }),
+    page.getByRole("heading", { name: "Delivery Inspector", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("combobox", { name: "Filter deliveries" }),
@@ -320,7 +320,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
 
   await page.goto(deliveryLogs);
   await expect(
-    page.getByRole("heading", { name: "Delivery inspector", exact: true }),
+    page.getByRole("heading", { name: "Delivery Inspector", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("No deliveries yet. Send a test event to see it here."),
