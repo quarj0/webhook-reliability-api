@@ -1,0 +1,81 @@
+"""Validate the rendered private Go production configuration without printing secrets."""
+
+import json
+import re
+import sys
+from urllib.parse import parse_qs, urlsplit
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def main():
+    compose = json.load(sys.stdin)
+    services = compose["services"]
+    networks = compose["networks"]
+    require(set(services) == {
+        "database-gateway", "go-api", "go-worker", "go-destination-probe", "egress-proxy",
+    }, "Unexpected production Go services")
+    require("volumes" not in compose or not compose["volumes"], "Unexpected data volume")
+    for name, service in services.items():
+        require(not service.get("ports") and not service.get("network_mode"),
+                "No host ports or network-mode bypass allowed")
+        require(not service.get("privileged"), "Privileged service forbidden")
+        require(not any(key.startswith("traefik.") for key in service.get("labels", {})),
+                "Private candidate must not advertise public routes")
+        if name != "egress-proxy":
+            require(re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", service.get("image", "")),
+                    "Runtime image must be pinned by digest")
+    for network in ("go-db", "go-egress"):
+        require(networks[network].get("internal") is True, "Go data networks must be internal")
+    require(networks["go-private"].get("external") is True,
+            "Private bridge must be provisioned and inspected independently")
+    require(set(services["go-worker"]["networks"]) == {"go-db", "go-egress"},
+            "Worker must have no direct uplink")
+    require(set(services["go-api"]["networks"]) == {"go-db", "go-private"},
+            "Go API must be private")
+    require(set(services["go-destination-probe"]["networks"]) == {"go-private", "go-egress"},
+            "Probe must have no database or direct uplink")
+    gateway = services["database-gateway"]["environment"]
+    baseline = urlsplit(gateway["DATABASE_URL"])
+    require(baseline.hostname and baseline.path not in ("", "/"), "Missing database identity")
+    usernames = set()
+    for name in ("go-api", "go-worker"):
+        service = services[name]
+        env = service["environment"]
+        dsn = urlsplit(env["HOOKSTRIDE_DATA_PLANE_DATABASE_URL"])
+        require(dsn.scheme in ("postgres", "postgresql") and dsn.hostname == baseline.hostname
+                and dsn.path == baseline.path and (dsn.port or 5432) == 5432
+                and (baseline.port or 5432) == 5432, "Go must use the same PostgreSQL database")
+        query = parse_qs(dsn.query)
+        require(query.get("sslmode") == ["verify-full"]
+                and query.get("sslrootcert") == ["/run/hookstride-db/ca.crt"],
+                "Go connections require verified PostgreSQL TLS")
+        require(set(query) <= {"sslmode", "sslrootcert", "connect_timeout"},
+                "Unexpected DSN options could bypass the private database gateway")
+        require(dsn.username and dsn.password, "Missing scoped database login")
+        usernames.add(dsn.username)
+        aliases = service.get("extra_hosts", {})
+        if isinstance(aliases, list):
+            require(f"{baseline.hostname}=10.240.246.4" in aliases
+                    or f"{baseline.hostname}:10.240.246.4" in aliases,
+                    "Database hostname must resolve to the private gateway")
+        else:
+            require(aliases.get(baseline.hostname) in ("10.240.246.4", ["10.240.246.4"]),
+                    "Database hostname must resolve to the private gateway")
+    require(len(usernames) == 2, "API and delivery worker must use distinct database logins")
+    worker = services["go-worker"]["environment"]
+    api = services["go-api"]["environment"]
+    require(worker["HOOKSTRIDE_GO_FLEET_TARGET_ID"] == api["HOOKSTRIDE_GO_FLEET_TARGET_ID"],
+            "Go fleet identity must agree")
+    require(worker["HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY"] == "1"
+            and worker["HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER"] == "1"
+            and worker["HOOKSTRIDE_GO_DELIVERY_AUTHORITY_EPOCH"] == "1",
+            "Worker authority and network fence required")
+    print("PASS: private Go production topology; live network and database checks remain required")
+
+
+if __name__ == "__main__":
+    main()
