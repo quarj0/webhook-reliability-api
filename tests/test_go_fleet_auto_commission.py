@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -54,6 +55,16 @@ def test_beat_schedules_go_fleet_commission_without_feature_opt_in():
     assert schedule["task"] == "apps.billing.tasks.auto_commission_go_fleet"
     assert schedule["schedule"] == 60.0
     assert schedule["options"]["expires"] == 55
+
+
+def test_hosted_publisher_reconciles_without_control_worker_owner_credentials():
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "config/settings.py").read_text()
+    assert 'if RUNTIME_ROLE not in {"hosted-control", "hosted-publisher"}:' in source
+    refresh = (root / "deploy/go-staging/refresh-project.sh").read_text()
+    assert "install_go_fleet_authority --apply" in refresh
+    assert "commission_go_fleet --apply" in refresh
+    assert "sleep 60" in refresh
 
 
 def test_fleet_owned_project_is_not_limited_by_single_project_pilot_rules():
