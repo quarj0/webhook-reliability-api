@@ -117,3 +117,82 @@ test('live standard key lifecycle uses backend responses and never stores the se
   expect(stored).not.toContain(issuedSecret);
   expect(stored).not.toContain(rotatedSecret);
 });
+
+test('live destination controls persist only accepted backend changes and display one-time secrets', async ({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const destinationId='55555555-5555-5555-5555-555555555555';
+  const secret='fixture-signing-secret-not-real';
+  const rotated='fixture-rotated-signing-secret-not-real';
+  let items: Record<string,unknown>[]=[];
+  let protectedDelete=true;
+  const writes: Record<string,unknown>[]=[];
+  await page.route('**/api/dashboard/live**',async route=>{
+    const req=route.request();
+    const url=new URL(req.url());
+    if(req.method()==='POST'){
+      const body=req.postDataJSON();
+      writes.push(body);
+      switch(body.destination_action){
+        case 'create':
+          items=[{id:destinationId,name:body.name,url:body.url,is_active:true,auto_replay_available:true,auto_replay_enabled:false}];
+          return route.fulfill({status:201,json:{destination:items[0],signing_secret:secret}});
+        case 'edit':
+          items=[{...items[0],name:body.name,url:body.url}];
+          return route.fulfill({json:{destination:items[0]}});
+        case 'status':
+          items=[{...items[0],is_active:body.is_active}];
+          return route.fulfill({json:{destination:items[0]}});
+        case 'auto_replay':
+          items=[{...items[0],auto_replay_enabled:body.auto_replay_enabled}];
+          return route.fulfill({json:{destination:items[0]}});
+        case 'rotate':
+          return route.fulfill({json:{id:destinationId,signing_secret:rotated}});
+        case 'delete':
+          if(protectedDelete)return route.fulfill({status:409,json:{detail:'Pause it instead to preserve history.'}});
+          items=[];
+          return route.fulfill({status:204,body:''});
+      }
+      return route.fulfill({status:400,json:{detail:'Unknown action'}});
+    }
+    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true}}});
+    if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/Destinations/}).click();
+  await page.getByRole('button',{name:'Register Destination',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByLabel('Destination Name').fill('Live Receiver');
+  await dialog.getByLabel('Receiver URL').fill('https://receiver.example.invalid/webhook');
+  await dialog.getByRole('button',{name:'Register Destination',exact:true}).click();
+  await expect(page.getByTestId('one-time-destination-secret')).toHaveText(secret);
+  await page.getByRole('button',{name:'Dismiss signing secret'}).click();
+  await expect(page.getByRole('heading',{name:'Live Receiver',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Pause',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeEnabled();
+  await page.getByRole('button',{name:'Resume',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
+  await page.getByRole('button',{name:'Auto-Replay: Off',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Auto-Replay: Enabled',exact:true})).toBeEnabled();
+  await page.getByRole('button',{name:'Edit destination Live Receiver'}).click();
+  await dialog.getByLabel('Destination Name').fill('Renamed Receiver');
+  await dialog.getByRole('button',{name:'Save Destination'}).click();
+  await expect(page.getByRole('heading',{name:'Renamed Receiver',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Rotate Signing Secret',exact:true}).click();
+  await dialog.getByRole('button',{name:'Confirm Rotation'}).click();
+  await expect(page.getByTestId('one-time-destination-secret')).toHaveText(rotated);
+  await page.getByRole('button',{name:'Dismiss signing secret'}).click();
+  await page.getByRole('button',{name:'Delete destination Renamed Receiver'}).click();
+  await dialog.getByLabel('Confirm destination name').fill('Renamed Receiver');
+  await dialog.getByRole('button',{name:'Confirm Deletion'}).click();
+  await expect(dialog.getByRole('alert')).toContainText('Pause it instead');
+  await expect(page.getByRole('heading',{name:'Renamed Receiver',exact:true})).toBeVisible();
+  protectedDelete=false;
+  await dialog.getByRole('button',{name:'Confirm Deletion'}).click();
+  await expect(page.getByRole('heading',{name:'No outbound destinations yet'})).toBeVisible();
+  expect(writes.map(x=>x.destination_action)).toEqual(['create','status','status','auto_replay','edit','rotate','delete','delete']);
+  expect(writes.every(x=>x.project_id===projectId)).toBe(true);
+  const stored=await page.evaluate(()=>JSON.stringify(localStorage));
+  expect(stored).not.toContain(secret);
+  expect(stored).not.toContain(rotated);
+});
