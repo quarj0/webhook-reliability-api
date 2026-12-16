@@ -148,9 +148,10 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
     )
     go_origin = shopify_ingest_origin(project) if sources else ""
     for source in sources:
-        origin = go_origin if source.uses_go else base_url
-        version = "v1" if origin.endswith("/go") else "v2"
-        source.ingest_url = f"{origin}/ingest/{version}/{source.id}/" if origin else ""
+        # Django no longer serves provider ingestion. Never advertise a URL for
+        # an unmanaged source: only Go-published sources have a live v2 route.
+        origin = go_origin if source.uses_go else ""
+        source.ingest_url = f"{origin}/ingest/v2/{source.id}/" if origin else ""
     rules = (
         list(
             EventRoute.objects.select_related("source", "endpoint")
