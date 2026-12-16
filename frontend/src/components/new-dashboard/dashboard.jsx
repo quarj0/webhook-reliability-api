@@ -46,7 +46,7 @@ import {
 // ============================================================================
 // The supplied prototype defines the future contracts. No legacy endpoint is called.
 import { hookstrideApi } from './preview-client';
-import { useLiveInventory, LiveDashboardContent, LiveKeys, liveRequest } from './live-dashboard-api';
+import { useLiveInventory, LiveKeys, liveRequest, useLiveResources, liveEventRecord } from './live-dashboard-api';
 import { ApiKeysSection } from './api-keys-section';
 import { ConnectionsSection } from './connections-section';
 import { RoutingPreview } from './routing-preview';
@@ -894,6 +894,7 @@ export function DeliveryOverviewSection({
   onSelectEvent,
   onNavigate,
   isSandboxEnv,
+  liveMetrics,
 }) {
   const summary = summarizeDeliveries(events, Date.now(), '24h');
   const totalAccepted = summary.accepted.toLocaleString();
@@ -931,6 +932,7 @@ export function DeliveryOverviewSection({
     },
   ];
 
+  if(liveMetrics!==undefined){const actual=liveMetrics?.events;const display=v=>typeof v==='number'?v.toLocaleString():'—';kpis[0]={...kpis[0],value:display(actual?.total),delta:'',positive:false};kpis[1]={...kpis[1],value:typeof actual?.terminal_success_rate==='number'?actual.terminal_success_rate.toFixed(2)+'%':'—',delta:'',positive:false};kpis[2]={...kpis[2],value:'—',delta:'',positive:false};kpis[3]={...kpis[3],value:'—',delta:'',positive:false};}
   return (
     <div className="space-y-6">
 
@@ -1242,6 +1244,7 @@ export function SearchableLogsSection({
   onExportLogs,
   onSelectEvent,
   onReplayEvent,
+  live = false,
 }) {
   return (
     <div className="space-y-4">
@@ -1279,6 +1282,7 @@ export function SearchableLogsSection({
           </select>
 
           <button
+            disabled={live}
             onClick={onExportLogs}
             className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs font-medium text-zinc-200 cursor-pointer"
           >
@@ -1428,7 +1432,7 @@ export function SearchableLogsSection({
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          onReplayEvent(ev.id);
+                          if(!live)onReplayEvent(ev.id);
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-200 cursor-pointer"
                       >
@@ -1706,7 +1710,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   // User Account Management State
   const [previewUserAccount, setUserAccount] = usePersistentState(activeEnvironment, 'account', isSandboxEnv ? INITIAL_USER_ACCOUNT : { id: 'preview_account', fullName: 'Preview account', email: 'preview@example.invalid', pendingEmail: '', authProvider: 'Not connected', createdAt: '—', activeSessions: [] });
-  const userAccount = live ? liveInventory.account : previewUserAccount;
+  const userAccount = live ? {...liveInventory.account,activeSessions:[],pendingEmail:'',authProvider:'—',createdAt:'—'} : previewUserAccount;
   const [profileNameInput, setProfileNameInput] = useState(userAccount.fullName);
   const [newEmailInput, setNewEmailInput] = useState('');
   const [emailVerifyCode, setEmailVerifyCode] = useState('');
@@ -1720,7 +1724,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const [workspaceNameInput, setWorkspaceNameInput] = useState(workspace.name);
   const [previewProjects, setProjects] = usePersistentState(activeEnvironment, 'projects', isSandboxEnv ? INITIAL_PROJECTS.map(p => ({ ...p, environment: 'Testing' })) : []);
   const projects = live ? liveInventory.projects : previewProjects;
-  const [accountUsage, setAccountUsage] = usePersistentState(activeEnvironment, 'account-usage', projects.reduce((sum,p) => sum + (p.eventsThisPeriod || 0),0));
+  const [previewAccountUsage, setAccountUsage] = usePersistentState(activeEnvironment, 'account-usage', projects.reduce((sum,p) => sum + (p.eventsThisPeriod || 0),0));
   const [storedProjectId, setActiveProjectId] = usePersistentState(activeEnvironment, 'selected-project', isSandboxEnv ? INITIAL_PROJECTS[0].id : '');
   const activeProjectId = projects.some(p => p.id === storedProjectId) ? storedProjectId : (projects[0]?.id || '');
   const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
@@ -1730,15 +1734,20 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   // Per-project, per-environment resources; no shared event or destination arrays.
   const scope = activeEnvironment + ':' + activeProjectId;
-  const [rawSources, setSources, clearSources, sourceRecords] = useScopedList(scope, 'sources', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_SOURCES } : {});
-  const [endpoints, setEndpoints, clearEndpoints, destinationRecords] = useScopedList(scope, 'destinations', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_ENDPOINTS } : {});
-  const [connections, setConnections, clearConnections] = useScopedList(scope, 'connections', isSandboxEnv ? {
+  const liveResources = useLiveResources(live,activeProjectId);
+  const [previewSources, setSources, clearSources, sourceRecords] = useScopedList(scope, 'sources', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_SOURCES } : {});
+  const [previewEndpoints, setEndpoints, clearEndpoints, destinationRecords] = useScopedList(scope, 'destinations', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_ENDPOINTS } : {});
+  const [previewConnections, setConnections, clearConnections] = useScopedList(scope, 'connections', isSandboxEnv ? {
     [INITIAL_SCOPE]: INITIAL_CONNECTIONS.map(c => ({
       ...c,
       sourceId: INITIAL_SOURCES.find(src => src.name === c.sourceName)?.id,
       destinationId: INITIAL_ENDPOINTS.find(ep => ep.name === c.destinationName)?.id,
     })),
   } : {});
+  const rawSources = live ? liveResources.sources : previewSources;
+  const connections = live ? liveResources.connections : previewConnections;
+  const [liveSecrets,setLiveSecrets]=useState({});
+  const endpoints = useMemo(()=>live?liveResources.destinations.map(ep=>({...ep,secret:liveSecrets[activeProjectId]?.[ep.id]||''})):previewEndpoints,[live,liveResources.destinations,previewEndpoints,liveSecrets,activeProjectId]);
   const sources = useMemo(() => rawSources.map(src => ({
     ...src, connectedDestinations: new Set(connections.filter(c => c.sourceId === src.id).map(c => c.destinationId)).size,
   })), [rawSources, connections]);
@@ -1749,9 +1758,17 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     {id:'alert_webhook',type:'webhook',target:'https://ops.example.invalid/incidents',enabled:true,failure:true,recovery:true}
   ] } : {});
   const [supportTickets, setSupportTickets] = usePersistentState(activeEnvironment, 'support-tickets', []);
-  const [events, setEvents, clearEvents] = useScopedList(scope, 'events', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_EVENTS } : {});
+  const [previewEvents, setEvents, clearEvents] = useScopedList(scope, 'events', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_EVENTS } : {});
 
+  const events=live?liveResources.events:previewEvents;
   const [selectedEventId, setSelectedEventId] = useState(null);
+  const [liveEventDetail,setLiveEventDetail]=useState(null);
+  useEffect(()=>{
+    if(!live||!activeProjectId||!selectedEventId)return;
+    const controller=new AbortController();
+    liveRequest('/api/dashboard/live?'+new URLSearchParams({section:'event-detail',project:activeProjectId,event:selectedEventId}),{signal:controller.signal}).then(data=>{if(!controller.signal.aborted&&data?.event?.id===selectedEventId)setLiveEventDetail({project:activeProjectId,id:selectedEventId,record:liveEventRecord(data.event,data)});}).catch(()=>{if(!controller.signal.aborted)setLiveEventDetail(null);});
+    return()=>controller.abort();
+  },[live,activeProjectId,selectedEventId]);
 
   // Inbound Sources High-Scale Filtering, View Mode & Pagination
   const [sourceQuery, setSourceQuery] = useState('');
@@ -1838,6 +1855,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   useEffect(() => {
     setSelectedEventId(null);
     setRevealedSecrets({});
+    setLiveSecrets({});
+    setLiveEventDetail(null);
     setSourcePage(1);
     setSourceProviderFilter('All');
     setLogDestinationFilter('All');
@@ -1881,9 +1900,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const [mfaEnabled, setMfaEnabled] = usePersistentState(activeEnvironment, 'mfa', true);
   const [ssrfProtection, setSsrfProtection] = usePersistentState(activeEnvironment, 'ssrf', true);
   const [payloadRedaction, setPayloadRedaction] = usePersistentState(activeEnvironment, 'redaction', true);
-  const [currentPlanId, setCurrentPlanId] = usePersistentState(activeEnvironment, 'plan', isSandboxEnv ? 'team' : 'free');
+  const [previewPlanId, setCurrentPlanId] = usePersistentState(activeEnvironment, 'plan', isSandboxEnv ? 'team' : 'free');
   const [flexCreditsChoice, setFlexCreditsChoice] = useState(50000);
-  const [flexPurchasedBalance, setFlexPurchasedBalance] = usePersistentState(activeEnvironment, 'flex-balance', isSandboxEnv ? 50000 : 0);
+  const [previewFlexBalance, setFlexPurchasedBalance] = usePersistentState(activeEnvironment, 'flex-balance', isSandboxEnv ? 50000 : 0);
   const [billingRecords, setBillingRecords] = usePersistentState(activeEnvironment, 'billing', isSandboxEnv ? INITIAL_BILLING_RECORDS : []);
   const [supportPrompt, setSupportPrompt] = useState('');
   const [supportReply, setSupportReply] = useState(
@@ -1902,10 +1921,15 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const liveMembership = liveInventory.memberships.find(m => m.account_id === activeProject?.accountId) || (liveInventory.memberships.length === 1 ? liveInventory.memberships[0] : null);
   const canCreateLive = liveInventory.status === 'ready' && liveInventory.capabilities?.create === true && ['owner', 'admin'].includes(liveMembership?.role) && liveMembership?.can_create_project !== false;
 
+  const allowance=liveResources.overview?.usage?.allowance;
+  const currentPlanId=live?(allowance?.effective_plan||'unknown'):previewPlanId;
+  const flexPurchasedBalance=live?(typeof allowance?.flex_credits_remaining==='number'?allowance.flex_credits_remaining:0):previewFlexBalance;
+  const accountUsage=live?(typeof allowance?.events_used==='number'?allowance.events_used:0):previewAccountUsage;
   const currentPlan = useMemo(
-    () => PLAN_TIERS.find((p) => p.id === currentPlanId) || PLAN_TIERS[2],
-    [currentPlanId]
+    () => PLAN_TIERS.find((p) => p.id === currentPlanId) || (live?{...PLAN_TIERS[0],id:'unknown',name:'—',destinationLimit:'—',historyDays:'—',quotaLimit:0}:PLAN_TIERS[2]),
+    [currentPlanId,live]
   );
+  useEffect(()=>{if(live){setWorkspaceNameInput(liveMembership?.account_name||'');setProfileNameInput(liveInventory.account.fullName||'');}},[live,liveMembership?.account_name,liveInventory.account.fullName]);
 
   const recordAccepted = useCallback(() => {
     setAccountUsage(prev => prev + 1);
@@ -2012,10 +2036,11 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   // Match selectedEvent against envScopedEvents (or fallback raw events) so clicking any row always opens the drawer
   const selectedEvent = useMemo(
     () =>
+      (live ? (liveEventDetail?.project===activeProjectId&&liveEventDetail?.id===selectedEventId?liveEventDetail.record:null) : null) ||
       envScopedEvents.find((e) => e.id === selectedEventId) ||
       events.find((e) => e.id === selectedEventId) ||
       null,
-    [envScopedEvents, events, selectedEventId]
+    [envScopedEvents, events, selectedEventId,live,liveEventDetail,activeProjectId]
   );
 
   // Delivery Inspector Filtering Engine
@@ -2024,9 +2049,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       if (logStatusFilter !== 'All' && ev.status !== logStatusFilter) return false;
       if (logSourceFilter !== 'All' && ev.source !== logSourceFilter) return false;
       if (logDestinationFilter !== 'All' && ev.destinationId !== logDestinationFilter) return false;
-      if (logHttpClassFilter === '2xx' && (ev.httpCode < 200 || ev.httpCode >= 300)) return false;
+      if (logHttpClassFilter === '2xx' && (typeof ev.httpCode!=='number'||ev.httpCode < 200 || ev.httpCode >= 300)) return false;
       if (logHttpClassFilter === '429' && ev.httpCode !== 429) return false;
-      if (logHttpClassFilter === '5xx' && ev.httpCode < 500) return false;
+      if (logHttpClassFilter === '5xx' && (typeof ev.httpCode!=='number'||ev.httpCode < 500)) return false;
 
       if (logQuery.trim()) {
         const q = logQuery.toLowerCase();
@@ -2386,17 +2411,26 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     triggerToast('Recovery simulated', 'Endpoint is healthy. Eligible auto-replay events have been processed.');
   };
 
-  const handleToggleEndpoint = (epId) => {
+  const [liveDestinationBusy,setLiveDestinationBusy]=useState(false);
+  const canDestination=action=>!live||(!liveDestinationBusy&&!liveResources.loading&&liveResources.destinationCapabilities?.[action]===true);
+  async function mutateDestination(action,payload){
+    if(!live||liveDestinationBusy||!activeProjectId)throw Error('Operation unavailable.');
+    setLiveDestinationBusy(true);
+    try{const result=await liveRequest('/api/dashboard/live',{method:'POST',body:JSON.stringify({destination_action:action,project_id:activeProjectId,...payload})});liveResources.refresh();return result;}finally{setLiveDestinationBusy(false);}
+  }
+  const handleToggleEndpoint = async (epId) => {
     const endpoint = endpoints.find(ep => ep.id === epId);
     if (!endpoint) return;
     const nextStatus = endpoint.status === 'Paused' ? 'Active' : 'Paused';
+    if(live){if(!canDestination('edit'))return;try{await mutateDestination('status',{destination_id:epId,is_active:nextStatus==='Active'});triggerToast('Destination '+nextStatus,'Destination updated.');}catch(e){triggerToast('Update failed',e.message);}return;}
     const nextEndpoints = endpoints.map(ep => ep.id === epId ? { ...ep, status: nextStatus, circuitState: nextStatus === 'Active' ? 'Closed' : 'Open' } : ep);
     setEndpoints(nextEndpoints);
     if (isSandboxEnv && nextStatus === 'Active' && replayAccess.automatic) setEvents(prev => recoverPreviewEvents(prev, nextEndpoints, 'on-recovery', Date.now(), epId));
     triggerToast(`Destination ${nextStatus}`, `${endpoint.name} is now ${nextStatus.toLowerCase()} for new deliveries.`);
   };
 
-  const handleUpdateEndpointAutoReplay = (epId, patch) => {
+  const handleUpdateEndpointAutoReplay = async (epId, patch) => {
+    if(live){const ep=endpoints.find(x=>x.id===epId);if(!canDestination('edit')||!ep?.autoReplayAvailable||Object.keys(patch).join(',')!=='enabled')return;try{await mutateDestination('auto_replay',{destination_id:epId,auto_replay_enabled:patch.enabled});triggerToast('Auto-Replay Updated','Destination updated.');}catch(e){triggerToast('Update failed',e.message);}return;}
     if (!replayAccess.automatic) { triggerToast('Upgrade required', 'Automatic replay is available on Flex and Team.'); return; }
     setEndpoints((prev) =>
       prev.map((ep) => {
@@ -2414,7 +2448,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     );
   };
 
-  const handleRotateEndpointSecret = (epId) => {
+  const handleRotateEndpointSecret = async (epId) => {
+    if(live){if(!canDestination('rotate'))return;if(!window.confirm('Rotate this signing secret? The previous credential will no longer be valid.'))return;try{const result=await mutateDestination('rotate',{destination_id:epId});if(typeof result?.signing_secret==='string'){setLiveSecrets(prev=>({...prev,[activeProjectId]:{...prev[activeProjectId],[epId]:result.signing_secret}}));setRevealedSecrets(prev=>({...prev,[epId]:true}));}}catch(e){triggerToast('Rotation failed',e.message);}return;}
     const freshSecret = generatePreviewSigningSecret();
     setEndpoints((prev) =>
       prev.map((ep) => (ep.id === epId ? { ...ep, secret: freshSecret } : ep))
@@ -2423,10 +2458,11 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     triggerToast('Signing Secret Rotated', 'New local signing credential generated.');
   };
 
-  const handleCreateDestination = (e) => {
+  const handleCreateDestination = async (e) => {
     e.preventDefault();
     if (!newDestName.trim() || !newDestUrl.trim()) return;
     try { const url = new URL(newDestUrl.trim()); if (url.protocol !== 'https:' || url.username || url.password) throw Error(); } catch { triggerToast('Invalid receiver URL', 'Enter an HTTPS URL without embedded credentials.'); return; }
+    if(live){if(!canDestination('create'))return;try{const result=await mutateDestination('create',{name:newDestName.trim(),url:newDestUrl.trim()});if(typeof result?.signing_secret==='string'&&result.destination?.id){setLiveSecrets(prev=>({...prev,[activeProjectId]:{...prev[activeProjectId],[result.destination.id]:result.signing_secret}}));setRevealedSecrets(prev=>({...prev,[result.destination.id]:true}));}setNewDestName('');setNewDestUrl('');setShowAddDestModal(false);triggerToast('Destination Registered','Destination created.');}catch(e){triggerToast('Destination creation failed',e.message);}return;}
     if (endpoints.length >= currentPlan.destinationLimit) {
       triggerToast(
         'Destination Limit Reached',
@@ -2581,6 +2617,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   };
 
   const handleExportLogs = () => {
+    if(live)return;
     const blob = new Blob([JSON.stringify(filteredEvents, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -2593,6 +2630,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   const handleCreateSource = (e) => {
     e.preventDefault();
+    if(live)return;
     if (!newSourceName.trim()) return;
     const verifications = {
       Stripe: 'Stripe-Signature (Raw HMAC-SHA256)',
@@ -2625,9 +2663,10 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     triggerToast('Inbound Source Created', `Dedicated ingestion URL provisioned for "${created.name}".`);
   };
 
-  const saveResourceEdit = (kind, id, values) => {
+  const saveResourceEdit = async (kind, id, values) => {
     const name = values.name.trim();
     if (!name) return;
+    if(live){if(kind!=='destination'||!canDestination('edit'))return;try{await mutateDestination('edit',{destination_id:id,name,url:values.url.trim()});setResourceEdit(null);triggerToast('Configuration saved','Destination updated.');}catch(e){triggerToast('Update failed',e.message);}return;}
     if (kind === 'source') {
       setSources(prev => prev.map(item => item.id === id ? { ...item, name, deduplication: values.deduplication } : item));
       setConnections(prev => prev.map(c => c.sourceId === id ? { ...c, sourceName: name } : c));
@@ -2639,9 +2678,10 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     triggerToast('Configuration saved', 'Changes apply to this project and environment only.');
   };
 
-  const confirmResourceDeletion = () => {
+  const confirmResourceDeletion = async () => {
     if (!resourceDelete) return;
     const { kind, item } = resourceDelete;
+    if(live){if(kind!=='destination'||!canDestination('remove'))return;try{await mutateDestination('delete',{destination_id:item.id,confirmation_name:item.name});setResourceDelete(null);setLiveSecrets(prev=>{const next={...prev[activeProjectId]};delete next[item.id];return {...prev,[activeProjectId]:next};});triggerToast('Configuration deleted','Destination deleted.');}catch(e){triggerToast('Deletion failed',e.message);}return;}
     if (kind === 'source') {
       setSources(prev => prev.filter(src => src.id !== item.id));
       setConnections(prev => prev.filter(c => c.sourceId !== item.id));
@@ -2782,7 +2822,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     account: 'Personal Account, Email & Deletion',
   };
 
-  const trafficSeries = useMemo(() => buildTrafficSeries(events,timeWindow,Date.now()), [timeWindow,events]);
+  const trafficSeries = useMemo(() => live ? (liveResources.overview?.metrics?.trend?.buckets||[]).map(b=>({label:new Date(b.start).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),delivered:b.delivered,retried:0,failed:b.failed})) : buildTrafficSeries(events,timeWindow,Date.now()), [timeWindow,events,live,liveResources.overview]);
 
   const maxTrafficVal = Math.max(...trafficSeries.map((d) => d.delivered + d.retried + d.failed), 1);
 
@@ -2953,8 +2993,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         {/* MAIN VIEWPORT                                                       */}
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
-          {live && (liveInventory.status !== 'ready' ? <div role="status" className="rounded-xl border border-zinc-800 p-5 text-sm text-zinc-300">{liveInventory.status === 'loading' ? 'Loading workspace and projects…' : <>{liveInventory.error} <button className="underline text-indigo-300" onClick={liveInventory.refresh}>Retry</button></>}</div> : !['projects','security'].includes(activeNav) ? <LiveDashboardContent key={activeProjectId + ':' + activeNav} section={activeNav} projectId={activeProjectId} account={liveInventory.account} memberships={liveInventory.memberships} onNavigate={setActiveNav} /> : null)}
-          {(!live || (liveInventory.status === 'ready' && ['projects','security'].includes(activeNav))) && <>
+          {live && (liveInventory.status !== 'ready' ? <div role="status" className="rounded-xl border border-zinc-800 p-5 text-sm text-zinc-300">{liveInventory.status === 'loading' ? 'Loading workspace and projects…' : <>{liveInventory.error} <button className="underline text-indigo-300" onClick={liveInventory.refresh}>Retry</button></>}</div> : null)}
+          {(!live || liveInventory.status === 'ready') && <>
           {storageError && <p role="alert" className="p-3 rounded-xl border border-rose-500/30 text-rose-300 text-xs">Browser storage is unavailable. Recent changes may not survive a reload.</p>}
           {/* ZERO-PROJECT WORKSPACE EMPTY STATE */}
           {showNoProjectEmptyState && (
@@ -2994,6 +3034,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
             </div>
           )}
 
+          <fieldset className="contents" disabled={live && !['projects','security','destinations','sources','logs'].includes(activeNav)}>
           {/* 1. OVERVIEW VIEW */}
           {!showNoProjectEmptyState && activeNav === 'overview' && (
             <DeliveryOverviewSection
@@ -3004,7 +3045,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               maxTrafficVal={maxTrafficVal}
               endpoints={endpoints}
               events={envScopedEvents}
-              liveStreamActive={liveStreamActive}
+              liveStreamActive={live ? false : liveStreamActive}
               setLiveStreamActive={setLiveStreamActive}
               copiedId={copiedId}
               onCopySecret={copyToClipboard}
@@ -3013,6 +3054,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               onSelectEvent={setSelectedEventId}
               onNavigate={setActiveNav}
               isSandboxEnv={isSandboxEnv}
+              liveMetrics={live ? liveResources.overview?.metrics??null : undefined}
             />
           )}
 
@@ -3033,11 +3075,12 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               setLogDestinationFilter={setLogDestinationFilter}
               endpoints={endpoints}
               filteredEvents={filteredEvents}
-              totalEventsCount={envScopedEvents.length}
+              totalEventsCount={live ? liveResources.eventCount??'—' : envScopedEvents.length}
               historyDays={currentPlan.historyDays}
               onExportLogs={handleExportLogs}
               onSelectEvent={setSelectedEventId}
               onReplayEvent={handleReplayEvent}
+              live={live}
             />
           )}
 
@@ -3174,7 +3217,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                       <span>No destinations configured</span>
                       <button
                         type="button"
-                        onClick={() => setShowAddDestModal(true)}
+                        disabled={!canDestination('create')}
+                    onClick={() => setShowAddDestModal(true)}
                         className="text-indigo-400 hover:text-indigo-300 font-mono cursor-pointer"
                       >
                         + Add
@@ -3273,6 +3317,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     </button>
                     <button
                       type="button"
+                      disabled={live}
                       onClick={() => setShowAddSourceModal(true)}
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
                     >
@@ -3438,9 +3483,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                             </td>
                             <td className="py-2.5 px-4 text-right">
                               <div className="flex justify-end gap-2">
-                                <button type="button" onClick={() => setSources(prev => prev.map(item => item.id === src.id ? {...item,status:item.status === 'Active' ? 'Paused' : 'Active'} : item))} className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-xs text-zinc-200">{src.status === 'Active' ? 'Pause' : 'Resume'}</button>
-                                <button type="button" aria-label={'Edit source '+src.name} onClick={() => setResourceEdit({kind:'source',item:src})} className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-xs text-zinc-200">Edit</button>
-                                <button type="button" aria-label={'Delete source '+src.name} onClick={() => setResourceDelete({kind:'source',item:src})} className="px-2 py-1 rounded bg-zinc-900 border border-zinc-800 text-rose-300"><Trash2 className="w-3.5 h-3.5"/></button>
+                                <button type="button" disabled={live} onClick={() => setSources(prev => prev.map(item => item.id === src.id ? {...item,status:item.status === 'Active' ? 'Paused' : 'Active'} : item))} className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-xs text-zinc-200">{src.status === 'Active' ? 'Pause' : 'Resume'}</button>
+                                <button type="button" disabled={live} aria-label={'Edit source '+src.name} onClick={() => setResourceEdit({kind:'source',item:src})} className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-xs text-zinc-200">Edit</button>
+                                <button type="button" disabled={live} aria-label={'Delete source '+src.name} onClick={() => setResourceDelete({kind:'source',item:src})} className="px-2 py-1 rounded bg-zinc-900 border border-zinc-800 text-rose-300"><Trash2 className="w-3.5 h-3.5"/></button>
                               </div>
                             </td>
                           </tr>
@@ -3497,7 +3542,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         <span>Routes: {src.connectedDestinations} destinations</span>
                         <span className="text-emerald-400">Dedup: {src.deduplication ? 'ON' : 'OFF'}</span>
                       </div>
-                      <div className="flex flex-wrap gap-2 text-xs"><button type="button" onClick={() => setSources(prev => prev.map(item => item.id === src.id ? {...item,status:item.status === 'Active' ? 'Paused' : 'Active'} : item))} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">{src.status === 'Active' ? 'Pause' : 'Resume'}</button><button type="button" aria-label={'Edit source '+src.name} onClick={() => setResourceEdit({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">Edit</button><button type="button" aria-label={'Delete source '+src.name} onClick={() => setResourceDelete({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-rose-300">Delete</button></div>
+                      <div className="flex flex-wrap gap-2 text-xs"><button type="button" disabled={live} onClick={() => setSources(prev => prev.map(item => item.id === src.id ? {...item,status:item.status === 'Active' ? 'Paused' : 'Active'} : item))} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">{src.status === 'Active' ? 'Pause' : 'Resume'}</button><button type="button" disabled={live} aria-label={'Edit source '+src.name} onClick={() => setResourceEdit({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">Edit</button><button type="button" disabled={live} aria-label={'Delete source '+src.name} onClick={() => setResourceDelete({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-rose-300">Delete</button></div>
                     </div>
                   ))}
                 </div>
@@ -3536,7 +3581,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 </div>
               </div>
 
-              <ConnectionsSection key={scope} sources={sources} destinations={endpoints} connections={connections} setConnections={setConnections} />
+              <fieldset className="contents" disabled={live}><ConnectionsSection key={scope} sources={sources} destinations={endpoints} connections={connections} setConnections={setConnections} /></fieldset>
             </div>
           )}
 
@@ -3552,7 +3597,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   </p>
                 </div>
                 <button
-                  onClick={() => setShowAddDestModal(true)}
+                  disabled={!canDestination('create')}
+                    onClick={() => setShowAddDestModal(true)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -3571,6 +3617,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   </p>
                   <button
                     type="button"
+                    disabled={!canDestination('create')}
                     onClick={() => setShowAddDestModal(true)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer mt-1"
                   >
@@ -3608,8 +3655,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          <button type="button" aria-label={'Edit destination '+ep.name} onClick={() => setResourceEdit({kind:'destination',item:ep})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-xs">Edit</button>
-                          <button type="button" aria-label={'Delete destination '+ep.name} onClick={() => setResourceDelete({kind:'destination',item:ep})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-rose-300"><Trash2 className="w-3.5 h-3.5"/></button>
+                          <button type="button" disabled={!canDestination('edit')} aria-label={'Edit destination '+ep.name} onClick={() => setResourceEdit({kind:'destination',item:ep})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-xs">Edit</button>
+                          <button type="button" disabled={!canDestination('remove')} aria-label={'Delete destination '+ep.name} onClick={() => setResourceDelete({kind:'destination',item:ep})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-rose-300"><Trash2 className="w-3.5 h-3.5"/></button>
                           <button
                             disabled={ep.status === 'Paused' || !isSandboxEnv}
                             onClick={() => { setTestDestId(ep.id); setTestEventType('webhook.test'); setActiveNav('test-studio'); }}
@@ -3619,6 +3666,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                             Test
                           </button>
                           <button
+                            disabled={!canDestination('edit')}
                             onClick={() => handleToggleEndpoint(ep.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs text-zinc-200 cursor-pointer"
                           >
@@ -3676,6 +3724,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
                             <button
+                              disabled={live&&!ep.secret}
                               onClick={() =>
                                 setRevealedSecrets((prev) => ({ ...prev, [ep.id]: !prev[ep.id] }))
                               }
@@ -3689,6 +3738,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                               )}
                             </button>
                             <button
+                              disabled={!canDestination('rotate')}
                               onClick={() => handleRotateEndpointSecret(ep.id)}
                               className="p-1 text-zinc-400 hover:text-amber-300 cursor-pointer"
                               title="Rotate Signing Secret"
@@ -4797,6 +4847,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               </div>
             </div>
           )}
+          </fieldset>
           </>}
         </main>
       </div>
