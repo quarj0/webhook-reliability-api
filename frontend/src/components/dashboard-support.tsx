@@ -181,6 +181,7 @@ export function DashboardSupport() {
       <section className={panel} aria-labelledby="support-ticket-title">
         <h2 id="support-ticket-title" className="text-sm font-semibold">Escalate to Human Engineering</h2>
         <p className="text-xs leading-relaxed text-zinc-600 [html[data-theme=dark]_&]:text-zinc-400">Need help with outage recovery, billing reconciliation, or high-volume onboarding?</p>
+        <button type="button" className={secondary} onClick={() => window.dispatchEvent(new Event("hookstride:open-human-support"))}>Talk to a human</button>
         {!showForm && <button type="button" className={secondary} disabled={ticketsUnavailable} onClick={() => { setTicket(""); setShowForm(true); }}>Create Support Ticket</button>}
         {!showForm && ticketsUnavailable && <p role="status" className="text-xs">Unavailable in Live Mode</p>}
         {showForm && <DashboardSupportTicketForm onSubmit={createTicket} onCancel={() => { setShowForm(false); setTicketError(""); }}

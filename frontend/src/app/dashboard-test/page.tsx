@@ -8,7 +8,7 @@ import { sessionToken } from "@/lib/session";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard test mode", robots: { index: false, follow: false } };
 
-export default async function DashboardTestModePage({ searchParams }: { searchParams: Promise<{ view?: string; projectHint?: string; workspaceHint?: string }> }) {
+export default async function DashboardTestModePage({ searchParams }: { searchParams: Promise<{ view?: string; projectHint?: string; workspaceHint?: string; tab?: string }> }) {
   const token = await sessionToken();
   if (!token) redirect("/login");
   // The browser gets only an opaque namespace, not the bearer token or any
@@ -20,5 +20,5 @@ export default async function DashboardTestModePage({ searchParams }: { searchPa
     .update(token)
     .digest("hex");
   const navigation = readModeNavigation(await searchParams);
-  return <DashboardSandbox key={storageScope + ":" + navigation.view} storageScope={storageScope} modeNavigation={navigation} />;
+  return <DashboardSandbox key={storageScope + ":" + navigation.view + ":" + navigation.workspaceTab} storageScope={storageScope} modeNavigation={navigation} />;
 }

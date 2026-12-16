@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
@@ -374,6 +374,16 @@ function LiveSupportWidget() {
     setShowProjectPicker(false);
     setShowTicket(true);
   }
+
+  const openHumanComposer = useEffectEvent(() => {
+    openSupport();
+    if (!showTicket && !ticketBusy) openHumanTicket();
+  });
+  useEffect(() => {
+    const handle = () => openHumanComposer();
+    window.addEventListener("hookstride:open-human-support", handle);
+    return () => window.removeEventListener("hookstride:open-human-support", handle);
+  }, []);
 
   function openSuggestedAction(action: SupportAction) {
     if (action === "select_project" && savedProjectStatus === "ready")

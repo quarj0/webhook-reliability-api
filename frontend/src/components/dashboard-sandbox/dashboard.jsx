@@ -104,6 +104,7 @@ function SandboxDashboardContent({ store, snapshot, modeNavigation }) {
   const setCurrentPlanId = (value) => setSandboxField('currentPlanId', value);
 
   const [activeNav, setActiveNav] = useState(modeNavigation?.view ?? 'overview');
+  const [workspaceTab, setWorkspaceTab] = useState(modeNavigation?.workspaceTab ?? 'general');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const isSandboxEnv = true;
@@ -904,7 +905,7 @@ function SandboxDashboardContent({ store, snapshot, modeNavigation }) {
         onSelectNav={setActiveNav}
         mobileOpen={mobileNavOpen}
         onCloseMobile={() => setMobileNavOpen(false)}
-        liveHref={liveModeHref(activeNav, modeNavigation)}
+        liveHref={liveModeHref(activeNav, { ...modeNavigation, workspaceTab })}
       />
 
       {/* ===================================================================== */}
@@ -1164,6 +1165,7 @@ function SandboxDashboardContent({ store, snapshot, modeNavigation }) {
           {/* 12. WORKSPACE & TEAM MANAGEMENT VIEW                              */}
           {/* ----------------------------------------------------------------- */}
           {activeNav === 'workspace' && <SandboxWorkspace
+              tab={workspaceTab} setTab={setWorkspaceTab}
               canInvite={["flex", "team"].includes(currentPlan.id)}
               workspace={workspace}
               setWorkspace={setWorkspace}

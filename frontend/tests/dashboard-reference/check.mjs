@@ -317,6 +317,31 @@ try {
   await nav.getByRole("link", { name: "Support & Docs", exact: true }).click();
   await expect(page).toHaveURL(/\/dashboard\/help(?:\?|$)/);
   await expect(nav).toBeVisible();
+  const supportWrites = [];
+  const watchSupport = request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.startsWith("/api/support/")) supportWrites.push(request.url());
+  };
+  page.on("request", watchSupport);
+  await page.getByRole("button", { name: "Talk to a human", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Contact a person", exact: true })).toBeVisible();
+  assert.deepEqual(supportWrites, [], "Opening a human conversation never contacts support");
+  await page.getByRole("button", { name: "Close support", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Create Support Ticket", exact: true })).toBeVisible();
+  page.off("request", watchSupport);
+
+  const liveTeamPath = "/dashboard/workspaces/" + project.account_id + "/settings?tab=team&project=" + project.id;
+  await nav.getByRole("link", { name: "Workspace & Team", exact: true }).click();
+  await expect(page).toHaveURL(origin + liveTeamPath);
+  const beforeTeam = await page.evaluate(() => performance.timeOrigin);
+  await modeSwitch.getByRole("link", { name: "Open Test Mode", exact: true }).click();
+  const teamTabs = page.getByRole("navigation", { name: "Workspace settings tabs", exact: true });
+  await expect(teamTabs.getByRole("button", { name: "Team", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await modeSwitch.getByRole("link", { name: "Live dashboard", exact: true }).click();
+  await expect(page).toHaveURL(origin + liveTeamPath);
+  assert.equal(await page.evaluate(() => performance.timeOrigin), beforeTeam);
+  await nav.getByRole("link", { name: "Support & Docs", exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard\/help(?:\?|$)/);
+
   const sandboxCalls = [];
   const navigationCount = () => page.evaluate(() => performance.timeOrigin);
   const modeSwitchDocument = await navigationCount();
@@ -538,6 +563,12 @@ try {
     await expect(entry).toHaveAttribute("aria-current", "page");
     await expect(empty.getByRole("heading")).toHaveText(emptySandboxHeading);
   }
+  await nav.getByRole("link", { name: "API Keys & Security", exact: true }).click();
+  const beforeSecurity = page.url();
+  await modeSwitch.getByRole("link", { name: "Open Test Mode", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Scoped API Keys, MFA & Platform Security", exact: true })).toBeVisible();
+  await modeSwitch.getByRole("link", { name: "Live dashboard", exact: true }).click();
+  await expect(page).toHaveURL(beforeSecurity);
   await empty.getByRole("link", { name: "Create First Project" }).click();
   await expect(page.getByRole("dialog", { name: "Create Application Project", exact: true })).toBeVisible();
   projectInventory = "error";

@@ -11,11 +11,11 @@ const toRoleLabel = value => value.slice(0, 1).toUpperCase() + value.slice(1);
 const newExpiry = () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
 export function SandboxWorkspace({
+  tab, setTab,
   workspace, setWorkspace, workspaceNameInput, setWorkspaceNameInput,
   teamMembers, setTeamMembers, inviteEmail, setInviteEmail, inviteRole, setInviteRole,
   triggerToast, canInvite = true,
 }) {
-  const [tab, setTab] = useState("general");
   const [roleDraft, setRoleDraft] = useState({});
 
   function rename(event) {
