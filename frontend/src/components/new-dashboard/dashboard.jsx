@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Activity,
   Webhook,
@@ -885,38 +885,39 @@ export function DeliveryOverviewSection({
   onNavigate,
   isSandboxEnv,
 }) {
-  const totalAccepted = isSandboxEnv ? '14,820' : events.length.toLocaleString();
+  const seededTelemetry = isSandboxEnv && endpoints.some(ep => ep.id === INITIAL_ENDPOINTS[0].id);
+  const totalAccepted = seededTelemetry ? '14,820' : events.length.toLocaleString();
   const successCount = events.filter((e) => e.httpCode >= 200 && e.httpCode < 300).length;
-  const successRateDisplay = isSandboxEnv
+  const successRateDisplay = seededTelemetry
     ? '99.94%'
     : events.length > 0
     ? `${((successCount / events.length) * 100).toFixed(2)}%`
     : '—';
-  const p95Display = isSandboxEnv
+  const p95Display = seededTelemetry
     ? '142ms'
     : events.length > 0
-    ? `${Math.max(...events.map((e) => e.latencyMs))}ms`
+    ? `${events.map(e => e.latencyMs).sort((a, b) => a - b)[Math.ceil(events.length * 0.95) - 1]}ms`
     : '—';
 
   const kpis = [
     {
       label: 'Total Accepted (24h)',
       value: totalAccepted,
-      delta: isSandboxEnv ? '+12.4%' : events.length > 0 ? 'Live' : 'No traffic',
+      delta: seededTelemetry ? '+12.4%' : events.length > 0 ? 'Live' : 'No traffic',
       positive: isSandboxEnv || events.length > 0,
       sub: 'Transactional durable intake',
     },
     {
       label: 'Delivery Success Rate',
       value: successRateDisplay,
-      delta: isSandboxEnv ? '+0.06%' : events.length > 0 ? 'Active' : 'Idle',
+      delta: seededTelemetry ? '+0.06%' : events.length > 0 ? 'Active' : 'Idle',
       positive: true,
       sub: '2xx acknowledged on 1st attempt',
     },
     {
       label: 'End-to-End Latency (p95)',
       value: p95Display,
-      delta: isSandboxEnv ? '-18ms' : events.length > 0 ? 'Measured' : 'Idle',
+      delta: seededTelemetry ? '-18ms' : events.length > 0 ? 'Measured' : 'Idle',
       positive: true,
       sub: 'Intake to receiver response',
     },
@@ -1604,6 +1605,26 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
 // ============================================================================
 // MAIN APPLICATION SHELL (Target: src/app/dashboard/layout.tsx + page.tsx)
 // ============================================================================
+// Preview resources are scoped by environment and project. Workspace and account
+// settings remain workspace-wide; they are never written to a live backend.
+const EMPTY_RESOURCE_LIST = Object.freeze([]);
+const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
+function useScopedList(scope, seed) {
+  const [records, setRecords] = useState(seed);
+  const items = records[scope] || EMPTY_RESOURCE_LIST;
+  const setItems = useCallback((update) => {
+    setRecords(previous => {
+      const current = previous[scope] || EMPTY_RESOURCE_LIST;
+      const next = typeof update === 'function' ? update(current) : update;
+      return { ...previous, [scope]: next };
+    });
+  }, [scope]);
+  const removeProject = useCallback((projectId) => {
+    setRecords(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => !key.endsWith(':' + projectId))));
+  }, []);
+  return [items, setItems, removeProject];
+}
+
 export default function App({ initialEnvironment = 'Testing' } = {}) {
   // Navigation & Environment State ('Production' starts empty until real data arrives, 'Testing' uses isolated mock data)
   const [activeNav, setActiveNav] = useState('overview');
@@ -1633,28 +1654,13 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   const [projectToDelete, setProjectToDelete] = useState(null);
   const [deleteConfirmSlug, setDeleteConfirmSlug] = useState('');
 
-  // Core Webhook Entities (Testing Sandbox vs Empty Production Data Store)
-  const [sandboxSources, setSandboxSources] = useState(INITIAL_SOURCES);
-  const [sandboxEndpoints, setSandboxEndpoints] = useState(INITIAL_ENDPOINTS);
-  const [sandboxConnections] = useState(INITIAL_CONNECTIONS);
-  const [sandboxIssues, setSandboxIssues] = useState(INITIAL_ISSUES);
-  const [sandboxEvents, setSandboxEvents] = useState(INITIAL_EVENTS);
-
-  const [prodSources, setProdSources] = useState([]);
-  const [prodEndpoints, setProdEndpoints] = useState([]);
-  const [prodConnections] = useState([]);
-  const [prodIssues, setProdIssues] = useState([]);
-  const [prodEvents, setProdEvents] = useState([]);
-
-  const sources = isSandboxEnv ? sandboxSources : prodSources;
-  const setSources = isSandboxEnv ? setSandboxSources : setProdSources;
-  const endpoints = isSandboxEnv ? sandboxEndpoints : prodEndpoints;
-  const setEndpoints = isSandboxEnv ? setSandboxEndpoints : setProdEndpoints;
-  const connections = isSandboxEnv ? sandboxConnections : prodConnections;
-  const issues = isSandboxEnv ? sandboxIssues : prodIssues;
-  const setIssues = isSandboxEnv ? setSandboxIssues : setProdIssues;
-  const events = isSandboxEnv ? sandboxEvents : prodEvents;
-  const setEvents = isSandboxEnv ? setSandboxEvents : setProdEvents;
+  // Per-project, per-environment resources; no shared event or destination arrays.
+  const scope = activeEnvironment + ':' + activeProjectId;
+  const [sources, setSources, clearSources] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_SOURCES });
+  const [endpoints, setEndpoints, clearEndpoints] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_ENDPOINTS });
+  const [connections, , clearConnections] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_CONNECTIONS });
+  const [issues, setIssues, clearIssues] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_ISSUES });
+  const [events, setEvents, clearEvents] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_EVENTS });
 
   const [selectedEventId, setSelectedEventId] = useState(null);
 
@@ -1736,6 +1742,15 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   // Destination Creation (with Optional Auto-Replay defaults) & Secret Reveal
   const [revealedSecrets, setRevealedSecrets] = useState({});
   const [copiedId, setCopiedId] = useState(null);
+  useEffect(() => {
+    setSelectedEventId(null);
+    setRevealedSecrets({});
+    setSourcePage(1);
+    setSourceProviderFilter('All');
+    setLogDestinationFilter('All');
+    setTestDestId('');
+    setCopiedId(null);
+  }, [scope]);
   const [showAddDestModal, setShowAddDestModal] = useState(false);
   const [newDestName, setNewDestName] = useState('');
   const [newDestUrl, setNewDestUrl] = useState('');
@@ -1747,7 +1762,10 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   const [teamMembers, setTeamMembers] = useState(INITIAL_TEAM);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('Developer');
-  const [apiKeys, setApiKeys] = useState(INITIAL_API_KEYS);
+  const [apiKeys, setApiKeys, clearApiKeys] = useScopedList(scope, {
+    [INITIAL_SCOPE]: INITIAL_API_KEYS.map(key => ({ ...key, prefix: key.prefix.replace('hsk_live_', 'hsk_test_') })),
+    ['Production:' + INITIAL_PROJECTS[0].id]: INITIAL_API_KEYS.map(key => ({ ...key, prefix: key.prefix.replace('hsk_live_', 'hsk_preview_') })),
+  });
   const [newKeyName, setNewKeyName] = useState('');
   const [mfaEnabled, setMfaEnabled] = useState(true);
   const [ssrfProtection, setSsrfProtection] = useState(true);
@@ -1803,11 +1821,13 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   useEffect(() => {
     if (!liveStreamActive || !isSandboxEnv || !hasProjects || endpoints.length === 0) return;
     const interval = setInterval(() => {
+      const availableEndpoints = endpoints.filter(ep => ep.status !== 'Paused');
+      if (!availableEndpoints.length) return;
       const sampleTypes = [
-        { source: 'Stripe', type: 'charge.succeeded', ep: endpoints[0], code: 200, status: 'Delivered' },
-        { source: 'Paystack', type: 'transfer.success', ep: endpoints[0], code: 200, status: 'Delivered' },
-        { source: 'GitHub', type: 'push', ep: endpoints[1] || endpoints[0], code: 202, status: 'Delivered' },
-        { source: 'Resend', type: 'email.delivered', ep: endpoints[2] || endpoints[0], code: 200, status: 'Delivered' },
+        { source: 'Stripe', type: 'charge.succeeded', ep: availableEndpoints[0], code: 200, status: 'Delivered' },
+        { source: 'Paystack', type: 'transfer.success', ep: availableEndpoints[0], code: 200, status: 'Delivered' },
+        { source: 'GitHub', type: 'push', ep: availableEndpoints[1] || availableEndpoints[0], code: 202, status: 'Delivered' },
+        { source: 'Resend', type: 'email.delivered', ep: availableEndpoints[2] || availableEndpoints[0], code: 200, status: 'Delivered' },
       ];
       const pick = sampleTypes[Math.floor(Math.random() * sampleTypes.length)];
       if (!pick.ep) return;
@@ -2105,7 +2125,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   // ============================================================================
   const handleDispatchTestWebhook = (e) => {
     e?.preventDefault();
-    if (endpoints.length === 0) {
+    if (endpoints.filter(ep => ep.status !== 'Paused').length === 0) {
       triggerToast(
         'No Destination Configured',
         'Register at least one destination endpoint before sending test events.'
@@ -2120,7 +2140,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
       return;
     }
 
-    const dest = endpoints.find((ep) => ep.id === testDestId) || endpoints[0];
+    const dest = endpoints.find(ep => ep.id === testDestId && ep.status !== 'Paused') || endpoints.find(ep => ep.status !== 'Paused');
     const httpCode = Number(testSimulateStatus);
     const status =
       httpCode >= 200 && httpCode < 300
@@ -2306,7 +2326,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
       return;
     }
     const created = {
-      id: `ep_0${endpoints.length + 1}`,
+      id: `ep_${crypto.randomUUID()}`,
       name: newDestName.trim(),
       url: newDestUrl.trim(),
       status: 'Active',
@@ -2391,6 +2411,12 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
       }
     }
     const remaining = projects.filter((p) => p.id !== projectToDelete.id);
+    clearSources(projectToDelete.id);
+    clearEndpoints(projectToDelete.id);
+    clearConnections(projectToDelete.id);
+    clearIssues(projectToDelete.id);
+    clearEvents(projectToDelete.id);
+    clearApiKeys(projectToDelete.id);
     setProjects(remaining);
     if (activeProjectId === projectToDelete.id) {
       setActiveProjectId(remaining[0]?.id || '');
@@ -2466,7 +2492,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
 
   const handlePopulateScaleSources = () => {
     if (sources.length > 50) {
-      setSources(isSandboxEnv ? INITIAL_SOURCES : []);
+      setSources(scope === INITIAL_SCOPE ? INITIAL_SOURCES : []);
       setSourcePage(1);
       triggerToast('Reset Sources', 'Restored default project sources.');
       return;
@@ -2589,20 +2615,20 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   };
 
   const trafficSeries = useMemo(() => {
-    if (isSandboxEnv) {
+    if (isSandboxEnv && scope === INITIAL_SCOPE) {
       return TRAFFIC_WINDOWS[timeWindow] || TRAFFIC_WINDOWS['24h'];
     }
     const baseLabels = (TRAFFIC_WINDOWS[timeWindow] || TRAFFIC_WINDOWS['24h']).map((d) => d.label);
     return baseLabels.map((label, idx) => {
-      if (idx === baseLabels.length - 1 && prodEvents.length > 0) {
-        const delivered = prodEvents.filter((e) => e.status === 'Delivered').length;
-        const retried = prodEvents.filter((e) => e.status === 'Retrying').length;
-        const failed = prodEvents.filter((e) => e.status === 'Failed / DLQ').length;
+      if (idx === baseLabels.length - 1 && events.length > 0) {
+        const delivered = events.filter((e) => e.status === 'Delivered').length;
+        const retried = events.filter((e) => e.status === 'Retrying').length;
+        const failed = events.filter((e) => e.status === 'Failed / DLQ').length;
         return { label, delivered, retried, failed };
       }
       return { label, delivered: 0, retried: 0, failed: 0 };
     });
-  }, [isSandboxEnv, timeWindow, prodEvents]);
+  }, [isSandboxEnv, scope, timeWindow, events]);
 
   const maxTrafficVal = Math.max(...trafficSeries.map((d) => d.delivered + d.retried + d.failed), 1);
 
@@ -4249,8 +4275,8 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
                       const created = {
                         id: `key_${Date.now()}`,
                         name: newKeyName.trim(),
-                        prefix: `hsk_live_${Math.random().toString(36).substring(2, 6)}...88a1`,
-                        secret: `hsk_live_${Math.random().toString(36).substring(2, 22)}`,
+                        prefix: `hsk_${isSandboxEnv ? 'test' : 'preview'}_${Math.random().toString(36).substring(2, 6)}...88a1`,
+                        secret: `hsk_${isSandboxEnv ? 'test' : 'preview'}_${Math.random().toString(36).substring(2, 22)}`,
                         scope: 'events:write, events:read',
                         project: activeProject?.name || 'Workspace',
                         expiresAt: '2027-12-15',
