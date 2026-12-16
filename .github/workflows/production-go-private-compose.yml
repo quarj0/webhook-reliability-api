@@ -1,0 +1,58 @@
+name: Private production Go topology
+on:
+  push:
+    branches: [release/r2-production-go-infrastructure]
+  pull_request:
+    branches: [release/backend-dashboard-parity]
+    paths:
+      - docker-compose.go-production.private.yml
+      - deploy/egress/Dockerfile.go-production
+      - scripts/ci/check-go-production-compose.py
+      - .github/workflows/production-go-private-compose.yml
+permissions:
+  contents: read
+jobs:
+  validate-private-topology:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      HOOKSTRIDE_PRODUCTION_GO_IMAGE: ghcr.io/example/go@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      HOOKSTRIDE_PRODUCTION_DJANGO_IMAGE: ghcr.io/example/django@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      DATABASE_URL: postgresql://control:fixture@db.example.com:5432/hookstride?sslmode=verify-full
+      HOOKSTRIDE_GO_API_DATABASE_URL: postgresql://api:fixture@db.example.com:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt
+      HOOKSTRIDE_GO_WORKER_DATABASE_URL: postgresql://worker:fixture@db.example.com:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt
+      HOOKSTRIDE_PRODUCTION_DB_HOST: db.example.com
+      HOOKSTRIDE_DB_CA_PATH: /etc/ssl/certs/ca-certificates.crt
+      HOOKSTRIDE_PRODUCTION_DB_NETWORK: fixture-production-db
+      HOOKSTRIDE_PRODUCTION_GO_PRIVATE_NETWORK: fixture-private
+      HOOKSTRIDE_GO_FLEET_TARGET_ID: 00000000-0000-4000-8000-000000000001
+      HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      HOOKSTRIDE_GO_INBOUND_CONFIG_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN: whprobe_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate private configuration without pulling images or accessing production
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          docker compose -f docker-compose.go-production.private.yml config --format json \
+            | python3 scripts/ci/check-go-production-compose.py
+      - name: Reject worker connection to a different database
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_GO_WORKER_DATABASE_URL="postgresql://worker:fixture@db.example.com:5432/wrong?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
+          docker compose -f docker-compose.go-production.private.yml config --format json > "$RUNNER_TEMP/wrong.json"
+          if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong.json"; then
+            exit 1
+          fi
+      - name: Reject unverified worker TLS
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_GO_WORKER_DATABASE_URL="postgresql://worker:fixture@db.example.com:5432/hookstride?sslmode=disable"
+          docker compose -f docker-compose.go-production.private.yml config --format json > "$RUNNER_TEMP/wrong-tls.json"
+          if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong-tls.json"; then
+            exit 1
+          fi
