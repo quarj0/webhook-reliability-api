@@ -15,6 +15,7 @@ from apps.ingress.models import (
     ReferenceBinding,
 )
 from apps.webhooks.models import Account, Endpoint, Project
+from tests.project_fixtures import grant_test_team
 
 User = get_user_model()
 
@@ -377,6 +378,7 @@ class DashboardIngressTests(TestCase):
         self.assertFalse(key.is_active)
 
     def test_configure_existing_destination_without_learning_a_new_api(self):
+        grant_test_team(self.account, self.project)
         response = self.client.post(
             reverse("console-destination-delivery"),
             {
