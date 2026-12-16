@@ -3,6 +3,7 @@ WITH authorized AS MATERIALIZED (
     FROM hookstride_data.history_keys k
     JOIN hookstride_data.projects p ON p.id = k.project_id
     WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
+      AND hookstride_data.key_scope_allowed(k.scopes, 'events:read')
       AND (NOT $13::boolean OR EXISTS (
           SELECT 1 FROM hookstride_data.dashboard_read_keys d
           WHERE d.digest = k.digest AND d.project_id = p.id

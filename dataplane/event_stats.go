@@ -51,6 +51,7 @@ func (s postgresStore) stats(ctx context.Context, digest [32]byte) (eventStats, 
 		    FROM hookstride_data.events WHERE project_id = p.id
 		) totals
 		WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
+		  AND hookstride_data.key_scope_allowed(k.scopes, 'metrics:read')
 		  AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
 		  AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())`,
 		digest[:],

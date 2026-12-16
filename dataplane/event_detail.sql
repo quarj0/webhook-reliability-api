@@ -3,6 +3,7 @@ WITH authorized AS (
     FROM hookstride_data.history_keys k
     JOIN hookstride_data.projects p ON p.id = k.project_id
     WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
+      AND hookstride_data.key_scope_allowed(k.scopes, 'events:read')
       AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
       AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
 ), owned_event AS (

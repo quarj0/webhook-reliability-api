@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 from apps.api_keys.scopes import require_django_key_scope, scope_catalog
 from apps.billing.workspace_entitlements import workspace_project_allowance
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
-from apps.webhooks.models import APIKey, Account, Project
+from apps.webhooks.models import Account, APIKey, Project
 
 
 class ScopePolicyTests(SimpleTestCase):
