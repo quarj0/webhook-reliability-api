@@ -10,7 +10,7 @@ import time
 CONTAINER = re.compile(r"[0-9a-f]{64}")
 ROLES = frozenset({"worker", "beat", "delivery-recovery"})
 GO_PROJECT = "hookstride-go-production"
-GO_ROLES = frozenset({"go-api", "go-worker", "go-destination-probe"})
+GO_ROLES = frozenset({"go-api", "go-worker", "go-destination-probe", "database-gateway"})
 
 
 def roles_for_project(project):
