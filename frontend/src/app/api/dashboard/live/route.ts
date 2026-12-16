@@ -106,7 +106,9 @@ export async function GET(request: NextRequest) {
       expires_at: k.expires_at, revoked_at: k.revoked_at, scopes: k.scopes,
       created_at: k.created_at,
     }));
-    return reply({ keys: list, catalog: catalog.status === 200 ? catalog.data : null });
+    const canManage = projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role)));
+    const create = canManage && await supportsMethod(token, root + "api-keys/", "POST");
+    return reply({ keys: list, catalog: catalog.status === 200 ? catalog.data : null, canManage, create });
   }
   const path = section === "billing" ? "usage/" : section === "logs" ? "events/?page_size=25" : "destinations/";
   const result = await read(token, root + path);
@@ -118,6 +120,7 @@ export async function POST(request: NextRequest) {
   const token = await sessionToken();
   if (!token) return failure(401);
   const body: unknown = await request.json().catch(() => null);
+  if (record(body) && typeof body.key_action === "string") return keyMutation(token, body);
   if (!record(body) || typeof body.account_id !== "string" || !uuid.test(body.account_id) ||
     typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120 ||
     Object.keys(body).some(k => k !== "account_id" && k !== "name")) return failure(400);
@@ -166,5 +169,57 @@ export async function DELETE(request: NextRequest) {
     }, token);
     if (response.status !== 204) return failure(response.status);
     return new NextResponse(null, { status: 204, headers });
+  } catch { return failure(503); }
+}
+
+async function keyMutation(token: string, body: Row) {
+  const action = body.key_action;
+  const projectId = body.project_id;
+  if (typeof projectId !== "string" || !uuid.test(projectId) ||
+      !["create", "rotate", "revoke"].includes(String(action))) return failure(400);
+  const allowed = action === "create" ? ["key_action", "project_id", "name", "expires_days"] :
+    ["key_action", "project_id", "key_id"];
+  if (Object.keys(body).some(k => !allowed.includes(k))) return failure(400);
+  const keyId = body.key_id;
+  if (action === "create") {
+    if (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120 ||
+        typeof body.expires_days !== "number" || !Number.isInteger(body.expires_days) ||
+        body.expires_days < 1 || body.expires_days > 3650) return failure(400);
+  } else if (typeof keyId !== "string" || !uuid.test(keyId)) return failure(400);
+  const gate = await environmentGate(token);
+  if (gate) return gate;
+  const inventory = await read(token, "/control/v2/projects/?environment=production");
+  if (inventory.status !== 200) return failure(inventory.status);
+  const projects = productionProjects(inventory.data);
+  if (!projects) return failure(502);
+  const project = projects.find(p => p.id === projectId);
+  if (!project) return failure(404);
+  if (!["owner", "admin", "developer"].includes(String(project.role))) return failure(403);
+  const root = "/control/v2/projects/" + projectId + "/api-keys/";
+  if (action !== "create") {
+    const keys = await read(token, root);
+    if (keys.status !== 200) return failure(keys.status);
+    if (!Array.isArray(keys.data)) return failure(502);
+    const key = keys.data.find(k => record(k) && k.id === keyId);
+    if (!record(key)) return failure(404);
+    if (action === "rotate" && key.scopes !== null) return reply({detail:"Only explicitly standard project keys can be rotated by this integration."}, 409);
+  }
+  const path = action === "create" ? root : root + keyId + (action === "rotate" ? "/rotate/" : "/");
+  const method = action === "revoke" ? "DELETE" : "POST";
+  if (!await supportsMethod(token, path, method)) return failure(405);
+  try {
+    const response = await djangoFetch(path, {
+      method, signal: AbortSignal.timeout(10000),
+      ...(action === "create" ? {body: JSON.stringify({name: (body.name as string).trim(), expires_days: body.expires_days})} :
+        action === "rotate" ? {body: "{}"} : {}),
+    }, token);
+    if (action === "revoke") return response.status === 204 ? new NextResponse(null, {status:204, headers}) : failure(response.status);
+    if (response.status !== 201) return failure(response.status);
+    const issued: unknown = await response.json();
+    if (!record(issued) || typeof issued.key !== "string" || !issued.key ||
+        !record(issued.api_key) || typeof issued.api_key.id !== "string" ||
+        !uuid.test(issued.api_key.id)) return failure(502);
+    // One-time response only; never forward arbitrary upstream fields.
+    return reply({ key: issued.key, id: issued.api_key.id }, 201);
   } catch { return failure(503); }
 }
