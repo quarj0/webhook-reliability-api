@@ -28,7 +28,9 @@ def main():
         if name != "egress-proxy":
             require(re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", service.get("image", "")),
                     "Runtime image must be pinned by digest")
-    go_images = {services[name]["image"] for name in ("go-api", "go-worker", "go-destination-probe")}
+    go_images = {
+        services[name]["image"] for name in ("go-api", "go-worker", "go-destination-probe")
+    }
     require(len(go_images) == 1, "All Go services must use the same verified candidate image")
     require(set(services["database-gateway"]["networks"]) == {"production-db", "go-db"},
             "Database gateway must only bridge the production and private database networks")
