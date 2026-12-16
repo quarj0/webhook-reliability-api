@@ -1599,12 +1599,41 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
 // ============================================================================
 // MAIN APPLICATION SHELL (Target: src/app/dashboard/layout.tsx + page.tsx)
 // ============================================================================
-// Preview resources are scoped by environment and project. Workspace and account
-// settings remain workspace-wide; they are never written to a live backend.
+// Separate, versioned preview namespaces. Never migrate the former shared state.
+// Each environment mounts its own application instance; dialogs and pending
+// asynchronous work cannot carry over when the user switches environments.
 const EMPTY_RESOURCE_LIST = Object.freeze([]);
 const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
-function useScopedList(scope, seed) {
-  const [records, setRecords] = useState(seed);
+const STORAGE_PREFIX = 'hookstride.dashboard.preview.v2';
+function slugSafe(name) { return /[a-z0-9]/i.test(name); }
+function storageKey(environment, field) {
+  return STORAGE_PREFIX + ':' + environment + ':' + field;
+}
+function readPreviewState(environment, field, initial) {
+  try {
+    const stored = window.localStorage.getItem(storageKey(environment, field));
+    if (stored !== null) return JSON.parse(stored);
+  } catch (error) {
+    console.error('Unable to read dashboard preview state', error);
+  }
+  return initial;
+}
+function usePersistentState(environment, field, initial) {
+  // Mounted only after hydration; storage is never accessed during SSR.
+  const [value, setValue] = useState(() => readPreviewState(environment, field, initial));
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(storageKey(environment, field), JSON.stringify(value));
+    } catch (error) {
+      console.error('Unable to persist dashboard preview state', error);
+      window.dispatchEvent(new CustomEvent('hookstride-preview-storage-error'));
+    }
+  }, [environment, field, value]);
+  return [value, setValue];
+}
+function useScopedList(scope, field, seed) {
+  const environment = scope.split(':')[0];
+  const [records, setRecords] = usePersistentState(environment, field, seed);
   const items = records[scope] || EMPTY_RESOURCE_LIST;
   const setItems = useCallback((update) => {
     setRecords(previous => {
@@ -1612,58 +1641,76 @@ function useScopedList(scope, seed) {
       const next = typeof update === 'function' ? update(current) : update;
       return { ...previous, [scope]: next };
     });
-  }, [scope]);
+  }, [scope, setRecords]);
   const removeProject = useCallback((projectId) => {
-    setRecords(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => !key.endsWith(':' + projectId))));
-  }, []);
+    setRecords(previous => {
+      const next = { ...previous };
+      delete next[environment + ':' + projectId];
+      return next;
+    });
+  }, [environment, setRecords]);
   return [items, setItems, removeProject];
 }
 
 export default function App({ initialEnvironment = 'Testing' } = {}) {
-  // Navigation & Environment State ('Production' starts empty until real data arrives, 'Testing' uses isolated mock data)
-  const [activeNav, setActiveNav] = useState('overview');
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [ready, setReady] = useState(false);
   const [activeEnvironment, setActiveEnvironment] = useState(initialEnvironment);
+  const [activeNav, setActiveNav] = useState('overview');
+  useEffect(() => {
+    setReady(true);
+  }, []);
+  if (!ready) return <div className="hs-dashboard min-h-screen bg-[#09090b]" aria-busy="true" />;
+  return <EnvironmentDashboard key={activeEnvironment} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} />;
+}
+
+function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeNav, setActiveNav }) {
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [probingRoute, setProbingRoute] = useState(false);
+  const [storageError, setStorageError] = useState(false);
+  useEffect(() => {
+    const notify = () => setStorageError(true);
+    window.addEventListener('hookstride-preview-storage-error', notify);
+    return () => window.removeEventListener('hookstride-preview-storage-error', notify);
+  }, []);
 
   const isSandboxEnv = activeEnvironment === 'Testing';
 
   // User Account Management State
-  const [userAccount, setUserAccount] = useState(INITIAL_USER_ACCOUNT);
-  const [profileNameInput, setProfileNameInput] = useState(INITIAL_USER_ACCOUNT.fullName);
+  const [userAccount, setUserAccount] = usePersistentState(activeEnvironment, 'account', isSandboxEnv ? INITIAL_USER_ACCOUNT : { id: 'preview_account', fullName: 'Preview account', email: 'preview@example.invalid', pendingEmail: '', authProvider: 'Not connected', createdAt: '—', activeSessions: [] });
+  const [profileNameInput, setProfileNameInput] = useState(userAccount.fullName);
   const [newEmailInput, setNewEmailInput] = useState('');
   const [emailVerifyCode, setEmailVerifyCode] = useState('');
   const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
   const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState('');
-  const [accountDeletedScreen, setAccountDeletedScreen] = useState(false);
+  const [accountDeletedScreen, setAccountDeletedScreen] = usePersistentState(activeEnvironment, 'account-deleted', false);
 
   // Workspace & Project State
-  const [workspace, setWorkspace] = useState(INITIAL_WORKSPACE);
-  const [workspaceNameInput, setWorkspaceNameInput] = useState(INITIAL_WORKSPACE.name);
-  const [projects, setProjects] = useState(INITIAL_PROJECTS);
-  const [activeProjectId, setActiveProjectId] = useState(INITIAL_PROJECTS[0].id);
+  const [workspace, setWorkspace] = usePersistentState(activeEnvironment, 'workspace', isSandboxEnv ? INITIAL_WORKSPACE : { id: 'preview_workspace', name: 'Workspace', slug: 'workspace', dataPlaneStatus: 'Not connected', tenantIsolation: 'Preview' });
+  const [workspaceNameInput, setWorkspaceNameInput] = useState(workspace.name);
+  const [projects, setProjects] = usePersistentState(activeEnvironment, 'projects', isSandboxEnv ? INITIAL_PROJECTS.map(p => ({ ...p, environment: 'Testing' })) : []);
+  const [storedProjectId, setActiveProjectId] = usePersistentState(activeEnvironment, 'selected-project', isSandboxEnv ? INITIAL_PROJECTS[0].id : '');
+  const activeProjectId = projects.some(p => p.id === storedProjectId) ? storedProjectId : (projects[0]?.id || '');
   const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
-  const [newProjectEnv, setNewProjectEnv] = useState('Production');
   const [projectToDelete, setProjectToDelete] = useState(null);
   const [deleteConfirmSlug, setDeleteConfirmSlug] = useState('');
 
   // Per-project, per-environment resources; no shared event or destination arrays.
   const scope = activeEnvironment + ':' + activeProjectId;
-  const [rawSources, setSources, clearSources] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_SOURCES });
-  const [endpoints, setEndpoints, clearEndpoints] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_ENDPOINTS });
-  const [connections, setConnections, clearConnections] = useScopedList(scope, {
+  const [rawSources, setSources, clearSources] = useScopedList(scope, 'sources', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_SOURCES } : {});
+  const [endpoints, setEndpoints, clearEndpoints] = useScopedList(scope, 'destinations', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_ENDPOINTS } : {});
+  const [connections, setConnections, clearConnections] = useScopedList(scope, 'connections', isSandboxEnv ? {
     [INITIAL_SCOPE]: INITIAL_CONNECTIONS.map(c => ({
       ...c,
       sourceId: INITIAL_SOURCES.find(src => src.name === c.sourceName)?.id,
       destinationId: INITIAL_ENDPOINTS.find(ep => ep.name === c.destinationName)?.id,
     })),
-  });
+  } : {});
   const sources = useMemo(() => rawSources.map(src => ({
     ...src, connectedDestinations: new Set(connections.filter(c => c.sourceId === src.id).map(c => c.destinationId)).size,
   })), [rawSources, connections]);
-  const [issues, setIssues, clearIssues] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_ISSUES });
-  const [events, setEvents, clearEvents] = useScopedList(scope, { [INITIAL_SCOPE]: INITIAL_EVENTS });
+  const [issues, setIssues, clearIssues] = useScopedList(scope, 'issues', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_ISSUES } : {});
+  const [events, setEvents, clearEvents] = useScopedList(scope, 'events', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_EVENTS } : {});
 
   const [selectedEventId, setSelectedEventId] = useState(null);
 
@@ -1689,14 +1736,14 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
 
   // Overview Telemetry Window & Stream
   const [timeWindow, setTimeWindow] = useState('24h');
-  const [liveStreamActive, setLiveStreamActive] = useState(true);
+  const [liveStreamActive, setLiveStreamActive] = usePersistentState(activeEnvironment, 'stream-active', true);
 
   // Interactive Test Webhook Studio State
   const [testDestId, setTestDestId] = useState(INITIAL_ENDPOINTS[0].id);
   const [testSource, setTestSource] = useState('Stripe');
   const [testEventType, setTestEventType] = useState('payment_intent.succeeded');
   const [testSimulateStatus, setTestSimulateStatus] = useState('200');
-  const [testPayloadJson, setTestPayloadJson] = useState(
+  const [testPayloadJson, setTestPayloadJson] = usePersistentState(activeEnvironment, 'studio-payload',
     JSON.stringify(
       {
         id: 'pi_3Q9xM9eZvKYlo2C1',
@@ -1712,7 +1759,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   );
 
   // Interactive Transformation Studio State
-  const [transformInputJson, setTransformInputJson] = useState(
+  const [transformInputJson, setTransformInputJson] = usePersistentState(activeEnvironment, 'transform-input',
     JSON.stringify(
       {
         event: 'invoice.paid',
@@ -1727,18 +1774,18 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
       2
     )
   );
-  const [transformEnvelopeMode, setTransformEnvelopeMode] = useState('envelope');
-  const [transformTopicRename, setTransformTopicRename] = useState('billing.invoice.settled');
+  const [transformEnvelopeMode, setTransformEnvelopeMode] = usePersistentState(activeEnvironment, 'transform-envelope', 'envelope');
+  const [transformTopicRename, setTransformTopicRename] = usePersistentState(activeEnvironment, 'transform-topic', 'billing.invoice.settled');
 
   // Interactive Customer Portal Simulator State
-  const [portalSubscribedEvents, setPortalSubscribedEvents] = useState({
+  const [portalSubscribedEvents, setPortalSubscribedEvents] = usePersistentState(activeEnvironment, 'portal-subscriptions', {
     'payment.completed': true,
     'payment.failed': true,
     'refund.processed': true,
     'order.created': false,
     'subscription.cancelled': false,
   });
-  const [portalMerchantUrl, setPortalMerchantUrl] = useState(
+  const [portalMerchantUrl, setPortalMerchantUrl] = usePersistentState(activeEnvironment, 'portal-url',
     'https://merchant-app.example.com/webhooks'
   );
 
@@ -1762,23 +1809,23 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   const [newDestAutoReplayMaxAttempts, setNewDestAutoReplayMaxAttempts] = useState(5);
 
   // Team, Security, Billing & Flex Credits State
-  const [teamMembers, setTeamMembers] = useState(INITIAL_TEAM);
+  const [teamMembers, setTeamMembers] = usePersistentState(activeEnvironment, 'team', isSandboxEnv ? INITIAL_TEAM : []);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('Developer');
-  const [apiKeys, setApiKeys, clearApiKeys] = useScopedList(scope, {
+  const [apiKeys, setApiKeys, clearApiKeys] = useScopedList(scope, 'api-keys', isSandboxEnv ? {
     [INITIAL_SCOPE]: [{
       id: 'key_01', name: 'Primary Backend Worker', prefix: 'hs_test_9a4f1c...',
       last4: '8e2b', scopes: ['webhooks:write', 'webhooks:read', 'replay:execute'],
       createdAt: '2026-11-02', expiresAt: '2027-05-02', status: 'active',
     }],
-  });
-  const [mfaEnabled, setMfaEnabled] = useState(true);
-  const [ssrfProtection, setSsrfProtection] = useState(true);
-  const [payloadRedaction, setPayloadRedaction] = useState(true);
-  const [currentPlanId, setCurrentPlanId] = useState('team');
+  } : {});
+  const [mfaEnabled, setMfaEnabled] = usePersistentState(activeEnvironment, 'mfa', true);
+  const [ssrfProtection, setSsrfProtection] = usePersistentState(activeEnvironment, 'ssrf', true);
+  const [payloadRedaction, setPayloadRedaction] = usePersistentState(activeEnvironment, 'redaction', true);
+  const [currentPlanId, setCurrentPlanId] = usePersistentState(activeEnvironment, 'plan', isSandboxEnv ? 'team' : 'free');
   const [flexCreditsChoice, setFlexCreditsChoice] = useState(50000);
-  const [flexPurchasedBalance, setFlexPurchasedBalance] = useState(50000);
-  const [billingRecords, setBillingRecords] = useScopedList(activeEnvironment, { Testing: INITIAL_BILLING_RECORDS });
+  const [flexPurchasedBalance, setFlexPurchasedBalance] = usePersistentState(activeEnvironment, 'flex-balance', isSandboxEnv ? 50000 : 0);
+  const [billingRecords, setBillingRecords] = usePersistentState(activeEnvironment, 'billing', isSandboxEnv ? INITIAL_BILLING_RECORDS : []);
   const [supportPrompt, setSupportPrompt] = useState('');
   const [supportReply, setSupportReply] = useState(
     'Ask any question about delivery retries, auto-replay policies, HMAC verification, or paste an Event ID for troubleshooting.'
@@ -1876,7 +1923,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
           processed_at: new Date().toISOString(),
         },
       };
-      setEvents((prev) => [newEvt, ...prev.slice(0, 39)]);
+      setEvents((prev) => [newEvt, ...prev]);
     }, 6500);
     return () => clearInterval(interval);
   }, [liveStreamActive, isSandboxEnv, hasProjects, endpoints, activeProject?.slug, setEvents]);
@@ -2122,6 +2169,11 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
       }
     }
     setShowDeleteAccountModal(false);
+    for (const project of projects) {
+      clearSources(project.id); clearEndpoints(project.id); clearConnections(project.id); clearIssues(project.id); clearEvents(project.id); clearApiKeys(project.id);
+    }
+    setProjects([]); setActiveProjectId(''); setTeamMembers([]); setBillingRecords([]);
+    setUserAccount(prev => ({ ...prev, activeSessions: [], pendingEmail: '' }));
     setAccountDeletedScreen(true);
   };
 
@@ -2372,6 +2424,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   const handleCreateProject = (e) => {
     e.preventDefault();
     if (!newProjectName.trim()) return;
+    if (!slugSafe(newProjectName)) { triggerToast('Invalid Project Name', 'Use at least one letter or number.'); return; }
     if (projects.length >= currentPlan.projectLimit) {
       triggerToast(
         'Project Limit Reached',
@@ -2384,12 +2437,12 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-');
     const created = {
-      id: `proj_${slug}_${Math.floor(100 + Math.random() * 900)}`,
+      id: `proj_${crypto.randomUUID()}`,
       name: newProjectName.trim(),
       slug,
-      environment: newProjectEnv,
-      engineProvisioned: true,
-      syncedAt: 'just now',
+      environment: activeEnvironment,
+      engineProvisioned: isSandboxEnv,
+      syncedAt: isSandboxEnv ? 'just now' : 'Not connected',
       eventsThisPeriod: 0,
       destinationsCount: 0,
       sourcesCount: 0,
@@ -2401,7 +2454,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
     setShowCreateProjectModal(false);
     triggerToast(
       'Project Provisioned',
-      `"${created.name}" created and automatically synchronized with the delivery data plane.`
+      `"${created.name}" created in ${activeEnvironment}.`
     );
   };
 
@@ -2644,7 +2697,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   const maxTrafficVal = Math.max(...trafficSeries.map((d) => d.delivered + d.retried + d.failed), 1);
 
   const workspaceWideNavs = new Set(['projects', 'workspace', 'billing', 'support', 'account']);
-  const showNoProjectEmptyState = !hasProjects && !workspaceWideNavs.has(activeNav);
+  const showNoProjectEmptyState = !hasProjects && !workspaceWideNavs.has(activeNav) && !(activeNav === 'portal' && !isSandboxEnv);
 
   // Full-screen terminal confirmation if user permanently deleted their account
   if (accountDeletedScreen) {
@@ -2669,8 +2722,8 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
           <button
             type="button"
             onClick={() => {
-              setUserAccount(INITIAL_USER_ACCOUNT);
-              setProfileNameInput(INITIAL_USER_ACCOUNT.fullName);
+              setUserAccount(isSandboxEnv ? INITIAL_USER_ACCOUNT : { id: 'preview_account', fullName: 'Preview account', email: 'preview@example.invalid', pendingEmail: '', authProvider: 'Not connected', createdAt: '—', activeSessions: [] });
+              setProfileNameInput(isSandboxEnv ? INITIAL_USER_ACCOUNT.fullName : 'Preview account');
               setDeleteAccountConfirmText('');
               setAccountDeletedScreen(false);
               setActiveNav('overview');
@@ -2816,6 +2869,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
         {/* MAIN VIEWPORT                                                       */}
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+          {storageError && <p role="alert" className="p-3 rounded-xl border border-rose-500/30 text-rose-300 text-xs">Browser storage is unavailable. Recent changes may not survive a reload.</p>}
           {/* ZERO-PROJECT WORKSPACE EMPTY STATE */}
           {showNoProjectEmptyState && (
             <div className="rounded-2xl bg-[#111113] border border-zinc-800/90 p-8 sm:p-12 text-center max-w-2xl mx-auto my-8 space-y-5">
@@ -4924,16 +4978,8 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
                 />
               </div>
               <div>
-                <label className="text-zinc-400 block mb-1">Environment Label</label>
-                <select
-                  value={newProjectEnv}
-                  onChange={(e) => setNewProjectEnv(e.target.value)}
-                  className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
-                >
-                  <option value="Production">Production</option>
-                  <option value="Staging">Staging</option>
-                  <option value="Development">Development</option>
-                </select>
+                <label className="text-zinc-400 block mb-1">Environment</label>
+                <div className="rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-zinc-100">{activeEnvironment}</div>
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">

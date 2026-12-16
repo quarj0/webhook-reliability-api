@@ -88,7 +88,7 @@ test('testing resources remain isolated by project and environment', async ({ pa
   await expect(page.getByRole('heading', {name:'Inbound Webhook Sources (4)', exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByText('Production preview:',{exact:false})).toHaveCount(0);
-  await expect(page.getByRole('heading', {name:'Inbound Webhook Sources (0)', exact:true})).toBeVisible();
+  await expect(page.getByRole('heading', {name:'Create your first project to start routing webhooks'})).toBeVisible();
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByRole('heading', {name:'Inbound Webhook Sources (4)', exact:true})).toBeVisible();
   await navigate(page,'Test Webhook Studio');
@@ -123,7 +123,7 @@ test('scoped API keys are created, revealed once, rotated and revoked; productio
   await expect(row).toContainText('Revoked');
   await expect(secret).toHaveCount(0);
   await page.getByRole('button',{name:'Production',exact:true}).click();
-  await expect(page.getByText('No API keys in this environment yet.')).toBeVisible();
+  await expect(page.getByRole('heading', {name:'Create your first project to start routing webhooks'})).toBeVisible();
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(row).toContainText('Revoked');
 });
@@ -148,4 +148,40 @@ test('connection create edit and delete update scoped routing inventory', async 
   await row.getByRole('button',{name:'Delete',exact:true}).click();
   await page.getByRole('button',{name:'Confirm Deletion'}).click();
   await expect(row).toHaveCount(0);
+});
+
+test('project deletion in Production cannot erase Testing projects, and both persist after reload', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Projects');
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Subscription Ledger',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'No projects created in this workspace'})).toBeVisible();
+  await page.getByRole('button',{name:'New Project',exact:true}).click();
+  await page.getByPlaceholder('e.g. Checkout Core EU').fill('Production Only');
+  await page.getByRole('button',{name:'Provision Project'}).click();
+  await expect(page.getByRole('heading',{name:'Production Only',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Production Only',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Production Only',exact:true})).toBeVisible();
+  await page.reload();
+  await navigate(page,'Projects');
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Production Only',exact:true})).toBeVisible();
+  await page.getByTitle('Delete Production Only').click();
+  const confirmation=page.locator('form').filter({hasText:'production-only'});
+  await confirmation.locator('input').fill('production-only');
+  await confirmation.getByRole('button',{name:/delete project/i}).click();
+  await expect(page.getByRole('heading',{name:'No projects created in this workspace'})).toBeVisible();
+  await page.getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Subscription Ledger',exact:true})).toBeVisible();
+  await page.reload();
+  await navigate(page,'Projects');
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'No projects created in this workspace'})).toBeVisible();
 });
