@@ -2526,7 +2526,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       if (projectToDelete.role !== 'owner' || deleteConfirmSlug !== projectToDelete.name) return;
       setProjectSaving(true);
       try {
-        await liveRequest('/api/projects/' + projectToDelete.id, {method: 'DELETE', body: JSON.stringify({confirmation_name: deleteConfirmSlug})});
+        await liveRequest('/api/dashboard/live', {method: 'DELETE', body: JSON.stringify({project_id: projectToDelete.id, confirmation_name: deleteConfirmSlug})});
         setProjectToDelete(null); setDeleteConfirmSlug(''); setActiveProjectId('');
         liveInventory.refresh(); triggerToast('Project deleted', 'The backend confirmed deletion.');
       } catch (error) { triggerToast('Project deletion failed', error.message); }
@@ -4109,6 +4109,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                             </span>
                           </div>
                           <p className="font-mono text-[11px] text-zinc-500 mt-0.5">{proj.id}</p>
+                          {live && <p className="text-xs text-zinc-400 mt-1">{proj.accountName} · {proj.role}</p>}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           {proj.id !== activeProjectId ? (

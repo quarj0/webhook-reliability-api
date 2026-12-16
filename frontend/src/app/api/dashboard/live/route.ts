@@ -112,3 +112,29 @@ export async function POST(request: NextRequest) {
     return reply({ id: created.id }, 201);
   } catch { return failure(503); }
 }
+
+export async function DELETE(request: NextRequest) {
+  if (!validRequestOrigin(request)) return failure(403);
+  const token = await sessionToken();
+  if (!token) return failure(401);
+  const body: unknown = await request.json().catch(() => null);
+  if (!record(body) || typeof body.project_id !== "string" || !uuid.test(body.project_id) ||
+      typeof body.confirmation_name !== "string" ||
+      Object.keys(body).some(k => k !== "project_id" && k !== "confirmation_name")) return failure(400);
+  const inventory = await read(token, "/control/v2/projects/?environment=production");
+  if (inventory.status !== 200) return failure(inventory.status);
+  const projects = productionProjects(inventory.data);
+  if (!projects) return failure(502);
+  const project = projects.find(p => p.id === body.project_id);
+  if (!project) return failure(404);
+  if (project.role !== "owner") return failure(403);
+  if (project.name !== body.confirmation_name) return failure(400);
+  try {
+    const response = await djangoFetch("/control/v2/projects/" + body.project_id + "/", {
+      method: "DELETE", signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({ confirmation_name: body.confirmation_name }),
+    }, token);
+    if (response.status !== 204) return failure(response.status);
+    return new NextResponse(null, { status: 204, headers });
+  } catch { return failure(503); }
+}
