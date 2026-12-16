@@ -57,3 +57,41 @@ reverting code or restoring a stale production database.
 The Compose template and static validation are preparation only; neither
 proves live DNS/TLS, actual network isolation, credentials, throughput, or
 commissioning. No live changes are authorized by this document.
+
+
+## Permanent deployment contract and completion gate
+
+Keep the existing `hookstride-api-rollout.service`, timer, trusted host
+installation, production receipt bucket, shared writer lock and recovery
+entrypoint. Do not introduce another release-numbered controller, timer, database,
+or set of permanent credentials for ordinary feature releases. Release 2 is
+the one-time transition from Django-only deployment to a Go and Django stack.
+
+The existing controller is schema-neutral and its full-stack transaction manages
+Django workers only. Receipt generation and private Go startup are not evidence
+that these limitations have been removed. The permanent controller must:
+
+- Discover successful exact main CI, authenticate the complete runtime image
+  set, and compare complete commit trees when the compare API caps its output.
+- Reuse persistent, root-owned configuration, network identities, database
+  roles and secrets; stage immutable candidates without changing live routing.
+- Handle ordinary Go and Django changes without release-specific path approvals.
+  Rehearse compatible schema expansions from the serving schema, run approved
+  forward migrations once under the existing deployment lock, and hold unsafe
+  or irreversible schema changes rather than automatically downgrading data.
+- Reconcile configuration and delivery ownership across revisions, drain workers
+  safely, verify readiness, and journal routing changes under the same writer
+  lock. Preserve durable admission and billing authority during recovery.
+- Retain only the active and necessary rollback runtime generations after
+  verified success; never delete persistent volumes or outstanding delivery work.
+
+Completion is an operational result, not a green unit-test suite. Record the
+initial commissioning receipt, then **two successive ordinary main merges**
+(one Go runtime change, one Django change with a backward-compatible migration)
+using the same installed controller, timer, configuration and database roles.
+Require exact-revision live readiness, synthetic intake and delivery, no lost
+or duplicated claims, correct quota accounting, and an interrupted-candidate
+recovery exercise in a disposable environment. No manual configuration or
+new release-specific scripts between the two merges. Until those checks have
+passed, report the architecture as incomplete. A test with simulated services
+does not replace the live repeat-deployment evidence.
