@@ -9,6 +9,12 @@ import time
 
 CONTAINER = re.compile(r"[0-9a-f]{64}")
 ROLES = frozenset({"worker", "beat", "delivery-recovery"})
+GO_PROJECT = "hookstride-go-production"
+GO_ROLES = frozenset({"go-api", "go-worker", "go-destination-probe"})
+
+
+def roles_for_project(project):
+    return GO_ROLES if project == GO_PROJECT else ROLES
 
 
 def require(condition, message):
@@ -19,7 +25,7 @@ def require(condition, message):
 def _inspect(engine, identity, role):
     require(isinstance(identity, str) and CONTAINER.fullmatch(identity),
             "Exact container ID required")
-    require(role in ROLES, "Unknown service role")
+    require(role in roles_for_project(engine.project), "Unknown service role")
     obj = engine.inspect(identity)
     labels = obj["Config"]["Labels"]
     require(
