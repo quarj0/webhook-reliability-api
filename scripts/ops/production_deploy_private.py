@@ -155,7 +155,7 @@ def _host_settings(profile):
     return {**profile, "OomKillDisable": profile.get("OomKillDisable") or False}
 
 
-def stage_private(active, candidate, slot):
+def stage_private(active, candidate, slot, *, before_ready=None):
     """Prepare a pinned image. Never bind ports or create a worker."""
 
     revision, image = candidate["revision"], candidate["image"]
@@ -219,6 +219,8 @@ def stage_private(active, candidate, slot):
         _docker(["start", prepared["Id"]])
     if _active_revision(slot) != revision:
         raise RuntimeError("Started candidate did not match the verified revision")
+    if before_ready is not None:
+        before_ready()
     _ready(slot)
 
 
