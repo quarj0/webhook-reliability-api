@@ -1,0 +1,105 @@
+#!/bin/sh
+# Render an operator-reviewed transaction only; never connect to PostgreSQL.
+set -eu
+if [ "$#" -ne 2 ]; then
+    echo "Usage: $0 EXPECTED_PRODUCTION_DATABASE EXPECTED_GO_TARGET_UUID" >&2
+    exit 2
+fi
+database=$1
+target=$2
+if ! printf '%s\n' "$database" | grep -Eq '^[a-zA-Z_][a-zA-Z0-9_]{0,62}$' ||
+    [ "$database" = hookstride_go_staging ]; then
+    echo "Expected a production database identifier, not staging." >&2
+    exit 2
+fi
+if ! printf '%s\n' "$target" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'; then
+    echo "Expected a pinned Go database identity UUID." >&2
+    exit 2
+fi
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+cat <<SQL
+\\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
+SET LOCAL hookstride.bootstrap_database = '$database';
+SET LOCAL hookstride.bootstrap_target = '$target';
+DO \$\$
+BEGIN
+    IF current_database() <> current_setting('hookstride.bootstrap_database')
+       OR to_regclass('public.webhooks_project') IS NULL
+       OR current_user <> session_user
+       OR current_setting('session_replication_role') <> 'origin'
+       OR current_user <> (SELECT pg_get_userbyid(relowner)
+           FROM pg_class WHERE oid = 'hookstride_data.projects'::regclass)
+       OR (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
+          IS DISTINCT FROM current_setting('hookstride.bootstrap_target')::uuid THEN
+        RAISE EXCEPTION 'Wrong shared database, identity, or schema owner';
+    END IF;
+END;
+\$\$;
+LOCK TABLE hookstride_data.projects, hookstride_data.delivery_outbox
+    IN ACCESS EXCLUSIVE MODE;
+DO \$\$
+BEGIN
+    -- Fresh production installation only. No migration of active Go tenants,
+    -- grants, historic events or keys is implicit in this transaction.
+    IF EXISTS (SELECT FROM hookstride_data.projects)
+       OR EXISTS (SELECT FROM hookstride_data.delivery_outbox)
+       OR EXISTS (SELECT FROM hookstride_data.events)
+       OR EXISTS (SELECT FROM hookstride_data.workspace_intake_grants)
+       OR EXISTS (SELECT FROM hookstride_data.api_keys)
+       OR EXISTS (SELECT FROM hookstride_data.acceptance_receipts)
+       OR EXISTS (SELECT FROM hookstride_data.inbound_receipts) THEN
+        RAISE EXCEPTION 'Nonempty Go schema requires explicit reconciliation';
+    END IF;
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname IN (
+        'hookstride_prod_go_worker', 'hookstride_prod_go_legacy',
+        'hookstride_prod_go_publisher', 'hookstride_prod_go_api'
+    )) OR to_regclass('hookstride_data.compatible_delivery_logins') IS NOT NULL
+       OR to_regprocedure('hookstride_data.prune_commissioned_history(uuid)') IS NOT NULL
+       OR EXISTS (SELECT FROM pg_constraint
+          WHERE conrelid = 'hookstride_data.projects'::regclass
+            AND conname = 'projects_paid_pending_inert') THEN
+        RAISE EXCEPTION 'Existing fleet objects require inspection; refusing partial bootstrap';
+    END IF;
+END;
+\$\$;
+SQL
+cat "$root/dataplane/paid_pending_publisher_draft.sql" \
+    "$root/dataplane/delivery_claim_authority_draft.sql" \
+    "$root/dataplane/delivery_retention_authority.sql"
+cat <<'SQL'
+
+-- No passwords or worker compatibility attestation are installed here.
+-- The API login stays unprivileged until its reviewed grants are installed.
+CREATE ROLE hookstride_prod_go_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOINHERIT NOREPLICATION NOBYPASSRLS;
+CREATE ROLE hookstride_prod_go_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOINHERIT NOREPLICATION NOBYPASSRLS;
+CREATE ROLE hookstride_prod_go_legacy LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOINHERIT NOREPLICATION NOBYPASSRLS;
+CREATE ROLE hookstride_prod_go_publisher LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOINHERIT NOREPLICATION NOBYPASSRLS;
+GRANT USAGE ON SCHEMA hookstride_data TO hookstride_prod_go_worker;
+GRANT EXECUTE ON FUNCTION hookstride_data.prune_commissioned_history(uuid)
+    TO hookstride_prod_go_worker;
+GRANT SELECT ON hookstride_data.projects, hookstride_data.destinations,
+    hookstride_data.destination_delivery, hookstride_data.delivery_outbox,
+    hookstride_data.events TO hookstride_prod_go_worker;
+GRANT UPDATE (lease_token, available_at, payload_contract_snapshot, completed_attempts),
+    DELETE ON hookstride_data.delivery_outbox TO hookstride_prod_go_worker;
+GRANT SELECT, INSERT, UPDATE ON hookstride_data.destination_circuits,
+    hookstride_data.destination_dispatch_limits TO hookstride_prod_go_worker;
+GRANT SELECT, INSERT, DELETE ON hookstride_data.destination_permits
+    TO hookstride_prod_go_worker;
+GRANT INSERT(project_id,last_sequence), UPDATE(last_sequence), SELECT(last_sequence,project_id)
+    ON hookstride_data.recovery_notice_sequences TO hookstride_prod_go_worker;
+GRANT INSERT(project_id,sequence,destination_id,generation,kind,event_id)
+    ON hookstride_data.recovery_notices TO hookstride_prod_go_worker;
+GRANT INSERT ON hookstride_data.delivery_attempts TO hookstride_prod_go_worker;
+GRANT UPDATE(status) ON hookstride_data.events TO hookstride_prod_go_worker;
+-- Deliberately no compatibility attestation here: only an operator who has
+-- verified the actual worker binary may attest the login.
+COMMIT;
+SQL
