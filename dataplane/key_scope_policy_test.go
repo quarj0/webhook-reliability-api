@@ -33,6 +33,18 @@ func TestDatabaseKeyScopePolicy(t *testing.T) {
 			}
 		})
 	}
+	for _, malformed := range []string{
+		"ARRAY[['events:read'],['events:write']]",
+		"ARRAY['events:read',NULL]",
+	} {
+		var allowed bool
+		// These expressions are fixed SQL test fixtures, never external input.
+		err := pool.QueryRow(ctx, "SELECT hookstride_data.key_scope_allowed("+malformed+
+			", 'events:read')").Scan(&allowed)
+		if err != nil || allowed {
+			t.Fatalf("malformed grant should deny without error: allowed=%v err=%v", allowed, err)
+		}
+	}
 	tenant := seedTenant(t, ctx, pool, 10)
 	_, err := pool.Exec(ctx, `
 		UPDATE hookstride_data.api_keys SET scopes=ARRAY['events:read']

@@ -61,9 +61,9 @@ CREATE OR REPLACE FUNCTION hookstride_data.key_scope_allowed(grants text[], requ
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $function$
     SELECT CASE
         WHEN grants IS NULL THEN true
+        WHEN array_ndims(grants) IS DISTINCT FROM 1 THEN false
         ELSE COALESCE(
-            array_ndims(grants) = 1
-            AND cardinality(grants) > 0
+            cardinality(grants) > 0
             AND array_position(grants, NULL::text) IS NULL
             AND grants <@ ARRAY[
                 'events:write', 'events:read', 'events:replay',
