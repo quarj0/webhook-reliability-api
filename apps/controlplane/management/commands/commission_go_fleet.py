@@ -34,11 +34,12 @@ class Command(BaseCommand):
             "HOOKSTRIDE_GO_FLEET_LEGACY_LOGIN": "legacy_login",
             "HOOKSTRIDE_GO_FLEET_PUBLISHER_LOGIN": "publisher_login",
         }
-        roles = {key: os.environ.get(name, "") for name, key in role_env.items()}
+        role_values = {name: os.environ.get(name, "") for name in role_env}
+        roles = {key: role_values[name] for name, key in role_env.items()}
         missing = [
             name for name, value in {
                 "HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL": dsn,
-                **roles,
+                **role_values,
                 "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY": os.environ.get(
                     "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", ""
                 ),
