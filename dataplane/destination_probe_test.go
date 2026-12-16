@@ -57,6 +57,13 @@ func TestDestinationProbeOnlyChecksHTTPS(t *testing.T) {
 		`{"url":"https://example.com:8443/"}`,
 		`{"url":"https://name:secret@example.com/"}`,
 		`{"url":"https://example.com/#target"}`,
+		`{"url":"https://127.0.0.1/"}`,
+		`{"url":"https://169.254.169.254/"}`,
+		`{"url":"https://100.64.0.1/"}`,
+		`{"url":"https://[::ffff:10.0.0.1]/"}`,
+		`{"url":"https://[fc00::1]/"}`,
+		`{"url":"https://localhost./"}`,
+		`{"url":"https://service.internal/"}`,
 		`{"url":"https://example.com"}{}`,
 	} {
 		result := httptest.NewRecorder()
