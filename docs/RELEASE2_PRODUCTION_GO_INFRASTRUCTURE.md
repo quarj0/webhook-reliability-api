@@ -14,10 +14,15 @@ The production API and all Django workers remain unchanged during preparation.
 - Use the existing production PostgreSQL database, with separate schemas,
   distinct restricted worker credentials, and full certificate verification.
   Do not create a second database or reuse the staging authority identity.
-- Provision the Go schema and reviewed authority SQL separately. The staging
-  bootstrap is not valid for production. Role grants and attestation, schema
-  owner/API privilege separation, and actual worker binary verification remain
-  required before starting the private candidate.
+- Provision the Go schema separately. The production-only renderer
+  `sh deploy/go-production/render-fleet-bootstrap.sh EXPECTED_DATABASE EXPECTED_TARGET_UUID`
+  emits SQL for private operator review, not execution. It refuses an existing
+  Go inventory, wrong pin, wrong schema owner and partial authority setup.
+  Its worker grants are explicit; it creates an API login with no application
+  grants, installs no passwords, and does not attest the worker. API grants,
+  schema owner/API privilege separation, tested restricted credentials and
+  actual worker binary verification remain required before starting the candidate.
+  Do not apply the rendered SQL to a live database merely because rendering succeeds.
 - Inspect existing Docker subnets and reserve the two private bridges; create
   the external Go private bridge as an internal network. Verify its actual
   isolation on the host. Supply the verified database hostname, CA and network.
