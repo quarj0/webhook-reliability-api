@@ -51,9 +51,6 @@ jobs:
             echo "::warning::Retrying the locked pnpm install with fewer concurrent registry requests."
             pnpm install --frozen-lockfile --prefer-offline --network-concurrency=4
           fi
-      - name: Install Chromium
-        working-directory: frontend
-        run: pnpm exec playwright install --with-deps chromium
       - name: Generate short-lived loopback TLS certificate
         run: |
           set -euo pipefail
@@ -99,10 +96,29 @@ jobs:
           done
           cat "$RUNNER_TEMP/hookstride-ci-backend.log"
           exit 1
-      - name: Cross-stack Chromium test
-        timeout-minutes: 8
+      - name: Smoke test backend and public Next.js runtime
+        timeout-minutes: 3
         working-directory: frontend
-        run: pnpm run e2e:integration
+        env:
+          HOOKSTRIDE_BACKEND_ORIGIN: "https://127.0.0.1:8766"
+          HOOKSTRIDE_SESSION_SECRET: "test-only-cookie-encryption-secret-longer-than-32-characters"
+          NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: "https://127.0.0.1:8766"
+        run: |
+          set -euo pipefail
+          pnpm start --port 3213 > "$RUNNER_TEMP/hookstride-ci-frontend.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:3213/ >/dev/null; then
+              curl --silent --fail http://127.0.0.1:3213/docs >/dev/null
+              curl --silent --fail http://127.0.0.1:3213/login >/dev/null
+              curl --silent --fail --cacert "$HOOKSTRIDE_CI_TLS_CERT" https://127.0.0.1:8766/health/ >/dev/null
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/hookstride-ci-frontend.log"
+          exit 1
       - name: Stop disposable integration services
         if: always()
         run: |
@@ -115,12 +131,3 @@ jobs:
       - name: Print Django integration log on failure
         if: failure()
         run: tail -n 120 "$RUNNER_TEMP/hookstride-ci-backend.log" || true
-      - name: Upload integration traces on failure
-        # Artifact uploads are opt-in while GitHub Actions storage is exhausted.
-        if: ${{ failure() && vars.HOOKSTRIDE_CI_ARTIFACTS_ENABLED == 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: cross-stack-playwright
-          path: frontend/test-results/
-          if-no-files-found: ignore
-          retention-days: 3

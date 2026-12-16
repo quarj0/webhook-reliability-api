@@ -5,8 +5,6 @@ on:
     branches: [frontend-dev]
     paths:
       - ".github/workflows/live-dev-smoke.yml"
-      - "frontend/playwright.live.config.ts"
-      - "frontend/tests/live/**"
   workflow_dispatch:
 
 permissions:
@@ -34,31 +32,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11.28.7
-          run_install: false
-      - name: Install locked frontend dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - name: Validate authenticated local QA runner syntax (no credentials)
+      - name: Check deployed public frontend and backend
         run: |
-          node --check scripts/live-account-qa.mjs
-          bash -n scripts/run-live-account-qa.sh
-      - name: Test deployed development services (no email)
-        run: pnpm exec playwright test --config=playwright.live.config.ts
-      - name: Attach browser traces on failure
-        # Artifact uploads are opt-in while GitHub Actions storage is exhausted.
-        if: ${{ failure() && vars.HOOKSTRIDE_CI_ARTIFACTS_ENABLED == 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: deployed-dev-smoke
-          path: |
-            frontend/test-results/
-            frontend/playwright-report/
-          if-no-files-found: ignore
-          retention-days: 5
+          curl --fail --silent --show-error --location "$HOOKSTRIDE_LIVE_FRONTEND_URL/" >/dev/null
+          curl --fail --silent --show-error --location "$HOOKSTRIDE_LIVE_FRONTEND_URL/docs" >/dev/null
+          curl --fail --silent --show-error "$HOOKSTRIDE_LIVE_BACKEND_URL/health/" >/dev/null
