@@ -1,14 +1,23 @@
 import { expect, test } from "@playwright/test";
 
-test("deletion email in a different browser fails without login or confirmation", async ({ page }) => {
-  await page.goto("/dashboard/account/confirm#token=" + "a".repeat(43));
-  await expect(page).toHaveURL(/\/account\/deletion\/confirm$/);
-  await expect(page.getByRole("region", { name: "Confirm account deletion" }).getByRole("alert")).toContainText("original signed-in browser");
-  await expect(page.getByRole("button", { name: "Permanently delete my account" })).toHaveCount(0);
+test("legacy email-link confirmation page cannot confirm deletion", async ({ page }) => {
+  await page.goto("/account/deletion/confirm#token=" + "a".repeat(43));
+  await expect(
+    page.getByRole("heading", { name: "Email-link deletion is no longer supported" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Permanently delete my account/i }),
+  ).toHaveCount(0);
 });
 
-test("missing deletion token cannot submit", async ({ page }) => {
-  await page.goto("/account/deletion/confirm");
-  await expect(page.getByRole("region", { name: "Confirm account deletion" }).getByRole("alert")).toContainText("valid deletion link");
-  await expect(page.getByRole("button", { name: "Permanently delete my account" })).toHaveCount(0);
+test("legacy email-link deletion APIs are unavailable", async ({ request }) => {
+  const start = await request.post("/api/account/deletion", {
+    data: { browser: "a".repeat(64) },
+  });
+  expect(start.status()).toBe(405);
+
+  const confirm = await request.post("/api/account/deletion/confirm", {
+    data: { token: "a".repeat(43) },
+  });
+  expect(confirm.status()).toBe(404);
 });
