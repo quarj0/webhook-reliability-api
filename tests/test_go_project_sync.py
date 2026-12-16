@@ -1286,5 +1286,7 @@ def test_fleet_shopify_setup_ignores_obsolete_pilot_restrictions(staging_project
         "default_destination": str(legacy_endpoint.pk),
         "signing_secret": "fixture-another-shopify-secret",
     }, format="json").status_code == 400
-    testing = SimpleNamespace(environment=Project.Environment.TESTING, django_admission_epoch=uuid4())
+    testing = SimpleNamespace(
+        environment=Project.Environment.TESTING, django_admission_epoch=uuid4(),
+    )
     assert not control_api.shopify_setup_available(testing)
