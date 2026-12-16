@@ -52,6 +52,7 @@ from apps.ingress.control_api import (
     IncomingRegistrationRevokeView,
     IncomingRouteConditionsView,
     IncomingRoutesView,
+    IncomingSourceDetailView,
     IncomingSourceSecretView,
     IncomingSourcesView,
 )
@@ -269,6 +270,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/incoming/sources/",
         IncomingSourcesView.as_view(),
         name="control-incoming-sources",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/",
+        IncomingSourceDetailView.as_view(),
+        name="control-incoming-source-detail",
     ),
     path(
         "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",

@@ -81,6 +81,15 @@ class SourceInput(serializers.Serializer):
         return attrs
 
 
+class SourceNameInput(serializers.Serializer):
+    name = serializers.CharField(max_length=120)
+
+    def validate(self, attrs):
+        if not isinstance(self.initial_data, dict) or set(self.initial_data) != {"name"}:
+            raise ValidationError("Provide the source name only.")
+        return attrs
+
+
 class SourceSecretInput(serializers.Serializer):
     signing_secret = serializers.CharField(max_length=255, trim_whitespace=False)
 
@@ -355,6 +364,23 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         if source.provider == "custom":
             result["signing_secret"] = source.get_signing_secret()
         return Response(result, status=status.HTTP_201_CREATED)
+
+
+class IncomingSourceDetailView(ControlPlaneAuthenticatedView):
+    """Edit display metadata without altering ingress or deduplication policy."""
+
+    @extend_schema(request=SourceNameInput, responses={200: dict})
+    def patch(self, request, project_id, source_id):
+        project = _project(request, project_id, write=True)
+        serializer = SourceNameInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            source = get_object_or_404(
+                IncomingSource.objects.select_for_update(), pk=source_id, project=project,
+            )
+            source.name = serializer.validated_data["name"]
+            source.save(update_fields=["name", "updated_at"])
+        return Response({"id": str(source.pk), "name": source.name})
 
 
 class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
