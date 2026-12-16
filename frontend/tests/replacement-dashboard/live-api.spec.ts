@@ -196,3 +196,63 @@ test('live destination controls persist only accepted backend changes and displa
   expect(stored).not.toContain(secret);
   expect(stored).not.toContain(rotated);
 });
+
+test('live inbound source and routing use authoritative inventory and one-time custom secrets',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const sourceId='66666666-6666-6666-6666-666666666666';
+  const destinationId='77777777-7777-7777-7777-777777777777';
+  const routeId='88888888-8888-8888-8888-888888888888';
+  const secret='fixture-source-signing-secret-not-real';
+  let sources:Record<string,unknown>[]=[];
+  let routes:Record<string,unknown>[]=[];
+  let failRoute=true;
+  const writes:Record<string,unknown>[]=[];
+  await page.route('**/api/dashboard/live**',async route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(req.method()==='POST'){
+      const body=req.postDataJSON();writes.push(body);
+      if(body.ingress_action==='create_source'){
+        sources=[{id:sourceId,name:body.name,provider:'custom',routing:'rules',is_active:true,advanced_conditions:true,ingest_url:'https://api.example.invalid/ingest/v2/'+sourceId+'/'}];
+        return route.fulfill({status:201,json:{source:sources[0],signing_secret:secret}});
+      }
+      if(body.ingress_action==='create_route'||body.ingress_action==='create_condition_route'){
+        if(failRoute)return route.fulfill({status:409,json:{detail:'Backend request failed.'}});
+        routes=[...routes,{id:routeId,source:sourceId,endpoint:destinationId,event_pattern:body.event_pattern,is_active:true,conditions:body.conditions??{}}];
+        return route.fulfill({status:201,json:{id:routeId}});
+      }
+      return route.fulfill({status:400,json:{detail:'Unsupported operation'}});
+    }
+    if(['sources','routing'].includes(url.searchParams.get('section')??''))return route.fulfill({json:{
+      sources,routes,destinations:[{id:destinationId,name:'Receiver',is_active:true,url:'https://receiver.example.invalid'}],
+      destinationPage:1,hasNext:false,hasPrevious:false,shopifyAvailable:false,
+      capabilities:{createSource:true,createRoute:true,createConditions:true,updateSecret:true}}});
+    if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/Inbound Sources/}).click();
+  await page.getByRole('button',{name:'New Source',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByLabel('Source Name').fill('Custom Source');
+  await expect(dialog.locator('option[value="shopify"]')).toBeDisabled();
+  await expect(dialog.locator('option[value="resend"]')).toHaveCount(0);
+  await dialog.getByRole('button',{name:'Create Source'}).click();
+  await expect(page.getByTestId('one-time-source-secret')).toHaveText(secret);
+  await page.getByRole('button',{name:'Dismiss source secret'}).click();
+  await expect(page.getByRole('heading',{name:'Custom Source',exact:true})).toBeVisible();
+  await page.locator('nav').getByRole('button',{name:/Routing & Transforms/}).click();
+  await page.getByRole('button',{name:'Add Conditional Route'}).click();
+  await dialog.getByLabel('Destination',{exact:true}).selectOption(destinationId);
+  await dialog.getByLabel('Event Filter').fill('payment.*');
+  await dialog.getByRole('button',{name:'Save Connection'}).click();
+  await expect(dialog.getByRole('alert')).toContainText('Backend request failed.');
+  await expect(page.getByText('No connections configured.')).toBeVisible();
+  failRoute=false;
+  await dialog.getByRole('button',{name:'Save Connection'}).click();
+  await expect(page.getByRole('cell',{name:'payment.*',exact:true})).toBeVisible();
+  expect(writes.map(w=>w.ingress_action)).toEqual(['create_source','create_condition_route','create_condition_route']);
+  expect(writes.every(w=>w.project_id===projectId)).toBe(true);
+  expect(writes[0]).not.toHaveProperty('signing_secret');
+  expect(writes[2].conditions).toEqual({mode:'all',rules:[{path:'data.currency',op:'eq',value:'USD'}]});
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(secret);
+});
