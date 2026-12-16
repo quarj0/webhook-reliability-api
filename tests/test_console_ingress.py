@@ -466,3 +466,27 @@ class DashboardIngressTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "high-value-production-key")
         self.assertContains(response, "Connections")
+
+    def test_console_does_not_advertise_ingress_for_unmanaged_project(self):
+        unmanaged_project = Project.objects.create(
+            account=self.account, name="Legacy project", slug="legacy-project",
+        )
+        source = IncomingSource.objects.create(
+            project=unmanaged_project,
+            name="Legacy custom source",
+            provider="custom",
+            routing="rules",
+            signing_secret="fixture-only-unmanaged-secret",
+            go_managed=False,
+        )
+        with self.settings(
+            GO_DASHBOARD_PROJECT_ID=str(self.project.pk),
+            GO_INBOUND_ORIGIN="https://go-fixture.example.test",
+        ):
+            response = self.client.get(
+                reverse("console"), {"project": str(unmanaged_project.pk)}
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["sources"][0].ingest_url, "")
+        self.assertNotContains(response, f"/ingest/v1/{source.pk}/")
+        self.assertNotContains(response, f"/ingest/v2/{source.pk}/")
