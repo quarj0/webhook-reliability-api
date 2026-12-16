@@ -6,6 +6,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 
+from apps.api_keys.scopes import valid_explicit_scopes
 from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
 from apps.controlplane.go_history_key import sync_history_key
@@ -16,6 +17,7 @@ from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
 PROJECT_UNAVAILABLE = "The Django project is missing or inactive."
+ENVIRONMENT_UNAVAILABLE = "The project execution environment is not yet supported by Go."
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,8 @@ class IntakeConfiguration:
     delivery: tuple[tuple[UUID, bytes], ...] = ()
     delivery_replay_policies: dict[UUID, bytes] = field(default_factory=dict)
     inbound: tuple[tuple[UUID, bytes], ...] = ()
+    environment: str = Project.Environment.PRODUCTION
+    key_scopes: dict[bytes, list[str] | None] = field(default_factory=dict)
 
 
 class ProjectSyncConflict(Exception):
@@ -74,11 +78,15 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
     """Read within the caller's source transaction; a fleet grant supplies its own quota."""
     project = (
         Project.objects.filter(id=project_id, is_active=True, account__is_active=True)
-        .only("account_id")
+        .only("account_id", "environment")
         .first()
     )
     if not project:
         return IntakeConfiguration(disabled_reason=PROJECT_UNAVAILABLE)
+    if project.environment != Project.Environment.PRODUCTION:
+        # Never project a Testing customer into Production accounting or keys.
+        # Fleet commissioning also consumes this shared configuration reader.
+        return IntakeConfiguration(disabled_reason=ENVIRONMENT_UNAVAILABLE)
 
     limit = None
     if not fleet:
@@ -94,22 +102,37 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
     keys = (
         APIKey.objects.filter(project_id=project_id, is_active=True, revoked_at__isnull=True)
         .order_by("key_hash")
-        .values_list("key_hash", "expires_at")
+        .values_list("key_hash", "expires_at", "scopes")
     )
     destinations = Endpoint.objects.filter(project_id=project_id, is_active=True).order_by("id")
     invalid_digest = "The Django project has an invalid API key digest."
     try:
-        active_keys = tuple((bytes.fromhex(digest), expiry) for digest, expiry in keys)
+        rows = tuple((bytes.fromhex(digest), expiry, scopes) for digest, expiry, scopes in keys)
+        active_keys = tuple((digest, expiry) for digest, expiry, _ in rows)
     except ValueError:
         return IntakeConfiguration(disabled_reason=invalid_digest)
     if any(len(digest) != 32 for digest, _ in active_keys):
         return IntakeConfiguration(disabled_reason=invalid_digest)
+    key_scopes = {digest: scopes for digest, _, scopes in rows}
+    if any(
+        scopes is not None and not valid_explicit_scopes(scopes)
+        for scopes in key_scopes.values()
+    ):
+        return IntakeConfiguration(disabled_reason="The project has invalid API key scopes.")
+    # Do not commission a project containing restricted credentials until
+    # every target runtime and publisher has passed the activation gate.
+    if any(scopes is not None for scopes in key_scopes.values()):
+        return IntakeConfiguration(
+            disabled_reason="Scoped API keys require cross-stack authorization.",
+        )
     destination_names = tuple(destinations.values_list("id", "name"))
     if delivery_key is None:
         return IntakeConfiguration(
             limit=limit,
             keys=active_keys,
             destinations=destination_names,
+            environment=project.environment,
+            key_scopes=key_scopes,
         )
     contracts = None
     if go_destination_payload_available(project) or (
@@ -142,6 +165,8 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         delivery=delivery,
         delivery_replay_policies=replay_policies,
         inbound=seal_managed_sources(project_id, inbound_key, fleet=fleet) if inbound_key else (),
+        environment=project.environment,
+        key_scopes=key_scopes,
     )
 
 
@@ -182,20 +207,24 @@ def sync_project(
         cursor.execute(
             """INSERT INTO hookstride_data.projects (
                    id, active, monthly_limit, config_expires_at,
-                   log_retention_days, config_generation
-               ) VALUES (%s, true, %s, statement_timestamp() + interval '5 minutes', %s, 1)
+                   log_retention_days, config_generation, environment
+               ) VALUES (%s, true, %s, statement_timestamp() + interval '5 minutes', %s, 1, %s)
                ON CONFLICT (id) DO UPDATE
                SET active = EXCLUDED.active, monthly_limit = EXCLUDED.monthly_limit,
                    config_expires_at = EXCLUDED.config_expires_at,
                    config_generation = projects.config_generation + 1,
                    log_retention_days = EXCLUDED.log_retention_days
-               WHERE projects.config_expires_at IS NOT NULL""",
-            (project_id, config.limit, settings.WEBHOOK_FREE_LOG_RETENTION_DAYS),
+               WHERE projects.config_expires_at IS NOT NULL
+                 AND projects.environment = EXCLUDED.environment""",
+            (
+                project_id, config.limit, settings.WEBHOOK_FREE_LOG_RETENTION_DAYS,
+                config.environment,
+            ),
         )
         if cursor.rowcount != 1:
             raise ProjectSyncConflict("This project ID belongs to a Go-managed fixture.")
 
-        sync_api_keys(cursor, project_id, config.keys)
+        sync_api_keys(cursor, project_id, config.keys, key_scopes=config.key_scopes)
         sync_destinations(cursor, project_id, config.destinations)
         sync_destination_delivery(
             cursor, project_id, config.delivery, config.delivery_replay_policies,
@@ -206,18 +235,27 @@ def sync_project(
         return config
 
 
-def sync_api_keys(cursor, project_id, keys):
+def sync_api_keys(cursor, project_id, keys, *, key_scopes=None):
+    digests = {digest for digest, _ in keys}
+    grants = dict.fromkeys(digests) if key_scopes is None else key_scopes
+    if set(grants) != digests or any(
+        scopes is not None and not valid_explicit_scopes(scopes) for scopes in grants.values()
+    ):
+        raise ProjectSyncConflict("Invalid or incomplete API key scope projection.")
     if keys:
         cursor.executemany(
-            """INSERT INTO hookstride_data.api_keys (digest, project_id, expires_at)
-               VALUES (%s, %s, %s)
+            """INSERT INTO hookstride_data.api_keys (digest, project_id, expires_at, scopes)
+               VALUES (%s, %s, %s, %s::text[])
                ON CONFLICT (digest) DO UPDATE
                SET expires_at = EXCLUDED.expires_at, revoked_at = NULL
-               WHERE api_keys.project_id = EXCLUDED.project_id""",
-            [(digest, project_id, expiry) for digest, expiry in keys],
+               WHERE api_keys.project_id = EXCLUDED.project_id
+                 AND api_keys.scopes IS NOT DISTINCT FROM EXCLUDED.scopes""",
+            [(digest, project_id, expiry, grants[digest]) for digest, expiry in keys],
         )
         if cursor.rowcount != len(keys):
-            raise ProjectSyncConflict("An API key digest belongs to a different Go project.")
+            raise ProjectSyncConflict(
+                "An API key digest belongs to a different Go project or has different scopes."
+            )
 
     cursor.execute(
         """UPDATE hookstride_data.api_keys SET revoked_at = statement_timestamp()

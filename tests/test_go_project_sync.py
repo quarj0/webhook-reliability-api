@@ -28,7 +28,11 @@ from rest_framework.test import APIClient
 
 from apps.controlplane.go_delivery_sync import seal_destinations
 from apps.controlplane.go_history_key import history_key_digest
-from apps.controlplane.go_project_sync import read_configuration
+from apps.controlplane.go_project_sync import (
+    ENVIRONMENT_UNAVAILABLE,
+    read_configuration,
+    read_locked_configuration,
+)
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.controlplane.serializers import ControlProjectSerializer
 from apps.destinations.auto_replay import eligible_for_auto_replay, replay_epochs
@@ -73,8 +77,10 @@ def test_source_scope_and_eligibility(staging_project):
 
     config = read_configuration(project.id)
     assert config.disabled_reason is None
+    assert config.environment == Project.Environment.PRODUCTION
     assert config.limit == 1
     assert config.keys == ((hashlib.sha256(raw.encode()).digest(), key.expires_at),)
+    assert config.key_scopes == {bytes.fromhex(key.key_hash): None}
     assert config.destinations == ((dest.id, dest.name),)
     assert read_configuration(uuid4()).disabled_reason
 
@@ -90,6 +96,22 @@ def test_source_scope_and_eligibility(staging_project):
     usage.delete()
     ProjectSubscription.objects.create(project=project, plan_code="flex", provider="direct")
     assert read_configuration(project.id).disabled_reason
+
+
+@pytest.mark.parametrize("fleet", [False, True])
+def test_nonproduction_configuration_fails_closed_before_key_or_quota_read(monkeypatch, fleet):
+    project = SimpleNamespace(environment=Project.Environment.TESTING)
+    queryset = SimpleNamespace(first=lambda: project)
+    monkeypatch.setattr(
+        Project.objects, "filter",
+        lambda **kwargs: SimpleNamespace(only=lambda *fields: queryset),
+    )
+    config = read_locked_configuration(uuid4(), None, None, fleet=fleet)
+    assert config.disabled_reason == ENVIRONMENT_UNAVAILABLE
+    assert config.keys == ()
+    assert config.destinations == ()
+    assert config.inbound == ()
+    assert config.limit == 0
 
 
 @pytest.mark.django_db(transaction=True)

@@ -61,13 +61,18 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 
 	var project string
 	var limit *int64
+	requiredScope := "events:write"
+	if input.ReplayedFrom != "" {
+		requiredScope = "events:replay"
+	}
 	err = tx.QueryRow(ctx, `
 		SELECT p.id::text, p.monthly_limit
 		FROM hookstride_data.projects p JOIN hookstride_data.api_keys k ON k.project_id = p.id
 		WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
+		  AND hookstride_data.key_scope_allowed(k.scopes, $2::text)
 		  AND (p.config_expires_at IS NULL OR p.config_expires_at > transaction_timestamp())
 		  AND (k.expires_at IS NULL OR k.expires_at > transaction_timestamp())
-		FOR SHARE OF p, k`, key[:]).Scan(&project, &limit)
+		FOR SHARE OF p, k`, key[:], requiredScope).Scan(&project, &limit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, errAuthorization
 	}
