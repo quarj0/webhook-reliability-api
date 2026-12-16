@@ -1900,7 +1900,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   const hasProjects = projects.length > 0 && activeProject !== null;
   const liveMembership = liveInventory.memberships.find(m => m.account_id === activeProject?.accountId) || (liveInventory.memberships.length === 1 ? liveInventory.memberships[0] : null);
-  const canCreateLive = liveInventory.status === 'ready' && liveMembership?.can_create_project === true;
+  const canCreateLive = liveInventory.status === 'ready' && liveInventory.capabilities?.create === true && ['owner', 'admin'].includes(liveMembership?.role) && liveMembership?.can_create_project !== false;
 
   const currentPlan = useMemo(
     () => PLAN_TIERS.find((p) => p.id === currentPlanId) || PLAN_TIERS[2],
@@ -2523,7 +2523,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     e.preventDefault();
     if (!projectToDelete || projectSaving) return;
     if (live) {
-      if (projectToDelete.role !== 'owner' || deleteConfirmSlug !== projectToDelete.name) return;
+      if (liveInventory.capabilities?.deletion !== true || projectToDelete.role !== 'owner' || deleteConfirmSlug !== projectToDelete.name) return;
       setProjectSaving(true);
       try {
         await liveRequest('/api/dashboard/live', {method: 'DELETE', body: JSON.stringify({project_id: projectToDelete.id, confirmation_name: deleteConfirmSlug})});
@@ -4129,7 +4129,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                               setDeleteConfirmSlug('');
                             }}
                             className="p-1.5 rounded-lg bg-zinc-900 hover:bg-rose-500/15 border border-zinc-800 hover:border-rose-500/30 text-zinc-400 hover:text-rose-300 transition-colors cursor-pointer"
-                            disabled={live && proj.role !== 'owner'}
+                            disabled={live && (proj.role !== 'owner' || liveInventory.capabilities?.deletion !== true)}
                             title={`Delete ${proj.name}`}
                           >
                             <Trash2 className="w-3.5 h-3.5" />

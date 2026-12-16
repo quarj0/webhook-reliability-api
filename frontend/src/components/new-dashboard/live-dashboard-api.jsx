@@ -40,6 +40,7 @@ export function useLiveInventory(enabled) {
         status:'ready', error:'',
         account:{ id:user.id, email:user.email, fullName:[user.first_name,user.last_name].filter(Boolean).join(' ') || user.email || 'Account' },
         memberships:data.memberships,
+        capabilities:data.capabilities,
         projects:data.projects.map(p => ({ id:p.id, name:p.name, slug:p.slug, environment:'Production', role:p.role, accountId:p.account_id, accountName:p.account_name })),
       });
     }).catch(error => {
@@ -69,7 +70,7 @@ export function LiveDashboardContent({ section, projectId, account, memberships,
     return () => controller.abort();
   }, [section,projectId,version]);
   if (section === 'account') return <section className={card}><h2 className="font-semibold text-sm">Personal Account</h2><p className="text-sm">{account.fullName}</p><p className="text-xs text-zinc-400 break-all">{account.email}</p></section>;
-  if (section === 'workspace') return <Grid>{memberships.length ? memberships.map(m => <div className={card} key={m.account_id}><h2 className="font-semibold text-sm">{text(m.account_name)}</h2><p className="text-xs text-zinc-400">Your role: {text(m.role)}</p><p className="text-xs text-zinc-400">Project creation: {m.can_create_project === true ? 'Available' : m.can_create_project === false ? 'Unavailable' : 'Not reported'}</p></div>) : <Notice>No workspace memberships found.</Notice>}</Grid>;
+  if (section === 'workspace') return <Grid>{memberships.length ? memberships.map(m => <div className={card} key={m.account_id}><h2 className="font-semibold text-sm">{text(m.account_name)}</h2><p className="text-xs text-zinc-400">Your role: {text(m.role)}</p><p className="text-xs text-zinc-400">Project creation: {m.can_create_project === true ? 'Available' : m.can_create_project === false ? 'Unavailable' : ['owner','admin'].includes(m.role) ? 'Subject to backend limits' : 'Unavailable'}</p></div>) : <Notice>No workspace memberships found.</Notice>}</Grid>;
   if (!readable.has(section)) return <Notice>This section is not connected to a verified backend contract yet.</Notice>;
   if (!projectId) return <div className={card}><h2 className="font-semibold">Create your first project to start routing webhooks</h2><button className="rounded-lg bg-indigo-600 px-3 py-2 text-xs" onClick={()=>onNavigate('projects')}>Open Projects Settings</button></div>;
   if (state.loading) return <Notice>Loading live data…</Notice>;

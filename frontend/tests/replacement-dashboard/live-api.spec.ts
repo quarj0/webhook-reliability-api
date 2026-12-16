@@ -37,6 +37,7 @@ test('signed-in dashboard uses real inventory without writing Production data to
     if (url.searchParams.has('section')) return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
     return route.fulfill({json:{
       user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},
+      capabilities:{create:true,deletion:true},
       memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner',can_create_project:true}],
       projects:deleted?[]:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}],
     }});
