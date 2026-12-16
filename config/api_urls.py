@@ -4,14 +4,14 @@ The production Django template site on main remains untouched. Next.js/Vinext
 is hosted separately on Cloudflare and accesses the control API server-side.
 """
 
-from django.urls import include, path
+from django.urls import path
 
 from apps.billing.catalog_api import public_billing_catalog
 from apps.billing.views import paystack_webhook
-from apps.ingress.registration import RegisterReferenceView
-from apps.ingress.views import IncomingWebhookView
 
+from .control_urls import control_urlpatterns
 from .health import health, operational_status, readiness
+from .legacy_webhook_urls import legacy_webhook_urlpatterns
 
 urlpatterns = [
     path("health/", health, name="health"),
@@ -20,18 +20,8 @@ urlpatterns = [
     path(
         "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
     ),
-    path("api/v1/", include("apps.webhooks.urls")),
-    path("control/v1/", include("apps.controlplane.urls")),
-    path(
-        "ingest/v1/<uuid:source_id>/",
-        IncomingWebhookView.as_view(),
-        name="webhook-ingest",
-    ),
-    path(
-        "ingest/v1/register-reference/",
-        RegisterReferenceView.as_view(),
-        name="reference-register",
-    ),
+    *legacy_webhook_urlpatterns(),
+    *control_urlpatterns(),
     path(
         "billing/webhooks/paystack/", paystack_webhook, name="billing-paystack-webhook"
     ),

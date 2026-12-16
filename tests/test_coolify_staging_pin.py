@@ -214,4 +214,13 @@ def test_hosted_django_deploy_preserves_staging_gates():
         "steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true'"
     )
     assert steps[deploy]["env"]["COOLIFY_STAGING_TOKEN"] == "${{ secrets.COOLIFY_STAGING_TOKEN }}"
-    assert all("deploy-coolify-staging.sh go" not in step.get("run", "") for step in steps)
+    go_deploy = next(i for i, step in enumerate(steps) if step.get("run") ==
+                     "bash scripts/ci/deploy-coolify-staging.sh go")
+    assert verify < deploy < go_deploy
+    assert job["env"]["STAGING_GO_AUTO_DEPLOY"] == "true"
+    assert "dev-go-acceptance.yml" in steps[verify]["run"]
+    assert steps[go_deploy]["if"] == (
+        "steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true'"
+        " && env.STAGING_GO_AUTO_DEPLOY == 'true'"
+    )
+    assert not steps[go_deploy].get("continue-on-error")

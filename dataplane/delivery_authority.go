@@ -22,9 +22,18 @@ func deliveryWorkerEpoch(required, value string) (string, error) {
 // Startup preflight only. PostgreSQL must independently fence every mutation,
 // including those made by binaries which predate this check.
 func (s postgresStore) requireDeliveryAuthority(ctx context.Context, projects []string) error {
+	return s.checkDeliveryAuthority(ctx, projects, false)
+}
+
+// Empty fleet startup still verifies the database guards and restricted login.
+func (s postgresStore) checkDeliveryAuthority(ctx context.Context, projects []string, allowEmpty bool) error {
+	if projects == nil {
+		projects = []string{}
+	}
 	var ready bool
 	err := s.db.QueryRow(ctx, `
 		SELECT current_user = session_user
+		AND current_setting('hookstride.delivery_epoch', true) ~ '^[1-9][0-9]*$'
 		AND has_function_privilege(session_user, 'hookstride_data.prune_commissioned_history(uuid)', 'EXECUTE')
 		AND current_setting('session_replication_role') = 'origin'
 		AND EXISTS (
@@ -58,7 +67,7 @@ func (s postgresStore) requireDeliveryAuthority(ctx context.Context, projects []
 					ELSE 'hookstride_data.check_delivery_claim_login()'::regprocedure END
 			)
 		)`, projects).Scan(&ready)
-	if err != nil || !ready || len(projects) == 0 {
+	if err != nil || !ready || (!allowEmpty && len(projects) == 0) {
 		return errors.New("delivery authority unavailable for selected projects")
 	}
 	return nil

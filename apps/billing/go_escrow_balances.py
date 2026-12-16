@@ -64,7 +64,9 @@ def calendar_team_escrow(subscription_ids, month):
 
 
 def escrow_requires_refund_review(workspace_id, purchase_at):
-    return WorkspaceGoAllocation.objects.filter(workspace_id=workspace_id).filter(
+    return WorkspaceGoAllocation.objects.filter(workspace_id=workspace_id).exclude(
+        source=WorkspaceGoAllocation.Source.FREE,
+    ).filter(
         Q(consumed__isnull=True) | Q(consumed__gt=0, expires_at__gt=purchase_at)
     ).exists()
 
@@ -76,4 +78,14 @@ def request_refund_seal(workspace_id, purchase_at, now):
         expires_at__gt=purchase_at,
         consumed__isnull=True,
         refund_seal_requested_at__isnull=True,
-    ).update(refund_seal_requested_at=now)
+    ).exclude(source=WorkspaceGoAllocation.Source.FREE).update(refund_seal_requested_at=now)
+
+
+def free_calendar_escrow(workspace_id, month, *, held=True):
+    """Count the Free grant once, not again through reconciled monthly usage."""
+    allocations = WorkspaceGoAllocation.objects.filter(
+        workspace_id=workspace_id, month=month, source=WorkspaceGoAllocation.Source.FREE,
+    )
+    observed = Coalesce("consumed", "observed_consumed", 0, output_field=BigIntegerField())
+    units = Coalesce("consumed", "units") if held else observed
+    return allocations.aggregate(total=Sum(units, default=0))["total"]

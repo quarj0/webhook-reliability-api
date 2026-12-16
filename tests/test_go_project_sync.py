@@ -620,7 +620,10 @@ def test_prefixed_shopify_origin_requires_managed_edge(settings, monkeypatch):
         unavailable = f"https://unavailable-{probe_id}.example.test/go"
         settings.GO_INBOUND_ORIGIN = unavailable
         assert control_api.shopify_ingest_origin(project) == ""
-        assert str(seen[-1].url) == unavailable + "/ingest/v1/00000000-0000-0000-0000-000000000000/"
+        assert str(seen[-1].url) == (
+            unavailable.removesuffix("/go")
+            + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
+        )
         assert seen[-1].method == "POST" and not seen[-1].content
         headers["X-Hookstride-Managed-Ingress"] = "1"
         available = f"https://available-{probe_id}.example.test/go"
@@ -653,7 +656,8 @@ def test_shopify_reuses_managed_public_go_api_origin(settings, monkeypatch, path
         assert control_api.shopify_ingest_origin(project) == base.rstrip("/")
         assert len(calls) == 1
         assert str(calls[0].url) == (
-            base.rstrip("/") + "/ingest/v1/00000000-0000-0000-0000-000000000000/"
+            base.rstrip("/").removesuffix("/go")
+            + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
         )
         assert calls[0].method == "POST" and not calls[0].content
 
@@ -695,6 +699,9 @@ def test_shopify_default_route_conditions_are_project_and_role_scoped(staging_pr
     settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"x" * 32).decode()
     project = staging_project()
+    ProjectSubscription.objects.create(
+        project=project, provider="direct", plan_code="team", status="active",
+    )
     settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
     other_project = Project.objects.create(
         account=project.account, name="Other project", slug=str(uuid4()),
@@ -750,6 +757,21 @@ def test_shopify_default_route_conditions_are_project_and_role_scoped(staging_pr
         {"event_pattern": "*", "destination": str(endpoint.pk), "conditions": conditions},
     ]
 
+    # Internal fleet preparation seals paid typed routes before the admission fence.
+    settings.GO_DASHBOARD_PROJECT_ID = ""
+    assert not seal_managed_sources(project.pk, key)
+    config = dict(seal_managed_sources(project.pk, key, fleet=True))[source.pk]
+    assert json.loads(AESGCM(key).decrypt(config[:12], config[12:], aad))["routes"] == (
+        payload["routes"]
+    )
+    project.django_admission_epoch = uuid4()
+    project.save(update_fields=["django_admission_epoch"])
+    config = dict(seal_managed_sources(project.pk, key))[source.pk]
+    assert json.loads(AESGCM(key).decrypt(config[:12], config[12:], aad))["routes"] == (
+        payload["routes"]
+    )
+
+
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("provider", ["shopify", "custom"])
@@ -758,6 +780,10 @@ def test_dashboard_managed_source_routes_only_through_go(
 ):
     import hmac
 
+    # The legacy single-project Go pilot deliberately rejects paid subscriptions.
+    # Test its transport independently of commercial gating, which is exercised
+    # by the paid fleet preparation and plan-scoped route tests above.
+    settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = False
     settings.WEBHOOK_INGRESS_ENABLED = True
     settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()

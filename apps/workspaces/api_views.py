@@ -336,6 +336,17 @@ class WorkspaceTransferOwnerView(ControlPlaneAuthenticatedView):
             raise serializers.ValidationError(
                 {"confirm_email": "The confirmation email does not match."}
             )
+        # The membership lock above also locks the joined user rows on
+        # PostgreSQL, serializing this check with self-service provisioning.
+        if AccountMembership.objects.filter(
+            user_id=target.user_id,
+            role=AccountMembership.Role.OWNER,
+            is_active=True,
+            account__is_active=True,
+        ).exclude(account_id=account_id).exists():
+            raise serializers.ValidationError(
+                "The new owner already owns an active workspace."
+            )
         if not UserMFA.objects.filter(
             user=target.user, confirmed_at__isnull=False
         ).exists():

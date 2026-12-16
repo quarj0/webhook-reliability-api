@@ -16,11 +16,10 @@ from rest_framework.response import Response
 from apps.billing.workspace_entitlements import require_plan_feature
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.go_history_key import history_key_digest
 from apps.controlplane.models import AccountMembership
 from apps.destinations.capabilities import go_destination_payload_available
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
-from apps.events.go_history import go_api_url, uses_go_history
+from apps.events.go_history import go_api_url, project_history_token, uses_go_history
 from apps.ingress.delivery_contracts import render_body, validate_field_map
 from apps.webhooks.payloads import encode_json_payload, validate_event_type
 
@@ -69,9 +68,8 @@ def _go_preview_request(sample, raw_request):
 
 
 def _go_preview(project, method, sample=None, *, raw_request=None):
-    token = settings.GO_DASHBOARD_READ_TOKEN
     try:
-        history_key_digest(token, project.id)
+        token = project_history_token(project)
         with _GO_PREVIEW_CLIENT.stream(
             method, go_api_url("delivery-preview/"),
             content=_go_preview_request(sample, raw_request) if raw_request is not None else None,

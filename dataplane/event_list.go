@@ -19,7 +19,7 @@ import (
 var eventListSQL string
 
 type eventListOptions struct {
-	sourceID, status, eventType, endpoint, origin, search, eventID string
+	sourceID, status, eventType, endpoint, origin, search, eventID, idempotencyKey string
 	httpStatus                                                     int
 	from, until                                                    *time.Time
 	limit, offset                                                  int64
@@ -66,6 +66,11 @@ func parseEventList(query url.Values) (eventListOptions, map[string]string) {
 		origin: query.Get("origin"), search: strings.TrimSpace(query.Get("q")), limit: 50,
 	}
 	options.sourceID = query.Get("source_id")
+	options.idempotencyKey = query.Get("idempotency_key")
+	if strings.ContainsRune(options.idempotencyKey, 0) || !utf8.ValidString(options.idempotencyKey) ||
+		utf8.RuneCountInString(options.idempotencyKey) > 255 {
+		return options, map[string]string{"idempotency_key": "Invalid idempotency key."}
+	}
 	if options.sourceID != "" && !uuidPattern.MatchString(options.sourceID) {
 		return options, map[string]string{"source_id": "Invalid source UUID."}
 	}
@@ -91,7 +96,7 @@ func parseEventList(query url.Values) (eventListOptions, map[string]string) {
 		return options, map[string]string{"q": "Invalid event search."}
 	}
 	if uuidPattern.MatchString(options.search) {
-		options.eventID, options.search = options.search, ""
+		options.eventID = options.search
 	}
 	if raw := query.Get("http_status"); raw != "" {
 		code, err := strconv.Atoi(raw)
@@ -144,7 +149,7 @@ func queryEventList(ctx context.Context, db eventDetailQuerier, digest [32]byte,
 	var page eventListPage
 	err := db.QueryRow(ctx, eventListSQL, digest[:], options.status, options.eventType,
 		options.endpoint, options.origin, options.search, options.eventID, options.httpStatus,
-		options.from, options.until, options.limit, options.offset, options.export, options.sourceID,
+		options.from, options.until, options.limit, options.offset, options.export, options.sourceID, options.idempotencyKey,
 	).Scan(&page.Count, &page.Results)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return eventListPage{}, errAuthorization

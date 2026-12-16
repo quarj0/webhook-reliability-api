@@ -140,6 +140,30 @@ class WorkspaceCreationTests(TestCase):
         self.assertEqual(self.client.post(self.url, data, format="json").status_code, 403)
         self.assertEqual(Account.objects.count(), 1)
 
+    def test_ownership_audit_ignores_memberships_and_retired_workspaces(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        other = Account.objects.create(name="Other", slug="other")
+        membership = AccountMembership.objects.create(
+            account=other, user=self.user, role=AccountMembership.Role.VIEWER,
+        )
+        output = StringIO()
+        call_command("audit_workspace_ownership", stdout=output)
+        self.assertIn("workspaces: 0", output.getvalue())
+
+        membership.role = AccountMembership.Role.OWNER
+        membership.save(update_fields=["role"])
+        with self.assertRaises(CommandError):
+            call_command("audit_workspace_ownership", stdout=StringIO())
+
+        other.is_active = False
+        other.save(update_fields=["is_active"])
+        call_command("audit_workspace_ownership", stdout=StringIO())
+        self.assertEqual(AccountMembership.objects.filter(user=self.user).count(), 2)
+
     def test_paid_workspace_also_blocks_second_workspace(self):
         original = self.original_project.subscription
         original.plan_code = "team"

@@ -271,7 +271,10 @@ class RecoveryAlertTests(TestCase):
         preference = FailureAlertPreference.objects.create(
             project=self.project, owner=self.owner, enabled=True,
         )
-        with patch("apps.alerts.recovery_tasks.go_history._read") as read:
+        with (
+            self.settings(GO_TERMINAL_ALERTS_ENABLED=False),
+            patch("apps.alerts.recovery_tasks.go_history._read") as read,
+        ):
             reconcile_go_terminal_failures()
             read.assert_not_called()
         for page in (

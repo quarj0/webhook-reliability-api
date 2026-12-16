@@ -13,7 +13,7 @@ SPEC.loader.exec_module(classifier)
 @pytest.mark.parametrize(
     "paths",
     [
-        [b".github/workflows/backend-dev-ci.yml", b"scripts/ci/classify-staging-deploy.py",
+        [b".github/workflows/backend-dev-ci.yml",
          b"tests/test_classify_staging_deploy.py", b".github/workflows/ci.yml",
          b"scripts/ci/deploy-coolify-staging.sh", b"tests/test_coolify_staging_pin.py"],
         [b"scripts/staging_traefik_release.py", b"tests/test_staging_traefik_release.py"],
@@ -31,6 +31,7 @@ def test_guard_and_both_tooling_prs_skip_deploy(paths):
 
 def test_runtime_and_mixed_changes_still_deploy():
     assert classifier.classify(b"M\0apps/webhooks/models.py\0") == "runtime"
+    assert classifier.classify(b"M\0scripts/ci/classify-staging-deploy.py\0") == "runtime"
     assert classifier.classify(
         b"A\0scripts/staging_traefik_release.py\0D\0docker-compose.coolify.staging.yml\0"
     ) == "runtime"
@@ -102,9 +103,20 @@ def test_real_git_diff_uses_tree_not_commits_array_or_merge_shape(tmp_path, monk
     git("mv", str(operator), "scripts/staging_traefik_release.py")
     git("commit", "-m", "rename")
     rename = git("rev-parse", "HEAD")
-    with pytest.raises(ValueError):
-        renamed_event = {**event, "before": after, "after": rename}
-        classifier.classify_push(renamed_event, rename, classifier.REF)
+    renamed_event = {**event, "before": after, "after": rename}
+    assert classifier.classify_push(renamed_event, rename, classifier.REF) == "tooling"
+
+    # Both sides matter even if one is on the tooling allowlist.
+    git("mv", "scripts/staging_traefik_release.py", "runtime-tool.py")
+    git("commit", "-m", "rename tooling to runtime")
+    runtime_rename = git("rev-parse", "HEAD")
+    renamed_event = {**event, "before": rename, "after": runtime_rename}
+    assert classifier.classify_push(renamed_event, runtime_rename, classifier.REF) == "runtime"
+    git("mv", "runtime-tool.py", "scripts/staging_traefik_release.py")
+    git("commit", "-m", "rename runtime to tooling")
+    tooling_rename = git("rev-parse", "HEAD")
+    renamed_event = {**event, "before": runtime_rename, "after": tooling_rename}
+    assert classifier.classify_push(renamed_event, tooling_rename, classifier.REF) == "runtime"
 
 
 def test_candidate_survives_tooling_but_not_new_runtime_or_wrong_sha(tmp_path, monkeypatch):
@@ -223,6 +235,14 @@ def test_enabling_staging_deployment_validates_current_runtime(tmp_path, monkeyp
     assert classify_push(a, b) == "runtime"
     assert classify_push(b, c) == "tooling"
     assert classify_push(c, d) == "tooling"
+    go_enabled = enabled + classifier.GO_AUTO_DEPLOY_MARKER.decode("ascii") + "\n"
+    e = commit(enabled)
+    f = commit(go_enabled)
+    g = commit(enabled)
+    assert classify_push(e, f) == "runtime"
+    assert classify_push(f, g) == "tooling"
+    git("checkout", "--detach", e)
+    assert classifier.deployment_candidate(e, f) == "superseded"
     git("checkout", "--detach", a)
     assert classifier.deployment_candidate(a, b) == "superseded"
     git("checkout", "--detach", b)

@@ -30,7 +30,7 @@ def inbound_config_key(encoded):
     return key
 
 
-def seal_managed_sources(project_id, key):
+def seal_managed_sources(project_id, key, *, fleet=False):
     cipher = AESGCM(key)
     sealed = []
     sources = IncomingSource.objects.filter(
@@ -63,7 +63,7 @@ def seal_managed_sources(project_id, key):
         if conditions or typed_pattern or signature:
             if pattern or not typed_pattern or not signature or not conditions:
                 continue
-            if not advanced_route_available(source_by_id[source]):
+            if not advanced_route_available(source_by_id[source], fleet_preparation=fleet):
                 continue
             try:
                 normalized = validate_conditions(conditions)

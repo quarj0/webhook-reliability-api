@@ -279,11 +279,15 @@ class OptionalEnvironmentTests(unittest.TestCase):
                 "CONTROL_TOKEN_TTL_HOURS": "",
                 "WEBHOOK_API_RATE": "",
                 "WEBHOOK_INGRESS_ENABLED": "0",
+                "HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED": "",
+                "HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED": " ",
                 "RAPIDAPI_ENABLED": "0",
             }
         )
         script = (
             "from config import settings; "
+            "assert settings.GO_TERMINAL_ALERTS_ENABLED; "
+            "assert settings.GO_RECOVERY_ALERTS_ENABLED; "
             "assert settings.WEBHOOK_MAX_ATTEMPTS == 6; "
             "assert settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS == 10; "
             "assert settings.WEBHOOK_RECONCILE_INTERVAL_SECONDS == 60; "

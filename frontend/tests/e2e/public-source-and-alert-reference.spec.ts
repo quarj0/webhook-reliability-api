@@ -9,8 +9,8 @@ test("public reference documents incoming sources and failure alert reads", asyn
   });
   await page.goto("/docs/reference");
   for (const [id, title] of [
-    ["endpoint-get-control-v1-projects-project-id-incoming-sources", "Check incoming source capabilities"],
-    ["endpoint-get-control-v1-projects-project-id-alerts", "Read failure alert preferences"],
+    ["endpoint-get-control-v2-projects-project-id-incoming-sources", "Check incoming source capabilities"],
+    ["endpoint-get-control-v2-projects-project-id-alerts", "Read failure alert preferences"],
   ]) {
     const card = page.locator(`details#${id}`);
     const summary = card.locator("summary").filter({ hasText: title });
