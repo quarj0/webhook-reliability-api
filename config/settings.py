@@ -708,11 +708,15 @@ GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
 GO_FLEET_HISTORY_KEY = env_optional_text("HOOKSTRIDE_GO_FLEET_HISTORY_KEY", "")
 GO_FLEET_TARGET_ID = env_optional_text("HOOKSTRIDE_GO_FLEET_TARGET_ID", "")
-CELERY_BEAT_SCHEDULE["auto-commission-go-fleet-workspaces"] = {
-    "task": "apps.billing.tasks.auto_commission_go_fleet",
-    "schedule": 60.0,
-    "options": {"expires": 55},
-}
+# Hosted fleet commissioning is performed by the dedicated config-sync
+# service. Do not send owner-database credentials to the control-plane worker
+# or race a second periodic ownership controller against that service.
+if RUNTIME_ROLE not in {"hosted-control", "hosted-publisher"}:
+    CELERY_BEAT_SCHEDULE["auto-commission-go-fleet-workspaces"] = {
+        "task": "apps.billing.tasks.auto_commission_go_fleet",
+        "schedule": 60.0,
+        "options": {"expires": 55},
+    }
 # Hosted alerts are product capabilities; recipients still explicitly opt in.
 GO_RECOVERY_ALERTS_ENABLED = product_feature("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED")
 GO_TERMINAL_ALERTS_ENABLED = product_feature("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED")
