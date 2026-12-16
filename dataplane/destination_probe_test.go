@@ -142,3 +142,32 @@ func TestDelegatedDestinationProbeCredentialAndTransportBoundary(t *testing.T) {
 		t.Fatalf("expected two HEADs without redirects, got %d", requests)
 	}
 }
+
+func TestDestinationProbeHonorsFilteringProxyDenial(t *testing.T) {
+	requests := make(chan string, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.Host
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := syntheticReceiverClient(proxyURL)
+	defer client.CloseIdleConnections()
+	result := httptest.NewRecorder()
+	probeDestination(result, httptest.NewRequest(http.MethodPost, "/",
+		strings.NewReader(`{"url":"https://example.com/receiver"}`)), client)
+	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), `"reachable":false`) {
+		t.Fatalf("proxy denial must fail closed: %d %s", result.Code, result.Body.String())
+	}
+	select {
+	case request := <-requests:
+		if request != "CONNECT example.com:443" {
+			t.Fatalf("unexpected proxy request: %s", request)
+		}
+	default:
+		t.Fatal("destination probe bypassed filtering proxy")
+	}
+}
