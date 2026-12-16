@@ -111,3 +111,26 @@ jobs:
       uses: github/codeql-action/analyze@v4
       with:
         category: "/language:${{matrix.language}}"
+    - name: Report CodeQL finding coordinates
+      shell: python
+      run: |
+        import json
+        from pathlib import Path
+
+        files = {p.resolve() for directory in (Path("results"), Path("../results"))
+                 for p in directory.glob("*.sarif")}
+        if not files:
+            print("CodeQL location report unavailable: no SARIF output found.")
+        for file in sorted(files):
+            for run in json.loads(file.read_text(encoding="utf-8")).get("runs", []):
+                results = run.get("results", [])
+                print("CodeQL result count:", len(results))
+                for result in results:
+                    for location in result.get("locations", []):
+                        physical = location.get("physicalLocation", {})
+                        region = physical.get("region", {})
+                        print("CodeQL finding:", json.dumps({
+                            "rule": result.get("ruleId"),
+                            "file": physical.get("artifactLocation", {}).get("uri"),
+                            "line": region.get("startLine"),
+                        }, ensure_ascii=True))
