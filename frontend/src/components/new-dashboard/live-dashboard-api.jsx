@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { ApiKeysSection } from './api-keys-section';
+import { LiveDestinations } from './live-destinations';
 
 const root = '/api/dashboard/live';
 const blankAccount = Object.freeze({ fullName: 'Account', email: '', id: '' });
@@ -87,6 +88,7 @@ export function LiveDashboardContent({ section, projectId, account, memberships,
     </div>;
   }
   if (section === 'security') return <LiveKeys projectId={projectId} initial={data}/>;
+  if (section === 'destinations') return <LiveDestinations projectId={projectId} initial={data} request={liveRequest}/>;
   const items = listOf(data);
   return <div className="space-y-5">
     {items === null ? <Notice>Inventory unavailable.</Notice> : items.length === 0 ? <Notice>No records found.</Notice> : <div className="rounded-xl border border-zinc-800 overflow-x-auto bg-[#111113]"><table className="w-full text-left text-xs"><thead className="text-zinc-500 uppercase"><tr>{(section === 'logs' ? ['Event','Destination','Status','Created'] : ['Name','URL','Status']).map(x=><th key={x} className="p-3">{x}</th>)}</tr></thead><tbody className="divide-y divide-zinc-800">{items.map((item,i)=><tr key={item.id || i}>
