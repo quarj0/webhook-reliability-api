@@ -383,6 +383,11 @@ export default function DashboardSandbox() {
   // ============================================================================
   const handleDispatchTestWebhook = (e) => {
     e?.preventDefault();
+    const dest = endpoints.find((ep) => ep.id === testDestId) ?? endpoints[0];
+    if (!dest) {
+      triggerToast('No test destination', 'Add a destination in Test Mode before dispatching.');
+      return;
+    }
     let parsedPayload = {};
     try {
       parsedPayload = JSON.parse(testPayloadJson);
@@ -391,7 +396,6 @@ export default function DashboardSandbox() {
       return;
     }
 
-    const dest = endpoints.find((ep) => ep.id === testDestId) || endpoints[0];
     const httpCode = Number(testSimulateStatus);
     const status = httpCode >= 200 && httpCode < 300 ? 'Delivered' : httpCode === 429 ? 'Retrying' : 'Failed / DLQ';
     const newId = `evt_01J9X${Math.random().toString(36).substring(2, 12).toUpperCase()}`;
