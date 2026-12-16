@@ -10,6 +10,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 
+from apps.api_keys.scopes import scope_catalog
 from apps.billing.resource_limits import active_api_key_limit, lock_api_key_capacity
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
@@ -20,6 +21,14 @@ from apps.controlplane.serializers import (
     ControlAPIKeySerializer,
 )
 from apps.webhooks.models import APIKey
+
+
+class ProjectAPIKeyScopeCatalogView(ControlPlaneAuthenticatedView):
+    @extend_schema(responses=dict)
+    def get(self, request, project_id):
+        _, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.DEVELOPER)
+        return Response(scope_catalog(), headers={"Cache-Control": "private, no-store"})
 
 
 class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
@@ -158,6 +167,11 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
             if not old.is_usable():
                 return Response(
                     {"detail": "Cannot rotate an expired or revoked key."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if old.scopes is not None:
+                return Response(
+                    {"detail": "Scoped key rotation requires cross-stack authorization."},
                     status=status.HTTP_409_CONFLICT,
                 )
             days = serializer.validated_data.get("expires_days")

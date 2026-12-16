@@ -97,6 +97,13 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
                 disabled_reason="The Go pilot requires a finite workspace quota."
             )
 
+    if APIKey.objects.filter(
+        project_id=project_id, is_active=True, revoked_at__isnull=True,
+        scopes__isnull=False,
+    ).exists():
+        return IntakeConfiguration(
+            disabled_reason="Scoped API keys require cross-stack authorization.",
+        )
     keys = (
         APIKey.objects.filter(project_id=project_id, is_active=True, revoked_at__isnull=True)
         .order_by("key_hash")

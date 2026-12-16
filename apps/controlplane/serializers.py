@@ -7,6 +7,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.api_keys.scopes import SCOPE_DESCRIPTIONS, valid_explicit_scopes
 from apps.webhooks.models import APIKey, Project
 from apps.webhooks.serializers import UsageMonthlySerializer
 
@@ -271,6 +272,7 @@ class ProjectUpdateSerializer(serializers.Serializer):
 
 class ControlAPIKeySerializer(serializers.ModelSerializer):
     masked_key = serializers.CharField(read_only=True)
+    scopes = serializers.JSONField(read_only=True)
 
     class Meta:
         model = APIKey
@@ -278,6 +280,7 @@ class ControlAPIKeySerializer(serializers.ModelSerializer):
             "id",
             "name",
             "masked_key",
+            "scopes",
             "is_active",
             "expires_at",
             "last_used_at",
@@ -289,6 +292,19 @@ class ControlAPIKeySerializer(serializers.ModelSerializer):
 class APIKeyIssueSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=120)
     expires_days = serializers.IntegerField(required=False, min_value=1, max_value=3650)
+    scopes = serializers.ListField(
+        child=serializers.ChoiceField(choices=tuple(SCOPE_DESCRIPTIONS)),
+        required=False, allow_empty=False,
+    )
+
+    def validate_scopes(self, value):
+        if not valid_explicit_scopes(value):
+            raise serializers.ValidationError("Specify a unique nonempty set of supported scopes.")
+        # Never issue a legacy key in response to an explicit restricted grant.
+        raise serializers.ValidationError(
+            "Scoped API keys are unavailable until cross-stack authorization is complete.",
+            code="scoped_keys_unavailable",
+        )
 
     def validate_name(self, value: str) -> str:
         value = value.strip()

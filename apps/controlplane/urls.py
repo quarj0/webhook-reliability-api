@@ -10,7 +10,11 @@ from apps.alerts.issue_api import (
     ProjectAlertIssueView,
 )
 from apps.alerts.recovery_api import ProjectRecoveryAlertsView
-from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotateView
+from apps.api_keys.api_views import (
+    ProjectAPIKeyDeleteView,
+    ProjectAPIKeyRotateView,
+    ProjectAPIKeyScopeCatalogView,
+)
 from apps.billing.catalog_api import public_billing_catalog
 from apps.billing.control_api import (
     BillingCheckoutView,
@@ -257,6 +261,10 @@ urlpatterns = [
         name="control-recovery-codes-rotate",
     ),
     path("projects/", ProjectListCreateView.as_view(), name="control-projects"),
+    path(
+        "projects/<uuid:project_id>/api-keys/scopes/",
+        ProjectAPIKeyScopeCatalogView.as_view(), name="control-api-key-scopes",
+    ),
     path(
         "projects/<uuid:project_id>/incoming/sources/",
         IncomingSourcesView.as_view(),

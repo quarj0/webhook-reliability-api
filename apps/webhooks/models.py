@@ -88,6 +88,9 @@ class APIKey(models.Model):
     prefix = models.CharField(max_length=16, unique=True, editable=False)
     key_hash = models.CharField(max_length=64, unique=True, editable=False)
     last_four = models.CharField(max_length=4, editable=False)
+    # NULL means the existing legacy credential, not an unrestricted new grant.
+    # Explicit grants stay fenced until every Go authorization path is upgraded.
+    scopes = models.JSONField(null=True, editable=False)
     is_active = models.BooleanField(default=True)
     expires_at = models.DateTimeField(null=True, blank=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
@@ -96,6 +99,12 @@ class APIKey(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(scopes__isnull=True),
+                name="wh_api_key_legacy_scope_only",
+            ),
+        ]
 
     @classmethod
     @transaction.atomic
