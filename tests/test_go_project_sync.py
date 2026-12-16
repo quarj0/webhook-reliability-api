@@ -780,6 +780,10 @@ def test_dashboard_managed_source_routes_only_through_go(
 ):
     import hmac
 
+    # The legacy single-project Go pilot deliberately rejects paid subscriptions.
+    # Test its transport independently of commercial gating, which is exercised
+    # by the paid fleet preparation and plan-scoped route tests above.
+    settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = False
     settings.WEBHOOK_INGRESS_ENABLED = True
     settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
