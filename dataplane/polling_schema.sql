@@ -62,6 +62,60 @@ CREATE TABLE IF NOT EXISTS hookstride_data.polling_consumers (
     CHECK (acknowledged_position <= delivered_position)
 );
 
+-- An authoritative control-plane publisher will set the approved per-stream
+-- group limit. Zero is fail-closed until that publisher is commissioned.
+-- All existing streams are empty under the HTTP-only transport fence.
+ALTER TABLE hookstride_data.polling_streams
+    ADD COLUMN IF NOT EXISTS consumer_group_limit integer NOT NULL DEFAULT 0
+        CHECK (consumer_group_limit >= 0),
+    ADD COLUMN IF NOT EXISTS consumer_group_count integer NOT NULL DEFAULT 0
+        CHECK (consumer_group_count >= 0);
+
+-- Count actual inserts/deletes, including multi-row INSERT and ON CONFLICT
+-- DO NOTHING. An atomic counter update serializes admissions across replicas.
+-- Downgrades only change the limit; never discard offsets or existing groups.
+CREATE OR REPLACE FUNCTION hookstride_data.enforce_polling_consumer_capacity()
+RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        UPDATE hookstride_data.polling_streams
+        SET consumer_group_count = consumer_group_count + 1
+        WHERE project_id = NEW.project_id AND destination_id = NEW.destination_id
+            AND consumer_group_count < consumer_group_limit;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION USING ERRCODE = 'HSP04',
+                MESSAGE = 'polling consumer group limit reached';
+        END IF;
+        RETURN NEW;
+    ELSIF TG_OP = 'DELETE' THEN
+        UPDATE hookstride_data.polling_streams
+        SET consumer_group_count = consumer_group_count - 1
+        WHERE project_id = OLD.project_id AND destination_id = OLD.destination_id
+            AND consumer_group_count > 0;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION USING ERRCODE = '23514',
+                MESSAGE = 'polling consumer capacity inconsistent';
+        END IF;
+        RETURN OLD;
+    END IF;
+    IF (NEW.project_id, NEW.destination_id, NEW.id)
+        IS DISTINCT FROM (OLD.project_id, OLD.destination_id, OLD.id) THEN
+        RAISE EXCEPTION USING ERRCODE = '23514',
+            MESSAGE = 'polling consumer identity is immutable';
+    END IF;
+    RETURN NEW;
+END;
+$function$;
+DROP TRIGGER IF EXISTS polling_consumer_capacity_guard ON hookstride_data.polling_consumers;
+CREATE TRIGGER polling_consumer_capacity_guard
+AFTER INSERT OR DELETE ON hookstride_data.polling_consumers
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.enforce_polling_consumer_capacity();
+DROP TRIGGER IF EXISTS polling_consumer_identity_guard ON hookstride_data.polling_consumers;
+CREATE TRIGGER polling_consumer_identity_guard
+BEFORE UPDATE OF project_id, destination_id, id ON hookstride_data.polling_consumers
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.enforce_polling_consumer_capacity();
+REVOKE ALL ON FUNCTION hookstride_data.enforce_polling_consumer_capacity() FROM PUBLIC;
+
 -- Stream row is locked through commit. Later positions cannot overtake
 -- earlier uncommitted publications; rollback restores the counter.
 -- Only the future internal acceptance transaction may call this primitive.
