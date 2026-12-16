@@ -141,7 +141,7 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         destinations=destination_names,
         delivery=delivery,
         delivery_replay_policies=replay_policies,
-        inbound=seal_managed_sources(project_id, inbound_key) if inbound_key else (),
+        inbound=seal_managed_sources(project_id, inbound_key, fleet=fleet) if inbound_key else (),
     )
 
 

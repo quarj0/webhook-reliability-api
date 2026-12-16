@@ -757,6 +757,21 @@ def test_shopify_default_route_conditions_are_project_and_role_scoped(staging_pr
         {"event_pattern": "*", "destination": str(endpoint.pk), "conditions": conditions},
     ]
 
+    # Internal fleet preparation seals paid typed routes before the admission fence.
+    settings.GO_DASHBOARD_PROJECT_ID = ""
+    assert not seal_managed_sources(project.pk, key)
+    config = dict(seal_managed_sources(project.pk, key, fleet=True))[source.pk]
+    assert json.loads(AESGCM(key).decrypt(config[:12], config[12:], aad))["routes"] == (
+        payload["routes"]
+    )
+    project.django_admission_epoch = uuid4()
+    project.save(update_fields=["django_admission_epoch"])
+    config = dict(seal_managed_sources(project.pk, key))[source.pk]
+    assert json.loads(AESGCM(key).decrypt(config[:12], config[12:], aad))["routes"] == (
+        payload["routes"]
+    )
+
+
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("provider", ["shopify", "custom"])
