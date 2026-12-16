@@ -1,5 +1,7 @@
 "use client";
 
+import { alertRowClass, DashboardAlertPanel } from "@/components/dashboard-alert-panels";
+
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { parseMutedAlertPage, type MutedAlertIssuePage } from "@/lib/alert-issue";
@@ -70,16 +72,14 @@ export function MutedAlertIssues({ projectId, initial }: {
   }
 
   return (
-    <section className="integration-card" aria-label="Muted issues" aria-busy={busy}>
-      <div className="hs-alert-section">
-        <h2>Muted issues</h2>
-        {!page.results.length && <p className="muted">No ignored or snoozed issues.</p>}
-        {page.results.length > 0 && <ul className="my-2 space-y-3">
+    <DashboardAlertPanel title="Muted issues" description="Review ignored and snoozed delivery issues." busy={busy}>
+        {!page.results.length && <p className="p-4 text-xs text-zinc-400">No ignored or snoozed issues.</p>}
+        {page.results.length > 0 && <ul className="divide-y divide-zinc-800/70" aria-label="Muted issues">
           {page.results.map(item => (
-            <li key={item.id} className="flex flex-wrap items-center justify-between gap-2">
+            <li key={item.id} className={alertRowClass}>
               <div className="min-w-0">
                 <strong className="break-words">{item.destination_name}</strong>
-                <p className="muted">
+                <p className="text-zinc-400">
                   HTTP {item.http_status} · {item.snoozed_until ?
                     "Snoozed until " + new Date(item.snoozed_until).toISOString().slice(0, 16).replace("T", " ") + " UTC" :
                     "Ignored"}
@@ -91,10 +91,11 @@ export function MutedAlertIssues({ projectId, initial }: {
             </li>
           ))}
         </ul>}
+        {(page.next_before !== null || status) && <div className="p-4">
         {page.next_before !== null && <button type="button" className="workspace-button workspace-button-alt"
           disabled={busy} onClick={() => void loadMore()}>Load more</button>}
         {status && <p className="muted" role="status">{status}</p>}
-      </div>
-    </section>
+        </div>}
+    </DashboardAlertPanel>
   );
 }

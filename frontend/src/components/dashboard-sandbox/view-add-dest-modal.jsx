@@ -1,27 +1,17 @@
-import { X } from "lucide-react";
+import { DestinationRegistrationDialog } from "@/components/destination-registration-dialog";
 import { readSandboxAutoReplay, SandboxAutoReplayControls } from "./view-destinations";
 
 export function SandboxShowAddDestModal({ setShowAddDestModal, newDestName, setNewDestName, newDestUrl, setNewDestUrl, handleCreateDestination, newDestinationAutoReplay, setNewDestinationAutoReplay, canAutoReplay = false }) {
+  function cancel() {
+    setNewDestName("");
+    setNewDestUrl("");
+    setNewDestinationAutoReplay?.({ enabled: true, mode: "on-recovery", maxAttempts: 5, windowHours: 24 });
+    setShowAddDestModal(false);
+  }
+
   return (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleCreateDestination}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="sandbox-new-destination"
-            className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 id="sandbox-new-destination" className="text-sm font-semibold text-zinc-100">Register Outbound Destination</h3>
-              <button
-                type="button"
-                onClick={() => setShowAddDestModal(false)}
-                className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
-                aria-label="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+        <DestinationRegistrationDialog onCancel={cancel}>
+          <form onSubmit={handleCreateDestination} className="space-y-4">
             <div className="space-y-3 text-xs">
               <div>
                 <label htmlFor="sandbox-new-destination-name" className="text-zinc-400 block mb-1">Destination Name</label>
@@ -55,7 +45,7 @@ export function SandboxShowAddDestModal({ setShowAddDestModal, newDestName, setN
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setShowAddDestModal(false)}
+                onClick={cancel}
                 className="px-3 py-1.5 rounded-lg bg-zinc-900 text-xs text-zinc-400 cursor-pointer"
               >
                 Cancel
@@ -68,6 +58,6 @@ export function SandboxShowAddDestModal({ setShowAddDestModal, newDestName, setN
               </button>
             </div>
           </form>
-        </div>
+        </DestinationRegistrationDialog>
       );
 }

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DashboardStudioPanels } from "../dashboard-studio-panels";
 import { Send } from "lucide-react";
 
 export function SandboxTestStudio({ endpoints, sources, testDestId, setTestDestId, testSource, setTestSource, testEventType, setTestEventType, testSimulateStatus, setTestSimulateStatus, testPayloadJson, setTestPayloadJson, handleDispatchTestWebhook }) {
@@ -12,10 +13,8 @@ export function SandboxTestStudio({ endpoints, sources, testDestId, setTestDestI
                 if (!hasDestination) { handleDispatchTestWebhook(event); return; }
                 setReview(true);
               }}
-              className="grid grid-cols-1 lg:grid-cols-3 gap-6 text-xs"
             >
-              <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4">
-                <h2 className="text-sm font-semibold text-zinc-100">Delivery Parameters</h2>
+              <DashboardStudioPanels parameters={<div className="hs-studio-form">
 
                 <div>
                   <label htmlFor="hs-sandbox-test-destination" className="text-zinc-400 block mb-1">Target Destination</label>
@@ -40,9 +39,9 @@ export function SandboxTestStudio({ endpoints, sources, testDestId, setTestDestI
                 </div>
 
                 <div>
-                  <label className="text-zinc-400 block mb-1">Originating Source</label>
+                  <label htmlFor="hs-studio-source" className="text-zinc-400 block mb-1">Originating Source</label>
                   <select
-                    value={testSource}
+                    id="hs-studio-source" value={testSource}
                     onChange={(e) => setTestSource(e.target.value)}
                     className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
                   >
@@ -56,10 +55,10 @@ export function SandboxTestStudio({ endpoints, sources, testDestId, setTestDestI
                 </div>
 
                 <div>
-                  <label className="text-zinc-400 block mb-1">Event Type</label>
+                  <label htmlFor="hs-studio-event-type" className="text-zinc-400 block mb-1">Event Type</label>
                   <input
                     type="text"
-                    value={testEventType}
+                    id="hs-studio-event-type" value={testEventType}
                     onChange={(e) => setTestEventType(e.target.value)}
                     className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-indigo-300"
                   />
@@ -82,7 +81,7 @@ export function SandboxTestStudio({ endpoints, sources, testDestId, setTestDestI
                 <button
                   type="submit"
                   disabled={!hasDestination}
-                  className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 font-medium text-white flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="hs-studio-review"
                 >
                   <Send className="w-3.5 h-3.5" />
                   Review signed test
@@ -93,24 +92,11 @@ export function SandboxTestStudio({ endpoints, sources, testDestId, setTestDestI
                     onClick={() => { setReview(false); handleDispatchTestWebhook(); }}>Send signed test</button>
                   <button type="button" className="px-3 py-2" onClick={() => setReview(false)}>Cancel</button>
                 </div>}
-              </div>
-
-              <div className="lg:col-span-2 p-5 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-col space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-[11px] uppercase text-zinc-400">
-                    JSON Event Payload
-                  </span>
-                  <span className="font-mono text-[11px] text-emerald-400">
-                    Auto-signed with HMAC-SHA256
-                  </span>
-                </div>
-                <textarea
-                  rows={14}
-                  value={testPayloadJson}
-                  onChange={(e) => setTestPayloadJson(e.target.value)}
-                  className="flex-1 w-full p-3.5 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-xs text-emerald-300 focus:outline-none focus:border-indigo-500/60"
-                />
-              </div>
+              </div>} payload={<textarea
+                id="hs-studio-payload-editor" rows={14}
+                value={testPayloadJson}
+                onChange={(e) => setTestPayloadJson(e.target.value)}
+              />} />
             </form>
           );
 }

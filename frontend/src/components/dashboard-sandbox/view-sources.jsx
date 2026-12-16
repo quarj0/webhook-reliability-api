@@ -1,3 +1,4 @@
+import { EntityDetailCard } from "@/components/dashboard-entity-detail";
 import { useState } from "react";
 import { Search, Copy, Check, Plus } from "lucide-react";
 import { StatusPill, HighlightText } from "./primitives";
@@ -345,7 +346,6 @@ export function SandboxSources({ sources, setSources, connections, sourceQuery, 
           );
 }
 
-const sourceCard = "space-y-3 rounded-xl border border-zinc-800/90 bg-[#111113] p-4 text-xs";
 const sourceButton = "inline-flex items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50";
 
 function resolveRouteSource(route, sources) {
@@ -387,8 +387,7 @@ function SandboxSourceDetail({ source, sources, setSources, routes, events, copy
       <StatusPill status={source.status} />
       <span className="text-xs text-amber-300">Test Mode</span>
     </header>
-    <section className={sourceCard} aria-label="General settings">
-      <h3 className="text-sm font-semibold">General settings</h3>
+    <EntityDetailCard title="General settings" mode="test">
       <p className="text-zinc-400">{source.provider} · {source.verification}</p>
       <form className="space-y-2" onSubmit={save}>
         <label className="block space-y-1 text-zinc-300">Source name
@@ -402,9 +401,8 @@ function SandboxSourceDetail({ source, sources, setSources, routes, events, copy
         {source.status === "Active" ? "Pause" : "Resume"}
       </button>
       {message && <p role={hasError ? "alert" : "status"}>{message}</p>}
-    </section>
-    <section className={sourceCard} aria-label="Incoming webhook URL">
-      <h3 className="text-sm font-semibold">Incoming webhook URL</h3>
+    </EntityDetailCard>
+    <EntityDetailCard title="Incoming webhook URL" mode="test">
       <p className="text-zinc-400">This simulated address cannot accept real webhook traffic.</p>
       <div className="flex flex-wrap items-center gap-2">
         <code className="break-all text-zinc-300">{source.ingestUrl}</code>
@@ -413,9 +411,8 @@ function SandboxSourceDetail({ source, sources, setSources, routes, events, copy
           {copiedId === copyId ? "Copied" : "Copy URL"}
         </button>
       </div>
-    </section>
-    <section className={sourceCard} aria-label="Routing summary">
-      <h3 className="text-sm font-semibold">Routing summary</h3>
+    </EntityDetailCard>
+    <EntityDetailCard title="Routing summary" mode="test">
       {routes.length ? (
         <ul className="space-y-2">
           {routes.map(route => <li key={route.id} className="rounded-lg border border-zinc-800 bg-[#09090b] p-2">
@@ -425,15 +422,14 @@ function SandboxSourceDetail({ source, sources, setSources, routes, events, copy
         </ul>
       ) : <p className="text-zinc-400">No simulated routes are configured for this source.</p>}
       {onOpenRouting && <button type="button" className={sourceButton} onClick={onOpenRouting}>Manage source and routing</button>}
-    </section>
-    <section className={sourceCard} aria-label="Recent deliveries">
-      <h3 className="text-sm font-semibold">Recent deliveries</h3>
+    </EntityDetailCard>
+    <EntityDetailCard title="Recent deliveries" mode="test">
       {events.length ? (
         <ul className="space-y-2">{events.slice(0, 5).map(event => <li key={event.id} className="flex items-center gap-2">
           {onSelectEvent ? <button type="button" className={sourceButton} onClick={() => onSelectEvent(event.id)}>{event.eventType}</button> : event.eventType}
           <StatusPill status={event.status} />
         </li>)}</ul>
       ) : <p className="text-zinc-400">No simulated deliveries linked to this source yet.</p>}
-    </section>
+    </EntityDetailCard>
   </section>;
 }

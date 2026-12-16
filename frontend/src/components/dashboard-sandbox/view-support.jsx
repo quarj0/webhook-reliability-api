@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { DashboardSupportTicketForm } from "../dashboard-support-ticket-form";
 import { Sparkles } from "lucide-react";
 
 const attentionStatuses = new Set(["Retrying", "Failed / DLQ"]);
@@ -18,6 +20,8 @@ export function SandboxSupport({
   supportPrompt, setSupportPrompt, supportReply, setSupportReply, activeProject,
   events = [], tickets = [], onCreateTicket, triggerToast, autoReplayEnabledCount = 0, destinationCount = 0,
 }) {
+  const [draftProject, setDraftProject] = useState(undefined);
+  const [confirmation, setConfirmation] = useState(null);
   const projectId = activeProject?.id ?? null;
   const scopedTickets = tickets.filter(ticket => ticket.projectId === projectId);
   // Never present an earlier project's cached result in another project.
@@ -61,20 +65,25 @@ export function SandboxSupport({
         <p className="text-xs leading-relaxed text-zinc-400">
           Create a simulated ticket. It stays in this sandbox and does not contact support.
         </p>
-        <button type="button" disabled={!onCreateTicket} onClick={() => {
-          const ticket = {
-            id: `TEST-${crypto.randomUUID()}`,
-            projectId,
-            subject: supportPrompt.trim() || "Simulated support request",
-            createdAt: new Date().toISOString(),
-            status: "Open",
-          };
-          onCreateTicket(ticket);
-          setSupportPrompt("");
-          triggerToast("Test ticket created", "No request was sent to support.");
+        {draftProject !== projectId ? <button type="button" disabled={!onCreateTicket} onClick={() => {
+          setConfirmation(null);
+          setDraftProject(projectId);
         }} className="w-full rounded-lg border border-zinc-700 bg-zinc-900 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50">
           Create Test Support Ticket
-        </button>
+        </button> : <DashboardSupportTicketForm key={projectId ?? "workspace"} submitLabel="Create simulated ticket"
+          unavailable={!onCreateTicket} onCancel={() => setDraftProject(undefined)} onSubmit={({ subject, description }) => {
+            const ticket = {
+              id: `TEST-${crypto.randomUUID()}`, projectId, subject, description,
+              createdAt: new Date().toISOString(), status: "Open",
+            };
+            onCreateTicket(ticket);
+            setDraftProject(undefined);
+            setConfirmation({ projectId, reference: ticket.id });
+            triggerToast("Test ticket created", "No request was sent to support.");
+          }} />}
+        {confirmation?.projectId === projectId && <p role="status" className="break-words text-xs text-zinc-300">
+          Simulated ticket created. Reference: <strong>{confirmation.reference}</strong>. No request was sent to support.
+        </p>}
         {scopedTickets.length ? (
           <ul className="divide-y divide-zinc-800" aria-label="Simulated support tickets">
             {scopedTickets.map(ticket => (

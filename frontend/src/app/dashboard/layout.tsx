@@ -1,16 +1,14 @@
 import Link from "next/link";
-import { ExternalLink, UserCog } from "lucide-react";
 import "@/styles/dashboard.css";
 import "@/styles/dashboard-reference.css";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import { CustomerAnnouncements } from "@/components/customer-announcements";
-import { LogoutButton } from "@/components/logout-button";
 import { DashboardTopbar } from "@/components/dashboard-frame";
 import { DashboardSidebar } from "@/components/dashboard-sidebar";
 import { DashboardQuickActions, WorkspaceTitle } from "@/components/workspace-title";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { DashboardDrawerProvider, LiveDashboardMenuButton } from "@/components/dashboard-topbar-controls";
 import { dashboardProfile, dashboardProjects } from "@/lib/dashboard-data";
 import { sessionToken } from "@/lib/session";
 import { DashboardUnavailable, ProjectInventoryUnavailable } from "@/components/dashboard-unavailable";
@@ -49,7 +47,7 @@ export default async function DashboardLayout({
   const me = response.data;
   const projects = projectsUnavailable ? [] : projectResponse?.data ?? [];
   return (
-    <div className="console-shell hs-dashboard">
+    <DashboardDrawerProvider><div className="console-shell hs-dashboard">
       <a className="skip" href="#main">
         Skip to content
       </a>
@@ -61,15 +59,9 @@ export default async function DashboardLayout({
         supportStaff={Boolean(me.support_staff)}
       />
       <div className="console-content">
-        <DashboardTopbar heading={<WorkspaceTitle projects={projects} inventoryAvailable={!projectsUnavailable} />} actions={<>
-          <DashboardQuickActions projects={projects} inventoryAvailable={!projectsUnavailable} />
-          <Link href="/dashboard/account" className="hs-console-account hidden items-center sm:inline-flex" aria-label="Account Settings">
-            <UserCog size={14} aria-hidden="true" /><span className="max-w-[120px] truncate">{me.email}</span>
-          </Link>
-          <ThemeToggle className="console-theme-toggle" />
-          <Link className="hs-console-docs" href="/docs">API docs <ExternalLink size={13} aria-hidden="true" /></Link>
-          <span className="hs-mobile-signout"><LogoutButton /></span>
-        </>} />
+        <DashboardTopbar menu={<LiveDashboardMenuButton />}
+          heading={<WorkspaceTitle projects={projects} inventoryAvailable={!projectsUnavailable} />}
+          actions={<DashboardQuickActions projects={projects} inventoryAvailable={!projectsUnavailable} email={me.email || "Your account"} />} />
         <main id="main" tabIndex={-1} className="console-main hs-reference-main">
           <CustomerAnnouncements />
           {projectsUnavailable && <ProjectInventoryUnavailable />}
@@ -82,6 +74,6 @@ export default async function DashboardLayout({
           </footer>
         </main>
       </div>
-    </div>
+    </div></DashboardDrawerProvider>
   );
 }

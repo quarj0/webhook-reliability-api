@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
+import { verifySandboxActions } from "./sandbox-actions.mjs";
 
 const project = {
   id: "10400000-0000-4000-8000-000000000001", account_id: "10400000-0000-4000-8000-000000000002",
@@ -37,6 +38,8 @@ const buckets = Array.from({ length: 25 }, (_, index) => ({
 }));
 const apiProject = "/control/v2/projects/" + project.id + "/";
 const actions = "/control/v2/support/project-actions/";
+const replayedFixtureId = "10400000-0000-4000-8000-000000000007";
+const replayWrites = [];
 const mutations = [];
 let projectInventory = "sample";
 const recoveryWrites = [];
@@ -94,6 +97,14 @@ const fixture = createServer(async (req, res) => {
   if (pathname === apiProject + "destinations/") return send(200, {
     count: 2, next: null, previous: null, results: [firstDestination, secondDestination],
   });
+  if (pathname === apiProject + "events/" + event.id + "/replay/" && req.method === "POST") {
+    if (viewer) return send(403, {});
+    replayWrites.push(event.id);
+    return send(201, { id: replayedFixtureId });
+  }
+  if (pathname === apiProject + "events/" + replayedFixtureId + "/") {
+    return send(200, { ...event, id: replayedFixtureId, replayed_from: event.id, attempts: [], inbound: null });
+  }
   if (pathname === apiProject + "events/") return send(200, { count: 1, next: null, previous: null, results: [event] });
   if (pathname === apiProject + "events/" + event.id + "/") return send(200, { ...event, attempts: [], inbound: null });
   if (pathname === apiProject + "delivery-metrics/") return send(200, {
@@ -162,6 +173,7 @@ try {
   console.log("Authenticated server rendering, unavailable portal state and deny-by-default studio access passed.");
   if (process.env.HOOKSTRIDE_DASHBOARD_HTTP_ONLY !== "1") {
   browser = await chromium.launch({ executablePath: process.env.HOOKSTRIDE_CHROMIUM_EXECUTABLE || undefined });
+  await verifySandboxActions({ browser, origin, cookieValue: fixtureSession(secret, "whrctl_browser_fixture_test_actions") });
   const context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
   await context.addCookies([{ name: "hookstride_web_session", value: fixtureSession(secret, ownerToken), url: origin, httpOnly: true }]);
   const page = await context.newPage();
@@ -192,6 +204,28 @@ try {
     if (await theme.isVisible()) await theme.click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark", { timeout: 500 });
   }).toPass({ timeout: 10_000 });
+  // Exports send filtered text as native form fields to the fixed project URL.
+  // Printing a filter or reading it back into a URL must not reinterpret it.
+  const exportPage = await context.newPage();
+  const filterText = "invoice & tax + 2026 / id";
+  const exportPath = overview.replace("/dashboard/", "/api/") + "/events/export";
+  await exportPage.route("**" + exportPath + "?*", route => route.fulfill({
+    status: 200, body: "event_id\n", headers: {
+      "Content-Type": "text/csv", "Content-Disposition": "attachment; filename=fixture.csv",
+    },
+  }));
+  await exportPage.goto(origin + overview + "/events?q=" + encodeURIComponent(filterText));
+  const csv = exportPage.getByRole("button", { name: "Export CSV", exact: true });
+  await expect(csv).toBeEnabled();
+  const [downloadRequest] = await Promise.all([exportPage.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === exportPath && url.searchParams.has("export_type");
+  }), csv.click()]);
+  const sentQuery = new URL(downloadRequest.url()).searchParams;
+  assert.equal(sentQuery.get("q"), filterText);
+  assert.equal(sentQuery.get("export_type"), "csv");
+  await exportPage.close();
+
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   const defaultOverviewRoute = "**/api/projects/" + project.id + "/overview";
@@ -206,14 +240,29 @@ try {
     await page.setViewportSize({ width, height: 768 });
     const actual = await page.evaluate(() => document.documentElement.scrollWidth);
     assert.ok(actual <= width + 1, `Dashboard overflows at ${width}px: ${actual}`);
+    const minimumMetricGap = await page.locator(".hs-dashboard .hs-shared-metrics > div").evaluateAll(cards => {
+      const bounds = cards.map(card => card.getBoundingClientRect());
+      const gaps = [];
+      for (let left = 0; left < bounds.length; left++) {
+        const a = bounds[left];
+        for (const b of bounds.slice(left + 1)) {
+          if (Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top)) gaps.push(Math.max(a.left, b.left) - Math.min(a.right, b.right));
+          else if (Math.min(a.right, b.right) > Math.max(a.left, b.left)) gaps.push(Math.max(a.top, b.top) - Math.min(a.bottom, b.bottom));
+        }
+      }
+      return gaps.length ? Math.min(...gaps) : null;
+    });
+    assert.ok(minimumMetricGap !== null && minimumMetricGap >= 11.5,
+      `Live metric cards need clearance at ${width}px; measured ${minimumMetricGap}px`);
+
   }
-  const menu = page.getByRole("button", { name: "Toggle workspace navigation" });
+  const menu = page.getByRole("button", { name: "Open navigation menu" });
   await menu.click();
   await expect(menu).toHaveAttribute("aria-expanded", "true");
   await nav.getByRole("link", { name: "Test Webhook Studio" }).waitFor();
   await nav.getByRole("link", { name: "Test Webhook Studio" }).focus();
   await page.keyboard.press("Escape");
-  assert.equal(await page.getByRole("button", { name: "Toggle workspace navigation" }).getAttribute("aria-expanded"), "false");
+  assert.equal(await page.getByRole("button", { name: "Open navigation menu" }).getAttribute("aria-expanded"), "false");
   await page.setViewportSize({ width: 1366, height: 768 });
   const liveChrome = await sharedChrome();
   await page.getByRole("region", { name: "Live Event Stream" }).getByRole("link", { name: new RegExp(event.event_type) }).click();
@@ -222,6 +271,18 @@ try {
     await liveInspector.getByRole("button", { name, exact: true }).click();
     await expect(liveInspector.getByRole("region", { name, exact: true })).toBeVisible();
   }
+  await liveInspector.getByRole("button", { name: "Replay Event", exact: true }).click();
+  const replayConfirm = page.getByRole("dialog", { name: "Replay delivery?", exact: true });
+  await expect(replayConfirm).toBeVisible();
+  await replayConfirm.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.deepEqual(replayWrites, [], "Canceling a Live replay never sends it");
+  await liveInspector.getByRole("button", { name: "Replay Event", exact: true }).click();
+  await replayConfirm.getByRole("button", { name: "Confirm replay", exact: true }).click();
+  await expect(replayConfirm).toHaveCount(0);
+  await liveInspector.getByRole("button", { name: "Overview", exact: true }).click();
+  await expect(liveInspector.getByText(replayedFixtureId, { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(origin + overview);
+  assert.deepEqual(replayWrites, [event.id], "One confirmation opens the replay in the same drawer");
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "Send test event", exact: true }).click();
   await page.getByRole("heading", { name: "Interactive Test Webhook Studio" }).waitFor();
@@ -247,7 +308,9 @@ try {
   assert.deepEqual(recoveryWrites, [{ enabled: false, destination_id: firstDestination.id }]);
   recoveryApiAvailable = false;
   await page.reload();
-  const missingRecovery = page.getByRole("group", { name: "Automatic Outage Replay", exact: true });
+  await page.getByRole("button", { name: "Register Destination", exact: true }).click();
+  const registration = page.getByRole("dialog", { name: "Register Outbound Destination", exact: true });
+  const missingRecovery = registration.getByRole("group", { name: "Automatic Outage Replay", exact: true });
   await expect(missingRecovery.getByText("Unavailable", { exact: true }).first()).toBeVisible();
   await expect(missingRecovery.getByRole("switch", { name: "Automatic replay", exact: true })).toBeDisabled();
   await expect(missingRecovery.getByRole("combobox", { name: "Auto-Replay trigger" })).toBeDisabled();
@@ -261,15 +324,49 @@ try {
   assert.equal(unsupportedCreate.status(), 400);
   assert.equal((await unsupportedCreate.json()).detail, "Automatic replay settings are unavailable for destination creation.");
   recoveryApiAvailable = true;
+  await registration.getByRole("button", { name: "Close", exact: true }).click();
 
   await nav.getByRole("link", { name: /Customer Portal/ }).click();
   await page.getByText("Customer portal sessions and subscription controls are not available in this deployment.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Send Customer Test Event" }).isEnabled(), false);
+  await nav.getByRole("link", { name: "Support & Docs", exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard\/help(?:\?|$)/);
+  await expect(nav).toBeVisible();
+  const supportWrites = [];
+  const watchSupport = request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.startsWith("/api/support/")) supportWrites.push(request.url());
+  };
+  page.on("request", watchSupport);
+  await page.getByRole("button", { name: "Talk to a human", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Contact a person", exact: true })).toBeVisible();
+  assert.deepEqual(supportWrites, [], "Opening a human conversation never contacts support");
+  await page.getByRole("button", { name: "Close support", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Create Support Ticket", exact: true })).toBeVisible();
+  page.off("request", watchSupport);
+
+  const liveTeamPath = "/dashboard/workspaces/" + project.account_id + "/settings?tab=team&project=" + project.id;
+  await nav.getByRole("link", { name: "Workspace & Team", exact: true }).click();
+  await expect(page).toHaveURL(origin + liveTeamPath);
+  const beforeTeam = await page.evaluate(() => performance.timeOrigin);
+  await modeSwitch.getByRole("link", { name: "Open Test Mode", exact: true }).click();
+  const teamTabs = page.getByRole("navigation", { name: "Workspace settings tabs", exact: true });
+  await expect(teamTabs.getByRole("button", { name: "Team", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await modeSwitch.getByRole("link", { name: "Live dashboard", exact: true }).click();
+  await expect(page).toHaveURL(origin + liveTeamPath);
+  assert.equal(await page.evaluate(() => performance.timeOrigin), beforeTeam);
+  await nav.getByRole("link", { name: "Support & Docs", exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard\/help(?:\?|$)/);
+
   const sandboxCalls = [];
+  const navigationCount = () => page.evaluate(() => performance.timeOrigin);
+  const modeSwitchDocument = await navigationCount();
   await page.getByRole("link", { name: "Open Test Mode", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "AI Troubleshooting & Support Tickets", exact: true })).toBeVisible();
+  await nav.getByRole("button", { name: "Overview", exact: true }).click();
   await page.getByRole("heading", { name: "Delivery Overview & Telemetry" }).waitFor();
   await expect(modeSwitch.getByText("Testing")).toHaveAttribute("aria-current", "page");
   assert.deepEqual(await sharedChrome(), liveChrome);
+  assert.equal(await navigationCount(), modeSwitchDocument, "Live → Test uses the same browser document");
   page.on("request", request => {
     if (new URL(request.url()).pathname.startsWith("/api/")) sandboxCalls.push(request.url());
   });
@@ -367,7 +464,7 @@ try {
   await page.getByRole("button", { name: "Save Test Connection" }).click();
   await expect(page.getByText(/fixture.durable/)).toBeVisible();
   await simulatePage(/^Analytics$/);
-  for (const name of ["7d", "30d", "24h"]) {
+  for (const name of ["7 days", "30 days", "1 day"]) {
     const range = page.getByRole("button", { name, exact: true });
     await range.click();
     await expect(range).toHaveAttribute("aria-pressed", "true");
@@ -439,8 +536,10 @@ try {
   await page.getByRole("button", { name: "Provision Project" }).click();
   await expect(projectPicker.locator("option:checked")).toHaveText("Saved sandbox project");
   assert.deepEqual(sandboxCalls, [], "Creating a Test Mode project never uses a live API");
+  const backToLiveDocument = await navigationCount();
   await modeSwitch.getByRole("link", { name: "Live dashboard", exact: true }).click();
   await expect(modeSwitch.getByText("Live dashboard")).toHaveAttribute("aria-current", "page");
+  assert.equal(await navigationCount(), backToLiveDocument, "Test → Live uses the same browser document");
   await modeSwitch.getByRole("link", { name: "Open Test Mode", exact: true }).click();
   await expect(projectPicker.locator("option:checked")).toHaveText("Saved sandbox project");
   await expect(projectPicker.getByRole("option", { name: "Checkout Core" })).toHaveCount(0);
@@ -479,8 +578,16 @@ try {
     await expect(entry).toHaveAttribute("aria-current", "page");
     await expect(empty.getByRole("heading")).toHaveText(emptySandboxHeading);
   }
+  const securityEntry = nav.getByRole("link", { name: "API Keys & Security", exact: true });
+  const beforeSecurity = origin + await securityEntry.getAttribute("href");
+  await securityEntry.click();
+  await expect(page).toHaveURL(beforeSecurity);
+  await modeSwitch.getByRole("link", { name: "Open Test Mode", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Scoped API Keys, MFA & Platform Security", exact: true })).toBeVisible();
+  await modeSwitch.getByRole("link", { name: "Live dashboard", exact: true }).click();
+  await expect(page).toHaveURL(beforeSecurity);
   await empty.getByRole("link", { name: "Create First Project" }).click();
-  await expect(page.getByRole("heading", { name: "Create a project", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Create Application Project", exact: true })).toBeVisible();
   projectInventory = "error";
   await page.goto(origin + "/dashboard");
   await expect(page.getByText("Projects could not be loaded.", { exact: false })).toBeVisible();

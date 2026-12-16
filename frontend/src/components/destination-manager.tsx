@@ -3,18 +3,23 @@ import { CopyIconButton } from "@/components/copy-icon-button";
 
 import toast from "react-hot-toast";
 
-import { Fragment, FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { Eye, Pause, Play, Plus, Send } from "lucide-react";
+import { DestinationInventoryCard, DestinationInventoryCards, DestinationInventoryHeader, DestinationInventoryMetric, destinationRegisterClass, destinationCardActionClass } from "@/components/destination-inventory-layout";
 
 import { DestinationSetupContract } from "@/components/destination-setup-contract";
 import { DestinationTestStep } from "@/components/destination-test-step";
 import { ProjectRecoverySettings } from "@/components/project-recovery-settings";
 import { DashboardRecoveryBadge } from "@/components/dashboard-recovery-policy";
 import type { RecoverySettings } from "@/lib/project-recovery";
+import { DestinationRegistrationDialog } from "@/components/destination-registration-dialog";
 import { DestinationCreateForm } from "@/components/destination-create-form";
 import { DESTINATION_PAGE_SIZE, destinationPageCount, showDestinationNavigation, parseDestinationCapacity, type DestinationCapacity } from "@/lib/destination-pages";
 import type { Destination } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
+
+const cardAction = destinationCardActionClass();
 
 type SecretResponse = {
   destination?: Destination;
@@ -65,6 +70,8 @@ export function DestinationManager({
   const capacityGeneration = useRef(0);
   const [total, setTotal] = useState(pagination?.count ?? initial.length);
   const [creating, setCreating] = useState(false);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [createUnconfirmed, setCreateUnconfirmed] = useState(false);
   const currentPage = pagination?.page ?? 1;
   const pageCount = destinationPageCount(total);
   const [secret, setSecret] = useState("");
@@ -108,6 +115,31 @@ export function DestinationManager({
   const base = "/api/projects/" + projectId + "/destinations";
   const dashboardRoot = "/dashboard/projects/" + projectId + "/destinations";
   const navigationLocked = workflowLocked || anyPending || hasDrafts;
+
+  const canRegister = canManage && !navigationLocked && !createUnconfirmed;
+  const registerHere = currentPage === 1;
+  useEffect(() => {
+    if (!canRegister || !registerHere) return;
+    const openAnchor = () => {
+      if (window.location.hash === "#first-destination") setCreateDialogOpen(true);
+    };
+    const frame = window.requestAnimationFrame(openAnchor);
+    window.addEventListener("hashchange", openAnchor);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("hashchange", openAnchor);
+    };
+  }, [canRegister, registerHere]);
+
+  function closeRegistration() {
+    if (window.location.hash === "#first-destination")
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    setCreateDialogOpen(false);
+  }
+
+  function cancelRegistration() {
+    if (!createPending.current) closeRegistration();
+  }
 
   async function refreshCapacity() {
     const generation = ++capacityGeneration.current;
@@ -298,8 +330,9 @@ export function DestinationManager({
           </p>}
         </section>
       )}
-      {canManage && currentPage === 1 && (
-        <div id="first-destination" className="scroll-mt-24">
+      {canManage && currentPage === 1 && <div id="first-destination" className="scroll-mt-24" />}
+      {canManage && registerHere && createDialogOpen && (
+        <DestinationRegistrationDialog wide busy={creating} onCancel={cancelRegistration}>
           <DestinationCreateForm
             projectId={projectId}
             reachabilityAvailable={reachabilityAvailable}
@@ -307,15 +340,20 @@ export function DestinationManager({
             atomicContractAvailable={atomicContractAvailable}
             recovery={recovery}
             transformationsAvailable={transformationsAvailable}
-            interactionLocked={navigationLocked}
+            interactionLocked={navigationLocked || createUnconfirmed}
+            onCancel={cancelRegistration}
             beginCreate={() => {
-              if (createPending.current || pendingRows.current.size || navigationLocked) return false;
+              if (createPending.current || pendingRows.current.size || navigationLocked || createUnconfirmed) return false;
               createPending.current = true;
               return true;
             }}
             onBusyChange={setCreating}
-            onCreateSettled={() => { createPending.current = false; }}
+            onCreateSettled={knownOutcome => {
+              createPending.current = false;
+              if (!knownOutcome) setCreateUnconfirmed(true);
+            }}
             onCreated={(destination, signingSecret, contractReady) => {
+              closeRegistration();
               // Defensive reset: an inserted row may evict the last edited row.
               setDrafts({});
               if (contractReady) setTesting(destination);
@@ -329,7 +367,7 @@ export function DestinationManager({
               if (capacityKnown) void refreshCapacity();
             }}
           />
-        </div>
+        </DestinationRegistrationDialog>
       )}
       {configuring && !secret && (
         <DestinationSetupContract key={configuring.id} projectId={projectId} destination={configuring}
@@ -349,199 +387,193 @@ export function DestinationManager({
         className="workspace-card destination-list-section"
         aria-labelledby="destinations-heading"
       >
-        <div className="workspace-card-head">
-          <h2 id="destinations-heading">Your destinations</h2>
-          <span className="destination-count">
-            {pagination ? total : items.length} {(pagination ? total : items.length) === 1 ? "destination" : "destinations"}
-          </span>
-        </div>
+        <h2 id="destinations-heading">Your destinations</h2>
+        <DestinationInventoryHeader
+          summary={capacity ? <>Using <strong className="font-mono">{capacity.active}</strong> of <span className="font-mono">{capacity.limit}</span> active destinations</> :
+            <><strong className="destination-count">{total}</strong> {total === 1 ? "destination" : "destinations"}</>}
+          action={canManage ? registerHere || !canRegister ?
+            <button type="button" className={destinationRegisterClass} disabled={!canRegister}
+              aria-haspopup="dialog" onClick={() => setCreateDialogOpen(true)}>
+              <Plus className="size-3.5" aria-hidden="true" /> Register Destination
+            </button> : <Link href={dashboardRoot + "#first-destination"} className={destinationRegisterClass}>
+              <Plus className="size-3.5" aria-hidden="true" /> Register Destination
+            </Link> : undefined}
+        />
+        {createUnconfirmed && <p role="alert">
+          Destination creation could not be confirmed. <button type="button" className="workspace-back" onClick={() => window.location.reload()}>Reload destinations</button> before trying again.
+        </p>}
         {items.length ? (
-          <div className="workspace-scroll destination-list-scroll">
-            <table className="workspace-table destination-table">
-              <thead>
-                <tr>
-                  <th scope="col">Destination</th>
-                  <th scope="col">Receiving URL</th>
-                  <th scope="col">Status &amp; Recovery</th>
-                  <th scope="col">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => {
-                  const action = rowActions[item.id];
-                  const draft = drafts[item.id];
-                  const rowLocked = workflowLocked || Boolean(action);
-                  const mutationLocked = rowLocked || Boolean(draft);
-                  return <Fragment key={item.id}>
-                    <tr className="destination-row" aria-busy={Boolean(action)}>
-                      <td data-label="Destination">
-                        <strong>{item.name}</strong>
-                        <br />
-                        <code className="workspace-muted">{item.id}</code>
-                      </td>
-                      <td className="workspace-url" data-label="Receiving URL">
-                        {item.url}
-                      </td>
-                      <td data-label="Status">
-                        <span className="destination-status" data-active={item.is_active}>
-                          {item.is_active ? "Active" : "Paused"}
-                        </span>
-                        {recovery?.destinations.some(row => row.id === item.id) ?
-                          <ProjectRecoverySettings projectId={projectId} initial={recovery} destinationId={item.id}
-                            canManage={canManage && !mutationLocked} compact active={item.is_active} />
-                          : <div className="hs-recovery-inline">
-                            <DashboardRecoveryBadge state={recovery && typeof item.auto_replay_enabled === "boolean"
-                              ? { ...recovery, destinations: [{ id: item.id, name: item.name, active: item.is_active,
-                                enabled: item.auto_replay_enabled, effective: item.is_active && item.auto_replay_enabled && recovery.available }] }
-                              : recovery} destinationId={item.id} active={item.is_active} />
-                          </div>}
-                      </td>
-                      <td data-label="Actions">
-                        <div className="workspace-actions workspace-row-actions destination-actions">
-                          <Link
-                            className="destination-action"
-                            aria-disabled={navigationLocked}
-                            onClick={event => { if (navigationLocked) event.preventDefault(); }}
-                            href={
-                              "/dashboard/projects/" +
-                              projectId +
-                              "/destinations/" +
-                              item.id +
-                              "/delivery"
-                            }
-                          >
-                            Delivery settings ↗
-                          </Link>
-                          {recoveryHealthAvailable && (
-                            <Link
-                              className="destination-action"
-                              aria-disabled={navigationLocked}
-                              onClick={event => { if (navigationLocked) event.preventDefault(); }}
-                              href={`/dashboard/projects/${projectId}/destinations/${item.id}/health`}
-                            >
-                              Recovery health ↗
-                            </Link>
-                          )}
-                          {canManage && (
-                            <>
-                              {item.is_active && (
-                                <button
-                                  type="button"
-                                  className="destination-action"
-                                  disabled={navigationLocked}
-                                  onClick={() => { if (!pendingRows.current.size && !createPending.current && !navigationLocked) setTesting(item); }}
-                                >
-                                  Test receiver
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="destination-action"
-                                disabled={rowLocked}
-                                aria-expanded={Boolean(draft)}
-                                onClick={() => draft ? closeDraft(item.id) : startEdit(item)}
-                              >
-                                {action === "edit" ? "Saving…" : draft ? "Cancel edit" : "Edit"}
-                              </button>
-                              <button
-                                type="button"
-                                className="destination-action"
-                                disabled={mutationLocked}
-                                onClick={() => void toggle(item)}
-                              >
-                                {action === "pause" ? "Pausing…" : action === "resume" ? "Resuming…" : item.is_active ? "Pause" : "Resume"}
-                              </button>
-                              <button
-                                type="button"
-                                className="destination-action destination-action-danger"
-                                disabled={mutationLocked || credentialPending}
-                                onClick={() => void rotate(item)}
-                              >
-                                {action === "rotate" ? "Rotating…" : "Rotate secret"}
-                              </button>
-                              <button
-                                type="button"
-                                className="destination-action destination-action-danger"
-                                disabled={mutationLocked}
-                                onClick={() => void remove(item)}
-                              >
-                                {action === "delete" ? "Deleting…" : "Delete"}
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                    {canManage && draft && (
-                      <tr className="destination-edit-row">
-                        <td colSpan={4}>
-                          <form
-                            className="workspace-form-grid destination-edit-form"
-                            onSubmit={(event) => void saveEdit(event, item)}
-                            aria-label={`Edit ${item.name}`}
-                          >
-                            <label className="workspace-field">
-                              <span>Destination name</span>
-                              <input
-                                required
-                                maxLength={120}
-                                value={draft.name}
-                                disabled={rowLocked}
-                                onChange={event => {
-                                  const name = event.target.value;
-                                  setDrafts(previous => previous[item.id] ? {...previous, [item.id]: {...previous[item.id], name}} : previous);
-                                }}
-                              />
-                            </label>
-                            <label className="workspace-field">
-                              <span>HTTPS webhook URL</span>
-                              <input
-                                required
-                                type="url"
-                                maxLength={500}
-                                value={draft.url}
-                                disabled={rowLocked}
-                                onChange={event => {
-                                  const url = event.target.value;
-                                  setDrafts(previous => previous[item.id] ? {...previous, [item.id]: {...previous[item.id], url}} : previous);
-                                }}
-                              />
-                            </label>
-                            <div className="workspace-actions workspace-full">
-                              <button
-                                className="workspace-button"
-                                disabled={rowLocked}
-                                type="submit"
-                              >
-                                {action === "edit" ? "Saving…" : "Save changes"}
-                              </button>
-                              <button
-                                className="workspace-button workspace-button-alt"
-                                disabled={rowLocked}
-                                type="button"
-                                onClick={() => closeDraft(item.id)}
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                            <p className="workspace-muted workspace-full destination-edit-help">
-                              Changes apply to future deliveries. Existing
-                              attempts stay in history.
-                            </p>
-                          </form>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>;
-                })}
-              </tbody>
-            </table>
-          </div>
+          <DestinationInventoryCards>
+            {items.map(item => {
+              const action = rowActions[item.id];
+              const draft = drafts[item.id];
+              const rowLocked = workflowLocked || Boolean(action);
+              const mutationLocked = rowLocked || Boolean(draft);
+              return <DestinationInventoryCard key={item.id} name={item.name} url={item.url} reference={item.id} busy={Boolean(action)}
+                status={<span className="destination-status" data-active={item.is_active}>{item.is_active ? "Active" : "Paused"}</span>}
+                actions={<div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    className={cardAction}
+                    aria-disabled={navigationLocked}
+                    onClick={event => { if (navigationLocked) event.preventDefault(); }}
+                    href={dashboardRoot + "/" + item.id}
+                  >
+                    Details
+                  </Link>
+                  <Link
+                    className={cardAction}
+                    aria-disabled={navigationLocked}
+                    onClick={event => { if (navigationLocked) event.preventDefault(); }}
+                    href={
+                      "/dashboard/projects/" +
+                      projectId +
+                      "/destinations/" +
+                      item.id +
+                      "/delivery"
+                    }
+                  >
+                    Delivery settings ↗
+                  </Link>
+                  {recoveryHealthAvailable ? (
+                    <Link
+                      className={cardAction}
+                      aria-disabled={navigationLocked}
+                      onClick={event => { if (navigationLocked) event.preventDefault(); }}
+                      href={`/dashboard/projects/${projectId}/destinations/${item.id}/health`}
+                    >
+                      Recovery health ↗
+                    </Link>
+                  ) : <button type="button" className={cardAction} disabled title="Recovery health is unavailable">Recovery health</button>}
+                  {canManage && (
+                    <>
+                      {item.is_active && (
+                        <button
+                          type="button"
+                          className={cardAction}
+                          disabled={navigationLocked}
+                          onClick={() => { if (!pendingRows.current.size && !createPending.current && !navigationLocked) setTesting(item); }}
+                        >
+                          <Send className="size-3 text-indigo-500" aria-hidden="true" /> Test receiver
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={cardAction}
+                        disabled={rowLocked}
+                        aria-expanded={Boolean(draft)}
+                        onClick={() => draft ? closeDraft(item.id) : startEdit(item)}
+                      >
+                        {action === "edit" ? "Saving…" : draft ? "Cancel edit" : "Edit"}
+                      </button>
+                      <button
+                        type="button"
+                        className={cardAction}
+                        disabled={mutationLocked}
+                        onClick={() => void toggle(item)}
+                      >
+                        {item.is_active ? <Pause className="size-3 text-amber-600" aria-hidden="true" /> : <Play className="size-3 text-emerald-600" aria-hidden="true" />}
+                        {action === "pause" ? "Pausing…" : action === "resume" ? "Resuming…" : item.is_active ? "Pause" : "Resume"}
+                      </button>
+                      <button
+                        type="button"
+                        className={cardAction + " text-red-700 [html[data-theme=dark]_&]:text-red-300"}
+                        disabled={mutationLocked || credentialPending}
+                        onClick={() => void rotate(item)}
+                      >
+                        {action === "rotate" ? "Rotating…" : "Rotate secret"}
+                      </button>
+                      <button
+                        type="button"
+                        className={cardAction + " text-red-700 [html[data-theme=dark]_&]:text-red-300"}
+                        disabled={mutationLocked}
+                        onClick={() => void remove(item)}
+                      >
+                        {action === "delete" ? "Deleting…" : "Delete"}
+                      </button>
+                    </>
+                  )}
+                </div>}
+                metrics={<>
+                  <DestinationInventoryMetric label="Success / Latency">Unavailable</DestinationInventoryMetric>
+                  <DestinationInventoryMetric label="Rate & Concurrency">Unavailable</DestinationInventoryMetric>
+                  <DestinationInventoryMetric label="Queue">{recoveryHealthAvailable ? "See recovery health" : "Unavailable"}</DestinationInventoryMetric>
+                  <DestinationInventoryMetric label="HMAC Signing Secret"
+                    controls={<button type="button" title="Existing signing secret cannot be revealed" aria-label="Reveal signing secret unavailable" disabled className="opacity-50"><Eye className="size-3.5" aria-hidden="true" /></button>}>
+                    One-time reveal
+                  </DestinationInventoryMetric>
+                </>}
+              >
+                {recovery?.destinations.some(row => row.id === item.id) ?
+                  <ProjectRecoverySettings projectId={projectId} initial={recovery} destinationId={item.id}
+                    canManage={canManage && !mutationLocked} compact active={item.is_active} />
+                  : <div className="hs-recovery-inline">
+                    <DashboardRecoveryBadge state={recovery && typeof item.auto_replay_enabled === "boolean"
+                      ? { ...recovery, destinations: [{ id: item.id, name: item.name, active: item.is_active,
+                        enabled: item.auto_replay_enabled, effective: item.is_active && item.auto_replay_enabled && recovery.available }] }
+                      : recovery} destinationId={item.id} active={item.is_active} />
+                  </div>}
+                {canManage && draft && <form
+                    className="workspace-form-grid destination-edit-form"
+                    onSubmit={(event) => void saveEdit(event, item)}
+                    aria-label={`Edit ${item.name}`}
+                  >
+                    <label className="workspace-field">
+                      <span>Destination name</span>
+                      <input
+                        required
+                        maxLength={120}
+                        value={draft.name}
+                        disabled={rowLocked}
+                        onChange={event => {
+                          const name = event.target.value;
+                          setDrafts(previous => previous[item.id] ? {...previous, [item.id]: {...previous[item.id], name}} : previous);
+                        }}
+                      />
+                    </label>
+                    <label className="workspace-field">
+                      <span>HTTPS webhook URL</span>
+                      <input
+                        required
+                        type="url"
+                        maxLength={500}
+                        value={draft.url}
+                        disabled={rowLocked}
+                        onChange={event => {
+                          const url = event.target.value;
+                          setDrafts(previous => previous[item.id] ? {...previous, [item.id]: {...previous[item.id], url}} : previous);
+                        }}
+                      />
+                    </label>
+                    <div className="workspace-actions workspace-full">
+                      <button
+                        className="workspace-button"
+                        disabled={rowLocked}
+                        type="submit"
+                      >
+                        {action === "edit" ? "Saving…" : "Save changes"}
+                      </button>
+                      <button
+                        className="workspace-button workspace-button-alt"
+                        disabled={rowLocked}
+                        type="button"
+                        onClick={() => closeDraft(item.id)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <p className="workspace-muted workspace-full destination-edit-help">
+                      Changes apply to future deliveries. Existing
+                      attempts stay in history.
+                    </p>
+                  </form>}
+              </DestinationInventoryCard>;
+            })}
+          </DestinationInventoryCards>
         ) : (
           <div className="workspace-empty">
             <p>{total === 0 ? "No destinations yet." : "No destinations on this page. Refresh the list or return to the previous page."}</p>
             {total === 0 && canManage && currentPage === 1 && (
-              <Link href="#first-destination" className="workspace-back">Add your first destination</Link>
+              <button type="button" disabled={!canRegister} className="workspace-back" onClick={() => setCreateDialogOpen(true)}>Add your first destination</button>
             )}
           </div>
         )}
@@ -557,7 +589,7 @@ export function DestinationManager({
               <Link prefetch={false} className="workspace-button workspace-button-alt" href={`${dashboardRoot}?page=${currentPage + 1}`}>Next</Link>
             )}
             {currentPage > 1 && canManage && !navigationLocked && (
-              <Link prefetch={false} className="workspace-button workspace-button-alt" href={dashboardRoot}>Add a destination</Link>
+              <Link prefetch={false} className="workspace-button workspace-button-alt" href={dashboardRoot + "#first-destination"}>Add a destination</Link>
             )}
             <button type="button" className="workspace-button workspace-button-alt" disabled={navigationLocked} onClick={() => window.location.reload()}>Refresh list</button>
             {navigationLocked && <span className="workspace-muted text-sm">Finish the current action before changing pages.</span>}

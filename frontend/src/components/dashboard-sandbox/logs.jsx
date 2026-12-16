@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DashboardInspectorToolbar } from "../dashboard-inspector-toolbar";
 import { DashboardInspectorViews } from "../dashboard-inspector-views";
 import { Search, Download, RotateCcw } from "lucide-react";
 import { StatusPill, HighlightText } from "./primitives";
@@ -28,8 +29,7 @@ export function SearchableLogsSection({
   return (
     <div className="space-y-4">
       <DashboardInspectorViews current={view} onChange={setView} />
-      <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3">
-        <div className="flex flex-col md:flex-row gap-2.5">
+      <DashboardInspectorToolbar primary={<>
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-2.5" />
             <input
@@ -69,9 +69,7 @@ export function SearchableLogsSection({
             Export JSON
           </button>
           <button type="button" className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200" onClick={() => onExportLogs("csv")}>Export CSV</button>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+      </>} secondary={<div className="flex flex-wrap items-center justify-between gap-3 w-full">
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={logStatusFilter}
@@ -134,8 +132,7 @@ export function SearchableLogsSection({
               </button>
             ))}
           </div>
-        </div>
-      </div>
+        </div>} />
 
       <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
         <div className="px-4 py-2.5 border-b border-zinc-800/90 bg-[#0c0c0e] flex items-center justify-between text-xs text-zinc-400">

@@ -12,7 +12,8 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { parseEventPage, readActivity } from "@/lib/activity-read";
+import { isDeliveryID, parseEventPage, readActivity } from "@/lib/activity-read";
+import { DashboardInspectorToolbar } from "@/components/dashboard-inspector-toolbar";
 import { DashboardInspectorViews } from "./dashboard-inspector-views";
 import { ActivityAttempts } from "./activity-attempts";
 import { inspectorTime } from "@/lib/inspector-display";
@@ -231,13 +232,9 @@ export function ActivityResults({
   const hasFilters = Object.entries(filters).some(
     ([key, value]) => key !== "page_size" && value,
   );
-  const exportQuery = new URLSearchParams(filters);
-  const exportBase = "/api/projects/" + projectId + "/events/export?";
-  const exportLink = (format: string) => {
-    const params = new URLSearchParams(exportQuery);
-    params.set("export_type", format);
-    return exportBase + params.toString();
-  };
+  const exportFields = fields.filter(field => filters[field.key]);
+  const exportEnabled = canExport && isDeliveryID(projectId) && Boolean(events && events.count > 0);
+  const exportAction = exportEnabled ? `/api/projects/${projectId}/events/export` : undefined;
 
   return (
     <section
@@ -245,8 +242,23 @@ export function ActivityResults({
       aria-label="Delivery results"
       aria-busy={busy}
     >
-      <div className="inspector-view-row">
-        <DashboardInspectorViews current={view} onChange={setView} />
+      <DashboardInspectorViews current={view} onChange={setView} />
+      <DashboardInspectorToolbar primary={<>
+        <div className="hs-inspector-filter-slot">
+          <InspectorFilter fields={fields} filters={filters} apply={(next) => void load(next, 1)} />
+        </div>
+        <select aria-label="Search scope" value="indexed" disabled title="Exact field filters are available in search; payload and header search are unavailable.">
+          <option value="indexed">Scope: Indexed Log Fields</option>
+          <option value="payload">Scope: JSON Payload · Unavailable</option>
+          <option value="headers">Scope: Request Headers · Unavailable</option>
+          <option value="response">Scope: Receiver Response · Unavailable</option>
+        </select>
+        <form className="inspector-export" action={exportAction} method="get" aria-label="Export delivery records">
+          {exportFields.map(field => <input type="hidden" key={field.key} name={field.key} value={filters[field.key]} />)}
+          <button className="hs-inspector-export-action" type="submit" name="export_type" value="json" disabled={!exportEnabled}>Export JSON</button>
+          <button className="hs-inspector-export-action" type="submit" name="export_type" value="csv" disabled={!exportEnabled}>Export CSV</button>
+        </form>
+      </>} secondary={<>
         <nav
           className="inspector-status-filters"
           aria-label="Filter delivery status"
@@ -269,13 +281,12 @@ export function ActivityResults({
             </button>
           ))}
         </nav>
-      </div>
-      <div className="inspector-search-row">
-        <InspectorFilter
-          fields={fields}
-          filters={filters}
-          apply={(next) => void load(next, 1)}
-        />
+        <div className="hs-inspector-quick">
+          <span>Quick:</span>
+          {[["invoice.paid", "event_type"], ["429", "http_status"], ["503", "http_status"]].map(([value, key]) =>
+            <button type="button" key={value} disabled={busy} onClick={() => void load({ ...filters, [key]: value }, 1)}>{value}</button>)}
+          <button type="button" disabled title="Payload content search is unavailable in Live">NGN</button>
+        </div>
         <span
           className="workspace-muted inspector-result-count"
           aria-live="polite"
@@ -298,7 +309,8 @@ export function ActivityResults({
             <Play size={16} aria-hidden />
           )}
         </button>
-      </div>
+
+      </>} />
 
       {busy && (
         <p className="workspace-muted" role="status">
@@ -426,12 +438,6 @@ export function ActivityResults({
       )}
       <footer className="inspector-list-footer">
         <div className="inspector-export">
-          {canExport && events && events.count > 0 && (
-            <>
-              <a href={exportLink("csv")}>Export CSV</a>
-              <a href={exportLink("json")}>Export JSON</a>
-            </>
-          )}
           {canExport && events && events.count > 200 && (
             <small className="workspace-muted">
               Export limits are 200 events for JSON and 2,000 for CSV.
@@ -488,6 +494,7 @@ export function ActivityResults({
           eventId={inspection.id}
           initialAttempt={inspection.attempt}
           canReplay={canExport}
+          onReplayed={(id) => setInspection({ id })}
           onClose={() => setInspection(null)}
         />
       )}

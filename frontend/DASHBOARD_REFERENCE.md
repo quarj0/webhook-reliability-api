@@ -106,3 +106,51 @@ using only recorded mock outcomes. A successful simulated Studio delivery can al
 failures for that same destination. Automatic attempts are appended to the
 original delivery; they do not receive another ID, use credits, call an API,
 or contact a receiver. Manual replay is separate.
+
+## Test-first redesign verification
+
+Jerome’s updated prototype is the visual source of truth. Browsing the dev
+site before these changes showed all 17 Test sections, a public Support &
+Docs jump in Live, two different headers, and distinct workspace, analytics,
+delivery-detail and operations layouts. Live was checked both before project
+creation and using a dedicated dev QA project. No real sends, paid checkouts,
+account deletions, or third-party notifications are part of the audit.
+
+| Area | Shared design and permitted difference |
+| --- | --- |
+| Header, rail, environment switch | One mobile/desktop top bar and action positioning; soft navigation opens the corresponding section. Test never prefetches Live. Real project authorization still runs only on an explicit Live navigation. |
+| Overview, Analytics | Reference chart and telemetry panels. Live API reads and reporting windows remain real; Test uses saved simulations. Live timing is never inferred from fixture numbers. |
+| Delivery Inspector and DLQ | Shared inspector toolbar, drawer tabs, queue table and recovery overview. Live retains paging, advanced server filters and group inspection. Payload/header/response search scopes are unavailable unless supported. |
+| Sources and Destinations | Reference inventory controls and detail panels; shared destination General/Delivery/Health navigation. Existing credentials and routing/API enforcement remain intact. Unimplemented source updates are visible but disabled in Live. |
+| Test Webhook Studio | Both review a signed test before dispatch; the Test receiver status is simulated. A real dispatch needs an independently authorized QA destination. |
+| Routing & Transforms | Same local transform preview. Actual saved route conditions and transformations still use the existing Live API. The editor preview does not write configuration. |
+| Alerts & Issues and Customer Portal | Reference channel cards, issue rows and activity styling; operational writes use existing permissions. Customer Portal renders Unavailable in both modes. |
+| Support & Docs | Dashboard route and two-panel layout; public documentation is an explicit link. Test diagnostics and tickets are local simulations. |
+| Projects, Workspace & Team | Shared project cards and workspace profile, invitations, member and pending-invite sections. Live roles/quotas use verified data; Test changes are local. |
+| Settings, Account, Billing | Shared tabs, account profile layout, allowance and payment history panels. Live-only confirmation and permission details remain. Checkout and real security workflows are not simulated as if they executed. |
+
+Run `node tests/dashboard-reference/check.mjs` for the shell and simulator
+sweep. The loopback fixture exercises navigation, tabs, test events, replay,
+project and receiver configuration, routing preview, alerts, account controls,
+support and billing with a signed isolated session. It also checks the absence
+of app API requests from Test actions. Separate workspace and account/billing
+fixtures cover paired layouts and authorization. This evidence does not claim
+an authenticated deployment of these changes or identical production data.
+
+## Action-to-result parity
+
+Use the Test workflow as the interaction contract: open, enter valid and
+invalid input, cancel and reopen, confirm, check the resulting view, then
+reload where the action is persistent. In a signed fixture, verify no write
+before confirmation and exactly one write after confirmation. Run
+`node tests/dashboard-project-create/check.mjs` for both project-creation
+flows, including permission/capacity gates and the Live starter credential.
+
+| Test action performed | Corresponding Live behavior |
+| --- | --- |
+| Provision a project; cancel a second draft; select the new project | Same modal and draft lifecycle. Live validates workspace access and capacity and shows the one-time starter key, if returned, before opening the new project. |
+| Register, edit, pause, resume and inspect a receiver; cancel an unsaved receiver | Registration opens the same dialog, retains real URL/contract validation, and shows the result in the destination list. Unconfirmed writes are not retried automatically. |
+| Send a simulated 503 and recover it; manually replay and inspect the new record | Signed Test Studio preserves review/confirmation. Live manual replay keeps its confirmation and shows the new event in the active Inspector drawer, leaving the original intact. Scheduled replay and receiver simulation are disabled in Live if unsupported. |
+| Open, discard and submit a support ticket | Same input and explicit submission contract. Live reports the API reference; Test makes a locally persisted ticket without contacting Support. |
+| Switch modes, reload, rename/delete Test projects, change Test policies | Mode switches do not reload the document; local configuration persists for the same signed Test scope. Live uses current authorized records, not restored Test data. |
+| Edit team settings, exercise alert activity and allowances, configure mock billing and account options | Authorized Live edits stay on their real API routes. The fixture covers those paths without sending notifications or paying. Test uses local confirmations, no real emails or charges. |

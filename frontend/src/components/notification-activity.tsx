@@ -1,4 +1,6 @@
 "use client";
+
+import { alertPanelClass } from "@/components/dashboard-alert-panels";
 import { useEffect, useRef, useState } from "react";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { parseNotificationActivity, parseRecentAlerts, statuses, type NotificationActivity, type RecentAlert } from "@/lib/notification-activity";
@@ -30,13 +32,14 @@ function ProjectNotificationActivity({ projectId, initial }: Props) {
   const root = "/api/projects/" + projectId + "/alerts/activity";
 
   useEffect(() => {
+    let active = true;
     const generation = ++recentGeneration.current;
     void readRecent(root).then(result => {
-      if (recentGeneration.current !== generation) return;
+      if (!active || recentGeneration.current !== generation) return;
       setRecent(result.rows);
       setRecentUnavailable(result.unavailable);
     });
-    return () => { recentGeneration.current++; };
+    return () => { active = false; };
   }, [root]);
   async function refresh() {
     if (pending.current) return;
@@ -56,7 +59,7 @@ function ProjectNotificationActivity({ projectId, initial }: Props) {
       setData(value); setStale(false);
     } finally { pending.current = false; setBusy(false); }
   }
-  return <section className="integration-card hs-notification-activity delivery-alerts-activity" aria-labelledby="notification-activity-heading">
+  return <section className={alertPanelClass + " p-4 hs-notification-activity delivery-alerts-activity"} aria-labelledby="notification-activity-heading">
     <div className="delivery-alerts-summary-head">
       <div><h2 id="notification-activity-heading">{recent ? "Recent activity" : "Notification activity"}</h2>
         {!recent && <p className="muted">The last 24 hourly reporting windows (UTC).</p>}

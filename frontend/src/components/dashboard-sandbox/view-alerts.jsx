@@ -2,6 +2,7 @@ import { useState } from "react";
 import { dashboardAlertTabs } from "../dashboard-alert-tabs";
 import { DashboardRouteTabs } from "../dashboard-route-tabs";
 
+import { alertChannelCardClass, alertChannelGridClass, alertRowClass, DashboardAlertPanel } from "../dashboard-alert-panels";
 import { StatusPill } from "./primitives";
 
 export function SandboxAlerts({ issues, setIssues, triggerToast, alertActivity = [], onSimulateAlert }) {
@@ -13,21 +14,15 @@ export function SandboxAlerts({ issues, setIssues, triggerToast, alertActivity =
             <div className="space-y-6">
               <DashboardRouteTabs label="Alert sections" active={activeTab} items={dashboardAlertTabs} onChange={setActiveTab} />
               {activeTab !== "activity" && (
-              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
-                <div className="p-4 border-b border-zinc-800/90 flex items-center justify-between">
-                  <div>
-                    <h2 className="text-sm font-semibold text-zinc-100">{muted ? "Muted issues" : "Active Delivery Failure Issues"}</h2>
-                    <p className="text-xs text-zinc-400 mt-0.5">
-                      {muted ? "Muted issues do not raise simulated alerts." : "Review and mute issues in this sandbox."}
-                    </p>
-                  </div>
-                </div>
+              <DashboardAlertPanel
+                title={muted ? "Muted issues" : "Active Delivery Failure Issues"}
+                description={muted ? "Muted issues do not raise simulated alerts." : "Review and mute issues in this sandbox."}>
                 <div className="divide-y divide-zinc-800/70">
                   {!visibleIssues.length && <p className="p-4 text-xs text-zinc-400">
                     {muted ? "No muted issues in this project." : "No simulated delivery issues."}
                   </p>}
                   {visibleIssues.map((iss) => (
-                    <div key={iss.id} className="p-4 flex flex-wrap items-center justify-between gap-4 text-xs">
+                    <div key={iss.id} className={alertRowClass}>
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <StatusPill status={iss.status} />
@@ -52,16 +47,16 @@ export function SandboxAlerts({ issues, setIssues, triggerToast, alertActivity =
                     </div>
                   ))}
                 </div>
-              </div>
+              </DashboardAlertPanel>
               )}
               {activeTab === "settings" && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className={alertChannelGridClass}>
                 {[
                   { name: 'Email Failure & Recovery Alerts', target: 'ops@acme.example.test', status: 'Active' },
                   { name: 'Slack #webhook-alerts', target: '#webhook-alerts', status: 'Active' },
                   { name: 'Custom Operational Webhook', target: 'https://ops.acme.example.test/incidents', status: 'Active' },
                 ].map((ch) => (
-                  <div key={ch.name} className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-2.5">
+                  <div key={ch.name} className={alertChannelCardClass}>
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-zinc-100">{ch.name}</span>
                       <StatusPill status={ch.status} />
@@ -89,11 +84,8 @@ export function SandboxAlerts({ issues, setIssues, triggerToast, alertActivity =
               </div>
               )}
               {activeTab === "activity" && (
-              <section className="space-y-3 rounded-xl border border-zinc-800/90 bg-[#111113] p-4">
-                <div>
-                  <h2 className="text-sm font-semibold text-zinc-100">Test notification activity</h2>
-                  <p className="mt-1 text-xs text-zinc-400">No real notifications are sent in Test Mode.</p>
-                </div>
+              <DashboardAlertPanel title="Test notification activity" description="No real notifications are sent in Test Mode.">
+              <div className="p-4">
                 {alertActivity.length ? (
                   <ul aria-label="Simulated notification activity" className="divide-y divide-zinc-800">
                     {alertActivity.map(activity => (
@@ -106,7 +98,8 @@ export function SandboxAlerts({ issues, setIssues, triggerToast, alertActivity =
                     ))}
                   </ul>
                 ) : <p className="text-xs text-zinc-400">No simulated notification activity yet.</p>}
-              </section>
+              </div>
+              </DashboardAlertPanel>
               )}
             </div>
           );

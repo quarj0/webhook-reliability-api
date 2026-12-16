@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import styles from "@/components/connection-inventory.module.css";
+import { LiveRoutingPreview } from "@/components/dashboard-routing-preview";
 import { connectionInventory } from "@/lib/connection-inventory";
 import { readConnectionInventory } from "@/lib/read-connection-inventory";
 
@@ -41,5 +42,6 @@ export default async function ConnectionsPage({ params }: { params: Promise<{ pr
       </ul>
       {canManage && <Link href={base + "/incoming"}>Manage sources and routing rules</Link>}
     </section>}
+    {config && <LiveRoutingPreview />}
   </div>;
 }

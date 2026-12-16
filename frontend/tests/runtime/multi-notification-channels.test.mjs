@@ -9,7 +9,7 @@ const compiled = ts.transpileModule(src, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
 const mod = { exports: {} };
-vm.runInNewContext(compiled, { exports: mod.exports, module: mod });
+vm.runInNewContext(compiled, { exports: mod.exports, module: mod, URL });
 const { channelKinds, parseChannels, parseChannelSwitch, parseMultiChannelCredentials } = mod.exports;
 
 const rows = channelKinds.map(kind => ({

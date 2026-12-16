@@ -306,7 +306,7 @@ export function DeliveryOverview({
       </section>
       <DeliveryHealth metrics={snapshot.metrics ?? null} projectId={projectId} stale={refreshFailed} />
       {inspectedEventId && <DeliveryInspector key={inspectedEventId} projectId={projectId} eventId={inspectedEventId}
-        canReplay={canTest} onClose={() => setInspectedEventId(null)} />}
+        canReplay={canTest} onReplayed={setInspectedEventId} onClose={() => setInspectedEventId(null)} />}
     </>
   );
 }

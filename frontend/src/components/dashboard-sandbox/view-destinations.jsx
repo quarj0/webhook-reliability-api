@@ -1,3 +1,5 @@
+import { DestinationInventoryCard, DestinationInventoryCards, DestinationInventoryHeader, DestinationInventoryMetric, destinationRegisterClass, destinationCardActionClass } from "@/components/destination-inventory-layout";
+import { DestinationSections } from "@/components/dashboard-entity-detail";
 import { useState } from "react";
 import { RefreshCw, Eye, EyeOff, Plus, Play, Pause, Send } from "lucide-react";
 import { StatusPill } from "./primitives";
@@ -10,148 +12,71 @@ export function SandboxDestinations({ endpoints, revealedSecrets, setRevealedSec
     onUpdate={onUpdateDestination} onDelete={onDeleteDestination} notify={triggerToast}
     canAutoReplay={canAutoReplay} onUpdateAutoReplay={onUpdateAutoReplay}
     onSimulateRecovery={onSimulateRecovery} onRunScheduledSweep={onRunScheduledSweep} />;
-  return (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs text-zinc-400">
-                    Using <strong className="text-zinc-100 font-mono">{endpoints.length}</strong> of{' '}
-                    <span className="font-mono">{currentPlan.destinationLimit}</span> destinations on{' '}
-                    {currentPlan.name} plan
-                  </p>
-                </div>
-                <button
-                  onClick={() => setShowAddDestModal(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Register Destination
+  return <div className="space-y-4">
+    <DestinationInventoryHeader
+      summary={<>Using <strong className="font-mono">{endpoints.length}</strong> of <span className="font-mono">{currentPlan.destinationLimit}</span> destinations on {currentPlan.name} plan</>}
+      action={<button type="button" onClick={() => setShowAddDestModal(true)} className={destinationRegisterClass}>
+        <Plus className="size-3.5" aria-hidden="true" /> Register Destination
+      </button>}
+    />
+    <DestinationInventoryCards>
+      {endpoints.map(ep => {
+        const isRevealed = Boolean(revealedSecrets[ep.id]);
+        const metrics = mockDestinationHealth(events.filter(event => event.destinationId === ep.id));
+        return <DestinationInventoryCard key={ep.id} name={ep.name} url={ep.url} mode="test"
+          status={<>
+            <StatusPill status={ep.status} />
+            <StatusPill status={ep.circuitState} />
+            <AutoReplayBadge enabled={canAutoReplay && readSandboxAutoReplay(ep).enabled} paused={ep.status === "Paused"} />
+          </>}
+          actions={<div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setSelectedId(ep.id)} className={secondaryButton}>
+              Manage destination <span className="sr-only">{ep.name}</span>
+            </button>
+            <button type="button" onClick={() => onTestDestination(ep.id)} className={secondaryButton}>
+              <Send className="size-3 text-indigo-400" aria-hidden="true" /> Open Test Studio
+            </button>
+            <button type="button" onClick={() => handleToggleEndpoint(ep.id)} className={secondaryButton}>
+              {ep.status === "Paused" ? <><Play className="size-3 text-emerald-400" aria-hidden="true" /> Resume</> :
+                <><Pause className="size-3 text-amber-400" aria-hidden="true" /> Pause</>}
+            </button>
+          </div>}
+          metrics={<>
+            <DestinationInventoryMetric label="Success / Latency" mode="test">
+              {metrics.successRate == null ? "No simulated deliveries" : `${metrics.successRate}% · ${metrics.meanDuration ?? "—"} ms`}
+            </DestinationInventoryMetric>
+            <DestinationInventoryMetric label="Rate & Concurrency" mode="test">{ep.rateLimit} • {ep.concurrency}</DestinationInventoryMetric>
+            <DestinationInventoryMetric label="Queue" mode="test">{metrics.retrying} retrying</DestinationInventoryMetric>
+            <DestinationInventoryMetric label="HMAC Signing Secret" mode="test"
+              controls={<>
+                <button type="button" onClick={() => setRevealedSecrets(prev => ({ ...prev, [ep.id]: !prev[ep.id] }))}
+                  className="p-1 text-zinc-400 hover:text-zinc-200" title="Toggle Secret Visibility">
+                  {isRevealed ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
                 </button>
-              </div>
-
-              <div className="space-y-3">
-                {endpoints.map((ep) => {
-                  const isRevealed = !!revealedSecrets[ep.id];
-                  const metrics = mockDestinationHealth(events.filter(event => event.destinationId === ep.id));
-                  return (
-                    <section
-                      key={ep.id}
-                      aria-label={ep.name + " destination"}
-                      className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0 max-w-full">
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <h3 className="text-sm font-semibold text-zinc-100">{ep.name}</h3>
-                            <StatusPill status={ep.status} />
-                            <StatusPill status={ep.circuitState} />
-                            <AutoReplayBadge enabled={canAutoReplay && readSandboxAutoReplay(ep).enabled} paused={ep.status === "Paused"} />
-                          </div>
-                          <p className="font-mono text-xs text-zinc-400 mt-1 [overflow-wrap:anywhere]">{ep.url}</p>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button type="button" onClick={() => setSelectedId(ep.id)} className={secondaryButton}>
-                            Manage destination <span className="sr-only">{ep.name}</span>
-                          </button>
-                          <button
-                            onClick={() => onTestDestination(ep.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs text-zinc-200 cursor-pointer"
-                          >
-                            <Send className="w-3 h-3 text-indigo-400" />
-                            Open Test Studio
-                          </button>
-                          <button
-                            onClick={() => handleToggleEndpoint(ep.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs text-zinc-200 cursor-pointer"
-                          >
-                            {ep.status === 'Paused' ? (
-                              <>
-                                <Play className="w-3 h-3 text-emerald-400" />
-                                Resume
-                              </>
-                            ) : (
-                              <>
-                                <Pause className="w-3 h-3 text-amber-400" />
-                                Pause
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 text-xs">
-                        <div className="min-w-0 p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
-                          <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                            Success / Latency
-                          </span>
-                          <span className="font-mono text-zinc-200 mt-0.5 block">
-                            {metrics.successRate == null ? "No simulated deliveries" : `${metrics.successRate}% · ${metrics.meanDuration ?? "—"} ms`}
-                          </span>
-                        </div>
-                        <div className="min-w-0 p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
-                          <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                            Rate & Concurrency
-                          </span>
-                          <span className="font-mono text-zinc-200 mt-0.5 block">
-                            {ep.rateLimit} • {ep.concurrency}
-                          </span>
-                        </div>
-                        <div className="min-w-0 p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
-                          <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                            Simulated Queue
-                          </span>
-                          <span className="font-mono text-zinc-200 mt-0.5 block">
-                            {metrics.retrying} retrying
-                          </span>
-                        </div>
-                        <div className="min-w-0 p-2.5 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                              HMAC Signing Secret
-                            </span>
-                            <span className="font-mono text-[11px] text-zinc-300 truncate block mt-0.5">
-                              {isRevealed ? ep.secret : 'demo_signing_••••••••••••••••••••'}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              onClick={() =>
-                                setRevealedSecrets((prev) => ({ ...prev, [ep.id]: !prev[ep.id] }))
-                              }
-                              className="p-1 text-zinc-400 hover:text-zinc-200 cursor-pointer"
-                              title="Toggle Secret Visibility"
-                            >
-                              {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                            </button>
-                            <button
-                              onClick={() => handleRotateEndpointSecret(ep.id)}
-                              className="p-1 text-zinc-400 hover:text-amber-300 cursor-pointer"
-                              title="Rotate Signing Secret"
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                      <SandboxAutoReplayControls
-                        policy={readSandboxAutoReplay(ep)} canAutoReplay={canAutoReplay} paused={ep.status === "Paused"}
-                        labelSuffix={ep.name} onChange={patch => onUpdateAutoReplay?.(ep.id, patch)}
-                        onSimulateRecovery={onSimulateRecovery ? () => onSimulateRecovery(ep.id) : undefined}
-                        onRunScheduledSweep={onRunScheduledSweep ? () => onRunScheduledSweep(ep.id) : undefined}
-                      />
-                    </section>
-                  );
-                })}
-              </div>
-            </div>
-          );
+                <button type="button" onClick={() => handleRotateEndpointSecret(ep.id)}
+                  className="p-1 text-zinc-400 hover:text-amber-300" title="Rotate Signing Secret">
+                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                </button>
+              </>}>
+              {isRevealed ? ep.secret : "demo_signing_••••••••••••••••••••"}
+            </DestinationInventoryMetric>
+          </>}
+        >
+          <SandboxAutoReplayControls
+            policy={readSandboxAutoReplay(ep)} canAutoReplay={canAutoReplay} paused={ep.status === "Paused"}
+            labelSuffix={ep.name} onChange={patch => onUpdateAutoReplay?.(ep.id, patch)}
+            onSimulateRecovery={onSimulateRecovery ? () => onSimulateRecovery(ep.id) : undefined}
+            onRunScheduledSweep={onRunScheduledSweep ? () => onRunScheduledSweep(ep.id) : undefined}
+          />
+        </DestinationInventoryCard>;
+      })}
+    </DestinationInventoryCards>
+  </div>;
 }
 
-const secondaryButton = "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs text-zinc-200 cursor-pointer disabled:opacity-50";
+const secondaryButton = destinationCardActionClass("test");
 const field = "w-full rounded-lg bg-[#09090b] border border-zinc-800 px-3 py-2 text-xs text-zinc-100";
 const card = "rounded-xl bg-[#111113] border border-zinc-800/90 p-4 space-y-3";
-const tabs = ["General", "Delivery", "Health"];
 
 function mockDestinationHealth(events) {
   const delivered = events.filter(event => event.status === "Delivered").length;
@@ -245,10 +170,7 @@ function SandboxDestinationDetail({ destination, events, paidFeatures, onBack, o
         <StatusPill status={destination.status} />
         <span className="text-xs text-amber-300">Test Mode</span>
       </div>
-      <nav className="inspector-detail-tabs" aria-label="Destination sections">
-        {tabs.map(item => <button key={item} type="button" aria-pressed={tab === item}
-          onClick={() => { setTab(item); setMessage(""); }}>{item}</button>)}
-      </nav>
+      <DestinationSections active={tab} select={item => { setTab(item); setMessage(""); }} />
       {message && <p className="text-xs text-zinc-300" role={error ? "alert" : "status"}>{message}</p>}
       <section className={card} aria-label={tab}>
         {tab === "General" && <>

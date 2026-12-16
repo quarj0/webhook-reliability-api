@@ -1,5 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 
+import { DashboardAlertPanel } from "@/components/dashboard-alert-panels";
 import { dashboardAlertTabs } from "@/components/dashboard-alert-tabs";
 import { DashboardRouteTabs } from "@/components/dashboard-route-tabs";
 
@@ -107,13 +108,17 @@ export default async function AlertsPage({
           initial={alerts}
           recoveryKind={recovery.kind}
           initialRecovery={recovery.kind === "ready" ? recovery.state : null}
-          channelSettings={channel?.status !== 404 && (
+          channelSettings={channel?.status === 404 ? (
+            <DashboardAlertPanel title="Notification channels" description="Additional notification channels are unavailable for this project.">
+              <p className="p-4 text-xs text-zinc-400">Unavailable</p>
+            </DashboardAlertPanel>
+          ) : (
             <NotificationChannelSettings projectId={projectId} initial={parseChannelState(channel?.data)} />
           )}
         />}
-        {active === "muted" && !mutePage && <p role="status">Muted issues are not available.</p>}
+        {active === "muted" && !mutePage && <DashboardAlertPanel title="Muted issues"><p role="status" className="p-4 text-xs text-zinc-400">Muted issues are not available.</p></DashboardAlertPanel>}
         {active === "muted" && mutePage && <MutedAlertIssues projectId={projectId} initial={mutePage} />}
-        {active === "activity" && activity?.status === 404 && <p role="status">Notification history is not available.</p>}
+        {active === "activity" && activity?.status === 404 && <DashboardAlertPanel title="Notification activity"><p role="status" className="p-4 text-xs text-zinc-400">Notification history is not available.</p></DashboardAlertPanel>}
         {active === "activity" && activity?.status !== 404 && <NotificationActivityCard projectId={projectId} initial={parseNotificationActivity(activity?.data)} />}
       </div>
     </div>
