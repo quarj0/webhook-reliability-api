@@ -1,16 +1,16 @@
 #!/bin/sh
 set -eu
 
+# This staging entrypoint never selects a legacy project. Coolify may inject
+# retired environment values even when they are absent from Compose.
+unset HOOKSTRIDE_GO_DELIVERY_PROJECT_ID HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS \
+    HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID HOOKSTRIDE_GO_INBOUND_CONFIG_FILE
+
 refresh() {
     # The pinned database is the ownership binding, not a feature switch.
     # A bound installation commissions automatically and must never fall back
     # to the legacy publisher after a failed preflight or partial handoff.
     if [ -n "${HOOKSTRIDE_GO_FLEET_TARGET_ID:-}" ]; then
-        # Reject stale externally injected pilot settings, even though Compose no longer supplies them.
-        if [ -n "${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:-}${HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS:-}${HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID:-}" ]; then
-            echo "Fleet authority cannot be combined with explicit projects." >&2
-            return 1
-        fi
         python manage.py commission_go_fleet --check \
             --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || return 1
         python manage.py prepare_go_fleet --apply \

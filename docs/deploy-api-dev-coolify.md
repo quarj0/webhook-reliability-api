@@ -322,6 +322,10 @@ The worker database URL must use the same worker login. Delete obsolete Coolify
 advanced-routing, commercial-entitlement and inbound-config-file variables;
 these are no longer supplied by the staging manifests. Keep the explicit public
 inbound security gate. Never create alternate roles to compensate for a typo.
+The dedicated staging API, worker and config-sync entrypoints discard injected
+legacy project selectors and file-based inbound configuration before startup.
+Normal Go commands retain their existing explicit-project validation. A missing
+fleet target still selects idle mode, not automatic ownership transfer.
 
 Before running the recurring fleet commissioning process against a new target,
 run the read-only preflight inside the config-sync container:

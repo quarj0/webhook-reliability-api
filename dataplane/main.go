@@ -14,10 +14,15 @@ import (
 )
 
 func main() {
-	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|check-health|check-worker-network}"
+	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-worker-network}"
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
+	command, err := stagingRuntimeCommand(os.Args[1])
+	if err != nil {
+		log.Fatal("could not clear retired staging project selectors")
+	}
+	os.Args[1] = command
 	switch os.Args[1] {
 	case "serve-probes":
 		runDestinationProbeServer()
@@ -64,7 +69,7 @@ func main() {
 	}
 
 	var schemaReady bool
-	err := writer.QueryRow(startup, `
+	err = writer.QueryRow(startup, `
 		SELECT to_regclass('hookstride_data.events') IS NOT NULL
 		AND to_regclass('hookstride_data.delivery_attempts') IS NOT NULL
 		AND to_regclass('hookstride_data.history_keys') IS NOT NULL
