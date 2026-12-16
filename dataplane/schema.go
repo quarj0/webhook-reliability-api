@@ -17,7 +17,10 @@ var deliverySchema string
 //go:embed workspace_budget.sql
 var workspaceBudgetSchema string
 
+//go:embed polling_schema.sql
+var pollingSchema string
+
 func initializeSchema(ctx context.Context, db *pgxpool.Pool) error {
-	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL+"\n"+workspaceBudgetSchema, pgx.QueryExecModeSimpleProtocol)
+	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL+"\n"+workspaceBudgetSchema+"\n"+pollingSchema, pgx.QueryExecModeSimpleProtocol)
 	return err
 }
