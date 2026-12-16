@@ -616,6 +616,35 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(verified.status_code, 200, verified.data)
         reconcile.assert_called_once_with(reference)
 
+    def test_source_inventory_explicitly_reports_go_readiness(self):
+        source = IncomingSource.objects.create(
+            project=self.production, name="Draft", provider="custom",
+            routing="rules", signing_secret="test-signing-secret",
+        )
+        with patch("apps.ingress.control_api.shopify_ingest_origin", return_value=""):
+            result = self.client.get(self.url("incoming/sources/"))
+        self.assertEqual(result.status_code, 200)
+        self.assertFalse(result.data["ingest_available"])
+        self.assertEqual(result.data["ingest_path"], "")
+        self.assertEqual(result.data["routing_modes"], [])
+        item = next(row for row in result.data["sources"] if row["id"] == str(source.pk))
+        self.assertFalse(item["ingest_available"])
+        self.assertEqual(item["ingest_origin"], "")
+        self.assertEqual(item["runtime"], "unavailable")
+
+        source.go_managed = True
+        source.save(update_fields=["go_managed"])
+        with patch(
+            "apps.ingress.control_api.shopify_ingest_origin",
+            return_value="https://go-fixture.example.test",
+        ):
+            result = self.client.get(self.url("incoming/sources/"))
+        self.assertTrue(result.data["ingest_available"])
+        self.assertEqual(result.data["routing_modes"], ["rules"])
+        item = next(row for row in result.data["sources"] if row["id"] == str(source.pk))
+        self.assertTrue(item["ingest_available"])
+        self.assertEqual(item["runtime"], "go")
+
     def test_new_rules_source_creates_project_scoped_default_route(self):
         source = self.client.post(
             self.url("incoming/sources/"),
