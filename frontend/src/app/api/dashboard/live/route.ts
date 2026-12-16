@@ -49,6 +49,10 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const section = query.get("section");
   const projectId = query.get("project");
+  if (section === "logs" || section === "event-detail") {
+    if(!projectId||!uuid.test(projectId)||query.getAll("project").length!==1||query.getAll("section").length!==1)return failure(400);
+    return inspectorRead(token,projectId,section,query);
+  }
   if (section === "delivery-contract") {
     const destination = query.get("destination");
     if (!projectId || !uuid.test(projectId) || !destination || !uuid.test(destination) || query.size !== 3 ||
@@ -603,4 +607,64 @@ async function readContract(token:string,path:string,destination:string){
     const raw=await response.text(), data:unknown=JSON.parse(raw), map=rawObjectMember(raw,"field_map");
     return {status:200,contract:map===null?null:contractMetadata(data,destination,map)};
   }catch{return {status:503,contract:null};}
+}
+
+const eventStates=["pending","delivering","delivered","failed"];
+function eventSummary(value:unknown) {
+  if(!record(value)||typeof value.id!=="string"||!uuid.test(value.id)||
+    typeof value.event_type!=="string"||!eventStates.includes(String(value.status)))return null;
+  const keys=["id","endpoint","destination_name","replayed_from","event_type","status","attempt_count","last_error",
+    "next_attempt_at","created_at","delivered_at","origin","api_key_name","api_key_identifier","client_user_agent","auto_replayed_at"];
+  return Object.fromEntries(keys.filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]));
+}
+async function inspectorRead(token:string,projectId:string,section:string,query:URLSearchParams){
+  const inventory=await read(token,"/control/v2/projects/?environment=production");
+  if(inventory.status!==200)return failure(inventory.status);
+  const projects=productionProjects(inventory.data);
+  if(!projects)return failure(502);
+  if(!projects.some(p=>p.id===projectId))return failure(404);
+  const root="/control/v2/projects/"+projectId+"/events/";
+  if(section==="event-detail"){
+    const event=query.get("event");
+    if(!event||!uuid.test(event)||query.size!==3||query.getAll("event").length!==1)return failure(400);
+    try{
+      const response=await djangoFetch(root+event+"/",{signal:AbortSignal.timeout(8000)},token);
+      if(response.status!==200)return failure(response.status);
+      const raw=await response.text(), data:unknown=JSON.parse(raw);
+      if(!record(data)||data.id!==event||!Array.isArray(data.attempts)||!data.attempts.every(record))return failure(502);
+      const summary=eventSummary(data);
+      if(!summary)return failure(502);
+      const fields=["attempt_number","status_code","duration_ms","internal_pre_dispatch_ms","receiver_response_ms","due_wait_ms",
+        "created_at","request_method","request_url","request_headers","request_body","response_headers","response_body","error"];
+      const attempts=data.attempts.map(a=>Object.fromEntries(fields.filter(k=>Object.hasOwn(a,k)).map(k=>[k,a[k]])));
+      // The backend's SafeEventDetail serializer already redacts payload and trace data.
+      // Preserve the exact returned JSON for display instead of rounding numeric IDs.
+      return reply({event:summary,endpoint_url:data.endpoint_url,payload_json:rawObjectMember(raw,"payload"),
+        attempts,inbound:record(data.inbound)?Object.fromEntries(["message_id","source_name","provider","received_at","route_count"].filter(k=>Object.hasOwn(data.inbound as Row,k)).map(k=>[k,(data.inbound as Row)[k]])):null});
+    }catch{return failure(503);}
+  }
+  const permitted=["section","project","page","q","status","origin","event_type","http_status","from_date","to_date"];
+  if([...query.keys()].some(k=>!permitted.includes(k)||query.getAll(k).length!==1))return failure(400);
+  const page=query.get("page")??"1";
+  if(!/^[1-9]\d{0,5}$/.test(page))return failure(400);
+  const params=new URLSearchParams({page,page_size:"25"});
+  for(const key of permitted.slice(3)){
+    const value=query.get(key);
+    if(!value)continue;
+    if(value.includes("\u0000")||value.length>(key==="event_type"?160:120))return failure(400);
+    if(key==="status"&&!eventStates.includes(value))return failure(400);
+    if(key==="origin"&&!["api","incoming","replay"].includes(value))return failure(400);
+    if(key==="http_status"&&!/^[1-5]\d\d$/.test(value))return failure(400);
+    if((key==="from_date"||key==="to_date")&&!/^\d{4}-\d{2}-\d{2}$/.test(value))return failure(400);
+    params.set(key,value);
+  }
+  const result=await read(token,root+"?"+params);
+  if(result.status!==200)return failure(result.status);
+  const data=result.data;
+  if(!record(data)||!Array.isArray(data.results)||typeof data.count!=="number"||
+    !Number.isSafeInteger(data.count)||data.count<0||!(data.next===null||typeof data.next==="string")||
+    !(data.previous===null||typeof data.previous==="string"))return failure(502);
+  const items=data.results.map(eventSummary);
+  if(items.some(item=>item===null))return failure(502);
+  return reply({results:items,count:data.count,page:Number(page),hasNext:data.next!==null,hasPrevious:data.previous!==null});
 }
