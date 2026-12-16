@@ -51,7 +51,7 @@ status=0
 output="$(docker run --rm --network none "$go_image" serve-public-ingress 2>&1)" || status=$?
 [[ "$status" == 1 && "$output" == *"HOOKSTRIDE_DATA_PLANE_DATABASE_URL is required"* ]]
 # Verify the exact scratch image can handle TERM without a shell or Python.
-probe="$(docker run -d --network none "$go_image" serve-probes)"
+probe="$(docker run -d --network none -e HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://fixture-proxy:3128 "$go_image" serve-probes)"
 ready=0
 for _ in {1..30}; do
   if docker logs "$probe" 2>&1 | grep -Fq "Go destination probe shutdown handler installed" &&
@@ -60,7 +60,15 @@ for _ in {1..30}; do
   fi
   sleep 1
 done
-[[ "$ready" == 1 ]]
+if [[ "$ready" != 1 ]]; then
+  echo "Probe fixture did not establish shutdown readiness." >&2
+  docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}}' "$probe" >&2
+  docker logs "$probe" >&2
+  if [[ "$(docker inspect --format '{{.State.Running}}' "$probe")" == true ]]; then
+    docker exec "$probe" /hookstride-data-plane check-signal-ready || true
+  fi
+  exit 1
+fi
 docker kill --signal TERM "$probe" >/dev/null
 [[ "$(timeout 20s docker wait "$probe")" == 0 ]]
 docker rm "$probe" >/dev/null
