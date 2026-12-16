@@ -2,15 +2,21 @@
 
 from contextlib import suppress
 from datetime import timedelta
+import logging
+from uuid import UUID
 
 from celery import shared_task
 from django.conf import settings
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import OperationalError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import BillingRecord, ProjectSubscription
+
+logger = logging.getLogger(__name__)
 
 
 @shared_task(name="apps.controlplane.tasks.expire_direct_billing_periods")
@@ -111,3 +117,37 @@ def reconcile_unresolved_payments():
             _reconcile_verified_payment(reference)
         checked += 1
     return checked
+
+
+@shared_task(
+    name="apps.billing.tasks.auto_commission_go_fleet",
+    time_limit=900,
+    soft_time_limit=840,
+)
+def auto_commission_go_fleet():
+    """Automatically reconcile every active workspace against the pinned Go target."""
+    target_id = (settings.GO_FLEET_TARGET_ID or "").strip()
+    if not target_id:
+        logger.error(
+            "Go fleet auto-commission blocked: HOOKSTRIDE_GO_FLEET_TARGET_ID is not configured."
+        )
+        return {"status": "blocked", "missing": ["HOOKSTRIDE_GO_FLEET_TARGET_ID"]}
+    try:
+        target_id = str(UUID(target_id))
+    except ValueError:
+        logger.error("Go fleet auto-commission blocked: target identity is not a UUID.")
+        return {"status": "blocked", "invalid": ["HOOKSTRIDE_GO_FLEET_TARGET_ID"]}
+    try:
+        call_command(
+            "commission_go_fleet",
+            "--apply",
+            "--expected-target-id",
+            target_id,
+        )
+    except CommandError as exc:
+        # Beat retries on the next interval. The command reports missing secrets,
+        # authority guards, undrained workspaces and historical ownership conflicts.
+        logger.warning("Go fleet auto-commission blocked: %s", exc)
+        return {"status": "blocked", "reason": str(exc)}
+    logger.info("Go fleet auto-commission reconciliation completed.")
+    return {"status": "completed"}
