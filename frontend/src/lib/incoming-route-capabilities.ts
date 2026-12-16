@@ -64,7 +64,11 @@ export function routeConditionsMatch(expected: RouteConditions, actual: unknown)
 
 export function referenceRoutingAvailable(provider: string, goOriginAvailable: boolean, goCustomEnabled: boolean): boolean {
   if (provider === "shopify") return false;
-  if (provider === "custom") return !goCustomEnabled;
+  if (provider === "custom") return !(goCustomEnabled || goOriginAvailable);
   if (["stripe", "github", "paystack"].includes(provider) && goOriginAvailable) return false;
   return true;
+}
+
+export function effectiveIncomingRouting(provider: string, requestedRouting: string, goOriginAvailable: boolean, goCustomEnabled: boolean): string {
+  return referenceRoutingAvailable(provider, goOriginAvailable, goCustomEnabled) ? requestedRouting : "rules";
 }
