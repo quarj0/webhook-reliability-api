@@ -59,6 +59,10 @@ test('signed-in dashboard uses real inventory without writing Production data to
   expect(writes).toEqual([{project_id:projectId,confirmation_name:'Backend Project'},{project_id:projectId,confirmation_name:'Backend Project'}]);
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Backend Project',exact:true})).toHaveCount(0);
+  await page.locator('aside').getByRole('button',{name:'Account Settings',exact:true}).click();
+  await expect(page.getByText('Email changes require your authenticated account service.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Send Verification',exact:true})).toHaveCount(0);
+  await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
 });
 
 test('live standard key lifecycle uses backend responses and never stores the secret', async ({page,context}) => {

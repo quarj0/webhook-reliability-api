@@ -1687,10 +1687,10 @@ export default function App({ initialEnvironment = 'Testing', authenticated = fa
   }, []);
   if (!ready) return <div className="hs-dashboard min-h-screen bg-[#09090b]" aria-busy="true" />;
   const live = authenticated && activeEnvironment === 'Production';
-  return <LiveStateContext.Provider value={live}><EnvironmentDashboard key={activeEnvironment} live={live} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} /></LiveStateContext.Provider>;
+  return <LiveStateContext.Provider value={live}><EnvironmentDashboard key={activeEnvironment} live={live} authenticated={authenticated} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} /></LiveStateContext.Provider>;
 }
 
-function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, live }) {
+function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, live, authenticated }) {
   const liveInventory = useLiveInventory(live);
   const [projectSaving, setProjectSaving] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -1710,7 +1710,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const [profileNameInput, setProfileNameInput] = useState(userAccount.fullName);
   const [newEmailInput, setNewEmailInput] = useState('');
   const [emailVerifyCode, setEmailVerifyCode] = useState('');
-  const [previewEmailChallenge, setPreviewEmailChallenge] = usePersistentState(activeEnvironment, 'email-change-challenge', null);
+  const [previewEmailChallenge, setPreviewEmailChallenge] = useState(null);
   const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
   const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState('');
   const [accountDeletedScreen, setAccountDeletedScreen] = usePersistentState(activeEnvironment, 'account-deleted', false);
@@ -2179,8 +2179,12 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     triggerToast('Profile Updated', 'Your display name has been updated across your workspace.');
   };
 
-  const handleRequestEmailChange = async (e) => {
+  const handleRequestEmailChange = (e) => {
     e.preventDefault();
+    if (authenticated) {
+      triggerToast('Account verification required', 'Email changes require the authenticated account service.');
+      return;
+    }
     const targetEmail = newEmailInput.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
       triggerToast('Invalid Email', 'Please enter a valid email address.');
@@ -2190,14 +2194,12 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       triggerToast('Same Email', 'The new email matches your current primary email.');
       return;
     }
-    if (!isSandboxEnv) {
-      try {
-        await hookstrideApi.requestEmailChange(targetEmail);
-      } catch {
-        // Fallback to local verification flow if backend route is not yet wired
-      }
-    }
-    const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+    // This is an explicitly unauthenticated demonstration, never account verification.
+    // Rejection sampling avoids modulo bias over the 900,000-code range.
+    const sample = new Uint32Array(1);
+    const ceiling = Math.floor(2 ** 32 / 900000) * 900000;
+    do { crypto.getRandomValues(sample); } while (sample[0] >= ceiling);
+    const code = String(100000 + (sample[0] % 900000));
     setPreviewEmailChallenge({email:targetEmail, code, expiresAt:Date.now()+600000, attempts:0});
     setUserAccount((prev) => ({ ...prev, pendingEmail: targetEmail }));
     setNewEmailInput('');
@@ -2210,6 +2212,10 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   const handleVerifyNewEmail = (e) => {
     e.preventDefault();
+    if (authenticated) {
+      triggerToast('Account verification required', 'Email changes require the authenticated account service.');
+      return;
+    }
     if (!userAccount.pendingEmail) return;
     const challenge = previewEmailChallenge;
     if (!challenge || challenge.email !== userAccount.pendingEmail || challenge.expiresAt <= Date.now() || challenge.attempts >= 5) {
@@ -4652,16 +4658,18 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-between gap-2">
                     <div>
                       <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                        Current Verified Email
+                        {authenticated ? 'Account email' : 'Preview email'}
                       </span>
                       <span className="font-mono text-zinc-100 mt-0.5 block">
                         {userAccount.email}
                       </span>
                     </div>
-                    <StatusPill status="Verified" />
+                    <StatusPill status="Preview" />
                   </div>
 
-                  {!userAccount.pendingEmail ? (
+                  {authenticated ? (
+                    <p className="text-xs text-zinc-400">Email changes require your authenticated account service.</p>
+                  ) : !userAccount.pendingEmail ? (
                     <form onSubmit={handleRequestEmailChange} className="space-y-2.5">
                       <label className="text-zinc-400 block">New Email Address</label>
                       <div className="flex gap-2">
