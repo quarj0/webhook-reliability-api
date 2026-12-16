@@ -60,3 +60,60 @@ test('signed-in dashboard uses real inventory without writing Production data to
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Backend Project',exact:true})).toHaveCount(0);
 });
+
+test('live standard key lifecycle uses backend responses and never stores the secret', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const keyId='33333333-3333-3333-3333-333333333333';
+  const rotatedId='44444444-4444-4444-4444-444444444444';
+  const issuedSecret='fixture-secret-not-a-real-credential';
+  const rotatedSecret='fixture-rotated-not-a-real-credential';
+  const writes: unknown[]=[];
+  let keys: Record<string,unknown>[]=[];
+  let failCreate=true;
+  await page.route('**/api/dashboard/live**',async route=>{
+    const req=route.request();
+    const url=new URL(req.url());
+    if(req.method()==='POST'){
+      const body=req.postDataJSON();
+      writes.push(body);
+      if(body.key_action==='create'){
+        if(failCreate) return route.fulfill({status:503,json:{detail:'Backend request failed.'}});
+        keys=[{id:keyId,name:'Fixture key',masked_key:'whr_…1234',scopes:null,is_active:true,expires_at:'2099-01-01T00:00:00Z',revoked_at:null}];
+        return route.fulfill({status:201,json:{id:keyId,key:issuedSecret}});
+      }
+      if(body.key_action==='rotate'){
+        keys=[{...keys[0],id:rotatedId,masked_key:'whr_…5678'}];
+        return route.fulfill({status:201,json:{id:rotatedId,key:rotatedSecret}});
+      }
+      keys=keys.map(k=>({...k,is_active:false,revoked_at:'2026-12-16T00:00:00Z'}));
+      return route.fulfill({status:204,body:''});
+    }
+    if(url.searchParams.get('section')==='security') return route.fulfill({json:{keys,canManage:true,create:true,catalog:{scopes:[{id:'events:write',description:'Send events',available:false}]}}});
+    if(url.searchParams.has('section')) return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
+  await page.getByRole('button',{name:'Create API Key',exact:true}).click();
+  await page.getByLabel('Key Name').fill('Fixture key');
+  await expect(page.getByText('This key has standard project permissions.',{exact:false})).toBeVisible();
+  await page.getByRole('button',{name:'Generate Secret Key'}).click();
+  await expect(page.getByRole('alert').filter({hasText:'Backend request failed.'})).toBeVisible();
+  await expect(page.getByTestId('one-time-api-key')).toHaveCount(0);
+  failCreate=false;
+  await page.getByRole('button',{name:'Generate Secret Key'}).click();
+  await expect(page.getByTestId('one-time-api-key')).toHaveText(issuedSecret);
+  await page.getByRole('button',{name:'Dismiss secret banner'}).click();
+  await expect(page.getByTestId('one-time-api-key')).toHaveCount(0);
+  await page.getByRole('button',{name:'Rotate',exact:true}).click();
+  await page.getByRole('button',{name:'Confirm Rotation'}).click();
+  await expect(page.getByTestId('one-time-api-key')).toHaveText(rotatedSecret);
+  await page.getByRole('button',{name:'Dismiss secret banner'}).click();
+  await page.getByRole('button',{name:'Revoke',exact:true}).click();
+  await page.getByRole('button',{name:'Confirm Revocation'}).click();
+  await expect(page.getByText('Revoked',{exact:true})).toBeVisible();
+  expect(writes).toEqual([{key_action:'create',project_id:projectId,name:'Fixture key',expires_days:90},{key_action:'create',project_id:projectId,name:'Fixture key',expires_days:90},{key_action:'rotate',project_id:projectId,key_id:keyId},{key_action:'revoke',project_id:projectId,key_id:rotatedId}]);
+  const stored=await page.evaluate(()=>JSON.stringify(localStorage));
+  expect(stored).not.toContain(issuedSecret);
+  expect(stored).not.toContain(rotatedSecret);
+});
