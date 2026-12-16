@@ -76,8 +76,6 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       DJANGO_DEBUG: '1'
-      PG_CONTAINER: ${{ job.services.postgres.id }}
-      PG_PORT: ${{ job.services.postgres.ports[5432] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -88,6 +86,9 @@ jobs:
           go-version-file: dataplane/go.mod
           cache-dependency-path: dataplane/go.sum
       - name: Initialize disposable shared database only
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
@@ -98,6 +99,8 @@ jobs:
           (cd dataplane && go build -o "$RUNNER_TEMP/hookstride-go" .)
           HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$DATABASE_URL?sslmode=disable" "$RUNNER_TEMP/hookstride-go" init-schema
       - name: Rehearse fresh bootstrap and refusal of wrong database, pin and rerun
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           sql() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_production_fixture "$@"; }
