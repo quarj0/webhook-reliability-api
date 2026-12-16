@@ -36,3 +36,13 @@ test("Go-managed Stripe, GitHub and Paystack sources cannot select unsupported r
   assert.equal(referenceRoutingAvailable("custom", false, false), true);
   assert.equal(referenceRoutingAvailable("shopify", true, false), false);
 });
+
+test("Go-managed provider selection cannot submit a stale reference routing state", () => {
+  assert.equal(effectiveIncomingRouting("stripe", "reference", true, false), "rules");
+  assert.equal(effectiveIncomingRouting("github", "reference", true, false), "rules");
+  assert.equal(effectiveIncomingRouting("paystack", "reference", true, false), "rules");
+  assert.equal(effectiveIncomingRouting("custom", "reference", true, false), "rules");
+  assert.equal(effectiveIncomingRouting("custom", "reference", false, true), "rules");
+  assert.equal(effectiveIncomingRouting("custom", "reference", false, false), "reference");
+  assert.equal(effectiveIncomingRouting("stripe", "reference", false, false), "reference");
+});
