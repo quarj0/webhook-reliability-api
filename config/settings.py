@@ -544,10 +544,7 @@ WEBHOOK_SIGNING_WRITE_MODE = os.getenv("WEBHOOK_SIGNING_WRITE_MODE", "encrypted"
 # Temporary read compatibility while an existing fleet is upgraded/backfilled.
 WEBHOOK_SIGNING_ALLOW_PLAINTEXT = env_optional_bool("WEBHOOK_SIGNING_ALLOW_PLAINTEXT", True)
 
-# Inbound gateway is opt-in until its credential encryption and egress controls are configured.
-
-
-WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
+# Inbound gateway activates automatically when its encryption credentials are configured.
 WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
 WEBHOOK_MAX_FANOUT = env_optional_int("WEBHOOK_MAX_FANOUT", 25)
 WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
@@ -555,6 +552,9 @@ WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
 )
 WEBHOOK_INGRESS_ENCRYPTION_KEY = os.getenv("WEBHOOK_INGRESS_ENCRYPTION_KEY", "")
 WEBHOOK_EGRESS_PROXY = os.getenv("WEBHOOK_EGRESS_PROXY", "").strip()
+WEBHOOK_INGRESS_ENABLED = env_optional_bool(
+    "WEBHOOK_INGRESS_ENABLED", bool(WEBHOOK_INGRESS_ENCRYPTION_KEY),
+)
 # Explicit opt-in for existing public HTTP and nonstandard-port destinations.
 # The production proxy still blocks non-public IPs and metadata addresses.
 WEBHOOK_EGRESS_LEGACY_DESTINATIONS = env_optional_bool(
