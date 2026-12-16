@@ -7,9 +7,9 @@ import psycopg
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
 
-from apps.billing.go_escrow import GoEscrowConflict
+from apps.billing.go_escrow import GoEscrowConflict, _target_identity
 from apps.controlplane.go_delivery_sync import delivery_config_key
-from apps.controlplane.go_fleet_commission import commission_workspace
+from apps.controlplane.go_fleet_commission import _require_guards, commission_workspace
 from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict
 from apps.events.django_admission import AdmissionFreezeConflict
@@ -20,19 +20,19 @@ class Command(BaseCommand):
     help = "Commission and refresh eligible Go workspaces using the prepared authority contract."
 
     def add_arguments(self, parser):
-        parser.add_argument("--apply", action="store_true")
+        mode = parser.add_mutually_exclusive_group(required=True)
+        mode.add_argument("--apply", action="store_true")
+        mode.add_argument("--check", action="store_true", help="Check fleet prerequisites without writes.")
         parser.add_argument("--expected-target-id", required=True, type=UUID)
 
     def handle(self, *args, **options):
-        if not options["apply"]:
-            raise CommandError("Explicit --apply is required to commission workspaces.")
         dsn = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL", "")
         roles = {
             "worker_login": os.environ.get("HOOKSTRIDE_GO_FLEET_WORKER_LOGIN", ""),
             "legacy_login": os.environ.get("HOOKSTRIDE_GO_FLEET_LEGACY_LOGIN", ""),
             "publisher_login": os.environ.get("HOOKSTRIDE_GO_FLEET_PUBLISHER_LOGIN", ""),
         }
-        if not dsn or not all(roles.values()):
+        if not dsn or not all(roles.values()) or len(set(roles.values())) != 3:
             raise CommandError("Configure the pinned target and distinct fleet database roles.")
         try:
             delivery = delivery_config_key(os.environ.get("HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", ""))
@@ -43,6 +43,32 @@ class Command(BaseCommand):
         kwargs = {"password": password} if password else {}
         counts = {"activated": 0, "draining": 0, "refreshed": 0, "blocked": 0}
         with psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs) as target:
+            try:
+                if _target_identity(target) != options["expected_target_id"]:
+                    raise GoEscrowConflict("Go target identity does not match.")
+                with target.transaction(), target.cursor() as cursor:
+                    cursor.execute("SET TRANSACTION READ ONLY")
+                    cursor.execute("SET LOCAL statement_timeout = '5s'")
+                    _require_guards(cursor, roles["worker_login"])
+                    cursor.execute(
+                        """SELECT count(*) = 3 FROM pg_roles
+                           WHERE rolname = ANY(%s::text[]) AND rolcanlogin
+                           AND NOT (rolsuper OR rolcreaterole OR rolcreatedb
+                                    OR rolreplication OR rolbypassrls)
+                           AND NOT EXISTS (
+                               SELECT FROM pg_auth_members WHERE member = pg_roles.oid
+                           )""",
+                        (list(roles.values()),),
+                    )
+                    if not cursor.fetchone()[0]:
+                        raise GoEscrowConflict("Distinct unprivileged fleet logins are required.")
+            except GoEscrowConflict as exc:
+                raise CommandError(str(exc)) from None
+            except psycopg.Error:
+                raise CommandError("Fleet database preflight failed.") from None
+            if options["check"]:
+                self.stdout.write("Fleet target identity, roles and database guards verified.")
+                return
             ids = Account.objects.filter(
                 is_active=True, projects__is_active=True,
             ).order_by("pk").values_list("pk", flat=True).distinct()
