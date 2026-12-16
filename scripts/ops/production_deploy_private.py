@@ -1,5 +1,6 @@
 """Prepare an isolated Django candidate without touching managed routing."""
 
+import hashlib
 import json
 import re
 import stat
@@ -236,3 +237,70 @@ def compatible(active, candidate, slot):
         _docker(["exec", name, "python", "manage.py", "migrate",
                  "--check", "--noinput", "--verbosity", "0"], 30)
     return True
+
+
+def _expansion_report(data, database, *, applied):
+    report = json.loads(data)
+    if (
+        not isinstance(report, dict)
+        or set(report) != {"database", "migrations", "plan_sha256", "applied"}
+        or report["database"] != database or report["applied"] is not applied
+        or not isinstance(report["migrations"], list)
+    ):
+        raise ValueError("Unexpected schema expansion report")
+    for item in report["migrations"]:
+        if (
+            not isinstance(item, list) or len(item) != 2
+            or not all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_]+", value)
+                       for value in item)
+        ):
+            raise ValueError("Unexpected migration identity")
+    payload = json.dumps(
+        {"database": database, "migrations": report["migrations"]},
+        sort_keys=True, separators=(",", ":"),
+    )
+    if report["plan_sha256"] != hashlib.sha256(payload.encode()).hexdigest():
+        raise ValueError("Schema expansion plan fingerprint mismatch")
+    return report
+
+
+def expand_candidate_schema(active, candidate, slot, *, fresh, allowed_migrations):
+    """Execute only a verified additive plan under the caller's writer lock."""
+    if _active_revision(active["slot"]) != active["revision"]:
+        raise RuntimeError("Serving revision changed before expansion")
+    if _active_revision(slot) != candidate["revision"] or not fresh():
+        raise RuntimeError("Candidate changed before expansion")
+    _ready(active["slot"])
+    _docker(["exec", active["slot"], "python", "manage.py", "migrate",
+             "--check", "--noinput", "--verbosity", "0"], 30)
+    program = (
+        "import os; os.environ.setdefault('DJANGO_SETTINGS_MODULE','config.settings'); "
+        "import django; django.setup(); from django.db import connection; "
+        "connection.ensure_connection(); "
+        "assert connection.vendor=='postgresql' and connection.connection.pgconn.ssl_in_use; "
+        "\nwith connection.cursor() as cursor:\n"
+        "    cursor.execute('SELECT current_database()')\n"
+        "    print(cursor.fetchone()[0])"
+    )
+    database = _docker(["exec", active["slot"], "python", "-c", program], 30).decode().strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,63}", database):
+        raise ValueError("Unexpected production database identity")
+    args = ["exec", slot, "python", "manage.py", "production_expand_schema",
+            "--expected-database", database, "--no-color"]
+    report = _expansion_report(_docker(args, 45), database, applied=False)
+    if not {tuple(item) for item in report["migrations"]} <= allowed_migrations:
+        raise ValueError("Pending schema expansion includes unapproved migration files")
+    if report["migrations"]:
+        if not fresh() or _active_revision(slot) != candidate["revision"]:
+            raise RuntimeError("Candidate changed before schema write")
+        applied = _expansion_report(
+            _docker([*args, "--apply-plan", report["plan_sha256"]], 180),
+            database, applied=True,
+        )
+        if applied["migrations"] != report["migrations"]:
+            raise RuntimeError("Applied schema plan differs from inspected plan")
+    if _expansion_report(_docker(args, 45), database, applied=False)["migrations"]:
+        raise RuntimeError("Pending migrations remain after schema expansion")
+    _ready(active["slot"])
+    _docker(["exec", active["slot"], "python", "manage.py", "migrate",
+             "--check", "--noinput", "--verbosity", "0"], 30)
