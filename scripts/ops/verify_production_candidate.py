@@ -13,7 +13,9 @@ from production_candidate_admission import (
     MAX_ARCHIVE_BYTES,
     REPOSITORY,
     admit_candidate,
+    admit_go_r2_candidate,
     admit_r2_candidate,
+    go_r2_job_id,
     r2_job_id,
     select_receipt_transport,
 )
@@ -144,13 +146,44 @@ def verified_candidate(client, run_id, release_bucket=None, *, require_r2=False)
     return {"revision": revision, "run_id": run_id, "run_attempt": attempt, "image": image}
 
 
+def verified_go_candidate(client, run_id, release_bucket=None):
+    """Require current successful main and separately authenticated Go evidence."""
+    run_id = _positive(run_id)
+    run = client.metadata(f"/actions/runs/{run_id}")
+    if run.get("id") != run_id:
+        raise ValueError("GitHub returned the wrong run.")
+    attempt = _positive(run.get("run_attempt"))
+    ref = client.metadata("/git/ref/heads/main")
+    if ref.get("ref") != "refs/heads/main" or ref.get("object", {}).get("type") != "commit":
+        raise ValueError("GitHub returned the wrong main reference.")
+    revision = ref["object"].get("sha")
+    jobs = _single_page(client.metadata(
+        f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+    ), "jobs")
+    job_id = go_r2_job_id(main_revision=revision, run=run, jobs=jobs)
+    bucket = release_bucket or ReleaseBucket.from_env("READ")
+    images = admit_go_r2_candidate(
+        main_revision=revision, run=run, jobs=jobs,
+        data=bucket.read(revision, run_id, attempt, kind="go"), log=client.job_log(job_id),
+    )
+    if client.metadata(f"/actions/runs/{run_id}") != run:
+        raise ValueError("GitHub run changed while verifying the Go candidate.")
+    if client.metadata("/git/ref/heads/main") != ref:
+        raise ValueError("Main moved while verifying the Go candidate.")
+    return {"revision": revision, "run_id": run_id, "run_attempt": attempt, "images": images}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id", type=int)
+    parser.add_argument("--kind", choices=("django", "go"), default="django")
     args = parser.parse_args()
     try:
         client = GitHub(os.environ.get("HOOKSTRIDE_GITHUB_READ_TOKEN"))
-        result = verified_candidate(client, args.run_id)
+        if args.kind == "go":
+            result = verified_go_candidate(client, args.run_id)
+        else:
+            result = verified_candidate(client, args.run_id)
     except (ValueError, OSError, TypeError, KeyError, AttributeError, UnicodeError):
         print("Candidate verification refused; no host changes were made.", file=sys.stderr)
         return 1
