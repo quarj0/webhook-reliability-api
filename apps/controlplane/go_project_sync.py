@@ -199,7 +199,10 @@ def sync_project(
                    log_retention_days = EXCLUDED.log_retention_days
                WHERE projects.config_expires_at IS NOT NULL
                  AND projects.environment = EXCLUDED.environment""",
-            (project_id, config.limit, settings.WEBHOOK_FREE_LOG_RETENTION_DAYS, config.environment),
+            (
+                project_id, config.limit, settings.WEBHOOK_FREE_LOG_RETENTION_DAYS,
+                config.environment,
+            ),
         )
         if cursor.rowcount != 1:
             raise ProjectSyncConflict("This project ID belongs to a Go-managed fixture.")

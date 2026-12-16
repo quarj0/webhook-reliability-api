@@ -45,10 +45,19 @@ RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
 DECLARE
     owner_id uuid;
     version_id uuid;
+    project_environment text;
     units bigint;
 BEGIN
     IF TG_OP = 'UPDATE' AND (NEW.project_id <> OLD.project_id OR NEW.month <> OLD.month) THEN
         RAISE EXCEPTION 'usage identity cannot change';
+    END IF;
+    -- This is the legacy Production accounting authority. Fail closed even
+    -- for an unmapped project; a Testing project must not fall through to
+    -- fixture/pilot semantics or reserve a Production workspace grant.
+    SELECT environment INTO project_environment
+    FROM hookstride_data.projects WHERE id = NEW.project_id;
+    IF project_environment IS DISTINCT FROM 'production' THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSB02', MESSAGE = 'execution environment grant unavailable';
     END IF;
     SELECT workspace_id INTO owner_id
     FROM hookstride_data.workspace_intake_projects
