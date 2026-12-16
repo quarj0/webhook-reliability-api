@@ -222,7 +222,6 @@ function SandboxDashboardContent({ store, snapshot, modeNavigation }) {
   // Team, Security, Billing & Support State
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('Developer');
-  const [newKeyName, setNewKeyName] = useState('');
   const [flexCreditsChoice, setFlexCreditsChoice] = useState(50000);
   const desiredFlexCredits = Math.min(250000, Math.max(5000, Math.round(Number(flexCreditsChoice) || 25000)));
   const flexComputedPrice = (desiredFlexCredits * 2.99 / 25000).toFixed(2);
@@ -1196,8 +1195,6 @@ function SandboxDashboardContent({ store, snapshot, modeNavigation }) {
               apiKeysPanel={<SandboxSecurity
               apiKeys={apiKeys}
               setApiKeys={setApiKeys}
-              newKeyName={newKeyName}
-              setNewKeyName={setNewKeyName}
               mfaEnabled={mfaEnabled}
               setMfaEnabled={setMfaEnabled}
               activeProject={activeProject}

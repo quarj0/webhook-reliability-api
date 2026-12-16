@@ -41,6 +41,9 @@ const actions = "/control/v2/support/project-actions/";
 const replayedFixtureId = "10400000-0000-4000-8000-000000000007";
 const replayWrites = [];
 const mutations = [];
+const keyWrites = [];
+const createdKeys = [];
+const fixtureKeySecret = "whrk_fixture_only_project_key";
 let projectInventory = "sample";
 const recoveryWrites = [];
 let recoveryApiAvailable = true;
@@ -77,6 +80,21 @@ const fixture = createServer(async (req, res) => {
     return send(200, projectInventory === "empty" ? [] : [identity]);
   }
   if (pathname === apiProject) return send(200, identity);
+  if (pathname === apiProject + "api-keys/") {
+    if (req.method === "GET") return send(200, createdKeys);
+    if (req.method !== "POST" || req.headers.authorization !== "Bearer " + ownerToken) return send(403, {});
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const data = JSON.parse(body);
+    keyWrites.push(data);
+    const key = {
+      id: "10400000-0000-4000-8000-000000000008", name: data.name,
+      masked_key: "whrk_fixture_..._key", is_active: true,
+      created_at: new Date().toISOString(), expires_at: new Date(Date.now() + data.expires_days * 86400000).toISOString(),
+    };
+    createdKeys.push(key);
+    return send(201, { api_key: key, key: fixtureKeySecret });
+  }
   if (pathname === apiProject + "usage/") return send(200, {
     current: { events_ingested: 257, events_delivered: 241, events_failed: 16, event_quota: 50000, events_remaining: 49743 },
     history: [], subscription: project.subscription,
@@ -178,6 +196,20 @@ try {
   await context.addCookies([{ name: "hookstride_web_session", value: fixtureSession(secret, ownerToken), url: origin, httpOnly: true }]);
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
+  await page.goto(origin + overview);
+  await page.goto(origin + overview + "/settings?tab=keys");
+  await page.getByRole("button", { name: "+ Generate API key", exact: true }).click();
+  const liveKeyDialog = page.getByRole("dialog", { name: "Generate API key" });
+  await expect(liveKeyDialog.getByRole("checkbox", { name: /Read events/ })).toBeDisabled();
+  await liveKeyDialog.getByLabel("Key name").fill("Fixture integration key");
+  await liveKeyDialog.getByLabel("Key lifetime").selectOption("30");
+  await liveKeyDialog.getByRole("button", { name: "Generate API key", exact: true }).click();
+  const keySecretDialog = page.getByRole("dialog", { name: "Save your API key" });
+  await expect(keySecretDialog).toContainText(fixtureKeySecret);
+  await keySecretDialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.getByRole("row").filter({ hasText: "Fixture integration key" })).toBeVisible();
+  await expect(page.getByText(fixtureKeySecret)).toHaveCount(0);
+  assert.deepEqual(keyWrites, [{ name: "Fixture integration key", expires_days: 30 }]);
   await page.goto(origin + overview);
   const nav = page.getByRole("navigation", { name: "Workspace navigation" });
   const modeSwitch = page.getByRole("navigation", { name: "Dashboard mode" });

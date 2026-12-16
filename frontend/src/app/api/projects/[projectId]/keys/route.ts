@@ -18,15 +18,16 @@ export async function POST(
   const token = await sessionToken();
   if (!token)
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
-  let body: { name?: string; expires_days?: number };
+  let body: { name?: string; expires_days?: number; scopes?: unknown } | null;
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ detail: "Invalid JSON." }, { status: 400 });
   }
   if (
-    !body.name ||
-    typeof body.name !== "string" ||
+    typeof body?.name !== "string" ||
+    !body.name.trim() ||
+    body.name.trim().length > 120 ||
     !Number.isInteger(body.expires_days) ||
     body.expires_days! < 1 ||
     body.expires_days! > 3650
@@ -36,13 +37,16 @@ export async function POST(
       { status: 400 },
     );
   }
+  if ("scopes" in body) {
+    return NextResponse.json({ detail: "Custom event scopes are unavailable." }, { status: 400 });
+  }
   try {
     const response = await djangoFetch(
       "/control/v2/projects/" + projectId + "/api-keys/",
       {
         method: "POST",
         body: JSON.stringify({
-          name: body.name,
+          name: body.name.trim(),
           expires_days: body.expires_days,
         }),
       },
@@ -50,6 +54,7 @@ export async function POST(
     );
     return NextResponse.json(await readResponse(response), {
       status: response.status,
+      headers: { "Cache-Control": "private, no-store" },
     });
   } catch {
     return NextResponse.json(

@@ -1,8 +1,11 @@
+import { useState } from "react";
+import { ProjectKeyCreateDialog } from "../project-key-create-dialog";
 import { DashboardUnavailableSecurityControls } from "../dashboard-reference-states";
 
 import { StatusPill } from "./primitives";
 
-export function SandboxSecurity({ apiKeys, setApiKeys, newKeyName, setNewKeyName, mfaEnabled, setMfaEnabled, activeProject, triggerToast }) {
+export function SandboxSecurity({ apiKeys, setApiKeys, mfaEnabled, setMfaEnabled, activeProject, triggerToast }) {
+  const [creating, setCreating] = useState(false);
   return (
             <div className="space-y-6">
               <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
@@ -13,42 +16,33 @@ export function SandboxSecurity({ apiKeys, setApiKeys, newKeyName, setNewKeyName
                       Authenticate event ingestion and management APIs with least-privilege scopes
                     </p>
                   </div>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!newKeyName.trim()) return;
+                  <button
+                    type="button"
+                    onClick={() => setCreating(true)}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+                  >
+                    Generate Key
+                  </button>
+                  {creating && <ProjectKeyCreateDialog sandbox onClose={() => setCreating(false)}
+                    onCreate={({ name, expiresDays, scopes }) => {
                       const suffix = crypto.randomUUID();
+                      const expiresAt = new Date();
+                      expiresAt.setUTCDate(expiresAt.getUTCDate() + expiresDays);
                       const created = {
-                        id: `key_${Date.now()}`,
-                        name: newKeyName.trim(),
+                        id: suffix,
+                        name,
                         prefix: `demo_key_${suffix.slice(0, 4)}…${suffix.slice(-4)}`,
-                        secret: `demo_key_${suffix}`,
-                        scope: 'events:write, events:read',
+                        scope: scopes.join(', '),
                         project: activeProject.name,
-                        expiresAt: '2027-12-15',
+                        expiresAt: expiresAt.toISOString().slice(0, 10),
                         lastUsed: 'Never',
                         status: 'Active',
                       };
-                      setApiKeys((prev) => [created, ...prev]);
-                      setNewKeyName('');
-                      triggerToast('API Key Created', `Issued "${created.name}" for ${activeProject.name}.`);
+                      setApiKeys(previous => [created, ...previous]);
+                      setCreating(false);
+                      triggerToast('API Key Created', `Issued "${name}" for ${activeProject.name}.`);
                     }}
-                    className="flex gap-2"
-                  >
-                    <input
-                      type="text"
-                      value={newKeyName}
-                      onChange={(e) => setNewKeyName(e.target.value)}
-                      placeholder="Key label (e.g. Worker Prod)"
-                      className="bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-100"
-                    />
-                    <button
-                      type="submit"
-                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
-                    >
-                      Generate Key
-                    </button>
-                  </form>
+                  />}
                 </div>
 
                 <table className="w-full text-left border-collapse">
