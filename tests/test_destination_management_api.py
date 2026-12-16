@@ -13,6 +13,7 @@ from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import Account, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointSerializer
+from tests.project_fixtures import grant_test_team
 
 
 class DestinationManagementAPITests(TestCase):
@@ -56,6 +57,7 @@ class DestinationManagementAPITests(TestCase):
         WEBHOOK_INGRESS_ENABLED=True, GO_DELIVERY_PROJECT_ID="", GO_DASHBOARD_PROJECT_ID="",
     )
     def test_payload_preview_matches_renderer_without_creating_delivery(self):
+        grant_test_team(self.project.account, self.project)
         from types import SimpleNamespace
 
         from apps.destinations.payload_preview import PREVIEW_ID, PREVIEW_TIME
@@ -111,6 +113,7 @@ class DestinationManagementAPITests(TestCase):
         GO_DASHBOARD_READ_TOKEN="whdr_" + "a" * 64,
     )
     def test_go_preview_uses_private_project_scoped_renderer(self):
+        grant_test_team(self.project.account, self.project)
         import httpx
 
         from apps.destinations.payload_preview import PREVIEW_ID, PREVIEW_TIME
@@ -323,6 +326,7 @@ class DestinationManagementAPITests(TestCase):
         self.assertTrue(Endpoint.objects.filter(pk=self.destination.pk).exists())
 
     def test_recovery_health_is_project_scoped_and_pause_takes_precedence(self):
+        grant_test_team(self.project.account, self.project)
         snapshot = {
             "project": str(self.project.pk), "destination": str(self.destination.pk),
             "active": True, "circuit_state": "open", "queued_count": 10000,
@@ -434,6 +438,7 @@ class AtomicDestinationCreationTests(TestCase):
 
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
     def test_create_contract_and_receiver_together_without_echoing_credential(self, validate):
+        grant_test_team(self.project.account, self.project)
         response = self.client.post(self.url, self.payload, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         endpoint = Endpoint.objects.get(project=self.project)
@@ -463,6 +468,7 @@ class AtomicDestinationCreationTests(TestCase):
 
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
     def test_contract_storage_failure_rolls_back_endpoint(self, validate):
+        grant_test_team(self.project.account, self.project)
         with (
             patch.object(EndpointDeliveryContract, "save", side_effect=RuntimeError("fixture")),
             self.assertRaises(RuntimeError),
@@ -472,10 +478,14 @@ class AtomicDestinationCreationTests(TestCase):
 
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
     def test_unsupported_runtime_does_not_silently_create_default_receiver(self, validate):
+        grant_test_team(self.project.account, self.project)
         with self.settings(WEBHOOK_INGRESS_ENABLED=False):
             result = self.client.post(self.url, self.payload, format="json")
             self.assertEqual(result.status_code, 400)
-        with patch("apps.destinations.capabilities.uses_go_history", return_value=True):
+        with (
+            self.settings(GO_PAYLOAD_CONTRACTS_ENABLED=False),
+            patch("apps.destinations.capabilities.uses_go_history", return_value=True),
+        ):
             result = self.client.post(self.url, self.payload, format="json")
             self.assertEqual(result.status_code, 400)
         self.assertFalse(Endpoint.objects.filter(project=self.project).exists())

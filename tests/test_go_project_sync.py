@@ -699,6 +699,9 @@ def test_shopify_default_route_conditions_are_project_and_role_scoped(staging_pr
     settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"x" * 32).decode()
     project = staging_project()
+    ProjectSubscription.objects.create(
+        project=project, provider="direct", plan_code="team", status="active",
+    )
     settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
     other_project = Project.objects.create(
         account=project.account, name="Other project", slug=str(uuid4()),
@@ -753,6 +756,21 @@ def test_shopify_default_route_conditions_are_project_and_role_scoped(staging_pr
     assert payload["routes"] == [
         {"event_pattern": "*", "destination": str(endpoint.pk), "conditions": conditions},
     ]
+
+    # Internal fleet preparation seals paid typed routes before the admission fence.
+    settings.GO_DASHBOARD_PROJECT_ID = ""
+    assert not seal_managed_sources(project.pk, key)
+    config = dict(seal_managed_sources(project.pk, key, fleet=True))[source.pk]
+    assert json.loads(AESGCM(key).decrypt(config[:12], config[12:], aad))["routes"] == (
+        payload["routes"]
+    )
+    project.django_admission_epoch = uuid4()
+    project.save(update_fields=["django_admission_epoch"])
+    config = dict(seal_managed_sources(project.pk, key))[source.pk]
+    assert json.loads(AESGCM(key).decrypt(config[:12], config[12:], aad))["routes"] == (
+        payload["routes"]
+    )
+
 
 
 @pytest.mark.django_db(transaction=True)

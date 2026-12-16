@@ -1,5 +1,6 @@
 import re
 from hashlib import sha256
+from hmac import new as hmac_new
 from uuid import UUID
 
 
@@ -24,3 +25,12 @@ def sync_history_key(cursor, project_id: UUID, digest: bytes | None) -> None:
            WHERE dashboard_read_keys.digest IS DISTINCT FROM EXCLUDED.digest""",
         (project_id, digest),
     )
+
+
+def fleet_history_token(secret: str, project_id: UUID) -> str:
+    """Derive a distinct read-only credential for each commissioned project."""
+    if not re.fullmatch(r"whdr_[0-9a-f]{64}", secret):
+        raise ValueError("A valid private dashboard read secret is required.")
+    return "whdr_" + hmac_new(
+        bytes.fromhex(secret[5:]), f"hookstride:history:v2:{project_id}".encode("ascii"), sha256,
+    ).hexdigest()

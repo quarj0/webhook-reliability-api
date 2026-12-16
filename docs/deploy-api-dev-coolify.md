@@ -293,3 +293,34 @@ deploys **`main` only** and deliberately does not deploy `backend-dev`.
 Configure Git auto-deploy for the new Coolify app's `backend-dev` branch,
 or manually deploy within that app. The deployment can be tested without
 any modification to the production Coolify resource.
+
+
+### Go v2 deployment configuration
+
+Do not configure a tenant UUID in the deployment environment. The recurring sync
+process discovers projects from the control database only after the Go target
+identity and distinct worker, legacy and publisher database roles have been
+commissioned. An unbound stack is deliberately idle, not an unrestricted worker.
+Keep the target identity, database role credentials, configuration encryption keys
+and egress isolation in place. Remove obsolete project ID and static inbound file
+variables from Coolify after the corresponding Compose revision has passed CI.
+Commercial entitlements, advanced route conditions and payload contracts are
+application capabilities, not operator activation switches. Delivery wakeups
+are on by default and retain polling fallback. Customer-level alert preferences
+and plan permissions remain authoritative. Do not claim fleet readiness based on
+an HTTP health response alone; verify a fresh project and real delivery first.
+
+Before running the recurring fleet commissioning process against a new target,
+run the read-only preflight inside the config-sync container:
+
+```sh
+python manage.py commission_go_fleet --check \
+  --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID"
+```
+
+The command checks the pinned database identity, installed authority guards,
+and three distinct restricted logins even if no workspace exists yet. It does
+not prepare project records, reserve quota, freeze admission or transfer
+ownership. The recurring commissioning command performs the same preflight
+before touching workspace state. A successful preflight is necessary but not
+sufficient evidence of completed delivery ownership or end-to-end readiness.

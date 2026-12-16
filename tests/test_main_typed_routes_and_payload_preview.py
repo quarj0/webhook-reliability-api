@@ -173,6 +173,9 @@ class ProductionTypedRoutingTests(TestCase):
                          ({}, "", ""))
 
     def test_preview_uses_existing_formats_without_creating_or_charging_delivery(self):
+        ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team", status="active",
+        )
         url = reverse("control-delivery-payload-preview", args=[self.project.pk])
         self.assertEqual(self.control.get(url).data, {"available": True})
         self.assertEqual(self.control.get(

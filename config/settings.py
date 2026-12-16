@@ -447,9 +447,7 @@ HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR = env_optional_int(
     "HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR",
 )
 
-HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = env_optional_bool(
-    "HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED", False,
-)
+HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = True
 
 # Preserve the legacy Free offer independently of custom workspace quotas.
 HOOKSTRIDE_FREE_PLAN = {
@@ -546,19 +544,15 @@ WEBHOOK_SIGNING_WRITE_MODE = os.getenv("WEBHOOK_SIGNING_WRITE_MODE", "encrypted"
 # Temporary read compatibility while an existing fleet is upgraded/backfilled.
 WEBHOOK_SIGNING_ALLOW_PLAINTEXT = env_optional_bool("WEBHOOK_SIGNING_ALLOW_PLAINTEXT", True)
 
-# Inbound gateway is opt-in until its credential encryption and egress controls are configured.
-
-
-WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
-WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = env_optional_bool(
-    "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED", False,
-)
+# Inbound gateway activates automatically when its encryption credentials are configured.
+WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
 WEBHOOK_MAX_FANOUT = env_optional_int("WEBHOOK_MAX_FANOUT", 25)
 WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
     "WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS", 365
 )
 WEBHOOK_INGRESS_ENCRYPTION_KEY = os.getenv("WEBHOOK_INGRESS_ENCRYPTION_KEY", "")
 WEBHOOK_EGRESS_PROXY = os.getenv("WEBHOOK_EGRESS_PROXY", "").strip()
+WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
 # Explicit opt-in for existing public HTTP and nonstandard-port destinations.
 # The production proxy still blocks non-public IPs and metadata addresses.
 WEBHOOK_EGRESS_LEGACY_DESTINATIONS = env_optional_bool(
@@ -684,7 +678,7 @@ LOGGING = {
 # Exact externally configured origin used for Paystack's Next.js callback.
 GO_DELIVERY_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", "")
 GO_DASHBOARD_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID", "")
-GO_PAYLOAD_CONTRACTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED", False)
+GO_PAYLOAD_CONTRACTS_ENABLED = True
 GO_DASHBOARD_ORIGIN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_ORIGIN", "")
 GO_DESTINATION_PROBE_ORIGIN = env_optional_text("HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN", "")
 GO_DESTINATION_PROBE_SERVICE_TOKEN = env_optional_text(
@@ -693,9 +687,9 @@ GO_DESTINATION_PROBE_SERVICE_TOKEN = env_optional_text(
 GO_EVENT_API_ORIGIN = env_optional_text("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "")
 GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
-# Separate, disabled-by-default pilot; requires verified private feed and migration.
-GO_RECOVERY_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", False)
-GO_TERMINAL_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", False)
+# Alert availability is further gated by project ownership, plan and preference.
+GO_RECOVERY_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", True)
+GO_TERMINAL_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", True)
 if GO_RECOVERY_ALERTS_ENABLED or GO_TERMINAL_ALERTS_ENABLED:
     CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.alerts.recovery_tasks")
 if GO_RECOVERY_ALERTS_ENABLED:
@@ -723,7 +717,6 @@ if WEBHOOK_INGRESS_ENABLED and WEBHOOK_LOCAL_FORWARDING_ENABLED:
 
 # Account erasure is enabled only after the separate erasure journal and
 # pre-access backup restore procedure have been commissioned.
-ACCOUNT_ERASURE_ENABLED = env_bool("HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED", False)
 ACCOUNT_ERASURE_JOURNAL_DSN = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN", "")
 ACCOUNT_ERASURE_JOURNAL_KEY = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY", "")
 ACCOUNT_ERASURE_JOURNAL_ID = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_ID", "")
@@ -732,6 +725,12 @@ ACCOUNT_ERASURE_GO_DATABASE_URL = env_optional_text(
 )
 ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS = env_optional_int(
     "HOOKSTRIDE_ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS", 0,
+)
+ACCOUNT_ERASURE_ENABLED = env_bool(
+    "HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED",
+    bool(ACCOUNT_ERASURE_JOURNAL_DSN and ACCOUNT_ERASURE_JOURNAL_KEY
+         and ACCOUNT_ERASURE_JOURNAL_ID and ACCOUNT_ERASURE_GO_DATABASE_URL
+         and ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS > 0),
 )
 if ACCOUNT_ERASURE_ENABLED and (
     not HOOKSTRIDE_FRONTEND_ORIGIN.startswith("https://")

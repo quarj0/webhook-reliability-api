@@ -10,7 +10,7 @@ from django.conf import settings
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.utils.urls import remove_query_param, replace_query_param
 
-from apps.controlplane.go_history_key import history_key_digest
+from apps.controlplane.go_history_key import fleet_history_token, history_key_digest
 from apps.webhooks.log_redaction import safe_text, safe_url, safe_value
 from apps.webhooks.models import Endpoint
 
@@ -59,7 +59,9 @@ class GoHistoryReadOnly(APIException):
 
 
 def uses_go_history(project):
-    return str(project.id) == settings.GO_DASHBOARD_PROJECT_ID.lower()
+    return bool(getattr(project, "django_admission_epoch", None)) or (
+        str(project.id) == settings.GO_DASHBOARD_PROJECT_ID.lower()
+    )
 
 
 def go_api_url(path, *, base_origin=None):
@@ -78,10 +80,17 @@ def go_api_url(path, *, base_origin=None):
     return base_origin.rstrip("/") + "/api/v1/" + path
 
 
-def _read(project, path, params=None, *, event=False):
+def project_history_token(project):
     token = settings.GO_DASHBOARD_READ_TOKEN
+    if getattr(project, "django_admission_epoch", None):
+        token = fleet_history_token(token, project.id)
+    history_key_digest(token, project.id)
+    return token
+
+
+def _read(project, path, params=None, *, event=False):
     try:
-        history_key_digest(token, project.id)
+        token = project_history_token(project)
         with _client.stream(
             "GET",
             go_api_url(path),

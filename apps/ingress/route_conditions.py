@@ -9,6 +9,7 @@ from django.conf import settings
 from apps.billing.plan_policy import FEATURE_PLANS
 from apps.billing.workspace_entitlements import effective_resource_plan, plan_feature_available
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
+from apps.events.go_history import uses_go_history
 
 _PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
 _MISSING = object()
@@ -19,7 +20,7 @@ def legacy_advanced_route_plan_available(account_id):
     return effective_resource_plan(account_id) in FEATURE_PLANS["advanced_routing"]
 
 
-def advanced_route_available(source):
+def advanced_route_available(source, *, fleet_preparation=False):
     if not source.is_active:
         return False
     if source.uses_go:
@@ -32,7 +33,7 @@ def advanced_route_available(source):
             )
             and not source.reference_path
             and source.routing == "rules"
-            and str(source.project_id) == settings.GO_DASHBOARD_PROJECT_ID.lower()
+            and (fleet_preparation or uses_go_history(source.project))
         )
     if source.routing != "rules":
         return False

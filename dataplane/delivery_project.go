@@ -93,7 +93,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
 		extendedRecovery: extendedRecovery,
-		terminalNotices: os.Getenv("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED") == "1",
+		terminalNotices: true,
 		observeHTTP: configuredDeliveryHTTPObserver(),
 	}
 	if fleet {
