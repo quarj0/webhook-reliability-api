@@ -896,6 +896,8 @@ export function DeliveryOverviewSection({
   onNavigate,
   isSandboxEnv,
   liveMetrics,
+  canCreateDestination = true,
+  canEditDestination = true,
 }) {
   const summary = summarizeDeliveries(events, Date.now(), '24h');
   const totalAccepted = summary.accepted.toLocaleString();
@@ -984,6 +986,7 @@ export function DeliveryOverviewSection({
                 <button
                   key={win}
                   type="button"
+                  disabled={liveMetrics!==undefined&&win!=='24h'}
                   onClick={() => setTimeWindow(win)}
                   className={`px-2.5 py-1 rounded text-xs font-mono cursor-pointer ${
                     timeWindow === win
@@ -1074,6 +1077,7 @@ export function DeliveryOverviewSection({
             </div>
             <button
               type="button"
+              disabled={liveMetrics!==undefined}
               onClick={() => setLiveStreamActive((v) => !v)}
               className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-mono text-zinc-300 cursor-pointer"
             >
@@ -1140,6 +1144,7 @@ export function DeliveryOverviewSection({
           </div>
           <button
             type="button"
+            disabled={!canCreateDestination}
             onClick={onOpenAddDestModal}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
           >
@@ -1200,6 +1205,7 @@ export function DeliveryOverviewSection({
                   <td className="py-3 px-4 text-right">
                     <button
                       type="button"
+                      disabled={!canEditDestination}
                       onClick={() => onToggleEndpoint(ep.id)}
                       className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-200 cursor-pointer"
                     >
@@ -3042,7 +3048,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
             </div>
           )}
 
-          <fieldset className="contents" disabled={live && !['projects','security','destinations','sources','logs'].includes(activeNav)}>
+          <fieldset className="contents" disabled={live && !['overview','projects','security','destinations','sources','logs'].includes(activeNav)}>
           {/* 1. OVERVIEW VIEW */}
           {!showNoProjectEmptyState && activeNav === 'overview' && (
             <DeliveryOverviewSection
@@ -3063,6 +3069,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               onNavigate={setActiveNav}
               isSandboxEnv={isSandboxEnv}
               liveMetrics={live ? liveResources.overview?.metrics??null : undefined}
+              canCreateDestination={canDestination('create')}
+              canEditDestination={canDestination('edit')}
             />
           )}
 
