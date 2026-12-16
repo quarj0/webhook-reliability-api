@@ -103,7 +103,9 @@ assert "HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY" not in api["environment"]
 assert not any(":+" in str(value) for value in yaml.safe_load(source.read_text())
                ["services"]["go-api"]["environment"].values())
 assert api["command"] == [
-    "staging-serve-public-ingress" if sync["environment"]["WEBHOOK_INGRESS_ENCRYPTION_KEY"] else "staging-serve"
+    "staging-serve-public-ingress"
+    if sync["environment"]["WEBHOOK_INGRESS_ENCRYPTION_KEY"]
+    else "staging-serve"
 ]
 assert worker["command"] == ["staging-deliver-project"]
 public_api_router = "traefik.http.routers.hookstride-go-staging-api"
