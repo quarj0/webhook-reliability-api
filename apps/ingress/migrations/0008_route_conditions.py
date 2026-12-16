@@ -1,5 +1,7 @@
 from django.db import migrations, models
 
+from ._typed_route_reconciliation import ReconcileTypedRoutes
+
 
 def guard_reverse(apps, schema_editor):
     Route = apps.get_model("ingress", "EventRoute")
@@ -13,7 +15,7 @@ def guard_reverse(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [("ingress", "0007_go_managed_connections")]
-    operations = [
+    shared_operations = [
         migrations.AddField(
             model_name="eventroute", name="conditions",
             field=models.JSONField(default=dict, blank=True),
@@ -31,3 +33,7 @@ class Migration(migrations.Migration):
             name="uniq_ing_route_selector")),
         migrations.RunPython(migrations.RunPython.noop, guard_reverse),
     ]
+
+    operations = [ReconcileTypedRoutes(
+        database_operations=shared_operations, state_operations=shared_operations,
+    )]
