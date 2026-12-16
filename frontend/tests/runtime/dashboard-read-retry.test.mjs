@@ -171,7 +171,7 @@ test("project inventory failure keeps authenticated account navigation and indep
   assert.ok(layout.includes("{projectsUnavailable && <ProjectInventoryUnavailable />}"));
   assert.ok(layout.includes("{children}"));
   assert.ok(!layout.includes("if (!projectResponse || isTransientDashboardStatus(projectResponse.status))"));
-  assert.ok(sidebar.includes('projectsUnavailable ? "Projects unavailable"'));
+  assert.match(sidebar, /project=\{projectsUnavailable\s*\?\s*<span[^>]*>Projects unavailable<\/span>/);
   assert.ok(sidebar.includes('href: "/dashboard/account"'));
   const partial = fallback.slice(fallback.indexOf("export function ProjectInventoryUnavailable"));
   assert.ok(partial.includes("router.refresh()"));

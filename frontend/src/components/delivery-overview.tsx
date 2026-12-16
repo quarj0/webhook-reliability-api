@@ -96,7 +96,7 @@ export function DeliveryOverview({
       pending = controller;
       try {
         const result = await readActivity(
-          "/api/projects/" + projectId + "/overview?days=" + chartDays[chartRange],
+          "/api/projects/" + projectId + "/overview" + (chartRange === "24h" ? "" : "?days=" + chartDays[chartRange]),
           (value) => {
             const data = value as OverviewSnapshot | null;
             return data?.usage?.current && Array.isArray(data.events)
@@ -118,7 +118,14 @@ export function DeliveryOverview({
         }
       } catch {
         // Keep the last known good stats and activity when a refresh fails.
-        if (active) { setRefreshFailed(true); setLoadedRange(chartRange); setSnapshot(previous => ({ ...previous, chartMetrics: null })); }
+        if (active) {
+          setRefreshFailed(true);
+          if (loadedRange !== chartRange) {
+            // The previous chart is valid only for the range it came from.
+            setSnapshot(previous => ({ ...previous, chartMetrics: null }));
+            setLoadedRange(chartRange);
+          }
+        }
       } finally {
         if (pending === controller) pending = null;
       }

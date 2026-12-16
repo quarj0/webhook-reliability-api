@@ -175,6 +175,14 @@ try {
   }).toPass({ timeout: 10_000 });
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByRole("button", { name: "Resume", exact: true }).click();
+  const defaultOverviewRoute = "**/api/projects/" + project.id + "/overview";
+  await page.route(defaultOverviewRoute, route => route.abort());
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Live updates paused. Showing the latest available activity.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Delivered, pending and failed events by acceptance time" })).toBeVisible();
+  await page.unroute(defaultOverviewRoute);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Live updates paused. Showing the latest available activity.", { exact: true })).toHaveCount(0);
   for (const width of [1366, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 768 });
     const actual = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -397,6 +405,8 @@ try {
   projectInventory = "error";
   await page.goto(origin + "/dashboard");
   await expect(page.getByText("Projects could not be loaded.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Projects unavailable", { exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Account Settings", exact: true })).toBeVisible();
   await expect(empty).toHaveCount(0);
   projectInventory = "sample";
   const viewer = await browser.newContext();
