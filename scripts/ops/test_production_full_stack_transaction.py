@@ -6,7 +6,16 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 
-from production_full_stack_transaction import ROLES, RUNTIME_ROLES, Journal, apply, recover
+from production_full_stack_transaction import (
+    INGRESS_ROLES,
+    RETAINED_ROLES,
+    ROLES,
+    RUNTIME_ROLES,
+    SINGLETON_ROLES,
+    Journal,
+    apply,
+    recover,
+)
 
 OLD = "a" * 40
 NEW = "b" * 40
@@ -206,6 +215,49 @@ class FullStackTests(unittest.TestCase):
             Journal(self.journal.path)
 
 
+class RuntimeFakeHost(FakeHost):
+    def __init__(self, spec):
+        super().__init__(spec)
+        self.running.update(spec["retained"].values())
+        self.retained_healthy = True
+        self.candidate_ready = True
+
+    def verify_retained(self, spec):
+        return self.retained_healthy and set(spec["retained"].values()) <= self.running
+
+    def verify_previous_ingress(self, spec):
+        return all(spec["old"][role] in self.running for role in INGRESS_ROLES)
+
+    def start_candidate_ingress(self, spec):
+        for role in INGRESS_ROLES:
+            self.running.add(spec["new"][role])
+            self.act(("stage-ingress", spec["new"][role]))
+
+    def verify_candidate_ingress(self, spec):
+        return self.candidate_ready and all(
+            spec["new"][role] in self.running for role in INGRESS_ROLES
+        )
+
+    def discard_candidate_ingress(self, spec):
+        for role in INGRESS_ROLES:
+            self.running.discard(spec["new"][role])
+            self.act(("discard-ingress", spec["new"][role]))
+
+    def verify_new_services(self, spec):
+        expected = set(spec["new"].values()) | set(spec["retained"].values())
+        expected.update(spec["old"][role] for role in INGRESS_ROLES)
+        return self.running == expected
+
+    def verify_restored(self, spec):
+        expected = set(spec["old"].values()) | set(spec["retained"].values())
+        return self.running == expected and self.route == spec["old_slot"]
+
+    def switch_route(self, spec):
+        if not self.verify_previous_ingress(spec) or not self.verify_candidate_ingress(spec):
+            raise RuntimeError("Ingress handoff would interrupt service")
+        super().switch_route(spec)
+
+
 class RuntimeTransactionTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -221,8 +273,9 @@ class RuntimeTransactionTests(unittest.TestCase):
             },
             old={r: f"{i:064x}" for i, r in enumerate(RUNTIME_ROLES, 100)},
             new={r: f"{i:064x}" for i, r in enumerate(RUNTIME_ROLES, 200)},
+            retained={r: f"{i:064x}" for i, r in enumerate(RETAINED_ROLES, 300)},
         )
-        self.host = FakeHost(self.plan)
+        self.host = RuntimeFakeHost(self.plan)
 
     def test_existing_adapter_cannot_apply_or_recover_full_runtime(self):
         with self.assertRaisesRegex(ValueError, "not been commissioned"):
@@ -238,8 +291,9 @@ class RuntimeTransactionTests(unittest.TestCase):
         self.assertEqual(
             apply(self.host, self.journal, self.plan, approved_revision=NEW), "committed",
         )
-        expected = [("stop", self.plan["old"][r]) for r in reversed(RUNTIME_ROLES)]
-        expected += [("start", self.plan["new"][r]) for r in RUNTIME_ROLES]
+        expected = [("stage-ingress", self.plan["new"][r]) for r in INGRESS_ROLES]
+        expected += [("stop", self.plan["old"][r]) for r in reversed(SINGLETON_ROLES)]
+        expected += [("start", self.plan["new"][r]) for r in SINGLETON_ROLES]
         expected += [("route", self.plan["new_slot"])]
         self.assertEqual(self.host.actions, expected)
         self.assertEqual(recover(self.host, self.journal), "committed")
@@ -251,6 +305,16 @@ class RuntimeTransactionTests(unittest.TestCase):
             apply(self.host, self.journal, self.plan, approved_revision=NEW)
         self.assertEqual(recover(self.host, self.journal), "rolled-back")
         self.assertTrue(self.host.verify_restored(self.plan))
+
+    def test_unready_candidate_never_stops_serving_ingress_or_consumers(self):
+        self.host.supports_runtime_v2 = True
+        self.host.candidate_ready = False
+        with self.assertRaisesRegex(ValueError, "Candidate ingress not ready"):
+            apply(self.host, self.journal, self.plan, approved_revision=NEW)
+        self.assertTrue(self.host.verify_restored(self.plan))
+        old_ids = set(self.plan["old"].values()) | set(self.plan["retained"].values())
+        self.assertFalse(any(action == "stop" and identity in old_ids
+                             for action, identity in self.host.actions))
 
     def test_incomplete_or_wrong_runtime_image_set_refused(self):
         self.host.supports_runtime_v2 = True
