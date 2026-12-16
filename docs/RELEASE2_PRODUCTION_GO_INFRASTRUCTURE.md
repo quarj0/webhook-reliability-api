@@ -108,8 +108,12 @@ arbitrary Python/SQL, destructive operations, data rewrites and other changes.
 The hosted PostgreSQL rehearsal applies a generated nullable-column fixture,
 checks that the column is present and rejects stale plans and wrong databases.
 
-The command is not yet called by the installed rollout timer. Before enabling
-automatic migration, the controller must bind the operation to authenticated
-candidate image evidence, verify the serving runtime remains compatible, and
-retain additive schema changes during an application rollback. Never use a
-destructive reverse migration as automated recovery.
+The candidate controller now calls the expansion command through its existing
+full-stack preparation path, under the shared writer lock and before candidate
+readiness. It rejects edits/deletions of historical migrations, binds pending
+migration names to newly added regular files, verifies the serving database
+uses PostgreSQL TLS, revalidates exact candidate evidence before writing, and
+checks the old runtime again after expansion. Additive schema changes remain
+applied during application rollback; never automatically downgrade data.
+The updated controller has not been installed or commissioned on production.
+Full-runtime migration and Go rollout integration remain separate open gates.
