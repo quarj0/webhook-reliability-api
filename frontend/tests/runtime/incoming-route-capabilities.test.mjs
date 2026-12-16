@@ -9,7 +9,7 @@ const source = readFileSync(new URL("../../src/lib/incoming-route-capabilities.t
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 const m = { exports: {} };
 vm.runInNewContext(compiled, { exports: m.exports, module: m, require });
-const { sourceRouteMode, routeFields } = m.exports;
+const { sourceRouteMode, routeFields, referenceRoutingAvailable, effectiveIncomingRouting } = m.exports;
 test("routing form matches the selected source contract", () => {
   const legacy = { provider: "custom", routing: "rules" };
   const go = { ...legacy, runtime: "go" };
