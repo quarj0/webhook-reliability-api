@@ -60,7 +60,7 @@ function Notice({children}) { return <p role="status" className={card+' text-xs 
 function Metric({label, value}) { return <div className={card}><h3 className="text-xs text-zinc-400">{label}</h3><p className="text-xl font-semibold text-zinc-100">{value}</p></div>; }
 function Grid({children}) { return <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{children}</div>; }
 
-export function LiveDashboardContent({ section, projectId, account, memberships, onNavigate, onInventoryRefresh }) {
+export function LiveDashboardContent({ section, projectId, account, memberships, onNavigate, onInventoryRefresh, inventoryCapabilities }) {
   const [state, setState] = useState({loading:true, data:null, error:''});
   const [version, setVersion] = useState(0);
   useEffect(() => {
@@ -75,7 +75,7 @@ export function LiveDashboardContent({ section, projectId, account, memberships,
     return () => controller.abort();
   }, [section,projectId,version]);
   if (section === 'account') return <section className={card}><h2 className="font-semibold text-sm">Personal Account</h2><p className="text-sm">{account.fullName}</p><p className="text-xs text-zinc-400 break-all">{account.email}</p></section>;
-  if (section === 'workspace') return <LiveWorkspace memberships={memberships} request={liveRequest} onInventoryRefresh={onInventoryRefresh}/>;
+  if (section === 'workspace') return <LiveWorkspace memberships={memberships} request={liveRequest} onInventoryRefresh={onInventoryRefresh} canCreate={inventoryCapabilities?.workspaceCreate===true}/>;
   if (!readable.has(section)) return <Notice>This section is not connected to a verified backend contract yet.</Notice>;
   if (!projectId) return <div className={card}><h2 className="font-semibold">Create your first project to start routing webhooks</h2><button className="rounded-lg bg-indigo-600 px-3 py-2 text-xs" onClick={()=>onNavigate('projects')}>Open Projects Settings</button></div>;
   if (state.loading) return <Notice>Loading live data…</Notice>;
