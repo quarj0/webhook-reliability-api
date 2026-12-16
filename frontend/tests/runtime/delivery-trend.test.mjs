@@ -31,6 +31,12 @@ const chart = load("../../src/components/delivery-trend.tsx", {
   "./delivery-trend.module.css": {},
 });
 const { DeliveryTrendChart } = chart;
+const Link = { __esModule: true, default: (props) => React.createElement("a", props) };
+const frame = load("../../src/components/dashboard-frame.tsx", { "next/link": Link });
+const telemetry = load("../../src/components/dashboard-telemetry.tsx", { "./dashboard-frame": frame });
+const analytics = load("../../src/components/dashboard-analytics.tsx", {
+  "next/link": Link, "./dashboard-telemetry": telemetry,
+});
 const render = (trend) => renderToStaticMarkup(React.createElement(DeliveryTrendChart, { trend }));
 
 function metrics() {
@@ -84,7 +90,7 @@ test("the project analytics route renders the same graph for an eligible Free pr
   const calls = [];
   const project = "a1111111-1111-1111-1111-111111111111";
   const { default: page } = load("../../src/app/dashboard/projects/[projectId]/analytics/page.tsx", {
-    "next/link": { __esModule: true, default: (props) => React.createElement("a", props) },
+    "next/link": Link,
     "next/navigation": {
       notFound: () => { throw new Error("unexpected 404"); },
       redirect: () => { throw new Error("unexpected redirect"); },
@@ -103,14 +109,17 @@ test("the project analytics route renders the same graph for an eligible Free pr
     } },
     "@/lib/session": { sessionToken: async () => "test" },
     "@/components/delivery-timing": { DeliveryTiming: () => null },
-    "@/components/delivery-trend": chart,
+    "@/components/dashboard-analytics": analytics,
     "@/lib/delivery-metrics": lib,
   });
   const html = renderToStaticMarkup(await page({
     params: Promise.resolve({ projectId: project }), searchParams: Promise.resolve({ days: "1" }),
   }));
   assert.match(html, /Delivery activity for Free project/);
-  assert.match(html, /Accepted, delivered and failed events over time/);
+  assert.match(html, /Delivered, pending and failed events by acceptance time/);
+  assert.match(html, /View trend as a table/);
+  assert.match(html, /<th scope="row">08:00–11:00 UTC<\/th><td>2<\/td><td>0<\/td><td>1<\/td>/);
+  assert.match(html, /disabled="" aria-label="30 days"/);
   assert.doesNotMatch(html, /\?days=30/);
   assert.ok(calls.includes(`/control/v2/projects/${project}/delivery-metrics/?days=1`));
 });
