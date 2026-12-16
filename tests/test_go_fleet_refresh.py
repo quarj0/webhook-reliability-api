@@ -16,6 +16,10 @@ def refresh(tmp_path):
     python.write_text(
         '#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n'
         'if [ "$2" = prepare_go_fleet ]; then exit "${PREPARE_EXIT:-0}"; fi\n'
+        'if [ "$2" = sync_go_project ]; then\n'
+        '  test -z "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN:-}" || exit 1\n'
+        '  test -z "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS:-}" || exit 1\n'
+        'fi\n'
     )
     python.chmod(0o700)
     calls = tmp_path / "calls"
@@ -70,5 +74,14 @@ def test_unbound_installation_does_not_commission_or_discover_all_tenants(refres
 
 def test_unbound_refresh_ignores_retired_pilot_environment(refresh):
     result, calls = refresh(HOOKSTRIDE_GO_DELIVERY_PROJECT_ID=TARGET)
+    assert result.returncode == 0, result.stderr
+    assert calls == ["manage.py sync_go_project --enable-delivery --allow-idle"]
+
+
+def test_unbound_refresh_does_not_publish_history_credentials(refresh):
+    result, calls = refresh(
+        HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN="whdr_" + "ab" * 32,
+        HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS="{}",
+    )
     assert result.returncode == 0, result.stderr
     assert calls == ["manage.py sync_go_project --enable-delivery --allow-idle"]
