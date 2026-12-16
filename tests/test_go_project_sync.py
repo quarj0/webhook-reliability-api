@@ -192,6 +192,47 @@ def go_intake(monkeypatch, request):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_production_handoff_inventory_is_read_only(staging_project, go_intake, monkeypatch):
+    _, dsn = go_intake
+    project = staging_project()
+    monkeypatch.delenv("HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", raising=False)
+    monkeypatch.delenv("HOOKSTRIDE_GO_INBOUND_CONFIG_KEY", raising=False)
+    expected = connection.settings_dict["NAME"]
+    shared = os.environ.get("HOOKSTRIDE_TEST_SHARED_POSTGRES") == "1"
+    output = StringIO()
+    call_command("audit_go_production", expected_database=expected, stdout=output)
+    report = json.loads(output.getvalue())
+    assert report["shared_go_schema_present"] is shared
+    assert report["active_projects"] == report["workspaces_scanned"] == 1
+    assert report["blocker_counts"]["configuration_keys_unavailable"] == 1
+    assert report["workspaces_without_detected_initial_blockers"] == 0
+    assert report["authorizes_commissioning"] is False
+
+    with pytest.raises(CommandError, match="expected database"):
+        call_command("audit_go_production", expected_database="wrong_database")
+    if shared:
+        with psycopg.connect(dsn) as target:
+            identity = target.execute(
+                "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton"
+            ).fetchone()[0]
+        output = StringIO()
+        call_command(
+            "audit_go_production", expected_database=expected,
+            expected_target_id=identity, stdout=output,
+        )
+        assert json.loads(output.getvalue())["go_target_pin_verified"] is True
+        with pytest.raises(CommandError, match="identity does not match"):
+            call_command(
+                "audit_go_production", expected_database=expected, expected_target_id=uuid4(),
+            )
+    project.refresh_from_db()
+    assert project.django_admission_epoch is None
+    from apps.billing.models import WorkspaceGoAllocation
+
+    assert not WorkspaceGoAllocation.objects.filter(workspace_id=project.account_id).exists()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_django_configuration_controls_go_intake(staging_project, go_intake, settings):
     client, dsn = go_intake
     project = staging_project()
