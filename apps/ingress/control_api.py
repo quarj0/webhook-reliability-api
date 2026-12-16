@@ -373,7 +373,9 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
             locked = lock_ingress_capacity(project)
             if source.provider == "shopify":
                 if not shopify_setup_available(project):
-                    raise ValidationError({"provider": "Shopify delivery is not ready for this project."})
+                    raise ValidationError({
+                        "provider": "Shopify delivery is not ready for this project.",
+                    })
                 _lock_shopify_credentials(
                     project, secret, origin=shopify_ingest_origin(project), exclude=source.pk,
                 )

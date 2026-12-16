@@ -1217,8 +1217,8 @@ def test_dashboard_history_during_concurrent_go_writes(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("plan", ["free", "flex", "team"])
 def test_fleet_shopify_setup_ignores_obsolete_pilot_restrictions(staging_project, settings, plan):
-    from apps.ingress.models import IncomingSource, EventRoute
     from apps.controlplane.go_inbound_sync import seal_managed_sources
+    from apps.ingress.models import EventRoute, IncomingSource
 
     settings.WEBHOOK_INGRESS_ENABLED = True
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
@@ -1237,7 +1237,9 @@ def test_fleet_shopify_setup_ignores_obsolete_pilot_restrictions(staging_project
     )
     user = get_user_model().objects.create_user(username="fleet-shopify-" + plan)
     AccountMembership.objects.create(account=project.account, user=user, role="developer")
-    _, token = ControlToken.issue(user=user, name="Dashboard", expires_at=timezone.now() + timedelta(minutes=5))
+    _, token = ControlToken.issue(
+        user=user, name="Dashboard", expires_at=timezone.now() + timedelta(minutes=5),
+    )
     endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://example.com/webhook")
     client = APIClient()
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
@@ -1257,7 +1259,9 @@ def test_fleet_shopify_setup_ignores_obsolete_pilot_restrictions(staging_project
     assert EventRoute.objects.filter(source=source, endpoint=endpoint, event_pattern="*").exists()
     assert source.pk in dict(seal_managed_sources(project.pk, b"i" * 32, fleet=True))
     replacement = "fixture-replacement-shopify-secret"
-    rotated = client.post(path + str(source.pk) + "/secret/", {"signing_secret": replacement}, format="json")
+    rotated = client.post(
+        path + str(source.pk) + "/secret/", {"signing_secret": replacement}, format="json",
+    )
     assert rotated.status_code == 200, rotated.content
     source.refresh_from_db()
     assert source.get_signing_secret() == replacement
