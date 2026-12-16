@@ -676,11 +676,12 @@ export function DashboardSidebar({
   onCloseMobile,
   userAccount,
   live = false,
+  allowance,
 }) {
   const activeProj = projects.find((p) => p.id === activeProjectId) || projects[0] || null;
   const quotaCap = effectiveQuotaLimit;
   const isFlex = currentPlan.id === 'flex';
-  const usagePct = quotaCap > 0 ? Math.min(100, Math.round(accountUsage / quotaCap * 100)) : (accountUsage > 0 ? 100 : 0);
+  const usagePct = live && (!allowance||typeof allowance.events_used!=='number') ? 0 : quotaCap > 0 ? Math.min(100, Math.round(accountUsage / quotaCap * 100)) : (accountUsage > 0 ? 100 : 0);
 
   const sidebarContent = (
     <aside className="w-64 h-full bg-[#0c0c0e] border-r border-zinc-800/90 flex flex-col justify-between overflow-hidden">
@@ -841,19 +842,19 @@ export function DashboardSidebar({
           </div>
         </button>
 
-        {!live && <div className="space-y-1.5">
+        <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-medium text-zinc-300">{isFlex ? 'Flex credits remaining' : currentPlan.name + ' Allowance'}</span>
-            <span className="font-mono text-zinc-400">{isFlex ? quotaCap.toLocaleString() : `${usagePct}%`}</span>
+            <span className="font-mono text-zinc-400">{live && (!allowance || (!isFlex && typeof allowance.events_used!=='number'))?'—':isFlex ? quotaCap.toLocaleString() : `${usagePct}%`}</span>
           </div>
           <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
             <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${isFlex ? (quotaCap > 0 ? 100 : 0) : usagePct}%` }} />
           </div>
           <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
-            <span data-testid="account-usage">{accountUsage.toLocaleString()} used</span>
-            {!isFlex && <span>{quotaCap.toLocaleString()}</span>}
+            <span data-testid="account-usage">{live&&typeof allowance?.events_used!=='number'?'—':accountUsage.toLocaleString()} used</span>
+            {!isFlex && <span>{live&&typeof allowance?.event_quota!=='number'?'—':quotaCap.toLocaleString()}</span>}
           </div>
-        </div>}
+        </div>
       </div>
     </aside>
   );
@@ -1183,6 +1184,7 @@ export function DeliveryOverviewSection({
                       <span>{ep.secret.slice(0, 12)}...</span>
                       <button
                         type="button"
+                        disabled={liveMetrics!==undefined&&!ep.secret}
                         onClick={() => onCopySecret(ep.secret, ep.id)}
                         className="text-zinc-400 hover:text-zinc-200 cursor-pointer"
                         title="Copy Signing Secret"
@@ -1640,7 +1642,7 @@ function usePersistentState(environment, field, initial) {
       window.dispatchEvent(new CustomEvent('hookstride-preview-storage-error'));
     }
   }, [environment, field, value, live]);
-  return [value, setValue];
+  return [value, live&&field!=='selected-project'?()=>{}:setValue];
 }
 // Configurations are stored in a map of project IDs, inside the environment namespace.
 // Never save a draft from the old project into the newly selected project's key.
@@ -1941,8 +1943,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     if (currentPlanId === 'flex') setFlexPurchasedBalance(prev => Math.max(0,prev-1));
   }, [activeProjectId,currentPlanId,setAccountUsage,setProjects,setFlexPurchasedBalance]);
   const effectiveQuotaLimit = useMemo(
-    () => (currentPlanId === 'flex' ? flexPurchasedBalance : currentPlan.quotaLimit),
-    [currentPlanId, flexPurchasedBalance, currentPlan.quotaLimit]
+    () => (currentPlanId === 'flex' ? flexPurchasedBalance : live?(typeof allowance?.event_quota==='number'?allowance.event_quota:0):currentPlan.quotaLimit),
+    [currentPlanId, flexPurchasedBalance, currentPlan.quotaLimit,live,allowance?.event_quota]
   );
 
   const flexCreditAmount = Number(flexCreditsChoice);
@@ -2889,8 +2891,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
           setActiveEnvironment(nextEnv);
           
         }}
-        navSections={live ? navSections.map(group => ({...group, items: group.items.map(item => ({...item, badge: item.id === 'projects' && liveInventory.status === 'ready' ? String(projects.length) : null}))})) : navSections}
+        navSections={live ? navSections.map(group => ({...group,items:group.items.map(item=>({...item,badge:item.id==='projects'?String(projects.length):item.id==='logs'&&liveResources.eventCount!==null?String(liveResources.eventCount):item.id==='sources'&&!liveResources.loading&&!liveResources.failed?String(sources.length):null}))})) : navSections}
         live={live}
+        allowance={allowance}
         activeNav={activeNav}
         onSelectNav={setActiveNav}
         mobileOpen={mobileNavOpen}
@@ -3723,7 +3726,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                             <span className="text-[10px] font-mono uppercase text-zinc-500 block">
                               HMAC Signing Secret
                             </span>
-                            <span className="font-mono text-[11px] text-zinc-300 truncate block mt-0.5">
+                            <span data-testid={live&&isRevealed&&ep.secret?'one-time-destination-secret':undefined} className="font-mono text-[11px] text-zinc-300 truncate block mt-0.5">
                               {isRevealed ? ep.secret : 'whsec_••••••••••••••••••••'}
                             </span>
                           </div>
@@ -4794,7 +4797,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     <ShieldCheck className="w-4 h-4 text-emerald-400" />
                     <div>
                       <h3 className="text-sm font-semibold text-zinc-100">
-                        Active Login Sessions ({userAccount.activeSessions.length})
+                        Active Login Sessions ({live?'—':userAccount.activeSessions.length})
                       </h3>
                       <p className="text-xs text-zinc-400 mt-0.5">
                         Devices and CLI sessions currently authenticated with your account
@@ -4949,6 +4952,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateDestination}
+            role="dialog" aria-modal="true" aria-label="Register Outbound Destination"
             className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -4967,6 +4971,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 <input
                   type="text"
                   required
+                  aria-label="Destination Name"
                   value={newDestName}
                   onChange={(e) => setNewDestName(e.target.value)}
                   placeholder="e.g. Analytics Warehouse Hook"
@@ -4978,6 +4983,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 <input
                   type="url"
                   required
+                  aria-label="HTTPS Receiver URL"
                   value={newDestUrl}
                   onChange={(e) => setNewDestUrl(e.target.value)}
                   placeholder="https://api.yourdomain.com/webhooks/hookstride"
