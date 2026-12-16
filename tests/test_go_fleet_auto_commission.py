@@ -1,4 +1,3 @@
-import os
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
