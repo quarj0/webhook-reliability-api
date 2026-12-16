@@ -1,8 +1,12 @@
+import hashlib
+import json
 import os
 import unittest
 from unittest.mock import patch
 
-from production_deploy_private import MANAGED_LABEL, _env, _ready, compatible, stage_private
+from production_deploy_private import (
+    MANAGED_LABEL, _env, _ready, compatible, expand_candidate_schema, stage_private,
+)
 from production_deploy_shadow import DOMAIN, NETWORKS
 
 HOST_CONFIG = {
@@ -146,3 +150,43 @@ class PrivateRuntimeTests(unittest.TestCase):
             stage_private(active, {"revision": "b" * 40, "image": image}, slot)
         self.assertEqual([call.args[0][0] for call in docker.call_args_list], ["pull", "ps"])
         ready.assert_not_called()
+
+
+    @patch("production_deploy_private._ready")
+    @patch("production_deploy_private._active_revision", side_effect=["old", "new", "new"])
+    @patch("production_deploy_private._docker")
+    def test_schema_expansion_is_bound_to_inspected_plan(self, docker, revision, ready):
+        active = {"slot": "old", "revision": "old"}
+        candidate = {"revision": "new"}
+        migrations = [["controlplane", "9999_fixture"]]
+
+        def report(items, applied=False):
+            payload = {"database": "fixture", "migrations": items}
+            digest = hashlib.sha256(
+                json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest()
+            return json.dumps({**payload, "plan_sha256": digest, "applied": applied}).encode()
+
+        docker.side_effect = [
+            b"", b"fixture", report(migrations), report(migrations, True), report([]), b"",
+        ]
+        expand_candidate_schema(
+            active, candidate, "new", fresh=lambda: True,
+            allowed_migrations={("controlplane", "9999_fixture")},
+        )
+        calls = [call.args[0] for call in docker.call_args_list]
+        self.assertEqual(calls[3][-2:], [
+            "--apply-plan", json.loads(report(migrations))["plan_sha256"],
+        ])
+        self.assertEqual(ready.call_count, 2)
+
+    @patch("production_deploy_private._ready")
+    @patch("production_deploy_private._active_revision", side_effect=["old", "new"])
+    @patch("production_deploy_private._docker")
+    def test_changed_candidate_refuses_before_database_access(self, docker, revision, ready):
+        with self.assertRaisesRegex(RuntimeError, "Candidate changed"):
+            expand_candidate_schema(
+                {"slot": "old", "revision": "old"}, {"revision": "new"}, "new",
+                fresh=lambda: False, allowed_migrations=set(),
+            )
+        docker.assert_not_called()
