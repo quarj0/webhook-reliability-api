@@ -38,9 +38,11 @@ class ScopeTests(unittest.TestCase):
             [{path: item}, {}],
             [{}, {path: ("blob", "120000", "a" * 40)}],
         ):
-            with patch("production_full_stack_host._revision_tree", side_effect=trees):
-                with self.assertRaises(ValueError):
-                    new_migration_files(None, "a", "b", {path})
+            with (
+                patch("production_full_stack_host._revision_tree", side_effect=trees),
+                self.assertRaises(ValueError),
+            ):
+                new_migration_files(None, "a", "b", {path})
 
 
 if __name__ == "__main__":
