@@ -90,13 +90,17 @@ class IngressPeerTests(unittest.TestCase):
         self.new.update(Id=NEW, Image=IMAGE, Name="/" + ingress_name("go-api", REV))
         self.new["Config"].update(Image=IMAGE, Labels=self.payload["Labels"])
         self.new["HostConfig"] = self.payload["HostConfig"]
-        self.new["NetworkSettings"]["Networks"] = self.payload["NetworkingConfig"]["EndpointsConfig"]
+        self.new["NetworkSettings"]["Networks"] = (
+            self.payload["NetworkingConfig"]["EndpointsConfig"]
+        )
 
     def test_ingress_aliases_are_unique_and_not_shared_with_old(self):
         verify_ingress_peer(self.old, self.new, IMAGE, REV, "go-api")
         for endpoint in self.new["NetworkSettings"]["Networks"].values():
             self.assertEqual(endpoint["Aliases"], [ingress_name("go-api", REV)])
-        self.assertEqual(self.old["NetworkSettings"]["Networks"]["isolated"]["Aliases"], ["worker"])
+        self.assertEqual(
+            self.old["NetworkSettings"]["Networks"]["isolated"]["Aliases"], ["worker"],
+        )
 
     def test_fixed_ip_and_shared_alias_refused(self):
         self.new["NetworkSettings"]["Networks"]["isolated"]["Aliases"].append("worker")
