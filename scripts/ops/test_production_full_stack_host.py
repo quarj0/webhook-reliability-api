@@ -1,7 +1,8 @@
 """Policy checks for explicit full-stack scope and unsafe change refusal."""
 import unittest
+from unittest.mock import patch
 
-from production_full_stack_host import supported_paths
+from production_full_stack_host import new_migration_files, supported_paths
 
 
 class ScopeTests(unittest.TestCase):
@@ -21,6 +22,25 @@ class ScopeTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertFalse(supported_paths({"apps/webhooks/views.py", path}))
+
+
+    def test_expansion_policy_does_not_accept_historical_edits(self):
+        path = "apps/controlplane/migrations/9999_fixture.py"
+        self.assertTrue(supported_paths({path}, allow_expansion=True))
+        self.assertFalse(supported_paths({path, "config/settings.py"}, allow_expansion=True))
+        item = ("blob", "100644", "a" * 40)
+        with patch("production_full_stack_host._revision_tree", side_effect=[{}, {path: item}]):
+            self.assertEqual(
+                new_migration_files(None, "a", "b", {path}), {("controlplane", "9999_fixture")},
+            )
+        for trees in (
+            [{path: item}, {path: item}],
+            [{path: item}, {}],
+            [{}, {path: ("blob", "120000", "a" * 40)}],
+        ):
+            with patch("production_full_stack_host._revision_tree", side_effect=trees):
+                with self.assertRaises(ValueError):
+                    new_migration_files(None, "a", "b", {path})
 
 
 if __name__ == "__main__":
