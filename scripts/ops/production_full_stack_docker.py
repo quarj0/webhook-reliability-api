@@ -149,6 +149,51 @@ def verify_peer(old, new, image_id, revision):
     )
 
 
+INGRESS_ROLES = frozenset({"go-api", "go-destination-probe"})
+
+
+def ingress_name(role, revision):
+    require(role in INGRESS_ROLES and re.fullmatch(r"[a-f0-9]{40}", revision),
+            "Invalid ingress generation")
+    return "hookstride-prod-managed-" + role + "-" + revision[:7]
+
+
+def ingress_request(old, image, revision, role):
+    """Clone ingress without sharing a stable DNS alias or requesting an old IP."""
+    name = ingress_name(role, revision)
+    require(old["Config"]["Labels"].get("com.docker.compose.project") == GO_PROJECT
+            and old["Config"]["Labels"].get("com.docker.compose.service") == role,
+            "Unexpected ingress source")
+    payload = clone_request(old, image, revision)
+    endpoints = payload["NetworkingConfig"]["EndpointsConfig"]
+    for endpoint in endpoints.values():
+        require(not endpoint.get("IPAMConfig"), "Ingress requires dynamic network addresses")
+        endpoint.pop("IPAMConfig", None)
+        # Docker's container name remains routable, but no old service alias
+        # must resolve to this candidate before the explicit route switch.
+        endpoint["Aliases"] = [name]
+    return payload
+
+
+def verify_ingress_peer(old, new, image_id, revision, role):
+    expected = ingress_request(old, new["Config"]["Image"], revision, role)
+    require(old["Id"] != new["Id"] and new["Image"] == image_id
+            and new["Name"] == "/" + ingress_name(role, revision)
+            and new["Config"]["Labels"] == expected["Labels"]
+            and _config(old) == _config(new)
+            and _host_config(old) == _host_config(new)
+            and _mounts(old) == _mounts(new),
+            "Candidate ingress profile drift")
+    actual = _endpoints(new)
+    intended = expected["NetworkingConfig"]["EndpointsConfig"]
+    require(set(actual) == set(intended), "Candidate ingress network drift")
+    for network, endpoint in actual.items():
+        require(not endpoint.get("IPAMConfig")
+                and set(endpoint.get("Aliases") or []) == set(intended[network]["Aliases"])
+                and endpoint.get("GwPriority", 0) == intended[network].get("GwPriority", 0),
+                "Candidate ingress alias or IP drift")
+
+
 class DockerEngine:
     def __init__(self, project, *, socket_path="/var/run/docker.sock", signal_dir=None):
         require(NAME.fullmatch(project), "Invalid project identity")
@@ -206,6 +251,45 @@ class DockerEngine:
         require(peer["State"]["Status"] == "created" and _restart(peer)["Name"] == "no",
                 "Prepared peer must not have started")
         return peer["Id"]
+
+    def create_ingress_peer(self, role, old, image, image_id, revision):
+        require(self.project == GO_PROJECT, "Ingress staging requires the Go project")
+        name = ingress_name(role, revision)
+        matches = [item for item in self.containers(role, running=False)
+                   if "/" + name in item["Names"]]
+        require(len(matches) <= 1, "Ambiguous ingress candidate")
+        if matches:
+            peer = self.inspect(matches[0]["Id"])
+        else:
+            payload = ingress_request(old, image, revision, role)
+            result = self.request("POST", "/containers/create?" + urlencode({"name": name}),
+                                  payload, expected=(201,))
+            peer = self.inspect(result["Id"])
+        verify_ingress_peer(old, peer, image_id, revision, role)
+        require(peer["State"]["Status"] == "created" and _restart(peer)["Name"] == "no",
+                "Ingress candidate must be stopped and fenced")
+        return peer["Id"]
+
+    def start_ingress_peer(self, role, identity, previous, image_id, revision):
+        """Stage a verified ingress peer without stopping the serving generation."""
+        require(self.project == GO_PROJECT and role in INGRESS_ROLES
+                and ID.fullmatch(identity) and ID.fullmatch(previous) and identity != previous,
+                "Invalid ingress staging request")
+        old, new = self.inspect(previous), self.inspect(identity)
+        require(old["Id"] == previous and new["Id"] == identity
+                and old["State"]["Running"] is True, "Serving ingress changed")
+        verify_ingress_peer(old, new, image_id, revision, role)
+        require(all(item["Id"] in {previous, identity} for item in self.containers(role)),
+                "Unexpected third ingress generation")
+        require(_restart(new)["Name"] == "no", "Candidate restart fence changed")
+        if not new["State"]["Running"]:
+            require_stopped_peer(self, role, identity)
+            self.retire_term_intent(identity)
+            self.request("POST", "/containers/" + identity + "/start", expected=(204,))
+        else:
+            require(self.signal_dir is not None
+                    and not os.path.lexists(self.signal_dir / identity),
+                    "Candidate has an unresolved shutdown intent")
 
     def set_restart_policy(self, identity, policy):
         require(ID.fullmatch(identity) and policy in ("no", "unless-stopped"),
