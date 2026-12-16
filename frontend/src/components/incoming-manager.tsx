@@ -642,7 +642,7 @@ export function IncomingManager({
                 </select>
               </label>
             )}
-            {routing === "rules" && (
+            {effectiveRouting === "rules" && (
               <div className="min-w-0">
                 <IncomingDestinationPicker projectId={projectId} initial={destinationPage}
                   label={provider === "shopify" ? "Default destination" : "Default destination (optional)"}
