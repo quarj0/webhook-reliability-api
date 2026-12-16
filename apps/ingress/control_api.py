@@ -213,8 +213,16 @@ def shopify_ingest_origin(project):
 
 
 def shopify_setup_available(project):
+    # Fleet admission has its own workspace grants and quota enforcement. The
+    # single-project, finite-free-quota pilot restrictions are not fleet policy.
+    if project.environment != Project.Environment.PRODUCTION:
+        return False
+    if project.django_admission_epoch:
+        return True
+    # Preserve fail-closed behavior for the remaining legacy pilot only.
     return (
-        go_pilot_disabled_reason(project) is None
+        uses_go_history(project)
+        and go_pilot_disabled_reason(project) is None
         and workspace_entitlement(project).monthly_limit is not None
     )
 
@@ -364,6 +372,8 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
         with transaction.atomic():
             locked = lock_ingress_capacity(project)
             if source.provider == "shopify":
+                if not shopify_setup_available(project):
+                    raise ValidationError({"provider": "Shopify delivery is not ready for this project."})
                 _lock_shopify_credentials(
                     project, secret, origin=shopify_ingest_origin(project), exclude=source.pk,
                 )
