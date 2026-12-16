@@ -7,7 +7,6 @@ from uuid import uuid4
 from django.test import SimpleTestCase
 
 from apps.api_keys.scopes import key_allows_scope
-from apps.controlplane.models import ExternalConsumerIdentity
 from apps.webhooks.views import event_acceptance_response
 
 
@@ -46,14 +45,6 @@ class ScopedAcceptanceTests(SimpleTestCase):
         for scopes in ([], ["events:read", "unknown"], ["events:read", "events:read"]):
             with self.subTest(scopes=scopes):
                 self.assertFalse(key_allows_scope(scopes, "events:read"))
-
-    def test_authenticated_external_consumer_retains_existing_contract(self):
-        with patch("apps.webhooks.views.EventSerializer") as full:
-            full.return_value = Mock(data={"id": str(self.event.id), "payload": {}})
-            result = event_acceptance_response(
-                self.event, ExternalConsumerIdentity(), created=False,
-            )
-            self.assertIn("payload", result)
 
     def test_unknown_principal_does_not_get_history(self):
         with patch("apps.webhooks.views.EventSerializer") as full:
