@@ -11,7 +11,7 @@ import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
 import { IncomingDestinationPicker } from "@/components/incoming-destination-picker";
 import { singleDestination } from "@/lib/incoming-destination-picker";
-import { advancedRouteAvailable, parseRouteConditions, routeConditionsMatch, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
+import { advancedRouteAvailable, parseRouteConditions, referenceRoutingAvailable, routeConditionsMatch, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -162,8 +162,7 @@ export function IncomingManager({
   const ingestOrigin =
     process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN?.replace(/\/$/, "");
   const shopifyUnavailable = provider === "shopify" && !shopifyIngestOrigin;
-  const goRuleOnly =
-    provider === "shopify" || (goCustomEnabled && provider === "custom");
+  const goRuleOnly = !referenceRoutingAvailable(provider, Boolean(shopifyIngestOrigin), Boolean(goCustomEnabled));
 
   async function refreshCapacity() {
     const generation = ++capacityGeneration.current;
