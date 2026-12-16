@@ -1,3 +1,4 @@
+import "@/styles/dashboard-reference.css";
 import { redirect } from "next/navigation";
 import DashboardSandbox from "@/components/dashboard-sandbox/dashboard";
 import { sessionToken } from "@/lib/session";

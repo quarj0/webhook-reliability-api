@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import type { Project } from "@/lib/types";
 
 const sectionTitles: Record<string, string> = {
-  events: "Searchable Event Logs & Inspector",
+  events: "Delivery Inspector",
   issues: "Dead Letter Queue & Outage Recovery",
   "test-studio": "Interactive Test Webhook Studio",
   sources: "Inbound Webhook Sources",
@@ -32,19 +32,25 @@ function useWorkspaceContext(projects: Project[]) {
   return { pathname, match, project };
 }
 
-export function WorkspaceTitle({ projects }: { projects: Project[] }) {
+export function WorkspaceTitle({ projects, inventoryAvailable = true }: { projects: Project[]; inventoryAvailable?: boolean }) {
   const { pathname, match, project } = useWorkspaceContext(projects);
+  const query = useSearchParams();
+  const workspaceId = query.get("workspace");
+  const noProject = pathname === "/dashboard" && inventoryAvailable &&
+    !projects.some(item => !workspaceId || item.account_id === workspaceId);
   const title = match
     ? (match[2] ? sectionTitles[match[2]] ?? "Project" : "Delivery Overview & Telemetry")
     : pathname.includes("/workspaces/") ? "Workspace Settings"
       : pathname.startsWith("/dashboard/account") ? "Account Settings"
       : pathname.startsWith("/dashboard/security") ? "Platform Security"
       : pathname.startsWith("/dashboard/support") ? "Support & Docs"
+      : noProject && query.get("view") !== "projects" ? "Delivery Overview & Telemetry"
       : "Project Management & Provisioning";
 
   return (
     <>
       <strong className="hs-console-heading" title={title}>{title}</strong>
+      {noProject && <span className="hs-console-project-slug hs-no-project-slug">no-project</span>}
       {project && (
         <Link className="hs-console-project-slug"
           href={"/dashboard?workspace=" + encodeURIComponent(project.account_id)}

@@ -15,8 +15,12 @@ export function SandboxSupport({ supportPrompt, setSupportPrompt, supportReply, 
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!supportPrompt.trim()) return;
+                    if (!activeProject) {
+                      setSupportReply('Choose or create a Test Mode project to inspect mock deliveries.');
+                      return;
+                    }
                     setSupportReply(
-                      `Diagnostic summary for "${supportPrompt}": Project "${activeProject.name}" has 99.94% delivery health. Endpoint "Transactional Email Relay" is currently experiencing HTTP 429 rate-limit throttling with Retry-After respect enabled.`
+                      `Diagnostic summary for "${supportPrompt}": Project "${activeProject?.name ?? "No project selected"}" has 99.94% delivery health. Endpoint "Transactional Email Relay" is currently experiencing HTTP 429 rate-limit throttling with Retry-After respect enabled.`
                     );
                     setSupportPrompt('');
                   }}

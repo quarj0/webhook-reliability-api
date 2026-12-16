@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { ArrowRight, Boxes } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
+import { DashboardNoProjects } from "@/components/dashboard-reference-states";
 import { CreateWorkspace } from "@/components/create-workspace";
 import { CreateProject } from "@/components/create-project";
 import { ProjectIdentifier } from "@/components/project-identifier";
@@ -59,7 +60,7 @@ async function ProjectHealthLine({
 }
 
 export default async function DashboardPage({ searchParams }: {
-  searchParams: Promise<{ workspace?: string | string[] }>;
+  searchParams: Promise<{ workspace?: string | string[]; view?: string | string[] }>;
 }) {
   const token = await sessionToken();
   if (!token) redirect("/login");
@@ -83,7 +84,7 @@ export default async function DashboardPage({ searchParams }: {
   }
   if (unauthorized) redirect("/login");
   const needsFirstWorkspace = memberships.length === 0 && projects.length === 0;
-  const { workspace } = await searchParams;
+  const { workspace, view } = await searchParams;
   const selectedWorkspace = memberships.find(member => member.account_id === workspace) ?? (memberships.length === 1 ? memberships[0] : undefined);
   const visibleProjects = selectedWorkspace
     ? projects.filter(project => project.account_id === selectedWorkspace.account_id)
@@ -102,6 +103,18 @@ export default async function DashboardPage({ searchParams }: {
     (member) => member.can_create_project !== false &&
       parseProjectAllowance(member.project_allowance)?.remaining_project_slots !== 0,
   );
+
+  const empty = !loadError && !needsFirstWorkspace && visibleProjects.length === 0;
+  const scopedUrl = selectedWorkspace
+    ? "/dashboard?workspace=" + encodeURIComponent(selectedWorkspace.account_id) + "&"
+    : "/dashboard?";
+  if (empty && view !== "projects") {
+    return <DashboardNoProjects
+      workspaceReady
+      manageHref={scopedUrl + "view=projects"}
+      createHref={availableWorkspaces.length > 0 ? scopedUrl + "view=projects#new-project" : undefined}
+    />;
+  }
 
   return (
     <div className="hs-project-index">
@@ -158,14 +171,10 @@ export default async function DashboardPage({ searchParams }: {
           {needsFirstWorkspace ? (
             <CreateWorkspace initial />
           ) : visibleProjects.length === 0 ? (
-            <div className="workspace-card">
-              <Boxes size={25} />
-              <h3>No accessible projects yet</h3>
-              <p>
-                Create your first project below or ask a workspace administrator
-                to invite you.
-              </p>
-            </div>
+            <DashboardNoProjects
+              workspaceReady
+              createHref={availableWorkspaces.length > 0 ? "#new-project" : undefined}
+            />
           ) : (
             <div className="setup-grid">
               {visibleProjects.map((project, index) => (

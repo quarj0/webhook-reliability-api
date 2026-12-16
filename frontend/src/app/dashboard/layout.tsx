@@ -1,13 +1,13 @@
 import Link from "next/link";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, UserCog } from "lucide-react";
 import "@/styles/dashboard.css";
 import "@/styles/dashboard-reference.css";
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import { CustomerAnnouncements } from "@/components/customer-announcements";
 import { LogoutButton } from "@/components/logout-button";
+import { DashboardTopbar } from "@/components/dashboard-frame";
 import { DashboardSidebar } from "@/components/dashboard-sidebar";
 import { DashboardQuickActions, WorkspaceTitle } from "@/components/workspace-title";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -46,12 +46,6 @@ export default async function DashboardLayout({
   // read: never replace the authenticated shell with an outage page for it.
   if (projectResponse?.status === 401) redirect("/login");
   const projectsUnavailable = !projectResponse || projectResponse.status !== 200 || !Array.isArray(projectResponse.data);
-  const host = (await headers()).get("host")?.split(":")[0].toLowerCase();
-  const environment = host === "hookstride.com" || host === "www.hookstride.com"
-    ? "Production"
-    : host === "hookstride-dev.quarjoba.workers.dev" || host === "dev.hookstride.com" || host === "localhost" || host === "127.0.0.1"
-      ? "Testing"
-      : "Current deployment";
   const me = response.data;
   const projects = projectsUnavailable ? [] : projectResponse?.data ?? [];
   return (
@@ -61,7 +55,6 @@ export default async function DashboardLayout({
       </a>
       <DashboardSidebar
         email={me.email}
-        environment={environment}
         workspaceName={me.memberships?.[0]?.account_name}
         projects={projects}
         projectsUnavailable={projectsUnavailable}
@@ -69,17 +62,15 @@ export default async function DashboardLayout({
         supportStaff={Boolean(me.support_staff)}
       />
       <div className="console-content">
-        <header className="console-topbar">
-          <div className="hs-console-context">
-            <WorkspaceTitle projects={projects} />
-          </div>
-          <div className="topbar-links">
-            <DashboardQuickActions projects={projects} />
-            <ThemeToggle className="console-theme-toggle" />
-            <Link href="/docs">API docs <ExternalLink size={13} aria-hidden="true" /></Link>
-            <span className="hs-mobile-signout"><LogoutButton /></span>
-          </div>
-        </header>
+        <DashboardTopbar heading={<WorkspaceTitle projects={projects} inventoryAvailable={!projectsUnavailable} />} actions={<>
+          <DashboardQuickActions projects={projects} />
+          <Link href="/dashboard/account" className="hidden items-center gap-1.5 sm:inline-flex" aria-label="Account Settings">
+            <UserCog size={14} aria-hidden="true" /><span className="max-w-[120px] truncate">{me.email}</span>
+          </Link>
+          <ThemeToggle className="console-theme-toggle" />
+          <Link href="/docs">API docs <ExternalLink size={13} aria-hidden="true" /></Link>
+          <span className="hs-mobile-signout"><LogoutButton /></span>
+        </>} />
         <main id="main" tabIndex={-1} className="console-main">
           <CustomerAnnouncements />
           {projectsUnavailable && <ProjectInventoryUnavailable />}

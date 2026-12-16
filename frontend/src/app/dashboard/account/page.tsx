@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { DashboardUnavailableAccountControls, DashboardUnavailableSecurityControls } from "@/components/dashboard-reference-states";
 import AuthenticatorPanel from "@/components/security-panel";
 import ControlTokenPanel from "@/components/control-token-panel";
 import { TypedAccountDeletion } from "@/components/typed-account-deletion";
@@ -36,7 +37,7 @@ export default async function AccountSettingsPage({ searchParams }: { searchPara
       <nav className="workspace-actions" aria-label="Account settings tabs">
         {tabs.map(item => <Link key={item.id} aria-current={active === item.id ? "page" : undefined} className="workspace-button workspace-button-alt" href={"/dashboard/account?tab=" + item.id + (project ? "&project=" + encodeURIComponent(project) : "")}>{item.label}</Link>)}
       </nav>
-      {active === "security" ? <AuthenticatorPanel /> : active === "tokens" ? <ControlTokenPanel /> : <>
+      {active === "security" ? <><AuthenticatorPanel /><DashboardUnavailableSecurityControls /></> : active === "tokens" ? <ControlTokenPanel /> : <>
       <section className="workspace-card" aria-labelledby="account-profile">
         <h2 id="account-profile">Profile and access</h2>
         {profile?.data?.email && (
@@ -46,6 +47,7 @@ export default async function AccountSettingsPage({ searchParams }: { searchPara
         )}
 
       </section>
+      <DashboardUnavailableAccountControls />
       <section className="workspace-card" aria-labelledby="delete-account">
         <h2 id="delete-account">Delete account</h2>
         {scope ? (

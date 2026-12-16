@@ -352,6 +352,7 @@ export const TRAFFIC_WINDOWS = {
   ],
 };
 
+export const FLEX_PRESET_AMOUNTS = [25000, 50000, 100000, 250000];
 export const PLAN_TIERS = [
   {
     id: 'free',

@@ -27,7 +27,7 @@ test("Project alert navigation remains owner-only, and notifications use the sha
   const page = readFileSync(new URL("../../src/app/dashboard/projects/[projectId]/alerts/page.tsx", import.meta.url), "utf8");
   const css = readFileSync(new URL("../../src/styles/console.css", import.meta.url), "utf8");
   assert.match(sidebar,
-    /label: "Operations & Support", items: \[[\s\S]*?\.\.\.\(role === "owner" \? \[\s*\{ label: "Alerts", icon: <Bell \/>, href: route\("\/alerts"\) \},?\s*\] : \[\]\)/,
+    /label: "Operations & Support", items: \[[\s\S]*?\.\.\.\(role === "owner" \? \[\s*\{ label: "Alerts & Issues", icon: <Bell \/>, href: route\("\/alerts"\) \},?\s*\] : \[\]\)/,
   );
   assert.match(page, /className="workspace-panels">\s*\{active === "settings" && <FailureAlertSettings[\s\S]*?recoveryKind=\{recovery\.kind\}/);
   assert.match(page, /if \(project\.role !== "owner"\)/);

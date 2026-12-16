@@ -1,6 +1,8 @@
 import { Send } from "lucide-react";
 
 export function SandboxTestStudio({ endpoints, testDestId, setTestDestId, testSource, setTestSource, testEventType, setTestEventType, testSimulateStatus, setTestSimulateStatus, testPayloadJson, setTestPayloadJson, handleDispatchTestWebhook }) {
+  const hasDestination = endpoints.length > 0;
+  const destinationId = endpoints.find((endpoint) => endpoint.id === testDestId)?.id ?? endpoints[0]?.id ?? "";
   return (
             <form
               onSubmit={handleDispatchTestWebhook}
@@ -10,18 +12,25 @@ export function SandboxTestStudio({ endpoints, testDestId, setTestDestId, testSo
                 <h2 className="text-sm font-semibold text-zinc-100">Delivery Parameters</h2>
 
                 <div>
-                  <label className="text-zinc-400 block mb-1">Target Destination</label>
+                  <label htmlFor="hs-sandbox-test-destination" className="text-zinc-400 block mb-1">Target Destination</label>
                   <select
-                    value={testDestId}
+                    id="hs-sandbox-test-destination"
+                    value={destinationId}
+                    disabled={!hasDestination}
+                    aria-describedby={hasDestination ? undefined : "hs-sandbox-test-destination-empty"}
                     onChange={(e) => setTestDestId(e.target.value)}
                     className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
                   >
+                    {!hasDestination && <option value="">No destinations</option>}
                     {endpoints.map((ep) => (
                       <option key={ep.id} value={ep.id}>
                         {ep.name}
                       </option>
                     ))}
                   </select>
+                  {!hasDestination && <p id="hs-sandbox-test-destination-empty" className="mt-2 text-zinc-400">
+                    Add a destination in Test Mode before dispatching.
+                  </p>}
                 </div>
 
                 <div>
@@ -64,7 +73,8 @@ export function SandboxTestStudio({ endpoints, testDestId, setTestDestId, testSo
 
                 <button
                   type="submit"
-                  className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 font-medium text-white flex items-center justify-center gap-1.5 cursor-pointer"
+                  disabled={!hasDestination}
+                  className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 font-medium text-white flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Send className="w-3.5 h-3.5" />
                   Dispatch Signed Test Event

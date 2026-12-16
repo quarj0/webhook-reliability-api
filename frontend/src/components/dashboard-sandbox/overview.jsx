@@ -1,3 +1,4 @@
+import { DashboardMetrics, DashboardMonitoring } from "../dashboard-frame";
 import { Copy, Check, Plus, ArrowUpRight, ArrowDownRight } from "lucide-react";
 import { StatusPill } from "./primitives";
 
@@ -18,26 +19,27 @@ export function DeliveryOverviewSection({
   onSelectEvent,
   onNavigate,
   isSandboxEnv,
+  hasSampleTelemetry,
 }) {
   const kpis = [
     {
       label: 'Total Accepted (24h)',
-      value: isSandboxEnv ? '14,820' : '184,200',
-      delta: '+12.4%',
+      value: hasSampleTelemetry ? '14,820' : events.length.toLocaleString(),
+      delta: hasSampleTelemetry ? '+12.4%' : 'No traffic',
       positive: true,
       sub: 'Transactional durable intake',
     },
     {
       label: 'Delivery Success Rate',
-      value: '99.94%',
-      delta: '+0.06%',
+      value: hasSampleTelemetry ? '99.94%' : '—',
+      delta: hasSampleTelemetry ? '+0.06%' : '—',
       positive: true,
       sub: '2xx acknowledged on 1st attempt',
     },
     {
       label: 'End-to-End Latency (p95)',
-      value: '142ms',
-      delta: '-18ms',
+      value: hasSampleTelemetry ? '142ms' : '—',
+      delta: hasSampleTelemetry ? '-18ms' : '—',
       positive: true,
       sub: 'Intake to receiver response',
     },
@@ -62,13 +64,13 @@ export function DeliveryOverviewSection({
       )}
 
       {/* 4 KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <DashboardMetrics>
         {kpis.map((kpi) => (
           <div
             key={kpi.label}
-            className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-2"
+            className="space-y-2"
           >
-            <div className="flex items-center justify-between text-xs text-zinc-400">
+            <dt className="flex items-center justify-between gap-2 text-xs">
               <span>{kpi.label}</span>
               <span
                 className={`inline-flex items-center gap-0.5 font-mono text-[11px] ${
@@ -82,18 +84,16 @@ export function DeliveryOverviewSection({
                 )}
                 {kpi.delta}
               </span>
-            </div>
-            <div className="text-2xl font-bold font-mono tracking-tight text-zinc-100">
-              {kpi.value}
-            </div>
-            <p className="text-[11px] text-zinc-500">{kpi.sub}</p>
+            </dt>
+            <dd>{kpi.value}</dd>
+            <dd><small>{kpi.sub}</small></dd>
           </div>
         ))}
-      </div>
+      </DashboardMetrics>
 
       {/* Traffic & Outcome Stacked Bar Chart + Live Stream */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 p-5 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-col justify-between space-y-5">
+      <DashboardMonitoring>
+        <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-col justify-between space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-semibold text-zinc-100">
@@ -223,6 +223,10 @@ export function DeliveryOverviewSection({
             ))}
           </div>
 
+          {events.length === 0 && <div className="rounded-lg border border-dashed border-zinc-800 bg-[#09090b] px-4 py-10 text-center">
+            <p className="text-xs font-medium text-zinc-300">No events received yet</p>
+            <p className="mt-1.5 text-[11px] text-zinc-500">Register a destination to start testing webhook delivery.</p>
+          </div>}
           <button
             type="button"
             onClick={() => onNavigate('test-studio')}
@@ -231,7 +235,7 @@ export function DeliveryOverviewSection({
             Dispatch Synthetic Event
           </button>
         </div>
-      </div>
+      </DashboardMonitoring>
 
       {/* Configured Destination Endpoints Table */}
       <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
@@ -306,6 +310,9 @@ export function DeliveryOverviewSection({
                   </td>
                 </tr>
               ))}
+              {endpoints.length === 0 && <tr>
+                <td colSpan={5} className="py-10 text-center text-zinc-500">No destination endpoints registered in this environment yet.</td>
+              </tr>}
             </tbody>
           </table>
         </div>

@@ -204,7 +204,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     projectNavigation.getByRole("link", { name: /Destinations/ }),
   ).toBeVisible();
   await expect(
-    projectNavigation.getByRole("link", { name: "Connections", exact: true }),
+    projectNavigation.getByRole("link", { name: "Routing & Transforms", exact: true }),
   ).toHaveAttribute("href", "/dashboard/projects/" + projectId + "/connections");
   await expect(projectNavigation.getByRole("group", { name: "Observability & Delivery", exact: true })).toBeVisible();
   expect(
@@ -258,7 +258,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await menu.click();
   await expect(menu).toHaveAttribute("aria-expanded", "true");
   await expect(projectNavigation.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
-  await expect(projectNavigation.getByRole("link", { name: "Billing" })).toBeVisible();
+  await expect(projectNavigation.getByRole("link", { name: "Billing & Quota" })).toBeVisible();
   await menu.click();
   await expect(projectNavigation).toBeHidden();
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -297,7 +297,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toHaveAttribute("aria-current", "page");
   await page.goto(deliveryLogs + "?q=history-outage-fixture&page_size=10");
   await expect(
-    page.getByRole("heading", { name: "Delivery inspector", exact: true }),
+    page.getByRole("heading", { name: "Delivery Inspector", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("combobox", { name: "Filter deliveries" }),
@@ -320,7 +320,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
 
   await page.goto(deliveryLogs);
   await expect(
-    page.getByRole("heading", { name: "Delivery inspector", exact: true }),
+    page.getByRole("heading", { name: "Delivery Inspector", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("No deliveries yet. Send a test event to see it here."),
@@ -765,7 +765,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.reload();
   await expect(secondRow).toHaveCount(0);
 
-  await projectNavigation.getByRole("link", { name: "Sources", exact: true }).click();
+  await projectNavigation.getByRole("link", { name: "Inbound Sources", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Sources", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Manage sources", exact: true }).click();
   const providerCards = page.getByRole("group", { name: "Provider" });
@@ -935,14 +935,14 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
 
-  await projectNavigation.getByRole("link", { name: "Connections", exact: true }).click();
+  await projectNavigation.getByRole("link", { name: "Routing & Transforms", exact: true }).click();
   const connectionRows = page.getByRole("region", { name: "Source to destination routes" });
   await expect(connectionRows.getByRole("link", { name: "CI inbound", exact: true })).toBeVisible();
   await connectionRows.getByRole("link", { name: "CI inbound", exact: true }).click();
   await expect(page.getByRole("heading", { name: "CI inbound", exact: true })).toBeVisible();
   await expect(page.getByLabel("Incoming webhook URL"))
     .toContainText("/ingest/v1/" + createdSource.id + "/");
-  await projectNavigation.getByRole("link", { name: "Issues", exact: true }).click();
+  await projectNavigation.getByRole("link", { name: "DLQ & Recovery", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Period" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Search failures" })).toBeVisible();
@@ -988,7 +988,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(createKeyDialog.getByLabel("Key name")).toBeVisible();
   await createKeyDialog.getByRole("button", { name: "Cancel" }).click();
 
-  await page.getByRole("link", { name: "Billing", exact: true }).click();
+  await page.getByRole("link", { name: "Billing & Quota", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Billing", exact: true, level: 1 }),
   ).toBeVisible();
