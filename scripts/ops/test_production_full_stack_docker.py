@@ -5,7 +5,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from production_full_stack_docker import MANAGED, DockerEngine, clone_request, verify_peer
+from production_full_stack_docker import (
+    MANAGED,
+    DockerEngine,
+    clone_request,
+    ingress_name,
+    ingress_request,
+    verify_ingress_peer,
+    verify_peer,
+)
 
 OLD, NEW = "a" * 64, "b" * 64
 IMAGE = "sha256:" + "c" * 64
@@ -67,6 +75,45 @@ class CloneTests(unittest.TestCase):
         self.old["HostConfig"]["NetworkMode"] = "host"
         with self.assertRaises(ValueError):
             clone_request(self.old, IMAGE, REV)
+
+
+class IngressPeerTests(unittest.TestCase):
+    def setUp(self):
+        self.old = fixture()
+        self.old["Config"]["Labels"].update({
+            "com.docker.compose.project": "hookstride-go-production",
+            "com.docker.compose.service": "go-api",
+        })
+        self.old["NetworkSettings"]["Networks"]["isolated"]["IPAMConfig"] = None
+        self.payload = ingress_request(self.old, IMAGE, REV, "go-api")
+        self.new = copy.deepcopy(self.old)
+        self.new.update(Id=NEW, Image=IMAGE, Name="/" + ingress_name("go-api", REV))
+        self.new["Config"].update(Image=IMAGE, Labels=self.payload["Labels"])
+        self.new["HostConfig"] = self.payload["HostConfig"]
+        self.new["NetworkSettings"]["Networks"] = self.payload["NetworkingConfig"]["EndpointsConfig"]
+
+    def test_ingress_aliases_are_unique_and_not_shared_with_old(self):
+        verify_ingress_peer(self.old, self.new, IMAGE, REV, "go-api")
+        for endpoint in self.new["NetworkSettings"]["Networks"].values():
+            self.assertEqual(endpoint["Aliases"], [ingress_name("go-api", REV)])
+        self.assertEqual(self.old["NetworkSettings"]["Networks"]["isolated"]["Aliases"], ["worker"])
+
+    def test_fixed_ip_and_shared_alias_refused(self):
+        self.new["NetworkSettings"]["Networks"]["isolated"]["Aliases"].append("worker")
+        with self.assertRaises(ValueError):
+            verify_ingress_peer(self.old, self.new, IMAGE, REV, "go-api")
+        self.old["NetworkSettings"]["Networks"]["isolated"]["IPAMConfig"] = {
+            "IPv4Address": "10.240.242.2",
+        }
+        with self.assertRaises(ValueError):
+            ingress_request(self.old, IMAGE, REV, "go-api")
+
+    def test_wrong_project_and_worker_cannot_use_ingress_staging(self):
+        with self.assertRaises(ValueError):
+            ingress_request(self.old, IMAGE, REV, "go-worker")
+        self.old["Config"]["Labels"]["com.docker.compose.project"] = "fixture"
+        with self.assertRaises(ValueError):
+            ingress_request(self.old, IMAGE, REV, "go-api")
 
 
 class ShutdownReadinessTests(unittest.TestCase):
