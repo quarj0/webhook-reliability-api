@@ -1,0 +1,105 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The loopback-only fixture is disposable; never open the deployment fence.
+func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	tenant := seedTenant(t, ctx, pool, 100)
+	other := seedTenant(t, ctx, pool, 100)
+	if _, err := pool.Exec(ctx, `
+		ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT go_api_key_legacy_scope_only
+	`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(cleanup, `
+			DELETE FROM hookstride_data.api_keys WHERE scopes IS NOT NULL;
+			ALTER TABLE hookstride_data.api_keys ADD CONSTRAINT go_api_key_legacy_scope_only
+			CHECK (scopes IS NULL)
+		`); err != nil {
+			t.Errorf("restore disposable key fence: %v", err)
+		}
+	})
+	issue := func(scope string) string {
+		t.Helper()
+		token := "whrk_fixture_" + tenant.project + "_" + scope
+		digest := sha256.Sum256([]byte(token))
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO hookstride_data.api_keys(digest, project_id, scopes)
+			VALUES ($1, $2::uuid, $3::text[])
+		`, digest[:], tenant.project, []string{scope}); err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	writer, reader, replayer, metrics := issue("events:write"), issue("events:read"),
+		issue("events:replay"), issue("metrics:read")
+	store := postgresStore{db: pool}
+	first := api{writes: newGroupedIntake(store), reads: store, publicV2API: true}.routes()
+	second := api{writes: newGroupedIntake(store), reads: store, publicV2API: true}.routes()
+	request := func(handler http.Handler, method, path, token, idem, body string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/v2/"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Idempotency-Key", idem)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("%s %s status=%d want=%d: %s", method, path, res.Code, want, res.Body)
+		}
+		return res.Body.Bytes()
+	}
+	payload := fmt.Sprintf(`{"endpoint":%q,"event_type":"scope.test","payload":{"private":"fixture-marker"}}`, tenant.endpoints[0])
+	created := request(first, "POST", "events/", writer, "one", payload, 201)
+	var result struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created, &result); err != nil || result.ID == "" {
+		t.Fatalf("invalid acceptance: %v", err)
+	}
+	duplicate := request(second, "POST", "events/", writer, "one", payload, 200)
+	var receipt struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(duplicate, &receipt); err != nil || receipt.ID != result.ID ||
+		strings.Contains(string(duplicate), "fixture-marker") {
+		t.Fatalf("duplicate must preserve ID without history disclosure: %s", duplicate)
+	}
+	path := "events/" + result.ID + "/"
+	request(first, "GET", path, writer, "", "", 404)
+	request(second, "GET", "events/", writer, "", "", 401)
+	request(first, "GET", path, reader, "", "", 200)
+	request(second, "GET", path, other.key, "", "", 404)
+	request(first, "POST", "events/", reader, "denied", payload, 401)
+	request(second, "POST", path+"replay/", writer, "denied", "", 401)
+	request(first, "GET", "stats/", reader, "", "", 401)
+	request(second, "GET", "stats/", metrics, "", "", 200)
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.events SET status='failed' WHERE id=$1::uuid", result.ID); err != nil {
+		t.Fatal(err)
+	}
+	replayed := request(first, "POST", path+"replay/", replayer, "replay", "", 201)
+	if strings.Contains(string(replayed), "fixture-marker") {
+		t.Fatal("replay-only key received original payload")
+	}
+	request(second, "POST", path+"replay/", replayer, "replay", "", 200)
+	digest := sha256.Sum256([]byte(writer))
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.api_keys SET revoked_at=now() WHERE digest=$1", digest[:]); err != nil {
+		t.Fatal(err)
+	}
+	request(first, "POST", "events/", writer, "one", payload, 401)
+	request(second, "POST", "events/", writer, "two", payload, 401)
+}

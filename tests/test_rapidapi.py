@@ -108,6 +108,22 @@ class RapidAPIIngressTests(APITestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(Event.objects.count(), 1)
         delay.assert_called_once_with(response.data["id"])
+        duplicate = self.client.post(
+            "/rapidapi/v1/events/",
+            {
+                "endpoint": str(endpoint.id),
+                "event_type": "payment.completed",
+                "payload": {"payment_id": "pay_rapid"},
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="rapid-1",
+            **self.headers(),
+        )
+        self.assertEqual(duplicate.status_code, 200, duplicate.data)
+        self.assertEqual(duplicate.data["id"], response.data["id"])
+        self.assertEqual(duplicate.data["payload"], {"payment_id": "pay_rapid"})
+        self.assertEqual(Event.objects.count(), 1)
+        delay.assert_called_once_with(response.data["id"])
 
     def test_rapidapi_consumers_are_project_isolated(self):
         first = self.client.get("/rapidapi/v1/project/", **self.headers(user="alice"))

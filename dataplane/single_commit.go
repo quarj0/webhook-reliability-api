@@ -57,6 +57,23 @@ func (s postgresStore) singleResult(ctx context.Context, key [32]byte, input acc
 		if input.Key == "" {
 			return nil, false, errDestination
 		}
+		// Reauthorize after the single statement committed, before reading the receipt.
+		var canRead bool
+		err := s.db.QueryRow(ctx, `
+			SELECT hookstride_data.key_scope_allowed(k.scopes, 'events:read')
+			FROM hookstride_data.api_keys k
+			JOIN hookstride_data.projects p ON p.id=k.project_id
+			WHERE k.digest=$1 AND p.id=$2::uuid AND p.active AND k.revoked_at IS NULL
+			  AND hookstride_data.key_scope_allowed(k.scopes, 'events:write')
+			  AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
+			  AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
+		`, key[:], *r.project).Scan(&canRead)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, errAuthorization
+		}
+		if err != nil {
+			return nil, false, err
+		}
 		prior, err := readReceipt(ctx, s.db, *r.project, input)
 		if errors.Is(err, pgx.ErrNoRows) && !r.destination {
 			return nil, false, errDestination
@@ -64,9 +81,11 @@ func (s postgresStore) singleResult(ctx context.Context, key [32]byte, input acc
 		if err != nil {
 			return nil, false, err
 		}
-		prior[0].detail, err = queryEventDetail(ctx, s.db, key, prior[0].ID)
-		if err != nil && !errors.Is(err, errNotFound) {
-			return nil, false, err
+		if canRead {
+			prior[0].detail, err = queryEventDetail(ctx, s.db, key, prior[0].ID)
+			if err != nil && !errors.Is(err, errNotFound) {
+				return nil, false, err
+			}
 		}
 		return prior, true, nil
 	}
