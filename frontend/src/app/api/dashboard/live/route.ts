@@ -807,9 +807,9 @@ function validTeamMember(v:unknown):v is Row & {id:string;email:string;role:stri
 function validTeamInvitation(v:unknown):v is Row & {id:string;email:string;role:string;expires_at:string} {
   return record(v)&&typeof v.id==="string"&&uuid.test(v.id)&&typeof v.email==="string"&&workspaceRole(v.role)&&typeof v.expires_at==="string";
 }
-function validWorkspaceTeam(v:unknown,id:string):v is Row & {members:ReturnType<typeof teamMembers>;invitations:ReturnType<typeof teamInvitations>;role:string;can_invite:boolean}{
+function validWorkspaceTeam(v:unknown,id:string):v is Row & {members:ReturnType<typeof teamMembers>;invitations:ReturnType<typeof teamInvitations>;role:string;can_invite?:boolean}{
   return record(v)&&record(v.account)&&v.account.id===id&&workspaceRole(v.role)&&
-    typeof v.can_invite==="boolean"&&Array.isArray(v.members)&&v.members.every(validTeamMember)&&
+    (v.can_invite===undefined||typeof v.can_invite==="boolean")&&Array.isArray(v.members)&&v.members.every(validTeamMember)&&
     Array.isArray(v.invitations)&&v.invitations.every(validTeamInvitation);
 }
 function teamMembers(){return [] as (Row & {id:string;email:string;role:string;user_id:string})[];}
@@ -820,18 +820,21 @@ async function workspaceAccess(token:string,accountId:string){
   if(!record(profile.data)||!record(profile.data.user)||!Array.isArray(profile.data.memberships))return {error:failure(502)};
   const member=profile.data.memberships.find(m=>record(m)&&m.account_id===accountId);
   if(!record(member)||!workspaceRole(member.role))return {error:failure(404)};
-  return {root:"/control/v2/workspaces/"+accountId+"/",role:member.role,userId:String(profile.data.user.id)};
+  return {root:"/control/v2/workspaces/"+accountId+"/",role:member.role,userId:String(profile.data.user.id),name:typeof member.account_name==="string"?member.account_name:null};
 }
 async function workspaceInventory(token:string,accountId:string){
   const access=await workspaceAccess(token,accountId);
   if(access.error)return access.error;
   const root=access.root!;
   const settings=await read(token,root);
-  if(settings.status!==200)return failure(settings.status);
-  if(!validWorkspaceDetails(settings.data,accountId)||settings.data.role!==access.role)return failure(502);
+  const legacy=settings.status===404||settings.status===405;
+  if(!legacy&&settings.status!==200)return failure(settings.status);
+  if(!legacy&&(!validWorkspaceDetails(settings.data,accountId)||settings.data.role!==access.role))return failure(502);
+  const details=legacy?{id:accountId,name:access.name,role:access.role,project_allowance:null}:settings.data as Row;
+  if(typeof details.name!=="string")return failure(502);
   const admin=["owner","admin"].includes(access.role!);
-  const [rename,removeWorkspace]=await Promise.all([access.role==="owner"&&supportsMethod(token,root,"PATCH"),access.role==="owner"&&supportsMethod(token,root,"DELETE")]);
-  const workspace={id:settings.data.id,name:settings.data.name,role:settings.data.role,project_allowance:settings.data.project_allowance};
+  const [rename,removeWorkspace]=await Promise.all([!legacy&&access.role==="owner"&&supportsMethod(token,root,"PATCH"),!legacy&&access.role==="owner"&&supportsMethod(token,root,"DELETE")]);
+  const workspace={id:details.id,name:details.name,role:details.role,project_allowance:details.project_allowance};
   if(!admin)return reply({workspace,team:null,teamStatus:"restricted",capabilities:{rename:!!rename,removeWorkspace:!!removeWorkspace}});
   const result=await read(token,root+"team/");
   if(result.status!==200)return reply({workspace,team:null,teamStatus:"unavailable",capabilities:{rename:!!rename,removeWorkspace:!!removeWorkspace}});
@@ -840,12 +843,12 @@ async function workspaceInventory(token:string,accountId:string){
   const target=team.members.find(m=>m.role!=="owner"&&m.user_id!==access.userId&&(access.role==="owner"||m.role!=="admin"));
   const invitation=team.invitations.find(i=>access.role==="owner"||i.role!=="admin");
   const [invite,manageMember,resend,revoke,transfer]=await Promise.all([
-    team.can_invite&&supportsMethod(token,root+"team/","POST"),
+    team.can_invite===true&&supportsMethod(token,root+"team/","POST"),
     !!target&&supportsMethod(token,root+"members/"+target.id+"/","POST"),
-    team.can_invite&&!!invitation&&supportsMethod(token,root+"invitations/"+invitation.id+"/resend/","POST"),
+    team.can_invite===true&&!!invitation&&supportsMethod(token,root+"invitations/"+invitation.id+"/resend/","POST"),
     !!invitation&&supportsMethod(token,root+"invitations/"+invitation.id+"/revoke/","POST"),
     access.role==="owner"&&!!target&&supportsMethod(token,root+"owner/transfer/","POST")]);
-  return reply({workspace,teamStatus:"available",team:{can_invite:team.can_invite,
+  return reply({workspace,teamStatus:"available",team:{can_invite:team.can_invite===true,
     members:team.members.map(m=>({id:m.id,email:m.email,role:m.role,is_self:m.user_id===access.userId})),
     invitations:team.invitations.map(i=>({id:i.id,email:i.email,role:i.role,expires_at:i.expires_at}))},
     capabilities:{rename:!!rename,removeWorkspace:!!removeWorkspace,transfer:!!transfer,invite:!!invite,manageMember:!!manageMember,resend:!!resend,revoke:!!revoke}});
@@ -886,7 +889,7 @@ async function workspaceMutation(token:string,body:Row){
     if(result.status!==200)return failure(result.status);
     const team=result.data;
     if(!validWorkspaceTeam(team,id)||team.role!==access.role)return failure(502);
-    if((action==="invite"||action==="resend")&&!team.can_invite)return failure(403);
+    if((action==="invite"||action==="resend")&&team.can_invite!==true)return failure(403);
     if(body.role==="admin"&&!owner)return failure(403);
     if(action==="invite"){path=root+"team/";payload={email:body.email,role:body.role};}
     else if(action==="transfer"){
