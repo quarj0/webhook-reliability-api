@@ -154,21 +154,16 @@ def reconcile_preference(preference):
 
 @shared_task(ignore_result=True)
 def reconcile_recovery_alerts():
-    if not settings.GO_RECOVERY_ALERTS_ENABLED or not settings.GO_DASHBOARD_PROJECT_ID:
+    if not settings.GO_RECOVERY_ALERTS_ENABLED:
         return
-    try:
-        project_id = uuid.UUID(settings.GO_DASHBOARD_PROJECT_ID)
-    except ValueError:
-        return
-    pref = RecoveryAlertPreference.objects.select_related("owner", "project__account").filter(
-        project_id=project_id, enabled=True,
-    ).first()
-    if pref is None:
-        return
-    try:
-        reconcile_preference(pref)
-    except (go_history.GoHistoryUnavailable, httpx.HTTPError):
-        logger.warning("Private recovery notification feed unavailable")
+    preferences = RecoveryAlertPreference.objects.select_related("owner", "project__account").filter(
+        enabled=True, project__is_active=True, project__account__is_active=True,
+    )
+    for pref in preferences.iterator(chunk_size=100):
+        try:
+            reconcile_preference(pref)
+        except (go_history.GoHistoryUnavailable, httpx.HTTPError):
+            logger.warning("Private recovery notification feed unavailable")
 
 
 def safe_recovery_message(notice):
@@ -243,12 +238,17 @@ def _legacy_go_send_authorized(notice, preference, now):
 
 @shared_task(ignore_result=True)
 def deliver_recovery_alerts():
-    if not settings.GO_RECOVERY_ALERTS_ENABLED or not settings.GO_DASHBOARD_PROJECT_ID:
+    if not settings.GO_RECOVERY_ALERTS_ENABLED:
         return
-    try:
-        project_id = uuid.UUID(settings.GO_DASHBOARD_PROJECT_ID)
-    except ValueError:
-        return
+    projects = RecoveryAlertPreference.objects.filter(
+        enabled=True, project__is_active=True, project__account__is_active=True,
+    ).select_related("project")
+    for preference in projects.iterator(chunk_size=100):
+        if go_history.uses_go_history(preference.project):
+            _deliver_project_recovery_alerts(preference.project_id)
+
+
+def _deliver_project_recovery_alerts(project_id):
     dispatch_due(recovery_project_id=project_id)
     now = timezone.now()
     due = Q(status=Status.PENDING) & (Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
@@ -393,18 +393,13 @@ def reconcile_terminal_preference(preference):
 
 @shared_task(ignore_result=True)
 def reconcile_go_terminal_failures():
-    if not settings.GO_TERMINAL_ALERTS_ENABLED or not settings.GO_DASHBOARD_PROJECT_ID:
+    if not settings.GO_TERMINAL_ALERTS_ENABLED:
         return
-    try:
-        project_id = uuid.UUID(settings.GO_DASHBOARD_PROJECT_ID)
-    except ValueError:
-        return
-    preference = FailureAlertPreference.objects.select_related("owner", "project__account").filter(
-        project_id=project_id, enabled=True,
-    ).first()
-    if preference is None:
-        return
-    try:
-        reconcile_terminal_preference(preference)
-    except (go_history.GoHistoryUnavailable, httpx.HTTPError):
-        logger.warning("Private terminal failure notification feed unavailable")
+    preferences = FailureAlertPreference.objects.select_related("owner", "project__account").filter(
+        enabled=True, project__is_active=True, project__account__is_active=True,
+    )
+    for preference in preferences.iterator(chunk_size=100):
+        try:
+            reconcile_terminal_preference(preference)
+        except (go_history.GoHistoryUnavailable, httpx.HTTPError):
+            logger.warning("Private terminal failure notification feed unavailable")
