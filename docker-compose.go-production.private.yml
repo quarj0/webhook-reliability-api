@@ -97,9 +97,7 @@ services:
         condition: service_healthy
 
   egress-proxy:
-    build:
-      context: .
-      dockerfile: deploy/egress/Dockerfile.go-production
+    image: ${HOOKSTRIDE_PRODUCTION_GO_EGRESS_IMAGE:?Verified Go egress image digest required}
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     networks:
