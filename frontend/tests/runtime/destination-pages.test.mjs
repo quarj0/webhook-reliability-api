@@ -41,7 +41,7 @@ test("creation and editing cannot strand an evicted destination row", () => {
   assert.match(manager, /interactionLocked=\{navigationLocked \|\| createUnconfirmed\}/);
   assert.match(manager, /navigationLocked = workflowLocked \|\| anyPending \|\| hasDrafts/);
   assert.match(manager, /workflowLocked = creating \|\| Boolean\(secret \|\| testing \|\| configuring\)/);
-  assert.match(manager, /if \(createPending\.current \|\| pendingRows\.current\.size \|\| navigationLocked\) return false/);
+  assert.match(manager, /if \(createPending\.current \|\| pendingRows\.current\.size \|\| navigationLocked \|\| createUnconfirmed\) return false/);
   assert.match(manager, /pendingRows\.current\.has\(id\)/);
   assert.match(manager, /onCreated=\{\(destination, signingSecret, contractReady\) => \{[\s\S]*?setDrafts\(\{\}\);[\s\S]*?setConfiguring\(destination\)/);
   assert.match(form, /busy \|\| interactionLocked \|\|/);
