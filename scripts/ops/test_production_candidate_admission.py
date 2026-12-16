@@ -25,8 +25,8 @@ from production_candidate_admission import (
     admit_r2_candidate,
     select_receipt_transport,
 )
-from production_receipt_r2 import BUCKET, ReleaseBucket
-from verify_production_candidate import GitHub, verified_candidate
+from production_receipt_r2 import BUCKET, ReleaseBucket, object_key
+from verify_production_candidate import GitHub, verified_candidate, verified_go_candidate
 
 REVISION = "a" * 40
 IMAGE = "ghcr.io/quarj0/hookstride-production-django@sha256:" + "b" * 64
@@ -389,3 +389,53 @@ class GoReceiptTests(unittest.TestCase):
             self.admit(data, checksum * 2)
         with self.assertRaises(ValueError):
             self.admit(data, checksum.replace(GO_HASH_MARKER, RECEIPT_HASH_MARKER))
+
+
+    def test_go_bucket_key_is_independent_of_legacy_receipt(self):
+        legacy = object_key(REVISION, 123, 2)
+        go_key = object_key(REVISION, 123, 2, kind="go")
+        self.assertTrue(legacy.endswith("/candidate.json"))
+        self.assertEqual(go_key, legacy.removesuffix("candidate.json") + "go-images.json")
+        with self.assertRaises(ValueError):
+            object_key(REVISION, 123, 2, kind="../candidate")
+
+    def test_go_host_verifier_rechecks_main_and_uses_only_go_receipt(self):
+        owner = self
+        data = json.dumps(self.receipt).encode()
+
+        class Client:
+            revision = REVISION
+
+            def metadata(self, path):
+                if path == "/git/ref/heads/main":
+                    return {"ref": "refs/heads/main", "object": {
+                        "type": "commit", "sha": self.revision,
+                    }}
+                if path == "/actions/runs/123":
+                    return owner.run
+                if path == "/actions/runs/123/attempts/2/jobs?per_page=100":
+                    return {"total_count": 1, "jobs": owner.jobs}
+                raise AssertionError(path)
+
+            def job_log(self, job_id):
+                owner.assertEqual(job_id, 42)
+                return GO_HASH_MARKER + hashlib.sha256(data).hexdigest().encode() + b"\n"
+
+        class Bucket:
+            def read(self, revision, run_id, attempt, *, kind):
+                owner.assertEqual((revision, run_id, attempt, kind), (REVISION, 123, 2, "go"))
+                return data
+
+        client = Client()
+        self.assertEqual(
+            verified_go_candidate(client, 123, Bucket())["images"], self.receipt["images"],
+        )
+        original = client.job_log
+
+        def moved(job_id):
+            client.revision = "c" * 40
+            return original(job_id)
+
+        client.job_log = moved
+        with self.assertRaisesRegex(ValueError, "Main moved"):
+            verified_go_candidate(client, 123, Bucket())
