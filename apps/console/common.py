@@ -148,9 +148,13 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
     )
     go_origin = shopify_ingest_origin(project) if sources else ""
     for source in sources:
-        origin = go_origin if source.uses_go else base_url
-        version = "v1" if origin.endswith("/go") else "v2"
-        source.ingest_url = f"{origin}/ingest/{version}/{source.id}/" if origin else ""
+        # Django no longer executes webhook ingress. Never advertise a v2 URL
+        # unless this exact source is confirmed Go-managed and has a ready origin.
+        source.ingest_url = (
+            f"{go_origin}/ingest/v2/{source.id}/"
+            if source.uses_go and go_origin
+            else ""
+        )
     rules = (
         list(
             EventRoute.objects.select_related("source", "endpoint")
