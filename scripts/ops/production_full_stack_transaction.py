@@ -11,10 +11,15 @@ import stat
 import tempfile
 from pathlib import Path
 
-from production_candidate_admission import IMAGE
+from production_candidate_admission import GO_IMAGES, IMAGE
 
 ROLES = ("worker", "delivery-recovery", "beat")
 STOP_ORDER = tuple(reversed(ROLES))
+# Version 2 applies to an already commissioned fleet, not the initial ownership handoff.
+# Dependencies start before their consumers; shutdown runs in reverse.
+RUNTIME_ROLES = ("go-database-gateway", "go-egress-proxy", "go-api",
+                 "go-destination-probe", "go-worker", *ROLES)
+RUNTIME_FIELDS = {"schema_version", "images"}
 SHA = re.compile(r"[a-f0-9]{40}")
 CONTAINER = re.compile(r"[a-f0-9]{64}")
 MAX_BYTES = 8192
@@ -31,13 +36,26 @@ def unique(pairs):
     return value
 
 
+def plan_roles(plan):
+    return RUNTIME_ROLES if plan.get("schema_version") == 2 else ROLES
+
+
 def validate(plan):
-    require(
-        isinstance(plan, dict) and set(plan) == {
-            "revision", "image", "run_id", "run_attempt", "old_revision",
-            "old_slot", "new_slot", "old", "new", "gateway",
-        }, "Invalid full-stack plan fields",
-    )
+    require(isinstance(plan, dict), "Invalid full-stack plan")
+    base_fields = {
+        "revision", "image", "run_id", "run_attempt", "old_revision",
+        "old_slot", "new_slot", "old", "new", "gateway",
+    }
+    require(set(plan) in (base_fields, base_fields | RUNTIME_FIELDS),
+            "Invalid full-stack plan fields")
+    if set(plan) != base_fields:
+        require(type(plan["schema_version"]) is int and plan["schema_version"] == 2,
+                "Unsupported runtime journal version")
+        images = plan["images"]
+        require(isinstance(images, dict) and set(images) == {"django", *GO_IMAGES}
+                and images["django"] == plan["image"], "Incomplete runtime image set")
+        require(all(isinstance(images[role], str) and re.fullmatch(pattern, images[role])
+                    for role, pattern in GO_IMAGES.items()), "Invalid Go runtime image identity")
     require(
         all(isinstance(plan[k], str) and SHA.fullmatch(plan[k])
             for k in ("revision", "old_revision"))
@@ -57,7 +75,7 @@ def validate(plan):
     ids = []
     for side in ("old", "new"):
         group = plan[side]
-        require(isinstance(group, dict) and set(group) == set(ROLES), "Incomplete service set")
+        require(isinstance(group, dict) and set(group) == set(plan_roles(plan)), "Incomplete service set")
         ids.extend(group.values())
     ids.append(plan["gateway"])
     require(
@@ -144,9 +162,9 @@ def _restore(host, journal, plan):
     # Never force-kill a worker, touch a third container or discard its queue.
     host.validate_recovery(plan)
     host.restore_route(plan)
-    for role in STOP_ORDER:
+    for role in reversed(plan_roles(plan)):
         host.ensure_stopped(role, plan["new"][role])
-    for role in ROLES:
+    for role in plan_roles(plan):
         host.ensure_running(role, plan["old"][role], plan["new"][role])
     require(host.verify_restored(plan) is True, "Rollback verification failed")
     journal.finish(plan, "rolled-back")
@@ -168,6 +186,9 @@ def apply(host, journal, plan, *, approved_revision):
     raise or return explicit True as applicable, never assume missing evidence.
     """
     validate(plan)
+    if plan_roles(plan) == RUNTIME_ROLES:
+        require(getattr(host, "supports_runtime_v2", False) is True,
+                "Host adapter has not been commissioned for the complete runtime set")
     require(approved_revision == plan["revision"], "Exact operator approval required")
     with host.lock():
         require(not journal.exists(), "Existing full-stack journal requires reconciliation")
@@ -175,9 +196,9 @@ def apply(host, journal, plan, *, approved_revision):
         require(host.validate_prepared(plan) is True, "Full-stack preflight refused")
         journal.begin(plan)
         try:
-            for role in STOP_ORDER:
+            for role in reversed(plan_roles(plan)):
                 host.ensure_stopped(role, plan["old"][role])
-            for role in ROLES:
+            for role in plan_roles(plan):
                 host.ensure_running(role, plan["new"][role], plan["old"][role])
             require(host.verify_new_services(plan) is True, "New service health failed")
             host.switch_route(plan)
@@ -200,6 +221,9 @@ def recover(host, journal):
         require(host.require_recovery_fence() is True, "Missing recovery fence")
         record = journal.read()
         plan, state = record["plan"], record["state"]
+        if plan_roles(plan) == RUNTIME_ROLES:
+            require(getattr(host, "supports_runtime_v2", False) is True,
+                    "Runtime recovery requires the commissioned adapter")
         if state == "pending":
             _restore(host, journal, plan)
             return "rolled-back"
