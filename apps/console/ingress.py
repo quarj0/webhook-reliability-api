@@ -17,7 +17,6 @@ from rest_framework.exceptions import PermissionDenied
 from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
 from apps.billing.reference_capacity import get_or_create_binding
 from apps.console.common import _console_action, _incoming_uuid, _render_console
-from apps.events.go_history import uses_go_history
 from apps.ingress.control_api import shopify_ingest_origin
 from apps.ingress.models import (
     EventRoute,
@@ -100,7 +99,7 @@ def create_incoming_source(request):
                 error="Stripe's endpoint signing secret starts with whsec_.",
             )
         go_origin = shopify_ingest_origin(project)
-        if uses_go_history(project) and not go_origin:
+        if not go_origin:
             return _render_console(
                 request, project, membership, projects,
                 error="Go ingress is temporarily unavailable. Use the dashboard when ready.",
