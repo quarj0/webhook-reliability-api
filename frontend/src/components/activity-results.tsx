@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { parseEventPage, readActivity } from "@/lib/activity-read";
+import { DashboardInspectorViews } from "./dashboard-inspector-views";
 import { ActivityAttempts } from "./activity-attempts";
 import { inspectorTime } from "@/lib/inspector-display";
 import { InspectorFilter, type InspectorField } from "./inspector-filter";
@@ -245,18 +246,7 @@ export function ActivityResults({
       aria-busy={busy}
     >
       <div className="inspector-view-row">
-        <nav className="inspector-view-toggle" aria-label="Inspector views">
-          {(["Deliveries", "Attempts"] as const).map((item) => (
-            <button
-              key={item}
-              type="button"
-              aria-pressed={view === item}
-              onClick={() => setView(item)}
-            >
-              {item}
-            </button>
-          ))}
-        </nav>
+        <DashboardInspectorViews current={view} onChange={setView} />
         <nav
           className="inspector-status-filters"
           aria-label="Filter delivery status"

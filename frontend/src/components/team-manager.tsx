@@ -2,7 +2,8 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useRef, useState, type ReactNode } from "react";
+import { DashboardWorkspaceGrid } from "@/components/dashboard-workspace-grid";
 import { pastedVerification } from "@/lib/pasted-verification";
 import type {
   TeamInvitation,
@@ -18,7 +19,7 @@ const roles = [
 ] as const;
 const nameOf = (role: string) => role.charAt(0).toUpperCase() + role.slice(1);
 
-export function TeamManager({ initial }: { initial: TeamResponse }) {
+export function TeamManager({ initial, organization }: { initial: TeamResponse; organization?: ReactNode }) {
   const [members, setMembers] = useState<TeamMember[]>(initial.members);
   const [invitations, setInvitations] = useState<TeamInvitation[]>(
     initial.invitations,
@@ -185,9 +186,7 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
     }
   }
 
-  return (
-    <div className="workspace-panels">
-      {canInvite ? (
+  const invitePanel = canInvite ? (
         <section className="workspace-card" aria-labelledby="invite-heading">
           <div className="workspace-card-head">
             <div>
@@ -246,7 +245,10 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
           <h2>Team invitations</h2>
           <p>Team and Flex workspaces can invite new members.</p>
         </section>
-      )}
+      );
+  return (
+    <div className="workspace-panels">
+      {organization ? <DashboardWorkspaceGrid profile={organization} invitation={invitePanel} /> : invitePanel}
       <section className="workspace-card" aria-labelledby="member-heading">
         <div className="workspace-card-head">
           <div>

@@ -135,8 +135,9 @@ try {
   const sandbox = await fetch(origin + "/dashboard-test", { headers });
   assert.equal(sandbox.status, 200);
   const sandboxMarkup = await sandbox.text();
-  assert.match(sandboxMarkup, /Acme Payments Ltd|Checkout Core/);
-  assert.match(sandboxMarkup, /Testing Sandbox Active/);
+  assert.match(sandboxMarkup, /Loading Test Mode/);
+  assert.doesNotMatch(sandboxMarkup, /Acme Payments Ltd|Checkout Core/);
+  assert.doesNotMatch(sandboxMarkup, new RegExp(ownerToken));
   assert.doesNotMatch(sandboxMarkup, /Verified QA workspace/);
   assert.equal(mutations.length, 0);
   console.log("Authenticated server rendering, unavailable portal state and deny-by-default studio access passed.");
@@ -174,6 +175,14 @@ try {
   }).toPass({ timeout: 10_000 });
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByRole("button", { name: "Resume", exact: true }).click();
+  const defaultOverviewRoute = "**/api/projects/" + project.id + "/overview";
+  await page.route(defaultOverviewRoute, route => route.abort());
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Live updates paused. Showing the latest available activity.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Delivered, pending and failed events by acceptance time" })).toBeVisible();
+  await page.unroute(defaultOverviewRoute);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Live updates paused. Showing the latest available activity.", { exact: true })).toHaveCount(0);
   for (const width of [1366, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 768 });
     const actual = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -188,7 +197,14 @@ try {
   assert.equal(await page.getByRole("button", { name: "Toggle workspace navigation" }).getAttribute("aria-expanded"), "false");
   await page.setViewportSize({ width: 1366, height: 768 });
   const liveChrome = await sharedChrome();
-  await page.getByRole("link", { name: "Send test event" }).click();
+  await page.getByRole("region", { name: "Live Event Stream" }).getByRole("link", { name: new RegExp(event.event_type) }).click();
+  const liveInspector = page.getByRole("dialog", { name: "Delivery details" });
+  for (const name of ["Request", "Response", "Attempts", "Overview"]) {
+    await liveInspector.getByRole("button", { name, exact: true }).click();
+    await expect(liveInspector.getByRole("region", { name, exact: true })).toBeVisible();
+  }
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Send test event", exact: true }).click();
   await page.getByRole("heading", { name: "Interactive Test Webhook Studio" }).waitFor();
   const chooser = page.getByRole("combobox", { name: "Destination", exact: true });
   await chooser.selectOption(firstDestination.id);
@@ -217,7 +233,7 @@ try {
   });
   await page.getByRole("button", { name: "Test Webhook Studio", exact: true }).click();
   const projectPicker = page.getByRole("combobox", { name: "Choose project" });
-  const dispatch = page.getByRole("button", { name: "Dispatch Signed Test Event", exact: true });
+  const dispatch = page.getByRole("button", { name: "Review signed test", exact: true });
   const testDestination = page.getByRole("combobox", { name: "Target Destination" });
   await projectPicker.selectOption({ label: "Subscription Ledger" });
   await expect(testDestination).toBeDisabled();
@@ -228,23 +244,99 @@ try {
   await projectPicker.selectOption({ label: "Checkout Core" });
   await expect(testDestination).toBeEnabled();
   await dispatch.click();
+  await page.getByRole("region", { name: "Review simulated signed test" }).getByRole("button", { name: "Send signed test", exact: true }).click();
   await page.getByText(/No request was sent/).waitFor();
+  const testInspector = page.getByRole("dialog", { name: "Delivery details" });
+  for (const name of ["Request", "Response", "Attempts", "Overview"]) {
+    await testInspector.getByRole("button", { name, exact: true }).click();
+    await expect(testInspector.getByRole("region", { name, exact: true })).toBeVisible();
+  }
   await page.keyboard.press("Escape");
   assert.deepEqual(sandboxCalls, []);
   assert.equal(mutations.length, 2);
   await page.getByRole("link", { name: "Live dashboard", exact: true }).waitFor();
   await nav.getByRole("button", { name: "Delivery Inspector", exact: false }).click();
   await page.getByRole("heading", { name: "Delivery Inspector", exact: true }).waitFor();
+  await page.getByRole("button", { name: /^View delivery evt_test_/ }).first().focus();
+  await page.keyboard.press("Enter");
+  await expect(testInspector).toBeVisible();
+  await page.keyboard.press("Escape");
+  const simulatePage = async (name) => nav.getByRole("button", { name }).click();
+  const visitTabs = async (label, tabs) => {
+    const sections = page.getByRole("navigation", { name: label, exact: true });
+    for (const name of tabs) {
+      const tab = sections.getByRole("button", { name, exact: true });
+      await tab.click();
+      await expect(tab).toHaveAttribute("aria-pressed", "true");
+    }
+  };
+  await simulatePage(/^Project settings$/);
+  await visitTabs("Project settings", ["General", "Access", "Usage", "API keys", "Recovery"]);
+  await simulatePage(/^Workspace & Team$/);
+  await visitTabs("Workspace settings tabs", ["General", "Team"]);
+  await simulatePage(/^Account Settings$/);
+  await visitTabs("Account settings tabs", ["General", "Security", "Control tokens"]);
+  await page.getByRole("textbox", { name: "Token name" }).fill("Local fixture token");
+  await page.getByRole("button", { name: "Create token", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Revoke Local fixture token" })).toBeVisible();
+  await simulatePage(/^Routing & Transforms$/);
+  const sourceChooser = page.getByRole("combobox", { name: "Source", exact: true });
+  const destinationChooser = page.getByRole("combobox", { name: "Destination", exact: true });
+  await sourceChooser.selectOption({ index: 1 });
+  await destinationChooser.selectOption({ index: 1 });
+  await page.getByRole("textbox", { name: "Event filter", exact: true }).fill("fixture.durable");
+  await page.getByRole("button", { name: "Save Test Connection" }).click();
+  await expect(page.getByText(/fixture.durable/)).toBeVisible();
+  await simulatePage(/^Analytics$/);
+  for (const name of ["7d", "30d", "24h"]) {
+    const range = page.getByRole("button", { name, exact: true });
+    await range.click();
+    await expect(range).toHaveAttribute("aria-pressed", "true");
+  }
+  await simulatePage(/^Delivery Inspector/);
+  const inspectorViews = page.getByRole("navigation", { name: "Inspector views" });
+  await inspectorViews.getByRole("button", { name: "Attempts", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Simulated delivery attempts" })).toBeVisible();
+  await page.getByRole("table", { name: "Simulated delivery attempts" }).getByRole("button").first().click();
+  await expect(testInspector.getByRole("region", { name: "Request", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await simulatePage(/^Alerts & Issues/);
+  await visitTabs("Alert sections", ["Activity", "Muted issues", "Settings"]);
+  await page.getByRole("button", { name: "Simulate test notification", exact: true }).first().click();
+  await expect(page.getByRole("navigation", { name: "Alert sections" }).getByRole("button", { name: "Activity" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("list", { name: "Simulated notification activity" })).toBeVisible();
   await nav.getByRole("button", { name: /Customer Portal/ }).click();
   await expect(page.getByRole("button", { name: "Send Customer Test Event" })).toBeDisabled();
   await expect(page.getByText("Customer portal sessions and subscription controls are not available in this deployment.")).toBeVisible();
 
   await nav.getByRole("button", { name: "Billing & Quota", exact: true }).click();
+  await page.getByRole("button", { name: "Plans & credits", exact: true }).click();
   await page.getByRole("button", { name: /^Buy .*Flex Credits/ }).click();
   await expect(page.getByText("Flex purchase simulated")).toBeVisible();
+  await page.getByRole("button", { name: "Payment history", exact: true }).click();
   await expect(page.getByText(/Simulated Flex credit purchase/)).toBeVisible();
   assert.deepEqual(sandboxCalls, []);
   assert.equal(mutations.length, 2);
+  const demoPages = [
+    "Overview", "Delivery Inspector", "DLQ & Recovery", "Test Webhook Studio", "Inbound Sources",
+    "Destinations", "Routing & Transforms", "Customer Portal", "Analytics", "Alerts & Issues",
+    "Support & Docs", "Projects", "Workspace & Team", "Project settings", "API Keys & Security", "Billing & Quota", "Account Settings",
+  ];
+  const overflowingPages = [];
+  for (const width of [1366, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const name of demoPages) {
+      if (width < 1024) await page.getByRole("button", { name: "Open navigation menu", exact: true }).click();
+      const menuEntry = nav.getByRole("button").filter({ hasText: name }).first();
+      await menuEntry.click();
+      await expect(page.locator(".hs-console-heading")).toBeVisible();
+      const actualWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+      if (actualWidth > width + 2) overflowingPages.push({ name, width, actualWidth });
+    }
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
+  assert.deepEqual(overflowingPages, [], "All Test Mode pages fit desktop and mobile");
+  assert.deepEqual(sandboxCalls, [], "Visited all Test Mode pages at desktop and mobile without API requests");
   await nav.getByRole("button", { name: "Projects", exact: true }).click();
   for (const [name, slug] of [["Checkout Core", "checkout-core"], ["Subscription Ledger", "subscription-ledger"]]) {
     await page.getByRole("button", { name: "Delete " + name, exact: true }).click();
@@ -264,15 +356,57 @@ try {
   assert.equal(mutations.length, 2);
   const emptySandboxHeading = await empty.getByRole("heading").textContent();
 
+  await page.getByPlaceholder("e.g. Checkout Core EU").fill("Saved sandbox project");
+  await page.getByRole("button", { name: "Provision Project" }).click();
+  await expect(projectPicker.locator("option:checked")).toHaveText("Saved sandbox project");
+  assert.deepEqual(sandboxCalls, [], "Creating a Test Mode project never uses a live API");
+  await modeSwitch.getByRole("link", { name: "Live dashboard", exact: true }).click();
+  await expect(modeSwitch.getByText("Live dashboard")).toHaveAttribute("aria-current", "page");
+  await modeSwitch.getByRole("link", { name: "Open Test Mode", exact: true }).click();
+  await expect(projectPicker.locator("option:checked")).toHaveText("Saved sandbox project");
+  await expect(projectPicker.getByRole("option", { name: "Checkout Core" })).toHaveCount(0);
+  await expect(projectPicker.getByRole("option", { name: "Subscription Ledger" })).toHaveCount(0);
+  await page.reload();
+  await expect(projectPicker.locator("option:checked")).toHaveText("Saved sandbox project");
+  await nav.getByRole("button", { name: "Billing & Quota", exact: true }).click();
+  await page.getByRole("button", { name: "Payment history", exact: true }).click();
+  await expect(page.getByText(/Simulated Flex credit purchase/)).toBeVisible();
+  await nav.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "Delete Saved sandbox project", exact: true }).click();
+  const lastProject = page.getByRole("dialog", { name: "Delete Test Project" });
+  await lastProject.getByRole("textbox", { name: "Project slug" }).fill("saved-sandbox-project");
+  await lastProject.getByRole("button", { name: "Delete Test Project" }).click();
+  await expect(empty.getByRole("heading")).toHaveText(emptySandboxHeading);
+  await page.reload();
+  await expect(empty.getByRole("heading")).toHaveText(emptySandboxHeading);
+  await expect(projectPicker).toHaveCount(0);
+
+  // The same browser storage must not leak another signed session's sandbox.
+  await context.addCookies([{ name: "hookstride_web_session", value: fixtureSession(secret, viewerToken), url: origin, httpOnly: true }]);
+  await page.reload();
+  await expect(projectPicker.locator("option:checked")).toHaveText("Checkout Core");
+  await context.addCookies([{ name: "hookstride_web_session", value: fixtureSession(secret, ownerToken), url: origin, httpOnly: true }]);
+  await page.reload();
+  await expect(empty.getByRole("heading")).toHaveText(emptySandboxHeading);
+  assert.equal(mutations.length, 2, "Persistent sandbox operations never mutate live resources");
+
   projectInventory = "empty";
   await page.goto(origin + "/dashboard");
   await expect(empty.getByRole("heading")).toHaveText(emptySandboxHeading);
   await expect(page.locator(".hs-shared-metrics")).toHaveCount(0);
+  for (const name of ["Delivery Inspector", "Inbound Sources", "Destinations", "Routing & Transforms", "Test Webhook Studio"]) {
+    const entry = nav.getByRole("link", { name, exact: true });
+    await entry.click();
+    await expect(entry).toHaveAttribute("aria-current", "page");
+    await expect(empty.getByRole("heading")).toHaveText(emptySandboxHeading);
+  }
   await empty.getByRole("link", { name: "Create First Project" }).click();
   await expect(page.getByRole("heading", { name: "Create a project", exact: true })).toBeVisible();
   projectInventory = "error";
   await page.goto(origin + "/dashboard");
   await expect(page.getByText("Projects could not be loaded.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Projects unavailable", { exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Account Settings", exact: true })).toBeVisible();
   await expect(empty).toHaveCount(0);
   projectInventory = "sample";
   const viewer = await browser.newContext();

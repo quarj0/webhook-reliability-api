@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { DashboardInspectorViews } from "../dashboard-inspector-views";
 import { Search, Download, RotateCcw } from "lucide-react";
 import { StatusPill, HighlightText } from "./primitives";
 
@@ -22,8 +24,10 @@ export function SearchableLogsSection({
   onSelectEvent,
   onReplayEvent,
 }) {
+  const [view, setView] = useState("Deliveries");
   return (
     <div className="space-y-4">
+      <DashboardInspectorViews current={view} onChange={setView} />
       <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3">
         <div className="flex flex-col md:flex-row gap-2.5">
           <div className="relative flex-1">
@@ -58,12 +62,13 @@ export function SearchableLogsSection({
           </select>
 
           <button
-            onClick={onExportLogs}
+            onClick={() => onExportLogs("json")}
             className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs font-medium text-zinc-200 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-zinc-400" />
             Export JSON
           </button>
+          <button type="button" className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200" onClick={() => onExportLogs("csv")}>Export CSV</button>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -141,7 +146,17 @@ export function SearchableLogsSection({
           <span className="font-mono text-[11px] text-zinc-500">Click any row to inspect payload & attempts</span>
         </div>
 
-        <div className="overflow-x-auto">
+        {view === "Attempts" ? <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs" aria-label="Simulated delivery attempts">
+            <thead><tr><th scope="col">Delivery</th><th scope="col">Attempt</th><th scope="col">HTTP</th><th scope="col">Duration</th></tr></thead>
+            <tbody>{filteredEvents.flatMap(event => event.attempts.map(attempt => <tr key={event.id + ":" + attempt.attempt} className="border-t border-zinc-800">
+              <td className="p-2"><button type="button" className="text-indigo-300 underline" onClick={() => onSelectEvent(event.id, attempt.attempt)}>
+                {event.eventType}
+              </button></td><td>{attempt.attempt}</td><td>{attempt.status ?? "—"}</td><td>{attempt.durationMs ?? "—"} ms</td>
+            </tr>))}</tbody>
+          </table>
+          {!filteredEvents.some(event => event.attempts.length) && <p className="p-4 text-xs text-zinc-400">No attempts match the filters.</p>}
+        </div> : <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500">
@@ -167,9 +182,11 @@ export function SearchableLogsSection({
                     </td>
                     <td className="py-3 px-4 max-w-md">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono font-medium text-zinc-100">
+                        <button type="button" className="font-mono font-medium text-zinc-100 underline-offset-3 hover:underline"
+                          aria-label={`View delivery ${ev.id}`}
+                          onClick={event => { event.stopPropagation(); onSelectEvent(ev.id); }}>
                           <HighlightText text={ev.id} query={logQuery} />
-                        </span>
+                        </button>
                         <span className="px-1.5 py-0.5 rounded bg-indigo-500/12 text-indigo-300 font-mono text-[11px]">
                           <HighlightText text={ev.eventType} query={logQuery} />
                         </span>
@@ -227,7 +244,7 @@ export function SearchableLogsSection({
               )}
             </tbody>
           </table>
-        </div>
+        </div>}
       </div>
     </div>
   );

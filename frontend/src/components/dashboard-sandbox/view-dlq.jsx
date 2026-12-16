@@ -1,7 +1,7 @@
 import { RotateCcw } from "lucide-react";
 import { StatusPill } from "./primitives";
 
-export function SandboxDlq({ setSelectedEventId, dlqEvents, handleReplayEvent, handleBulkReplay }) {
+export function SandboxDlq({ setSelectedEventId, dlqEvents, handleReplayEvent, handleBulkReplay, canBulkReplay }) {
   return (
             <div className="space-y-4">
               <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-wrap items-center justify-between gap-3">
@@ -16,7 +16,8 @@ export function SandboxDlq({ setSelectedEventId, dlqEvents, handleReplayEvent, h
                 <button
                   type="button"
                   onClick={handleBulkReplay}
-                  disabled={dlqEvents.length === 0}
+                  disabled={!canBulkReplay || dlqEvents.length === 0}
+                  title={canBulkReplay ? undefined : "Available on Flex and Team"}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />

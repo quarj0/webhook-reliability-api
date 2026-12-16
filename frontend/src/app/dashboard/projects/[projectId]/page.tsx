@@ -162,6 +162,7 @@ async function ProjectDeliverySummary({
   const projectId = project.id;
   return (
     <DeliveryOverview
+      canTest={project.is_active && ["owner", "admin", "developer"].includes(project.role ?? "")}
       key={projectId}
       projectId={projectId}
       initialUsage={snapshot}

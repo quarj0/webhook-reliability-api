@@ -4,12 +4,12 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
+  Activity,
   Bell,
   ChartNoAxesColumn,
   CreditCard,
-  Inbox,
+  Radio,
   TriangleAlert,
-  House,
   Menu,
   FolderKanban,
   GitBranch,
@@ -25,12 +25,13 @@ import {
   X,
 } from "lucide-react";
 import { DashboardBrand, DashboardModeSwitch } from "@/components/dashboard-frame";
+import { DashboardRailHeader, DashboardRailGroup, DashboardRailRow, DashboardRailNoProject, dashboardRailLink } from "@/components/dashboard-rail";
+import { emptyDashboardSection } from "@/lib/dashboard-sections";
 import { LogoutButton } from "@/components/logout-button";
 import type { Project } from "@/lib/types";
 
 type Props = {
   email?: string;
-  workspaceName?: string;
   projects?: Project[];
   projectsUnavailable?: boolean;
   supportStaff?: boolean;
@@ -46,7 +47,6 @@ type NavItem = {
 
 export function DashboardSidebar({
   email,
-  workspaceName,
   projects = [],
   projectsUnavailable = false,
   supportStaff = false,
@@ -61,7 +61,9 @@ export function DashboardSidebar({
   );
   const workspaceMatch = pathname.match(/^\/dashboard\/workspaces\/([a-f\d-]{36})(?:\/|$)/i);
   const requestedProject = match?.[1] ?? query.get("project");
-  const eligibleProjects = workspaceMatch ? projects.filter(project => project.account_id === workspaceMatch[1]) : projects;
+  const requestedWorkspace = workspaceMatch?.[1] ?? (pathname === "/dashboard" ? query.get("workspace") : null);
+  const scope = memberships.find(member => member.account_id === requestedWorkspace)?.account_id;
+  const eligibleProjects = scope ? projects.filter(project => project.account_id === scope) : projects;
   const activeProject = (requestedProject ? eligibleProjects.find(project => project.id.toLowerCase() === requestedProject.toLowerCase()) : undefined)
     ?? (!match && pathname !== "/dashboard" ? eligibleProjects[0] : eligibleProjects.length === 1 ? eligibleProjects[0] : undefined);
   const contextQuery = activeProject ? "?project=" + encodeURIComponent(activeProject.id) : "";
@@ -70,15 +72,22 @@ export function DashboardSidebar({
     : "";
   const projectPath = match ? "/dashboard/projects/" + match[1] : "";
   const workspace = memberships.find(member => member.account_id === (workspaceMatch?.[1] ?? activeProject?.account_id ?? query.get("workspace"))) ?? memberships.find(member => member.role === "owner") ?? memberships[0];
-  const accountName = workspace?.account_name || activeProject?.account_name || workspaceName || "Hookstride";
   const workspaceSettings = workspace ? "/dashboard/workspaces/" + workspace.account_id + "/settings" + contextQuery : "";
-  const projectName = projectsUnavailable ? "Projects unavailable" : activeProject?.name || "All projects";
+  const empty = !projectsUnavailable && Boolean(workspace) && eligibleProjects.length === 0;
+  const section = emptyDashboardSection(query.get("section"));
+  const scopePrefix = workspace ? "/dashboard?workspace=" + encodeURIComponent(workspace.account_id) + "&" : "/dashboard?";
+  const projectListHref = scopePrefix + "view=projects";
+  const atEmptySection = empty && pathname === "/dashboard" && query.get("view") !== "projects";
+  const emptySection = (label: string, icon: ReactNode, id: string, badge?: string): NavItem => ({
+    label, icon, href: scopePrefix + "section=" + id, badge,
+    active: atEmptySection && (section ?? "overview") === id,
+  });
   const role = activeProject?.role ?? "";
   const overview: NavItem = {
     label: "Overview",
-    icon: <House />,
+    icon: <Activity />,
     href: projectBase || "/dashboard",
-    active: pathname === "/dashboard" || Boolean(projectPath && pathname === projectPath),
+    active: (pathname === "/dashboard" && query.get("view") !== "projects") || Boolean(projectPath && pathname === projectPath),
   };
   const route = (suffix: string) => projectBase + suffix;
   const canTest = activeProject?.is_active && ["owner", "admin", "developer"].includes(role);
@@ -90,7 +99,7 @@ export function DashboardSidebar({
       ...(canTest ? [{ label: "Test Webhook Studio", icon: <Terminal />, href: route("/test-studio") }] : []),
     ] },
     { label: "Routing & Endpoints", items: [
-      { label: "Inbound Sources", icon: <Inbox />, href: route("/sources"),
+      { label: "Inbound Sources", icon: <Radio />, href: route("/sources"),
         active: pathname === route("/incoming") || pathname === route("/sources") || pathname.startsWith(route("/sources/")) },
       { label: "Destinations", icon: <Webhook />, href: route("/destinations") },
       { label: "Routing & Transforms", icon: <GitBranch />, href: route("/connections") },
@@ -102,7 +111,7 @@ export function DashboardSidebar({
       { label: "Support & Docs", icon: <LifeBuoy />, href: "/support" },
     ] },
     { label: "Administration", items: [
-      { label: "Projects", icon: <FolderKanban />, href: "/dashboard", active: pathname === "/dashboard" },
+      { label: "Projects", icon: <FolderKanban />, href: projectListHref, active: pathname === "/dashboard" && query.get("view") === "projects" },
       { label: "Project settings", icon: <Settings />, href: route("/settings"),
         active: (pathname === route("/settings") && query.get("tab") !== "keys") || pathname.startsWith(route("/settings/")) },
       { label: "API Keys & Security", icon: <KeyRound />, href: route("/settings?tab=keys"),
@@ -110,11 +119,35 @@ export function DashboardSidebar({
       ...(["owner", "admin"].includes(role) ? [{ label: "Workspace & Team", icon: <FolderKanban />, href: route("/team") }] : []),
       ...(role === "owner" ? [{ label: "Billing & Quota", icon: <CreditCard />, href: route("/billing") }] : []),
     ] },
+  ] : empty ? [
+    { label: "Observability & Delivery", items: [
+      emptySection("Overview", <Activity />, "overview"),
+      emptySection("Delivery Inspector", <Search />, "events"),
+      emptySection("DLQ & Recovery", <TriangleAlert />, "issues"),
+      emptySection("Test Webhook Studio", <Terminal />, "test-studio"),
+    ] },
+    { label: "Routing & Endpoints", items: [
+      emptySection("Inbound Sources", <Radio />, "sources"),
+      emptySection("Destinations", <Webhook />, "destinations"),
+      emptySection("Routing & Transforms", <GitBranch />, "connections"),
+      emptySection("Customer Portal", <Layers />, "customer-portal", "Unavailable"),
+    ] },
+    { label: "Operations & Support", items: [
+      emptySection("Analytics", <ChartNoAxesColumn />, "analytics"),
+      ...(workspace?.role === "owner" ? [emptySection("Alerts & Issues", <Bell />, "alerts")] : []),
+      { label: "Support & Docs", icon: <LifeBuoy />, href: "/support" },
+    ] },
+    { label: "Administration", items: [
+      { label: "Projects", icon: <FolderKanban />, href: projectListHref, active: pathname === "/dashboard" && query.get("view") === "projects" },
+      ...(workspaceSettings ? [{ label: "Workspace & Team", icon: <FolderKanban />, href: workspaceSettings, active: Boolean(workspaceMatch) }] : []),
+      emptySection("API Keys & Security", <KeyRound />, "security"),
+      ...(workspace?.role === "owner" ? [emptySection("Billing & Quota", <CreditCard />, "billing")] : []),
+    ] },
   ] : [];
   // Account-level pages are not scoped to the open project, so they sit in
   // their own group instead of between project items.
   const accountItems: NavItem[] = [
-    ...(workspaceSettings ? [{ label: "Workspace settings", icon: <Settings />, href: workspaceSettings, active: Boolean(workspaceMatch && pathname.endsWith("/settings")) }] : []),
+    ...(!empty && workspaceSettings ? [{ label: "Workspace settings", icon: <Settings />, href: workspaceSettings, active: Boolean(workspaceMatch && pathname.endsWith("/settings")) }] : []),
     ...(supportStaff
       ? [
           {
@@ -155,17 +188,13 @@ export function DashboardSidebar({
       <Link
         key={item.label}
         href={item.href}
-        className={"hs-shared-nav-item" + (selected(item) ? " current" : "")}
+        className={dashboardRailLink + (selected(item) ? " current" : "")}
         aria-current={selected(item) ? "page" : undefined}
         onClick={() => setExpanded(false)}
         onMouseEnter={prefetch}
         onFocus={prefetch}
       >
-        <span className="nav-symbol" aria-hidden="true">
-          {item.icon}
-        </span>
-        <span>{item.label}</span>
-        {item.badge && <span className="hs-reference-nav-badge">{item.badge}</span>}
+        <DashboardRailRow icon={item.icon} label={item.label} badge={item.badge} />
       </Link>
     );
   }
@@ -206,46 +235,37 @@ export function DashboardSidebar({
       {expanded && <button type="button" className="hs-sidebar-curtain" tabIndex={-1}
         aria-label="Close workspace navigation" onClick={() => setExpanded(false)} />}
       <div className={"hs-sidebar-body" + (expanded ? " is-open" : "")}>
-        <div className="hs-sidebar-context">
-          <DashboardModeSwitch mode="live" onSwitch={() => setExpanded(false)} />
-          <div className="hs-sidebar-context-label">Active Project</div>
-          {eligibleProjects.length > 1 ? (
-            <div className="hs-project-picker"><select aria-label="Choose project" value={activeProject?.id ?? ""}
-              onChange={(event) => {
-                if (event.target.value) router.push("/dashboard/projects/" + event.target.value);
-                setExpanded(false);
-              }}>
-              <option value="" disabled>Choose project</option>
-              {eligibleProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-            </select></div>
-          ) : eligibleProjects.length === 0 && !projectsUnavailable ? (
-            <Link href={(workspace ? "/dashboard?workspace=" + encodeURIComponent(workspace.account_id) + "&" : "/dashboard?") + "view=projects"} onClick={() => setExpanded(false)}
-              className="flex w-full justify-between rounded-lg border border-dashed border-[var(--console-border)] bg-[var(--console-panel)] px-2.5 py-1.5 text-left text-xs text-[var(--console-accent)]">
-              <span>No projects yet</span><span className="font-mono text-[10px]">Projects ↗</span>
-            </Link>
-          ) : <strong className="hs-sidebar-project">{projectName}</strong>}
-          <Link href={workspace ? "/dashboard?workspace=" + encodeURIComponent(workspace.account_id) : "/dashboard"}
-            onClick={() => setExpanded(false)} className="hs-sidebar-workspace-link">{accountName}</Link>
-        </div>
-        <nav className={"console-nav" + (expanded ? " is-open" : "")}
+        <DashboardRailHeader
+          brand={<Link href="/dashboard" aria-label="Hookstride dashboard"><DashboardBrand /></Link>}
+          mode={<DashboardModeSwitch mode="live" onSwitch={() => setExpanded(false)} />}
+          workspace={workspace && <Link href={"/dashboard?workspace=" + encodeURIComponent(workspace.account_id)} onClick={() => setExpanded(false)}>
+            {workspace.account_name}
+          </Link>}
+          project={projectsUnavailable ? <span className="hs-rail-unavailable">Projects unavailable</span> :
+            eligibleProjects.length > 0 ? (
+              <select aria-label="Choose project" value={activeProject?.id ?? ""}
+                onChange={(event) => {
+                  if (event.target.value) router.push("/dashboard/projects/" + event.target.value);
+                  setExpanded(false);
+                }}>
+                <option value="" disabled>Choose project</option>
+                {eligibleProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+              </select>
+            ) : (
+              <Link className="hs-rail-new-project" href={projectListHref} onClick={() => setExpanded(false)}>
+                <DashboardRailNoProject />
+              </Link>
+            )}
+        />
+        <nav className={"console-nav hs-rail-navigation" + (expanded ? " is-open" : "")}
           aria-label="Workspace navigation" id="hs-dashboard-navigation">
-        {!projectBase && <div role="group" aria-labelledby="nav-project-label">
+        {!projectBase && !empty && <div role="group" aria-labelledby="nav-project-label">
           <span id="nav-project-label" className="nav-group-label hs-shared-nav-heading">Workspace</span>
           {renderItem(overview)}
           {renderItem({ label: "Support & Docs", icon: <LifeBuoy />, href: "/support" })}
         </div>}
-        {groups.map((group, index) => (
-          <div role="group" aria-labelledby={"nav-project-group-" + index} key={group.label}>
-            <span id={"nav-project-group-" + index} className="nav-group-label hs-shared-nav-heading">{group.label}</span>
-            {group.items.map(renderItem)}
-          </div>
-        ))}
-        <div role="group" aria-labelledby="nav-account-label">
-          <span id="nav-account-label" className="nav-group-label hs-shared-nav-heading">
-            Account
-          </span>
-          {accountItems.map(renderItem)}
-        </div>
+        {groups.map(group => <DashboardRailGroup label={group.label} key={group.label}>{group.items.map(renderItem)}</DashboardRailGroup>)}
+        <DashboardRailGroup label="Account">{accountItems.map(renderItem)}</DashboardRailGroup>
       </nav>
       <div className="console-sidebar-bottom">
         {activeProject && (

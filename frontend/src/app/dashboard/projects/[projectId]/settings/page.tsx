@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { DashboardRouteTabs, dashboardProjectSettingsTabs as tabs } from "@/components/dashboard-route-tabs";
 import { isDeliveryID } from "@/lib/activity-read";
 import { djangoFetch } from "@/lib/backend";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
@@ -17,14 +18,6 @@ import styles from "./settings.module.css";
 import { ProjectUsage } from "@/components/project-usage";
 
 export const metadata = { title: "Project settings" };
-
-const tabs = [
-  { id: "general", label: "General" },
-  { id: "access", label: "Access" },
-  { id: "usage", label: "Usage" },
-  { id: "keys", label: "API keys" },
-  { id: "recovery", label: "Recovery" },
-] as const;
 
 export default async function ProjectSettings({ params, searchParams }: {
   params: Promise<{ projectId: string }>;
@@ -80,15 +73,8 @@ export default async function ProjectSettings({ params, searchParams }: {
           <p>Manage this project without changing its workspace.</p>
         </div>
       </header>
-      <nav aria-label="Project settings" className={styles.tabs}>
-        {tabs.map(({ id, label }) => (
-          <Link key={id}
-            href={base + "/settings" + (id === "general" ? "" : "?tab=" + id)}
-            aria-current={active === id ? "page" : undefined}>
-            {label}
-          </Link>
-        ))}
-      </nav>
+      <DashboardRouteTabs label="Project settings" active={active}
+        items={tabs.map(tab => ({ ...tab, href: base + "/settings" + (tab.id === "general" ? "" : "?tab=" + tab.id) }))} />
       <section className={(active === "access" || active === "keys" ? "" : "workspace-card ") + styles.panel} aria-labelledby="project-settings-section">
         <h2 id="project-settings-section">{tabs.find(item => item.id === active)?.label}</h2>
         {active === "general" && (

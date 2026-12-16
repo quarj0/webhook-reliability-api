@@ -1,7 +1,15 @@
+import { useState } from "react";
 import { Search, Copy, Check, Plus } from "lucide-react";
 import { StatusPill, HighlightText } from "./primitives";
 
-export function SandboxSources({ sources, setSources, connections, sourceQuery, setSourceQuery, sourceProviderFilter, setSourceProviderFilter, sourceStatusFilter, setSourceStatusFilter, sourceSortBy, setSourceSortBy, sourceViewMode, setSourceViewMode, sourcePage, setSourcePage, setShowAddSourceModal, SOURCES_PER_PAGE, copiedId, copyToClipboard, filteredSources, totalSourcePages, paginatedSources, sourceProviderCounts, handlePopulateScaleSources }) {
+export function SandboxSources({ sources, setSources, connections, sourceQuery, setSourceQuery, sourceProviderFilter, setSourceProviderFilter, sourceStatusFilter, setSourceStatusFilter, sourceSortBy, setSourceSortBy, sourceViewMode, setSourceViewMode, sourcePage, setSourcePage, setShowAddSourceModal, SOURCES_PER_PAGE, copiedId, copyToClipboard, filteredSources, totalSourcePages, paginatedSources, sourceProviderCounts, handlePopulateScaleSources, events = [], onSelectEvent, onOpenRouting }) {
+  const [selectedId, setSelectedId] = useState(null);
+  const source = sources.find(item => item.id === selectedId);
+  if (source) return <SandboxSourceDetail key={source.id} source={source} sources={sources} setSources={setSources}
+    routes={connections.filter(route => resolveRouteSource(route, sources)?.id === source.id)}
+    events={events.filter(event => event.sourceId === source.id)}
+    copyToClipboard={copyToClipboard} copiedId={copiedId}
+    onSelectEvent={onSelectEvent} onOpenRouting={onOpenRouting} onBack={() => setSelectedId(null)} />;
   return (
             <div className="space-y-4">
               <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3">
@@ -149,9 +157,10 @@ export function SandboxSources({ sources, setSources, connections, sourceQuery, 
                           <tr key={src.id} className="hover:bg-zinc-900/50">
                             <td className="py-2.5 px-4">
                               <div className="flex items-center gap-2">
-                                <span className="font-medium text-zinc-100">
+                                <button type="button" aria-label={`View source details for ${src.name}`} onClick={() => setSelectedId(src.id)}
+                                  className="text-left font-medium text-zinc-100 hover:text-indigo-300 hover:underline">
                                   <HighlightText text={src.name} query={sourceQuery} />
-                                </span>
+                                </button>
                                 <span className="px-1.5 py-0.2 rounded bg-zinc-900 border border-zinc-800 font-mono text-[10px] text-indigo-300">
                                   {src.provider}
                                 </span>
@@ -230,9 +239,10 @@ export function SandboxSources({ sources, setSources, connections, sourceQuery, 
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold text-zinc-100">
+                            <button type="button" aria-label={`View source details for ${src.name}`} onClick={() => setSelectedId(src.id)}
+                              className="text-left text-sm font-semibold text-zinc-100 hover:text-indigo-300 hover:underline">
                               <HighlightText text={src.name} query={sourceQuery} />
-                            </span>
+                            </button>
                             <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[11px] font-mono text-indigo-300">
                               {src.provider}
                             </span>
@@ -319,7 +329,7 @@ export function SandboxSources({ sources, setSources, connections, sourceQuery, 
                   <tbody className="divide-y divide-zinc-800/70 text-xs">
                     {connections.map((c) => (
                       <tr key={c.id} className="hover:bg-zinc-900/50">
-                        <td className="py-3 px-4 font-medium text-zinc-200">{c.sourceName}</td>
+                        <td className="py-3 px-4 font-medium text-zinc-200">{resolveRouteSource(c, sources)?.name ?? c.sourceName}</td>
                         <td className="py-3 px-4 text-zinc-300">{c.destinationName}</td>
                         <td className="py-3 px-4 font-mono text-[11px] text-indigo-300">{c.eventFilter}</td>
                         <td className="py-3 px-4 font-mono text-[11px] text-zinc-400">{c.contractMode}</td>
@@ -333,4 +343,97 @@ export function SandboxSources({ sources, setSources, connections, sourceQuery, 
               </div>
             </div>
           );
+}
+
+const sourceCard = "space-y-3 rounded-xl border border-zinc-800/90 bg-[#111113] p-4 text-xs";
+const sourceButton = "inline-flex items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50";
+
+function resolveRouteSource(route, sources) {
+  if (route.sourceId != null) return sources.find(source => source.id === route.sourceId);
+  if (!route.sourceName) return undefined;
+  // Prefer the saved identity for a legacy route if a new mock source reuses its name.
+  return sources.find(source => source.routeSourceName === route.sourceName) ??
+    sources.find(source => source.name === route.sourceName);
+}
+
+function SandboxSourceDetail({ source, sources, setSources, routes, events, copyToClipboard, copiedId, onSelectEvent, onOpenRouting, onBack }) {
+  const [name, setName] = useState(source.name);
+  const [message, setMessage] = useState("");
+  const [hasError, setHasError] = useState(false);
+  const copyId = "source-detail-" + source.id;
+  const cleanName = name.trim();
+
+  function save(event) {
+    event.preventDefault();
+    if (!cleanName || cleanName === source.name) return;
+    if (sources.some(item => item.id !== source.id && [
+      item.name, item.routeSourceName,
+    ].some(value => value?.toLowerCase() === cleanName.toLowerCase()))) {
+      setHasError(true);
+      setMessage("Another test source already uses that name.");
+      return;
+    }
+    setSources(previous => previous.map(item => item.id === source.id
+      ? { ...item, routeSourceName: item.routeSourceName ?? item.name, name: cleanName }
+      : item));
+    setHasError(false);
+    setMessage("Test source updated. No request was sent.");
+  }
+
+  return <section className="space-y-4" aria-label="Test source details">
+    <button type="button" className={sourceButton} onClick={onBack}>← Sources</button>
+    <header className="flex flex-wrap items-center gap-2">
+      <h2 className="break-words text-base font-semibold text-zinc-100">{source.name}</h2>
+      <StatusPill status={source.status} />
+      <span className="text-xs text-amber-300">Test Mode</span>
+    </header>
+    <section className={sourceCard} aria-label="General settings">
+      <h3 className="text-sm font-semibold">General settings</h3>
+      <p className="text-zinc-400">{source.provider} · {source.verification}</p>
+      <form className="space-y-2" onSubmit={save}>
+        <label className="block space-y-1 text-zinc-300">Source name
+          <input className="block w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-zinc-100"
+            value={name} onChange={event => setName(event.target.value)} maxLength={120} required />
+        </label>
+        <button type="submit" disabled={!cleanName || cleanName === source.name} className={sourceButton}>Save changes</button>
+      </form>
+      <button type="button" className={sourceButton} onClick={() => setSources(previous => previous.map(item => item.id === source.id
+        ? { ...item, status: item.status === "Active" ? "Paused" : "Active" } : item))}>
+        {source.status === "Active" ? "Pause" : "Resume"}
+      </button>
+      {message && <p role={hasError ? "alert" : "status"}>{message}</p>}
+    </section>
+    <section className={sourceCard} aria-label="Incoming webhook URL">
+      <h3 className="text-sm font-semibold">Incoming webhook URL</h3>
+      <p className="text-zinc-400">This simulated address cannot accept real webhook traffic.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <code className="break-all text-zinc-300">{source.ingestUrl}</code>
+        <button type="button" className={sourceButton} aria-label="Copy ingestion URL" onClick={() => copyToClipboard(source.ingestUrl, copyId)}>
+          {copiedId === copyId ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+          {copiedId === copyId ? "Copied" : "Copy URL"}
+        </button>
+      </div>
+    </section>
+    <section className={sourceCard} aria-label="Routing summary">
+      <h3 className="text-sm font-semibold">Routing summary</h3>
+      {routes.length ? (
+        <ul className="space-y-2">
+          {routes.map(route => <li key={route.id} className="rounded-lg border border-zinc-800 bg-[#09090b] p-2">
+            <strong>{route.destinationName ?? "Unnamed destination"}</strong><br />
+            <span className="text-zinc-400">Event filter: {route.eventFilter || "All events"} · {route.contractMode || "Default contract"}</span>
+          </li>)}
+        </ul>
+      ) : <p className="text-zinc-400">No simulated routes are configured for this source.</p>}
+      {onOpenRouting && <button type="button" className={sourceButton} onClick={onOpenRouting}>Manage source and routing</button>}
+    </section>
+    <section className={sourceCard} aria-label="Recent deliveries">
+      <h3 className="text-sm font-semibold">Recent deliveries</h3>
+      {events.length ? (
+        <ul className="space-y-2">{events.slice(0, 5).map(event => <li key={event.id} className="flex items-center gap-2">
+          {onSelectEvent ? <button type="button" className={sourceButton} onClick={() => onSelectEvent(event.id)}>{event.eventType}</button> : event.eventType}
+          <StatusPill status={event.status} />
+        </li>)}</ul>
+      ) : <p className="text-zinc-400">No simulated deliveries linked to this source yet.</p>}
+    </section>
+  </section>;
 }

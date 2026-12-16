@@ -2,6 +2,7 @@
 
 import toast from "react-hot-toast";
 import { Info } from "lucide-react";
+import { DashboardBillingTabs, type DashboardBillingTab } from "@/components/dashboard-billing-tabs";
 import { UsdSandboxCheckout, useUsdCheckout } from "@/components/usd-sandbox-checkout";
 import {
   CurrencyControls,
@@ -105,7 +106,7 @@ function BillingManagerContent({
     display: paymentHistoryDisplay(record.amount_minor, record.currency, currency, rates),
   }));
   const hasConvertedPayments = paymentHistory.some(({ display }) => display.estimated);
-  const [billingTab, setBillingTab] = useState<"overview"|"plans"|"history">(reference ? "history" : "overview");
+  const [billingTab, setBillingTab] = useState<DashboardBillingTab>(reference ? "history" : "overview");
   const [busy, setBusy] = useState(false);
   const [quoteStale, setQuoteStale] = useState(false);
   const quoteVerified = initial.plan_quote_verification === true;
@@ -374,7 +375,7 @@ function BillingManagerContent({
   const returnMessage = paymentReturnMessage(returnedStatus);
   return (
     <div className="workspace-panels">
-      <nav aria-label="Billing sections" className="workspace-actions">{([["overview","Overview"],["plans","Plans & credits"],["history","Payment history"]] as const).map(([id,label])=><button type="button" key={id} aria-pressed={billingTab===id} className={"workspace-button"+(billingTab===id?"":" workspace-button-alt")} onClick={()=>setBillingTab(id)}>{label}</button>)}</nav>
+      <DashboardBillingTabs active={billingTab} onChange={setBillingTab} />
       {billingTab === "plans" && notificationCredits && (notificationCredits.paid_admission_available || notificationCredits.balance > 0) && (
         <section className="workspace-card" aria-labelledby="notification-credit-heading">
           <div className="workspace-card-head"><div><h2 id="notification-credit-heading">Notification credits</h2>

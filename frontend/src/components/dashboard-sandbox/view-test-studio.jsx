@@ -1,11 +1,17 @@
+import { useState } from "react";
 import { Send } from "lucide-react";
 
-export function SandboxTestStudio({ endpoints, testDestId, setTestDestId, testSource, setTestSource, testEventType, setTestEventType, testSimulateStatus, setTestSimulateStatus, testPayloadJson, setTestPayloadJson, handleDispatchTestWebhook }) {
+export function SandboxTestStudio({ endpoints, sources, testDestId, setTestDestId, testSource, setTestSource, testEventType, setTestEventType, testSimulateStatus, setTestSimulateStatus, testPayloadJson, setTestPayloadJson, handleDispatchTestWebhook }) {
+  const [review, setReview] = useState(false);
   const hasDestination = endpoints.length > 0;
   const destinationId = endpoints.find((endpoint) => endpoint.id === testDestId)?.id ?? endpoints[0]?.id ?? "";
   return (
             <form
-              onSubmit={handleDispatchTestWebhook}
+              onSubmit={event => {
+                event.preventDefault();
+                if (!hasDestination) { handleDispatchTestWebhook(event); return; }
+                setReview(true);
+              }}
               className="grid grid-cols-1 lg:grid-cols-3 gap-6 text-xs"
             >
               <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4">
@@ -45,6 +51,7 @@ export function SandboxTestStudio({ endpoints, testDestId, setTestDestId, testSo
                     <option value="GitHub">GitHub</option>
                     <option value="Resend">Resend</option>
                     <option value="Internal">Internal Outbound API</option>
+                    {sources.map(source => <option value={source.id} key={source.id}>{source.name}</option>)}
                   </select>
                 </div>
 
@@ -77,8 +84,14 @@ export function SandboxTestStudio({ endpoints, testDestId, setTestDestId, testSo
                   className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 font-medium text-white flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  Dispatch Signed Test Event
+                  Review signed test
                 </button>
+                {review && hasDestination && <div role="region" aria-label="Review simulated signed test" className="rounded-lg border border-zinc-700 p-3 space-y-2">
+                  <p>Simulate sending to <strong>{endpoints.find(endpoint => endpoint.id === destinationId)?.name}</strong>. No outbound request will be sent.</p>
+                  <button type="button" className="rounded-lg bg-indigo-600 px-3 py-2 text-white"
+                    onClick={() => { setReview(false); handleDispatchTestWebhook(); }}>Send signed test</button>
+                  <button type="button" className="px-3 py-2" onClick={() => setReview(false)}>Cancel</button>
+                </div>}
               </div>
 
               <div className="lg:col-span-2 p-5 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-col space-y-2">

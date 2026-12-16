@@ -3,19 +3,21 @@
 import Link from "next/link";
 import {
   Activity,
-  ChevronRight,
   CircleAlert,
   CircleCheck,
   Gauge,
-  Inbox,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { readActivity } from "@/lib/activity-read";
 import { WorkspaceAccountingNote } from "@/components/workspace-accounting-note";
 import { parseWorkspaceAllowance } from "@/lib/workspace-allowance";
-import { DeliveryTrendChart } from "@/components/delivery-trend";
+import {
+  DashboardOutcomeChart, DashboardStreamLine, DashboardTelemetryMetrics, DashboardTelemetryPanel, DashboardTimeRange,
+  type DashboardChartWindow, type DashboardOutcomeBucket,
+} from "@/components/dashboard-telemetry";
 import { DashboardMetrics, DashboardMonitoring } from "@/components/dashboard-frame";
+import { DeliveryInspector } from "@/components/delivery-inspector";
 import { DeliveryHealth } from "@/components/delivery-health";
 import type { DeliveryMetrics } from "@/lib/delivery-metrics";
 import type { DeliveryEvent, Usage } from "@/lib/types";
@@ -24,9 +26,33 @@ type OverviewSnapshot = {
   usage: Usage;
   events: DeliveryEvent[];
   metrics?: DeliveryMetrics | null;
+  chartMetrics?: DeliveryMetrics | null;
 };
 
 const POLL_INTERVAL_MS = 12_000;
+const chartDays = { "24h": "1", "7d": "7", "30d": "30" } as const;
+const utcTime = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const utcDate = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
+
+function groupedTrend(trend: DeliveryMetrics["trend"]): DashboardOutcomeBucket[] | undefined {
+  if (!trend) return undefined;
+  const groupSize = Math.max(1, Math.ceil(trend.buckets.length / 7));
+  const labels = trend.interval === "hour" ? utcTime : utcDate;
+  const groups: DashboardOutcomeBucket[] = [];
+  for (let i = 0; i < trend.buckets.length; i += groupSize) {
+    const slice = trend.buckets.slice(i, i + groupSize);
+    const start = labels.format(new Date(slice[0].start));
+    const end = labels.format(new Date(slice[slice.length - 1].start));
+    groups.push({
+      label: start,
+      detail: (start === end ? start : start + "–" + end) + " UTC",
+      delivered: slice.reduce((sum, point) => sum + point.delivered, 0),
+      pending: slice.reduce((sum, point) => sum + point.pending, 0),
+      failed: slice.reduce((sum, point) => sum + point.failed, 0),
+    });
+  }
+  return groups;
+}
 
 export function DeliveryOverview({
   projectId,
@@ -36,6 +62,7 @@ export function DeliveryOverview({
   initialRefreshFailed = false,
   monthlyEventQuota,
   planCode,
+  canTest = false,
 }: {
   projectId: string;
   initialUsage: Usage;
@@ -44,17 +71,22 @@ export function DeliveryOverview({
   initialRefreshFailed?: boolean;
   monthlyEventQuota: number | null;
   planCode?: string | null;
+  canTest?: boolean;
 }) {
   const [snapshot, setSnapshot] = useState<OverviewSnapshot>({
     usage: initialUsage,
     events: initialEvents,
     metrics: initialMetrics,
+    chartMetrics: initialMetrics,
   });
   const [refreshFailed, setRefreshFailed] = useState(initialRefreshFailed);
   const [live, setLive] = useState(true);
+  const [inspectedEventId, setInspectedEventId] = useState<string | null>(null);
+  const [chartRange, setChartRange] = useState<DashboardChartWindow>("24h");
+  const [loadedRange, setLoadedRange] = useState<DashboardChartWindow>("24h");
 
   useEffect(() => {
-    if (!live) return;
+    if (!live && loadedRange === chartRange) return;
     let active = true;
     let pending: AbortController | null = null;
 
@@ -64,7 +96,7 @@ export function DeliveryOverview({
       pending = controller;
       try {
         const result = await readActivity(
-          "/api/projects/" + projectId + "/overview",
+          "/api/projects/" + projectId + "/overview" + (chartRange === "24h" ? "" : "?days=" + chartDays[chartRange]),
           (value) => {
             const data = value as OverviewSnapshot | null;
             return data?.usage?.current && Array.isArray(data.events)
@@ -79,19 +111,28 @@ export function DeliveryOverview({
             usage: result.usage,
             events: result.events.slice(0, 6),
             metrics: result.metrics ?? null,
+            chartMetrics: result.chartMetrics ?? (chartRange === "24h" ? result.metrics : null),
           });
+          setLoadedRange(chartRange);
           setRefreshFailed(false);
         }
       } catch {
         // Keep the last known good stats and activity when a refresh fails.
-        if (active) setRefreshFailed(true);
+        if (active) {
+          setRefreshFailed(true);
+          if (loadedRange !== chartRange) {
+            // The previous chart is valid only for the range it came from.
+            setSnapshot(previous => ({ ...previous, chartMetrics: null }));
+            setLoadedRange(chartRange);
+          }
+        }
       } finally {
         if (pending === controller) pending = null;
       }
     };
 
     // A successful server snapshot already fetched these reads for this view.
-    if (initialRefreshFailed) void refresh();
+    if (initialRefreshFailed || loadedRange !== chartRange) void refresh();
     const interval = window.setInterval(() => {
       void refresh();
     }, POLL_INTERVAL_MS);
@@ -108,7 +149,7 @@ export function DeliveryOverview({
       document.removeEventListener("visibilitychange", onVisibility);
       pending?.abort();
     };
-  }, [projectId, initialRefreshFailed, live]);
+  }, [projectId, initialRefreshFailed, live, loadedRange, chartRange]);
 
   const current = snapshot.usage.current;
   const total = Number(current.events_ingested ?? 0);
@@ -135,8 +176,43 @@ export function DeliveryOverview({
         : allowance.events_remaining
       : (current.events_remaining ?? null);
   const base = "/dashboard/projects/" + projectId;
+  const eventMetrics = snapshot.metrics?.events;
+  const trend = groupedTrend(snapshot.chartMetrics?.trend);
   return (
     <>
+      <DashboardTelemetryMetrics metrics={[
+        { value: eventMetrics ? eventMetrics.total.toLocaleString() : "—", detail: "Accepted by the webhook intake" },
+        { value: eventMetrics?.terminal_success_rate != null ? eventMetrics.terminal_success_rate.toFixed(2) + "%" : "—", detail: "Share of completed events delivered" },
+        { value: "—", detail: "End-to-end percentile not reported", annotation: "Unavailable" },
+        { value: eventMetrics ? (eventMetrics.pending + eventMetrics.failed).toLocaleString() : "—", detail: "Pending or failed delivery outcomes" },
+      ]} />
+      <DashboardMonitoring>
+        <DashboardTelemetryPanel title="Delivery Throughput & Outcomes"
+          description="Delivery status by time accepted."
+          actions={<DashboardTimeRange current={chartRange} onChange={setChartRange} />}
+          footer={<Link href={base + "/events"}>Open Delivery Inspector</Link>}>
+          <DashboardOutcomeChart buckets={trend} pending={loadedRange !== chartRange} />
+        </DashboardTelemetryPanel>
+        <DashboardTelemetryPanel id="activity" title="Live Event Stream"
+          description={refreshFailed ? "Live updates paused. Showing the latest available activity." : undefined}
+          actions={<button type="button" className="hs-telemetry-pause" aria-pressed={!live}
+            onClick={() => setLive(value => !value)}>{live ? "Pause" : "Resume"}</button>}
+          footer={<Link href={base + (canTest ? "/test-studio" : "/events")}>{canTest ? "Send Test Event" : "Open Delivery Inspector"}</Link>}>
+          {snapshot.events.length ? <div className="hs-telemetry-stream">
+            {snapshot.events.map(event => <Link key={event.id} href={base + "/events/" + event.id} prefetch={false}
+              onClick={click => {
+                if (click.button !== 0 || click.metaKey || click.ctrlKey || click.shiftKey || click.altKey) return;
+                click.preventDefault();
+                setInspectedEventId(event.id);
+              }}>
+              <DashboardStreamLine event={event.event_type}
+                time={<time dateTime={event.created_at}>{utcTime.format(new Date(event.created_at))} UTC</time>}
+                destination={event.destination_name} outcome={event.status}
+                tone={event.status === "delivered" ? "success" : "warning"} />
+            </Link>)}
+          </div> : <p className="hs-telemetry-empty" role="status">{refreshFailed ? "Activity unavailable" : "No recent deliveries. Your first event will appear here."}</p>}
+        </DashboardTelemetryPanel>
+      </DashboardMonitoring>
       <section className="hs-usage" aria-label="Delivery usage">
         <div className="hs-usage-heading">
           <h2 id="hs-usage-heading">Event usage</h2>
@@ -228,90 +304,9 @@ export function DeliveryOverview({
           </div>
         </details>
       </section>
-      <DashboardMonitoring>
-        <div className="hs-overview-primary">
-          <section className="content-card hs-reference-chart" aria-label="Delivery throughput">
-            <div className="card-head">
-              <div>
-                <h2>Delivery Throughput &amp; Outcomes</h2>
-                <p className="workspace-muted">Last 24 hours across this project.</p>
-              </div>
-              <Link className="step-link" href={base + "/analytics"}>Analytics <ChevronRight size={14} aria-hidden="true" /></Link>
-            </div>
-            <DeliveryTrendChart trend={snapshot.metrics?.trend} variant="stacked" />
-          </section>
-          <DeliveryHealth metrics={snapshot.metrics ?? null} projectId={projectId} stale={refreshFailed} />
-        </div>
-        <div className="hs-reference-activity">
-        <section id="activity" className="content-card activity-card">
-          <div className="card-head">
-            <div>
-              <h2 className="hs-reference-stream-title">
-                <span className="hs-live-dot" data-live={live && !refreshFailed} aria-hidden="true" /> Live Event Stream
-              </h2>
-              {refreshFailed && (
-                <small role="status" className="workspace-muted">
-                  Live updates paused. Showing the latest available activity.
-                </small>
-              )}
-            </div>
-            <button type="button" className="workspace-button workspace-button-alt hs-stream-toggle"
-              aria-pressed={!live} onClick={() => setLive((currentLive) => !currentLive)}>
-              {live ? "Pause" : "Resume"}
-            </button>
-          </div>
-          <div className="activity-list">
-            {snapshot.events.map((event) => (
-              <Link
-                className="activity-row"
-                key={event.id}
-                href={base + "/events/" + event.id}
-              >
-                <div className="activity-title">
-                  <strong>{event.event_type}</strong>
-                  {event.destination_name && <small>{event.destination_name}</small>}
-                  <small>{event.id}</small>
-                </div>
-                <span className={"activity-status status-" + event.status}>
-                  {event.status}
-                </span>
-                <time className="activity-date" dateTime={event.created_at}>
-                  {new Date(event.created_at).toLocaleString("en-GB", {
-                    day: "numeric",
-                    month: "short",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    timeZone: "UTC",
-                  })}{" "}
-                  UTC
-                </time>
-                <span className="activity-arrow" aria-hidden="true">
-                  <ChevronRight size={16} />
-                </span>
-              </Link>
-            ))}
-            {snapshot.events.length === 0 && (
-              <div className="empty-state hs-activity-empty">
-                <Inbox size={21} aria-hidden="true" />
-                <strong>
-                  {refreshFailed
-                    ? "Activity unavailable"
-                    : "No recent deliveries"}
-                </strong>
-                <p>
-                  {refreshFailed
-                    ? "Check delivery logs or try again shortly."
-                    : "Your first event will appear here."}
-                </p>
-              </div>
-            )}
-          </div>
-          <div className="hs-reference-actions">
-            <Link className="workspace-button workspace-button-alt" href={base + "/events"}>View delivery logs <ChevronRight size={14} aria-hidden="true" /></Link>
-          </div>
-        </section>
-        </div>
-      </DashboardMonitoring>
+      <DeliveryHealth metrics={snapshot.metrics ?? null} projectId={projectId} stale={refreshFailed} />
+      {inspectedEventId && <DeliveryInspector key={inspectedEventId} projectId={projectId} eventId={inspectedEventId}
+        canReplay={canTest} onClose={() => setInspectedEventId(null)} />}
     </>
   );
 }

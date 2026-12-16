@@ -3,22 +3,13 @@
 import Link from "next/link";
 import { ChevronRight, Search, Send } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
+import { emptyDashboardSection, unscopedDashboardSections } from "@/lib/dashboard-sections";
 import type { Project } from "@/lib/types";
 
 const sectionTitles: Record<string, string> = {
-  events: "Delivery Inspector",
-  issues: "Dead Letter Queue & Outage Recovery",
-  "test-studio": "Interactive Test Webhook Studio",
-  sources: "Inbound Webhook Sources",
-  incoming: "Inbound Webhook Sources",
-  destinations: "Outbound Destinations & Health",
-  connections: "Conditional Routing & Payload Transforms",
-  "customer-portal": "Customer-Facing Webhook Portal",
-  alerts: "Failure Alerts & Notification Channels",
-  analytics: "Delivery Analytics",
-  settings: "Project Settings",
-  team: "Workspace & Team",
-  billing: "Billing, Prepaid Credits & Plan Quota",
+  ...unscopedDashboardSections,
+  incoming: unscopedDashboardSections.sources,
+  team: "Workspace Settings & Collaborators",
 };
 
 function useWorkspaceContext(projects: Project[]) {
@@ -38,13 +29,14 @@ export function WorkspaceTitle({ projects, inventoryAvailable = true }: { projec
   const workspaceId = query.get("workspace");
   const noProject = pathname === "/dashboard" && inventoryAvailable &&
     !projects.some(item => !workspaceId || item.account_id === workspaceId);
+  const section = emptyDashboardSection(query.get("section"));
   const title = match
     ? (match[2] ? sectionTitles[match[2]] ?? "Project" : "Delivery Overview & Telemetry")
-    : pathname.includes("/workspaces/") ? "Workspace Settings"
+    : pathname.includes("/workspaces/") ? "Workspace Settings & Collaborators"
       : pathname.startsWith("/dashboard/account") ? "Account Settings"
       : pathname.startsWith("/dashboard/security") ? "Platform Security"
       : pathname.startsWith("/dashboard/support") ? "Support & Docs"
-      : noProject && query.get("view") !== "projects" ? "Delivery Overview & Telemetry"
+      : noProject && query.get("view") !== "projects" ? unscopedDashboardSections[section ?? "overview"]
       : "Project Management & Provisioning";
 
   return (
@@ -64,18 +56,23 @@ export function WorkspaceTitle({ projects, inventoryAvailable = true }: { projec
   );
 }
 
-export function DashboardQuickActions({ projects }: { projects: Project[] }) {
-  const { project } = useWorkspaceContext(projects);
-  if (!project?.is_active) return null;
-  const base = "/dashboard/projects/" + project.id;
-  const canTest = ["developer", "admin", "owner"].includes(project.role ?? "");
+export function DashboardQuickActions({ projects, inventoryAvailable = true }: { projects: Project[]; inventoryAvailable?: boolean }) {
+  const { project, pathname } = useWorkspaceContext(projects);
+  const query = useSearchParams();
+  const workspaceId = query.get("workspace");
+  const empty = inventoryAvailable && pathname === "/dashboard" &&
+    !projects.some(item => !workspaceId || item.account_id === workspaceId);
+  if (!project?.is_active && !empty) return null;
+  const base = project ? "/dashboard/projects/" + project.id : "";
+  const scope = workspaceId ? "/dashboard?workspace=" + encodeURIComponent(workspaceId) + "&" : "/dashboard?";
+  const canTest = empty || ["developer", "admin", "owner"].includes(project?.role ?? "");
   return (
     <>
-      <Link className="hs-dashboard-log-search" href={base + "/events"}>
+      <Link className="hs-dashboard-log-search" href={empty ? scope + "section=events" : base + "/events"}>
         <Search size={14} aria-hidden="true" /> <span>Search event logs</span>
       </Link>
       {canTest && (
-        <Link className="hs-dashboard-test-action" href={base + "/test-studio"} aria-label="Send test event">
+        <Link className="hs-dashboard-test-action" href={empty ? scope + "section=test-studio" : base + "/test-studio"} aria-label="Send test event">
           <Send size={14} aria-hidden="true" /> <span>Send Test Event</span>
         </Link>
       )}

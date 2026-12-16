@@ -1,5 +1,6 @@
-import Link from "next/link";
+import { DashboardRouteTabs, dashboardWorkspaceTabs } from "@/components/dashboard-route-tabs";
 import { notFound, redirect } from "next/navigation";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { dashboardProfile } from "@/lib/dashboard-data";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
@@ -33,14 +34,26 @@ export default async function WorkspaceSettings({params,searchParams}:{params:Pr
   } else return <p role="alert">Workspace settings are temporarily unavailable.</p>;
   const manageTeam = ["owner","admin"].includes(workspace.role);
   const active = manageTeam && tab === "team" ? "team" : "general";
-  const team = active === "team" ? await djangoFetch(root+"team/",{},token).catch(()=>null) : null;
+  const team = manageTeam ? await boundedBackendRead<TeamResponse>(
+    signal => djangoFetch(root+"team/", {signal}, token), result => result.json(),
+  ) : null;
+  const roster = team?.ok && team.data && Array.isArray(team.data.members) && Array.isArray(team.data.invitations)
+    ? team.data : null;
+  const organization = workspace.role === "owner" && lifecycleAvailable
+    ? <WorkspaceSettingsManager key={workspace.name} id={workspace.id} name={workspace.name}/>
+    : <section className="workspace-card"><h2>Organization Profile</h2><p>{workspace.name}</p>
+        <p>Your role: {workspace.role}</p>
+        {workspace.role === "owner" && !lifecycleAvailable && <p role="status">Workspace editing and deletion are temporarily unavailable.</p>}
+      </section>;
   const href = (section:string) => "/dashboard/workspaces/"+accountId+"/settings?tab="+section+(project?"&project="+encodeURIComponent(project):"");
   return <div className="workspace-main">
     <header className="workspace-heading"><div><h1>Workspace settings</h1><p>{workspace.name}</p></div></header>
-    <nav className="workspace-actions" aria-label="Workspace settings tabs">
-      <Link aria-current={active==="general"?"page":undefined} className="workspace-button workspace-button-alt" href={href("general")}>General</Link>
-      {manageTeam && <Link aria-current={active==="team"?"page":undefined} className="workspace-button workspace-button-alt" href={href("team")}>Team</Link>}
-    </nav>
-    {active === "team" ? team?.ok ? <TeamManager initial={await team.json() as TeamResponse}/> : <p role="alert">Team management is unavailable.</p> : workspace.role === "owner" && lifecycleAvailable ? <WorkspaceSettingsManager key={workspace.name} id={workspace.id} name={workspace.name}/> : <section className="workspace-card"><h2>Organization</h2><p>{workspace.name}</p><p>Your role: {workspace.role}</p>{workspace.role === "owner" && !lifecycleAvailable && <p role="status">Workspace editing and deletion are temporarily unavailable.</p>}</section>}
+    <DashboardRouteTabs label="Workspace settings tabs" active={active} items={dashboardWorkspaceTabs
+      .filter(tab => tab.id !== "team" || manageTeam).map(tab => ({ ...tab, href: href(tab.id) }))} />
+
+    {active === "team"
+      ? roster ? <TeamManager initial={roster} /> : <p role="alert">Team management is unavailable.</p>
+      : roster ? <TeamManager initial={roster} organization={<div className="workspace-panels">{organization}</div>} /> : organization}
+
   </div>;
 }

@@ -1,7 +1,7 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { DashboardUnavailableAccountControls, DashboardUnavailableSecurityControls } from "@/components/dashboard-reference-states";
+import { DashboardRouteTabs, dashboardAccountTabs } from "@/components/dashboard-route-tabs";
 import AuthenticatorPanel from "@/components/security-panel";
 import ControlTokenPanel from "@/components/control-token-panel";
 import { TypedAccountDeletion } from "@/components/typed-account-deletion";
@@ -14,7 +14,6 @@ export const metadata = { title: "Account settings" };
 export default async function AccountSettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; project?: string }> }) {
   const { tab, project } = await searchParams;
   const active = tab === "security" || tab === "tokens" ? tab : "general";
-  const tabs = [{id:"general",label:"General"}, {id:"security",label:"Security"}, {id:"tokens",label:"Control tokens"}];
   const token = await sessionToken();
   if (!token) redirect("/login");
   const [profile, response] = await Promise.all([
@@ -34,9 +33,8 @@ export default async function AccountSettingsPage({ searchParams }: { searchPara
       <header className="workspace-heading">
         <h1>Account settings</h1>
       </header>
-      <nav className="workspace-actions" aria-label="Account settings tabs">
-        {tabs.map(item => <Link key={item.id} aria-current={active === item.id ? "page" : undefined} className="workspace-button workspace-button-alt" href={"/dashboard/account?tab=" + item.id + (project ? "&project=" + encodeURIComponent(project) : "")}>{item.label}</Link>)}
-      </nav>
+      <DashboardRouteTabs label="Account settings tabs" active={active}
+        items={dashboardAccountTabs.map(item => ({ ...item, href: "/dashboard/account?tab=" + item.id + (project ? "&project=" + encodeURIComponent(project) : "") }))} />
       {active === "security" ? <><AuthenticatorPanel /><DashboardUnavailableSecurityControls /></> : active === "tokens" ? <ControlTokenPanel /> : <>
       <section className="workspace-card" aria-labelledby="account-profile">
         <h2 id="account-profile">Profile and access</h2>
