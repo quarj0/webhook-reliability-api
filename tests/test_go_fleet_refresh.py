@@ -16,12 +16,9 @@ def refresh(tmp_path):
     python.write_text(
         '#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n'
         'for name in HOOKSTRIDE_GO_DELIVERY_PROJECT_ID HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS '
-        'HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID HOOKSTRIDE_GO_INBOUND_CONFIG_FILE; do\
-'
-        '  if printenv "$name" >/dev/null 2>&1; then exit 90; fi\
-'
-        'done\
-'
+        'HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID HOOKSTRIDE_GO_INBOUND_CONFIG_FILE; do\n'
+        '  if printenv "$name" >/dev/null 2>&1; then exit 90; fi\n'
+        'done\n'
         'if [ "$2" = commission_go_fleet ] && [ "$3" = --check ]; then\n'
         '  exit "${CHECK_EXIT:-0}"\n'
         'fi\n'
