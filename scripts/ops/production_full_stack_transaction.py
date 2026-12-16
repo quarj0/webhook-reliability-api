@@ -75,7 +75,8 @@ def validate(plan):
     ids = []
     for side in ("old", "new"):
         group = plan[side]
-        require(isinstance(group, dict) and set(group) == set(plan_roles(plan)), "Incomplete service set")
+        require(isinstance(group, dict) and set(group) == set(plan_roles(plan)),
+                "Incomplete service set")
         ids.extend(group.values())
     ids.append(plan["gateway"])
     require(
