@@ -95,3 +95,16 @@ recovery exercise in a disposable environment. No manual configuration or
 new release-specific scripts between the two merges. Until those checks have
 passed, report the architecture as incomplete. A test with simulated services
 does not replace the live repeat-deployment evidence.
+
+
+### Complete immutable runtime admission
+
+The read-only production discovery command now also supports
+`python scripts/ops/discover_production_candidate.py SERVED_SHA --runtime-set`.
+It selects the newest successful current-main CI push, requires matching
+Django and Go R2 receipts for the exact same run and attempt, and returns
+a complete digest-qualified Django/Go/Go-egress image map. A missing receipt,
+rerun, newer push, mutable tag or mismatch refuses admission rather than
+reusing a previous image. The legacy Django-only invocation remains unchanged.
+This is a reusable input to the permanent controller, not an authorization
+to apply migrations, commission Go, or route production traffic.

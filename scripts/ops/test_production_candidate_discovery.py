@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import Mock
 
-from discover_production_candidate import discover
+from discover_production_candidate import discover, discover_runtime
 from production_candidate_admission import REPOSITORY, WORKFLOW_ID
 
 MAIN, DEPLOYED = "a" * 40, "b" * 40
@@ -97,4 +97,92 @@ class DiscoveryTests(unittest.TestCase):
                     ref(MAIN), first, {"workflow_runs": [latest], "total_count": 1}, ref(MAIN)
                 ]
                 with self.assertRaisesRegex(ValueError, "changed during selection"):
+                    self.select()
+
+
+class RuntimeDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Mock()
+        self.django = Mock(return_value=dict(revision=MAIN, run_id=20, run_attempt=1, image=IMAGE))
+        self.images = {
+            "go": "ghcr.io/quarj0/hookstride-production-go@sha256:" + "d" * 64,
+            "go_egress": "ghcr.io/quarj0/hookstride-production-go-egress@sha256:" + "e" * 64,
+        }
+        self.go = Mock(return_value=dict(revision=MAIN, run_id=20, run_attempt=1,
+                                         images=dict(self.images)))
+
+    def configure(self, runs=None, *, after=None, end=MAIN):
+        runs = [run(20)] if runs is None else runs
+        after = runs if after is None else after
+        self.client.metadata.side_effect = [
+            ref(MAIN), {"workflow_runs": runs, "total_count": len(runs)},
+            {"workflow_runs": after, "total_count": len(after)}, ref(end),
+        ]
+
+    def select(self, deployed=DEPLOYED):
+        return discover_runtime(self.client, deployed, verify_django=self.django,
+                                verify_go=self.go)
+
+    def test_complete_runtime_set_same_attempt(self):
+        self.configure()
+        self.assertEqual(self.select(), {
+            "status": "verified", "revision": MAIN, "run_id": 20, "run_attempt": 1,
+            "images": {"django": IMAGE, **self.images},
+        })
+        self.django.assert_called_once_with(self.client, 20)
+        self.go.assert_called_once_with(self.client, 20)
+
+    def test_current_and_unfinished_do_not_fetch_receipts(self):
+        self.configure()
+        self.assertEqual(self.select(MAIN)["status"], "current")
+        for runs, expected in [
+            ([], "waiting"),
+            ([run(19), run(20, "in_progress", None)], "waiting"),
+            ([run(19), run(20, conclusion="failure")], "ci-not-passed"),
+        ]:
+            self.configure(runs)
+            self.assertEqual(self.select()["status"], expected)
+        self.django.assert_not_called()
+        self.go.assert_not_called()
+
+    def test_missing_receipt_is_not_replaced_with_an_old_image(self):
+        self.configure()
+        self.go.side_effect = ValueError("No verified Go receipt")
+        with self.assertRaisesRegex(ValueError, "No verified Go receipt"):
+            self.select()
+
+    def test_mixed_revision_run_attempt_or_boolean_identity_refuses(self):
+        original = self.go.return_value.copy()
+        for field, wrong in [
+            ("revision", DEPLOYED), ("run_id", 19), ("run_attempt", 2),
+            ("run_attempt", True),
+        ]:
+            with self.subTest(field=field, wrong=wrong):
+                self.configure()
+                self.go.return_value = dict(original, **{field: wrong})
+                with self.assertRaisesRegex(ValueError, "disagree"):
+                    self.select()
+
+    def test_wrong_registry_missing_role_or_mutable_tag_refuses(self):
+        for images in [
+            {"go": self.images["go"]},
+            {**self.images, "go": "ghcr.io/quarj0/hookstride-production-go:latest"},
+            {**self.images, "go_egress": self.images["go"]},
+            {**self.images, "extra": IMAGE},
+        ]:
+            with self.subTest(images=images):
+                self.configure()
+                self.go.return_value["images"] = images
+                with self.assertRaisesRegex(ValueError, "runtime image set"):
+                    self.select()
+
+    def test_main_movement_newer_run_and_rerun_refuse(self):
+        for kwargs in [
+            {"end": DEPLOYED},
+            {"after": [run(20), run(21, "queued", None)]},
+            {"after": [dict(run(20), run_attempt=2)]},
+        ]:
+            with self.subTest(kwargs=kwargs):
+                self.configure(**kwargs)
+                with self.assertRaisesRegex(ValueError, "changed during runtime selection"):
                     self.select()
