@@ -113,8 +113,6 @@ services:
       dashboard: {}
     environment:
       <<: *app-env
-      HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: "${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:-}"
-      HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID: "${HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID:-}"
       HOOKSTRIDE_GO_EVENT_API_ORIGIN: "https://api-dev.hookstride.com/go"
       HOOKSTRIDE_GO_INBOUND_ORIGIN: "${HOOKSTRIDE_GO_INBOUND_ORIGIN:-https://api-dev.hookstride.com/go}"
       HOOKSTRIDE_GO_DASHBOARD_ORIGIN: "${HOOKSTRIDE_GO_DASHBOARD_ORIGIN:-}"
