@@ -176,7 +176,6 @@ urlpatterns = [
     ),
     *legacy_webhook_urlpatterns(),
     *control_urlpatterns(),
-    path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]
 
 if settings.DEBUG:
