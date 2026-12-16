@@ -60,8 +60,14 @@ assert networks["control-db"]["internal"]
 assert set(postgres["networks"]) == {"control-db", "worker-db", "erasure-db"}
 assert erasure_members == {"postgres"}
 assert postgres["networks"]["erasure-db"]["aliases"] == ["hookstride-go-erasure-postgres"]
-assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress"}
-assert set(sync["networks"]) == {"control-db", "source-uplink"}
+assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress", "publisher-egress"}
+assert set(sync["networks"]) == {"control-db", "source-uplink", "publisher-egress"}
+assert networks["publisher-egress"]["internal"]
+assert networks["publisher-egress"]["ipam"]["config"][0]["subnet"] == "10.240.245.8/29"
+assert {
+    name for name, service in services.items() if "publisher-egress" in service.get("networks", {})
+} == {"config-sync", "egress-proxy"}
+assert proxy["networks"]["publisher-egress"]["aliases"] == ["hookstride-go-publisher-egress"]
 assert sync["build"]["dockerfile"] == "deploy/go-staging/Dockerfile.sync"
 # The hosted publisher owns routing capability in application code.
 routing_flag = "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED"
@@ -74,7 +80,9 @@ for manifest in (source, source.with_name("docker-compose.go-staging.registry.ym
 assert sync["environment"]["HOOKSTRIDE_RUNTIME_ROLE"] == "hosted-publisher"
 assert routing_flag not in sync["environment"]
 assert sync["environment"]["WEBHOOK_INGRESS_ENCRYPTION_KEY"]
-assert sync["environment"]["WEBHOOK_EGRESS_PROXY"]
+assert sync["environment"]["WEBHOOK_EGRESS_PROXY"] == (
+    "http://hookstride-go-publisher-egress:3128"
+)
 assert networks["dashboard"]["external"]
 assert dashboard_members == {"go-api", "go-destination-probe"}
 assert set(probe["networks"]) == {"dashboard", "delivery-egress"}
