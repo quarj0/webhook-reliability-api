@@ -225,7 +225,12 @@ def status_for_project(project, event_id=None):
 def sse(name, data):
     # SSE carries JSON, never HTML. Escaping HTML-significant characters at
     # the wire boundary preserves decoded text and prevents HTML interpretation.
-    payload = json.dumps(data).replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    payload = (
+        json.dumps(data)
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+    )
     return "event: " + name + "\ndata: " + payload + "\n\n"
 
 
