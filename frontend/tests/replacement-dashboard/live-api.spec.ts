@@ -94,6 +94,10 @@ test('live standard key lifecycle uses backend responses and never stores the se
   });
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
+  await expect(page.getByRole('heading',{name:'Authentication & MFA'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Delivery Network Hardening'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'—',exact:true})).toHaveCount(3);
+  await expect(page.getByRole('button',{name:'—',exact:true}).first()).toBeDisabled();
   await page.getByRole('button',{name:'Create API Key',exact:true}).click();
   await page.getByLabel('Key Name').fill('Fixture key');
   await expect(page.getByText('This key has standard project permissions.',{exact:false})).toBeVisible();

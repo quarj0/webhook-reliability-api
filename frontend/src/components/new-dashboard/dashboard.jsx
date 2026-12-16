@@ -46,7 +46,7 @@ import {
 // ============================================================================
 // The supplied prototype defines the future contracts. No legacy endpoint is called.
 import { hookstrideApi } from './preview-client';
-import { useLiveInventory, LiveDashboardContent, liveRequest } from './live-dashboard-api';
+import { useLiveInventory, LiveDashboardContent, LiveKeys, liveRequest } from './live-dashboard-api';
 import { ApiKeysSection } from './api-keys-section';
 import { ConnectionsSection } from './connections-section';
 import { RoutingPreview } from './routing-preview';
@@ -2953,8 +2953,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         {/* MAIN VIEWPORT                                                       */}
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
-          {live && (liveInventory.status !== 'ready' ? <div role="status" className="rounded-xl border border-zinc-800 p-5 text-sm text-zinc-300">{liveInventory.status === 'loading' ? 'Loading workspace and projects…' : <>{liveInventory.error} <button className="underline text-indigo-300" onClick={liveInventory.refresh}>Retry</button></>}</div> : activeNav !== 'projects' ? <LiveDashboardContent key={activeProjectId + ':' + activeNav} section={activeNav} projectId={activeProjectId} account={liveInventory.account} memberships={liveInventory.memberships} onNavigate={setActiveNav} /> : null)}
-          {(!live || (liveInventory.status === 'ready' && activeNav === 'projects')) && <>
+          {live && (liveInventory.status !== 'ready' ? <div role="status" className="rounded-xl border border-zinc-800 p-5 text-sm text-zinc-300">{liveInventory.status === 'loading' ? 'Loading workspace and projects…' : <>{liveInventory.error} <button className="underline text-indigo-300" onClick={liveInventory.refresh}>Retry</button></>}</div> : !['projects','security'].includes(activeNav) ? <LiveDashboardContent key={activeProjectId + ':' + activeNav} section={activeNav} projectId={activeProjectId} account={liveInventory.account} memberships={liveInventory.memberships} onNavigate={setActiveNav} /> : null)}
+          {(!live || (liveInventory.status === 'ready' && ['projects','security'].includes(activeNav))) && <>
           {storageError && <p role="alert" className="p-3 rounded-xl border border-rose-500/30 text-rose-300 text-xs">Browser storage is unavailable. Recent changes may not survive a reload.</p>}
           {/* ZERO-PROJECT WORKSPACE EMPTY STATE */}
           {showNoProjectEmptyState && (
@@ -4305,7 +4305,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
           {/* 13. API KEYS & SECURITY VIEW */}
           {!showNoProjectEmptyState && activeNav === 'security' && (
             <div className="space-y-6">
-              <ApiKeysSection key={scope} environment={activeEnvironment} projectId={activeProjectId} apiKeys={apiKeys} setApiKeys={setApiKeys} />
+              {live ? <LiveKeys key={scope} projectId={activeProjectId}/> : <ApiKeysSection key={scope} environment={activeEnvironment} projectId={activeProjectId} apiKeys={apiKeys} setApiKeys={setApiKeys} />}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs">
@@ -4313,19 +4313,20 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   <div className="flex items-center justify-between py-2 border-b border-zinc-800/70">
                     <span className="text-zinc-300">TOTP Authenticator App</span>
                     <button
+                      disabled={live}
                       onClick={() => setMfaEnabled((v) => !v)}
                       className={`px-2.5 py-1 rounded font-mono cursor-pointer ${
-                        mfaEnabled
+                        !live && mfaEnabled
                           ? 'bg-emerald-500/15 text-emerald-300'
                           : 'bg-zinc-800 text-zinc-400'
                       }`}
                     >
-                      {mfaEnabled ? 'Enabled' : 'Disabled'}
+                      {live ? '—' : mfaEnabled ? 'Enabled' : 'Disabled'}
                     </button>
                   </div>
                   <div className="flex items-center justify-between py-2">
                     <span className="text-zinc-300">Passwordless Email & Google OAuth</span>
-                    <span className="font-mono text-emerald-400">Active</span>
+                    <span className="font-mono text-emerald-400">{live ? '—' : 'Active'}</span>
                   </div>
                 </div>
 
@@ -4336,27 +4337,29 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   <div className="flex items-center justify-between py-2 border-b border-zinc-800/70">
                     <span className="text-zinc-300">SSRF & Private-Network Blocklist</span>
                     <button
+                      disabled={live}
                       onClick={() => setSsrfProtection((v) => !v)}
                       className={`px-2.5 py-1 rounded font-mono cursor-pointer ${
-                        ssrfProtection
+                        !live && ssrfProtection
                           ? 'bg-emerald-500/15 text-emerald-300'
                           : 'bg-zinc-800 text-zinc-400'
                       }`}
                     >
-                      {ssrfProtection ? 'Enforced' : 'Off'}
+                      {live ? '—' : ssrfProtection ? 'Enforced' : 'Off'}
                     </button>
                   </div>
                   <div className="flex items-center justify-between py-2">
                     <span className="text-zinc-300">Sensitive Header & Secret Redaction</span>
                     <button
+                      disabled={live}
                       onClick={() => setPayloadRedaction((v) => !v)}
                       className={`px-2.5 py-1 rounded font-mono cursor-pointer ${
-                        payloadRedaction
+                        !live && payloadRedaction
                           ? 'bg-emerald-500/15 text-emerald-300'
                           : 'bg-zinc-800 text-zinc-400'
                       }`}
                     >
-                      {payloadRedaction ? 'Enforced' : 'Off'}
+                      {live ? '—' : payloadRedaction ? 'Enforced' : 'Off'}
                     </button>
                   </div>
                 </div>
