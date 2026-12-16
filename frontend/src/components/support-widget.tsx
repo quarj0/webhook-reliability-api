@@ -65,7 +65,7 @@ function parseEvent(
 
 export function SupportWidget() {
   const pathname = usePathname();
-  return pathname === "/dashboard-test" || pathname?.startsWith("/dashboard-test/")
+  return pathname === "/dashboard" || pathname?.startsWith("/dashboard/") || pathname === "/dashboard-test" || pathname?.startsWith("/dashboard-test/")
     ? null
     : <LiveSupportWidget />;
 }

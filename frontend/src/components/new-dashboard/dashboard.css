@@ -1,0 +1,16 @@
+/* Scoped to the replacement dashboard; leave public site styles unchanged. */
+.hs-dashboard { color-scheme: dark; --spacing: 0.25rem; isolation: isolate; }
+.hs-dashboard main { min-width: 0; }
+.hs-dashboard :is(input, select, textarea, button) { max-width: 100%; }
+.hs-dashboard :is(input, select, textarea) { color-scheme: dark; }
+.hs-dashboard :is(button, a, input, select, textarea):focus-visible { outline: 2px solid #818cf8; outline-offset: 2px; }
+.hs-dashboard main [class~="grid"]:has(> [class*="rounded-xl"][class*="border"]),
+.hs-dashboard main [class~="grid"]:has(> [class*="rounded-2xl"][class*="border"]) { gap: 1.25rem; }
+.hs-dashboard main :is([class~="space-y-4"], [class~="space-y-6"]):has(> [class*="rounded-xl"][class*="border"]) { display: flex; flex-direction: column; gap: 1.25rem; }
+.hs-dashboard main :is([class~="space-y-4"], [class~="space-y-6"]):has(> [class*="rounded-xl"][class*="border"]) > * { margin-block: 0; min-width: 0; }
+.hs-dashboard main [class~="grid"] > * { min-width: 0; }
+.hs-dashboard main pre { overflow-x: auto; }
+@media (max-width: 639px) {
+  .hs-dashboard main [class~="grid"]:has(> [class*="rounded-xl"][class*="border"]) { gap: 1rem; }
+  .hs-dashboard main :is([class~="space-y-4"], [class~="space-y-6"]):has(> [class*="rounded-xl"][class*="border"]) { gap: 1rem; }
+}
