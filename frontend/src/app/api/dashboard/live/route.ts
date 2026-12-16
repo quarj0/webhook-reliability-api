@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
-import { sessionToken, validRequestOrigin } from "@/lib/session";
+import { sessionToken, validRequestOrigin, SESSION_COOKIE, MFA_COOKIE } from "@/lib/session";
 
 const headers = { "Cache-Control": "private, no-store" };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -85,11 +85,12 @@ export async function GET(request: NextRequest) {
       return failure(502);
     const { user, memberships } = profile.data;
     const ownerProject = projects.find(p => p.role === "owner");
-    const [create, deletion] = await Promise.all([
+    const [create, deletion, workspaceCreate] = await Promise.all([
       supportsMethod(token, "/control/v2/projects/", "POST"),
       ownerProject ? supportsMethod(token, "/control/v2/projects/" + ownerProject.id + "/", "DELETE") : false,
+      !memberships.some(m=>record(m)&&m.role==="owner") && supportsMethod(token,"/control/v2/workspaces/","POST"),
     ]);
-    return reply({ user, memberships, projects, capabilities: { create, deletion } });
+    return reply({ user, memberships, projects, capabilities: { create, deletion, workspaceCreate:!!workspaceCreate } });
   }
   const page = query.get("page");
   if ((page !== null && (!["destinations", "sources", "routing"].includes(section ?? "") || !/^[1-9]\d{0,3}$/.test(page) || query.getAll("page").length !== 1)) ||
@@ -829,33 +830,37 @@ async function workspaceInventory(token:string,accountId:string){
   if(settings.status!==200)return failure(settings.status);
   if(!validWorkspaceDetails(settings.data,accountId)||settings.data.role!==access.role)return failure(502);
   const admin=["owner","admin"].includes(access.role!);
-  const rename=access.role==="owner"&&await supportsMethod(token,root,"PATCH");
+  const [rename,removeWorkspace]=await Promise.all([access.role==="owner"&&supportsMethod(token,root,"PATCH"),access.role==="owner"&&supportsMethod(token,root,"DELETE")]);
   const workspace={id:settings.data.id,name:settings.data.name,role:settings.data.role,project_allowance:settings.data.project_allowance};
-  if(!admin)return reply({workspace,team:null,teamStatus:"restricted",capabilities:{rename:!!rename}});
+  if(!admin)return reply({workspace,team:null,teamStatus:"restricted",capabilities:{rename:!!rename,removeWorkspace:!!removeWorkspace}});
   const result=await read(token,root+"team/");
-  if(result.status!==200)return reply({workspace,team:null,teamStatus:"unavailable",capabilities:{rename:!!rename}});
+  if(result.status!==200)return reply({workspace,team:null,teamStatus:"unavailable",capabilities:{rename:!!rename,removeWorkspace:!!removeWorkspace}});
   const team=result.data;
   if(!validWorkspaceTeam(team,accountId)||team.role!==access.role)return failure(502);
   const target=team.members.find(m=>m.role!=="owner"&&m.user_id!==access.userId&&(access.role==="owner"||m.role!=="admin"));
   const invitation=team.invitations.find(i=>access.role==="owner"||i.role!=="admin");
-  const [invite,manageMember,resend,revoke]=await Promise.all([
+  const [invite,manageMember,resend,revoke,transfer]=await Promise.all([
     team.can_invite&&supportsMethod(token,root+"team/","POST"),
     !!target&&supportsMethod(token,root+"members/"+target.id+"/","POST"),
     team.can_invite&&!!invitation&&supportsMethod(token,root+"invitations/"+invitation.id+"/resend/","POST"),
-    !!invitation&&supportsMethod(token,root+"invitations/"+invitation.id+"/revoke/","POST")]);
+    !!invitation&&supportsMethod(token,root+"invitations/"+invitation.id+"/revoke/","POST"),
+    access.role==="owner"&&!!target&&supportsMethod(token,root+"owner/transfer/","POST")]);
   return reply({workspace,teamStatus:"available",team:{can_invite:team.can_invite,
     members:team.members.map(m=>({id:m.id,email:m.email,role:m.role,is_self:m.user_id===access.userId})),
     invitations:team.invitations.map(i=>({id:i.id,email:i.email,role:i.role,expires_at:i.expires_at}))},
-    capabilities:{rename:!!rename,invite:!!invite,manageMember:!!manageMember,resend:!!resend,revoke:!!revoke}});
+    capabilities:{rename:!!rename,removeWorkspace:!!removeWorkspace,transfer:!!transfer,invite:!!invite,manageMember:!!manageMember,resend:!!resend,revoke:!!revoke}});
 }
 async function workspaceMutation(token:string,body:Row){
   const action=body.workspace_action,id=body.account_id;
-  if(typeof id!=="string"||!uuid.test(id)||!["rename","invite","role","remove","resend","revoke"].includes(String(action)))return failure(400);
-  const keys=["workspace_action","account_id",...(action==="rename"?["name"]:action==="invite"?["email","role"]:
+  if(action==="create")return workspaceCreateMutation(token,body);
+  if(typeof id!=="string"||!uuid.test(id)||!["rename","invite","role","remove","resend","revoke","delete","transfer"].includes(String(action)))return failure(400);
+  const keys=["workspace_action","account_id",...(action==="rename"?["name"]:action==="delete"?["confirmation_name"]:action==="transfer"?["member_id","confirm_email","code"]:action==="invite"?["email","role"]:
     action==="role"?["member_id","role"]:action==="remove"?["member_id","confirmation_email"]:
     ["invitation_id",...(action==="revoke"?["confirmation_email"]:[])])];
   if(Object.keys(body).some(k=>!keys.includes(k)))return failure(400);
   if(action==="rename"&&!shortString(body.name,120))return failure(400);
+  if(action==="delete"&&!shortString(body.confirmation_name,120))return failure(400);
+  if(action==="transfer"&&(typeof body.member_id!=="string"||!uuid.test(body.member_id)||!shortString(body.confirm_email,150)||typeof body.code!=="string"||body.code.trim().length<6||body.code.length>32))return failure(400);
   if(action==="invite"&&(!shortString(body.email,150)||!/^\S+@\S+\.\S+$/.test(body.email)))return failure(400);
   if((action==="invite"||action==="role")&&(typeof body.role!=="string"||!assignableRoles.includes(body.role)))return failure(400);
   if((action==="role"||action==="remove")&&(typeof body.member_id!=="string"||!uuid.test(body.member_id)))return failure(400);
@@ -870,6 +875,12 @@ async function workspaceMutation(token:string,body:Row){
   if(action==="rename"){
     if(!owner)return failure(403);
     method="PATCH";payload={name:String(body.name).trim()};
+  }else if(action==="delete"){
+    if(!owner)return failure(403);
+    const current=await read(token,root);
+    if(current.status!==200)return failure(current.status);
+    if(!validWorkspaceDetails(current.data,id)||current.data.role!=="owner"||current.data.name!==body.confirmation_name)return failure(400);
+    method="DELETE";payload={confirmation_name:body.confirmation_name};
   }else{
     const result=await read(token,root+"team/");
     if(result.status!==200)return failure(result.status);
@@ -878,6 +889,12 @@ async function workspaceMutation(token:string,body:Row){
     if((action==="invite"||action==="resend")&&!team.can_invite)return failure(403);
     if(body.role==="admin"&&!owner)return failure(403);
     if(action==="invite"){path=root+"team/";payload={email:body.email,role:body.role};}
+    else if(action==="transfer"){
+      if(!owner)return failure(403);
+      const m=team.members.find(m=>m.id===body.member_id);
+      if(!m||m.role==="owner"||m.user_id===access.userId||m.email!==body.confirm_email)return failure(400);
+      path=root+"owner/transfer/";payload={member_id:m.id,confirm_email:body.confirm_email,code:String(body.code).trim()};
+    }
     else if(action==="role"||action==="remove"){
       const m=team.members.find(m=>m.id===body.member_id);
       if(!m)return failure(404);
@@ -895,12 +912,39 @@ async function workspaceMutation(token:string,body:Row){
   if(!await supportsMethod(token,path,method))return failure(405);
   try{
     const response=await djangoFetch(path,{method,signal:AbortSignal.timeout(15000),body:JSON.stringify(payload)},token);
+    if(action==="delete")return response.status===204?new NextResponse(null,{status:204,headers}):failure(response.status);
     if(response.status!==(action==="invite"||action==="resend"?201:200))return failure(response.status);
     const result:unknown=await response.json();
     if(action==="rename")return validWorkspaceDetails(result,id)&&result.name===payload.name?reply({updated:true}):failure(502);
     if(!record(result))return failure(502);
+    if(action==="transfer"){
+      if(result.transferred!==true)return failure(502);
+      const response=reply({transferred:true});
+      response.cookies.set(SESSION_COOKIE,"",{path:"/",maxAge:0});
+      response.cookies.set(MFA_COOKIE,"",{path:"/",maxAge:0});
+      return response;
+    }
     if(action==="invite"||action==="resend")return result.sent===true&&typeof result.id==="string"&&uuid.test(result.id)?reply({sent:true,id:result.id},201):failure(502);
     const key=action==="revoke"?"revoked":"updated";
     return result[key]===true?reply({[key]:true}):failure(502);
+  }catch{return failure(503);}
+}
+
+async function workspaceCreateMutation(token:string,body:Row){
+  if(Object.keys(body).sort().join(",")!=="name,request_id,workspace_action"||!shortString(body.name,120)||typeof body.request_id!=="string"||!uuid.test(body.request_id))return failure(400);
+  const gate=await environmentGate(token);if(gate)return gate;
+  const profile=await read(token,"/control/v2/me/");
+  if(profile.status!==200)return failure(profile.status);
+  if(!record(profile.data)||!Array.isArray(profile.data.memberships)||!profile.data.memberships.every(record))return failure(502);
+  // The backend serializes ownership and idempotency checks. Allow a retry
+  // with the same request ID even if the first request already created a workspace.
+  const path="/control/v2/workspaces/";
+  if(!await supportsMethod(token,path,"POST"))return failure(405);
+  try{
+    const response=await djangoFetch(path,{method:"POST",signal:AbortSignal.timeout(15000),body:JSON.stringify({name:body.name.trim(),request_id:body.request_id})},token);
+    if(![200,201].includes(response.status))return failure(response.status);
+    const result:unknown=await response.json();
+    if(!record(result)||typeof result.account_id!=="string"||!uuid.test(result.account_id)||typeof result.project_id!=="string"||!uuid.test(result.project_id))return failure(502);
+    return reply({account_id:result.account_id,project_id:result.project_id},response.status);
   }catch{return failure(503);}
 }

@@ -502,3 +502,48 @@ test('workspace team operations use real membership inventory, permissions and c
  expect(writes.map(w=>w.workspace_action)).toEqual(['rename','role','invite','resend','revoke','remove','remove']);
  expect(writes.every(w=>w.account_id===workspaceId)).toBe(true);
 });
+
+test('workspace retirement and recreation are authoritative and retry-safe',async({page,context})=>{
+ await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+ let name='Fixture Workspace',exists=true,denyDelete=true,failCreate=true;
+ const writes:Record<string,unknown>[]=[];
+ await page.route('**/api/dashboard/live**',async route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()==='POST'){
+   const body=req.postDataJSON();writes.push(body);
+   if(body.workspace_action==='delete'){
+    if(denyDelete)return route.fulfill({status:409,json:{detail:'Resolve pending payments first.'}});
+    exists=false;return route.fulfill({status:204,body:''});
+   }
+   if(body.workspace_action==='create'){
+    if(failCreate)return route.fulfill({status:503,json:{detail:'Backend request failed.'}});
+    exists=true;name=body.name;return route.fulfill({status:201,json:{account_id:workspaceId,project_id:projectId}});
+   }
+   return route.fulfill({status:400,json:{detail:'Unsupported action'}});
+  }
+  if(url.searchParams.get('section')==='workspace')return route.fulfill({json:{workspace:{id:workspaceId,name,role:'owner',project_allowance:{can_create:true}},teamStatus:'available',team:{can_invite:false,members:[],invitations:[]},capabilities:{rename:true,removeWorkspace:true}}});
+  if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
+  return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true,workspaceCreate:!exists},memberships:exists?[{account_id:workspaceId,account_name:name,role:'owner'}]:[],projects:exists?[{id:projectId,account_id:workspaceId,account_name:name,name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]:[]}});
+ });
+ await page.goto('/dashboard');
+ await page.locator('nav').getByRole('button',{name:/Workspace & Team/}).click();
+ await page.getByRole('button',{name:'Delete Workspace',exact:true}).click();
+ const deletion=page.getByRole('dialog',{name:'Delete Workspace'});
+ await expect(deletion.getByRole('button',{name:'Confirm Workspace Deletion'})).toBeDisabled();
+ await deletion.getByLabel('Confirm workspace name').fill('Fixture Workspace');
+ await deletion.getByRole('button',{name:'Confirm Workspace Deletion'}).click();
+ await expect(deletion.getByRole('alert')).toContainText('Resolve pending payments first.');
+ denyDelete=false;
+ await deletion.getByRole('button',{name:'Confirm Workspace Deletion'}).click();
+ await page.getByRole('button',{name:'Create Workspace',exact:true}).click();
+ const creation=page.getByRole('dialog',{name:'Create Workspace'});
+ await creation.getByLabel('Workspace Name').fill('Replacement workspace');
+ await creation.getByRole('button',{name:'Create Workspace',exact:true}).click();
+ await expect(creation.getByRole('alert')).toContainText('Backend request failed.');
+ failCreate=false;
+ await creation.getByRole('button',{name:'Retry Creation'}).click();
+ await expect(page.getByRole('heading',{name:'Replacement workspace',exact:true})).toBeVisible();
+ expect(writes.map(w=>w.workspace_action)).toEqual(['delete','delete','create','create']);
+ expect(writes[2].request_id).toBe(writes[3].request_id);
+ expect(writes[2].name).toBe(writes[3].name);
+});
