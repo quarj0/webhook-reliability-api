@@ -11,6 +11,8 @@ refresh() {
             echo "Fleet authority cannot be combined with explicit projects." >&2
             return 1
         fi
+        python manage.py commission_go_fleet --check \
+            --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || return 1
         python manage.py prepare_go_fleet --apply \
             --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || return 1
         python manage.py commission_go_fleet --apply \

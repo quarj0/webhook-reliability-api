@@ -15,6 +15,9 @@ def refresh(tmp_path):
     python = tmp_path / "python"
     python.write_text(
         '#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n'
+        'if [ "$2" = commission_go_fleet ] && [ "$3" = --check ]; then\n'
+        '  exit "${CHECK_EXIT:-0}"\n'
+        'fi\n'
         'if [ "$2" = prepare_go_fleet ]; then exit "${PREPARE_EXIT:-0}"; fi\n'
         'if [ "$2" = sync_go_project ]; then\n'
         '  test -z "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN:-}" || exit 1\n'
@@ -41,6 +44,7 @@ def test_fleet_refresh_discovers_all_projects_without_a_pilot(refresh):
     )
     assert result.returncode == 0, result.stderr
     assert calls == [
+        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
         f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
         f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
     ]
@@ -63,7 +67,10 @@ def test_failed_target_preparation_does_not_run_legacy_sync(refresh):
         PREPARE_EXIT="1",
     )
     assert result.returncode != 0
-    assert calls == [f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}"]
+    assert calls == [
+        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
+        f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
+    ]
 
 
 def test_unbound_installation_does_not_commission_or_discover_all_tenants(refresh):
@@ -85,3 +92,9 @@ def test_unbound_refresh_does_not_publish_history_credentials(refresh):
     )
     assert result.returncode == 0, result.stderr
     assert calls == ["manage.py sync_go_project --enable-delivery --allow-idle"]
+
+
+def test_failed_preflight_prevents_preparation_and_commissioning(refresh):
+    result, calls = refresh(HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, CHECK_EXIT="1")
+    assert result.returncode != 0
+    assert calls == [f"manage.py commission_go_fleet --check --expected-target-id {TARGET}"]
