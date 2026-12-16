@@ -87,7 +87,7 @@ test('testing resources remain isolated by project and environment', async ({ pa
   await selector.selectOption('proj_checkout_prod');
   await expect(page.getByRole('heading', {name:'Inbound Webhook Sources (4)', exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Production',exact:true}).click();
-  await expect(page.getByText('Production preview:',{exact:false})).toBeVisible();
+  await expect(page.getByText('Production preview:',{exact:false})).toHaveCount(0);
   await expect(page.getByRole('heading', {name:'Inbound Webhook Sources (0)', exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByRole('heading', {name:'Inbound Webhook Sources (4)', exact:true})).toBeVisible();

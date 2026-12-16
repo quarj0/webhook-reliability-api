@@ -934,14 +934,6 @@ export function DeliveryOverviewSection({
 
   return (
     <div className="space-y-6">
-      {isSandboxEnv && (
-        <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-between gap-3 text-xs">
-          <span className="text-amber-200">
-            <strong>Testing Sandbox Active:</strong> Displaying isolated mock telemetry and synthetic event IDs (`evt_test_...`).
-          </span>
-          <span className="font-mono text-[11px] text-amber-300">No live endpoints affected</span>
-        </div>
-      )}
 
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -2824,11 +2816,6 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
         {/* MAIN VIEWPORT                                                       */}
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
-          {!isSandboxEnv && (
-            <div role="status" className="px-4 py-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/25 text-xs text-indigo-200">
-              <strong>Production preview:</strong> No live backend is connected. All changes and deliveries here are simulated locally.
-            </div>
-          )}
           {/* ZERO-PROJECT WORKSPACE EMPTY STATE */}
           {showNoProjectEmptyState && (
             <div className="rounded-2xl bg-[#111113] border border-zinc-800/90 p-8 sm:p-12 text-center max-w-2xl mx-auto my-8 space-y-5">
