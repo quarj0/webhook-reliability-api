@@ -6,6 +6,13 @@ CREATE TABLE IF NOT EXISTS hookstride_data.projects (
     monthly_limit bigint CHECK (monthly_limit >= 0)
 );
 
+-- Execution environment identity is additive. All existing and legacy
+-- publisher inserts remain Production. Do not relax the constraint until
+-- workspace accounting, authorization and execution isolation are complete.
+ALTER TABLE hookstride_data.projects
+    ADD COLUMN IF NOT EXISTS environment text NOT NULL DEFAULT 'production'
+    CONSTRAINT go_project_environment_production_only CHECK (environment = 'production');
+
 -- A NULL expiry identifies a project managed directly by the Go fixture.
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS config_expires_at timestamptz;
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS config_generation bigint

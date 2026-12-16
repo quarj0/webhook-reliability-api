@@ -16,6 +16,7 @@ from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
 PROJECT_UNAVAILABLE = "The Django project is missing or inactive."
+ENVIRONMENT_UNAVAILABLE = "The project execution environment is not yet supported by Go."
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class IntakeConfiguration:
     delivery: tuple[tuple[UUID, bytes], ...] = ()
     delivery_replay_policies: dict[UUID, bytes] = field(default_factory=dict)
     inbound: tuple[tuple[UUID, bytes], ...] = ()
+    environment: str = Project.Environment.PRODUCTION
 
 
 class ProjectSyncConflict(Exception):
@@ -74,11 +76,15 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
     """Read within the caller's source transaction; a fleet grant supplies its own quota."""
     project = (
         Project.objects.filter(id=project_id, is_active=True, account__is_active=True)
-        .only("account_id")
+        .only("account_id", "environment")
         .first()
     )
     if not project:
         return IntakeConfiguration(disabled_reason=PROJECT_UNAVAILABLE)
+    if project.environment != Project.Environment.PRODUCTION:
+        # Never project a Testing customer into Production accounting or keys.
+        # Fleet commissioning also consumes this shared configuration reader.
+        return IntakeConfiguration(disabled_reason=ENVIRONMENT_UNAVAILABLE)
 
     limit = None
     if not fleet:
@@ -110,6 +116,7 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
             limit=limit,
             keys=active_keys,
             destinations=destination_names,
+            environment=project.environment,
         )
     contracts = None
     if go_destination_payload_available(project) or (
@@ -142,6 +149,7 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         delivery=delivery,
         delivery_replay_policies=replay_policies,
         inbound=seal_managed_sources(project_id, inbound_key, fleet=fleet) if inbound_key else (),
+        environment=project.environment,
     )
 
 
@@ -182,15 +190,16 @@ def sync_project(
         cursor.execute(
             """INSERT INTO hookstride_data.projects (
                    id, active, monthly_limit, config_expires_at,
-                   log_retention_days, config_generation
-               ) VALUES (%s, true, %s, statement_timestamp() + interval '5 minutes', %s, 1)
+                   log_retention_days, config_generation, environment
+               ) VALUES (%s, true, %s, statement_timestamp() + interval '5 minutes', %s, 1, %s)
                ON CONFLICT (id) DO UPDATE
                SET active = EXCLUDED.active, monthly_limit = EXCLUDED.monthly_limit,
                    config_expires_at = EXCLUDED.config_expires_at,
                    config_generation = projects.config_generation + 1,
                    log_retention_days = EXCLUDED.log_retention_days
-               WHERE projects.config_expires_at IS NOT NULL""",
-            (project_id, config.limit, settings.WEBHOOK_FREE_LOG_RETENTION_DAYS),
+               WHERE projects.config_expires_at IS NOT NULL
+                 AND projects.environment = EXCLUDED.environment""",
+            (project_id, config.limit, settings.WEBHOOK_FREE_LOG_RETENTION_DAYS, config.environment),
         )
         if cursor.rowcount != 1:
             raise ProjectSyncConflict("This project ID belongs to a Go-managed fixture.")
