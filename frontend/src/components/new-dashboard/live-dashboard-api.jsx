@@ -119,6 +119,9 @@ export function LiveKeys({projectId, initial}) {
     expiryKnown:k.expires_at !== undefined,
     status:k.is_active === true && !k.revoked_at ? 'active' : 'revoked',
   })) : [];
+  const scopeOptions = (Array.isArray(snapshot?.catalog?.scopes) ? snapshot.catalog.scopes : [])
+    .filter(scope => typeof scope?.id === 'string' && scope.id.length > 0)
+    .map(scope => ({ id:scope.id, desc:typeof scope.description === 'string' ? scope.description : '' }));
   async function mutate(action,payload) {
     const result = await liveRequest(root,{method:'POST',body:JSON.stringify({key_action:action,project_id:projectId,...payload})});
     // Keep the one-time secret available even if the post-mutation read fails.
@@ -134,7 +137,7 @@ export function LiveKeys({projectId, initial}) {
   if (!Array.isArray(snapshot?.keys)) return <><ApiKeysSection environment="Production" projectId={projectId} apiKeys={[]} setApiKeys={()=>{}} live={{canManage:false,canCreate:false,canEdit:false,canDelete:false,mutate}}/>{error&&<Notice>{error}</Notice>}</>;
   return <div className="space-y-5">
     {error && <Notice>{error}</Notice>}
-    <ApiKeysSection environment="Production" projectId={projectId} apiKeys={keys} setApiKeys={()=>{}} live={{canManage:snapshot.canManage===true,canCreate:snapshot.create===true,canEdit:snapshot.edit===true,canDelete:snapshot.remove===true,mutate}}/>
+    <ApiKeysSection environment="Production" projectId={projectId} apiKeys={keys} setApiKeys={()=>{}} live={{canManage:snapshot.canManage===true,canCreate:snapshot.create===true,canEdit:snapshot.edit===true,canDelete:snapshot.remove===true,scopeOptions,mutate}}/>
 
   </div>;
 }
