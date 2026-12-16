@@ -73,6 +73,7 @@ function harness(required, available = true) {
     react: hooks, "next/link": "a",
     "lucide-react": { CircleCheck: icon, CircleX: icon, Globe: icon, Terminal: icon },
     "react-hot-toast": { __esModule: true, default: { error() {} } },
+    "@/components/dashboard-recovery-policy": { LiveRecoveryContract: () => null, LiveRecoveryUnavailable: () => null },
     "@/lib/delivery-contract": { mappingMatches: () => false, parseDeliveryContract: () => null },
     "@/lib/bounded-backend-read": { boundedBackendRead: async send => send(undefined) },
   }, {

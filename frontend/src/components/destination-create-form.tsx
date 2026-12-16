@@ -5,6 +5,8 @@ import { CircleCheck, CircleX, Globe, Terminal } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import toast from "react-hot-toast";
 
+import { LiveRecoveryContract, LiveRecoveryUnavailable } from "@/components/dashboard-recovery-policy";
+import type { RecoverySettings } from "@/lib/project-recovery";
 import { mappingMatches, parseDeliveryContract } from "@/lib/delivery-contract";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import type { Destination } from "@/lib/types";
@@ -59,6 +61,7 @@ export function DestinationCreateForm({
   beginCreate,
   onCreateSettled,
   interactionLocked = false,
+  recovery,
 }: {
   projectId: string;
   reachabilityRequired?: boolean;
@@ -71,6 +74,7 @@ export function DestinationCreateForm({
   beginCreate?: () => boolean;
   onCreateSettled?: (knownOutcome: boolean) => void;
   interactionLocked?: boolean;
+  recovery?: RecoverySettings | null;
 }) {
   const [mode, setMode] = useState<"https" | "local">("https");
   const [enteringTunnelURL, setEnteringTunnelURL] = useState(false);
@@ -80,6 +84,8 @@ export function DestinationCreateForm({
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
+  const canSelectRecovery = Boolean(recovery?.included && recovery.available);
+  const [autoReplay, setAutoReplay] = useState(Boolean(recovery?.default_enabled));
   const [configureNow, setConfigureNow] = useState(false);
   const [format, setFormat] = useState("envelope");
   const [auth, setAuth] = useState("signed");
@@ -214,7 +220,8 @@ export function DestinationCreateForm({
         method: "POST", signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: name.trim(), url: receiverURL,
-          ...(contract ? { delivery_contract: contract } : {}) }),
+          ...(contract ? { delivery_contract: contract } : {}),
+          ...(canSelectRecovery ? { auto_replay_enabled: autoReplay } : {}) }),
       }), response => response.json(), 12000);
       if (response && [400, 401, 403, 404, 409, 429].includes(response.status)) {
         knownOutcome = ![409, 429].includes(response.status);
@@ -234,12 +241,15 @@ export function DestinationCreateForm({
         saved.credential_configured === (contract.auth_mode !== "signed") &&
         mappingMatches(saved.field_map, contract.field_map));
       knownOutcome = true;
+      if (canSelectRecovery && data.destination.auto_replay_enabled !== autoReplay)
+        toast.error("Destination saved, but automatic replay was not confirmed. Check Delivery settings before sending application events.");
       onCreated(data.destination, data.signing_secret, confirmed);
       setCredential("");
       setName("");
       setHTTPSURL("");
       setTunnelURL("");
       setProbe(undefined);
+      setAutoReplay(Boolean(recovery?.default_enabled));
     } catch {
       setCredential("");
       setUnconfirmed(true);
@@ -493,6 +503,16 @@ export function DestinationCreateForm({
               </div>
             )}
           </div>
+          {recovery !== undefined && (!canSelectRecovery
+            ? <div className="workspace-full"><LiveRecoveryUnavailable state={recovery} /></div>
+            : <fieldset className="workspace-full hs-recovery-policy-bar" disabled={busy || interactionLocked || unconfirmed}>
+                <legend>Automatic Outage Replay (Optional)</legend>
+                <label className="workspace-field"><span>Auto-Replay</span>
+                  <input type="checkbox" role="switch" aria-label="Automatic Outage Replay (Optional)"
+                    checked={autoReplay} onChange={event => setAutoReplay(event.target.checked)} />
+                </label>
+                <LiveRecoveryContract state={recovery} />
+              </fieldset>)}
           {atomicContractAvailable && (
             <label className="workspace-full destination-delivery-option">
               <input

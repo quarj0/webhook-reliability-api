@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { readProjectRecovery } from "@/lib/project-recovery-read";
 import { destinationReachabilityCapabilities } from "@/lib/destination-reachability";
 import { DestinationManager } from "@/components/destination-manager";
 import { djangoFetch } from "@/lib/backend";
@@ -27,6 +28,7 @@ export default async function DestinationsPage({
   let project: Project;
   let destinations: PageResult<Destination>;
   let capacity: DestinationCapacity | null = null;
+  const recovery = readProjectRecovery(projectId, token);
   const root = "/dashboard/projects/" + projectId + "/destinations";
   try {
     const [projectResponse, listResponse] = await Promise.all([
@@ -90,6 +92,7 @@ export default async function DestinationsPage({
         atomicContractAvailable={project.atomic_destination_contract === true}
         transformationsAvailable={project.workspace_plan_features?.included.payload_transformations !== false}
         recoveryHealthAvailable={Boolean(project.event_api_origin)}
+        recovery={await recovery}
         apiOrigin={project.event_api_origin || (await apiOrigin)}
       />
     </div>

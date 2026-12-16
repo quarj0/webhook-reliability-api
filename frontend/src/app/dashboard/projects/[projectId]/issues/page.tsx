@@ -2,6 +2,8 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { isDeliveryID, parseEventPage } from "@/lib/activity-read";
+import { DashboardRecoverySummary, DashboardRecoveryBadge } from "@/components/dashboard-recovery-policy";
+import { readProjectRecovery } from "@/lib/project-recovery-read";
 import { IssueBulkReplay } from "@/components/issue-bulk-replay";
 import { ReplayButton } from "@/components/replay-button";
 import { djangoFetch } from "@/lib/backend";
@@ -68,6 +70,7 @@ export default async function IssuesPage({ params, searchParams }: {
   const visible = (issues ?? []).filter(issue => !search || (issue.destination + " " + issue.error).toLowerCase().includes(search.toLowerCase()));
   if (sort === "impact") visible.sort((a,b) => b.occurrences - a.occurrences || Date.parse(b.latestAt) - Date.parse(a.latestAt));
   const canReplay = ["owner","admin","developer"].includes(project?.role ?? "");
+  const recovery = authorized ? await readProjectRecovery(projectId, token) : null;
   const capability = authorized && canReplay ? await boundedBackendRead<{included:boolean;available:boolean;max_batch:number}>(signal => djangoFetch(backend + "events/bulk-replay/", {signal}, token), result => result.json()) : null;
   const bulk = capability?.data;
   const bulkAvailable = bulk?.included === true && bulk.available === true && Number.isInteger(bulk.max_batch) && bulk.max_batch > 0 && bulk.max_batch <= 100;
@@ -88,6 +91,8 @@ export default async function IssuesPage({ params, searchParams }: {
       </header>
       {forbidden ? <p role="alert">You don’t have access to this delivery history.</p> :
         !issues || !page ? <section className="workspace-card"><p role="alert">Issues are temporarily unavailable.</p><Link href={issueURL}>Retry issues →</Link></section> : <>
+          <DashboardRecoverySummary state={recovery} action={<Link className="workspace-button workspace-button-alt"
+            href={base + "/destinations"}>Configure Policies</Link>} />
           <div className={styles.summary}>
             <section className="workspace-card"><span>Failed deliveries</span><strong>{page.count.toLocaleString()}</strong></section>
             <section className="workspace-card"><span>Failure groups{partial ? " (sample)" : ""}</span><strong>{issues.length.toLocaleString()}</strong></section>
@@ -120,6 +125,7 @@ export default async function IssuesPage({ params, searchParams }: {
                 return <li key={issue.id} className={styles.issue}>
                   <div className={styles.description}>
                     <h3>{issue.destination || "Unnamed destination"}</h3>
+                    <DashboardRecoveryBadge state={recovery} destinationId={issue.endpoint} />
                     <p>{issue.error}</p>
                     <small>{issue.occurrences} failed {issue.occurrences === 1 ? "delivery" : "deliveries"} · First in sample {dateTime.format(new Date(first))} UTC · Latest {dateTime.format(new Date(issue.latestAt))} UTC</small>
                     <details className={styles.detail}>

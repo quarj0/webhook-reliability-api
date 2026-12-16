@@ -45,7 +45,7 @@ export function SandboxWorkspace({ workspace, setWorkspace, workspaceNameInput, 
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Default Protection</span>
-                        <span className="font-mono text-indigo-300">Durable Outbox + Retries</span>
+                        <span className="font-mono text-indigo-300">Durable Outbox + Optional Auto-Replay</span>
                       </div>
                     </div>
                   </div>

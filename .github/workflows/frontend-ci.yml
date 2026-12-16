@@ -79,7 +79,8 @@ jobs:
             tests/runtime/connection-inventory.test.mjs \
             tests/runtime/connection-wizard-contract.test.mjs \
             tests/runtime/project-issues.test.mjs \
-            tests/runtime/delivery-contract.test.mjs
+            tests/runtime/delivery-contract.test.mjs \
+            tests/runtime/sandbox-auto-replay.test.mjs
       - name: Build
         timeout-minutes: 10
         run: pnpm run build

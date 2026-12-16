@@ -8,6 +8,9 @@ import Link from "next/link";
 
 import { DestinationSetupContract } from "@/components/destination-setup-contract";
 import { DestinationTestStep } from "@/components/destination-test-step";
+import { ProjectRecoverySettings } from "@/components/project-recovery-settings";
+import { DashboardRecoveryBadge } from "@/components/dashboard-recovery-policy";
+import type { RecoverySettings } from "@/lib/project-recovery";
 import { DestinationCreateForm } from "@/components/destination-create-form";
 import { DESTINATION_PAGE_SIZE, destinationPageCount, showDestinationNavigation, parseDestinationCapacity, type DestinationCapacity } from "@/lib/destination-pages";
 import type { Destination } from "@/lib/types";
@@ -39,6 +42,7 @@ export function DestinationManager({
   atomicContractAvailable = false,
   transformationsAvailable,
   recoveryHealthAvailable = false,
+  recovery = null,
   apiOrigin,
 }: {
   projectId: string;
@@ -51,6 +55,7 @@ export function DestinationManager({
   atomicContractAvailable?: boolean;
   transformationsAvailable?: boolean;
   recoveryHealthAvailable?: boolean;
+  recovery?: RecoverySettings | null;
   apiOrigin: string | null;
 }) {
   const [items, setItems] = useState(initial);
@@ -300,6 +305,7 @@ export function DestinationManager({
             reachabilityAvailable={reachabilityAvailable}
             reachabilityRequired={reachabilityRequired}
             atomicContractAvailable={atomicContractAvailable}
+            recovery={recovery}
             transformationsAvailable={transformationsAvailable}
             interactionLocked={navigationLocked}
             beginCreate={() => {
@@ -356,7 +362,7 @@ export function DestinationManager({
                 <tr>
                   <th scope="col">Destination</th>
                   <th scope="col">Receiving URL</th>
-                  <th scope="col">Status</th>
+                  <th scope="col">Status &amp; Recovery</th>
                   <th scope="col">Actions</th>
                 </tr>
               </thead>
@@ -380,6 +386,15 @@ export function DestinationManager({
                         <span className="destination-status" data-active={item.is_active}>
                           {item.is_active ? "Active" : "Paused"}
                         </span>
+                        {recovery?.destinations.some(row => row.id === item.id) ?
+                          <ProjectRecoverySettings projectId={projectId} initial={recovery} destinationId={item.id}
+                            canManage={canManage && !mutationLocked} compact active={item.is_active} />
+                          : <div className="hs-recovery-inline">
+                            <DashboardRecoveryBadge state={recovery && typeof item.auto_replay_enabled === "boolean"
+                              ? { ...recovery, destinations: [{ id: item.id, name: item.name, active: item.is_active,
+                                enabled: item.auto_replay_enabled, effective: item.is_active && item.auto_replay_enabled && recovery.available }] }
+                              : recovery} destinationId={item.id} active={item.is_active} />
+                          </div>}
                       </td>
                       <td data-label="Actions">
                         <div className="workspace-actions workspace-row-actions destination-actions">

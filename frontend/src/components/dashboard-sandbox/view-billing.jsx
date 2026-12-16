@@ -22,7 +22,7 @@ export function SandboxBilling({
   }
   return (
             <div className="space-y-6">
-              <p className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-xs text-amber-200">Billing preview with mock data. No payment is made in Test Mode.</p>
+              <p className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-xs text-amber-200">Billing preview with mock data. No payment is made in Test Mode, and automatic replay does not use another event credit.</p>
               <DashboardBillingTabs active={tab} onChange={setTab} />
               {tab === "overview" && (
                 <section className="space-y-3 rounded-xl border border-zinc-800 bg-[#111113] p-5" aria-label="Current plan">

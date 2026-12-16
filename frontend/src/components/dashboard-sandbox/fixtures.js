@@ -50,6 +50,7 @@ export const INITIAL_ENDPOINTS = [
     events24h: 112400,
     lastDelivery: '12s ago',
     subscribedTypes: ['payment_intent.succeeded', 'charge.succeeded'],
+    autoReplay: { enabled: true, mode: 'on-recovery', maxAttempts: 5, windowHours: 24 },
   },
   {
     id: 'ep_02',
@@ -67,6 +68,7 @@ export const INITIAL_ENDPOINTS = [
     events24h: 54300,
     lastDelivery: '34s ago',
     subscribedTypes: ['transfer.success', 'invoice.paid'],
+    autoReplay: { enabled: false, mode: 'on-recovery', maxAttempts: 3, windowHours: 12 },
   },
   {
     id: 'ep_03',
@@ -84,6 +86,7 @@ export const INITIAL_ENDPOINTS = [
     events24h: 17500,
     lastDelivery: '1m ago',
     subscribedTypes: ['email.delivered', 'email.bounced'],
+    autoReplay: { enabled: true, mode: 'on-recovery', maxAttempts: 5, windowHours: 24 },
   },
 ];
 

@@ -19,6 +19,7 @@ export function DeliveryOverviewSection({
   onNavigate,
   isSandboxEnv,
   headlineMetrics,
+  canAutoReplay,
 }) {
   const metrics = [
     { value: headlineMetrics.accepted.toLocaleString(), detail: 'Accepted by the webhook intake' },
@@ -65,7 +66,7 @@ export function DeliveryOverviewSection({
           <div>
             <h2 className="text-sm font-semibold text-zinc-100">Configured Destination Endpoints</h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Real-time delivery health, HMAC signing credentials, and circuit status
+              Real-time delivery health, auto-replay mode, and HMAC signing credentials
             </p>
           </div>
           <button
@@ -83,7 +84,7 @@ export function DeliveryOverviewSection({
             <thead>
               <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
                 <th className="py-2.5 px-4">Endpoint</th>
-                <th className="py-2.5 px-4">Status</th>
+                <th className="py-2.5 px-4">Status &amp; Recovery</th>
                 <th className="py-2.5 px-4">Success / Latency</th>
                 <th className="py-2.5 px-4">Signing Secret</th>
                 <th className="py-2.5 px-4 text-right">Controls</th>
@@ -100,6 +101,10 @@ export function DeliveryOverviewSection({
                   </td>
                   <td className="py-3 px-4">
                     <StatusPill status={ep.status} />
+                    <span className="hs-recovery-badge" data-on={Boolean(canAutoReplay && ep.status !== 'Paused' && (ep.autoReplay?.enabled ?? ep.deliveryPolicy?.autoReplay))}>
+                      {canAutoReplay && (ep.autoReplay?.enabled ?? ep.deliveryPolicy?.autoReplay)
+                        ? ep.status === 'Paused' ? 'Auto-Replay Paused' : 'Auto-Replay ON' : 'Manual Only'}
+                    </span>
                   </td>
                   <td className="py-3 px-4 font-mono text-zinc-300">
                     {ep.successRate}% • {ep.avgLatency}ms

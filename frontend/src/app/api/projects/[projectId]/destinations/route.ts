@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { destinationPageNumber, parseDestinationPage, parseDestinationCapacity } from "@/lib/destination-pages";
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { readProjectRecovery } from "@/lib/project-recovery-read";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
 export async function POST(
@@ -16,7 +17,7 @@ export async function POST(
   const token = await sessionToken();
   if (!token)
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
-  let body: { name?: string; url?: string; delivery_contract?: unknown };
+  let body: { name?: string; url?: string; delivery_contract?: unknown; auto_replay_enabled?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -39,13 +40,21 @@ export async function POST(
   if (body.delivery_contract !== undefined && (!body.delivery_contract || typeof body.delivery_contract !== "object" || Array.isArray(body.delivery_contract))) {
     return NextResponse.json({ detail: "Invalid delivery contract." }, { status: 400 });
   }
+  if (body.auto_replay_enabled !== undefined) {
+    if (typeof body.auto_replay_enabled !== "boolean")
+      return NextResponse.json({ detail: "Invalid automatic replay preference." }, { status: 400 });
+    const recovery = await readProjectRecovery(projectId, token).catch(() => null);
+    if (!recovery?.included || !recovery.available)
+      return NextResponse.json({ detail: "Automatic replay settings are unavailable for destination creation." }, { status: 400 });
+  }
   try {
     const response = await djangoFetch(
       "/control/v2/projects/" + projectId + "/destinations/",
       {
         method: "POST",
         body: JSON.stringify({ name: body.name.trim(), url: body.url.trim(),
-          ...(body.delivery_contract !== undefined ? { delivery_contract: body.delivery_contract } : {}) }),
+          ...(body.delivery_contract !== undefined ? { delivery_contract: body.delivery_contract } : {}),
+          ...(typeof body.auto_replay_enabled === "boolean" ? { auto_replay_enabled: body.auto_replay_enabled } : {}) }),
         signal: AbortSignal.timeout(10000),
       },
       token,
