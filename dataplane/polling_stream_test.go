@@ -203,4 +203,33 @@ func TestPollingStreamFoundation(t *testing.T) {
 	exec("DELETE FROM hookstride_data.polling_items WHERE project_id=$1::uuid AND destination_id=$2::uuid AND position=1", tenant.project, destination)
 	exec("UPDATE hookstride_data.polling_streams SET retained_from=2 WHERE project_id=$1::uuid AND destination_id=$2::uuid", tenant.project, destination)
 	reject(read, "HSP01", tenant.project, destination, another, 1)
+	// Management is internal and must use the authoritative stream capacity.
+	const provision = "SELECT hookstride_data.create_polling_consumer($1::uuid,$2::uuid,$3)::text"
+	reject(provision, "HSP04", tenant.project, destination, "new")
+	reject(provision, "P0002", other.project, destination, "foreign")
+	exec(setLimit, tenant.project, destination, 3)
+	var newConsumer string
+	if err := tx.QueryRow(ctx, provision, tenant.project, destination, "new").Scan(&newConsumer); err != nil {
+		t.Fatal(err)
+	}
+	checkCount(3)
+	checkRead(newConsumer, 2) // Starts at the oldest retained position.
+	const issue = "SELECT hookstride_data.issue_polling_credential($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,now()+interval '1 hour')"
+	const revoke = "SELECT hookstride_data.revoke_polling_credential($1::uuid,$2::uuid,$3::uuid,$4)"
+	newDigest := make([]byte, 32)
+	newDigest[0] = 3
+	reject(issue, "22023", tenant.project, destination, newConsumer, newDigest, false, false)
+	reject(issue, "P0002", other.project, destination, newConsumer, newDigest, true, true)
+	exec(issue, tenant.project, destination, newConsumer, newDigest, true, true)
+	if err := tx.QueryRow(ctx, securedRead, newDigest, tenant.project, destination, newConsumer, 1).Scan(&position); err != nil || position != 2 {
+		t.Fatalf("issued credential read=%d err=%v", position, err)
+	}
+	var revoked bool
+	if err := tx.QueryRow(ctx, revoke, tenant.project, destination, another, newDigest).Scan(&revoked); err != nil || revoked {
+		t.Fatalf("foreign revocation=%v err=%v", revoked, err)
+	}
+	if err := tx.QueryRow(ctx, revoke, tenant.project, destination, newConsumer, newDigest).Scan(&revoked); err != nil || !revoked {
+		t.Fatalf("revocation=%v err=%v", revoked, err)
+	}
+	reject(securedRead, "HSP03", newDigest, tenant.project, destination, newConsumer, 1)
 }
