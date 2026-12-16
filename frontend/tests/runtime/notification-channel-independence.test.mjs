@@ -67,6 +67,7 @@ test("concurrent channel writes complete independently; a failed row does not lo
     "react-hot-toast": { __esModule: true, default: { error() {}, success() {} } },
     "@/lib/bounded-backend-read": { boundedBackendRead: async send => send(undefined) },
     "@/lib/notification-channels": library,
+    "@/components/dashboard-alert-panels": load("components/dashboard-alert-panels.tsx"),
   }, { fetch: (url, options) => new Promise(resolve => {
     sent.push({ url, method: options.method, body: options.body, resolve });
   }) });
@@ -107,11 +108,13 @@ test("explicit legacy fallback is read-only and cannot present a mutually exclus
 test("channel tiles use local artwork or distinct neutral symbols, never letter placeholders", () => {
   const source = src("components/multi-notification-channel-settings.tsx");
   assert.doesNotMatch(src("components/failure-alert-settings.tsx"), /Each switch controls only its own alert type\./);
-  assert.match(source, /slack: <MessageSquare size=\{17\}/);
+  assert.match(source, /slack: <Image src="\/alert-channel-icons\/slack-mark\.png"/);
   assert.match(source, /teams: <UsersRound size=\{17\}/);
-  assert.match(source, /pagerduty: <Siren size=\{17\}/);
+  assert.match(source, /<Image className="delivery-alerts-pagerduty-wordmark" src="\/alert-channel-icons\/pagerduty-green\.svg" alt=\{label\}/);
   assert.match(source, /discord: <Image src="\/alert-channel-icons\/discord-clyde-white\.svg" alt="" width=\{20\} height=\{15\}/);
   assert.match(source, /<span aria-hidden="true" className="delivery-alerts-channel-icon"/);
+  assert.equal(readFileSync(new URL("../../public/alert-channel-icons/slack-mark.png", import.meta.url)).subarray(1, 4).toString("ascii"), "PNG");
+  assert.match(readFileSync(new URL("../../public/alert-channel-icons/pagerduty-green.svg", import.meta.url), "utf8"), /<svg/);
   const asset = readFileSync(new URL("../../public/alert-channel-icons/discord-clyde-white.svg", import.meta.url), "utf8");
   assert.match(asset, /^<svg width="64" height="48" viewBox="0 0 64 48" fill="none" xmlns="http:\/\/www\.w3\.org\/2000\/svg">\n<path d="[a-zA-Z0-9 .,-]+" fill="white"\/>\n<\/svg>\n$/);
 });
