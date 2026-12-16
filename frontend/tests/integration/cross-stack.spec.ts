@@ -844,10 +844,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await connectionSecret.getByRole("button", { name: "Done" }).click();
   // This control-plane-only CI fixture has no Go fleet target credentials.
   // It must fail closed rather than advertise a Django v1 or guessed v2 URL.
-  await expect(page.getByText(
+  await expect(page.getByRole("alert")).toContainText(
     "Source and route are saved, but an HTTPS ingress address was not confirmed.",
-    { exact: true },
-  )).toBeVisible();
+  );
   await expect(page.getByRole("region", { name: "Confirm a real delivery" })).toHaveCount(0);
 
   await page.goto("/dashboard/projects/" + projectId + "/incoming");
