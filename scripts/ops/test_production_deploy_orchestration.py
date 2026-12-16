@@ -2,7 +2,7 @@ import unittest
 from contextlib import nullcontext
 from unittest.mock import Mock
 
-from production_deploy_orchestration import run_once
+from production_deploy_orchestration import changed_paths, run_once
 
 OLD, NEW = "a" * 40, "b" * 40
 ACTIVE = {"revision": OLD, "slot": "hookstride-prod-private-candidate-aaaaaaa"}
@@ -67,6 +67,40 @@ class CoordinatorTests(unittest.TestCase):
         self.files(*(file(f"frontend/{i}") for i in range(300)))
         with self.assertRaises(ValueError):
             self.run_release()
+
+    def test_large_diff_uses_complete_trees_including_hidden_backend_change(self):
+        old_tree, new_tree = "c" * 40, "d" * 40
+        old_entries = [
+            dict(path=f"frontend/{i}", type="blob", mode="100644", sha="e" * 40)
+            for i in range(300)
+        ]
+        old_entries.append(dict(path="apps/old.py", type="blob", mode="100644", sha=OLD))
+        new_entries = [dict(item, sha=NEW) for item in old_entries[:-1]]
+        new_entries.append(dict(path="dataplane/main.go", type="blob", mode="100755", sha=OLD))
+        comparison = dict(status="ahead", behind_by=0, base_commit={"sha": OLD},
+                          merge_base_commit={"sha": OLD},
+                          files=[file(f"frontend/{i}") for i in range(300)])
+        self.github.metadata.side_effect = [
+            comparison,
+            {"sha": OLD, "tree": {"sha": old_tree}},
+            {"sha": old_tree, "truncated": False, "tree": old_entries},
+            {"sha": NEW, "tree": {"sha": new_tree}},
+            {"sha": new_tree, "truncated": False, "tree": new_entries},
+        ]
+        paths = changed_paths(self.github, OLD, NEW)
+        self.assertEqual(len(paths), 302)
+        self.assertIn("apps/old.py", paths)
+        self.assertIn("dataplane/main.go", paths)
+
+    def test_large_diff_refuses_truncated_tree(self):
+        self.github.metadata.side_effect = [
+            dict(status="ahead", behind_by=0, base_commit={"sha": OLD},
+                 merge_base_commit={"sha": OLD}, files=[]),
+            {"sha": OLD, "tree": {"sha": "c" * 40}},
+            {"sha": "c" * 40, "truncated": True, "tree": []},
+        ]
+        with self.assertRaisesRegex(ValueError, "Incomplete immutable release tree"):
+            changed_paths(self.github, OLD, NEW)
 
     def test_unhealthy_baseline_refuses_before_discovery(self):
         self.host.public_healthy.return_value = False
