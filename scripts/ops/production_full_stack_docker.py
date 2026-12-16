@@ -16,7 +16,12 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from production_full_stack_drain import graceful_stop, require_stopped_peer
+from production_full_stack_drain import (
+    GO_PROJECT,
+    graceful_stop,
+    require_stopped_peer,
+    roles_for_project,
+)
 
 MAX_RESPONSE = 8 * 1024 * 1024
 ID = re.compile(r"[0-9a-f]{64}")
@@ -177,14 +182,14 @@ class DockerEngine:
         return self.request("GET", "/networks/" + quote(name, safe=""))
 
     def containers(self, role, *, running=True):
-        require(role in ROLES, "Unknown service")
+        require(role in roles_for_project(self.project), "Unknown service")
         filters = {"label": ["com.docker.compose.project=" + self.project,
                              "com.docker.compose.service=" + role]}
         query = urlencode({"all": "0" if running else "1", "filters": json.dumps(filters)})
         return self.request("GET", "/containers/json?" + query)
 
     def create_peer(self, role, old, image, image_id, revision):
-        require(role in ROLES and re.fullmatch(r"[0-9a-f]{40}", revision),
+        require(role in roles_for_project(self.project) and re.fullmatch(r"[0-9a-f]{40}", revision),
                 "Invalid candidate identity")
         name = "hookstride-prod-managed-" + role + "-" + revision[:7]
         matches = [item for item in self.containers(role, running=False)
@@ -296,16 +301,24 @@ class DockerEngine:
 
     def term_ready(self, identity):
         require(ID.fullmatch(identity), "Invalid drain identity")
+        command = ["python", "-B", "-c", TERM_PROBE]
+        if self.project == GO_PROJECT:
+            obj = self.inspect(identity)
+            labels = obj["Config"]["Labels"]
+            require(obj["Id"] == identity
+                    and labels.get("com.docker.compose.project") == self.project
+                    and labels.get("com.docker.compose.service") in roles_for_project(self.project),
+                    "Unexpected Go drain identity")
+            command = ["/hookstride-data-plane", "check-signal-ready"]
         result = subprocess.run(
-            ["docker", "--host", "unix://" + self.socket_path, "exec", identity,
-             "python", "-B", "-c", TERM_PROBE],
+            ["docker", "--host", "unix://" + self.socket_path, "exec", identity, *command],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
             env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": os.environ.get("HOME", "/root")},
         )
         return result.returncode == 0
 
     def stop(self, role, identity):
-        require(role in ROLES and ID.fullmatch(identity), "Invalid drain target")
+        require(role in roles_for_project(self.project) and ID.fullmatch(identity), "Invalid drain target")
         obj = self.inspect(identity)
         marker = self.signal_dir / identity if self.signal_dir is not None else None
         if obj["State"]["Running"] and (marker is None or not marker.exists()):
