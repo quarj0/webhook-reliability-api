@@ -29,16 +29,32 @@ class Command(BaseCommand):
         if not options["apply"]:
             raise CommandError("Explicit --apply is required to commission workspaces.")
         dsn = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL", "")
-        roles = {
-            "worker_login": os.environ.get("HOOKSTRIDE_GO_FLEET_WORKER_LOGIN", ""),
-            "legacy_login": os.environ.get("HOOKSTRIDE_GO_FLEET_LEGACY_LOGIN", ""),
-            "publisher_login": os.environ.get("HOOKSTRIDE_GO_FLEET_PUBLISHER_LOGIN", ""),
+        role_env = {
+            "HOOKSTRIDE_GO_FLEET_WORKER_LOGIN": "worker_login",
+            "HOOKSTRIDE_GO_FLEET_LEGACY_LOGIN": "legacy_login",
+            "HOOKSTRIDE_GO_FLEET_PUBLISHER_LOGIN": "publisher_login",
         }
-        if not dsn or not all(roles.values()):
-            raise CommandError("Configure the pinned target and distinct fleet database roles.")
+        roles = {key: os.environ.get(name, "") for name, key in role_env.items()}
+        missing = [
+            name for name, value in {
+                "HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL": dsn,
+                **roles,
+                "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY": os.environ.get(
+                    "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", ""
+                ),
+                "HOOKSTRIDE_GO_INBOUND_CONFIG_KEY": os.environ.get(
+                    "HOOKSTRIDE_GO_INBOUND_CONFIG_KEY", ""
+                ),
+            }.items() if not value
+        ]
+        if missing:
+            raise CommandError(
+                "Configure required Go fleet dependencies: " + ", ".join(missing)
+            )
+        roles = {key: roles[name] for name, key in role_env.items()}
         try:
-            delivery = delivery_config_key(os.environ.get("HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", ""))
-            inbound = inbound_config_key(os.environ.get("HOOKSTRIDE_GO_INBOUND_CONFIG_KEY", ""))
+            delivery = delivery_config_key(os.environ["HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY"])
+            inbound = inbound_config_key(os.environ["HOOKSTRIDE_GO_INBOUND_CONFIG_KEY"])
             if (
                 os.getenv("HOOKSTRIDE_RUNTIME_ROLE") == "hosted-publisher"
                 or settings.GO_FLEET_HISTORY_KEY
