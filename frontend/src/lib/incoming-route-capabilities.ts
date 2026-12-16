@@ -60,3 +60,11 @@ export function routeConditionsMatch(expected: RouteConditions, actual: unknown)
   const a = keys(expected.rules), b = keys(parsed.rules);
   return a.every((key, index) => key === b[index]);
 }
+
+
+export function referenceRoutingAvailable(provider: string, goOriginAvailable: boolean, goCustomEnabled: boolean): boolean {
+  if (provider === "shopify") return false;
+  if (provider === "custom") return !goCustomEnabled;
+  if (["stripe", "github", "paystack"].includes(provider) && goOriginAvailable) return false;
+  return true;
+}
