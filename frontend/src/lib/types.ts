@@ -92,6 +92,7 @@ export type Destination = {
   id: string;
   name: string;
   url: string;
+  auto_replay_enabled?: boolean;
   is_active: boolean;
   created_at: string;
   updated_at: string;

@@ -7,7 +7,8 @@ import { djangoFetch } from "@/lib/backend";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { sessionToken } from "@/lib/session";
 import type { ApiKey, Project, Usage } from "@/lib/types";
-import { ProjectRecoverySettings, type RecoverySettings } from "@/components/project-recovery-settings";
+import { readProjectRecovery } from "@/lib/project-recovery-read";
+import { ProjectRecoverySettings } from "@/components/project-recovery-settings";
 import { SettingsIdentity } from "@/components/project-general-settings";
 import { TeamManager } from "@/components/team-manager";
 import type { TeamResponse } from "@/lib/console-entities";
@@ -59,7 +60,7 @@ export default async function ProjectSettings({ params, searchParams }: {
     },
   ) : null;
   const team = active === "access" && canManageTeam ? await boundedBackendRead<TeamResponse>(signal => djangoFetch("/control/v2/workspaces/" + project.account_id + "/team/", {signal}, token), result => result.json()) : null;
-  const recovery = active === "recovery" ? await boundedBackendRead<RecoverySettings>(signal=>djangoFetch(root+"recovery-settings/",{signal},token),result=>result.json()) : null;
+  const recovery = active === "recovery" ? await readProjectRecovery(projectId, token) : null;
   const usage = active === "usage" ? await boundedBackendRead<Usage>(
     signal => djangoFetch(root + "usage/", { signal }, token), result => result.json(),
   ) : null;
@@ -102,7 +103,7 @@ export default async function ProjectSettings({ params, searchParams }: {
             {usage?.data ? <ProjectUsage usage={usage.data}/> : <p role="alert">Usage is temporarily unavailable.</p>}
           </>
         )}
-        {active === "recovery" && (recovery?.data ? <ProjectRecoverySettings projectId={projectId} initial={recovery.data} canManage={["owner","admin","developer"].includes(role ?? "")}/> : <p role="alert">Recovery settings are temporarily unavailable.</p>)}
+        {active === "recovery" && (recovery ? <ProjectRecoverySettings projectId={projectId} initial={recovery} canManage={["owner","admin","developer"].includes(role ?? "")}/> : <p role="alert">Recovery settings are temporarily unavailable.</p>)}
         {active === "keys" && (
           <>
             {keys?.data ? <KeyManager projectId={projectId} initialKeys={keys.data.rows} activeLimit={keys.data.limit} observedAt={keys.data.observedAt} canEdit={keys.data.canEdit} canManage={["owner", "admin", "developer"].includes(role ?? "")} /> : <p role="alert">API keys could not be loaded.</p>}

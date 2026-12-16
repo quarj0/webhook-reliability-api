@@ -1,3 +1,6 @@
+import { DashboardRecoveryBadge } from "@/components/dashboard-recovery-policy";
+import { readProjectRecovery } from "@/lib/project-recovery-read";
+import type { RecoverySettings } from "@/lib/project-recovery";
 import Link from "next/link";
 import { Activity, ArrowUpRight } from "lucide-react";
 import { notFound, redirect } from "next/navigation";
@@ -64,6 +67,7 @@ export default async function ProjectPage({
       transient={!projectResponse || isTransientDashboardStatus(projectResponse.status)} />;
   }
   const project = projectResponse.data;
+  const recovery = readProjectRecovery(projectId, token);
   const destinations = optional("destinations/?page=1", async result => parseDestinationPage(await result.json(), 1));
   const canManageKeys = ["owner", "admin", "developer"].includes(
     project.role ?? "",
@@ -117,7 +121,7 @@ export default async function ProjectPage({
         />
       </Suspense>
       <Suspense fallback={<p className="workspace-muted" role="status">Loading destinations…</p>}>
-        <OverviewDestinations path={"/dashboard/projects/" + projectId} destinations={destinations} />
+        <OverviewDestinations path={"/dashboard/projects/" + projectId} destinations={destinations} recovery={recovery} />
       </Suspense>
       <div id="keys"><Link className="text-link" href={"/dashboard/projects/" + projectId + "/settings?tab=keys"}>Manage API keys in project settings →</Link></div>
     </div>
@@ -176,17 +180,18 @@ async function ProjectDeliverySummary({
 }
 
 
-async function OverviewDestinations({ path, destinations }: {
+async function OverviewDestinations({ path, destinations, recovery }: {
   path: string;
   destinations: Promise<ReturnType<typeof parseDestinationPage>>;
+  recovery: Promise<RecoverySettings | null>;
 }) {
-  const page = await destinations;
+  const [page, recoverySettings] = await Promise.all([destinations, recovery]);
   return (
     <section className="workspace-card hs-overview-destinations">
       <div className="workspace-card-head">
         <div>
           <h2>Configured Destination Endpoints</h2>
-          <p>Routing targets and their current status. Signing secrets and controls stay on each destination.</p>
+          <p>Routing targets, status and automatic replay policy. Signing secrets and controls stay on each destination.</p>
         </div>
         <Link className="workspace-button" href={path + "/destinations"}>Manage destinations</Link>
       </div>
@@ -195,11 +200,14 @@ async function OverviewDestinations({ path, destinations }: {
         : <div className="workspace-scroll">
           <table className="workspace-table">
             <caption className="sr-only">Configured destination endpoints</caption>
-            <thead><tr><th scope="col">Endpoint</th><th scope="col">Receiving URL</th><th scope="col">Status</th></tr></thead>
+            <thead><tr><th scope="col">Endpoint</th><th scope="col">Receiving URL</th><th scope="col">Status &amp; Recovery</th></tr></thead>
             <tbody>{page.results.slice(0, 6).map(item => <tr key={item.id}>
               <th scope="row"><Link href={path + "/destinations/" + item.id + "/delivery"}>{item.name}</Link></th>
               <td className="hs-endpoint-address">{item.url}</td>
-              <td><span className="hs-project-state" data-active={item.is_active}>{item.is_active ? "Active" : "Paused"}</span></td>
+              <td><div className="hs-recovery-inline">
+                <span className="hs-project-state" data-active={item.is_active}>{item.is_active ? "Active" : "Paused"}</span>
+                <DashboardRecoveryBadge state={recoverySettings} destinationId={item.id} active={item.is_active}/>
+              </div></td>
             </tr>)}</tbody>
           </table>
         </div>}

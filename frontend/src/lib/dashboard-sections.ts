@@ -2,10 +2,10 @@
 export const unscopedDashboardSections = {
   overview: "Delivery Overview & Telemetry",
   events: "Delivery Inspector",
-  issues: "Dead Letter Queue & Outage Recovery",
+  issues: "Dead Letter Queue & Auto-Replay Recovery",
   "test-studio": "Interactive Test Webhook Studio",
   sources: "Inbound Webhook Sources",
-  destinations: "Outbound Destinations & Health",
+  destinations: "Outbound Destinations & Auto-Replay Policies",
   connections: "Conditional Routing & Payload Transforms",
   "customer-portal": "Customer-Facing Webhook Portal",
   alerts: "Failure Alerts & Notification Channels",

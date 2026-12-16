@@ -6,6 +6,7 @@ import { INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS, INITIAL_SOURCES
 import { CustomerPortalUnavailable, DashboardNoProjects } from "../dashboard-reference-states";
 import { ThemeToggle } from "../theme-toggle";
 import { DashboardTopbar } from "../dashboard-frame";
+import { simulateSandboxAutoReplay } from "./sandbox-auto-replay";
 import { sandboxEventId, sandboxOutcomeSeries, sandboxHeadlineMetrics } from "./sandbox-telemetry";
 import { createSandboxStore } from "./sandbox-store";
 import { DashboardSidebar } from "./sidebar";
@@ -32,6 +33,9 @@ import { SandboxBilling } from "./view-billing";
 import { SandboxShowAddSourceModal } from "./view-add-source-modal";
 import { SandboxShowAddDestModal } from "./view-add-dest-modal";
 import { SandboxShowCreateProjectModal } from "./view-create-project-modal";
+
+const defaultReplayPolicy = (enabled = false) => ({ enabled, mode: "on-recovery", maxAttempts: 5, windowHours: 24 });
+const getReplayPolicy = (endpoint) => endpoint.autoReplay ?? defaultReplayPolicy(Boolean(endpoint.deliveryPolicy?.autoReplay));
 
 const EMPTY_PROJECT = { sources: [], endpoints: [], connections: [], issues: [], events: [], apiKeys: [] };
 const SEED_PROJECTS = {
@@ -209,6 +213,9 @@ function SandboxDashboardContent({ store, snapshot }) {
   const [showAddDestModal, setShowAddDestModal] = useState(false);
   const [newDestName, setNewDestName] = useState('');
   const [newDestUrl, setNewDestUrl] = useState('');
+  const [newDestinationAutoReplay, setNewDestinationAutoReplay] = useState(() => defaultReplayPolicy(true));
+  const canAutoReplay = ["flex", "team"].includes(currentPlanId);
+  const effectiveAutoReplay = endpoints.filter(endpoint => canAutoReplay && endpoint.status !== "Paused" && getReplayPolicy(endpoint).enabled).length;
 
   // Team, Security, Billing & Support State
   const [inviteEmail, setInviteEmail] = useState('');
@@ -449,6 +456,56 @@ function SandboxDashboardContent({ store, snapshot }) {
   // ============================================================================
   // ACTION HANDLERS
   // ============================================================================
+  const replaySimulatedReceiver = (id, trigger) => {
+    if (!canAutoReplay || !endpoints.some(endpoint => endpoint.id === id)) return;
+    let count = 0;
+    updateProject(current => {
+      const priorTime = Math.max(Date.now(), current.replayClock ?? 0);
+      const now = trigger === "scheduled" ? priorTime + 60_000 : priorTime;
+      const statuses = { ...current.receiverOutcomes };
+      if (trigger === "on-recovery") statuses[id] = 200;
+      const next = simulateSandboxAutoReplay({
+        events: current.events, destinations: current.endpoints.map(endpoint => ({ ...endpoint, autoReplay: getReplayPolicy(endpoint) })),
+        projectId: activeProjectId, planId: currentPlanId, trigger, outcomes: { [id]: statuses[id] ?? 200 }, now,
+      });
+      count = next.attempts;
+      return { ...current, receiverOutcomes: statuses, replayClock: now, events: next.events };
+    });
+    triggerToast(trigger === "scheduled" ? "Scheduled sweep simulated" : "Receiver recovery simulated",
+      count ? `Recorded ${count} automatic ${count === 1 ? "replay attempt" : "replay attempts"}. No request was sent.`
+        : (trigger === "scheduled" ? "Advanced the simulated clock one minute. No replay was due." : "Receiver marked healthy. No recovery-triggered replay was due."));
+  };
+
+  useEffect(() => {
+    if (!activeProjectId || !canAutoReplay) return;
+    const sweep = () => updateProject(current => {
+      const now = Math.max(Date.now(), current.replayClock ?? 0);
+      const result = simulateSandboxAutoReplay({
+        events: current.events,
+        destinations: current.endpoints.map(endpoint => ({ ...endpoint, autoReplay: getReplayPolicy(endpoint) })),
+        projectId: activeProjectId,
+        planId: currentPlanId,
+        trigger: "scheduled",
+        outcomes: current.receiverOutcomes ?? {},
+        now,
+      });
+      return result.attempts > 0 ? { ...current, replayClock: now, events: result.events } : current;
+    });
+    const timer = window.setInterval(sweep, 60_000);
+    return () => window.clearInterval(timer);
+  }, [activeProjectId, canAutoReplay, currentPlanId, updateProject]);
+
+  const handleUpdateAutoReplay = (id, patch) => {
+    if (!canAutoReplay) return;
+    setEndpoints(rows => rows.map(item => {
+      if (item.id !== id) return item;
+      const policy = { ...getReplayPolicy(item), ...patch, windowHours: 24 };
+      if (typeof policy.enabled !== "boolean" || !["on-recovery", "scheduled"].includes(policy.mode) ||
+          ![3, 5, 10].includes(policy.maxAttempts)) return item;
+      return { ...item, autoReplay: policy };
+    }));
+  };
+
   const handleDispatchTestWebhook = (e) => {
     e?.preventDefault();
     const dest = endpoints.find((ep) => ep.id === testDestId) ?? endpoints[0];
@@ -468,6 +525,8 @@ function SandboxDashboardContent({ store, snapshot }) {
     const status = httpCode >= 200 && httpCode < 300 ? 'Delivered' : httpCode === 429 ? 'Retrying' : 'Failed / DLQ';
     const newId = `evt_test_${crypto.randomUUID()}`;
     const latency = httpCode === 200 ? 89 : 512;
+    const recordedAt = new Date(Math.max(Date.now(), projectData.replayClock ?? 0)).toISOString();
+    const recoveryPolicy = getReplayPolicy(dest);
 
     const simulatedSource = sources.find(source => source.id === testSource);
     const dispatched = {
@@ -485,7 +544,8 @@ function SandboxDashboardContent({ store, snapshot }) {
       timing: { dnsMs: 3, tcpMs: 7, tlsMs: 14, receiverMs: latency - 24 },
       signatureVerified: true,
       idempotencyKey: `idem_test_${Math.random().toString(36).substring(2, 9)}`,
-      timestamp: new Date().toISOString(),
+      timestamp: recordedAt,
+      ...(status === "Failed / DLQ" ? { terminalAt: recordedAt } : {}),
       relativeTime: 'just now',
       attempts: [
         {
@@ -496,7 +556,10 @@ function SandboxDashboardContent({ store, snapshot }) {
           note:
             httpCode === 200
               ? 'Test Studio — 200 OK acknowledged by receiver'
-              : `Test Studio — Simulated HTTP ${httpCode} failure; queued for retry`,
+              : httpCode === 429 ? 'Test Studio — Simulated HTTP 429; normal retry pending'
+              : recoveryPolicy.enabled && canAutoReplay
+                ? `Test Studio — Simulated HTTP ${httpCode}; eligible for automatic replay`
+                : `Test Studio — Simulated HTTP ${httpCode}; manual replay only`,
         },
       ],
       headers: {
@@ -508,7 +571,16 @@ function SandboxDashboardContent({ store, snapshot }) {
       payload: parsedPayload,
     };
 
-    setEvents((prev) => [dispatched, ...prev]);
+    updateProject(current => {
+      const outcomes = { ...current.receiverOutcomes, [dest.id]: httpCode };
+      const candidates = simulateSandboxAutoReplay({
+        events: current.events,
+        destinations: current.endpoints.map(endpoint => ({ ...endpoint, autoReplay: getReplayPolicy(endpoint) })),
+        projectId: activeProjectId, planId: currentPlanId, trigger: "on-recovery", outcomes: { [dest.id]: httpCode },
+        now: Date.parse(recordedAt),
+      });
+      return { ...current, receiverOutcomes: outcomes, events: [dispatched, ...candidates.events] };
+    });
     setSelectedEventId(newId);
     triggerToast(
       `Test Event Dispatched (${httpCode})`,
@@ -583,7 +655,7 @@ function SandboxDashboardContent({ store, snapshot }) {
       return;
     }
     const created = {
-      id: `ep_0${endpoints.length + 1}`,
+      id: `ep_test_${crypto.randomUUID()}`,
       name: newDestName.trim(),
       url: newDestUrl.trim(),
       status: 'Active',
@@ -598,12 +670,14 @@ function SandboxDashboardContent({ store, snapshot }) {
       events24h: 0,
       lastDelivery: 'Never',
       subscribedTypes: ['*'],
+      autoReplay: canAutoReplay ? newDestinationAutoReplay : defaultReplayPolicy(),
     };
     setEndpoints((prev) => [...prev, created]);
     setNewDestName('');
     setNewDestUrl('');
     setShowAddDestModal(false);
-    triggerToast('Destination Registered', `"${created.name}" provisioned with encrypted HMAC secret.`);
+    setNewDestinationAutoReplay(defaultReplayPolicy(true));
+    triggerToast('Test destination registered', `"${created.name}" saved with ${created.autoReplay.enabled ? "Auto-Replay enabled" : "manual replay only"}.`);
   };
 
   const handleCreateProject = (e) => {
@@ -772,7 +846,7 @@ function SandboxDashboardContent({ store, snapshot }) {
       items: [
         { id: 'overview', label: 'Overview', icon: Activity },
         { id: 'logs', label: 'Delivery Inspector', icon: Search, badge: events.length || null },
-        { id: 'dlq', label: 'DLQ & Recovery', icon: AlertTriangle, badge: dlqEvents.length > 0 ? `${dlqEvents.length}` : null },
+        { id: 'dlq', label: 'DLQ & Auto-Replay', icon: AlertTriangle, badge: dlqEvents.length > 0 ? `${dlqEvents.length}` : null },
         { id: 'test-studio', label: 'Test Webhook Studio', icon: Terminal },
       ],
     },
@@ -809,10 +883,10 @@ function SandboxDashboardContent({ store, snapshot }) {
   const pageTitles = {
     overview: 'Delivery Overview & Telemetry',
     logs: 'Delivery Inspector',
-    dlq: 'Dead Letter Queue & Outage Recovery',
+    dlq: 'Dead Letter Queue & Auto-Replay Recovery',
     'test-studio': 'Interactive Test Webhook Studio',
     sources: 'Inbound Webhook Sources',
-    destinations: 'Outbound Destinations & Health',
+    destinations: 'Outbound Destinations & Auto-Replay Policies',
     routing: 'Conditional Routing & Payload Transforms',
     portal: 'Customer-Facing Webhook Portal',
     alerts: 'Failure Alerts & Notification Channels',
@@ -928,6 +1002,7 @@ function SandboxDashboardContent({ store, snapshot }) {
               onNavigate={setActiveNav}
               isSandboxEnv={isSandboxEnv}
               headlineMetrics={headlineMetrics}
+              canAutoReplay={canAutoReplay}
             />
           )}
 
@@ -965,6 +1040,9 @@ function SandboxDashboardContent({ store, snapshot }) {
               handleReplayEvent={handleReplayEvent}
               handleBulkReplay={handleBulkReplay}
               canBulkReplay={canBulkReplay}
+              endpoints={endpoints}
+              canAutoReplay={canAutoReplay}
+              onConfigurePolicies={() => setActiveNav('destinations')}
              />}
 
           {/* 4. INTERACTIVE TEST WEBHOOK STUDIO VIEW */}
@@ -1035,6 +1113,10 @@ function SandboxDashboardContent({ store, snapshot }) {
               setShowAddDestModal={setShowAddDestModal}
               currentPlan={currentPlan}
               triggerToast={triggerToast}
+              canAutoReplay={canAutoReplay}
+              onUpdateAutoReplay={handleUpdateAutoReplay}
+              onSimulateRecovery={(id) => replaySimulatedReceiver(id, "on-recovery")}
+              onRunScheduledSweep={(id) => replaySimulatedReceiver(id, "scheduled")}
               onTestDestination={(id) => { setTestDestId(id); setActiveNav('test-studio'); }}
               handleToggleEndpoint={handleToggleEndpoint}
               handleRotateEndpointSecret={handleRotateEndpointSecret}
@@ -1084,6 +1166,8 @@ function SandboxDashboardContent({ store, snapshot }) {
               supportPrompt={supportPrompt}
               setSupportPrompt={setSupportPrompt}
               supportReply={supportReply}
+              autoReplayEnabledCount={effectiveAutoReplay}
+              destinationCount={endpoints.length}
               events={events}
               tickets={snapshot.state.supportTickets ?? []}
               onCreateTicket={(ticket) => setSandboxField('supportTickets', (tickets = []) => [ticket, ...tickets].slice(0, 100))}
@@ -1268,6 +1352,9 @@ function SandboxDashboardContent({ store, snapshot }) {
               newDestUrl={newDestUrl}
               setNewDestUrl={setNewDestUrl}
               handleCreateDestination={handleCreateDestination}
+              canAutoReplay={canAutoReplay}
+              newDestinationAutoReplay={newDestinationAutoReplay}
+              setNewDestinationAutoReplay={setNewDestinationAutoReplay}
              />}
 
       {/* ===================================================================== */}

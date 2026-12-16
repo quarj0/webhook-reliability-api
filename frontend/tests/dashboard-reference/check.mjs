@@ -39,6 +39,11 @@ const apiProject = "/control/v2/projects/" + project.id + "/";
 const actions = "/control/v2/support/project-actions/";
 const mutations = [];
 let projectInventory = "sample";
+const recoveryWrites = [];
+const recoveryFixture = {
+  included: true, available: true, default_enabled: true, window_hours: 24, max_replays_per_event: 1,
+  destinations: [{ id: firstDestination.id, name: firstDestination.name, active: true, enabled: true, effective: true }],
+};
 const ownerToken = "whrctl_browser_fixture_owner";
 const viewerToken = "whrctl_browser_fixture_viewer";
 const approvalId = "10400000-0000-4000-8000-000000000006";
@@ -72,6 +77,18 @@ const fixture = createServer(async (req, res) => {
     current: { events_ingested: 257, events_delivered: 241, events_failed: 16, event_quota: 50000, events_remaining: 49743 },
     history: [], subscription: project.subscription,
   });
+  if (pathname === apiProject + "recovery-settings/") {
+    if (req.method === "PATCH") {
+      if (viewer) return send(403, {});
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const data = JSON.parse(body);
+      if (data.destination_id !== firstDestination.id || typeof data.enabled !== "boolean") return send(400, {});
+      recoveryWrites.push(data);
+      recoveryFixture.destinations[0] = { ...recoveryFixture.destinations[0], enabled: data.enabled, effective: data.enabled };
+    }
+    return send(200, recoveryFixture);
+  }
   if (pathname === apiProject + "destinations/") return send(200, {
     count: 2, next: null, previous: null, results: [firstDestination, secondDestination],
   });
@@ -165,7 +182,7 @@ try {
   }).locator("dd")).toHaveText(/^257\s*Includes API events/);
   assert.equal(await page.getByText("Acme Payments Ltd", { exact: true }).count(), 0);
   assert.equal(await nav.getByRole("link", { name: "Overview" }).getAttribute("aria-current"), "page");
-  for (const name of ["Inbound Sources", "Destinations", "Routing & Transforms", "DLQ & Recovery", "Delivery Inspector", "Analytics", "Alerts & Issues", "Project settings", "Billing & Quota", "Workspace settings", "Account Settings"]) {
+  for (const name of ["Inbound Sources", "Destinations", "Routing & Transforms", "DLQ & Auto-Replay", "Delivery Inspector", "Analytics", "Alerts & Issues", "Project settings", "Billing & Quota", "Workspace settings", "Account Settings"]) {
     assert.equal(await nav.getByRole("link", { name, exact: true }).count(), 1, name);
   }
   const theme = page.getByRole("button", { name: "Switch to dark mode" });
@@ -220,6 +237,12 @@ try {
   assert.equal(mutations[1].body.payload.destination_id, firstDestination.id);
   assert.equal(mutations[1].body.approval_id, approvalId);
 
+  await nav.getByRole("link", { name: "Destinations", exact: true }).click();
+  const liveReplay = page.getByRole("switch", { name: "Automatic replay for " + firstDestination.name });
+  await expect(liveReplay).toHaveAttribute("aria-checked", "true");
+  await liveReplay.click();
+  await expect(liveReplay).toHaveAttribute("aria-checked", "false");
+  assert.deepEqual(recoveryWrites, [{ enabled: false, destination_id: firstDestination.id }]);
   await nav.getByRole("link", { name: /Customer Portal/ }).click();
   await page.getByText("Customer portal sessions and subscription controls are not available in this deployment.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Send Customer Test Event" }).isEnabled(), false);
@@ -252,6 +275,43 @@ try {
     await expect(testInspector.getByRole("region", { name, exact: true })).toBeVisible();
   }
   await page.keyboard.press("Escape");
+  await page.getByRole("combobox", { name: "Simulated Receiver Response" }).selectOption("503");
+  await dispatch.click();
+  await page.getByRole("region", { name: "Review simulated signed test" }).getByRole("button", { name: "Send signed test", exact: true }).click();
+  await testInspector.getByRole("button", { name: "Overview", exact: true }).click();
+  const failedSandboxId = await testInspector.locator("code").filter({ hasText: /^evt_test_/ }).first().textContent();
+  await page.keyboard.press("Escape");
+  await nav.getByRole("button", { name: "Destinations", exact: true }).click();
+  const mockDestination = page.getByRole("region", { name: "Primary Order Fulfillment destination" });
+  await mockDestination.getByRole("button", { name: "Simulate recovery", exact: true }).click();
+  await expect(page.getByText("Receiver recovery simulated", { exact: true })).toBeVisible();
+  await nav.getByRole("button", { name: /^Delivery Inspector/ }).click();
+  await page.getByRole("button", { name: "View delivery " + failedSandboxId, exact: true }).click();
+  await testInspector.getByRole("button", { name: "Attempts", exact: true }).click();
+  await expect(testInspector.getByText("Automatic replay simulated. No request was sent.", { exact: false })).toBeVisible();
+  await expect(testInspector.getByRole("button", { name: /Attempt 2.*HTTP 200/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await nav.getByRole("button", { name: "Destinations", exact: true }).click();
+  await mockDestination.getByRole("combobox", { name: /Auto-Replay trigger/ }).selectOption("scheduled");
+  await mockDestination.getByRole("combobox", { name: /Auto-Replay cap/ }).selectOption("3");
+  await mockDestination.getByRole("button", { name: "Open Test Studio", exact: true }).click();
+  await page.getByRole("combobox", { name: "Simulated Receiver Response" }).selectOption("503");
+  await dispatch.click();
+  await page.getByRole("region", { name: "Review simulated signed test" }).getByRole("button", { name: "Send signed test", exact: true }).click();
+  await testInspector.getByRole("button", { name: "Overview", exact: true }).click();
+  const scheduledId = await testInspector.locator("code").filter({ hasText: /^evt_test_/ }).first().textContent();
+  await page.keyboard.press("Escape");
+  await nav.getByRole("button", { name: "Destinations", exact: true }).click();
+  await mockDestination.getByRole("button", { name: "Simulate recovery", exact: true }).click();
+  await mockDestination.getByRole("button", { name: "Run scheduled sweep", exact: true }).click();
+  await expect(page.getByText("Scheduled sweep simulated", { exact: true })).toBeVisible();
+  await nav.getByRole("button", { name: /^Delivery Inspector/ }).click();
+  await page.getByRole("button", { name: "View delivery " + scheduledId, exact: true }).click();
+  await testInspector.getByRole("button", { name: "Attempts", exact: true }).click();
+  await expect(testInspector.getByRole("button", { name: /Attempt 2.*HTTP 200/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  assert.equal(recoveryWrites.length, 1, "Simulated auto-replay never rewrites the Live setting");
+
   assert.deepEqual(sandboxCalls, []);
   assert.equal(mutations.length, 2);
   await page.getByRole("link", { name: "Live dashboard", exact: true }).waitFor();
@@ -318,7 +378,7 @@ try {
   assert.deepEqual(sandboxCalls, []);
   assert.equal(mutations.length, 2);
   const demoPages = [
-    "Overview", "Delivery Inspector", "DLQ & Recovery", "Test Webhook Studio", "Inbound Sources",
+    "Overview", "Delivery Inspector", "DLQ & Auto-Replay", "Test Webhook Studio", "Inbound Sources",
     "Destinations", "Routing & Transforms", "Customer Portal", "Analytics", "Alerts & Issues",
     "Support & Docs", "Projects", "Workspace & Team", "Project settings", "API Keys & Security", "Billing & Quota", "Account Settings",
   ];

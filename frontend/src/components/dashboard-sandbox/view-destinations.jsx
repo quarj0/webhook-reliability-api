@@ -2,12 +2,14 @@ import { useState } from "react";
 import { RefreshCw, Eye, EyeOff, Plus, Play, Pause, Send } from "lucide-react";
 import { StatusPill } from "./primitives";
 
-export function SandboxDestinations({ endpoints, revealedSecrets, setRevealedSecrets, setShowAddDestModal, currentPlan, triggerToast, handleToggleEndpoint, handleRotateEndpointSecret, onTestDestination, events = [], onUpdateDestination, onDeleteDestination }) {
+export function SandboxDestinations({ endpoints, revealedSecrets, setRevealedSecrets, setShowAddDestModal, currentPlan, triggerToast, handleToggleEndpoint, handleRotateEndpointSecret, onTestDestination, events = [], onUpdateDestination, onDeleteDestination, onUpdateAutoReplay, canAutoReplay = false, onSimulateRecovery, onRunScheduledSweep }) {
   const [selectedId, setSelectedId] = useState(null);
   const destination = endpoints.find(endpoint => endpoint.id === selectedId);
   if (destination) return <SandboxDestinationDetail key={destination.id} destination={destination}
     events={events.filter(event => event.destinationId === destination.id)} paidFeatures={["team", "flex"].includes(currentPlan.id)} onBack={() => setSelectedId(null)}
-    onUpdate={onUpdateDestination} onDelete={onDeleteDestination} notify={triggerToast} />;
+    onUpdate={onUpdateDestination} onDelete={onDeleteDestination} notify={triggerToast}
+    canAutoReplay={canAutoReplay} onUpdateAutoReplay={onUpdateAutoReplay}
+    onSimulateRecovery={onSimulateRecovery} onRunScheduledSweep={onRunScheduledSweep} />;
   return (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -32,8 +34,9 @@ export function SandboxDestinations({ endpoints, revealedSecrets, setRevealedSec
                   const isRevealed = !!revealedSecrets[ep.id];
                   const metrics = mockDestinationHealth(events.filter(event => event.destinationId === ep.id));
                   return (
-                    <div
+                    <section
                       key={ep.id}
+                      aria-label={ep.name + " destination"}
                       className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -42,6 +45,7 @@ export function SandboxDestinations({ endpoints, revealedSecrets, setRevealedSec
                             <h3 className="text-sm font-semibold text-zinc-100">{ep.name}</h3>
                             <StatusPill status={ep.status} />
                             <StatusPill status={ep.circuitState} />
+                            <AutoReplayBadge enabled={canAutoReplay && readSandboxAutoReplay(ep).enabled} paused={ep.status === "Paused"} />
                           </div>
                           <p className="font-mono text-xs text-zinc-400 mt-1 [overflow-wrap:anywhere]">{ep.url}</p>
                         </div>
@@ -130,7 +134,13 @@ export function SandboxDestinations({ endpoints, revealedSecrets, setRevealedSec
                           </div>
                         </div>
                       </div>
-                    </div>
+                      <SandboxAutoReplayControls
+                        policy={readSandboxAutoReplay(ep)} canAutoReplay={canAutoReplay} paused={ep.status === "Paused"}
+                        labelSuffix={ep.name} onChange={patch => onUpdateAutoReplay?.(ep.id, patch)}
+                        onSimulateRecovery={onSimulateRecovery ? () => onSimulateRecovery(ep.id) : undefined}
+                        onRunScheduledSweep={onRunScheduledSweep ? () => onRunScheduledSweep(ep.id) : undefined}
+                      />
+                    </section>
                   );
                 })}
               </div>
@@ -156,13 +166,13 @@ function mockDestinationHealth(events) {
   };
 }
 
-function SandboxDestinationDetail({ destination, events, paidFeatures, onBack, onUpdate, onDelete, notify }) {
+function SandboxDestinationDetail({ destination, events, paidFeatures, onBack, onUpdate, onDelete, notify,
+  canAutoReplay, onUpdateAutoReplay, onSimulateRecovery, onRunScheduledSweep }) {
   const [tab, setTab] = useState("General");
   const [name, setName] = useState(destination.name);
   const [url, setUrl] = useState(destination.url);
   const [format, setFormat] = useState(destination.deliveryPolicy?.format ?? "envelope");
   const [mapping, setMapping] = useState(JSON.stringify(destination.deliveryPolicy?.mapping ?? {}, null, 2));
-  const [autoReplay, setAutoReplay] = useState(destination.deliveryPolicy?.autoReplay ?? false);
   const [confirming, setConfirming] = useState(false);
   const [confirmation, setConfirmation] = useState("");
   const [message, setMessage] = useState("");
@@ -192,8 +202,8 @@ function SandboxDestinationDetail({ destination, events, paidFeatures, onBack, o
 
   function savePolicy(event) {
     event.preventDefault();
-    if (!paidFeatures && (format !== "envelope" || autoReplay)) {
-      status("Flex and Team include original and mapped JSON and automatic replay. Use the standard envelope to save on Free.", true);
+    if (!paidFeatures && format !== "envelope") {
+      status("Flex and Team include original and mapped JSON. Use the standard envelope to save on Free.", true);
       return;
     }
     let map = {};
@@ -207,7 +217,7 @@ function SandboxDestinationDetail({ destination, events, paidFeatures, onBack, o
         return;
       }
     }
-    const saved = onUpdate?.(destination.id, { deliveryPolicy: { format, mapping: map, autoReplay } });
+    const saved = onUpdate?.(destination.id, { deliveryPolicy: { ...destination.deliveryPolicy, format, mapping: map } });
     if (!onUpdate || saved === false) {
       status("Delivery settings could not be saved.", true);
       return;
@@ -280,14 +290,16 @@ function SandboxDestinationDetail({ destination, events, paidFeatures, onBack, o
             {format === "mapped" && <label className="block space-y-1 text-xs text-zinc-300">Field mapping (JSON)
               <textarea className={field} rows={6} value={mapping} onChange={event => setMapping(event.target.value)} />
             </label>}
-            <label className="flex items-center gap-2 text-xs text-zinc-300">
-              <input type="checkbox" checked={autoReplay} disabled={!paidFeatures && !autoReplay} onChange={event => setAutoReplay(event.target.checked)} />
-              Simulated automatic replay policy
-            </label>
-            {!paidFeatures && <p className="text-xs text-zinc-400">Flex and Team include original and mapped JSON and automatic replay.</p>}
+            {!paidFeatures && <p className="text-xs text-zinc-400">Flex and Team include original and mapped JSON.</p>}
             <p className="text-xs text-zinc-400">Signing uses demo data. Real receiver credentials cannot be entered here.</p>
             <button type="submit" className={secondaryButton}>Save delivery settings</button>
           </form>
+          <SandboxAutoReplayControls
+            policy={readSandboxAutoReplay(destination)} canAutoReplay={canAutoReplay} paused={destination.status === "Paused"}
+            labelSuffix={destination.name} onChange={patch => onUpdateAutoReplay?.(destination.id, patch)}
+            onSimulateRecovery={onSimulateRecovery ? () => onSimulateRecovery(destination.id) : undefined}
+            onRunScheduledSweep={onRunScheduledSweep ? () => onRunScheduledSweep(destination.id) : undefined}
+          />
         </>}
         {tab === "Health" && <>
           <h3 className="text-sm font-semibold">Destination recovery</h3>
@@ -302,5 +314,66 @@ function SandboxDestinationDetail({ destination, events, paidFeatures, onBack, o
         </>}
       </section>
     </section>
+  );
+}
+
+export function readSandboxAutoReplay(endpoint) {
+  const policy = endpoint?.autoReplay;
+  return {
+    enabled: typeof policy?.enabled === "boolean" ? policy.enabled : endpoint?.deliveryPolicy?.autoReplay === true,
+    mode: policy?.mode === "scheduled" ? "scheduled" : "on-recovery",
+    maxAttempts: [3, 5, 10].includes(policy?.maxAttempts) ? policy.maxAttempts : 5,
+    windowHours: 24,
+  };
+}
+
+export function AutoReplayBadge({ enabled, paused = false }) {
+  return <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${enabled
+    ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
+    : "border-zinc-700 bg-zinc-900 text-zinc-400"}`}>
+    {enabled ? paused ? "Auto-Replay Paused" : "Auto-Replay ON" : "Manual Only"}
+  </span>;
+}
+
+export function SandboxAutoReplayControls({ policy, canAutoReplay, labelSuffix, onChange,
+  onSimulateRecovery, onRunScheduledSweep, registration = false, paused = false }) {
+  const enabled = canAutoReplay && policy.enabled;
+  const fieldLabel = labelSuffix ? " for " + labelSuffix : "";
+  const toggleLabel = registration ? "Automatic Outage Replay (Optional)" : "Auto-Replay" + fieldLabel;
+  const triggerClass = "rounded border border-zinc-800 bg-[#111113] px-2 py-1.5 text-zinc-200";
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-[#09090b] p-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        {registration && <span className="font-medium text-zinc-100">Automatic Outage Replay (Optional)</span>}
+        <button type="button" role="switch" aria-label={toggleLabel} aria-checked={enabled} disabled={!canAutoReplay}
+          onClick={() => onChange({ enabled: !policy.enabled })}
+          className={`rounded border px-2.5 py-1 font-mono text-[11px] disabled:cursor-not-allowed disabled:opacity-60 ${enabled
+            ? "border-indigo-500/40 bg-indigo-600/20 text-indigo-200"
+            : "border-zinc-700 bg-zinc-900 text-zinc-400"}`}>
+          {registration ? enabled ? "Enabled" : "Off" : enabled ? "Auto-Replay: Enabled" : "Auto-Replay: Off (Opt-in)"}
+        </button>
+        <span className="text-zinc-400">
+          {!canAutoReplay ? "Automatic replay is available on Flex and Team."
+            : enabled && paused ? "Auto-replay stays paused until the test destination resumes."
+              : enabled ? "Simulates DLQ recovery without charging credits or sending webhooks."
+              : "Failed test events wait for manual replay."}
+        </span>
+      </div>
+      {enabled && <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+        <select aria-label={"Auto-Replay trigger" + fieldLabel} value={policy.mode}
+          onChange={event => onChange({ mode: event.target.value })} className={triggerClass}>
+          <option value="on-recovery">On Endpoint Recovery</option>
+          <option value="scheduled">Scheduled Sweeps</option>
+        </select>
+        <select aria-label={"Auto-Replay cap" + fieldLabel} value={policy.maxAttempts}
+          onChange={event => onChange({ maxAttempts: Number(event.target.value) })} className={triggerClass}>
+          {[3, 5, 10].map(cap => <option key={cap} value={cap}>Max {cap} Replays</option>)}
+        </select>
+        {!registration && !paused && onSimulateRecovery &&
+          <button type="button" className={secondaryButton} onClick={onSimulateRecovery}>Simulate recovery</button>}
+        {!registration && !paused && policy.mode === "scheduled" && onRunScheduledSweep &&
+          <button type="button" className={secondaryButton} onClick={onRunScheduledSweep}>Run scheduled sweep</button>}
+      </div>}
+    </div>
   );
 }

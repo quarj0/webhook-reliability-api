@@ -66,8 +66,9 @@ export function SandboxTestStudio({ endpoints, sources, testDestId, setTestDestI
                 </div>
 
                 <div>
-                  <label className="text-zinc-400 block mb-1">Simulated Receiver Response</label>
+                  <label htmlFor="hs-test-receiver-status" className="text-zinc-400 block mb-1">Simulated Receiver Response</label>
                   <select
+                    id="hs-test-receiver-status"
                     value={testSimulateStatus}
                     onChange={(e) => setTestSimulateStatus(e.target.value)}
                     className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-200"

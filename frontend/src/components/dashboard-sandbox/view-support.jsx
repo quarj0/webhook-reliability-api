@@ -16,7 +16,7 @@ export function mockDiagnostics(events) {
 
 export function SandboxSupport({
   supportPrompt, setSupportPrompt, supportReply, setSupportReply, activeProject,
-  events = [], tickets = [], onCreateTicket, triggerToast,
+  events = [], tickets = [], onCreateTicket, triggerToast, autoReplayEnabledCount = 0, destinationCount = 0,
 }) {
   const projectId = activeProject?.id ?? null;
   const scopedTickets = tickets.filter(ticket => ticket.projectId === projectId);
@@ -41,7 +41,7 @@ export function SandboxSupport({
           setSupportReply({
             projectId,
             text: activeProject
-              ? mockDiagnostics(events)
+              ? mockDiagnostics(events) + ` Auto-replay is active for ${autoReplayEnabledCount}/${destinationCount} mock destinations.`
               : "Choose or create a Test Mode project to inspect mock deliveries.",
           });
         }} className="flex flex-wrap gap-2">

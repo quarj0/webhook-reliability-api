@@ -82,3 +82,27 @@ test tokens are never real credentials.
 The page inventory distinguishes reusable presentation, verified interactions,
 and remaining differences. Do not interpret green fixture tests as
 pixel-for-pixel equivalence across all screens or as proof of a deployment.
+
+
+## Automatic replay reference update
+
+Live opts destinations in or out through the authenticated, project-scoped
+recovery API. Registration forwards the Boolean only after the same project
+reports that the capability is included and available. Existing preferences,
+execution status, the recovery window and the replay cap come from the backend.
+The current Live backend supports recovery on a later successful receiver
+delivery, one additional attempt, within 24 hours of a terminal receiver 5xx.
+It does not implement scheduled sweeps or custom caps. A missing API or
+uncommissioned project displays **Unavailable**; the UI does not change
+entitlements, Go ownership, deployment flags, or replay worker behavior.
+
+The isolated Test Mode implements the reference's on-recovery and scheduled
+triggers, selectable caps of 3, 5, or 10, and its per-destination policy UI,
+without changing the existing Flex/Team entitlement. Simulate recovery marks
+only the selected mock receiver healthy. Run scheduled sweep advances the
+mock clock by one minute and honors the retry backoff, cap, and failure
+window. A local scheduled sweep also runs once a minute while Test Mode is open,
+using only recorded mock outcomes. A successful simulated Studio delivery can also recover older eligible
+failures for that same destination. Automatic attempts are appended to the
+original delivery; they do not receive another ID, use credits, call an API,
+or contact a receiver. Manual replay is separate.

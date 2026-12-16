@@ -95,7 +95,7 @@ export function DashboardSidebar({
     { label: "Observability & Delivery", items: [
       overview,
       { label: "Delivery Inspector", icon: <Search />, href: route("/events") },
-      { label: "DLQ & Recovery", icon: <TriangleAlert />, href: route("/issues") },
+      { label: "DLQ & Auto-Replay", icon: <TriangleAlert />, href: route("/issues") },
       ...(canTest ? [{ label: "Test Webhook Studio", icon: <Terminal />, href: route("/test-studio") }] : []),
     ] },
     { label: "Routing & Endpoints", items: [
@@ -123,7 +123,7 @@ export function DashboardSidebar({
     { label: "Observability & Delivery", items: [
       emptySection("Overview", <Activity />, "overview"),
       emptySection("Delivery Inspector", <Search />, "events"),
-      emptySection("DLQ & Recovery", <TriangleAlert />, "issues"),
+      emptySection("DLQ & Auto-Replay", <TriangleAlert />, "issues"),
       emptySection("Test Webhook Studio", <Terminal />, "test-studio"),
     ] },
     { label: "Routing & Endpoints", items: [
