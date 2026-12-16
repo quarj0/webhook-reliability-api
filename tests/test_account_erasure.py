@@ -1,7 +1,6 @@
 import os
 from datetime import timedelta
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import psycopg
@@ -24,15 +23,12 @@ from apps.controlplane.models import (
 from apps.ingress.models import IncomingSource
 from apps.webhooks.models import Account, Endpoint, Event, Project
 
-START = "/control/v1/account/deletion/"
-CONFIRM = START + "confirm/"
-BROWSER = "6" * 64
+START = "/control/v2/account/deletion/"
 
 
 @pytest.fixture
 def customer(db, settings):
     settings.ACCOUNT_ERASURE_ENABLED = True
-    settings.HOOKSTRIDE_FRONTEND_ORIGIN = "https://app.example.test"
     settings.ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS = 365
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
     user = User.objects.create_user(username="erase@example.test", email="erase@example.test")
@@ -65,14 +61,63 @@ def session(user):
     return client, token
 
 
-def request_link(client):
-    with patch("apps.security.account_erasure_api._mail") as sender:
-        assert client.post(START, {"browser": BROWSER}, format="json").status_code == 202
-    link = sender.call_args.args[2].splitlines()[-1]
-    return parse_qs(urlsplit(link).fragment)["token"][0]
-
 
 @patch("apps.security.account_erasure_api.journal_scope")
+def test_typed_account_deletion_and_purge_isolate_account_and_retain_minimum(journal, customer):
+    user, account, project = customer
+    endpoint = Endpoint.objects.create(project=project, name="Test", url="https://example.test")
+    event = Event.objects.create(endpoint=endpoint, event_type="test.event", payload={})
+    subscription = ProjectSubscription.objects.create(
+        project=project, plan_code="team", provider="direct"
+    )
+    payment = BillingRecord.objects.create(
+        subscription=subscription,
+        provider="direct",
+        external_id="example-charge",
+        amount_minor=2500,
+        currency="GHS",
+        status="succeeded",
+        occurred_at=timezone.now(),
+    )
+    other = User.objects.create_user(username="other@example.test", email="other@example.test")
+    shared = Account.objects.create(name="Shared", slug="shared")
+    AccountMembership.objects.create(user=other, account=shared, role="owner")
+    AccountMembership.objects.create(user=user, account=shared, role="developer")
+    client, _ = session(user)
+    response = client.get(START)
+    assert response.data["workspaces"] == ["Personal"]
+    another, _ = session(user)
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
+    assert another.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 403
+    account.refresh_from_db()
+    user.refresh_from_db()
+    assert not account.is_active and not user.is_active
+    project.refresh_from_db()
+    assert not project.is_active
+    job = AccountErasure.objects.get(user=user)
+    assert job.token_digest == ""
+    journal.assert_called_once()
+    with patch(
+        "apps.controlplane.management.commands.process_account_erasure.go_project_erasure"
+    ) as go:
+        call_command("process_account_erasure")
+        go.assert_called_once_with([str(project.pk)], workspaces=[str(account.pk)], purge=False)
+        AccountErasure.objects.filter(pk=job.pk).update(purge_after=timezone.now())
+        call_command("process_account_erasure")
+        go.assert_called_with([str(project.pk)], workspaces=[str(account.pk)], purge=True)
+    assert not User.objects.filter(pk=user.pk).exists()
+    assert not Account.objects.filter(pk=account.pk).exists()
+    assert not Project.objects.filter(pk=project.pk).exists()
+    assert not Event.objects.filter(pk=event.pk).exists()
+    assert Account.objects.filter(pk=shared.pk, is_active=True).exists()
+    assert not BillingRecord.objects.filter(pk=payment.pk).exists()
+    retained = RetainedFinancialRecord.objects.get(payment_id=payment.pk)
+    assert retained.details["amount_minor"] == 2500
+    assert user.email not in str(retained.details)
 def test_confirmation_and_purge_isolate_account_and_retain_minimum(journal, customer):
     user, account, project = customer
     endpoint = Endpoint.objects.create(project=project, name="Test", url="https://example.test")
@@ -139,7 +184,45 @@ def test_confirmation_and_purge_isolate_account_and_retain_minimum(journal, cust
     assert user.email not in str(retained.details)
 
 
-@patch("apps.security.account_erasure_api.journal_scope")
+
+
+def test_unsettled_go_allocation_blocks_erasure_before_freeze(customer):
+    user, account, project = customer
+    now = timezone.now()
+    subscription = ProjectSubscription.objects.create(
+        project=project, plan_code="flex", provider="direct",
+    )
+    allocation = WorkspaceGoAllocation.objects.create(
+        workspace=account, subscription=subscription, source=WorkspaceGoAllocation.Source.FLEX,
+        epoch=1, units=10, month=now.date().replace(day=1), expires_at=now + timedelta(hours=1),
+        project_ids=[str(project.pk)],
+    )
+    client, _ = session(user)
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 400
+    assert not AccountErasure.objects.filter(user=user).exists()
+    allocation.consumed = 0
+    allocation.save(update_fields=["consumed"])
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
+def test_typed_account_deletion_requires_exact_email_and_revokes_sessions(journal, customer):
+    user, account, _ = customer
+    client, first = session(user)
+    _, second = session(user)
+    for value in ("wrong@example.test", user.email.upper(), user.email + " "):
+        response = client.delete(START, {"confirmation_email": value}, format="json")
+        assert response.status_code == 400
+    assert client.post(START, {}, format="json").status_code == 405
+    assert not AccountErasure.objects.filter(user=user).exists()
+    response = client.delete(START, {"confirmation_email": user.email}, format="json")
+    assert response.status_code == 202
+    journal.assert_called_once()
+    for obj in (user, account, first, second):
+        obj.refresh_from_db()
+        assert not obj.is_active
+    assert AccountErasure.objects.get(user=user).confirmed_at is not None
 def test_typed_account_deletion_requires_exact_email_and_revokes_sessions(journal, customer):
     user, account, _ = customer
     client, first = session(user)
@@ -210,7 +293,33 @@ def test_unsettled_go_allocation_blocks_erasure_before_freeze(customer):
     assert request_link(client)
 
 
-@patch("apps.security.account_erasure_api.journal_scope")
+
+
+def test_last_owner_must_transfer_shared_workspace(customer):
+    user, account, _ = customer
+    other = User.objects.create_user(username="member@example.test", email="member@example.test")
+    AccountMembership.objects.create(user=other, account=account, role="viewer")
+    client, _ = session(user)
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 400
+    assert not AccountErasure.objects.filter(user=user).exists()
+def test_bound_go_grant_is_settled_automatically(journal, customer):
+    user, account, project = customer
+    now = timezone.now()
+    WorkspaceGoAllocation.objects.create(
+        workspace=account, source=WorkspaceGoAllocation.Source.FREE,
+        epoch=1, units=10, month=now.date().replace(day=1), expires_at=now + timedelta(hours=1),
+        project_ids=[str(project.pk)], target_id=uuid4(),
+    )
+    client, _ = session(user)
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
+    project.refresh_from_db()
+    account.refresh_from_db()
+    assert not project.is_active and not account.is_active
+    journal.assert_called_once()
 def test_bound_go_grant_is_settled_automatically(journal, customer):
     user, account, project = customer
     now = timezone.now()
@@ -309,7 +418,47 @@ def test_last_owner_must_transfer_shared_workspace(customer):
     assert not AccountErasure.objects.filter(user=user).exists()
 
 
-@patch("apps.security.account_erasure_api.journal_scope")
+
+
+def test_unavailable_journal_rolls_back_typed_erasure_and_allows_retry(customer):
+    user, account, _ = customer
+    client, session_token = session(user)
+    with patch(
+        "apps.security.account_erasure_api.journal_scope",
+        side_effect=psycopg.OperationalError("fixture journal unavailable"),
+    ):
+        assert client.delete(
+            START, {"confirmation_email": user.email}, format="json"
+        ).status_code == 503
+    user.refresh_from_db()
+    account.refresh_from_db()
+    session_token.refresh_from_db()
+    assert user.is_active and account.is_active and session_token.is_active
+    assert not AccountErasure.objects.filter(user=user).exists()
+    with patch("apps.security.account_erasure_api.journal_scope") as journal:
+        assert client.delete(
+            START, {"confirmation_email": user.email}, format="json"
+        ).status_code == 202
+        journal.assert_called_once()
+    user.refresh_from_db()
+    assert not user.is_active
+def test_typed_account_deletion_and_ingress_purge(journal, customer):
+    user, _, project = customer
+    source = IncomingSource.objects.create(
+        project=project,
+        provider="custom",
+        name="Test",
+        signing_secret="example-test-secret",
+    )
+    client, _ = session(user)
+    assert client.delete(
+        START, {"confirmation_email": user.email}, format="json"
+    ).status_code == 202
+    AccountErasure.objects.filter(user=user).update(purge_after=timezone.now())
+    with patch("apps.controlplane.management.commands.process_account_erasure.go_project_erasure"):
+        call_command("process_account_erasure")
+    journal.assert_called_once()
+    assert not IncomingSource.objects.filter(pk=source.pk).exists()
 def test_expired_token_and_ingress_purge(journal, customer):
     user, _, project = customer
     client, _ = session(user)
@@ -579,7 +728,43 @@ def test_offline_restore_blocks_pending_payment_before_go_mutation(customer):
     assert Account.objects.filter(pk=account.pk).exists()
 
 
+
 @pytest.mark.django_db(transaction=True)
+def test_concurrent_typed_erasure_accepts_exactly_once(customer):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.db import close_old_connections, connection, connections
+
+    if connection.vendor != "postgresql":
+        pytest.skip("Requires PostgreSQL row locking")
+    user, account, _ = customer
+    client, dashboard_token = session(user)
+    payload = {"confirmation_email": user.email}
+    contenders = 12
+    barrier = Barrier(contenders, timeout=30)
+
+    def remove():
+        close_old_connections()
+        try:
+            contender = APIClient()
+            contender.force_authenticate(user=user, token=dashboard_token)
+            barrier.wait()
+            return contender.delete(START, payload, format="json").status_code
+        finally:
+            connections.close_all()
+
+    with (
+        patch("apps.security.account_erasure_api.journal_scope") as journal,
+        ThreadPoolExecutor(max_workers=contenders) as pool,
+    ):
+        results = list(pool.map(lambda _: remove(), range(contenders)))
+        journal.assert_called_once()
+    assert results.count(202) == 1
+    assert set(results) <= {202, 403, 429}
+    user.refresh_from_db()
+    account.refresh_from_db()
+    assert not user.is_active and not account.is_active
 def test_concurrent_confirmation_accepts_exactly_once(customer):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
