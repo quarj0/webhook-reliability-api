@@ -4,14 +4,15 @@ This module neither starts containers nor edits routing. The host must repeat
 verification immediately before a separately gated cutover.
 """
 
+import argparse
 import json
 import os
 import re
 import sys
 from urllib.parse import urlencode
 
-from production_candidate_admission import IMAGE, REPOSITORY, WORKFLOW_ID
-from verify_production_candidate import GitHub, verified_candidate
+from production_candidate_admission import GO_IMAGES, IMAGE, REPOSITORY, WORKFLOW_ID
+from verify_production_candidate import GitHub, verified_candidate, verified_go_candidate
 
 SHA = re.compile(r"[a-f0-9]{40}")
 
@@ -83,12 +84,64 @@ def discover(client, deployed, verify=verified_candidate):
     return {"status": "verified", **candidate}
 
 
+def _verified_django_r2(client, run_id):
+    return verified_candidate(client, run_id, require_r2=True)
+
+
+def discover_runtime(client, deployed, *, verify_django=_verified_django_r2,
+                     verify_go=verified_go_candidate):
+    """Select all runtime images for one successful current-main attempt.
+
+    This is admission evidence only. A caller must repeat discovery before
+    migration, worker authority changes, or switching traffic. No old image
+    or independently successful older run can fill a missing receipt.
+    """
+    if not isinstance(deployed, str) or not SHA.fullmatch(deployed):
+        raise ValueError("An exact deployed commit is required")
+    revision = main_revision(client)
+    if revision == deployed:
+        return {"status": "current", "revision": revision}
+    run = latest_run(client, revision)
+    if run is None or run.get("status") != "completed":
+        return {"status": "waiting", "revision": revision}
+    if run.get("conclusion") != "success":
+        return {"status": "ci-not-passed", "revision": revision}
+    run_id, attempt = run["id"], run.get("run_attempt")
+    if type(attempt) is not int or not 1 <= attempt < 10**20:
+        raise ValueError("Invalid release attempt")
+    django = verify_django(client, run_id)
+    go = verify_go(client, run_id)
+    for item, expected_fields in (
+        (django, {"revision", "run_id", "run_attempt", "image"}),
+        (go, {"revision", "run_id", "run_attempt", "images"}),
+    ):
+        if (not isinstance(item, dict) or set(item) != expected_fields
+                or item.get("revision") != revision
+                or type(item.get("run_id")) is not int or item["run_id"] != run_id
+                or type(item.get("run_attempt")) is not int or item["run_attempt"] != attempt):
+            raise ValueError("Runtime receipts disagree on exact release identity")
+    images = go["images"]
+    if (not isinstance(django["image"], str) or not re.fullmatch(IMAGE, django["image"])
+            or not isinstance(images, dict) or set(images) != set(GO_IMAGES)
+            or any(not isinstance(images[role], str) or not re.fullmatch(pattern, images[role])
+                   for role, pattern in GO_IMAGES.items())):
+        raise ValueError("Incomplete or unqualified runtime image set")
+    if latest_run(client, revision) != run or main_revision(client) != revision:
+        raise ValueError("Current release evidence changed during runtime selection")
+    return {"status": "verified", "revision": revision, "run_id": run_id,
+            "run_attempt": attempt, "images": {"django": django["image"], **images}}
+
+
 def main():
-    if len(sys.argv) != 2:
-        print("Supply the full SHA currently verified at the production origin.", file=sys.stderr)
-        return 2
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("deployed", help="Full SHA currently verified at the production origin")
+    parser.add_argument("--runtime-set", action="store_true",
+                        help="Require matching Django, Go and Go-egress R2 receipts")
+    args = parser.parse_args()
     try:
-        result = discover(GitHub(os.environ.get("HOOKSTRIDE_GITHUB_READ_TOKEN")), sys.argv[1])
+        client = GitHub(os.environ.get("HOOKSTRIDE_GITHUB_READ_TOKEN"))
+        select = discover_runtime if args.runtime_set else discover
+        result = select(client, args.deployed)
     except (ValueError, OSError, TypeError, KeyError, AttributeError, UnicodeError):
         print("Automatic candidate selection refused; no host changes were made.", file=sys.stderr)
         return 1
