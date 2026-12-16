@@ -37,11 +37,25 @@ class Account(models.Model):
 
 
 class Project(models.Model):
+    class Environment(models.TextChoices):
+        PRODUCTION = "production", "Production"
+        TESTING = "testing", "Testing"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="projects")
     name = models.CharField(max_length=120)
     slug = models.SlugField(max_length=80)
     is_active = models.BooleanField(default=True)
+    # Testing remains unavailable until both execution and accounting paths
+    # enforce environment isolation. The database default also preserves
+    # inserts from older application binaries during additive rollout.
+    environment = models.CharField(
+        max_length=10,
+        choices=Environment.choices,
+        default=Environment.PRODUCTION,
+        db_default=Environment.PRODUCTION,
+        editable=False,
+    )
     monthly_event_quota = models.PositiveBigIntegerField(null=True, blank=True)
     # A persisted prerequisite for a future per-project delivery handoff.
     django_admission_epoch = models.UUIDField(null=True, editable=False)
@@ -54,7 +68,13 @@ class Project(models.Model):
             models.UniqueConstraint(
                 fields=["account", "slug"],
                 name="uniq_project_account_slug",
-            )
+            ),
+            # Replace with the complete environment constraint only in the
+            # coordinated cross-stack activation migration.
+            models.CheckConstraint(
+                condition=models.Q(environment="production"),
+                name="wh_project_environment_production_only",
+            ),
         ]
 
     def __str__(self) -> str:
