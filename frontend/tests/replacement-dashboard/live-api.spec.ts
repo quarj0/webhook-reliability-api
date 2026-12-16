@@ -59,6 +59,17 @@ test('signed-in dashboard uses real inventory without writing Production data to
   expect(writes).toEqual([{project_id:projectId,confirmation_name:'Backend Project'},{project_id:projectId,confirmation_name:'Backend Project'}]);
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Backend Project',exact:true})).toHaveCount(0);
+  await page.locator('nav').getByRole('button',{name:/^Account Settings/}).click();
+  await expect(page.getByText('Email changes require your authenticated account service.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Send Verification',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Delete Account',exact:true})).toBeDisabled();
+  await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Fixture User');
+  await expect(page.getByRole('heading',{name:'Active Login Sessions (—)'})).toBeVisible();
+  await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
+  await page.locator('aside').getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Send Verification',exact:true})).toBeDisabled();
+  await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Fixture User');
+  await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
 });
 
 test('live standard key lifecycle uses backend responses and never stores the secret', async ({page,context}) => {

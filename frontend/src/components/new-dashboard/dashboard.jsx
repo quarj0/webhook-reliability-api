@@ -1701,11 +1701,11 @@ export default function App({ initialEnvironment = 'Testing', authenticated = fa
   }, []);
   if (!ready) return <div className="hs-dashboard min-h-screen bg-[#09090b]" aria-busy="true" />;
   const live = authenticated && activeEnvironment === 'Production';
-  return <LiveStateContext.Provider value={live}><EnvironmentDashboard key={activeEnvironment} live={live} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} /></LiveStateContext.Provider>;
+  return <LiveStateContext.Provider value={live}><EnvironmentDashboard key={activeEnvironment} live={live} authenticated={authenticated} activeEnvironment={activeEnvironment} setActiveEnvironment={setActiveEnvironment} activeNav={activeNav} setActiveNav={setActiveNav} /></LiveStateContext.Provider>;
 }
 
-function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, live }) {
-  const liveInventory = useLiveInventory(live);
+function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeNav, setActiveNav, live, authenticated }) {
+  const liveInventory = useLiveInventory(authenticated);
   const [projectSaving, setProjectSaving] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [probingRoute, setProbingRoute] = useState(false);
@@ -1720,14 +1720,15 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   // User Account Management State
   const [previewUserAccount, setUserAccount] = usePersistentState(activeEnvironment, 'account', isSandboxEnv ? INITIAL_USER_ACCOUNT : { id: 'preview_account', fullName: 'Preview account', email: 'preview@example.invalid', pendingEmail: '', authProvider: 'Not connected', createdAt: '—', activeSessions: [] });
-  const userAccount = live ? {...liveInventory.account,activeSessions:[],pendingEmail:'',authProvider:'—',createdAt:'—'} : previewUserAccount;
+  const userAccount = authenticated ? {...liveInventory.account,activeSessions:[],pendingEmail:'',authProvider:'—',createdAt:'—'} : previewUserAccount;
   const [profileNameInput, setProfileNameInput] = useState(userAccount.fullName);
   const [newEmailInput, setNewEmailInput] = useState('');
   const [emailVerifyCode, setEmailVerifyCode] = useState('');
-  const [previewEmailChallenge, setPreviewEmailChallenge] = usePersistentState(activeEnvironment, 'email-change-challenge', null);
+  const [previewEmailChallenge, setPreviewEmailChallenge] = useState(null);
   const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
   const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState('');
-  const [accountDeletedScreen, setAccountDeletedScreen] = usePersistentState(activeEnvironment, 'account-deleted', false);
+  const [previewAccountDeleted, setAccountDeletedScreen] = usePersistentState(activeEnvironment, 'account-deleted', false);
+  const accountDeletedScreen = !authenticated && previewAccountDeleted;
 
   // Workspace & Project State
   const [workspace, setWorkspace] = usePersistentState(activeEnvironment, 'workspace', isSandboxEnv ? INITIAL_WORKSPACE : { id: 'preview_workspace', name: 'Workspace', slug: 'workspace', dataPlaneStatus: 'Not connected', tenantIsolation: 'Preview' });
@@ -1941,7 +1942,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     () => PLAN_TIERS.find((p) => p.id === currentPlanId) || (live?{...PLAN_TIERS[0],id:'unknown',name:'—',destinationLimit:'—',historyDays:'—',quotaLimit:0}:PLAN_TIERS[2]),
     [currentPlanId,live]
   );
-  useEffect(()=>{if(live){setWorkspaceNameInput(liveMembership?.account_name||'');setProfileNameInput(liveInventory.account.fullName||'');}},[live,liveMembership?.account_name,liveInventory.account.fullName]);
+  useEffect(()=>{if(live)setWorkspaceNameInput(liveMembership?.account_name||'');if(authenticated)setProfileNameInput(liveInventory.account.fullName||'');},[live,authenticated,liveMembership?.account_name,liveInventory.account.fullName]);
 
   const recordAccepted = useCallback(() => {
     setAccountUsage(prev => prev + 1);
@@ -2207,6 +2208,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   // ============================================================================
   const handleSaveProfileName = (e) => {
     e.preventDefault();
+    if (authenticated) return;
     if (!profileNameInput.trim()) return;
     const trimmed = profileNameInput.trim();
     setUserAccount((prev) => ({ ...prev, fullName: trimmed }));
@@ -2216,8 +2218,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     triggerToast('Profile Updated', 'Your display name has been updated across your workspace.');
   };
 
-  const handleRequestEmailChange = async (e) => {
+  const handleRequestEmailChange = (e) => {
     e.preventDefault();
+    if (authenticated) return;
     const targetEmail = newEmailInput.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
       triggerToast('Invalid Email', 'Please enter a valid email address.');
@@ -2227,14 +2230,11 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       triggerToast('Same Email', 'The new email matches your current primary email.');
       return;
     }
-    if (!isSandboxEnv) {
-      try {
-        await hookstrideApi.requestEmailChange(targetEmail);
-      } catch {
-        // Fallback to local verification flow if backend route is not yet wired
-      }
-    }
-    const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+    // Unauthenticated demonstration only. Never authenticate a real account locally.
+    const sample = new Uint32Array(1);
+    const ceiling = Math.floor(2 ** 32 / 900000) * 900000;
+    do { crypto.getRandomValues(sample); } while (sample[0] >= ceiling);
+    const code = String(100000 + (sample[0] % 900000));
     setPreviewEmailChallenge({email:targetEmail, code, expiresAt:Date.now()+600000, attempts:0});
     setUserAccount((prev) => ({ ...prev, pendingEmail: targetEmail }));
     setNewEmailInput('');
@@ -2247,6 +2247,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   const handleVerifyNewEmail = (e) => {
     e.preventDefault();
+    if (authenticated) return;
     if (!userAccount.pendingEmail) return;
     const challenge = previewEmailChallenge;
     if (!challenge || challenge.email !== userAccount.pendingEmail || challenge.expiresAt <= Date.now() || challenge.attempts >= 5) {
@@ -2279,6 +2280,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   };
 
   const handleRevokeSession = (sessionId) => {
+    if (authenticated) return;
     setUserAccount((prev) => ({
       ...prev,
       activeSessions: prev.activeSessions.filter((s) => s.id !== sessionId),
@@ -2286,18 +2288,12 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     triggerToast('Session Revoked', 'Preview session removed; no real device was signed out.');
   };
 
-  const handleConfirmDeleteAccount = async (e) => {
+  const handleConfirmDeleteAccount = (e) => {
     e.preventDefault();
+    if (authenticated) return;
     if (deleteAccountConfirmText.trim() !== userAccount.email) {
       triggerToast('Confirmation Mismatch', `Type "${userAccount.email}" exactly to confirm.`);
       return;
-    }
-    if (!isSandboxEnv) {
-      try {
-        await hookstrideApi.deleteAccount(deleteAccountConfirmText.trim());
-      } catch {
-        // Proceed with local account termination state
-      }
     }
     setShowDeleteAccountModal(false);
     for (const project of projects) {
@@ -4672,7 +4668,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         Manage your personal identity and sign-in credentials
                       </p>
                     </div>
-                    <StatusPill status="Verified" />
+                    <StatusPill status={authenticated ? "Account" : "Preview"} />
                   </div>
 
                   <div>
@@ -4683,12 +4679,14 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         required
                         aria-label="Full Name"
                         value={profileNameInput}
+                        disabled={authenticated}
                         onChange={(e) => setProfileNameInput(e.target.value)}
                         className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100 focus:outline-none focus:border-indigo-500/60"
                       />
                       <button
                         type="submit"
-                        className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
+                        disabled={authenticated}
+                        className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer disabled:opacity-50"
                       >
                         Save
                       </button>
@@ -4728,16 +4726,17 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-between gap-2">
                     <div>
                       <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                        Current Verified Email
+                        {authenticated ? 'Account email' : 'Preview email'}
                       </span>
                       <span className="font-mono text-zinc-100 mt-0.5 block">
                         {userAccount.email}
                       </span>
                     </div>
-                    <StatusPill status="Verified" />
+                    <StatusPill status={authenticated ? "Account" : "Preview"} />
                   </div>
 
-                  {!userAccount.pendingEmail ? (
+                  {authenticated && <p className="text-xs text-zinc-400">Email changes require your authenticated account service.</p>}
+                  {authenticated || !previewEmailChallenge || !userAccount.pendingEmail ? (
                     <form onSubmit={handleRequestEmailChange} className="space-y-2.5">
                       <label className="text-zinc-400 block">New Email Address</label>
                       <div className="flex gap-2">
@@ -4745,13 +4744,15 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                           type="email"
                           required
                           value={newEmailInput}
+                          disabled={authenticated}
                           onChange={(e) => setNewEmailInput(e.target.value)}
                           placeholder="new-address@yourdomain.com"
                           className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:outline-none focus:border-indigo-500/60"
                         />
                         <button
                           type="submit"
-                          className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium shrink-0 cursor-pointer"
+                          disabled={authenticated}
+                          className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium shrink-0 cursor-pointer disabled:opacity-50"
                         >
                           Send Verification
                         </button>
@@ -4806,7 +4807,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     <ShieldCheck className="w-4 h-4 text-emerald-400" />
                     <div>
                       <h3 className="text-sm font-semibold text-zinc-100">
-                        Active Login Sessions ({live?'—':userAccount.activeSessions.length})
+                        Active Login Sessions ({authenticated?'—':userAccount.activeSessions.length})
                       </h3>
                       <p className="text-xs text-zinc-400 mt-0.5">
                         Devices and CLI sessions currently authenticated with your account
@@ -4858,6 +4859,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 </div>
                 <button
                   type="button"
+                  disabled={authenticated}
                   onClick={() => {
                     setDeleteAccountConfirmText('');
                     setShowDeleteAccountModal(true);
