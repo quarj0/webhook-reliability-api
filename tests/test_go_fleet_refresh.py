@@ -66,3 +66,9 @@ def test_unbound_installation_does_not_commission_or_discover_all_tenants(refres
     result, calls = refresh()
     assert result.returncode == 0, result.stderr
     assert calls == ["manage.py sync_go_project --enable-delivery --allow-idle"]
+
+
+def test_unbound_refresh_ignores_retired_pilot_environment(refresh):
+    result, calls = refresh(HOOKSTRIDE_GO_DELIVERY_PROJECT_ID=TARGET)
+    assert result.returncode == 0, result.stderr
+    assert calls == ["manage.py sync_go_project --enable-delivery --allow-idle"]
