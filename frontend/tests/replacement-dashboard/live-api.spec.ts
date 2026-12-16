@@ -64,6 +64,7 @@ test('signed-in dashboard uses real inventory without writing Production data to
   await expect(page.getByRole('button',{name:'Send Verification',exact:true})).toBeDisabled();
   await expect(page.getByRole('button',{name:'Delete Account',exact:true})).toBeDisabled();
   await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Fixture User');
+  await expect(page.getByRole('heading',{name:'Active Login Sessions (—)'})).toBeVisible();
   await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
   await page.locator('aside').getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByRole('button',{name:'Send Verification',exact:true})).toBeDisabled();
@@ -112,7 +113,10 @@ test('live standard key lifecycle uses backend responses and never stores the se
   await page.getByLabel('Key Name').fill('Fixture key');
   await expect(page.getByRole('dialog',{name:'Create Scoped API Key'})).toBeVisible();
   await page.getByRole('button',{name:/Permissions \(Scopes\) Standard project permissions/}).click();
-  await expect(page.getByRole('group',{name:'Available permissions'}).getByRole('checkbox').first()).toBeDisabled();
+  await expect(page.getByRole('group',{name:'Available permissions'}).getByRole('checkbox')).toHaveCount(1);
+  await expect(page.getByRole('checkbox',{name:/events:write/})).toBeDisabled();
+  await expect(page.getByText('Send events',{exact:true})).toBeVisible();
+  await expect(page.getByText('webhooks:write',{exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Done',exact:true}).click();
   await page.getByRole('button',{name:'Generate Secret Key'}).click();
   await expect(page.getByRole('alert').filter({hasText:'Backend request failed.'})).toBeVisible();
@@ -176,8 +180,8 @@ test('live destination controls persist only accepted backend changes and displa
     return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
   await page.goto('/dashboard');
-  await page.locator('nav').getByRole('button',{name:/Destinations/}).click();
-  await page.getByRole('button',{name:'Register Destination',exact:true}).click();
+  await page.getByRole('button',{name:'Add Destination',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Register Destination',exact:true})).toBeVisible();
   const dialog=page.getByRole('dialog');
   await dialog.getByLabel('Destination Name').fill('Live Receiver');
   await dialog.getByLabel('HTTPS Receiver URL').fill('https://receiver.example.invalid/webhook');
@@ -271,6 +275,10 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await page.getByText(eventId,{exact:true}).click();
  await expect(page.getByText('{"id":9007199254740993,"token":"[REDACTED]"}',{exact:true})).toBeVisible();
  await page.keyboard.press('Escape');
+ await nav.getByRole('button',{name:/DLQ & Auto-Replay/}).click();
+ await expect(page.getByText('No failed or retrying events in the loaded history.',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Configure Policies',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Live receiver',exact:true})).toBeVisible();
  await nav.getByRole('button',{name:/Workspace & Team/}).click();
  await expect(page.getByRole('heading',{name:'Organization Profile'})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Invite Team Collaborator'})).toBeVisible();
@@ -278,7 +286,9 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await nav.getByRole('button',{name:/Account Settings/}).click();
  await expect(page.getByRole('heading',{name:'Personal Profile'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Delete Account',exact:true})).toBeDisabled();
- await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+ await nav.getByRole('button',{name:/Customer Portal/}).click();
+ await page.getByRole('button',{name:'Switch to Testing Sandbox',exact:true}).click();
+ await nav.getByRole('button',{name:/Account Settings/}).click();
  await expect(page.getByRole('heading',{name:'Personal Profile'})).toBeVisible();
  expect(writes).toEqual([]);
  expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('hookstride.dashboard.preview.v2:Production:')))).toEqual([]);
