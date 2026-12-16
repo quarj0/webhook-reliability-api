@@ -1911,7 +1911,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   useEffect(() => {
     if (accountDeletedScreen || !liveStreamActive || !isSandboxEnv || !hasProjects || endpoints.length === 0) return;
     const interval = setInterval(() => {
-      const availableEndpoints = endpoints.filter(ep => ep.status !== 'Paused');
+      const availableEndpoints = endpoints.filter(ep => ep.status === 'Active' && ep.circuitState === 'Closed');
       if (!availableEndpoints.length) return;
       const sampleTypes = [
         { source: 'Stripe', type: 'charge.succeeded', ep: availableEndpoints[0], code: 200, status: 'Delivered' },
@@ -2334,7 +2334,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     const endpoint = endpoints.find(ep => ep.id === epId);
     if (!endpoint) return;
     const nextStatus = endpoint.status === 'Paused' ? 'Active' : 'Paused';
-    setEndpoints(prev => prev.map(ep => ep.id === epId ? { ...ep, status: nextStatus, circuitState: nextStatus === 'Active' ? 'Closed' : 'Open' } : ep));
+    const nextEndpoints = endpoints.map(ep => ep.id === epId ? { ...ep, status: nextStatus, circuitState: nextStatus === 'Active' ? 'Closed' : 'Open' } : ep);
+    setEndpoints(nextEndpoints);
+    if (isSandboxEnv && nextStatus === 'Active' && replayAccess.automatic) setEvents(prev => recoverPreviewEvents(prev, nextEndpoints, 'on-recovery', Date.now(), epId));
     triggerToast(`Destination ${nextStatus}`, `${endpoint.name} is now ${nextStatus.toLowerCase()} for new deliveries.`);
   };
 
@@ -3065,7 +3067,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 <div>
                   <label className="text-zinc-400 block mb-1">Target Destination</label>
                   {endpoints.length > 0 ? (
-                    <select
+                    <select aria-label="Target Destination"
                       value={testDestId}
                       onChange={(e) => setTestDestId(e.target.value)}
                       className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
@@ -3107,7 +3109,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
                 <div>
                   <label className="text-zinc-400 block mb-1">Event Type</label>
-                  <input
+                  <input aria-label="Event Type"
                     type="text"
                     value={testEventType}
                     onChange={(e) => setTestEventType(e.target.value)}
@@ -3117,7 +3119,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
                 <div>
                   <label className="text-zinc-400 block mb-1">Simulated Receiver Response</label>
-                  <select
+                  <select aria-label="Simulated Receiver Response"
                     value={testSimulateStatus}
                     onChange={(e) => setTestSimulateStatus(e.target.value)}
                     className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-200"

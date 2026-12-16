@@ -228,3 +228,40 @@ test('routing evaluates persisted connection filters without dispatch', async ({
   await page.getByLabel('Routing event type',{exact:true}).fill('nonmatching.event');
   await expect(page.getByText('No matching routes.',{exact:true})).toBeVisible();
 });
+
+test('automatic recovery processes failed test delivery only after endpoint recovers', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Test Webhook Studio');
+  await page.getByLabel('Target Destination').selectOption('ep_01');
+  await page.getByLabel('Event Type',{exact:true}).fill('acceptance.recovery');
+  await page.getByLabel('Simulated Receiver Response').selectOption('503');
+  await page.getByRole('button',{name:'Dispatch Signed Test Event'}).click();
+  await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await navigate(page,'DLQ & Auto-Replay');
+  const eventRow=page.getByRole('row').filter({hasText:'acceptance.recovery'});
+  await expect(eventRow).toBeVisible();
+  await eventRow.getByRole('button',{name:'Replay Now'}).click();
+  await expect(eventRow).toBeVisible();
+  await navigate(page,'Destinations');
+  const recovery=page.getByRole('button',{name:'Simulate Endpoint Recovery'});
+  // Primary endpoint is the first destination; other seeded degraded endpoints may also offer recovery.
+  await recovery.first().click();
+  await navigate(page,'DLQ & Auto-Replay');
+  await expect(eventRow).toHaveCount(0);
+  await navigate(page,'Delivery Inspector');
+  await expect(page.getByRole('row').filter({hasText:'acceptance.recovery'})).toContainText('Delivered');
+});
+
+test('free plan does not expose automatic or bulk replay capability', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Billing & Quota');
+  await page.getByRole('button',{name:'Switch to Free',exact:true}).click();
+  await navigate(page,'Destinations');
+  const auto=page.getByRole('button',{name:'Auto-Replay: Flex / Team'});
+  await expect(auto.first()).toBeDisabled();
+  await navigate(page,'DLQ & Auto-Replay');
+  await expect(page.getByRole('button',{name:/Bulk Replay All/})).toBeDisabled();
+});
