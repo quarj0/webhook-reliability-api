@@ -1921,7 +1921,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       ];
       const pick = sampleTypes[Math.floor(Math.random() * sampleTypes.length)];
       if (!pick.ep) return;
-      const randId = `evt_01J9X${Math.random().toString(36).substring(2, 12).toUpperCase()}`;
+      const randId = `evt_01${crypto.randomUUID().replaceAll('-', '')}`;
       const latency = 72 + Math.floor(Math.random() * 95);
       const newEvt = {
         id: randId,
@@ -1936,7 +1936,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         latencyMs: latency,
         timing: { dnsMs: 4, tcpMs: 8, tlsMs: 14, receiverMs: latency - 26 },
         signatureVerified: true,
-        idempotencyKey: `idem_${Math.random().toString(36).substring(2, 10)}`,
+        idempotencyKey: `idem_${crypto.randomUUID()}`,
         timestamp: new Date().toISOString(),
         relativeTime: 'just now',
         attempts: [
@@ -2254,7 +2254,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         : httpCode === 429
         ? 'Retrying'
         : 'Failed / DLQ';
-    const newId = `evt_01J9X${Math.random().toString(36).substring(2, 12).toUpperCase()}`;
+    const newId = `evt_01${crypto.randomUUID().replaceAll('-', '')}`;
     const latency = httpCode === 200 ? 89 : 512;
 
     const dispatched = {
@@ -2270,7 +2270,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       latencyMs: latency,
       timing: { dnsMs: 3, tcpMs: 7, tlsMs: 14, receiverMs: latency - 24 },
       signatureVerified: true,
-      idempotencyKey: `idem_test_${Math.random().toString(36).substring(2, 9)}`,
+      idempotencyKey: `idem_test_${crypto.randomUUID()}`,
       timestamp: new Date().toISOString(),
       relativeTime: 'just now',
       attempts: [
@@ -2370,6 +2370,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const handleCreateDestination = (e) => {
     e.preventDefault();
     if (!newDestName.trim() || !newDestUrl.trim()) return;
+    try { const url = new URL(newDestUrl.trim()); if (url.protocol !== 'https:' || url.username || url.password) throw Error(); } catch { triggerToast('Invalid receiver URL', 'Enter an HTTPS URL without embedded credentials.'); return; }
     if (endpoints.length >= currentPlan.destinationLimit) {
       triggerToast(
         'Destination Limit Reached',
@@ -2382,8 +2383,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       name: newDestName.trim(),
       url: newDestUrl.trim(),
       status: 'Active',
-      successRate: 100.0,
-      avgLatency: 88,
+      successRate: 0,
+      avgLatency: 0,
       rateLimit: '60 req/s',
       concurrency: '2 / 12 permits',
       circuitState: 'Closed',
@@ -2423,10 +2424,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       );
       return;
     }
-    const slug = newProjectName
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-');
+    const slug = newProjectName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    if (projects.some(p => p.slug === slug)) { triggerToast('Project already exists', 'Choose a unique project name in this environment.'); return; }
     const created = {
       id: `proj_${crypto.randomUUID()}`,
       name: newProjectName.trim(),
@@ -2529,7 +2528,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_');
-    const id = `src_${slug}_${Math.floor(100 + Math.random() * 900)}`;
+    const id = `src_${slug}_${crypto.randomUUID()}`;
     const created = {
       id,
       name: newSourceName.trim(),
@@ -3529,12 +3528,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
                         <div className="flex items-center gap-2">
                           <button
-                            onClick={() =>
-                              triggerToast(
-                                'Synthetic Test Dispatched',
-                                `Sent signed test webhook (webhook.test) to ${ep.name}.`
-                              )
-                            }
+                            disabled={ep.status === 'Paused' || !isSandboxEnv}
+                            onClick={() => { setTestDestId(ep.id); setTestEventType('webhook.test'); setActiveNav('test-studio'); }}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs text-zinc-200 cursor-pointer"
                           >
                             <Send className="w-3 h-3 text-indigo-400" />
@@ -3695,6 +3690,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
           {/* 7. ROUTING & INTERACTIVE TRANSFORMATION STUDIO */}
           {!showNoProjectEmptyState && activeNav === 'routing' && (
             <div className="space-y-4">
+              <ConnectionsSection key={'routing:'+scope} sources={sources} destinations={endpoints} connections={connections} setConnections={setConnections} />
               <RoutingPreview key={scope} sources={sources} destinations={endpoints} connections={connections} />
 
               <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-wrap items-center gap-3 text-xs">
@@ -4151,7 +4147,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         />
                         <button
                           onClick={() => {
-                            setWorkspace((w) => ({ ...w, name: workspaceNameInput }));
+                            if (!workspaceNameInput.trim()) { triggerToast('Name required', 'Enter a workspace name.'); return; }
+                            setWorkspace((w) => ({ ...w, name: workspaceNameInput.trim() }));
                             triggerToast('Workspace Updated', 'Organization display name saved.');
                           }}
                           className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
@@ -4186,10 +4183,11 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     onSubmit={(e) => {
                       e.preventDefault();
                       if (!inviteEmail.trim()) return;
+                      if (teamMembers.some(m => m.email.toLowerCase() === inviteEmail.trim().toLowerCase())) { triggerToast('Already invited', 'This email already belongs to the workspace.'); return; }
                       setTeamMembers((prev) => [
                         ...prev,
                         {
-                          id: `mem_${Date.now()}`,
+                          id: `mem_${crypto.randomUUID()}`,
                           name: inviteEmail.split('@')[0],
                           email: inviteEmail.trim(),
                           role: inviteRole,
@@ -4199,7 +4197,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         },
                       ]);
                       setInviteEmail('');
-                      triggerToast('Invitation Sent', `Sent workspace invitation to ${inviteEmail}.`);
+                      triggerToast('Invitation created', `Saved a local invitation for ${inviteEmail}; no email was sent.`);
                     }}
                     className="space-y-3 text-xs"
                   >

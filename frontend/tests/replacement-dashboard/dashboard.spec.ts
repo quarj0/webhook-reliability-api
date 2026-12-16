@@ -224,7 +224,7 @@ test('routing evaluates persisted connection filters without dispatch', async ({
   await navigate(page,'Routing & Transforms');
   await page.getByLabel('Routing source',{exact:true}).selectOption('src_stripe_primary');
   await page.getByLabel('Routing event type',{exact:true}).fill('payment_intent.succeeded');
-  await expect(page.getByText('Primary Order Fulfillment',{exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Routing Rule Preview'}).locator('..').locator('..').getByText('Primary Order Fulfillment',{exact:true})).toBeVisible();
   await page.getByLabel('Routing event type',{exact:true}).fill('nonmatching.event');
   await expect(page.getByText('No matching routes.',{exact:true})).toBeVisible();
 });
@@ -264,4 +264,27 @@ test('free plan does not expose automatic or bulk replay capability', async ({pa
   await expect(auto.first()).toBeDisabled();
   await navigate(page,'DLQ & Auto-Replay');
   await expect(page.getByRole('button',{name:/Bulk Replay All/})).toBeDisabled();
+});
+
+test('conditional routes persist and transform matching payloads', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Routing & Transforms');
+  const row=page.getByRole('row').filter({hasText:'Stripe Live Payments'}).filter({hasText:'Primary Order Fulfillment'});
+  await row.getByRole('button',{name:'Edit',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Edit Connection'});
+  await dialog.getByText('Advanced conditions & mapping',{exact:true}).click();
+  await dialog.getByLabel('Payload conditions (JSON)').fill('[{"path":"data.currency","operator":"equals","value":"USD"}]');
+  await dialog.getByLabel('Output mapping (JSON)').fill('{"amount":"data.amount"}');
+  await dialog.getByRole('button',{name:'Save Connection'}).click();
+  await expect(row).toContainText('1 payload condition(s)');
+  await page.reload();
+  await navigate(page,'Routing & Transforms');
+  await page.getByLabel('Routing source',{exact:true}).selectOption('src_stripe_primary');
+  await page.getByLabel('Routing event type',{exact:true}).fill('payment_intent.succeeded');
+  await page.getByLabel('Routing payload (JSON)').fill('{"data":{"currency":"EUR","amount":42}}');
+  await expect(page.getByText('No matching routes.',{exact:true})).toBeVisible();
+  await page.getByLabel('Routing payload (JSON)').fill('{"data":{"currency":"USD","amount":42}}');
+  await page.getByText('Transformed payload',{exact:true}).click();
+  await expect(page.locator('pre').filter({hasText:'"amount": 42'})).toBeVisible();
 });
