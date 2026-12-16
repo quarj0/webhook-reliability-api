@@ -699,6 +699,9 @@ def test_shopify_default_route_conditions_are_project_and_role_scoped(staging_pr
     settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"x" * 32).decode()
     project = staging_project()
+    ProjectSubscription.objects.create(
+        project=project, provider="direct", plan_code="team", status="active",
+    )
     settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
     other_project = Project.objects.create(
         account=project.account, name="Other project", slug=str(uuid4()),
