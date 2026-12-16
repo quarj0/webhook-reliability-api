@@ -80,7 +80,7 @@ def test_source_scope_and_eligibility(staging_project):
     assert config.environment == Project.Environment.PRODUCTION
     assert config.limit == 1
     assert config.keys == ((hashlib.sha256(raw.encode()).digest(), key.expires_at),)
-    assert config.key_scopes == {hashlib.sha256(raw.encode()).digest(): None}
+    assert config.key_scopes == {bytes.fromhex(key.key_hash): None}
     assert config.destinations == ((dest.id, dest.name),)
     assert read_configuration(uuid4()).disabled_reason
 
