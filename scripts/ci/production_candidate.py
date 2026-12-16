@@ -88,12 +88,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("push_output", type=Path)
     parser.add_argument("receipt", type=Path)
+    parser.add_argument("--go-egress-push-output", type=Path)
     args = parser.parse_args()
     checkout = subprocess.check_output(
         ["git", "rev-parse", "--verify", "HEAD"], text=True, timeout=15
     ).strip()
     try:
-        result = build_receipt(os.environ, checkout, args.push_output.read_text())
+        if args.go_egress_push_output is None:
+            result = build_receipt(os.environ, checkout, args.push_output.read_text())
+        else:
+            result = build_go_receipt(os.environ, checkout, {
+                "go": args.push_output.read_text(),
+                "go_egress": args.go_egress_push_output.read_text(),
+            })
     except ValueError as exc:
         parser.error(str(exc))
     with args.receipt.open("x", encoding="utf-8") as receipt:
