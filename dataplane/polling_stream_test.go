@@ -87,8 +87,47 @@ func TestPollingStreamFoundation(t *testing.T) {
 	`, tenant.project, destination).Scan(&next, &count); err != nil || next != 3 || count != 2 {
 		t.Fatalf("next=%d items=%d err=%v", next, count, err)
 	}
-	exec(`INSERT INTO hookstride_data.polling_consumers(project_id,destination_id,name)
-		VALUES($1::uuid,$2::uuid,'first'),($1::uuid,$2::uuid,'second')`, tenant.project, destination)
+	const createGroup = `INSERT INTO hookstride_data.polling_consumers(project_id,destination_id,name)
+		VALUES($1::uuid,$2::uuid,$3)`
+	const setLimit = `UPDATE hookstride_data.polling_streams SET consumer_group_limit=$3
+		WHERE project_id=$1::uuid AND destination_id=$2::uuid`
+	checkCount := func(want int) {
+		t.Helper()
+		var got int
+		if err := tx.QueryRow(ctx, `
+			SELECT consumer_group_count FROM hookstride_data.polling_streams
+			WHERE project_id=$1::uuid AND destination_id=$2::uuid
+		`, tenant.project, destination).Scan(&got); err != nil || got != want {
+			t.Fatalf("consumer group count=%d want=%d err=%v", got, want, err)
+		}
+	}
+	// Unpublished plan allocation fails closed. Approved Free limit is one.
+	reject(createGroup, "HSP04", tenant.project, destination, "first")
+	exec(setLimit, tenant.project, destination, 1)
+	exec(createGroup, tenant.project, destination, "first")
+	reject(createGroup, "HSP04", tenant.project, destination, "second")
+	exec(createGroup+" ON CONFLICT DO NOTHING", tenant.project, destination, "first")
+	checkCount(1)
+	// Flex permits three, and rollback must not leak a reserved group.
+	exec(setLimit, tenant.project, destination, 3)
+	exec(createGroup, tenant.project, destination, "second")
+	exec("SAVEPOINT consumer_creation")
+	exec(createGroup, tenant.project, destination, "third")
+	checkCount(3)
+	exec("ROLLBACK TO SAVEPOINT consumer_creation")
+	exec("RELEASE SAVEPOINT consumer_creation")
+	checkCount(2)
+	exec(createGroup, tenant.project, destination, "third")
+	reject(createGroup, "HSP04", tenant.project, destination, "fourth")
+	exec(`DELETE FROM hookstride_data.polling_consumers
+		WHERE project_id=$1::uuid AND destination_id=$2::uuid AND name='third'`, tenant.project, destination)
+	checkCount(2)
+	exec(setLimit, tenant.project, destination, 1)
+	reject(createGroup, "HSP04", tenant.project, destination, "new")
+	checkCount(2) // A downgrade does not delete existing consumers.
+	reject(`UPDATE hookstride_data.polling_consumers SET id=gen_random_uuid()
+		WHERE project_id=$1::uuid AND destination_id=$2::uuid AND name='first'`,
+		"23514", tenant.project, destination)
 	reject(`UPDATE hookstride_data.polling_consumers SET acknowledged_position=1
 		WHERE project_id=$1::uuid AND destination_id=$2::uuid AND name='first'`,
 		"23514", tenant.project, destination)
