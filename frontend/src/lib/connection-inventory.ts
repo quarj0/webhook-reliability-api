@@ -39,14 +39,14 @@ export function connectionInventory(
     (a.destination?.name ?? a.destinationId).localeCompare(b.destination?.name ?? b.destinationId));
 }
 
-export function inventoryWebhookUrl(source: IncomingSource, defaultOrigin: string): string | null {
-  const value = source.ingest_origin || (source.runtime === "go" || source.provider === "shopify" ? "" : defaultOrigin);
-  if (!inventoryUuid.test(source.id) || !value) return null;
+export function inventoryWebhookUrl(source: IncomingSource): string | null {
+  if (!inventoryUuid.test(source.id) || source.runtime !== "go" || !source.ingest_origin) return null;
   try {
-    const origin = new URL(value);
+    const origin = new URL(source.ingest_origin);
     if (origin.protocol !== "https:" || origin.username || origin.password || origin.search || origin.hash ||
       !["/", "/go", "/go/"].includes(origin.pathname)) return null;
-    return origin.origin + (origin.pathname.startsWith("/go") ? "/go" : "") + "/ingest/v1/" + source.id + "/";
+    const base = source.ingest_origin.replace(/\/+$/, "").replace(/\/go$/, "");
+    return base ? `${base}/ingest/v2/${source.id}/` : null;
   } catch {
     return null;
   }

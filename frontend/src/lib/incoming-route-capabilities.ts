@@ -60,3 +60,24 @@ export function routeConditionsMatch(expected: RouteConditions, actual: unknown)
   const a = keys(expected.rules), b = keys(parsed.rules);
   return a.every((key, index) => key === b[index]);
 }
+
+
+export function canonicalGoIngressOrigin(origin?: string): string {
+  return origin?.replace(/\/+$/, "").replace(/\/go$/, "") ?? "";
+}
+
+export function goIngressUrl(origin: string | undefined, sourceId: string | undefined): string {
+  const base = canonicalGoIngressOrigin(origin);
+  return base && sourceId ? `${base}/ingest/v2/${sourceId}/` : "";
+}
+
+export function referenceRoutingAvailable(provider: string, goOriginAvailable: boolean, goCustomEnabled: boolean): boolean {
+  if (provider === "shopify") return false;
+  if (provider === "custom") return !(goCustomEnabled || goOriginAvailable);
+  if (["stripe", "github", "paystack"].includes(provider) && goOriginAvailable) return false;
+  return true;
+}
+
+export function effectiveIncomingRouting(provider: string, requestedRouting: string, goOriginAvailable: boolean, goCustomEnabled: boolean): string {
+  return referenceRoutingAvailable(provider, goOriginAvailable, goCustomEnabled) ? requestedRouting : "rules";
+}

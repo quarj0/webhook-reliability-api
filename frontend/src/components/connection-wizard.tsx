@@ -11,6 +11,7 @@ import { parseEventPage, readActivity } from "@/lib/activity-read";
 import {
   incomingProviders, knownCreationRejection, readWizardSource, type WizardProvider,
 } from "@/lib/connection-wizard-contract";
+import { canonicalGoIngressOrigin, goIngressUrl } from "@/lib/incoming-route-capabilities";
 import type { IngressCapacity } from "@/lib/ingress-capacity";
 import type { DeliveryEvent, Destination, PageResult } from "@/lib/types";
 import styles from "./connection-wizard.module.css";
@@ -33,7 +34,7 @@ const stepNames = ["Source", "Destination", "Routing", "Test"];
 const full = (capacity: IngressCapacity | null) => capacity !== null && capacity.active >= capacity.limit;
 
 export function ConnectionWizard(props: Props) {
-  const { projectId, destinations, shopifyAvailable, goCustom, sourceCapacity, routeCapacity, legacyIngestOrigin } = props;
+  const { projectId, destinations, shopifyAvailable, goCustom, sourceCapacity, routeCapacity } = props;
   const projectRoot = "/dashboard/projects/" + projectId;
   const incoming = projectRoot + "/incoming";
   const marker = "hookstride:incoming-create-pending:" + projectId;
@@ -115,9 +116,9 @@ export function ConnectionWizard(props: Props) {
     !(provider === "shopify" && (!shopifyAvailable || secret.length < 16));
   const sourceFull = full(sourceCapacity) && (provider !== "stripe" || Boolean(secret));
   const noCapacity = sourceFull || full(routeCapacity);
-  const origin = created?.source.ingest_origin ||
-    (created?.source.runtime === "go" || provider === "shopify" || (provider === "custom" && goCustom)
-      ? undefined : legacyIngestOrigin);
+  const origin = created?.source.runtime === "go"
+    ? canonicalGoIngressOrigin(created.source.ingest_origin)
+    : "";
   const testable = Boolean(created?.route && created.source.is_active && origin && destination?.is_active);
   const eventQuery = destination && created
     ? new URLSearchParams({ origin: "incoming", source_id: created.source.id, endpoint: destination.id, page_size: "5" }).toString()
@@ -314,7 +315,7 @@ export function ConnectionWizard(props: Props) {
                 <>
                   <p>Source and route are saved, but the source is inactive. Register this URL with your provider, then add the endpoint signing secret in incoming settings.</p>
                   <label className="workspace-field"><span>Incoming HTTPS URL</span>
-                    <input readOnly value={origin + "/ingest/v1/" + created.source.id + "/"} />
+                    <input readOnly value={goIngressUrl(origin, created.source.id)} />
                   </label>
                   <Link href={incoming + "#incoming-source"}>Save the provider secret</Link>
                 </>
