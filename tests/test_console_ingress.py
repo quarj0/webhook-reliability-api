@@ -110,8 +110,9 @@ class DashboardIngressTests(TestCase):
         ):
             console = self.client.get(reverse("console"))
             self.assertContains(console, f"https://go-fixture.example.test/ingest/v2/{source.pk}/")
-            self.assertContains(console, f"http://testserver/ingest/v2/{legacy_source.pk}/")
-            self.assertNotContains(console, f"http://testserver/ingest/v2/{source.pk}/")
+            self.assertNotContains(console, f"http://testserver/ingest/v2/{legacy_source.pk}/")
+            self.assertNotContains(console, f"/ingest/v1/{legacy_source.pk}/")
+            self.assertNotContains(console, f"/ingest/v2/{legacy_source.pk}/")
         self.assertContains(self.client.get(reverse("console")), "Go ingress URL unavailable.")
         rotation = self.client.post(reverse("console-source-secret"), {
             "project_id": str(self.project.id), "source_id": str(source.id),
