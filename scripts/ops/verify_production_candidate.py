@@ -173,14 +173,56 @@ def verified_go_candidate(client, run_id, release_bucket=None):
     return {"revision": revision, "run_id": run_id, "run_attempt": attempt, "images": images}
 
 
+def verified_runtime_candidate(client, run_id, release_bucket=None):
+    """Admit the entire persistent runtime set from one exact successful main run."""
+    run_id = _positive(run_id)
+    run = client.metadata(f"/actions/runs/{run_id}")
+    if run.get("id") != run_id:
+        raise ValueError("GitHub returned the wrong run.")
+    attempt = _positive(run.get("run_attempt"))
+    ref = client.metadata("/git/ref/heads/main")
+    if ref.get("ref") != "refs/heads/main" or ref.get("object", {}).get("type") != "commit":
+        raise ValueError("GitHub returned the wrong main reference.")
+    revision = ref["object"].get("sha")
+    jobs = _single_page(client.metadata(
+        f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+    ), "jobs")
+    if select_receipt_transport(main_revision=revision, run=run, jobs=jobs) != "r2":
+        raise ValueError("Complete production runtime requires R2 receipts.")
+    django_job = r2_job_id(main_revision=revision, run=run, jobs=jobs)
+    go_job = go_r2_job_id(main_revision=revision, run=run, jobs=jobs)
+    if django_job != go_job:
+        raise ValueError("Runtime images were not built in the same verified CI job.")
+    bucket = release_bucket or ReleaseBucket.from_env("READ")
+    log = client.job_log(django_job)
+    image = admit_r2_candidate(
+        main_revision=revision, run=run, jobs=jobs,
+        data=bucket.read(revision, run_id, attempt), log=log,
+    )
+    images = admit_go_r2_candidate(
+        main_revision=revision, run=run, jobs=jobs,
+        data=bucket.read(revision, run_id, attempt, kind="go"), log=log,
+    )
+    if client.metadata(f"/actions/runs/{run_id}") != run:
+        raise ValueError("GitHub run changed while verifying the runtime set.")
+    if client.metadata("/git/ref/heads/main") != ref:
+        raise ValueError("Main moved while verifying the runtime set.")
+    return {
+        "revision": revision, "run_id": run_id, "run_attempt": attempt,
+        "image": image, "images": {"django": image, **images},
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id", type=int)
-    parser.add_argument("--kind", choices=("django", "go"), default="django")
+    parser.add_argument("--kind", choices=("django", "go", "runtime"), default="django")
     args = parser.parse_args()
     try:
         client = GitHub(os.environ.get("HOOKSTRIDE_GITHUB_READ_TOKEN"))
-        if args.kind == "go":
+        if args.kind == "runtime":
+            result = verified_runtime_candidate(client, args.run_id)
+        elif args.kind == "go":
             result = verified_go_candidate(client, args.run_id)
         else:
             result = verified_candidate(client, args.run_id)
