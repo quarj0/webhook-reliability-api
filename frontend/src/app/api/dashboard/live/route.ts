@@ -72,9 +72,9 @@ export async function GET(request: NextRequest) {
     return reply({ user, memberships, projects, capabilities: { create, deletion } });
   }
   const page = query.get("page");
-  if ((page !== null && (section !== "destinations" || !/^[1-9]\d{0,3}$/.test(page) || query.getAll("page").length !== 1)) ||
+  if ((page !== null && (!["destinations", "sources", "routing"].includes(section ?? "") || !/^[1-9]\d{0,3}$/.test(page) || query.getAll("page").length !== 1)) ||
       !projectId || !uuid.test(projectId) || !section ||
-      !["overview", "billing", "logs", "destinations", "security"].includes(section) ||
+      !["overview", "billing", "logs", "destinations", "security", "sources", "routing"].includes(section) ||
       query.getAll("section").length !== 1 || query.getAll("project").length !== 1 || query.size !== (page === null ? 2 : 3))
     return failure(400);
   // Reject arbitrary or cross-environment IDs before accessing the selected resource.
@@ -112,6 +112,9 @@ export async function GET(request: NextRequest) {
     const create = canManage && await supportsMethod(token, root + "api-keys/", "POST");
     return reply({ keys: list, catalog: catalog.status === 200 ? catalog.data : null, canManage, create });
   }
+  if (section === "sources" || section === "routing") {
+    return ingressInventory(token, root, projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role))), page ?? "1");
+  }
   if (section === "destinations") {
     const result = await read(token, root + "destinations/?page=" + (page ?? "1"));
     if (result.status !== 200) return failure(result.status);
@@ -144,6 +147,7 @@ export async function POST(request: NextRequest) {
   const body: unknown = await request.json().catch(() => null);
   if (record(body) && typeof body.key_action === "string") return keyMutation(token, body);
   if (record(body) && typeof body.destination_action === "string") return destinationMutation(token, body);
+  if (record(body) && typeof body.ingress_action === "string") return ingressMutation(token, body);
   if (!record(body) || typeof body.account_id !== "string" || !uuid.test(body.account_id) ||
     typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120 ||
     Object.keys(body).some(k => k !== "account_id" && k !== "name")) return failure(400);
@@ -326,4 +330,150 @@ async function destinationMutation(token: string, body: Row) {
     if (!validDestination(data) || data.id !== id) return failure(502);
     return reply({destination: destinationMetadata(data)});
   } catch { return failure(503); }
+}
+
+const providers = ["custom", "paystack", "github", "stripe", "shopify"];
+function validSource(v: unknown): v is Row & {id:string; name:string; provider:string; routing:string; is_active:boolean} {
+  return record(v) && typeof v.id === "string" && uuid.test(v.id) && typeof v.name === "string" &&
+    typeof v.provider === "string" && typeof v.routing === "string" && typeof v.is_active === "boolean";
+}
+function secureOrigin(value: unknown): string | null {
+  if (typeof value !== "string" || !value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash &&
+      ["", "/", "/go", "/go/"].includes(url.pathname) ? url.origin : null;
+  } catch { return null; }
+}
+function sourceMetadata(source: Row, path: unknown) {
+  const origin = source.runtime === "go" ? secureOrigin(source.ingest_origin) :
+    secureOrigin(process.env.HOOKSTRIDE_BACKEND_ORIGIN);
+  // Never invent a public endpoint from preview data or from an unrecognized path.
+  const ingestUrl = origin && path === "/ingest/v2/<source_id>/" && typeof source.id === "string" && uuid.test(source.id)
+    ? origin + "/ingest/v2/" + source.id + "/" : null;
+  return {id:source.id,name:source.name,provider:source.provider,routing:source.routing,is_active:source.is_active,
+    advanced_conditions:source.advanced_conditions === true,reference_path:source.reference_path,created_at:source.created_at,
+    runtime:source.runtime,ingest_url:ingestUrl};
+}
+function validRoute(v: unknown): v is Row {
+  return record(v) && [v.id,v.source,v.endpoint].every(id=>typeof id === "string" && uuid.test(id)) &&
+    typeof v.event_pattern === "string" && typeof v.is_active === "boolean";
+}
+async function ingressInventory(token:string, root:string, canManage:boolean, page:string) {
+  const [sources, routes, destinations] = await Promise.all([
+    read(token,root+"incoming/sources/"),read(token,root+"incoming/routes/"),read(token,root+"destinations/?page="+page),
+  ]);
+  if (sources.status !== 200) return failure(sources.status);
+  if (routes.status !== 200) return failure(routes.status);
+  if (destinations.status !== 200) return failure(destinations.status);
+  const a=sources.data, b=routes.data, d=destinations.data;
+  if (!record(a) || !Array.isArray(a.sources) || !a.sources.every(validSource) ||
+      !record(b) || !Array.isArray(b.routes) || !b.routes.every(validRoute) ||
+      !record(d) || !Array.isArray(d.results) || !d.results.every(validDestination) ||
+      !(d.next === null || typeof d.next === "string") || !(d.previous === null || typeof d.previous === "string")) return failure(502);
+  const [createSource, createRoute, createConditions] = await Promise.all([
+    canManage && supportsMethod(token,root+"incoming/sources/","POST"),
+    canManage && supportsMethod(token,root+"incoming/routes/","POST"),
+    canManage && supportsMethod(token,root+"incoming/condition-routes/","POST"),
+  ]);
+  // Only public metadata; signing credentials are never part of inventory.
+  const sourceList = a.sources.map(src=>sourceMetadata(src,a.ingest_path));
+  const routeList = b.routes.map(route=>({id:route.id,source:route.source,endpoint:route.endpoint,
+    event_pattern:route.event_pattern,is_active:route.is_active,conditions:route.conditions,match_path:route.match_path,match_value:route.match_value}));
+  return reply({sources:sourceList,routes:routeList,destinations:d.results.map(destinationMetadata),
+    destinationPage:Number(page),hasNext:d.next!==null,hasPrevious:d.previous!==null,
+    shopifyAvailable:!!secureOrigin(a.shopify_ingest_origin),
+    capabilities:{createSource,createRoute,createConditions,updateSecret:canManage}});
+}
+function shortString(v:unknown, max:number): v is string {
+  return typeof v === "string" && v.trim().length > 0 && v.length <= max;
+}
+function validConditions(value:unknown): boolean {
+  if (!record(value) || Object.keys(value).sort().join(",") !== "mode,rules" ||
+      !["all","any"].includes(String(value.mode)) || !Array.isArray(value.rules) ||
+      value.rules.length < 1 || value.rules.length > 5 || JSON.stringify(value).length > 4096) return false;
+  return value.rules.every(rule=>{
+    if (!record(rule) || typeof rule.path !== "string" || rule.path.length>160 ||
+      !/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,7}$/.test(rule.path) ||
+      rule.path.split(".").some(x=>["__proto__","constructor","prototype"].includes(x))) return false;
+    if (rule.op === "exists") return Object.keys(rule).sort().join(",") === "op,path";
+    const v=rule.value;
+    return rule.op === "eq" && Object.keys(rule).sort().join(",") === "op,path,value" &&
+      (v===null || typeof v==="boolean" || (typeof v==="string" && v.length<=255) ||
+        (typeof v==="number" && Number.isFinite(v) && Math.abs(v)<=Number.MAX_SAFE_INTEGER));
+  });
+}
+async function ingressMutation(token:string, body:Row) {
+  const action=body.ingress_action, projectId=body.project_id;
+  if (typeof projectId!=="string" || !uuid.test(projectId) ||
+    !["create_source","provider_secret","create_route","create_condition_route"].includes(String(action))) return failure(400);
+  const common=["ingress_action","project_id"];
+  const allowed=action==="create_source"?[...common,"name","provider","signing_secret","default_destination"]:
+    action==="provider_secret"?[...common,"source_id","signing_secret"]:
+    [...common,"source_id","destination_id","event_pattern",...(action==="create_condition_route"?["conditions"]:[])];
+  if(Object.keys(body).some(k=>!allowed.includes(k)))return failure(400);
+  if(action==="create_source"){
+    if(!shortString(body.name,120)||typeof body.provider!=="string"||!providers.includes(body.provider))return failure(400);
+    if(body.provider==="custom" && body.signing_secret!==undefined)return failure(400);
+    if(body.provider!=="custom" && body.provider!=="stripe" && !shortString(body.signing_secret,255))return failure(400);
+    if(body.signing_secret!==undefined && !shortString(body.signing_secret,255))return failure(400);
+    if(body.provider==="stripe" && body.signing_secret!==undefined && !String(body.signing_secret).startsWith("whsec_"))return failure(400);
+    if(body.default_destination!==undefined && (typeof body.default_destination!=="string"||!uuid.test(body.default_destination)))return failure(400);
+    if(body.provider==="shopify" && !body.default_destination)return failure(400);
+  } else {
+    if(typeof body.source_id!=="string"||!uuid.test(body.source_id))return failure(400);
+    if(action==="provider_secret" && !shortString(body.signing_secret,255))return failure(400);
+    if(action!=="provider_secret" && (typeof body.destination_id!=="string"||!uuid.test(body.destination_id)||
+       !shortString(body.event_pattern,160)))return failure(400);
+    if(action==="create_condition_route"&&!validConditions(body.conditions))return reply({detail:"Use a valid all/any condition set with 1–5 equality or existence rules."},400);
+  }
+  const gate=await environmentGate(token);
+  if(gate)return gate;
+  const inventory=await read(token,"/control/v2/projects/?environment=production");
+  if(inventory.status!==200)return failure(inventory.status);
+  const projects=productionProjects(inventory.data);
+  if(!projects)return failure(502);
+  const project=projects.find(p=>p.id===projectId);
+  if(!project)return failure(404);
+  if(!["owner","admin","developer"].includes(String(project.role)))return failure(403);
+  const root="/control/v2/projects/"+projectId+"/";
+  const result=await read(token,root+"incoming/sources/");
+  if(result.status!==200)return failure(result.status);
+  if(!record(result.data)||!Array.isArray(result.data.sources)||!result.data.sources.every(validSource))return failure(502);
+  const source=result.data.sources.find(v=>v.id===body.source_id);
+  if(action!=="create_source"&&!source)return failure(404);
+  if(action==="create_source"&&body.provider==="shopify"&&!secureOrigin(result.data.shopify_ingest_origin))return failure(409);
+  if(action==="provider_secret"&&(!source||source.provider==="custom"||(source.provider==="stripe"&&!String(body.signing_secret).startsWith("whsec_"))))return failure(400);
+  if((action==="create_route"||action==="create_condition_route")&&
+    (!source||source.routing!=="rules"||source.is_active!==true||
+      (source.provider==="shopify"&&!["*","shopify.event"].includes(String(body.event_pattern)))||
+      (action==="create_condition_route"&&source.advanced_conditions!==true)))return failure(409);
+  const destination=action==="create_source"?body.default_destination:body.destination_id;
+  if(typeof destination==="string"){
+    const d=await read(token,root+"destinations/"+destination+"/");
+    if(d.status!==200)return failure(d.status);
+    if(!validDestination(d.data)||d.data.id!==destination||!d.data.is_active)return failure(409);
+  }
+  const path=root+(action==="create_source"?"incoming/sources/":action==="provider_secret"?"incoming/sources/"+body.source_id+"/secret/":
+    action==="create_condition_route"?"incoming/condition-routes/":"incoming/routes/");
+  if(!await supportsMethod(token,path,"POST"))return failure(405);
+  const payload=action==="create_source"?{name:String(body.name).trim(),provider:body.provider,routing:"rules",
+      ...(body.signing_secret!==undefined?{signing_secret:body.signing_secret}:{}),
+      ...(body.default_destination?{default_destination:body.default_destination}:{})}:
+    action==="provider_secret"?{signing_secret:body.signing_secret}:
+    {source:body.source_id,endpoint:body.destination_id,event_pattern:String(body.event_pattern).trim(),
+      ...(action==="create_condition_route"?{conditions:body.conditions}:{})};
+  try{
+    const response=await djangoFetch(path,{method:"POST",signal:AbortSignal.timeout(15000),body:JSON.stringify(payload)},token);
+    if(response.status!==(action==="provider_secret"?200:201))return failure(response.status);
+    const data:unknown=await response.json();
+    if(action==="provider_secret")return record(data)&&data.updated===true?reply({updated:true}):failure(502);
+    if(!record(data)||typeof data.id!=="string"||!uuid.test(data.id))return failure(502);
+    if(action==="create_source"){
+      if(!validSource(data)||data.provider!==body.provider)return failure(502);
+      if(data.provider==="custom"&&(typeof data.signing_secret!=="string"||!data.signing_secret))return failure(502);
+      return reply({source:sourceMetadata(data,result.data.ingest_path),...(data.provider==="custom"?{signing_secret:data.signing_secret}:{})},201);
+    }
+    return reply({id:data.id},201);
+  }catch{return failure(503);}
 }
