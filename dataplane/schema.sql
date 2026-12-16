@@ -108,6 +108,12 @@ CREATE TABLE IF NOT EXISTS hookstride_data.destinations (
 
 ALTER TABLE hookstride_data.destinations ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT '';
 
+-- Existing publishers omit transport. Keep the database HTTP-only until
+-- every admission, routing and delivery worker can distinguish pull streams.
+ALTER TABLE hookstride_data.destinations
+    ADD COLUMN IF NOT EXISTS transport text NOT NULL DEFAULT 'http'
+    CONSTRAINT go_destination_http_transport_only CHECK (transport = 'http');
+
 CREATE TABLE IF NOT EXISTS hookstride_data.monthly_usage (
     project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),
     month date NOT NULL,

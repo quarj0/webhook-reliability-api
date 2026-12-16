@@ -191,10 +191,20 @@ class EndpointQuerySet(models.QuerySet):
 
 
 class Endpoint(models.Model):
+    class Transport(models.TextChoices):
+        HTTP = "http", "HTTP"
+        POLLING = "polling", "Polling"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="endpoints")
     name = models.CharField(max_length=120)
     url = models.URLField(max_length=500)
+    # The HTTP-only constraint prevents mixed-version workers from
+    # treating a pull destination as an HTTP receiver during rollout.
+    transport = models.CharField(
+        max_length=7, choices=Transport.choices, default=Transport.HTTP,
+        db_default=Transport.HTTP, editable=False,
+    )
     # Keep the existing SQL column for an explicit, temporary fleet upgrade.
     signing_secret_legacy = models.CharField(
         db_column="signing_secret",
@@ -301,6 +311,12 @@ class Endpoint(models.Model):
         ordering = ["-created_at"]
         indexes = [
             models.Index(fields=["project", "created_at"], name="wh_ep_proj_created_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(transport="http"),
+                name="wh_endpoint_http_transport_only",
+            ),
         ]
 
     def __str__(self) -> str:

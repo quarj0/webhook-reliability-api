@@ -4,6 +4,16 @@ from django.conf import settings
 
 POLICY_VERSION = 1
 
+# Owner-approved polling packaging. Keep these limits in the canonical plan
+# policy, but do not expose them as active capabilities before runtime acceptance.
+# Enterprise limits will come from the approved custom contract, not an
+# unbounded fallback. Unknown plans receive no polling allocation.
+POLLING_CONSUMER_GROUP_LIMITS = {"free": 1, "flex": 3, "team": 10}
+
+
+def polling_consumer_group_limit(plan_code):
+    return POLLING_CONSUMER_GROUP_LIMITS.get(plan_code, 0)
+
 # Keep purchases and historical allowances in the existing billing records.
 # These ceilings govern new resource admissions and never multiply on renewal.
 RESOURCE_LIMITS = {

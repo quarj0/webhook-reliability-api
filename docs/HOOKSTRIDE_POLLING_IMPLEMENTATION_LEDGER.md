@@ -1,0 +1,9 @@
+# Checkpoint 2B — durable polling implementation ledger
+
+Owner approved the HTTP push + durable polling plan on 2026-12-16. The architecture is recorded in the dashboard integration plan at 73bc066 (PR #898). This branch starts from accepted backend-dev 5c3f7d9 to avoid duplicating scoped-key changes. Reconcile the accepted Checkpoint 2A and billing changes before activation; do not merge either workstream twice.
+
+Approved packaging: HTTP and basic polling on Free/Flex/Team and future Enterprise, 1/3/10 consumer groups per polling destination for Free/Flex/Team, custom bounded Enterprise groups, existing destination ceilings and retention, no additional credits for polling/acknowledgement/redelivery. Enterprise quote enforcement and measured concurrency/batch/wait bounds remain dependencies; do not fabricate unlimited custom capacity. Keep existing advanced feature tier mapping.
+
+First slice: additive Django Endpoint.transport and Go destinations.transport fields with persistent HTTP defaults. Database constraints explicitly forbid polling until every routing, admission and worker path is safe. Canonical approved group limits are recorded in plan_policy without advertising unimplemented capabilities. Tests check legacy inserts and reject unsupported transport in both stores, including mandatory disposable PostgreSQL CI. No public polling API, consumer storage, offsets or entitlements enabled yet. No pricing changes or deployment.
+
+Next slices: immutable transport-aware configuration and destination management, durable ordered stream and consumer state, atomic mixed fan-out with no HTTP outbox for polling deliveries, credentials and poll/ack authorization, retention/drain and plan enforcement, dashboard/SDK/docs, load and staging acceptance. Use narrowly reviewed PRs and fresh backend-dev base; keep old HTTP behavior and accepted data intact.
