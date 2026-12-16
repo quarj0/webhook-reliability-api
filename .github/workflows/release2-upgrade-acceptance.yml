@@ -3,6 +3,8 @@ name: Release 2 upgrade and cross-runtime acceptance
 on:
   push:
     branches: [release/backend-dashboard-parity]
+  pull_request:
+    branches: [release/backend-dashboard-parity]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +16,7 @@ concurrency:
 
 jobs:
   main-schema-upgrade:
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/release/backend-dashboard-parity'
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || (github.event_name == 'pull_request' && github.base_ref == 'release/backend-dashboard-parity'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
@@ -57,7 +59,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           main_sha="$(git rev-parse refs/remotes/origin/main)"
-          git merge-base --is-ancestor "$main_sha" "$GITHUB_SHA"
+          # Rehearse the current production schema even before main is reconciled into the candidate.
+          git cat-file -e "$main_sha^{commit}"
           printf 'Main base: %s\nCandidate: %s\n' "$main_sha" "$GITHUB_SHA"
           git worktree add --detach "$RUNNER_TEMP/release2-main" "$main_sha"
           cd "$RUNNER_TEMP/release2-main"
@@ -84,7 +87,7 @@ jobs:
           HOOKSTRIDE_UPGRADE_MODE=restored uv run --frozen python "$GITHUB_WORKSPACE/scripts/ci/release_upgrade_fixture.py"
 
   cross-runtime:
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/release/backend-dashboard-parity'
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || (github.event_name == 'pull_request' && github.base_ref == 'release/backend-dashboard-parity'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
