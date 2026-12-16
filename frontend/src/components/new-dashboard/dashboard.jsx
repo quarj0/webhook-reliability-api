@@ -1054,7 +1054,7 @@ export function DeliveryOverviewSection({
               onClick={() => onNavigate('logs')}
               className="text-indigo-400 hover:text-indigo-300 font-mono cursor-pointer"
             >
-              Open Full Logs →
+              Open Delivery Inspector →
             </button>
           </div>
         </div>
@@ -1679,7 +1679,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
   const [newSourceProvider, setNewSourceProvider] = useState('Stripe');
   const SOURCES_PER_PAGE = 12;
 
-  // Searchable Logs State
+  // Delivery Inspector State
   const [logQuery, setLogQuery] = useState('');
   const [logSearchScope, setLogSearchScope] = useState('all');
   const [logStatusFilter, setLogStatusFilter] = useState('All');
@@ -1899,7 +1899,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
     [envScopedEvents, events, selectedEventId]
   );
 
-  // Searchable Logs Filtering Engine
+  // Delivery Inspector Filtering Engine
   const filteredEvents = useMemo(() => {
     return envScopedEvents.filter((ev) => {
       if (logStatusFilter !== 'All' && ev.status !== logStatusFilter) return false;
@@ -2559,7 +2559,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
       label: 'Observability & Delivery',
       items: [
         { id: 'overview', label: 'Overview', icon: Activity },
-        { id: 'logs', label: 'Searchable Logs', icon: Search, badge: `${events.length}` },
+        { id: 'logs', label: 'Delivery Inspector', icon: Search, badge: `${events.length}` },
         {
           id: 'dlq',
           label: 'DLQ & Auto-Replay',
@@ -2609,7 +2609,7 @@ export default function App({ initialEnvironment = 'Testing' } = {}) {
 
   const pageTitles = {
     overview: 'Delivery Overview & Telemetry',
-    logs: 'Searchable Event Logs & Inspector',
+    logs: 'Delivery Inspector',
     dlq: 'Dead Letter Queue & Auto-Replay Recovery',
     'test-studio': 'Interactive Test Webhook Studio',
     sources: 'Inbound Webhook Sources',

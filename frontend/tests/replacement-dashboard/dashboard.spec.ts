@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 const screens = [
   ['Overview', 'Delivery Overview & Telemetry'],
-  ['Searchable Logs', 'Searchable Event Logs & Inspector'],
+  ['Delivery Inspector', 'Delivery Inspector'],
   ['DLQ & Auto-Replay', 'Dead Letter Queue & Auto-Replay Recovery'],
   ['Test Webhook Studio', 'Interactive Test Webhook Studio'],
   ['Inbound Sources', 'Inbound Webhook Sources'],
