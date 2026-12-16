@@ -36,22 +36,25 @@ func runDestinationProbeServer() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	stopped := make(chan struct{})
+	stopped := make(chan error, 1)
 	go func() {
-		defer close(stopped)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {
-			log.Print("Go destination probe did not drain within shutdown deadline")
 			_ = server.Close()
+			stopped <- err
+			return
 		}
+		stopped <- nil
 	}()
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal("Go destination probe server failed")
 	}
 	stop()
-	<-stopped
+	if err := <-stopped; err != nil {
+		log.Fatal("Go destination probe did not drain within shutdown deadline")
+	}
 }
 
 func destinationProbeRoutes(project, token, serviceToken string, client *http.Client) http.Handler {
