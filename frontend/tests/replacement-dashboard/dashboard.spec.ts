@@ -381,3 +381,19 @@ test('workspace and account profile changes persist independently in both enviro
   await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Testing profile');
   await expect(page.getByText('testing-profile@example.invalid',{exact:true}).first()).toBeVisible();
 });
+
+test('quota usage is shared across projects but not environments', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  const usage=page.getByTestId('account-usage');
+  await expect(usage).toBeVisible();
+  const stream=page.getByRole('heading',{name:'Live Event Stream',exact:true}).locator('..').locator('..');
+  await stream.getByRole('button',{name:'Pause',exact:true}).click();
+  const before=await usage.innerText();
+  await page.locator('aside select').first().selectOption('proj_billing_sync');
+  await expect(usage).toHaveText(before);
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(usage).toHaveText('0 used');
+  await page.getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(usage).toHaveText(before);
+});

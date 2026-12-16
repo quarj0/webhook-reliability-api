@@ -52,6 +52,7 @@ import { RoutingPreview } from './routing-preview';
 import { AlertChannels } from './alert-channels';
 import { SupportTickets } from './support-tickets';
 import { ResourceEditDialog } from './resource-edit-dialog';
+import { buildTrafficSeries, summarizeDeliveries, relativeEventTime } from './delivery-telemetry';
 import { canReplay, recoverPreviewEvents, replayEntitlements } from './replay-policy';
 
 // ============================================================================
@@ -661,6 +662,7 @@ export function FeaturePendingNotice({
 export function DashboardSidebar({
   currentPlan,
   effectiveQuotaLimit,
+  accountUsage,
   projects,
   activeProjectId,
   onSelectProject,
@@ -674,10 +676,9 @@ export function DashboardSidebar({
   userAccount,
 }) {
   const activeProj = projects.find((p) => p.id === activeProjectId) || projects[0] || null;
-  const quotaCap = effectiveQuotaLimit || currentPlan.quotaLimit;
-  const usagePct = activeProj
-    ? Math.min(100, Math.round((activeProj.eventsThisPeriod / quotaCap) * 100))
-    : 0;
+  const quotaCap = effectiveQuotaLimit;
+  const isFlex = currentPlan.id === 'flex';
+  const usagePct = quotaCap > 0 ? Math.min(100, Math.round(accountUsage / quotaCap * 100)) : (accountUsage > 0 ? 100 : 0);
 
   const sidebarContent = (
     <aside className="w-64 h-full bg-[#0c0c0e] border-r border-zinc-800/90 flex flex-col justify-between overflow-hidden">
@@ -840,15 +841,15 @@ export function DashboardSidebar({
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="font-medium text-zinc-300">{currentPlan.name} Allowance</span>
-            <span className="font-mono text-zinc-400">{usagePct}%</span>
+            <span className="font-medium text-zinc-300">{isFlex ? 'Flex credits remaining' : currentPlan.name + ' Allowance'}</span>
+            <span className="font-mono text-zinc-400">{isFlex ? quotaCap.toLocaleString() : `${usagePct}%`}</span>
           </div>
           <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
-            <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${usagePct}%` }} />
+            <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${isFlex ? (quotaCap > 0 ? 100 : 0) : usagePct}%` }} />
           </div>
           <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
-            <span>{(activeProj ? activeProj.eventsThisPeriod : 0).toLocaleString()} used</span>
-            <span>{quotaCap.toLocaleString()}</span>
+            <span data-testid="account-usage">{accountUsage.toLocaleString()} used</span>
+            {!isFlex && <span>{quotaCap.toLocaleString()}</span>}
           </div>
         </div>
       </div>
@@ -892,41 +893,32 @@ export function DeliveryOverviewSection({
   onNavigate,
   isSandboxEnv,
 }) {
-  const seededTelemetry = isSandboxEnv && endpoints.some(ep => ep.id === INITIAL_ENDPOINTS[0].id);
-  const totalAccepted = seededTelemetry ? '14,820' : events.length.toLocaleString();
-  const successCount = events.filter((e) => e.httpCode >= 200 && e.httpCode < 300).length;
-  const successRateDisplay = seededTelemetry
-    ? '99.94%'
-    : events.length > 0
-    ? `${((successCount / events.length) * 100).toFixed(2)}%`
-    : '—';
-  const p95Display = seededTelemetry
-    ? '142ms'
-    : events.length > 0
-    ? `${events.map(e => e.latencyMs).sort((a, b) => a - b)[Math.ceil(events.length * 0.95) - 1]}ms`
-    : '—';
+  const summary = summarizeDeliveries(events, Date.now(), '24h');
+  const totalAccepted = summary.accepted.toLocaleString();
+  const successRateDisplay = summary.accepted ? `${summary.successRate.toFixed(2)}%` : '—';
+  const p95Display = summary.p95 === null ? '—' : `${summary.p95}ms`;
 
   const kpis = [
     {
       label: 'Total Accepted (24h)',
       value: totalAccepted,
-      delta: seededTelemetry ? '+12.4%' : events.length > 0 ? 'Live' : 'No traffic',
+      delta: summary.accepted ? 'Recorded' : 'No traffic',
       positive: isSandboxEnv || events.length > 0,
       sub: 'Transactional durable intake',
     },
     {
       label: 'Delivery Success Rate',
       value: successRateDisplay,
-      delta: seededTelemetry ? '+0.06%' : events.length > 0 ? 'Active' : 'Idle',
+      delta: summary.accepted ? 'Recorded' : 'Idle',
       positive: true,
-      sub: '2xx acknowledged on 1st attempt',
+      sub: 'Delivered events in the last 24h',
     },
     {
       label: 'End-to-End Latency (p95)',
       value: p95Display,
-      delta: seededTelemetry ? '-18ms' : events.length > 0 ? 'Measured' : 'Idle',
+      delta: summary.accepted ? 'Measured' : 'Idle',
       positive: true,
-      sub: 'Intake to receiver response',
+      sub: 'Recorded delivery latency (24h)',
     },
     {
       label: 'Retrying / DLQ Queue',
@@ -1004,7 +996,7 @@ export function DeliveryOverviewSection({
             {trafficSeries.map((pt) => {
               const totalPt = pt.delivered + pt.retried + pt.failed;
               const delH =
-                totalPt === 0 ? 3 : Math.max(6, Math.round((pt.delivered / maxTrafficVal) * 150));
+                totalPt === 0 ? 3 : pt.delivered === 0 ? 0 : Math.max(2, Math.round((pt.delivered / maxTrafficVal) * 150));
               const retH =
                 pt.retried === 0 ? 0 : Math.max(2, Math.round((pt.retried / maxTrafficVal) * 150));
               const failH =
@@ -1718,6 +1710,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const [workspace, setWorkspace] = usePersistentState(activeEnvironment, 'workspace', isSandboxEnv ? INITIAL_WORKSPACE : { id: 'preview_workspace', name: 'Workspace', slug: 'workspace', dataPlaneStatus: 'Not connected', tenantIsolation: 'Preview' });
   const [workspaceNameInput, setWorkspaceNameInput] = useState(workspace.name);
   const [projects, setProjects] = usePersistentState(activeEnvironment, 'projects', isSandboxEnv ? INITIAL_PROJECTS.map(p => ({ ...p, environment: 'Testing' })) : []);
+  const [accountUsage, setAccountUsage] = usePersistentState(activeEnvironment, 'account-usage', projects.reduce((sum,p) => sum + (p.eventsThisPeriod || 0),0));
   const [storedProjectId, setActiveProjectId] = usePersistentState(activeEnvironment, 'selected-project', isSandboxEnv ? INITIAL_PROJECTS[0].id : '');
   const activeProjectId = projects.some(p => p.id === storedProjectId) ? storedProjectId : (projects[0]?.id || '');
   const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
@@ -1894,6 +1887,11 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     [currentPlanId]
   );
 
+  const recordAccepted = useCallback(() => {
+    setAccountUsage(prev => prev + 1);
+    setProjects(prev => prev.map(p => p.id === activeProjectId ? {...p,eventsThisPeriod:(p.eventsThisPeriod || 0)+1} : p));
+    if (currentPlanId === 'flex') setFlexPurchasedBalance(prev => Math.max(0,prev-1));
+  }, [activeProjectId,currentPlanId,setAccountUsage,setProjects,setFlexPurchasedBalance]);
   const effectiveQuotaLimit = useMemo(
     () => (currentPlanId === 'flex' ? flexPurchasedBalance : currentPlan.quotaLimit),
     [currentPlanId, flexPurchasedBalance, currentPlan.quotaLimit]
@@ -1976,16 +1974,19 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         },
       };
       setEvents((prev) => [newEvt, ...prev]);
+      recordAccepted();
     }, 6500);
     return () => clearInterval(interval);
-  }, [accountDeletedScreen, liveStreamActive, isSandboxEnv, hasProjects, endpoints, activeProject?.slug, setEvents]);
+  }, [accountDeletedScreen, liveStreamActive, isSandboxEnv, hasProjects, endpoints, activeProject?.slug, setEvents, recordAccepted]);
 
   // Environment-aware event stream (Testing isolates mock data)
   const envScopedEvents = useMemo(() => {
-    if (!isSandboxEnv) return events;
+    if (!isSandboxEnv) return events.map(ev => ({...ev,relativeTime:relativeEventTime(ev.timestamp,Date.now())}));
     return events.map((ev) => ({
       ...ev,
       id: ev.id.replace('evt_01', 'evt_test_'),
+      headers: {...ev.headers,'X-HookStride-Event-Id':ev.id.replace('evt_01','evt_test_')},
+      relativeTime: relativeEventTime(ev.timestamp,Date.now()),
     }));
   }, [events, isSandboxEnv]);
 
@@ -2128,17 +2129,17 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     setFlexPurchasedBalance(nextBalance);
     setBillingRecords((prev) => [
       {
-        id: `bill_${Date.now()}`,
+        id: `bill_${crypto.randomUUID()}`,
         date: new Date().toISOString().split('T')[0],
         description: `Flex Prepaid Credit Pack (+${creditsToBuy.toLocaleString()} non-expiring credits)`,
-        reference: `PSK_FLEX_${Math.floor(10000000 + Math.random() * 90000000)}`,
+        reference: `PREVIEW_FLEX_${crypto.randomUUID().slice(0,8)}`,
         amount: `$${totalPrice}`,
         status: 'Active',
       },
       ...prev,
     ]);
     triggerToast(
-      'Flex Credits Purchased',
+      'Preview credits added',
       `Added ${creditsToBuy.toLocaleString()} non-expiring credits ($${totalPrice}). Active balance: ${nextBalance.toLocaleString()} events.`
     );
   };
@@ -2246,7 +2247,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     }
     setProjects([]); setActiveProjectId(''); setTeamMembers([]); setBillingRecords([]); setSupportTickets([]);
     setPreviewEmailChallenge(null);
-    setCurrentPlanId('free'); setFlexPurchasedBalance(0);
+    setCurrentPlanId('free'); setFlexPurchasedBalance(0); setAccountUsage(0);
     setMfaEnabled(true); setSsrfProtection(true); setPayloadRedaction(true);
     setWorkspace({id:'preview_workspace',name:'Workspace',slug:'workspace',dataPlaneStatus:'Not connected',tenantIsolation:'Preview'});
     setUserAccount({id:'preview_account',fullName:'Preview account',email:'preview@example.invalid',pendingEmail:'',authProvider:'Not connected',createdAt:'—',activeSessions:[]});
@@ -2329,6 +2330,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
     if (httpCode >= 500) setEndpoints(prev => prev.map(ep => ep.id === dest.id ? { ...ep, status: 'Degraded', circuitState: 'Open' } : ep));
     setEvents((prev) => [dispatched, ...prev]);
+    recordAccepted();
     setSelectedEventId(isSandboxEnv ? newId.replace('evt_01', 'evt_test_') : newId);
     triggerToast(
       `Test Event Dispatched (${httpCode})`,
@@ -2395,7 +2397,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       prev.map((ep) => (ep.id === epId ? { ...ep, secret: freshSecret } : ep))
     );
     setRevealedSecrets((prev) => ({ ...prev, [epId]: true }));
-    triggerToast('Signing Secret Rotated', 'New HMAC-SHA256 signing credential generated and synced.');
+    triggerToast('Signing Secret Rotated', 'New local signing credential generated.');
   };
 
   const handleCreateDestination = (e) => {
@@ -2735,21 +2737,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     account: 'Personal Account, Email & Deletion',
   };
 
-  const trafficSeries = useMemo(() => {
-    if (isSandboxEnv && scope === INITIAL_SCOPE) {
-      return TRAFFIC_WINDOWS[timeWindow] || TRAFFIC_WINDOWS['24h'];
-    }
-    const baseLabels = (TRAFFIC_WINDOWS[timeWindow] || TRAFFIC_WINDOWS['24h']).map((d) => d.label);
-    return baseLabels.map((label, idx) => {
-      if (idx === baseLabels.length - 1 && events.length > 0) {
-        const delivered = events.filter((e) => e.status === 'Delivered').length;
-        const retried = events.filter((e) => e.status === 'Retrying').length;
-        const failed = events.filter((e) => e.status === 'Failed / DLQ').length;
-        return { label, delivered, retried, failed };
-      }
-      return { label, delivered: 0, retried: 0, failed: 0 };
-    });
-  }, [isSandboxEnv, scope, timeWindow, events]);
+  const trafficSeries = useMemo(() => buildTrafficSeries(events,timeWindow,Date.now()), [timeWindow,events]);
 
   const maxTrafficVal = Math.max(...trafficSeries.map((d) => d.delivered + d.retried + d.failed), 1);
 
@@ -2800,6 +2788,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       <DashboardSidebar
         currentPlan={currentPlan}
         effectiveQuotaLimit={effectiveQuotaLimit}
+        accountUsage={accountUsage}
         projects={projects.map(p => ({
           ...p,
           eventsThisPeriod: isSandboxEnv ? p.eventsThisPeriod : 0,
@@ -2811,12 +2800,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
           setSelectedEventId(null);
           setRevealedSecrets({});
           setActiveEnvironment(nextEnv);
-          triggerToast(
-            `Switched to ${nextEnv}`,
-            nextEnv === 'Production'
-              ? 'Production preview selected — no live backend is connected.'
-              : 'Switched to Testing sandbox — using isolated mock data throughout the dashboard.'
-          );
+          
         }}
         navSections={navSections}
         activeNav={activeNav}
@@ -3857,8 +3841,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                       <button
                         onClick={() =>
                           triggerToast(
-                            'Customer Test Event Sent',
-                            `Dispatched sample event to ${portalMerchantUrl} using merchant signing secret.`
+                            'Customer test unavailable',
+                            'Customer session delivery requires the portal backend.'
                           )
                         }
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
