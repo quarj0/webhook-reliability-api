@@ -11,6 +11,9 @@ from urllib.error import HTTPError
 from production_candidate_admission import (
     ARTIFACT_STEP,
     BUILD_STEP,
+    GO_BUILD_STEP,
+    GO_HASH_MARKER,
+    GO_R2_STEP,
     R2_STEP,
     RECEIPT_HASH_MARKER,
     RECEIPT_NAME,
@@ -18,6 +21,7 @@ from production_candidate_admission import (
     REQUIRED_STEPS,
     WORKFLOW_ID,
     admit_candidate,
+    admit_go_r2_candidate,
     admit_r2_candidate,
     select_receipt_transport,
 )
@@ -323,3 +327,65 @@ class R2ReceiptTests(unittest.TestCase):
             self.jobs[0]["completed_at"] = value
             with self.assertRaisesRegex(ValueError, "expired or is future-dated"):
                 self.admit()
+
+
+class GoReceiptTests(unittest.TestCase):
+    def setUp(self):
+        old = R2ReceiptTests()
+        old.setUp()
+        self.run, self.jobs = old.run, old.jobs
+        self.jobs[0]["steps"].extend(
+            {"name": name, "status": "completed", "conclusion": "success"}
+            for name in (GO_BUILD_STEP, GO_R2_STEP)
+        )
+        self.receipt = {
+            "schema_version": 1, "kind": "go-runtime-image-set",
+            "repository": REPOSITORY, "branch": "main", "revision": REVISION,
+            "run_id": 123, "run_attempt": 2,
+            "images": {
+                "go": "ghcr.io/quarj0/hookstride-production-go@sha256:" + "a" * 64,
+                "go_egress": "ghcr.io/quarj0/hookstride-production-go-egress@sha256:" + "b" * 64,
+            },
+        }
+
+    def admit(self, payload=None, log=None):
+        if payload is None:
+            payload = json.dumps(self.receipt).encode()
+        if log is None:
+            log = GO_HASH_MARKER + hashlib.sha256(payload).hexdigest().encode() + b"\n"
+        return admit_go_r2_candidate(
+            main_revision=REVISION, run=self.run, jobs=self.jobs, data=payload, log=log,
+        )
+
+    def test_accepts_complete_exact_image_set(self):
+        self.assertEqual(self.admit(), self.receipt["images"])
+
+    def test_rejects_untrusted_images_and_missing_roles(self):
+        original = self.receipt["images"].copy()
+        for images in (
+            {"go": original["go"]},
+            {**original, "go": original["go"].replace("production", "staging")},
+            {**original, "go": original["go_egress"]},
+            {**original, "go_egress": "ghcr.io/quarj0/hookstride-production-go-egress:latest"},
+        ):
+            self.receipt["images"] = images
+            with self.subTest(images=images), self.assertRaises(ValueError):
+                self.admit()
+
+    def test_rejects_missing_rehearsal_wrong_attempt_and_tampered_bytes(self):
+        self.jobs[0]["steps"][-2]["conclusion"] = "skipped"
+        with self.assertRaises(ValueError):
+            self.admit()
+        self.jobs[0]["steps"][-2]["conclusion"] = "success"
+        self.receipt["run_attempt"] = 1
+        with self.assertRaises(ValueError):
+            self.admit()
+        self.receipt["run_attempt"] = 2
+        data = json.dumps(self.receipt).encode()
+        checksum = GO_HASH_MARKER + hashlib.sha256(data).hexdigest().encode() + b"\n"
+        with self.assertRaises(ValueError):
+            self.admit(data + b" ", checksum)
+        with self.assertRaises(ValueError):
+            self.admit(data, checksum * 2)
+        with self.assertRaises(ValueError):
+            self.admit(data, checksum.replace(GO_HASH_MARKER, RECEIPT_HASH_MARKER))
