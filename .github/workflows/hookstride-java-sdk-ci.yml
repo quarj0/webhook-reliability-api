@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        java: ["21", "24"]
+        java: ["21", "25"]
     steps:
       - uses: actions/checkout@v4
         with:
