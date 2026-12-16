@@ -22,7 +22,9 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         mode = parser.add_mutually_exclusive_group(required=True)
         mode.add_argument("--apply", action="store_true")
-        mode.add_argument("--check", action="store_true", help="Check fleet prerequisites without writes.")
+        mode.add_argument(
+            "--check", action="store_true", help="Check fleet prerequisites without writes.",
+        )
         parser.add_argument("--expected-target-id", required=True, type=UUID)
 
     def handle(self, *args, **options):
@@ -52,7 +54,7 @@ class Command(BaseCommand):
                     _require_guards(cursor, roles["worker_login"])
                     cursor.execute(
                         """SELECT count(*) = 3 FROM pg_roles
-                           WHERE rolname = ANY(%s::text[]) AND rolcanlogin
+                           WHERE rolname::text = ANY(%s::text[]) AND rolcanlogin
                            AND NOT (rolsuper OR rolcreaterole OR rolcreatedb
                                     OR rolreplication OR rolbypassrls)
                            AND NOT EXISTS (
