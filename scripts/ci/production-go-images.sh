@@ -26,6 +26,7 @@ export DOCKER_HOST=unix:///var/run/docker.sock
 cleanup() {
   local status=$?
   trap - EXIT
+  if [[ -n "${probe:-}" ]]; then docker rm -f "$probe" >/dev/null 2>&1 || true; fi
   if [[ -n "${db:-}" ]]; then docker rm -f -v "$db" >/dev/null 2>&1 || true; fi
   if [[ -n "${network:-}" ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
   docker logout ghcr.io >/dev/null 2>&1 || true
@@ -49,13 +50,27 @@ docker run --rm --network none --entrypoint squid "$egress_image" -k parse
 status=0
 output="$(docker run --rm --network none "$go_image" serve-public-ingress 2>&1)" || status=$?
 [[ "$status" == 1 && "$output" == *"HOOKSTRIDE_DATA_PLANE_DATABASE_URL is required"* ]]
+# Verify the exact scratch image can handle TERM without a shell or Python.
+probe="$(docker run -d --network none "$go_image" serve-probes)"
+ready=0
+for _ in {1..30}; do
+  if docker exec "$probe" /hookstride-data-plane check-signal-ready >/dev/null 2>&1; then
+    ready=1; break
+  fi
+  sleep 1
+done
+[[ "$ready" == 1 ]]
+docker kill --signal TERM "$probe" >/dev/null
+[[ "$(timeout 20s docker wait "$probe")" == 0 ]]
+docker rm "$probe" >/dev/null
+unset probe
 network="hs-go-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 docker network create --internal "$network" >/dev/null
 password="$(openssl rand -hex 24)"
 db="$(docker run -d --network "$network" --network-alias fixture-db -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=fixture postgres:18)"
 ready=0
 for _ in {1..60}; do
-  if docker exec "$db" pg_isready -U postgres -d fixture >/dev/null; then ready=1; break; fi
+  if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d fixture >/dev/null; then ready=1; break; fi
   sleep 1
 done
 [[ "$ready" == 1 ]]
