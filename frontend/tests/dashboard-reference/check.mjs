@@ -40,6 +40,7 @@ const actions = "/control/v2/support/project-actions/";
 const mutations = [];
 let projectInventory = "sample";
 const recoveryWrites = [];
+let recoveryApiAvailable = true;
 const recoveryFixture = {
   included: true, available: true, default_enabled: true, window_hours: 24, max_replays_per_event: 1,
   destinations: [{ id: firstDestination.id, name: firstDestination.name, active: true, enabled: true, effective: true }],
@@ -78,6 +79,7 @@ const fixture = createServer(async (req, res) => {
     history: [], subscription: project.subscription,
   });
   if (pathname === apiProject + "recovery-settings/") {
+    if (!recoveryApiAvailable) return send(404, {});
     if (req.method === "PATCH") {
       if (viewer) return send(403, {});
       let body = "";
@@ -243,6 +245,23 @@ try {
   await liveReplay.click();
   await expect(liveReplay).toHaveAttribute("aria-checked", "false");
   assert.deepEqual(recoveryWrites, [{ enabled: false, destination_id: firstDestination.id }]);
+  recoveryApiAvailable = false;
+  await page.reload();
+  const missingRecovery = page.getByRole("group", { name: "Automatic Outage Replay", exact: true });
+  await expect(missingRecovery.getByText("Unavailable", { exact: true }).first()).toBeVisible();
+  await expect(missingRecovery.getByRole("switch", { name: "Automatic replay", exact: true })).toBeDisabled();
+  await expect(missingRecovery.getByRole("combobox", { name: "Auto-Replay trigger" })).toBeDisabled();
+  await expect(missingRecovery.getByRole("combobox", { name: "Auto-Replay cap" })).toBeDisabled();
+  assert.deepEqual(await missingRecovery.locator('select option[disabled]').allTextContents(),
+    ["When endpoint recovers", "Scheduled sweeps · Unavailable", "3 replays · Unavailable", "5 replays · Unavailable", "10 replays · Unavailable"]);
+  const unsupportedCreate = await page.request.post(origin + "/api/projects/" + project.id + "/destinations", {
+    headers: { Origin: origin },
+    data: { name: "Fixture unavailable replay", url: "https://receiver.example.test/noop", auto_replay_enabled: true },
+  });
+  assert.equal(unsupportedCreate.status(), 400);
+  assert.equal((await unsupportedCreate.json()).detail, "Automatic replay settings are unavailable for destination creation.");
+  recoveryApiAvailable = true;
+
   await nav.getByRole("link", { name: /Customer Portal/ }).click();
   await page.getByText("Customer portal sessions and subscription controls are not available in this deployment.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Send Customer Test Event" }).isEnabled(), false);

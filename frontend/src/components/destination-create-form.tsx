@@ -5,7 +5,7 @@ import { CircleCheck, CircleX, Globe, Terminal } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import toast from "react-hot-toast";
 
-import { LiveRecoveryContract } from "@/components/dashboard-recovery-policy";
+import { LiveRecoveryContract, LiveRecoveryUnavailable } from "@/components/dashboard-recovery-policy";
 import type { RecoverySettings } from "@/lib/project-recovery";
 import { mappingMatches, parseDeliveryContract } from "@/lib/delivery-contract";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
@@ -503,17 +503,16 @@ export function DestinationCreateForm({
               </div>
             )}
           </div>
-          {recovery !== undefined && <fieldset className="workspace-full hs-recovery-policy-bar" disabled={busy || interactionLocked || unconfirmed}>
-            <legend>Automatic Outage Replay (Optional)</legend>
-            {!canSelectRecovery ? <p>
-              {recovery && !recovery.included ? "Manual replay only. Automatic replay is included with Flex and Team." : "Automatic replay is unavailable for this Live destination."}
-            </p> : <>
-              <label className="workspace-field"><span>Auto-Replay</span>
-                <input type="checkbox" checked={autoReplay} onChange={event => setAutoReplay(event.target.checked)} />
-              </label>
-              {autoReplay && recovery && <LiveRecoveryContract state={recovery} />}
-            </>}
-          </fieldset>}
+          {recovery !== undefined && (!canSelectRecovery
+            ? <div className="workspace-full"><LiveRecoveryUnavailable state={recovery} /></div>
+            : <fieldset className="workspace-full hs-recovery-policy-bar" disabled={busy || interactionLocked || unconfirmed}>
+                <legend>Automatic Outage Replay (Optional)</legend>
+                <label className="workspace-field"><span>Auto-Replay</span>
+                  <input type="checkbox" role="switch" aria-label="Automatic Outage Replay (Optional)"
+                    checked={autoReplay} onChange={event => setAutoReplay(event.target.checked)} />
+                </label>
+                <LiveRecoveryContract state={recovery} />
+              </fieldset>)}
           {atomicContractAvailable && (
             <label className="workspace-full destination-delivery-option">
               <input

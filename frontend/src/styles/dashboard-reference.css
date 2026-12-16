@@ -487,3 +487,5 @@ html[data-theme="light"] .hs-sandbox-frame :is(.text-rose-300,.text-rose-400) { 
 .hs-recovery-contract input { width:6rem; }
 .hs-recovery-contract p { flex-basis:100%; }
 .hs-recovery-inline { display:flex; flex-wrap:wrap; align-items:center; gap:6px 9px; margin-top:5px; }
+.hs-recovery-unavailable { margin:0; padding:12px; min-width:0; background:var(--console-panel); border:1px solid var(--console-border); border-radius:10px; font-size:12px; }
+.hs-recovery-unavailable :disabled,.hs-recovery-contract :disabled { cursor:not-allowed; opacity:.75; }

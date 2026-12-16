@@ -2,7 +2,7 @@
 import {useState,useRef} from "react";
 import Link from "next/link";
 
-import { DashboardRecoveryBadge, LiveRecoveryContract } from "@/components/dashboard-recovery-policy";
+import { DashboardRecoveryBadge, LiveRecoveryContract, LiveRecoveryUnavailable } from "@/components/dashboard-recovery-policy";
 import { parseRecoverySettings, type RecoverySettings } from "@/lib/project-recovery";
 export type { RecoverySettings } from "@/lib/project-recovery";
 
@@ -42,7 +42,10 @@ export function ProjectRecoverySettings({projectId,initial,canManage,destination
   }
   return <div className="workspace-panels" aria-busy={busy}>
     <p>Automatic replay makes one extra attempt after normal retries have been exhausted and a later delivery to the same receiver succeeds. It preserves the delivery ID and does not consume another event unit.</p>
-    {!state.included ? <p>Automatic replay is included with Flex and Team. <Link href={"/dashboard/projects/"+projectId+"/billing"}>Manage plan</Link></p> : <>
+    {!state.included ? <>
+      <LiveRecoveryUnavailable state={state} />
+      <p>Automatic replay is included with Flex and Team. <Link href={"/dashboard/projects/"+projectId+"/billing"}>Manage plan</Link></p>
+    </> : <>
       <p role="status"><strong>{state.available?"Automatic recovery available":"Automatic recovery execution unavailable"}</strong>{!state.available&&" — you can save preferences for when recovery becomes available."}</p>
       <dl><dt>New destination default</dt><dd>{state.default_enabled?"On":"Off"}</dd><dt>Recovery window</dt><dd>{state.window_hours} hours after terminal failure</dd><dt>Eligible failures</dt><dd>Receiver HTTP 5xx</dd><dt>Additional attempts</dt><dd>{state.max_replays_per_event} per event</dd></dl>
       <LiveRecoveryContract state={state} />

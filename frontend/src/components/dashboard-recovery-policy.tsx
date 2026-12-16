@@ -23,15 +23,40 @@ export function DashboardRecoverySummary({ state, action }: { state: RecoverySet
   </section>;
 }
 
-export function LiveRecoveryContract({ state }: { state: RecoverySettings }) {
+export function LiveRecoveryContract({ state }: { state: RecoverySettings | null }) {
+  const available = Boolean(state?.included && state.available);
+  const current = available ? String(state?.max_replays_per_event) : "";
   return <div className="hs-recovery-contract">
-    <label>Trigger
-      <select value="on-recovery" disabled>
-        <option value="on-recovery">When endpoint recovers</option>
+    <label>Auto-Replay trigger
+      <select value={available ? "on-recovery" : ""} disabled>
+        {!available && <option value="">Unavailable</option>}
+        <option value="on-recovery" disabled={!available}>When endpoint recovers</option>
         <option value="scheduled" disabled>Scheduled sweeps · Unavailable</option>
       </select>
     </label>
-    <label>Replay cap <input value={state.max_replays_per_event} readOnly aria-label="Replay cap per event"/></label>
-    <p>Live supports recovery after a successful delivery to the receiver. Scheduled sweeps and custom replay caps aren’t available.</p>
+    <label>Auto-Replay cap
+      <select value={current} disabled>
+        {!available && <option value="">Unavailable</option>}
+        {available && ![3, 5, 10].includes(Number(current)) &&
+          <option value={current}>{current} {current === "1" ? "replay" : "replays"} per event</option>}
+        {[3, 5, 10].map(cap => <option value={cap} key={cap} disabled={String(cap) !== current}>
+          {cap} replays{String(cap) !== current ? " · Unavailable" : " per event"}
+        </option>)}
+      </select>
+    </label>
+    <p>{available
+      ? "Live replays after a successful delivery to the receiver. Scheduled sweeps and custom caps of 3, 5, or 10 aren’t available."
+      : "Automatic replay execution isn’t available for this Live project."}</p>
   </div>;
+}
+
+export function LiveRecoveryUnavailable({ state = null }: { state?: RecoverySettings | null }) {
+  return <fieldset className="hs-recovery-unavailable space-y-2" disabled>
+    <legend>Automatic Outage Replay</legend>
+    <span className="hs-recovery-badge">{state && !state.included ? "Unavailable on this plan" : "Unavailable"}</span>
+    <label className="hs-recovery-inline">
+      <input type="checkbox" role="switch" aria-label="Automatic replay" checked={false} readOnly /> Auto-Replay
+    </label>
+    <LiveRecoveryContract state={state} />
+  </fieldset>;
 }

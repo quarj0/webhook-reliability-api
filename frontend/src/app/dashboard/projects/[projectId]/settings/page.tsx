@@ -8,6 +8,7 @@ import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { sessionToken } from "@/lib/session";
 import type { ApiKey, Project, Usage } from "@/lib/types";
 import { readProjectRecovery } from "@/lib/project-recovery-read";
+import { LiveRecoveryUnavailable } from "@/components/dashboard-recovery-policy";
 import { ProjectRecoverySettings } from "@/components/project-recovery-settings";
 import { SettingsIdentity } from "@/components/project-general-settings";
 import { TeamManager } from "@/components/team-manager";
@@ -103,7 +104,7 @@ export default async function ProjectSettings({ params, searchParams }: {
             {usage?.data ? <ProjectUsage usage={usage.data}/> : <p role="alert">Usage is temporarily unavailable.</p>}
           </>
         )}
-        {active === "recovery" && (recovery ? <ProjectRecoverySettings projectId={projectId} initial={recovery} canManage={["owner","admin","developer"].includes(role ?? "")}/> : <p role="alert">Recovery settings are temporarily unavailable.</p>)}
+        {active === "recovery" && (recovery ? <ProjectRecoverySettings projectId={projectId} initial={recovery} canManage={["owner","admin","developer"].includes(role ?? "")}/> : <LiveRecoveryUnavailable />)}
         {active === "keys" && (
           <>
             {keys?.data ? <KeyManager projectId={projectId} initialKeys={keys.data.rows} activeLimit={keys.data.limit} observedAt={keys.data.observedAt} canEdit={keys.data.canEdit} canManage={["owner", "admin", "developer"].includes(role ?? "")} /> : <p role="alert">API keys could not be loaded.</p>}

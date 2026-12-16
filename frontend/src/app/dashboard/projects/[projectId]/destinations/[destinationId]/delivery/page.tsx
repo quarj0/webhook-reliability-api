@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { LiveRecoveryUnavailable } from "@/components/dashboard-recovery-policy";
 import { ProjectRecoverySettings } from "@/components/project-recovery-settings";
 import { readProjectRecovery } from "@/lib/project-recovery-read";
 import { DeliveryContractForm } from "@/components/delivery-contract-form";
@@ -80,7 +81,7 @@ export default async function DeliverySettingsPage({
           Recovery and diagnostics
         </Link>
       </p>
-      {recovery ? <section className="workspace-card"><h2>Automatic replay</h2><ProjectRecoverySettings projectId={projectId} destinationId={destinationId} initial={recovery} canManage={true}/></section> : <section className="workspace-card"><h2>Automatic replay</h2><span className="hs-recovery-badge">Auto-Replay Unavailable</span></section>}
+      {recovery ? <section className="workspace-card"><h2>Automatic replay</h2><ProjectRecoverySettings projectId={projectId} destinationId={destinationId} initial={recovery} canManage={true}/></section> : <section className="workspace-card"><h2>Automatic replay</h2><LiveRecoveryUnavailable /></section>}
       <DeliveryContractForm
         initial={contract}
         projectId={projectId}
