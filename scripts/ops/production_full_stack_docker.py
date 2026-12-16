@@ -309,7 +309,8 @@ class DockerEngine:
                     and labels.get("com.docker.compose.project") == self.project
                     and labels.get("com.docker.compose.service") in roles_for_project(self.project),
                     "Unexpected Go drain identity")
-            command = ["/hookstride-data-plane", "check-signal-ready"]
+            if labels["com.docker.compose.service"] != "database-gateway":
+                command = ["/hookstride-data-plane", "check-signal-ready"]
         result = subprocess.run(
             ["docker", "--host", "unix://" + self.socket_path, "exec", identity, *command],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
