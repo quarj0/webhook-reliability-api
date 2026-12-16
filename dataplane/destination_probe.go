@@ -9,6 +9,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -86,6 +88,34 @@ func validDestinationProbeServiceToken(token string) bool {
 	return err == nil
 }
 
+// Probe targets are customer-controlled by design. Reject nonpublic literals
+// and local names here; the mandatory filtering proxy enforces policy on
+// resolved addresses at CONNECT time, including DNS rebinding, without redirects.
+func validProbeReceiverURL(raw string) bool {
+	if !validReceiverURL(raw) {
+		return false
+	}
+	target, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
+	if host == "" || strings.Contains(host, "%") {
+		return false
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		return addr.IsGlobalUnicast() && !addr.IsPrivate() &&
+			!netip.MustParsePrefix("100.64.0.0/10").Contains(addr)
+	}
+	for _, suffix := range []string{"localhost", "local", "internal", "home.arpa", "test", "invalid"} {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return false
+		}
+	}
+	return strings.Contains(host, ".")
+}
+
 func probeDestination(w http.ResponseWriter, r *http.Request, client *http.Client) {
 	var input struct {
 		URL string `json:"url"`
@@ -93,7 +123,7 @@ func probeDestination(w http.ResponseWriter, r *http.Request, client *http.Clien
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	var trailing json.RawMessage
 	if decoder.Decode(&input) != nil || decoder.Decode(&trailing) != io.EOF ||
-		len(input.URL) > 500 || !validReceiverURL(input.URL) {
+		len(input.URL) > 500 || !validProbeReceiverURL(input.URL) {
 		writeError(w, http.StatusBadRequest, "enter an HTTPS destination URL on port 443")
 		return
 	}
