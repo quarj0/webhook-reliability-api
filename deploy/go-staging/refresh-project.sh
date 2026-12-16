@@ -18,7 +18,12 @@ refresh() {
         return $?
     fi
     echo "Go fleet is not commissioned; checking idle databases without granting delivery authority." >&2
-    python manage.py sync_go_project --enable-delivery --allow-idle
+    # A configured fleet history secret is not a grant in an unbound installation.
+    # Scope the unset to this legacy idle check; no history keys are published.
+    (
+        unset HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS
+        python manage.py sync_go_project --enable-delivery --allow-idle
+    )
 }
 
 if [ "${1:-}" = --once ]; then
