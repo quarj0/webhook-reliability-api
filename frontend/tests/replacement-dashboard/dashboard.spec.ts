@@ -185,3 +185,32 @@ test('project deletion in Production cannot erase Testing projects, and both per
   await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByRole('heading',{name:'No projects created in this workspace'})).toBeVisible();
 });
+
+test('project configuration stays isolated across projects and environments after reload', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Routing & Transforms');
+  const topic=page.getByLabel('Mapped Topic:');
+  const selector=page.locator('aside select').first();
+  await topic.fill('checkout.private.topic');
+  await selector.selectOption('proj_billing_sync');
+  await expect(topic).toHaveValue('billing.invoice.settled');
+  await topic.fill('ledger.private.topic');
+  await selector.selectOption('proj_checkout_prod');
+  await expect(topic).toHaveValue('checkout.private.topic');
+  await navigate(page,'Customer Portal');
+  await page.getByLabel('Merchant Receiving URL').fill('https://checkout.example.invalid/webhook');
+  await selector.selectOption('proj_billing_sync');
+  await expect(page.getByLabel('Merchant Receiving URL')).toHaveValue('https://merchant-app.example.com/webhooks');
+  await page.reload();
+  await navigate(page,'Routing & Transforms');
+  await expect(topic).toHaveValue('ledger.private.topic');
+  await selector.selectOption('proj_checkout_prod');
+  await expect(topic).toHaveValue('checkout.private.topic');
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Create your first project to start routing webhooks'})).toBeVisible();
+  await page.getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(topic).toHaveValue('checkout.private.topic');
+  await navigate(page,'Customer Portal');
+  await expect(page.getByLabel('Merchant Receiving URL')).toHaveValue('https://checkout.example.invalid/webhook');
+});

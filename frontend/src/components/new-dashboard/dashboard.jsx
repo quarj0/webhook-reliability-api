@@ -1606,6 +1606,9 @@ const EMPTY_RESOURCE_LIST = Object.freeze([]);
 const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
 const STORAGE_PREFIX = 'hookstride.dashboard.preview.v2';
 function slugSafe(name) { return /[a-z0-9]/i.test(name); }
+function generatePreviewSigningSecret() {
+  return 'whsec_' + Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
 function storageKey(environment, field) {
   return STORAGE_PREFIX + ':' + environment + ':' + field;
 }
@@ -1630,6 +1633,27 @@ function usePersistentState(environment, field, initial) {
     }
   }, [environment, field, value]);
   return [value, setValue];
+}
+// Configurations are stored in a map of project IDs, inside the environment namespace.
+// Never save a draft from the old project into the newly selected project's key.
+function useScopedValue(scope, field, initial) {
+  const environment = scope.split(':')[0];
+  const [records, setRecords] = usePersistentState(environment, field, {});
+  const value = Object.prototype.hasOwnProperty.call(records, scope) ? records[scope] : initial;
+  const setValue = useCallback(update => {
+    setRecords(previous => {
+      const current = Object.prototype.hasOwnProperty.call(previous, scope) ? previous[scope] : initial;
+      return { ...previous, [scope]: typeof update === 'function' ? update(current) : update };
+    });
+  }, [scope, initial, setRecords]);
+  const removeProject = useCallback(projectId => {
+    setRecords(previous => {
+      const next = { ...previous };
+      delete next[environment + ':' + projectId];
+      return next;
+    });
+  }, [environment, setRecords]);
+  return [value, setValue, removeProject];
 }
 function useScopedList(scope, field, seed) {
   const environment = scope.split(':')[0];
@@ -1736,14 +1760,15 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   // Overview Telemetry Window & Stream
   const [timeWindow, setTimeWindow] = useState('24h');
-  const [liveStreamActive, setLiveStreamActive] = usePersistentState(activeEnvironment, 'stream-active', true);
+  const [liveStreamActive, setLiveStreamActive, clearStreamActive] = useScopedValue(scope, 'project-stream-active', true);
 
   // Interactive Test Webhook Studio State
-  const [testDestId, setTestDestId] = useState(INITIAL_ENDPOINTS[0].id);
-  const [testSource, setTestSource] = useState('Stripe');
-  const [testEventType, setTestEventType] = useState('payment_intent.succeeded');
-  const [testSimulateStatus, setTestSimulateStatus] = useState('200');
-  const [testPayloadJson, setTestPayloadJson] = usePersistentState(activeEnvironment, 'studio-payload',
+  const [savedTestDestId, setTestDestId, clearTestDestination] = useScopedValue(scope, 'project-studio-destination', '');
+  const testDestId = endpoints.some(ep => ep.id === savedTestDestId && ep.status !== 'Paused') ? savedTestDestId : (endpoints.find(ep => ep.status !== 'Paused')?.id || '');
+  const [testSource, setTestSource, clearTestSource] = useScopedValue(scope, 'project-studio-source', 'Stripe');
+  const [testEventType, setTestEventType, clearTestEventType] = useScopedValue(scope, 'project-studio-event-type', 'payment_intent.succeeded');
+  const [testSimulateStatus, setTestSimulateStatus, clearTestStatus] = useScopedValue(scope, 'project-studio-status', '200');
+  const [testPayloadJson, setTestPayloadJson, clearTestPayload] = useScopedValue(scope, 'project-studio-payload',
     JSON.stringify(
       {
         id: 'pi_3Q9xM9eZvKYlo2C1',
@@ -1759,7 +1784,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   );
 
   // Interactive Transformation Studio State
-  const [transformInputJson, setTransformInputJson] = usePersistentState(activeEnvironment, 'transform-input',
+  const [transformInputJson, setTransformInputJson, clearTransformInput] = useScopedValue(scope, 'project-transform-input',
     JSON.stringify(
       {
         event: 'invoice.paid',
@@ -1774,18 +1799,18 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       2
     )
   );
-  const [transformEnvelopeMode, setTransformEnvelopeMode] = usePersistentState(activeEnvironment, 'transform-envelope', 'envelope');
-  const [transformTopicRename, setTransformTopicRename] = usePersistentState(activeEnvironment, 'transform-topic', 'billing.invoice.settled');
+  const [transformEnvelopeMode, setTransformEnvelopeMode, clearTransformEnvelope] = useScopedValue(scope, 'project-transform-envelope', 'envelope');
+  const [transformTopicRename, setTransformTopicRename, clearTransformTopic] = useScopedValue(scope, 'project-transform-topic', 'billing.invoice.settled');
 
   // Interactive Customer Portal Simulator State
-  const [portalSubscribedEvents, setPortalSubscribedEvents] = usePersistentState(activeEnvironment, 'portal-subscriptions', {
+  const [portalSubscribedEvents, setPortalSubscribedEvents, clearPortalSubscriptions] = useScopedValue(scope, 'project-portal-subscriptions', {
     'payment.completed': true,
     'payment.failed': true,
     'refund.processed': true,
     'order.created': false,
     'subscription.cancelled': false,
   });
-  const [portalMerchantUrl, setPortalMerchantUrl] = usePersistentState(activeEnvironment, 'portal-url',
+  const [portalMerchantUrl, setPortalMerchantUrl, clearPortalUrl] = useScopedValue(scope, 'project-portal-url',
     'https://merchant-app.example.com/webhooks'
   );
 
@@ -1798,8 +1823,15 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     setSourcePage(1);
     setSourceProviderFilter('All');
     setLogDestinationFilter('All');
-    setTestDestId('');
     setCopiedId(null);
+    setLogQuery('');
+    setLogStatusFilter('All');
+    setLogHttpClassFilter('All');
+    setLogSourceFilter('All');
+    setSourceQuery('');
+    setSourceStatusFilter('All');
+    setShowAddSourceModal(false);
+    setShowAddDestModal(false);
   }, [scope]);
   const [showAddDestModal, setShowAddDestModal] = useState(false);
   const [newDestName, setNewDestName] = useState('');
@@ -1863,15 +1895,19 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     }, 4000);
   };
 
-  const copyToClipboard = (text, id) => {
-    navigator.clipboard?.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1800);
+  const copyToClipboard = async (text, id) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      triggerToast('Clipboard Unavailable', 'Select the value and copy it manually.');
+    }
   };
 
   // Simulated Live Event Stream when active (Testing Sandbox only when projects & endpoints exist)
   useEffect(() => {
-    if (!liveStreamActive || !isSandboxEnv || !hasProjects || endpoints.length === 0) return;
+    if (accountDeletedScreen || !liveStreamActive || !isSandboxEnv || !hasProjects || endpoints.length === 0) return;
     const interval = setInterval(() => {
       const availableEndpoints = endpoints.filter(ep => ep.status !== 'Paused');
       if (!availableEndpoints.length) return;
@@ -1926,7 +1962,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       setEvents((prev) => [newEvt, ...prev]);
     }, 6500);
     return () => clearInterval(interval);
-  }, [liveStreamActive, isSandboxEnv, hasProjects, endpoints, activeProject?.slug, setEvents]);
+  }, [accountDeletedScreen, liveStreamActive, isSandboxEnv, hasProjects, endpoints, activeProject?.slug, setEvents]);
 
   // Environment-aware event stream (Testing isolates mock data)
   const envScopedEvents = useMemo(() => {
@@ -2170,7 +2206,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     }
     setShowDeleteAccountModal(false);
     for (const project of projects) {
-      clearSources(project.id); clearEndpoints(project.id); clearConnections(project.id); clearIssues(project.id); clearEvents(project.id); clearApiKeys(project.id);
+      clearSources(project.id); clearEndpoints(project.id); clearConnections(project.id); clearIssues(project.id); clearEvents(project.id); clearApiKeys(project.id); clearProjectConfiguration(project.id);
     }
     setProjects([]); setActiveProjectId(''); setTeamMembers([]); setBillingRecords([]);
     setUserAccount(prev => ({ ...prev, activeSessions: [], pendingEmail: '' }));
@@ -2331,21 +2367,11 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   };
 
   const handleToggleEndpoint = (epId) => {
-    setEndpoints((prev) =>
-      prev.map((ep) => {
-        if (ep.id !== epId) return ep;
-        const nextStatus = ep.status === 'Paused' ? 'Active' : 'Paused';
-        triggerToast(
-          `Destination ${nextStatus}`,
-          `${ep.name} is now ${nextStatus.toLowerCase()} for new deliveries.`
-        );
-        return {
-          ...ep,
-          status: nextStatus,
-          circuitState: nextStatus === 'Active' ? 'Closed' : 'Open',
-        };
-      })
-    );
+    const endpoint = endpoints.find(ep => ep.id === epId);
+    if (!endpoint) return;
+    const nextStatus = endpoint.status === 'Paused' ? 'Active' : 'Paused';
+    setEndpoints(prev => prev.map(ep => ep.id === epId ? { ...ep, status: nextStatus, circuitState: nextStatus === 'Active' ? 'Closed' : 'Open' } : ep));
+    triggerToast(`Destination ${nextStatus}`, `${endpoint.name} is now ${nextStatus.toLowerCase()} for new deliveries.`);
   };
 
   const handleUpdateEndpointAutoReplay = (epId, patch) => {
@@ -2366,9 +2392,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   };
 
   const handleRotateEndpointSecret = (epId) => {
-    const freshSecret = `whsec_${Math.random().toString(36).substring(2, 18)}${Math.random()
-      .toString(36)
-      .substring(2, 18)}`;
+    const freshSecret = generatePreviewSigningSecret();
     setEndpoints((prev) =>
       prev.map((ep) => (ep.id === epId ? { ...ep, secret: freshSecret } : ep))
     );
@@ -2398,7 +2422,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       circuitState: 'Closed',
       queueDepth: 0,
       oldestPending: '0ms',
-      secret: `whsec_${Math.random().toString(36).substring(2, 18)}`,
+      secret: generatePreviewSigningSecret(),
       events24h: 0,
       lastDelivery: 'Never',
       subscribedTypes: ['*'],
@@ -2458,6 +2482,10 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     );
   };
 
+  const clearProjectConfiguration = projectId => {
+    clearTestPayload(projectId); clearTransformInput(projectId); clearTransformEnvelope(projectId); clearTransformTopic(projectId); clearPortalSubscriptions(projectId); clearPortalUrl(projectId); clearStreamActive(projectId); clearTestSource(projectId); clearTestEventType(projectId); clearTestStatus(projectId); clearTestDestination(projectId);
+  };
+
   const handleConfirmDeleteProject = async (e) => {
     e.preventDefault();
     if (!projectToDelete) return;
@@ -2479,6 +2507,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     clearIssues(projectToDelete.id);
     clearEvents(projectToDelete.id);
     clearApiKeys(projectToDelete.id);
+    clearProjectConfiguration(projectToDelete.id);
     setProjects(remaining);
     if (activeProjectId === projectToDelete.id) {
       setActiveProjectId(remaining[0]?.id || '');
@@ -3707,8 +3736,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
               <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-wrap items-center gap-3 text-xs">
                 <div>
-                  <label className="text-zinc-400 mr-2">Contract Mode:</label>
-                  <select
+                  <label htmlFor="transform-contract-mode" className="text-zinc-400 mr-2">Contract Mode:</label>
+                  <select id="transform-contract-mode"
                     value={transformEnvelopeMode}
                     onChange={(e) => setTransformEnvelopeMode(e.target.value)}
                     className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100"
@@ -3719,8 +3748,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 </div>
                 {transformEnvelopeMode === 'envelope' && (
                   <div className="flex items-center gap-2">
-                    <label className="text-zinc-400">Mapped Topic:</label>
-                    <input
+                    <label htmlFor="transform-mapped-topic" className="text-zinc-400">Mapped Topic:</label>
+                    <input id="transform-mapped-topic"
                       type="text"
                       value={transformTopicRename}
                       onChange={(e) => setTransformTopicRename(e.target.value)}
@@ -3828,8 +3857,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     </div>
 
                     <div>
-                      <label className="text-zinc-400 block mb-1">Merchant Receiving URL</label>
-                      <input
+                      <label htmlFor="portal-merchant-url" className="text-zinc-400 block mb-1">Merchant Receiving URL</label>
+                      <input id="portal-merchant-url"
                         type="url"
                         value={portalMerchantUrl}
                         onChange={(e) => setPortalMerchantUrl(e.target.value)}
