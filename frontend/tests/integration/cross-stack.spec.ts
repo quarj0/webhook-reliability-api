@@ -609,8 +609,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const contract = page.getByRole("region", { name: "Delivery format & authentication" });
   await expect(contract.getByLabel("Payload format")).toHaveValue("envelope");
   // Free retains the signed envelope; transformations require Flex or Team.
-  await expect(contract.getByLabel("Payload format").locator('option[value="mapped"]')).toBeDisabled();
-  await expect(contract.getByLabel("Payload format").locator('option[value="raw"]')).toBeDisabled();
+  await expect(contract.getByLabel("Payload format").locator('option[value="mapped"]')).toHaveJSProperty("disabled", true);
+  await expect(contract.getByLabel("Payload format").locator('option[value="raw"]')).toHaveJSProperty("disabled", true);
   await expect(contract.getByText("Flex and Team include original and mapped JSON.")).toBeVisible();
   await contract.getByLabel("Destination authorization").selectOption("bearer");
   await expect(contract.getByLabel("Receiver credential")).toHaveJSProperty("required", true);
