@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { ApiKeysSection } from './api-keys-section';
 import { LiveDestinations } from './live-destinations';
 import { LiveIngress } from './live-ingress';
+import { LiveInspector } from './live-inspector';
 
 const root = '/api/dashboard/live';
 const blankAccount = Object.freeze({ fullName: 'Account', email: '', id: '' });
@@ -88,6 +89,7 @@ export function LiveDashboardContent({ section, projectId, account, memberships,
       {allowance ? <Grid><Metric label="Plan" value={text(allowance.effective_plan)}/><Metric label="Events remaining" value={count(allowance.events_remaining)}/><Metric label="Event quota" value={count(allowance.event_quota)}/><Metric label="Flex credits remaining" value={count(allowance.flex_credits_remaining)}/></Grid> : <Notice>Usage unavailable.</Notice>}
     </div>;
   }
+  if (section === 'logs') return <LiveInspector projectId={projectId} initial={data} request={liveRequest}/>;
   if (section === 'security') return <LiveKeys projectId={projectId} initial={data}/>;
   if (section === 'destinations') return <LiveDestinations projectId={projectId} initial={data} request={liveRequest}/>;
   if (section === 'sources' || section === 'routing') return <LiveIngress projectId={projectId} section={section} initial={data} request={liveRequest}/>;
