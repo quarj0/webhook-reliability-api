@@ -11,6 +11,7 @@ import type {
   IncomingSource,
 } from "@/lib/console-entities";
 import type { Destination } from "@/lib/types";
+import { goIngressUrl } from "@/lib/incoming-route-capabilities";
 
 type Props = {
   projectId: string;
@@ -69,10 +70,9 @@ export function IncomingTestGuide({
     source?.routing === "reference"
       ? matchingBindings.length > 0
       : matchingRoutes.length > 0;
-  const ingestUrl =
-    source && ingestOrigin
-      ? ingestOrigin + "/ingest/v1/" + source.id + "/"
-      : "";
+  const ingestUrl = source?.runtime === "go"
+    ? goIngressUrl(ingestOrigin || source.ingest_origin, source.id)
+    : "";
   const hasAdvanced = matchingRoutes.some(route => route.conditions != null &&
     (typeof route.conditions !== "object" || Object.keys(route.conditions).length > 0));
   const eventType = sampleEventType(matchingRoutes);
