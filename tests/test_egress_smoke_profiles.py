@@ -1,6 +1,7 @@
 """Runtime diagnostics must not certify a worker that can bypass its proxy."""
 
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -19,7 +20,7 @@ def test_direct_connectivity_fails_the_security_check(production):
         proxied.append((url, kwargs["proxy"]))
         if url == "https://example.com/":
             return httpx.Response(200)
-        return httpx.Response(400 if "[::1]" in url else 403)
+        return httpx.Response(400 if urlsplit(url).hostname == "::1" else 403)
 
     argv = ["smoke_check.py", "--production"] if production else ["smoke_check.py"]
     with (

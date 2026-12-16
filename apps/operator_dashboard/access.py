@@ -10,7 +10,18 @@ from django.conf import settings
 
 _TEAM = re.compile(r"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com")
 _AUDIENCE = re.compile(r"[a-f0-9]{64}")
-_TOKEN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
+_TOKEN_CHARS = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+)
+
+
+def _valid_token(assertion: str) -> bool:
+    if len(assertion) > 8192:
+        return False
+    parts = assertion.split(".")
+    return len(parts) == 3 and all(
+        part and all(char in _TOKEN_CHARS for char in part) for part in parts
+    )
 
 
 class AccessUnavailable(Exception):
@@ -35,7 +46,7 @@ def operator_email(assertion: str) -> str | None:
     operators = settings.HOOKSTRIDE_OPS_OPERATOR_EMAILS
     if not (_TEAM.fullmatch(issuer) and _AUDIENCE.fullmatch(audience) and operators):
         raise AccessUnavailable
-    if len(assertion) > 8192 or not _TOKEN.fullmatch(assertion):
+    if not _valid_token(assertion):
         return None
     try:
         header = jwt.get_unverified_header(assertion)
