@@ -15,6 +15,10 @@ def refresh(tmp_path):
     python = tmp_path / "python"
     python.write_text(
         '#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n'
+        'for name in HOOKSTRIDE_GO_DELIVERY_PROJECT_ID HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS '
+        'HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID HOOKSTRIDE_GO_INBOUND_CONFIG_FILE; do\n'
+        '  if printenv "$name" >/dev/null 2>&1; then exit 90; fi\n'
+        'done\n'
         'if [ "$2" = commission_go_fleet ] && [ "$3" = --check ]; then\n'
         '  exit "${CHECK_EXIT:-0}"\n'
         'fi\n'
@@ -54,11 +58,16 @@ def test_fleet_refresh_discovers_all_projects_without_a_pilot(refresh):
     {"HOOKSTRIDE_GO_FLEET_TARGET_ID": TARGET, "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID": TARGET},
     {"HOOKSTRIDE_GO_FLEET_TARGET_ID": TARGET, "HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS": TARGET},
     {"HOOKSTRIDE_GO_FLEET_TARGET_ID": TARGET, "HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID": TARGET},
+    {"HOOKSTRIDE_GO_FLEET_TARGET_ID": TARGET, "HOOKSTRIDE_GO_INBOUND_CONFIG_FILE": "/retired.json"},
 ])
-def test_fleet_refresh_fails_closed_without_valid_scope(refresh, settings):
+def test_fleet_refresh_discards_retired_injected_settings(refresh, settings):
     result, calls = refresh(**settings)
-    assert result.returncode != 0
-    assert not calls
+    assert result.returncode == 0, result.stderr
+    assert calls == [
+        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
+        f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+    ]
 
 
 def test_failed_target_preparation_does_not_run_legacy_sync(refresh):

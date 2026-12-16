@@ -60,14 +60,10 @@ assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress"}
 assert set(sync["networks"]) == {"control-db", "source-uplink"}
 assert sync["build"]["dockerfile"] == "deploy/go-staging/Dockerfile.sync"
 # Feature availability is enforced by application entitlements, not deployment flags.
-retired_pins = {
+retired_flags = {
     "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID",
     "HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS",
     "HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID",
-}
-for service in (api, sync, worker):
-    assert all(service["environment"].get(name) == "" for name in retired_pins)
-retired_flags = {
     "HOOKSTRIDE_GO_INBOUND_CONFIG_FILE",
     "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED",
     "HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED",
@@ -107,8 +103,11 @@ assert "HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY" not in api["environment"]
 assert not any(":+" in str(value) for value in yaml.safe_load(source.read_text())
                ["services"]["go-api"]["environment"].values())
 assert api["command"] == [
-    "serve-public-ingress" if sync["environment"]["WEBHOOK_INGRESS_ENCRYPTION_KEY"] else "serve"
+    "staging-serve-public-ingress"
+    if sync["environment"]["WEBHOOK_INGRESS_ENCRYPTION_KEY"]
+    else "staging-serve"
 ]
+assert worker["command"] == ["staging-deliver-project"]
 public_api_router = "traefik.http.routers.hookstride-go-staging-api"
 assert labels[f"{public_api_router}.tls"] == "true"
 assert labels[f"{public_api_router}.service"] == labels[f"{router}.service"]

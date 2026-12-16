@@ -46,12 +46,8 @@ services:
     <<: *go
     # Coolify's environment scanner does not support Compose's :+ operator.
     # The command selects the mode using only the presence of the source key.
-    command: ["serve${HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY:+-public-ingress}"]
+    command: ["staging-serve${HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY:+-public-ingress}"]
     environment:
-      # Literal blanks override stale Coolify env-file project selectors.
-      HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ""
-      HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS: ""
-      HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID: ""
       <<: *go-db
       HOOKSTRIDE_GO_INBOUND_CONFIG_KEY: ${HOOKSTRIDE_GO_INBOUND_CONFIG_KEY:-}
       HOOKSTRIDE_GO_PUBLIC_API_ENABLED: "1"
@@ -144,10 +140,6 @@ services:
       dockerfile: deploy/go-staging/Dockerfile.sync
     command: ["sh", "deploy/go-staging/refresh-project.sh"]
     environment:
-      # Literal blanks override stale Coolify env-file project selectors.
-      HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ""
-      HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS: ""
-      HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID: ""
       DJANGO_DEBUG: "0"
       DJANGO_SECRET_KEY: ${HOOKSTRIDE_GO_STAGING_DJANGO_SECRET_KEY:?}
       DJANGO_ALLOWED_HOSTS: localhost
@@ -190,12 +182,8 @@ services:
 
   go-worker:
     <<: *go
-    command: ["deliver-project"]
+    command: ["staging-deliver-project"]
     environment:
-      # Literal blanks override stale Coolify env-file project selectors.
-      HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ""
-      HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS: ""
-      HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID: ""
       # Fleet startup rejects privileged logins and requires an explicit epoch.
       HOOKSTRIDE_DATA_PLANE_DATABASE_URL: "${HOOKSTRIDE_GO_WORKER_DATABASE_URL:-postgresql://hookstride_go@postgres:5432/hookstride_go_staging?sslmode=disable}"
       PGPASSWORD: "${HOOKSTRIDE_GO_WORKER_DATABASE_PASSWORD:-${HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD:?}}"
