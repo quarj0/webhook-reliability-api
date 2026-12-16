@@ -336,3 +336,44 @@ test('delivery inspector filters and paginates authoritative history and inspect
   await dialog.getByRole('button',{name:'Close delivery details'}).click();
   await expect(dialog).toHaveCount(0);
 });
+
+test('live API key edit preserves permissions and deletion requires confirmation',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const id='33333333-3333-3333-3333-333333333333';
+  let keys:Record<string,unknown>[]=[{id,name:'Receiver key',masked_key:'whr_…1234',scopes:null,is_active:true,expires_at:'2099-01-01T00:00:00Z',revoked_at:null}];
+  const writes:Record<string,unknown>[]=[];let rejectDelete=true;
+  await page.route('**/api/dashboard/live**',async route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(req.method()==='POST'){
+      const body=req.postDataJSON();writes.push(body);
+      if(body.key_action==='edit'){keys=[{...keys[0],name:body.name}];return route.fulfill({json:{id}});}
+      if(body.key_action==='delete'){
+        if(rejectDelete)return route.fulfill({status:409,json:{detail:'Backend request failed.'}});
+        keys=[];return route.fulfill({status:204,body:''});
+      }
+      return route.fulfill({status:400,json:{detail:'Unsupported action'}});
+    }
+    if(url.searchParams.get('section')==='security')return route.fulfill({json:{keys,canManage:true,create:true,edit:true,remove:true,catalog:{scopes:[]}}});
+    if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
+  await page.getByRole('button',{name:'Edit',exact:true}).click();
+  const edit=page.getByRole('dialog',{name:'Edit API key'});
+  await edit.getByLabel('Key Name').fill('Renamed key');
+  await edit.getByRole('button',{name:'Save Key'}).click();
+  await expect(page.getByText('Renamed key',{exact:true})).toBeVisible();
+  expect(writes[0]).toEqual({key_action:'edit',project_id:projectId,key_id:id,name:'Renamed key'});
+  await page.getByRole('button',{name:'Delete',exact:true}).click();
+  const del=page.getByRole('dialog',{name:'Delete API key'});
+  await expect(del.getByRole('button',{name:'Confirm Deletion'})).toBeDisabled();
+  await del.getByLabel('Confirm key name').fill('Renamed key');
+  await del.getByRole('button',{name:'Confirm Deletion'}).click();
+  await expect(del.getByRole('alert')).toContainText('Backend request failed.');
+  rejectDelete=false;
+  await del.getByRole('button',{name:'Confirm Deletion'}).click();
+  await expect(page.getByText('No API keys in this environment yet.')).toBeVisible();
+  expect(writes[2]).toEqual({key_action:'delete',project_id:projectId,key_id:id,confirmation_name:'Renamed key'});
+  await expect(page.getByTestId('one-time-api-key')).toHaveCount(0);
+});
