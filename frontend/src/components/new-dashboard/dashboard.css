@@ -14,3 +14,8 @@
   .hs-dashboard main [class~="grid"]:has(> [class*="rounded-xl"][class*="border"]) { gap: 1rem; }
   .hs-dashboard main :is([class~="space-y-4"], [class~="space-y-6"]):has(> [class*="rounded-xl"][class*="border"]) { gap: 1rem; }
 }
+
+/* Keep long endpoint URLs, editor fields and action groups inside their cards. */
+.hs-dashboard main :is(p, h2, h3, code) { overflow-wrap: anywhere; }
+.hs-dashboard [role='dialog'] { max-height: 90dvh; overflow-y: auto; }
+.hs-dashboard main [class~='flex'] > :is(input, select, textarea) { min-width: 0; }

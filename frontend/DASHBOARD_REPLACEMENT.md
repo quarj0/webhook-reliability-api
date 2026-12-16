@@ -23,3 +23,6 @@ Connection management is available from both Inbound Sources and Routing & Trans
 
 ## Alert and support interactions
 Alert channels are persisted per project and environment, with editable target, failure and recovery subscriptions, pause/resume, delete and simulated test results. Email is available in Free; the preview assumes Flex/Team allow the other channels pending the final commercial entitlement catalog. A downgrade does not erase settings. Production has no seeded channels and no external notification delivery. Support tickets persist by environment and capture the selected project; creation/closing/reopening are local, not a real support submission.
+
+## Resource lifecycle
+Source display name and deduplication can be edited without changing the source ID or provider; destination display name and HTTPS receiver can be edited without rotating its signing credential. Deleting a source or destination cascades only to connections in the current project/environment. Historical events retain original destination snapshots; a removed destination is not replayable. Sample source removal only deletes explicitly marked generated samples, preserving user-created sources and their routes. Server integration must apply the same reference integrity transactionally.

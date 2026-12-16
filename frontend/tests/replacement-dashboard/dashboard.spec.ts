@@ -318,3 +318,36 @@ test('support ticket creation persists locally', async ({page}) => {
   await navigate(page,'Support & Docs',true);
   await expect(page.getByText('Acceptance support issue',{exact:true})).toBeVisible();
 });
+
+test('source and destination edits persist and deletions remove only linked routes', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Inbound Sources');
+  await page.getByRole('button',{name:'Edit source Stripe Live Payments',exact:true}).click();
+  let editor=page.getByRole('dialog',{name:'Edit source',exact:true});
+  await editor.getByLabel('Display name').fill('Stripe renamed');
+  await editor.getByRole('button',{name:'Save Changes'}).click();
+  await expect(page.getByRole('button',{name:'Edit source Stripe renamed'})).toBeVisible();
+  await navigate(page,'Destinations');
+  await page.getByRole('button',{name:'Edit destination Primary Order Fulfillment',exact:true}).click();
+  editor=page.getByRole('dialog',{name:'Edit destination',exact:true});
+  await editor.getByLabel('Display name').fill('Primary renamed');
+  await editor.getByLabel('HTTPS receiver URL').fill('https://receiver.example.invalid/orders');
+  await editor.getByRole('button',{name:'Save Changes'}).click();
+  await expect(page.getByRole('heading',{name:'Primary renamed',exact:true})).toBeVisible();
+  await page.reload();
+  await navigate(page,'Routing & Transforms');
+  const route=page.getByRole('row').filter({hasText:'Stripe renamed'}).filter({hasText:'Primary renamed'});
+  await expect(route).toBeVisible();
+  await navigate(page,'Destinations');
+  await page.getByRole('button',{name:'Delete destination Primary renamed',exact:true}).click();
+  await page.getByRole('dialog',{name:'Delete destination',exact:true}).getByRole('button',{name:'Confirm Deletion'}).click();
+  await expect(page.getByRole('heading',{name:'Primary renamed',exact:true})).toHaveCount(0);
+  await navigate(page,'Routing & Transforms');
+  await expect(route).toHaveCount(0);
+  await navigate(page,'Inbound Sources');
+  await expect(page.getByRole('button',{name:'Edit source Stripe renamed'})).toBeVisible();
+  await page.getByRole('button',{name:'Delete source Stripe renamed',exact:true}).click();
+  await page.getByRole('dialog',{name:'Delete source',exact:true}).getByRole('button',{name:'Confirm Deletion'}).click();
+  await expect(page.getByRole('button',{name:'Edit source Stripe renamed'})).toHaveCount(0);
+});

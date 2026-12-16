@@ -51,6 +51,7 @@ import { ConnectionsSection } from './connections-section';
 import { RoutingPreview } from './routing-preview';
 import { AlertChannels } from './alert-channels';
 import { SupportTickets } from './support-tickets';
+import { ResourceEditDialog } from './resource-edit-dialog';
 import { canReplay, recoverPreviewEvents, replayEntitlements } from './replay-policy';
 
 // ============================================================================
@@ -1756,6 +1757,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const [sourceViewMode, setSourceViewMode] = useState('table');
   const [sourcePage, setSourcePage] = useState(1);
   const [showAddSourceModal, setShowAddSourceModal] = useState(false);
+  const [resourceEdit, setResourceEdit] = useState(null);
+  const [resourceDelete, setResourceDelete] = useState(null);
   const [newSourceName, setNewSourceName] = useState('');
   const [newSourceProvider, setNewSourceProvider] = useState('Stripe');
   const SOURCES_PER_PAGE = 12;
@@ -1842,6 +1845,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     setSourceStatusFilter('All');
     setShowAddSourceModal(false);
     setShowAddDestModal(false);
+    setResourceEdit(null);
+    setResourceDelete(null);
   }, [scope]);
   const [showAddDestModal, setShowAddDestModal] = useState(false);
   const [newDestName, setNewDestName] = useState('');
@@ -2070,6 +2075,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   }, [sources, sourceQuery, sourceProviderFilter, sourceStatusFilter, sourceSortBy]);
 
   const totalSourcePages = Math.max(1, Math.ceil(filteredSources.length / SOURCES_PER_PAGE));
+  useEffect(() => { setSourcePage(prev => Math.min(prev,totalSourcePages)); }, [totalSourcePages]);
   const paginatedSources = useMemo(() => {
     const safePage = Math.min(sourcePage, totalSourcePages);
     const start = (safePage - 1) * SOURCES_PER_PAGE;
@@ -2555,13 +2561,43 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     triggerToast('Inbound Source Created', `Dedicated ingestion URL provisioned for "${created.name}".`);
   };
 
+  const saveResourceEdit = (kind, id, values) => {
+    const name = values.name.trim();
+    if (!name) return;
+    if (kind === 'source') {
+      setSources(prev => prev.map(item => item.id === id ? { ...item, name, deduplication: values.deduplication } : item));
+      setConnections(prev => prev.map(c => c.sourceId === id ? { ...c, sourceName: name } : c));
+    } else {
+      setEndpoints(prev => prev.map(item => item.id === id ? { ...item, name, url: values.url.trim() } : item));
+      setConnections(prev => prev.map(c => c.destinationId === id ? { ...c, destinationName: name } : c));
+    }
+    setResourceEdit(null);
+    triggerToast('Configuration saved', 'Changes apply to this project and environment only.');
+  };
+
+  const confirmResourceDeletion = () => {
+    if (!resourceDelete) return;
+    const { kind, item } = resourceDelete;
+    if (kind === 'source') {
+      setSources(prev => prev.filter(src => src.id !== item.id));
+      setConnections(prev => prev.filter(c => c.sourceId !== item.id));
+    } else {
+      setEndpoints(prev => prev.filter(ep => ep.id !== item.id));
+      setConnections(prev => prev.filter(c => c.destinationId !== item.id));
+      setRevealedSecrets(prev => { const next = {...prev}; delete next[item.id]; return next; });
+    }
+    setResourceDelete(null);
+    triggerToast('Configuration deleted', 'Connected routes were removed. Historical delivery records are retained.');
+  };
+
   const handlePopulateScaleSources = () => {
     if (!isSandboxEnv) return;
-    if (sources.length > 50) {
-      setSources(scope === INITIAL_SCOPE ? INITIAL_SOURCES : []);
-      setConnections(prev => prev.filter(c => scope === INITIAL_SCOPE && INITIAL_SOURCES.some(src => src.id === c.sourceId)));
+    const generatedIds = new Set(sources.filter(src => src.generatedPreview === true).map(src => src.id));
+    if (generatedIds.size) {
+      setSources(prev => prev.filter(src => !generatedIds.has(src.id)));
+      setConnections(prev => prev.filter(c => !generatedIds.has(c.sourceId)));
       setSourcePage(1);
-      triggerToast('Reset Sources', 'Restored default project sources.');
+      triggerToast('Sample Sources Removed', 'Your configured sources and their connections were preserved.');
       return;
     }
     const providers = [
@@ -2586,7 +2622,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       const p = providers[idx % providers.length];
       const t = tenants[idx % tenants.length];
       const num = String(idx + 5).padStart(3, '0');
-      const id = `src_${p.provider.toLowerCase().replace(/\s+/g, '_')}_${num}`;
+      const id = `src_demo_${crypto.randomUUID()}`;
       return {
         id,
         name: `${p.provider} — ${t} #${num}`,
@@ -2595,14 +2631,15 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         verification: p.ver,
         deduplication: true,
         accepted24h: Math.floor(400 + Math.random() * 28000),
-        connectedDestinations: 1 + (idx % 3),
+        connectedDestinations: 0,
+        generatedPreview: true,
         status: idx % 19 === 0 ? 'Paused' : 'Active',
       };
     });
     setSources((prev) => [...prev, ...generated]);
     setSourcePage(1);
     triggerToast(
-      '108 Sources Loaded',
+      '104 Sample Sources Added',
       'Simulated 100+ multi-provider sources with instant search, provider pills, and pagination.'
     );
   };
@@ -3185,7 +3222,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                       disabled={!isSandboxEnv}
                       className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-300 cursor-pointer"
                     >
-                      {sources.length > 50 ? 'Reset Sources' : 'Simulate 108 Sources'}
+                      {sources.some(src => src.generatedPreview === true) ? 'Remove Sample Sources' : 'Add 104 Sample Sources'}
                     </button>
                     <button
                       type="button"
@@ -3353,23 +3390,11 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                               <StatusPill status={src.status} />
                             </td>
                             <td className="py-2.5 px-4 text-right">
-                              <button
-                                onClick={() => {
-                                  setSources((prev) =>
-                                    prev.map((item) =>
-                                      item.id === src.id
-                                        ? {
-                                            ...item,
-                                            status: item.status === 'Active' ? 'Paused' : 'Active',
-                                          }
-                                        : item
-                                    )
-                                  );
-                                }}
-                                className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-200 cursor-pointer"
-                              >
-                                {src.status === 'Active' ? 'Pause' : 'Resume'}
-                              </button>
+                              <div className="flex justify-end gap-2">
+                                <button type="button" onClick={() => setSources(prev => prev.map(item => item.id === src.id ? {...item,status:item.status === 'Active' ? 'Paused' : 'Active'} : item))} className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-xs text-zinc-200">{src.status === 'Active' ? 'Pause' : 'Resume'}</button>
+                                <button type="button" aria-label={'Edit source '+src.name} onClick={() => setResourceEdit({kind:'source',item:src})} className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-xs text-zinc-200">Edit</button>
+                                <button type="button" aria-label={'Delete source '+src.name} onClick={() => setResourceDelete({kind:'source',item:src})} className="px-2 py-1 rounded bg-zinc-900 border border-zinc-800 text-rose-300"><Trash2 className="w-3.5 h-3.5"/></button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -3423,8 +3448,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                       <div className="flex items-center justify-between text-[11px] font-mono text-zinc-500">
                         <span>24h Accepted: {src.accepted24h.toLocaleString()}</span>
                         <span>Routes: {src.connectedDestinations} destinations</span>
-                        <span className="text-emerald-400">Dedup: ON</span>
+                        <span className="text-emerald-400">Dedup: {src.deduplication ? 'ON' : 'OFF'}</span>
                       </div>
+                      <div className="flex flex-wrap gap-2 text-xs"><button type="button" onClick={() => setSources(prev => prev.map(item => item.id === src.id ? {...item,status:item.status === 'Active' ? 'Paused' : 'Active'} : item))} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">{src.status === 'Active' ? 'Pause' : 'Resume'}</button><button type="button" aria-label={'Edit source '+src.name} onClick={() => setResourceEdit({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">Edit</button><button type="button" aria-label={'Delete source '+src.name} onClick={() => setResourceDelete({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-rose-300">Delete</button></div>
                     </div>
                   ))}
                 </div>
@@ -3534,7 +3560,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                           <p className="font-mono text-xs text-zinc-400 mt-1">{ep.url}</p>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button type="button" aria-label={'Edit destination '+ep.name} onClick={() => setResourceEdit({kind:'destination',item:ep})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-xs">Edit</button>
+                          <button type="button" aria-label={'Delete destination '+ep.name} onClick={() => setResourceDelete({kind:'destination',item:ep})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-rose-300"><Trash2 className="w-3.5 h-3.5"/></button>
                           <button
                             disabled={ep.status === 'Paused' || !isSandboxEnv}
                             onClick={() => { setTestDestId(ep.id); setTestEventType('webhook.test'); setActiveNav('test-studio'); }}
@@ -4714,11 +4742,13 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       {/* ===================================================================== */}
       {/* MODAL: REGISTER INBOUND SOURCE                                        */}
       {/* ===================================================================== */}
+      {resourceEdit && <ResourceEditDialog key={scope+':'+resourceEdit.item.id} kind={resourceEdit.kind} item={resourceEdit.item} onCancel={() => setResourceEdit(null)} onSave={values => saveResourceEdit(resourceEdit.kind, resourceEdit.item.id, values)} />}
+      {resourceDelete && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label={'Delete '+resourceDelete.kind} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold text-zinc-100">Delete {resourceDelete.kind}?</h3><p className="text-xs text-zinc-400 break-words">{resourceDelete.item.name} and its connected routes will be removed from this project. Historical event records will remain.</p><div className="flex justify-end gap-2"><button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 text-xs" onClick={() => setResourceDelete(null)}>Cancel</button><button type="button" className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs" onClick={confirmResourceDeletion}>Confirm Deletion</button></div></div></div>}
       {showAddSourceModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateSource}
-            className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-zinc-100">Create Inbound Webhook Source</h3>
@@ -4784,7 +4814,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateDestination}
-            className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-zinc-100">Register Outbound Destination</h3>
@@ -4894,7 +4924,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateProject}
-            className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-zinc-100">Create Application Project</h3>
