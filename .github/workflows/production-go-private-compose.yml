@@ -7,6 +7,7 @@ on:
     paths:
       - docker-compose.go-production.private.yml
       - deploy/egress/Dockerfile.go-production
+      - deploy/go-production/**
       - scripts/ci/check-go-production-compose.py
       - .github/workflows/production-go-private-compose.yml
 permissions:
@@ -56,3 +57,63 @@ jobs:
           if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong-tls.json"; then
             exit 1
           fi
+
+  rehearse-shared-database-bootstrap:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-bootstrap-fixture
+          POSTGRES_DB: hookstride_production_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_production_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+      PG_CONTAINER: ${{ job.services.postgres.id }}
+      PG_PORT: ${{ job.services.postgres.ports[5432] }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Initialize disposable shared database only
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ && "$PG_PORT" =~ ^[0-9]+$ ]]
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          uv sync --frozen --all-groups
+          uv run --frozen python manage.py migrate --noinput
+          (cd dataplane && go build -o "$RUNNER_TEMP/hookstride-go" .)
+          HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$DATABASE_URL?sslmode=disable" "$RUNNER_TEMP/hookstride-go" init-schema
+      - name: Rehearse fresh bootstrap and refusal of wrong database, pin and rerun
+        run: |
+          set -euo pipefail
+          sql() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_production_fixture "$@"; }
+          pin="$(sql -Atc 'SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton')"
+          sh -n deploy/go-production/render-fleet-bootstrap.sh
+          if sh deploy/go-production/render-fleet-bootstrap.sh hookstride_go_staging "$pin"; then exit 1; fi
+          sh deploy/go-production/render-fleet-bootstrap.sh wrong_database "$pin" > "$RUNNER_TEMP/wrong-db.sql"
+          if sql < "$RUNNER_TEMP/wrong-db.sql"; then exit 1; fi
+          sh deploy/go-production/render-fleet-bootstrap.sh hookstride_production_fixture 00000000-0000-0000-0000-000000000000 > "$RUNNER_TEMP/wrong-pin.sql"
+          if sql < "$RUNNER_TEMP/wrong-pin.sql"; then exit 1; fi
+          sh deploy/go-production/render-fleet-bootstrap.sh hookstride_production_fixture "$pin" > "$RUNNER_TEMP/bootstrap.sql"
+          sql < "$RUNNER_TEMP/bootstrap.sql"
+          if sql < "$RUNNER_TEMP/bootstrap.sql"; then exit 1; fi
+          test "$(sql -Atc "SELECT count(*) FROM pg_roles WHERE rolname IN ('hookstride_prod_go_api','hookstride_prod_go_worker','hookstride_prod_go_legacy','hookstride_prod_go_publisher') AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication) AND rolcanlogin")" = 4
+          test "$(sql -Atc "SELECT count(*) FROM hookstride_data.compatible_delivery_logins")" = 0
+          test "$(sql -Atc "SELECT count(*) FROM hookstride_data.projects")" = 0
+          test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','public.webhooks_project','SELECT') OR has_table_privilege('hookstride_prod_go_api','public.webhooks_project','SELECT')")" = f
+          test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.events','SELECT')")" = t
+          test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.projects','UPDATE')")" = f
