@@ -938,7 +938,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(connectionRows.getByRole("link", { name: "CI inbound", exact: true })).toBeVisible();
   await connectionRows.getByRole("link", { name: "CI inbound", exact: true }).click();
   await expect(page.getByRole("heading", { name: "CI inbound", exact: true })).toBeVisible();
-  await expect(page.getByLabel("Incoming webhook URL"))
+  await expect(page.getByRole("region", { name: "Incoming webhook URL", exact: true }))
     .toContainText("/ingest/v1/" + createdSource.id + "/");
   await projectNavigation.getByRole("link", { name: "DLQ & Auto-Replay", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();
