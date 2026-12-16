@@ -45,7 +45,7 @@ export function inventoryWebhookUrl(source: IncomingSource): string | null {
     const origin = new URL(source.ingest_origin);
     if (origin.protocol !== "https:" || origin.username || origin.password || origin.search || origin.hash ||
       !["/", "/go", "/go/"].includes(origin.pathname)) return null;
-    const base = source.ingest_origin.replace(/\\/+$/, "").replace(/\\/go$/, "");
+    const base = source.ingest_origin.replace(/\/+$/, "").replace(/\/go$/, "");
     return base ? `${base}/ingest/v2/${source.id}/` : null;
   } catch {
     return null;
