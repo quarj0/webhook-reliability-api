@@ -436,3 +436,69 @@ test('reference routing persists bindings and issues and revokes one-time regist
   expect(writes.every(x=>x.project_id===projectId)).toBe(true);
   expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(secret);
 });
+
+test('workspace team operations use real membership inventory, permissions and confirmation',async({page,context})=>{
+ await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+ const memberId='33333333-3333-3333-3333-333333333333',inviteId='44444444-4444-4444-4444-444444444444';
+ let name='Fixture Workspace';
+ let members=[{id:'55555555-5555-5555-5555-555555555555',email:'fixture@example.invalid',role:'owner',is_self:true},{id:memberId,email:'member@example.invalid',role:'developer',is_self:false}];
+ let invitations:Record<string,unknown>[]=[];
+ let denyRemove=true;const writes:Record<string,unknown>[]=[];
+ await page.route('**/api/dashboard/live**',async route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()==='POST'){
+   const body=req.postDataJSON();writes.push(body);
+   switch(body.workspace_action){
+    case 'rename':name=body.name;return route.fulfill({json:{updated:true}});
+    case 'invite':invitations=[{id:inviteId,email:body.email,role:body.role,expires_at:'2099-01-01T00:00:00Z'}];return route.fulfill({status:201,json:{sent:true,id:inviteId}});
+    case 'role':members=members.map(m=>m.id===memberId?{...m,role:body.role}:m);return route.fulfill({json:{updated:true}});
+    case 'remove':if(denyRemove)return route.fulfill({status:409,json:{detail:'Backend request failed.'}});members=members.filter(m=>m.id!==memberId);return route.fulfill({json:{updated:true}});
+    case 'resend':return route.fulfill({status:201,json:{sent:true,id:inviteId}});
+    case 'revoke':invitations=[];return route.fulfill({json:{revoked:true}});
+   }
+   return route.fulfill({status:400,json:{detail:'Unsupported action'}});
+  }
+  if(url.searchParams.get('section')==='workspace')return route.fulfill({json:{workspace:{id:workspaceId,name,role:'owner',project_allowance:{can_create:true}},teamStatus:'available',team:{can_invite:true,members,invitations},capabilities:{rename:true,invite:true,manageMember:true,resend:true,revoke:true}}});
+  if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
+  return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:name,role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:name,name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+ });
+ await page.goto('/dashboard');
+ await page.locator('nav').getByRole('button',{name:/Workspace & Team/}).click();
+ await page.getByRole('button',{name:'Rename Workspace'}).click();
+ const rename=page.getByRole('dialog',{name:'Rename Workspace'});
+ await rename.getByLabel('Workspace Name').fill('Renamed workspace');
+ await rename.getByRole('button',{name:'Save Workspace'}).click();
+ await expect(page.getByRole('heading',{name:'Renamed workspace',exact:true})).toBeVisible();
+ const owner=page.getByRole('row').filter({hasText:'fixture@example.invalid'});
+ await expect(owner.getByRole('button',{name:'Change Role'})).toBeDisabled();
+ const member=page.getByRole('row').filter({hasText:'member@example.invalid'});
+ await member.getByRole('button',{name:'Change Role'}).click();
+ const role=page.getByRole('dialog',{name:'Change Member Role'});
+ await role.getByLabel('Role',{exact:true}).selectOption('viewer');
+ await role.getByRole('button',{name:'Save Role'}).click();
+ await expect(member.getByRole('cell',{name:'viewer',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Invite Member'}).click();
+ const invite=page.getByRole('dialog',{name:'Invite Member'});
+ await invite.getByLabel('Email',{exact:true}).fill('invite@example.invalid');
+ await invite.getByRole('button',{name:'Send Invitation'}).click();
+ const pending=page.getByRole('row').filter({hasText:'invite@example.invalid'});
+ await pending.getByRole('button',{name:'Resend',exact:true}).click();
+ await page.getByRole('button',{name:'Confirm Resend'}).click();
+ await expect(page.getByText('Invitation sent.',{exact:true})).toBeVisible();
+ await pending.getByRole('button',{name:'Revoke',exact:true}).click();
+ const revoke=page.getByRole('dialog',{name:'Revoke Invitation'});
+ await expect(revoke.getByRole('button',{name:'Confirm Revocation'})).toBeDisabled();
+ await revoke.getByLabel('Confirm email').fill('invite@example.invalid');
+ await revoke.getByRole('button',{name:'Confirm Revocation'}).click();
+ await expect(page.getByText('No pending invitations.',{exact:true})).toBeVisible();
+ await member.getByRole('button',{name:'Remove',exact:true}).click();
+ const remove=page.getByRole('dialog',{name:'Remove Member'});
+ await remove.getByLabel('Confirm email').fill('member@example.invalid');
+ await remove.getByRole('button',{name:'Confirm Removal'}).click();
+ await expect(remove.getByRole('alert')).toContainText('Backend request failed.');
+ denyRemove=false;
+ await remove.getByRole('button',{name:'Confirm Removal'}).click();
+ await expect(member).toHaveCount(0);
+ expect(writes.map(w=>w.workspace_action)).toEqual(['rename','role','invite','resend','revoke','remove','remove']);
+ expect(writes.every(w=>w.account_id===workspaceId)).toBe(true);
+});

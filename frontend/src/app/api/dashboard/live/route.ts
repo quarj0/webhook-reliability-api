@@ -49,6 +49,11 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const section = query.get("section");
   const projectId = query.get("project");
+  if (section === "workspace") {
+    const accountId=query.get("account");
+    if(!accountId||!uuid.test(accountId)||query.size!==2||query.getAll("section").length!==1||query.getAll("account").length!==1)return failure(400);
+    return workspaceInventory(token,accountId);
+  }
   if (section === "reference-routing") {
     const page=query.get("page")??"1";
     if(!projectId||!uuid.test(projectId)||!/^[1-9]\d{0,3}$/.test(page)||[...query.keys()].some(k=>!["section","project","page"].includes(k)||query.getAll(k).length!==1))return failure(400);
@@ -169,6 +174,7 @@ export async function POST(request: NextRequest) {
   if (record(body) && typeof body.key_action === "string") return keyMutation(token, body);
   if (record(body) && typeof body.destination_action === "string") return destinationMutation(token, body);
   if (record(body) && typeof body.ingress_action === "string") return ingressMutation(token, body);
+  if (record(body) && typeof body.workspace_action === "string") return workspaceMutation(token,body);
   if (record(body) && typeof body.reference_action === "string") return referenceMutation(token,body);
   if (record(body) && typeof body.contract_action === "string") return deliveryContractMutation(token, body);
   if (!record(body) || typeof body.account_id !== "string" || !uuid.test(body.account_id) ||
@@ -785,5 +791,119 @@ async function referenceMutation(token:string,body:Row){
     if(typeof data.id!=="string"||!uuid.test(data.id))return failure(502);
     if(action==="bind")return typeof data.created==="boolean"?reply({id:data.id,created:data.created},response.status):failure(502);
     return typeof data.key==="string"&&data.key?reply({id:data.id,key:data.key},201):failure(502);
+  }catch{return failure(503);}
+}
+
+const workspaceRoles=["owner","admin","developer","contributor","viewer"];
+const assignableRoles=workspaceRoles.slice(1);
+function workspaceRole(value:unknown):value is string{return typeof value==="string"&&workspaceRoles.includes(value);}
+function validWorkspaceDetails(value:unknown,id:string):value is Row {
+  return record(value)&&value.id===id&&typeof value.name==="string"&&workspaceRole(value.role);
+}
+function validTeamMember(v:unknown):v is Row & {id:string;email:string;role:string;user_id:string} {
+  return record(v)&&typeof v.id==="string"&&uuid.test(v.id)&&typeof v.email==="string"&&workspaceRole(v.role)&&typeof v.user_id==="string";
+}
+function validTeamInvitation(v:unknown):v is Row & {id:string;email:string;role:string;expires_at:string} {
+  return record(v)&&typeof v.id==="string"&&uuid.test(v.id)&&typeof v.email==="string"&&workspaceRole(v.role)&&typeof v.expires_at==="string";
+}
+function validWorkspaceTeam(v:unknown,id:string):v is Row & {members:ReturnType<typeof teamMembers>;invitations:ReturnType<typeof teamInvitations>;role:string;can_invite?:boolean}{
+  return record(v)&&record(v.account)&&v.account.id===id&&workspaceRole(v.role)&&
+    (v.can_invite===undefined||typeof v.can_invite==="boolean")&&Array.isArray(v.members)&&v.members.every(validTeamMember)&&
+    Array.isArray(v.invitations)&&v.invitations.every(validTeamInvitation);
+}
+function teamMembers(){return [] as (Row & {id:string;email:string;role:string;user_id:string})[];}
+function teamInvitations(){return [] as (Row & {id:string;email:string;role:string;expires_at:string})[];}
+async function workspaceAccess(token:string,accountId:string){
+  const profile=await read(token,"/control/v2/me/");
+  if(profile.status!==200)return {error:failure(profile.status)};
+  if(!record(profile.data)||!record(profile.data.user)||!Array.isArray(profile.data.memberships))return {error:failure(502)};
+  const member=profile.data.memberships.find(m=>record(m)&&m.account_id===accountId);
+  if(!record(member)||!workspaceRole(member.role))return {error:failure(404)};
+  return {root:"/control/v2/workspaces/"+accountId+"/",role:member.role,userId:String(profile.data.user.id),name:typeof member.account_name==="string"?member.account_name:null};
+}
+async function workspaceInventory(token:string,accountId:string){
+  const access=await workspaceAccess(token,accountId);
+  if(access.error)return access.error;
+  const root=access.root!;
+  const settings=await read(token,root);
+  const legacy=settings.status===404||settings.status===405;
+  if(!legacy&&settings.status!==200)return failure(settings.status);
+  if(!legacy&&(!validWorkspaceDetails(settings.data,accountId)||settings.data.role!==access.role))return failure(502);
+  const details=legacy?{id:accountId,name:access.name,role:access.role,project_allowance:null}:settings.data as Row;
+  if(typeof details.name!=="string")return failure(502);
+  const admin=["owner","admin"].includes(access.role!);
+  const rename=!legacy&&access.role==="owner"&&await supportsMethod(token,root,"PATCH");
+  const workspace={id:details.id,name:details.name,role:details.role,project_allowance:details.project_allowance};
+  if(!admin)return reply({workspace,team:null,teamStatus:"restricted",capabilities:{rename:!!rename}});
+  const result=await read(token,root+"team/");
+  if(result.status!==200)return reply({workspace,team:null,teamStatus:"unavailable",capabilities:{rename:!!rename}});
+  const team=result.data;
+  if(!validWorkspaceTeam(team,accountId)||team.role!==access.role)return failure(502);
+  const target=team.members.find(m=>m.role!=="owner"&&m.user_id!==access.userId&&(access.role==="owner"||m.role!=="admin"));
+  const invitation=team.invitations.find(i=>access.role==="owner"||i.role!=="admin");
+  const [invite,manageMember,resend,revoke]=await Promise.all([
+    team.can_invite===true&&supportsMethod(token,root+"team/","POST"),
+    !!target&&supportsMethod(token,root+"members/"+target.id+"/","POST"),
+    team.can_invite===true&&!!invitation&&supportsMethod(token,root+"invitations/"+invitation.id+"/resend/","POST"),
+    !!invitation&&supportsMethod(token,root+"invitations/"+invitation.id+"/revoke/","POST")]);
+  return reply({workspace,teamStatus:"available",team:{can_invite:team.can_invite===true,
+    members:team.members.map(m=>({id:m.id,email:m.email,role:m.role,is_self:m.user_id===access.userId})),
+    invitations:team.invitations.map(i=>({id:i.id,email:i.email,role:i.role,expires_at:i.expires_at}))},
+    capabilities:{rename:!!rename,invite:!!invite,manageMember:!!manageMember,resend:!!resend,revoke:!!revoke}});
+}
+async function workspaceMutation(token:string,body:Row){
+  const action=body.workspace_action,id=body.account_id;
+  if(typeof id!=="string"||!uuid.test(id)||!["rename","invite","role","remove","resend","revoke"].includes(String(action)))return failure(400);
+  const keys=["workspace_action","account_id",...(action==="rename"?["name"]:action==="invite"?["email","role"]:
+    action==="role"?["member_id","role"]:action==="remove"?["member_id","confirmation_email"]:
+    ["invitation_id",...(action==="revoke"?["confirmation_email"]:[])])];
+  if(Object.keys(body).some(k=>!keys.includes(k)))return failure(400);
+  if(action==="rename"&&!shortString(body.name,120))return failure(400);
+  if(action==="invite"&&(!shortString(body.email,150)||!/^\S+@\S+\.\S+$/.test(body.email)))return failure(400);
+  if((action==="invite"||action==="role")&&(typeof body.role!=="string"||!assignableRoles.includes(body.role)))return failure(400);
+  if((action==="role"||action==="remove")&&(typeof body.member_id!=="string"||!uuid.test(body.member_id)))return failure(400);
+  if((action==="resend"||action==="revoke")&&(typeof body.invitation_id!=="string"||!uuid.test(body.invitation_id)))return failure(400);
+  if((action==="remove"||action==="revoke")&&!shortString(body.confirmation_email,150))return failure(400);
+  const gate=await environmentGate(token);if(gate)return gate;
+  const access=await workspaceAccess(token,id);
+  if(access.error)return access.error;
+  const root=access.root!,owner=access.role==="owner";
+  if(!owner&&access.role!=="admin")return failure(403);
+  let path=root,method="POST",payload:Row={};
+  if(action==="rename"){
+    if(!owner)return failure(403);
+    method="PATCH";payload={name:String(body.name).trim()};
+  }else{
+    const result=await read(token,root+"team/");
+    if(result.status!==200)return failure(result.status);
+    const team=result.data;
+    if(!validWorkspaceTeam(team,id)||team.role!==access.role)return failure(502);
+    if((action==="invite"||action==="resend")&&team.can_invite!==true)return failure(403);
+    if(body.role==="admin"&&!owner)return failure(403);
+    if(action==="invite"){path=root+"team/";payload={email:body.email,role:body.role};}
+    else if(action==="role"||action==="remove"){
+      const m=team.members.find(m=>m.id===body.member_id);
+      if(!m)return failure(404);
+      if(m.role==="owner"||m.user_id===access.userId||(!owner&&m.role==="admin"))return failure(403);
+      if(action==="remove"&&m.email!==body.confirmation_email)return failure(400);
+      path=root+"members/"+m.id+"/";payload={action,...(action==="role"?{role:body.role}:{})};
+    }else{
+      const invite=team.invitations.find(i=>i.id===body.invitation_id);
+      if(!invite)return failure(404);
+      if(!owner&&invite.role==="admin")return failure(403);
+      if(action==="revoke"&&invite.email!==body.confirmation_email)return failure(400);
+      path=root+"invitations/"+invite.id+"/"+action+"/";
+    }
+  }
+  if(!await supportsMethod(token,path,method))return failure(405);
+  try{
+    const response=await djangoFetch(path,{method,signal:AbortSignal.timeout(15000),body:JSON.stringify(payload)},token);
+    if(response.status!==(action==="invite"||action==="resend"?201:200))return failure(response.status);
+    const result:unknown=await response.json();
+    if(action==="rename")return validWorkspaceDetails(result,id)&&result.name===payload.name?reply({updated:true}):failure(502);
+    if(!record(result))return failure(502);
+    if(action==="invite"||action==="resend")return result.sent===true&&typeof result.id==="string"&&uuid.test(result.id)?reply({sent:true,id:result.id},201):failure(502);
+    const key=action==="revoke"?"revoked":"updated";
+    return result[key]===true?reply({[key]:true}):failure(502);
   }catch{return failure(503);}
 }
