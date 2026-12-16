@@ -318,7 +318,8 @@ class DockerEngine:
         return result.returncode == 0
 
     def stop(self, role, identity):
-        require(role in roles_for_project(self.project) and ID.fullmatch(identity), "Invalid drain target")
+        require(role in roles_for_project(self.project) and ID.fullmatch(identity),
+                "Invalid drain target")
         obj = self.inspect(identity)
         marker = self.signal_dir / identity if self.signal_dir is not None else None
         if obj["State"]["Running"] and (marker is None or not marker.exists()):
