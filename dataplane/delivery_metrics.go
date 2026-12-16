@@ -116,7 +116,7 @@ func (s postgresStore) authorizeMetrics(ctx context.Context, digest [32]byte) (s
 	var project string
 	err := s.db.QueryRow(ctx, `
 		SELECT p.id::text
-		FROM hookstride_data.history_keys k
+		FROM hookstride_data.scoped_history_keys k
 		JOIN hookstride_data.projects p ON p.id = k.project_id
 		WHERE k.digest=$1 AND p.active AND k.revoked_at IS NULL
 		  AND hookstride_data.key_scope_allowed(k.scopes, 'metrics:read')

@@ -41,7 +41,7 @@ func (s postgresStore) stats(ctx context.Context, digest [32]byte) (eventStats, 
 	var result eventStats
 	err := s.db.QueryRow(ctx, `
 		SELECT p.id::text, totals.total, totals.delivered, totals.failed, totals.pending
-		FROM hookstride_data.history_keys k
+		FROM hookstride_data.scoped_history_keys k
 		JOIN hookstride_data.projects p ON p.id = k.project_id
 		CROSS JOIN LATERAL (
 		    SELECT count(*) AS total,

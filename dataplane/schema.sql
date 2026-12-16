@@ -86,7 +86,14 @@ CREATE TABLE IF NOT EXISTS hookstride_data.dashboard_read_keys (
     digest bytea NOT NULL UNIQUE CHECK (octet_length(digest) = 32)
 );
 
+-- Keep the four-column contract for old init-schema binaries during rollback.
 CREATE OR REPLACE VIEW hookstride_data.history_keys AS
+    SELECT digest, project_id, expires_at, revoked_at FROM hookstride_data.api_keys
+    UNION ALL
+    SELECT digest, project_id, NULL::timestamptz, NULL::timestamptz
+    FROM hookstride_data.dashboard_read_keys;
+
+CREATE OR REPLACE VIEW hookstride_data.scoped_history_keys AS
     SELECT digest, project_id, expires_at, revoked_at, scopes FROM hookstride_data.api_keys
     UNION ALL
     SELECT digest, project_id, NULL::timestamptz, NULL::timestamptz, NULL::text[]
