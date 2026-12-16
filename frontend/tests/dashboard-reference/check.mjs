@@ -38,6 +38,7 @@ const buckets = Array.from({ length: 25 }, (_, index) => ({
 const apiProject = "/control/v2/projects/" + project.id + "/";
 const actions = "/control/v2/support/project-actions/";
 const mutations = [];
+let projectInventory = "sample";
 const ownerToken = "whrctl_browser_fixture_owner";
 const viewerToken = "whrctl_browser_fixture_viewer";
 const approvalId = "10400000-0000-4000-8000-000000000006";
@@ -62,7 +63,10 @@ const fixture = createServer(async (req, res) => {
   if (pathname === "/control/v2/me/") return send(200, {
     email: "qa@example.test", memberships: [{ account_id: project.account_id, account_name: project.account_name, role: identity.role }],
   });
-  if (pathname === "/control/v2/projects/") return send(200, [identity]);
+  if (pathname === "/control/v2/projects/") {
+    if (projectInventory === "error") return send(503, {});
+    return send(200, projectInventory === "empty" ? [] : [identity]);
+  }
   if (pathname === apiProject) return send(200, identity);
   if (pathname === apiProject + "usage/") return send(200, {
     current: { events_ingested: 257, events_delivered: 241, events_failed: 16, event_quota: 50000, events_remaining: 49743 },
@@ -160,7 +164,7 @@ try {
   }).locator("dd")).toHaveText(/^257\s*Includes API events/);
   assert.equal(await page.getByText("Acme Payments Ltd", { exact: true }).count(), 0);
   assert.equal(await nav.getByRole("link", { name: "Overview" }).getAttribute("aria-current"), "page");
-  for (const name of ["Sources", "Destinations", "Connections", "Issues", "Delivery logs", "Analytics", "Alerts", "Project settings", "Billing", "Workspace settings", "Account settings"]) {
+  for (const name of ["Inbound Sources", "Destinations", "Routing & Transforms", "DLQ & Recovery", "Delivery Inspector", "Analytics", "Alerts & Issues", "Project settings", "Billing & Quota", "Workspace settings", "Account Settings"]) {
     assert.equal(await nav.getByRole("link", { name, exact: true }).count(), 1, name);
   }
   const theme = page.getByRole("button", { name: "Switch to dark mode" });
@@ -200,7 +204,7 @@ try {
   assert.equal(mutations[1].body.payload.destination_id, firstDestination.id);
   assert.equal(mutations[1].body.approval_id, approvalId);
 
-  await nav.getByRole("link", { name: "Customer Portal" }).click();
+  await nav.getByRole("link", { name: /Customer Portal/ }).click();
   await page.getByText("Customer portal sessions and subscription controls are not available in this deployment.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Send Customer Test Event" }).isEnabled(), false);
   const sandboxCalls = [];
@@ -214,16 +218,59 @@ try {
   await page.getByRole("button", { name: "Test Webhook Studio", exact: true }).click();
   await page.getByRole("button", { name: "Dispatch Signed Test Event", exact: true }).click();
   await page.getByText(/No request was sent/).waitFor();
+  await page.keyboard.press("Escape");
   assert.deepEqual(sandboxCalls, []);
   assert.equal(mutations.length, 2);
   await page.getByRole("link", { name: "Live dashboard", exact: true }).waitFor();
+  await nav.getByRole("button", { name: "Delivery Inspector", exact: false }).click();
+  await page.getByRole("heading", { name: "Delivery Inspector", exact: true }).waitFor();
+  await nav.getByRole("button", { name: /Customer Portal/ }).click();
+  await expect(page.getByRole("button", { name: "Send Customer Test Event" })).toBeDisabled();
+  await expect(page.getByText("Customer portal sessions and subscription controls are not available in this deployment.")).toBeVisible();
+
+  await nav.getByRole("button", { name: "Billing & Quota", exact: true }).click();
+  await page.getByRole("button", { name: /^Buy .*Flex Credits/ }).click();
+  await expect(page.getByText("Flex purchase simulated")).toBeVisible();
+  await expect(page.getByText(/Simulated Flex credit purchase/)).toBeVisible();
+  assert.deepEqual(sandboxCalls, []);
+  assert.equal(mutations.length, 2);
+  await nav.getByRole("button", { name: "Projects", exact: true }).click();
+  for (const [name, slug] of [["Checkout Core", "checkout-core"], ["Subscription Ledger", "subscription-ledger"]]) {
+    await page.getByRole("button", { name: "Delete " + name, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete Test Project" });
+    const submit = dialog.getByRole("button", { name: "Delete Test Project" });
+    await expect(submit).toBeDisabled();
+    await dialog.getByRole("textbox", { name: "Project slug" }).fill(slug);
+    await submit.click();
+  }
+  const empty = page.locator("[data-dashboard-no-projects]");
+  await expect(empty.getByRole("heading")).toHaveText("Create your first project to start routing webhooks");
+  await expect(page.locator(".hs-shared-metrics")).toHaveCount(0);
+  await expect(page.getByText("no-project", { exact: true })).toBeVisible();
+  await empty.getByRole("button", { name: "Create First Project" }).click();
+  await expect(page.getByRole("button", { name: "Provision Project" })).toBeVisible();
+  assert.deepEqual(sandboxCalls, [], "No fetches from Test Mode, including mock deletion");
+  assert.equal(mutations.length, 2);
+  const emptySandboxHeading = await empty.getByRole("heading").textContent();
+
+  projectInventory = "empty";
+  await page.goto(origin + "/dashboard");
+  await expect(empty.getByRole("heading")).toHaveText(emptySandboxHeading);
+  await expect(page.locator(".hs-shared-metrics")).toHaveCount(0);
+  await empty.getByRole("link", { name: "Create First Project" }).click();
+  await expect(page.getByRole("heading", { name: "Create a project", exact: true })).toBeVisible();
+  projectInventory = "error";
+  await page.goto(origin + "/dashboard");
+  await expect(page.getByText("Projects could not be loaded.", { exact: false })).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  projectInventory = "sample";
   const viewer = await browser.newContext();
   await viewer.addCookies([{ name: "hookstride_web_session", value: fixtureSession(secret, viewerToken), url: origin }]);
   const denied = await viewer.newPage();
   await denied.goto(origin + overview);
   const viewerNav = denied.getByRole("navigation", { name: "Workspace navigation" });
   await viewerNav.getByRole("link", { name: "Overview" }).waitFor();
-  await expect(viewerNav.getByRole("link", { name: "Alerts", exact: true })).toHaveCount(0);
+  await expect(viewerNav.getByRole("link", { name: "Alerts & Issues", exact: true })).toHaveCount(0);
   const response = await denied.goto(origin + overview + "/test-studio");
   assert.equal(response.status(), 404);
   assert.equal(mutations.length, 2);

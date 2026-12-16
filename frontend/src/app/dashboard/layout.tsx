@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, UserCog } from "lucide-react";
 import "@/styles/dashboard.css";
 import "@/styles/dashboard-reference.css";
 import { redirect } from "next/navigation";
@@ -62,8 +62,11 @@ export default async function DashboardLayout({
         supportStaff={Boolean(me.support_staff)}
       />
       <div className="console-content">
-        <DashboardTopbar heading={<WorkspaceTitle projects={projects} />} actions={<>
+        <DashboardTopbar heading={<WorkspaceTitle projects={projects} inventoryAvailable={!projectsUnavailable} />} actions={<>
           <DashboardQuickActions projects={projects} />
+          <Link href="/dashboard/account" className="hidden items-center gap-1.5 sm:inline-flex" aria-label="Account Settings">
+            <UserCog size={14} aria-hidden="true" /><span className="max-w-[120px] truncate">{me.email}</span>
+          </Link>
           <ThemeToggle className="console-theme-toggle" />
           <Link href="/docs">API docs <ExternalLink size={13} aria-hidden="true" /></Link>
           <span className="hs-mobile-signout"><LogoutButton /></span>

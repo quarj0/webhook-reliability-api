@@ -19,26 +19,27 @@ export function DeliveryOverviewSection({
   onSelectEvent,
   onNavigate,
   isSandboxEnv,
+  hasSampleTelemetry,
 }) {
   const kpis = [
     {
       label: 'Total Accepted (24h)',
-      value: isSandboxEnv ? '14,820' : '184,200',
-      delta: '+12.4%',
+      value: hasSampleTelemetry ? '14,820' : events.length.toLocaleString(),
+      delta: hasSampleTelemetry ? '+12.4%' : 'No traffic',
       positive: true,
       sub: 'Transactional durable intake',
     },
     {
       label: 'Delivery Success Rate',
-      value: '99.94%',
-      delta: '+0.06%',
+      value: hasSampleTelemetry ? '99.94%' : '—',
+      delta: hasSampleTelemetry ? '+0.06%' : '—',
       positive: true,
       sub: '2xx acknowledged on 1st attempt',
     },
     {
       label: 'End-to-End Latency (p95)',
-      value: '142ms',
-      delta: '-18ms',
+      value: hasSampleTelemetry ? '142ms' : '—',
+      delta: hasSampleTelemetry ? '-18ms' : '—',
       positive: true,
       sub: 'Intake to receiver response',
     },
@@ -222,6 +223,10 @@ export function DeliveryOverviewSection({
             ))}
           </div>
 
+          {events.length === 0 && <div className="rounded-lg border border-dashed border-zinc-800 bg-[#09090b] px-4 py-10 text-center">
+            <p className="text-xs font-medium text-zinc-300">No events received yet</p>
+            <p className="mt-1.5 text-[11px] text-zinc-500">Register a destination to start testing webhook delivery.</p>
+          </div>}
           <button
             type="button"
             onClick={() => onNavigate('test-studio')}
@@ -305,6 +310,9 @@ export function DeliveryOverviewSection({
                   </td>
                 </tr>
               ))}
+              {endpoints.length === 0 && <tr>
+                <td colSpan={5} className="py-10 text-center text-zinc-500">No destination endpoints registered in this environment yet.</td>
+              </tr>}
             </tbody>
           </table>
         </div>

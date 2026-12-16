@@ -14,7 +14,7 @@ import { deliveryTimeLabel } from "@/lib/delivery-time";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
 
-export const metadata = { title: "Delivery inspector" };
+export const metadata = { title: "Delivery Inspector" };
 
 export default async function EventDetailPage({
   params,

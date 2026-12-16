@@ -1,6 +1,7 @@
-import { Plus } from "lucide-react";
+import { DashboardNoProjects } from "../dashboard-reference-states";
+import { Plus, Trash2 } from "lucide-react";
 
-export function SandboxProjects({ projects, activeProjectId, setActiveProjectId, setShowCreateProjectModal, currentPlan }) {
+export function SandboxProjects({ projects, activeProjectId, setActiveProjectId, setShowCreateProjectModal, currentPlan, onDeleteProject }) {
   return (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -21,6 +22,7 @@ export function SandboxProjects({ projects, activeProjectId, setActiveProjectId,
                 </button>
               </div>
 
+              {projects.length === 0 && <DashboardNoProjects onCreate={() => setShowCreateProjectModal(true)} />}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {projects.map((proj) => (
                   <div
@@ -39,6 +41,7 @@ export function SandboxProjects({ projects, activeProjectId, setActiveProjectId,
                         </div>
                         <p className="font-mono text-[11px] text-zinc-500 mt-0.5">{proj.id}</p>
                       </div>
+                      <div className="flex shrink-0 items-center gap-2">
                       {proj.id !== activeProjectId ? (
                         <button
                           onClick={() => setActiveProjectId(proj.id)}
@@ -49,6 +52,12 @@ export function SandboxProjects({ projects, activeProjectId, setActiveProjectId,
                       ) : (
                         <span className="text-[11px] font-mono text-emerald-400">Active Context</span>
                       )}
+                        <button type="button" onClick={() => onDeleteProject(proj)}
+                          aria-label={`Delete ${proj.name}`}
+                          className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:border-rose-500/30 hover:bg-rose-500/15 hover:text-rose-300">
+                          <Trash2 size={14} aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">

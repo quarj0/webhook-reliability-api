@@ -1,12 +1,31 @@
+import { useEffect } from "react";
 import { X, RotateCcw } from "lucide-react";
 import { StatusPill } from "./primitives";
 
 export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay, onClose }) {
+  useEffect(() => {
+    if (!selectedEvent) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedEvent, onClose]);
+
   if (!selectedEvent) return null;
 
+  const timing = selectedEvent.timing;
+  const attempts = selectedEvent.attempts || [];
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex justify-end">
-      <div className="w-full max-w-2xl bg-[#0e0e11] border-l border-zinc-800 h-full flex flex-col justify-between overflow-hidden shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex justify-end"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl bg-[#0e0e11] border-l border-zinc-800 h-full flex flex-col justify-between overflow-hidden shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
@@ -19,6 +38,7 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
           </div>
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={() => onReplay(selectedEvent.id)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
             >
@@ -26,6 +46,7 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
               Replay Event
             </button>
             <button
+              type="button"
               onClick={onClose}
               className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 cursor-pointer"
             >
@@ -43,13 +64,13 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
             <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
               <span className="text-[10px] font-mono uppercase text-zinc-500 block">DNS / TCP / TLS</span>
               <span className="font-mono text-zinc-200 mt-0.5 block">
-                {selectedEvent.timing.dnsMs}/{selectedEvent.timing.tcpMs}/{selectedEvent.timing.tlsMs}ms
+                {timing ? `${timing.dnsMs}/${timing.tcpMs}/${timing.tlsMs}ms` : "—"}
               </span>
             </div>
             <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
               <span className="text-[10px] font-mono uppercase text-zinc-500 block">Receiver Time</span>
               <span className="font-mono text-zinc-200 mt-0.5 block">
-                {selectedEvent.timing.receiverMs}ms
+                {timing ? `${timing.receiverMs}ms` : "—"}
               </span>
             </div>
             <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
@@ -63,7 +84,7 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
           <div className="space-y-2">
             <h4 className="font-mono text-[11px] uppercase text-zinc-400">Delivery Attempt History</h4>
             <div className="space-y-2">
-              {selectedEvent.attempts.map((att) => (
+              {attempts.map((att) => (
                 <div
                   key={att.attempt}
                   className="p-3 rounded-lg bg-[#141418] border border-zinc-800 flex items-start justify-between gap-3"
@@ -86,6 +107,7 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
             <div className="flex items-center justify-between">
               <h4 className="font-mono text-[11px] uppercase text-zinc-400">Outbound HTTP Headers</h4>
               <button
+                type="button"
                 onClick={() => onCopy(JSON.stringify(selectedEvent.headers, null, 2), 'hdr')}
                 className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 cursor-pointer"
               >
@@ -101,6 +123,7 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
             <div className="flex items-center justify-between">
               <h4 className="font-mono text-[11px] uppercase text-zinc-400">Event JSON Payload</h4>
               <button
+                type="button"
                 onClick={() => onCopy(JSON.stringify(selectedEvent.payload, null, 2), 'pay')}
                 className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 cursor-pointer"
               >

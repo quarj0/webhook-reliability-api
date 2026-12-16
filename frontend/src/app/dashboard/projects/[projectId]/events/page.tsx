@@ -19,7 +19,7 @@ import type {
   Project,
 } from "@/lib/types";
 
-export const metadata = { title: "Delivery logs" };
+export const metadata = { title: "Delivery Inspector" };
 
 type FilterKey =
   | "q"
@@ -100,7 +100,7 @@ export default async function EventsPage({
     const retry = new URLSearchParams(search);
     return (
       <div className="workspace-main">
-        <h1>Delivery logs</h1>
+        <h1>Delivery Inspector</h1>
         <p role="alert" className="error">
           {forbidden
             ? "You don’t have access to this delivery history."
@@ -142,7 +142,7 @@ export default async function EventsPage({
             ← Overview
           </Link>
           <p className="kicker">DELIVERY LOGS · {project.name}</p>
-          <h1>Delivery inspector</h1>
+          <h1>Delivery Inspector</h1>
           <p>Inspect signed deliveries, responses, and retries.</p>
         </div>
       </header>

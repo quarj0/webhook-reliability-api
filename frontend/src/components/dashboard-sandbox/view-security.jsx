@@ -1,7 +1,8 @@
+import { DashboardUnavailableSecurityControls } from "../dashboard-reference-states";
 
 import { StatusPill } from "./primitives";
 
-export function SandboxSecurity({ apiKeys, setApiKeys, newKeyName, setNewKeyName, mfaEnabled, setMfaEnabled, ssrfProtection, setSsrfProtection, payloadRedaction, setPayloadRedaction, activeProject, triggerToast }) {
+export function SandboxSecurity({ apiKeys, setApiKeys, newKeyName, setNewKeyName, mfaEnabled, setMfaEnabled, activeProject, triggerToast }) {
   return (
             <div className="space-y-6">
               <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
@@ -96,31 +97,7 @@ export function SandboxSecurity({ apiKeys, setApiKeys, newKeyName, setNewKeyName
                   </div>
                 </div>
 
-                <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs">
-                  <h3 className="text-sm font-semibold text-zinc-100">Delivery Network Hardening</h3>
-                  <div className="flex items-center justify-between py-2 border-b border-zinc-800/70">
-                    <span className="text-zinc-300">SSRF & Private-Network Blocklist</span>
-                    <button
-                      onClick={() => setSsrfProtection((v) => !v)}
-                      className={`px-2.5 py-1 rounded font-mono cursor-pointer ${
-                        ssrfProtection ? 'bg-emerald-500/15 text-emerald-300' : 'bg-zinc-800 text-zinc-400'
-                      }`}
-                    >
-                      {ssrfProtection ? 'Enforced' : 'Off'}
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <span className="text-zinc-300">Sensitive Header & Secret Redaction</span>
-                    <button
-                      onClick={() => setPayloadRedaction((v) => !v)}
-                      className={`px-2.5 py-1 rounded font-mono cursor-pointer ${
-                        payloadRedaction ? 'bg-emerald-500/15 text-emerald-300' : 'bg-zinc-800 text-zinc-400'
-                      }`}
-                    >
-                      {payloadRedaction ? 'Enforced' : 'Off'}
-                    </button>
-                  </div>
-                </div>
+                <DashboardUnavailableSecurityControls />
               </div>
             </div>
           );

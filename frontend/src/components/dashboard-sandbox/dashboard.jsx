@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { Activity, Webhook, GitBranch, AlertTriangle, Key, Search, CheckCircle2, Send, X, Layers, CreditCard, Building2, FolderKanban, Bell, LifeBuoy, Radio, Terminal, Menu } from "lucide-react";
+import { useState, useEffect, useMemo, useCallback } from "react";
+import { Activity, Trash2, Webhook, GitBranch, AlertTriangle, Key, Search, CheckCircle2, Send, X, UserCog, Layers, CreditCard, Building2, FolderKanban, Bell, LifeBuoy, Radio, Terminal, Menu } from "lucide-react";
 import { INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS, INITIAL_SOURCES, INITIAL_CONNECTIONS, INITIAL_ISSUES, INITIAL_EVENTS, TRAFFIC_WINDOWS, PLAN_TIERS, INITIAL_TEAM, INITIAL_API_KEYS, INITIAL_BILLING_RECORDS } from "./fixtures";
+import { CustomerPortalUnavailable, DashboardNoProjects, DashboardUnavailableAccountControls } from "../dashboard-reference-states";
 import { DashboardTopbar } from "../dashboard-frame";
 import { DashboardSidebar } from "./sidebar";
 import { DeliveryOverviewSection } from "./overview";
@@ -15,7 +16,6 @@ import { SandboxTestStudio } from "./view-test-studio";
 import { SandboxSources } from "./view-sources";
 import { SandboxDestinations } from "./view-destinations";
 import { SandboxRouting } from "./view-routing";
-import { SandboxPortal } from "./view-portal";
 import { SandboxAlerts } from "./view-alerts";
 import { SandboxSupport } from "./view-support";
 import { SandboxProjects } from "./view-projects";
@@ -25,6 +25,29 @@ import { SandboxBilling } from "./view-billing";
 import { SandboxShowAddSourceModal } from "./view-add-source-modal";
 import { SandboxShowAddDestModal } from "./view-add-dest-modal";
 import { SandboxShowCreateProjectModal } from "./view-create-project-modal";
+
+const EMPTY_PROJECT = { sources: [], endpoints: [], connections: [], issues: [], events: [], apiKeys: [] };
+const SEED_PROJECTS = {
+  [INITIAL_PROJECTS[0].id]: {
+    sources: INITIAL_SOURCES, endpoints: INITIAL_ENDPOINTS, connections: INITIAL_CONNECTIONS,
+    issues: INITIAL_ISSUES, events: INITIAL_EVENTS, apiKeys: INITIAL_API_KEYS,
+  },
+};
+
+function useSandboxProjectData(projectId) {
+  const [data, setData] = useState(SEED_PROJECTS);
+  const updateProject = useCallback((key, updater) => {
+    if (!projectId) return;
+    setData(prev => {
+      const current = prev[projectId] ?? EMPTY_PROJECT;
+      return { ...prev, [projectId]: {
+        ...current,
+        [key]: typeof updater === "function" ? updater(current[key]) : updater,
+      } };
+    });
+  }, [projectId]);
+  return [data[projectId] ?? EMPTY_PROJECT, updateProject, setData];
+}
 
 export default function DashboardSandbox() {
   // Sandbox state stays in memory and never operates on an account.
@@ -39,16 +62,19 @@ export default function DashboardSandbox() {
   const [workspaceNameInput, setWorkspaceNameInput] = useState(INITIAL_WORKSPACE.name);
   const [projects, setProjects] = useState(INITIAL_PROJECTS);
   const [activeProjectId, setActiveProjectId] = useState(INITIAL_PROJECTS[0].id);
+  const [projectToDelete, setProjectToDelete] = useState(null);
+  const [deleteConfirmSlug, setDeleteConfirmSlug] = useState('');
   const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectEnv, setNewProjectEnv] = useState('Production');
 
-  // Core Webhook Entities
-  const [sources, setSources] = useState(INITIAL_SOURCES);
-  const [endpoints, setEndpoints] = useState(INITIAL_ENDPOINTS);
-  const [connections] = useState(INITIAL_CONNECTIONS);
-  const [issues, setIssues] = useState(INITIAL_ISSUES);
-  const [events, setEvents] = useState(INITIAL_EVENTS);
+  const [projectData, updateProject, setProjectData] = useSandboxProjectData(activeProjectId);
+  const { sources, endpoints, connections, issues, events, apiKeys } = projectData;
+  const setSources = (value) => updateProject('sources', value);
+  const setEndpoints = (value) => updateProject('endpoints', value);
+  const setIssues = (value) => updateProject('issues', value);
+  const setEvents = useCallback((value) => updateProject('events', value), [updateProject]);
+  const setApiKeys = (value) => updateProject('apiKeys', value);
   const [selectedEventId, setSelectedEventId] = useState(null);
 
   // Inbound Sources High-Scale Filtering, View Mode & Pagination (100+ sources support)
@@ -63,7 +89,7 @@ export default function DashboardSandbox() {
   const [newSourceProvider, setNewSourceProvider] = useState('Stripe');
   const SOURCES_PER_PAGE = 12;
 
-  // Searchable Logs State
+  // Delivery Inspector State
   const [logQuery, setLogQuery] = useState('');
   const [logSearchScope, setLogSearchScope] = useState('all');
   const [logStatusFilter, setLogStatusFilter] = useState('All');
@@ -114,16 +140,6 @@ export default function DashboardSandbox() {
   const [transformEnvelopeMode, setTransformEnvelopeMode] = useState('envelope');
   const [transformTopicRename, setTransformTopicRename] = useState('billing.invoice.settled');
 
-  // Interactive Customer Portal Simulator State
-  const [portalSubscribedEvents, setPortalSubscribedEvents] = useState({
-    'payment.completed': true,
-    'payment.failed': true,
-    'refund.processed': true,
-    'order.created': false,
-    'subscription.cancelled': false,
-  });
-  const [portalMerchantUrl, setPortalMerchantUrl] = useState('https://merchant-app.example.com/webhooks');
-
   // Destination Creation & Secret Reveal
   const [revealedSecrets, setRevealedSecrets] = useState({});
   const [copiedId, setCopiedId] = useState(null);
@@ -135,13 +151,28 @@ export default function DashboardSandbox() {
   const [teamMembers, setTeamMembers] = useState(INITIAL_TEAM);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('Developer');
-  const [apiKeys, setApiKeys] = useState(INITIAL_API_KEYS);
   const [newKeyName, setNewKeyName] = useState('');
   const [mfaEnabled, setMfaEnabled] = useState(true);
-  const [ssrfProtection, setSsrfProtection] = useState(true);
-  const [payloadRedaction, setPayloadRedaction] = useState(true);
   const [currentPlanId, setCurrentPlanId] = useState('team');
-  const [billingRecords] = useState(INITIAL_BILLING_RECORDS);
+  const [billingRecords, setBillingRecords] = useState(INITIAL_BILLING_RECORDS);
+  const [flexCreditsChoice, setFlexCreditsChoice] = useState(50000);
+  const [flexPurchasedBalance, setFlexPurchasedBalance] = useState(0);
+  const desiredFlexCredits = Math.min(250000, Math.max(5000, Math.round(Number(flexCreditsChoice) || 25000)));
+  const flexComputedPrice = (desiredFlexCredits * 2.99 / 25000).toFixed(2);
+  const handlePurchaseFlexCredits = (event) => {
+    event?.preventDefault();
+    setCurrentPlanId('flex');
+    setFlexPurchasedBalance(previous => (currentPlanId === 'flex' ? previous : 0) + desiredFlexCredits);
+    setBillingRecords(previous => [{
+      id: crypto.randomUUID(),
+      date: new Date().toISOString().slice(0, 10),
+      description: `Simulated Flex credit purchase (+${desiredFlexCredits.toLocaleString()})`,
+      reference: 'Test Mode',
+      amount: `$${flexComputedPrice}`,
+      status: 'Active',
+    }, ...previous]);
+    triggerToast('Flex purchase simulated', 'No payment was made and no live credits were added.');
+  };
   const [supportPrompt, setSupportPrompt] = useState('');
   const [supportReply, setSupportReply] = useState(
     'Ask any question about delivery retries, HMAC verification, billing allowances, or paste an Event ID for troubleshooting.'
@@ -151,7 +182,7 @@ export default function DashboardSandbox() {
   const [toast, setToast] = useState(null);
 
   const activeProject = useMemo(
-    () => projects.find((p) => p.id === activeProjectId) || projects[0],
+    () => projects.find((p) => p.id === activeProjectId) ?? null,
     [projects, activeProjectId]
   );
 
@@ -180,7 +211,7 @@ export default function DashboardSandbox() {
 
   // Simulated Live Event Stream when active
   useEffect(() => {
-    if (!liveStreamActive) return;
+    if (!liveStreamActive || !activeProject || !endpoints.length) return;
     const interval = setInterval(() => {
       const sampleTypes = [
         { source: 'Stripe', type: 'charge.succeeded', ep: endpoints[0], code: 200, status: 'Delivered' },
@@ -233,7 +264,7 @@ export default function DashboardSandbox() {
       setEvents((prev) => [newEvt, ...prev.slice(0, 39)]);
     }, 6500);
     return () => clearInterval(interval);
-  }, [liveStreamActive, endpoints, activeProject.slug]);
+  }, [liveStreamActive, endpoints, activeProject, setEvents]);
 
   // Environment-aware event stream (Testing isolates mock data)
   const envScopedEvents = useMemo(() => {
@@ -244,7 +275,7 @@ export default function DashboardSandbox() {
     }));
   }, [events, isSandboxEnv]);
 
-  // Searchable Logs Filtering Engine
+  // Delivery Inspector Filtering Engine
   const filteredEvents = useMemo(() => {
     return envScopedEvents.filter((ev) => {
       if (logStatusFilter !== 'All' && ev.status !== logStatusFilter) return false;
@@ -546,7 +577,7 @@ export default function DashboardSandbox() {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-');
     const created = {
-      id: `proj_${slug}_${Math.floor(100 + Math.random() * 900)}`,
+      id: `proj_${slug}_${crypto.randomUUID()}`,
       name: newProjectName.trim(),
       slug,
       environment: newProjectEnv,
@@ -555,7 +586,7 @@ export default function DashboardSandbox() {
       eventsThisPeriod: 0,
       destinationsCount: 0,
       sourcesCount: 0,
-      activeKeysCount: 1,
+      activeKeysCount: 0,
     };
     setProjects((prev) => [...prev, created]);
     setActiveProjectId(created.id);
@@ -565,6 +596,25 @@ export default function DashboardSandbox() {
       'Project Provisioned',
       `"${created.name}" created and automatically synchronized with the delivery data plane.`
     );
+  };
+
+  const handleConfirmDeleteProject = (e) => {
+    e.preventDefault();
+    if (!projectToDelete || deleteConfirmSlug.trim() !== projectToDelete.slug) return;
+    const id = projectToDelete.id;
+    const remaining = projects.filter(project => project.id !== id);
+    setProjects(remaining);
+    setProjectData(prev => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    if (activeProjectId === id) setActiveProjectId(remaining[0]?.id ?? null);
+    setSelectedEventId(null);
+    setProjectToDelete(null);
+    setDeleteConfirmSlug('');
+    if (!remaining.length) setActiveNav('overview');
+    triggerToast('Test project deleted', 'Only mock data was removed.');
   };
 
   const handleProbeEndpointReadiness = (endpointPath) => {
@@ -665,7 +715,7 @@ export default function DashboardSandbox() {
       label: 'Observability & Delivery',
       items: [
         { id: 'overview', label: 'Overview', icon: Activity },
-        { id: 'logs', label: 'Searchable Logs', icon: Search, badge: `${events.length}` },
+        { id: 'logs', label: 'Delivery Inspector', icon: Search, badge: events.length || null },
         { id: 'dlq', label: 'DLQ & Recovery', icon: AlertTriangle, badge: dlqEvents.length > 0 ? `${dlqEvents.length}` : null },
         { id: 'test-studio', label: 'Test Webhook Studio', icon: Terminal },
       ],
@@ -673,16 +723,16 @@ export default function DashboardSandbox() {
     {
       label: 'Routing & Endpoints',
       items: [
-        { id: 'sources', label: 'Inbound Sources', icon: Radio, badge: `${sources.length}` },
+        { id: 'sources', label: 'Inbound Sources', icon: Radio, badge: sources.length || null },
         { id: 'destinations', label: 'Destinations', icon: Webhook },
         { id: 'routing', label: 'Routing & Transforms', icon: GitBranch },
-        { id: 'portal', label: 'Customer Portal', icon: Layers },
+        { id: 'portal', label: 'Customer Portal', icon: Layers, badge: 'Unavailable' },
       ],
     },
     {
       label: 'Operations & Support',
       items: [
-        { id: 'alerts', label: 'Alerts & Issues', icon: Bell, badge: issues.filter((i) => !i.muted).length },
+        { id: 'alerts', label: 'Alerts & Issues', icon: Bell, badge: issues.filter((i) => !i.muted).length || null },
         { id: 'support', label: 'Support & Docs', icon: LifeBuoy },
       ],
     },
@@ -693,13 +743,14 @@ export default function DashboardSandbox() {
         { id: 'workspace', label: 'Workspace & Team', icon: Building2 },
         { id: 'security', label: 'API Keys & Security', icon: Key },
         { id: 'billing', label: 'Billing & Quota', icon: CreditCard },
+        { id: 'account', label: 'Account Settings', icon: UserCog },
       ],
     },
   ];
 
   const pageTitles = {
     overview: 'Delivery Overview & Telemetry',
-    logs: 'Searchable Event Logs & Inspector',
+    logs: 'Delivery Inspector',
     dlq: 'Dead Letter Queue & Outage Recovery',
     'test-studio': 'Interactive Test Webhook Studio',
     sources: 'Inbound Webhook Sources',
@@ -712,9 +763,14 @@ export default function DashboardSandbox() {
     workspace: 'Workspace Settings & Collaborators',
     security: 'Scoped API Keys, MFA & Platform Security',
     billing: 'Billing, Prepaid Credits & Plan Quota',
+    account: 'Account Settings',
   };
 
-  const trafficSeries = TRAFFIC_WINDOWS[timeWindow] || TRAFFIC_WINDOWS['24h'];
+  const sampleSeries = TRAFFIC_WINDOWS[timeWindow] || TRAFFIC_WINDOWS['24h'];
+  const trafficSeries = activeProject?.id === INITIAL_PROJECTS[0].id
+    ? sampleSeries
+    : sampleSeries.map(({ label }) => ({ label, delivered: 0, retried: 0, failed: 0 }));
+  const showNoProjectEmptyState = !activeProject && !['projects', 'workspace', 'billing', 'support', 'account'].includes(activeNav);
   const maxTrafficVal = Math.max(...trafficSeries.map((d) => d.delivered + d.retried + d.failed), 1);
 
   return (
@@ -742,7 +798,7 @@ export default function DashboardSandbox() {
             aria-expanded={mobileNavOpen} aria-label="Open navigation menu"><Menu size={16} /></button>}
           heading={<>
             <h1 className="hs-console-heading" title={pageTitles[activeNav]}>{pageTitles[activeNav]}</h1>
-            <span className="hs-console-project-slug">{activeProject.slug}</span>
+            <span className={"hs-console-project-slug" + (activeProject ? "" : " hs-no-project-slug")}>{activeProject?.slug ?? "no-project"}</span>
           </>}
           actions={<>
             <button type="button" className="hs-dashboard-log-search" onClick={() => setActiveNav('logs')}>
@@ -751,9 +807,10 @@ export default function DashboardSandbox() {
             <button type="button" className="hs-dashboard-test-action" aria-label="Send test event" onClick={() => setActiveNav('test-studio')}>
               <Send size={14} aria-hidden="true" /><span>Send Test Event</span>
             </button>
-            <span className="hs-reference-health hidden xl:inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/8 px-2.5 py-1.5 text-xs text-emerald-300">
-              Simulated Delivery Health
-            </span>
+            <button type="button" onClick={() => setActiveNav('account')} aria-label="Account Settings"
+              className="hidden items-center gap-1.5 rounded-lg border border-zinc-800 bg-[#111113] px-2.5 py-1.5 text-xs text-zinc-300 sm:inline-flex">
+              <UserCog size={14} aria-hidden="true" /><span>Demo account</span>
+            </button>
           </>}
         />
 
@@ -778,8 +835,12 @@ export default function DashboardSandbox() {
         {/* MAIN VIEWPORT                                                       */}
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+          {showNoProjectEmptyState && <DashboardNoProjects
+            onCreate={() => setShowCreateProjectModal(true)}
+            onManage={() => setActiveNav('projects')}
+          />}
           {/* 1. OVERVIEW VIEW */}
-          {activeNav === 'overview' && (
+          {!showNoProjectEmptyState && activeNav === 'overview' && (
             <DeliveryOverviewSection
               dlqEvents={dlqEvents}
               timeWindow={timeWindow}
@@ -797,11 +858,12 @@ export default function DashboardSandbox() {
               onSelectEvent={setSelectedEventId}
               onNavigate={setActiveNav}
               isSandboxEnv={isSandboxEnv}
+              hasSampleTelemetry={activeProject?.id === INITIAL_PROJECTS[0].id}
             />
           )}
 
           {/* 2. SEARCHABLE LOGS VIEW */}
-          {activeNav === 'logs' && (
+          {!showNoProjectEmptyState && activeNav === 'logs' && (
             <SearchableLogsSection
               logQuery={logQuery}
               setLogQuery={setLogQuery}
@@ -826,7 +888,7 @@ export default function DashboardSandbox() {
           )}
 
           {/* 3. DEAD LETTER QUEUE & OUTAGE RECOVERY VIEW */}
-          {activeNav === 'dlq' && <SandboxDlq
+          {!showNoProjectEmptyState && activeNav === 'dlq' && <SandboxDlq
               setSelectedEventId={setSelectedEventId}
               dlqEvents={dlqEvents}
               handleReplayEvent={handleReplayEvent}
@@ -834,7 +896,7 @@ export default function DashboardSandbox() {
              />}
 
           {/* 4. INTERACTIVE TEST WEBHOOK STUDIO VIEW */}
-          {activeNav === 'test-studio' && <SandboxTestStudio
+          {!showNoProjectEmptyState && activeNav === 'test-studio' && <SandboxTestStudio
               endpoints={endpoints}
               testDestId={testDestId}
               setTestDestId={setTestDestId}
@@ -852,7 +914,7 @@ export default function DashboardSandbox() {
           {/* ----------------------------------------------------------------- */}
           {/* 5. INBOUND SOURCES & CONNECTIONS VIEW (100+ SCALE READY)          */}
           {/* ----------------------------------------------------------------- */}
-          {activeNav === 'sources' && <SandboxSources
+          {!showNoProjectEmptyState && activeNav === 'sources' && <SandboxSources
               sources={sources}
               setSources={setSources}
               connections={connections}
@@ -882,7 +944,7 @@ export default function DashboardSandbox() {
           {/* ----------------------------------------------------------------- */}
           {/* 6. DESTINATIONS VIEW                                              */}
           {/* ----------------------------------------------------------------- */}
-          {activeNav === 'destinations' && <SandboxDestinations
+          {!showNoProjectEmptyState && activeNav === 'destinations' && <SandboxDestinations
               endpoints={endpoints}
               revealedSecrets={revealedSecrets}
               setRevealedSecrets={setRevealedSecrets}
@@ -896,7 +958,7 @@ export default function DashboardSandbox() {
           {/* ----------------------------------------------------------------- */}
           {/* 7. ROUTING & INTERACTIVE TRANSFORMATION STUDIO                    */}
           {/* ----------------------------------------------------------------- */}
-          {activeNav === 'routing' && <SandboxRouting
+          {!showNoProjectEmptyState && activeNav === 'routing' && <SandboxRouting
               probingRoute={probingRoute}
               transformInputJson={transformInputJson}
               setTransformInputJson={setTransformInputJson}
@@ -911,20 +973,12 @@ export default function DashboardSandbox() {
           {/* ----------------------------------------------------------------- */}
           {/* 8. INTERACTIVE CUSTOMER-FACING WEBHOOK PORTAL                     */}
           {/* ----------------------------------------------------------------- */}
-          {activeNav === 'portal' && <SandboxPortal
-              probingRoute={probingRoute}
-              portalSubscribedEvents={portalSubscribedEvents}
-              setPortalSubscribedEvents={setPortalSubscribedEvents}
-              portalMerchantUrl={portalMerchantUrl}
-              setPortalMerchantUrl={setPortalMerchantUrl}
-              triggerToast={triggerToast}
-              handleProbeEndpointReadiness={handleProbeEndpointReadiness}
-             />}
+          {!showNoProjectEmptyState && activeNav === 'portal' && <CustomerPortalUnavailable />}
 
           {/* ----------------------------------------------------------------- */}
           {/* 9. ALERTS & NOTIFICATION CHANNELS VIEW                            */}
           {/* ----------------------------------------------------------------- */}
-          {activeNav === 'alerts' && <SandboxAlerts
+          {!showNoProjectEmptyState && activeNav === 'alerts' && <SandboxAlerts
               issues={issues}
               setIssues={setIssues}
               triggerToast={triggerToast}
@@ -951,6 +1005,10 @@ export default function DashboardSandbox() {
               setActiveProjectId={setActiveProjectId}
               setShowCreateProjectModal={setShowCreateProjectModal}
               currentPlan={currentPlan}
+              onDeleteProject={(project) => {
+                setDeleteConfirmSlug('');
+                setProjectToDelete(project);
+              }}
              />}
 
           {/* ----------------------------------------------------------------- */}
@@ -973,17 +1031,13 @@ export default function DashboardSandbox() {
           {/* ----------------------------------------------------------------- */}
           {/* 13. API KEYS & SECURITY VIEW                                      */}
           {/* ----------------------------------------------------------------- */}
-          {activeNav === 'security' && <SandboxSecurity
+          {!showNoProjectEmptyState && activeNav === 'security' && <SandboxSecurity
               apiKeys={apiKeys}
               setApiKeys={setApiKeys}
               newKeyName={newKeyName}
               setNewKeyName={setNewKeyName}
               mfaEnabled={mfaEnabled}
               setMfaEnabled={setMfaEnabled}
-              ssrfProtection={ssrfProtection}
-              setSsrfProtection={setSsrfProtection}
-              payloadRedaction={payloadRedaction}
-              setPayloadRedaction={setPayloadRedaction}
               activeProject={activeProject}
               triggerToast={triggerToast}
              />}
@@ -991,14 +1045,93 @@ export default function DashboardSandbox() {
           {/* ----------------------------------------------------------------- */}
           {/* 14. BILLING & QUOTA VIEW                                          */}
           {/* ----------------------------------------------------------------- */}
+          {activeNav === 'account' && <div className="space-y-4">
+            <section className="rounded-xl border border-zinc-800 bg-[#111113] p-5 text-xs">
+              <h2 className="text-sm font-semibold">Profile and access</h2>
+              <p className="mt-1 text-zinc-400">Demo account · demo@example.test</p>
+            </section>
+            <DashboardUnavailableAccountControls />
+          </div>}
+
           {activeNav === 'billing' && <SandboxBilling
               currentPlanId={currentPlanId}
               setCurrentPlanId={setCurrentPlanId}
               billingRecords={billingRecords}
+              handlePurchaseFlexCredits={handlePurchaseFlexCredits}
+              flexCreditsChoice={flexCreditsChoice}
+              setFlexCreditsChoice={setFlexCreditsChoice}
+              flexComputedPrice={flexComputedPrice}
+              flexPurchasedBalance={flexPurchasedBalance}
               triggerToast={triggerToast}
              />}
         </main>
       </div>
+
+      {projectToDelete && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <form role="dialog" aria-modal="true" aria-labelledby="hs-delete-test-project"
+            onSubmit={handleConfirmDeleteProject}
+            className="w-full max-w-md rounded-xl bg-[#111113] border border-rose-500/35 p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-rose-400">
+                <Trash2 className="w-4 h-4" />
+                <h3 id="hs-delete-test-project" className="text-sm font-semibold text-zinc-100">Delete Test Project</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setProjectToDelete(null);
+                  setDeleteConfirmSlug('');
+                }}
+                className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 text-xs">
+              <p className="text-zinc-300 leading-relaxed">
+                This removes <strong className="text-zinc-100">{projectToDelete.name}</strong> and its mock data from Test Mode only.
+              </p>
+              <div>
+                <label className="text-zinc-400 block mb-1">
+                  Type <span className="font-mono text-rose-300">{projectToDelete.slug}</span> to confirm:
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={deleteConfirmSlug}
+                  onChange={(e) => setDeleteConfirmSlug(e.target.value)}
+                  aria-label="Project slug"
+                  placeholder={projectToDelete.slug}
+                  className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:outline-none focus:border-rose-500/60"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setProjectToDelete(null);
+                  setDeleteConfirmSlug('');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-zinc-900 text-xs text-zinc-400 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={deleteConfirmSlug.trim() !== projectToDelete.slug}
+                className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+              >
+                Delete Test Project
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* MODULAR SLIDE-OVER EVENT INSPECTOR DRAWER */}
       <EventInspectorDrawer

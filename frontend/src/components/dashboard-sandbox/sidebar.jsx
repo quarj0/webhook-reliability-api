@@ -13,7 +13,7 @@ export function DashboardSidebar({
   onCloseMobile,
 }) {
   const activeProj = projects.find((p) => p.id === activeProjectId) || projects[0];
-  const usagePct = Math.min(100, Math.round((activeProj.eventsThisPeriod / currentPlan.quotaLimit) * 100));
+  const usagePct = Math.min(100, Math.round(((activeProj?.eventsThisPeriod ?? 0) / currentPlan.quotaLimit) * 100));
 
   const sidebarContent = (
     <aside className="hs-shared-rail w-64 h-full bg-[#0c0c0e] border-r border-zinc-800/90 flex flex-col justify-between overflow-hidden">
@@ -37,6 +37,7 @@ export function DashboardSidebar({
           <label className="text-[10px] font-mono uppercase text-zinc-500 block">
             Active Project
           </label>
+          {projects.length > 0 ? (
           <select
             aria-label="Choose project"
             value={activeProjectId}
@@ -49,6 +50,12 @@ export function DashboardSidebar({
               </option>
             ))}
           </select>
+          ) : (
+            <button type="button" onClick={() => { onSelectNav('projects'); onCloseMobile(); }}
+              className="flex w-full justify-between rounded-lg border border-dashed border-zinc-700 bg-[#111113] px-2.5 py-1.5 text-left text-xs text-indigo-300">
+              <span>No projects yet</span><span className="font-mono text-[10px]">+ Create</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -78,7 +85,7 @@ export function DashboardSidebar({
                     <span className="truncate">{item.label}</span>
                   </span>
                   {item.badge != null && (
-                    <span className="px-1.5 py-0.2 rounded bg-zinc-900 border border-zinc-800 font-mono text-[10px] text-zinc-400">
+                    <span className={item.badge === "Unavailable" ? "hs-reference-nav-badge" : "px-1.5 rounded bg-zinc-900 border border-zinc-800 font-mono text-[10px] text-zinc-400"}>
                       {item.badge}
                     </span>
                   )}
@@ -99,7 +106,7 @@ export function DashboardSidebar({
           <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${usagePct}%` }} />
         </div>
         <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
-          <span>{activeProj.eventsThisPeriod.toLocaleString()} used</span>
+          <span>{(activeProj?.eventsThisPeriod ?? 0).toLocaleString()} used</span>
           <span>{currentPlan.quotaLimit.toLocaleString()}</span>
         </div>
       </div>
