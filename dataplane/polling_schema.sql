@@ -94,3 +94,93 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION hookstride_data.publish_polling_item(uuid, uuid, uuid) FROM PUBLIC;
+
+-- Internal primitives only: a future caller must authenticate and authorize
+-- the exact consumer before invoking either operation in its transaction.
+-- Never hold these locks during a long-poll wait or network transmission.
+CREATE OR REPLACE FUNCTION hookstride_data.read_polling_batch(
+    target_project uuid, target_destination uuid, target_consumer uuid, batch_limit integer
+) RETURNS TABLE(item_position bigint, item_event_id uuid, item_payload jsonb)
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+DECLARE
+    floor_position bigint;
+    acknowledged bigint;
+BEGIN
+    IF batch_limit IS NULL OR batch_limit < 1 OR batch_limit > 100 THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid polling batch size';
+    END IF;
+    -- Consistent stream -> consumer lock order also coordinates retention.
+    SELECT retained_from INTO floor_position FROM hookstride_data.polling_streams
+    WHERE project_id = target_project AND destination_id = target_destination
+    FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling stream unavailable';
+    END IF;
+    SELECT acknowledged_position INTO acknowledged FROM hookstride_data.polling_consumers
+    WHERE project_id = target_project AND destination_id = target_destination
+        AND id = target_consumer
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling consumer unavailable';
+    END IF;
+    IF acknowledged < floor_position - 1 THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSP01', MESSAGE = 'polling retention gap';
+    END IF;
+    RETURN QUERY
+    WITH batch AS MATERIALIZED (
+        SELECT i.position, i.event_id, e.payload
+        FROM hookstride_data.polling_items i
+        JOIN hookstride_data.events e ON e.id = i.event_id
+            AND e.project_id = i.project_id AND e.destination_id = i.destination_id
+        WHERE i.project_id = target_project AND i.destination_id = target_destination
+            AND i.position > acknowledged
+        ORDER BY i.position
+        LIMIT batch_limit
+    ), advanced AS (
+        UPDATE hookstride_data.polling_consumers c
+        SET delivered_position = GREATEST(c.delivered_position,
+            COALESCE((SELECT max(b.position) FROM batch b), c.delivered_position))
+        WHERE c.project_id = target_project AND c.destination_id = target_destination
+            AND c.id = target_consumer
+        RETURNING c.id
+    )
+    SELECT b.position, b.event_id, b.payload FROM batch b CROSS JOIN advanced
+    ORDER BY b.position;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION hookstride_data.acknowledge_polling_position(
+    target_project uuid, target_destination uuid, target_consumer uuid, requested_position bigint
+) RETURNS bigint LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+DECLARE
+    acknowledged bigint;
+    delivered bigint;
+BEGIN
+    IF requested_position IS NULL OR requested_position < 0 THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid polling acknowledgement';
+    END IF;
+    PERFORM 1 FROM hookstride_data.polling_streams
+    WHERE project_id = target_project AND destination_id = target_destination
+    FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling stream unavailable';
+    END IF;
+    SELECT acknowledged_position, delivered_position INTO acknowledged, delivered
+    FROM hookstride_data.polling_consumers
+    WHERE project_id = target_project AND destination_id = target_destination
+        AND id = target_consumer
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling consumer unavailable';
+    END IF;
+    IF requested_position > delivered THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSP02', MESSAGE = 'acknowledgement exceeds delivered window';
+    END IF;
+    acknowledged := GREATEST(acknowledged, requested_position);
+    UPDATE hookstride_data.polling_consumers SET acknowledged_position = acknowledged
+    WHERE project_id = target_project AND destination_id = target_destination AND id = target_consumer;
+    RETURN acknowledged;
+END;
+$function$;
+REVOKE ALL ON FUNCTION hookstride_data.read_polling_batch(uuid, uuid, uuid, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.acknowledge_polling_position(uuid, uuid, uuid, bigint) FROM PUBLIC;
