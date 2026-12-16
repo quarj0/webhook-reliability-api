@@ -24,6 +24,7 @@ def main():
     from django.db import connection, transaction
     from django.utils import timezone
 
+    from apps.alerts.models import FailureAlertRateWindow
     from apps.billing.purchase_terms import snapshot_purchase_terms
     from apps.controlplane.models import BillingRecord, BillingRefund, ProjectSubscription
     from apps.webhooks.models import Account, Endpoint, Event, Project, UsageMonthly
@@ -54,6 +55,10 @@ def main():
                 project = Project.objects.create(
                     account=account, name="Historical", slug="historical",
                     monthly_event_quota=quota,
+                )
+                FailureAlertRateWindow.objects.create(
+                    project=project, window_start=timezone.now().replace(minute=0, second=0, microsecond=0),
+                    reserved_count=3, test_email_count=2,
                 )
                 sub = ProjectSubscription.objects.create(
                     project=project, provider="direct", plan_code=code, metadata=metadata,
@@ -89,6 +94,9 @@ def main():
                 )
 
         assert Account.objects.count() == Project.objects.count() == 2
+        assert FailureAlertRateWindow.objects.count() == 2
+        for window in FailureAlertRateWindow.objects.all():
+            assert (window.reserved_count, window.test_email_count) == (3, 2)
         assert BillingRecord.objects.count() == len(expected)
         for ref, (plan, status, amount, granted, terms) in expected.items():
             record = BillingRecord.objects.get(external_id=ref)
