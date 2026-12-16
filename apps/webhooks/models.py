@@ -109,12 +109,17 @@ class APIKey(models.Model):
     @classmethod
     @transaction.atomic
     def issue(
-        cls, *, project: Project, name: str, expires_at=None, replacing=None,
+        cls, *, project: Project, name: str, expires_at=None, replacing=None, scopes=None,
     ) -> tuple[APIKey, str]:
         from rest_framework.exceptions import PermissionDenied
 
         from apps.billing.resource_limits import lock_api_key_capacity, require_api_key_slot
 
+        if scopes is not None:
+            raise PermissionDenied({
+                "detail": "Scoped API key issuance requires cross-stack authorization.",
+                "code": "SCOPED_API_KEYS_UNAVAILABLE",
+            })
         lock_api_key_capacity(project)
         if replacing is None:
             require_api_key_slot(project)
@@ -127,6 +132,11 @@ class APIKey(models.Model):
                 raise PermissionDenied({
                     "detail": "Cannot replace an expired, revoked or foreign API key.",
                     "code": "API_KEY_REPLACEMENT_INVALID",
+                })
+            if old.scopes is not None:
+                raise PermissionDenied({
+                    "detail": "Cannot replace a scoped credential with an unrestricted key.",
+                    "code": "API_KEY_SCOPE_REPLACEMENT_INVALID",
                 })
             old.revoke()
         raw_key, prefix, digest = generate_api_key_material()
