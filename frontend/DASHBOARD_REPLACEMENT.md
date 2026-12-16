@@ -26,3 +26,6 @@ Alert channels are persisted per project and environment, with editable target, 
 
 ## Resource lifecycle
 Source display name and deduplication can be edited without changing the source ID or provider; destination display name and HTTPS receiver can be edited without rotating its signing credential. Deleting a source or destination cascades only to connections in the current project/environment. Historical events retain original destination snapshots; a removed destination is not replayable. Sample source removal only deletes explicitly marked generated samples, preserving user-created sources and their routes. Server integration must apply the same reference integrity transactionally.
+
+## Account preview verification
+Email changes now require a matching, expiring local challenge with a five-attempt limit and single-use verification. The simulated code is visible in the preview form; no email is sent and this is not real identity verification. Account deletion resets only the current environment's account/workspace metadata, billing balance and project resources. The other environment remains accessible even from the deleted-account screen. Real verification and account erasure must be enforced by the authenticated backend.

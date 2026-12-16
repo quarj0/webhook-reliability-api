@@ -1709,6 +1709,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const [profileNameInput, setProfileNameInput] = useState(userAccount.fullName);
   const [newEmailInput, setNewEmailInput] = useState('');
   const [emailVerifyCode, setEmailVerifyCode] = useState('');
+  const [previewEmailChallenge, setPreviewEmailChallenge] = usePersistentState(activeEnvironment, 'email-change-challenge', null);
   const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
   const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState('');
   const [accountDeletedScreen, setAccountDeletedScreen] = usePersistentState(activeEnvironment, 'account-deleted', false);
@@ -2159,7 +2160,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const handleRequestEmailChange = async (e) => {
     e.preventDefault();
     const targetEmail = newEmailInput.trim().toLowerCase();
-    if (!targetEmail || !targetEmail.includes('@')) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
       triggerToast('Invalid Email', 'Please enter a valid email address.');
       return;
     }
@@ -2174,23 +2175,35 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         // Fallback to local verification flow if backend route is not yet wired
       }
     }
+    const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+    setPreviewEmailChallenge({email:targetEmail, code, expiresAt:Date.now()+600000, attempts:0});
     setUserAccount((prev) => ({ ...prev, pendingEmail: targetEmail }));
     setNewEmailInput('');
     setEmailVerifyCode('');
     triggerToast(
-      'Verification Code Sent',
-      `Preview only: no email was sent. Enter any 6 digits to simulate verification for ${targetEmail}.`
+      'Verification challenge created',
+      `A local verification challenge was created for ${targetEmail}. No email was sent.`
     );
   };
 
   const handleVerifyNewEmail = (e) => {
     e.preventDefault();
     if (!userAccount.pendingEmail) return;
-    if (!/^\d{6}$/.test(emailVerifyCode.trim())) {
-      triggerToast('Invalid Code', 'Enter six digits to simulate email verification.');
+    const challenge = previewEmailChallenge;
+    if (!challenge || challenge.email !== userAccount.pendingEmail || challenge.expiresAt <= Date.now() || challenge.attempts >= 5) {
+      setPreviewEmailChallenge(null);
+      setUserAccount(prev => ({...prev,pendingEmail:''}));
+      setEmailVerifyCode('');
+      triggerToast('Challenge expired', 'Request a new verification code.');
+      return;
+    }
+    if (emailVerifyCode.trim() !== challenge.code) {
+      setPreviewEmailChallenge(prev => ({...prev,attempts:prev.attempts+1}));
+      triggerToast('Invalid Code', 'The verification code does not match.');
       return;
     }
     const confirmedEmail = userAccount.pendingEmail;
+    setPreviewEmailChallenge(null);
     setUserAccount((prev) => ({
       ...prev,
       email: confirmedEmail,
@@ -2232,7 +2245,11 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       clearSources(project.id); clearEndpoints(project.id); clearConnections(project.id); clearIssues(project.id); clearEvents(project.id); clearApiKeys(project.id); clearProjectConfiguration(project.id);
     }
     setProjects([]); setActiveProjectId(''); setTeamMembers([]); setBillingRecords([]); setSupportTickets([]);
-    setUserAccount(prev => ({ ...prev, activeSessions: [], pendingEmail: '' }));
+    setPreviewEmailChallenge(null);
+    setCurrentPlanId('free'); setFlexPurchasedBalance(0);
+    setMfaEnabled(true); setSsrfProtection(true); setPayloadRedaction(true);
+    setWorkspace({id:'preview_workspace',name:'Workspace',slug:'workspace',dataPlaneStatus:'Not connected',tenantIsolation:'Preview'});
+    setUserAccount({id:'preview_account',fullName:'Preview account',email:'preview@example.invalid',pendingEmail:'',authProvider:'Not connected',createdAt:'—',activeSessions:[]});
     setAccountDeletedScreen(true);
   };
 
@@ -2755,8 +2772,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               Preview account deleted
             </h1>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              All personal credentials, active sessions, and owned project configurations for{' '}
-              <span className="font-mono text-zinc-200">{userAccount.email}</span> have been removed from this preview session only.
+              The account settings and owned project configurations have been removed from this environment's local preview. The other environment has not been changed.
             </p>
           </div>
           <button
@@ -2770,8 +2786,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
             }}
             className="w-full py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-200 cursor-pointer"
           >
-            Restore Sandbox Demo Session
+            Start New Preview Session
           </button>
+          <button type="button" className="w-full py-2.5 rounded-xl border border-zinc-800 text-xs text-zinc-300" onClick={() => {setActiveNav('overview');setActiveEnvironment(isSandboxEnv?'Production':'Testing');}}>Switch to {isSandboxEnv?'Production':'Testing'}</button>
         </div>
       </div>
     );
@@ -4119,6 +4136,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                       <div className="flex gap-2">
                         <input
                           type="text"
+                          aria-label="Workspace Name"
                           value={workspaceNameInput}
                           onChange={(e) => setWorkspaceNameInput(e.target.value)}
                           className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
@@ -4542,6 +4560,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                       <input
                         type="text"
                         required
+                        aria-label="Full Name"
                         value={profileNameInput}
                         onChange={(e) => setProfileNameInput(e.target.value)}
                         className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100 focus:outline-none focus:border-indigo-500/60"
@@ -4628,17 +4647,19 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         </span>
                         <button
                           type="button"
-                          onClick={() => setUserAccount((prev) => ({ ...prev, pendingEmail: '' }))}
+                          onClick={() => { setUserAccount(prev => ({...prev,pendingEmail:''})); setPreviewEmailChallenge(null); setEmailVerifyCode(''); }}
                           className="text-[11px] font-mono text-zinc-400 hover:text-zinc-200 cursor-pointer"
                         >
                           Cancel
                         </button>
                       </div>
                       <div className="flex gap-2">
-                        <input
+                        <input aria-label="Verification code"
                           type="text"
                           required
-                          maxLength={8}
+                          maxLength={6}
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
                           value={emailVerifyCode}
                           onChange={(e) => setEmailVerifyCode(e.target.value)}
                           placeholder="6-digit verification code"
@@ -4651,6 +4672,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                           Verify & Switch
                         </button>
                       </div>
+                      {previewEmailChallenge && <p className="text-xs text-zinc-400">Local preview code: <code data-testid="preview-email-code" className="font-mono text-zinc-200">{previewEmailChallenge.code}</code> (no email sent)</p>}
                     </form>
                   )}
                 </div>

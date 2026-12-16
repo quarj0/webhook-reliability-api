@@ -351,3 +351,33 @@ test('source and destination edits persist and deletions remove only linked rout
   await page.getByRole('dialog',{name:'Delete source',exact:true}).getByRole('button',{name:'Confirm Deletion'}).click();
   await expect(page.getByRole('button',{name:'Edit source Stripe renamed'})).toHaveCount(0);
 });
+
+test('workspace and account profile changes persist independently in both environments', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Workspace & Team');
+  await page.getByLabel('Workspace Name',{exact:true}).fill('Testing organization');
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  await navigate(page,'Account Settings');
+  await page.getByLabel('Full Name',{exact:true}).fill('Testing profile');
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  await page.getByPlaceholder('new-address@yourdomain.com').fill('testing-profile@example.invalid');
+  await page.getByRole('button',{name:'Send Verification',exact:true}).click();
+  const code=(await page.getByTestId('preview-email-code').textContent())!;
+  await page.getByLabel('Verification code',{exact:true}).fill(code==='000000'?'111111':'000000');
+  await page.getByRole('button',{name:'Verify & Switch',exact:true}).click();
+  await expect(page.getByTestId('preview-email-code')).toBeVisible();
+  await page.getByLabel('Verification code',{exact:true}).fill(code);
+  await page.getByRole('button',{name:'Verify & Switch',exact:true}).click();
+  await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Preview account');
+  await navigate(page,'Workspace & Team');
+  await expect(page.getByLabel('Workspace Name',{exact:true})).toHaveValue('Workspace');
+  await page.getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page.getByLabel('Workspace Name',{exact:true})).toHaveValue('Testing organization');
+  await page.reload();
+  await navigate(page,'Account Settings');
+  await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Testing profile');
+  await expect(page.getByText('testing-profile@example.invalid',{exact:true}).first()).toBeVisible();
+});
