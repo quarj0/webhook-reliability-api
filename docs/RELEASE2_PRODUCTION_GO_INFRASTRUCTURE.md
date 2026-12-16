@@ -117,3 +117,23 @@ checks the old runtime again after expansion. Additive schema changes remain
 applied during application rollback; never automatically downgrade data.
 The updated controller has not been installed or commissioned on production.
 Full-runtime migration and Go rollout integration remain separate open gates.
+
+
+### Graceful runtime replacement
+
+The existing Docker lifecycle adapter can now target Go API, worker,
+destination-probe and private database-gateway roles by exact Compose project
+and container identity. The scratch Go image exposes a native PID 1 signal
+check; the Python gateway uses the existing Python check. Gateway shutdown
+closes its listener, drains existing connections and fails on a bounded
+timeout rather than claiming a successful shutdown after interrupting a session.
+The hosted image rehearsal now sends TERM to the actual probe container
+after its handler is installed and requires exit status zero.
+
+Do not activate the unified transaction merely because these primitives pass.
+The Go egress proxy lifecycle, full host adapter, authority/config-sync
+verification and public routing still require integration. In particular,
+stopping the entire fleet in dependency order is not a zero-downtime ingress
+rollout: normal releases need private staging and healthy ingress replacement
+before retiring the old serving generation. Fixed-address dependencies must
+remain stable unless a separately verified replacement strategy is available.
