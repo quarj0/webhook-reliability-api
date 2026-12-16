@@ -25,3 +25,14 @@ test("routing form matches the selected source contract", () => {
   assert.equal(routeFields({ ...legacy, routing: "reference" }, "*", "", ""), null);
   assert.equal(routeFields({ ...legacy, provider: "unknown" }, "*", "", ""), null);
 });
+
+
+test("Go-managed Stripe, GitHub and Paystack sources cannot select unsupported reference routing", () => {
+  for (const provider of ["stripe", "github", "paystack"]) {
+    assert.equal(referenceRoutingAvailable(provider, true, false), false);
+    assert.equal(referenceRoutingAvailable(provider, false, false), true);
+  }
+  assert.equal(referenceRoutingAvailable("custom", false, true), false);
+  assert.equal(referenceRoutingAvailable("custom", false, false), true);
+  assert.equal(referenceRoutingAvailable("shopify", true, false), false);
+});
