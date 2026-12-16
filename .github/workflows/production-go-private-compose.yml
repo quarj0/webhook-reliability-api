@@ -21,8 +21,8 @@ jobs:
       HOOKSTRIDE_PRODUCTION_GO_IMAGE: ghcr.io/example/go@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       HOOKSTRIDE_PRODUCTION_DJANGO_IMAGE: ghcr.io/example/django@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
       DATABASE_URL: postgresql://control:fixture@db.example.com:5432/hookstride?sslmode=verify-full
-      HOOKSTRIDE_GO_API_DATABASE_URL: postgresql://api:fixture@db.example.com:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt
-      HOOKSTRIDE_GO_WORKER_DATABASE_URL: postgresql://worker:fixture@db.example.com:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt
+      HOOKSTRIDE_GO_API_DATABASE_URL: postgresql://hookstride_prod_go_api:fixture@db.example.com:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt
+      HOOKSTRIDE_GO_WORKER_DATABASE_URL: postgresql://hookstride_prod_go_worker:fixture@db.example.com:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt
       HOOKSTRIDE_PRODUCTION_DB_HOST: db.example.com
       HOOKSTRIDE_DB_CA_PATH: /etc/ssl/certs/ca-certificates.crt
       HOOKSTRIDE_PRODUCTION_DB_NETWORK: fixture-production-db
@@ -44,7 +44,7 @@ jobs:
       - name: Reject worker connection to a different database
         run: |
           set -euo pipefail
-          export HOOKSTRIDE_GO_WORKER_DATABASE_URL="postgresql://worker:fixture@db.example.com:5432/wrong?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
+          export HOOKSTRIDE_GO_WORKER_DATABASE_URL="postgresql://hookstride_prod_go_worker:fixture@db.example.com:5432/wrong?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
           docker compose -f docker-compose.go-production.private.yml config --format json > "$RUNNER_TEMP/wrong.json"
           if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong.json"; then
             exit 1
@@ -52,9 +52,30 @@ jobs:
       - name: Reject unverified worker TLS
         run: |
           set -euo pipefail
-          export HOOKSTRIDE_GO_WORKER_DATABASE_URL="postgresql://worker:fixture@db.example.com:5432/hookstride?sslmode=disable"
+          export HOOKSTRIDE_GO_WORKER_DATABASE_URL="postgresql://hookstride_prod_go_worker:fixture@db.example.com:5432/hookstride?sslmode=disable"
           docker compose -f docker-compose.go-production.private.yml config --format json > "$RUNNER_TEMP/wrong-tls.json"
           if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong-tls.json"; then
+            exit 1
+          fi
+
+      - name: Reject control or wrong role credentials
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_GO_API_DATABASE_URL="postgresql://control:fixture@db.example.com:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
+          docker compose -f docker-compose.go-production.private.yml config --format json > "$RUNNER_TEMP/wrong-role.json"
+          if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong-role.json"; then
+            exit 1
+          fi
+      - name: Reject inconsistent image and proxy network
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.go-production.private.yml config --format json > "$RUNNER_TEMP/valid.json"
+          python3 -c 'import json,sys; d=json.load(sys.stdin); d["services"]["go-worker"]["image"]="ghcr.io/example/go@sha256:"+"c"*64; json.dump(d,sys.stdout)' < "$RUNNER_TEMP/valid.json" > "$RUNNER_TEMP/wrong-image.json"
+          if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong-image.json"; then
+            exit 1
+          fi
+          python3 -c 'import json,sys; d=json.load(sys.stdin); d["services"]["egress-proxy"]["networks"]["go-db"]=None; json.dump(d,sys.stdout)' < "$RUNNER_TEMP/valid.json" > "$RUNNER_TEMP/wrong-network.json"
+          if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong-network.json"; then
             exit 1
           fi
 
