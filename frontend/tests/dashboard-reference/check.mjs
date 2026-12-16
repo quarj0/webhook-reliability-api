@@ -240,6 +240,21 @@ try {
     await page.setViewportSize({ width, height: 768 });
     const actual = await page.evaluate(() => document.documentElement.scrollWidth);
     assert.ok(actual <= width + 1, `Dashboard overflows at ${width}px: ${actual}`);
+    const minimumMetricGap = await page.locator(".hs-dashboard .hs-shared-metrics > div").evaluateAll(cards => {
+      const bounds = cards.map(card => card.getBoundingClientRect());
+      const gaps = [];
+      for (let left = 0; left < bounds.length; left++) {
+        const a = bounds[left];
+        for (const b of bounds.slice(left + 1)) {
+          if (Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top)) gaps.push(Math.max(a.left, b.left) - Math.min(a.right, b.right));
+          else if (Math.min(a.right, b.right) > Math.max(a.left, b.left)) gaps.push(Math.max(a.top, b.top) - Math.min(a.bottom, b.bottom));
+        }
+      }
+      return gaps.length ? Math.min(...gaps) : null;
+    });
+    assert.ok(minimumMetricGap !== null && minimumMetricGap >= 11.5,
+      `Live metric cards need clearance at ${width}px; measured ${minimumMetricGap}px`);
+
   }
   const menu = page.getByRole("button", { name: "Open navigation menu" });
   await menu.click();

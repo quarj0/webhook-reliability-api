@@ -641,3 +641,17 @@ html[data-theme="light"] .hs-sandbox-frame :is(.text-rose-300,.text-rose-400) { 
 
 .hs-inspector-toolbar .hs-inspector-export-action:not(:disabled) { cursor:pointer; color:var(--console-text); }
 .hs-inspector-toolbar .hs-inspector-export-action:disabled { opacity:.55; }
+
+/* Live pages mix legacy block cards with the shared grids. Give adjacent
+   cards a visible gutter without changing the Test Mode layout. */
+.hs-dashboard {
+  --hs-live-card-gap: clamp(12px, 1.5vw, 20px);
+}
+.hs-dashboard .workspace-main
+  > :is(.workspace-card, .hs-reference-settings-card, .integration-card, .hs-recovery-policy-bar, .hs-dlq-table)
+  + :is(.workspace-card, .hs-reference-settings-card, .integration-card, .hs-recovery-policy-bar, .hs-dlq-table) {
+  margin-block-start: var(--hs-live-card-gap);
+}
+.hs-dashboard :is(.hs-shared-metrics, .hs-overview-primary, .hs-reference-activity) {
+  gap: var(--hs-live-card-gap);
+}
