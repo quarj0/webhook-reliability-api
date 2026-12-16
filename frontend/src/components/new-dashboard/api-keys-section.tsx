@@ -10,7 +10,8 @@ const AVAILABLE_SCOPES = [
   { id: 'destinations:manage', desc: 'Create, pause, and rotate endpoints' },
 ] as const;
 type Scope = string;
-type LiveKeyOptions = { canManage: boolean; canCreate: boolean; canEdit?: boolean; canDelete?: boolean; mutate: (action: 'create' | 'rotate' | 'revoke' | 'edit' | 'delete', payload: { name?: string; expires_days?: number; key_id?: string; confirmation_name?: string }) => Promise<{ id: string; key: string } | null> };
+type ScopeOption = { id: Scope; desc: string };
+type LiveKeyOptions = { scopeOptions?: ScopeOption[]; canManage: boolean; canCreate: boolean; canEdit?: boolean; canDelete?: boolean; mutate: (action: 'create' | 'rotate' | 'revoke' | 'edit' | 'delete', payload: { name?: string; expires_days?: number; key_id?: string; confirmation_name?: string }) => Promise<{ id: string; key: string } | null> };
 type ApiKeyRecord = { id: string; name: string; prefix: string; last4: string; scopes: Scope[]; createdAt: string; expiresAt: string | null; status: 'active' | 'revoked'; rotatedAt?: string; maskedKey?: string; standard?: boolean; expiryKnown?: boolean };
 type Secret = { id: string; label: string; fullKey: string; action: 'created' | 'rotated' };
 type Expiry = '30d' | '90d' | '365d' | 'never' | 'custom';
@@ -29,7 +30,7 @@ function generateMockApiKey(environment: string) {
 }
 
 // The list is searchable and bounded so the key dialog stays compact as scopes grow.
-function ScopePicker({ selected, onChange, readOnly = false }: { selected: Scope[]; onChange: Dispatch<SetStateAction<Scope[]>>; readOnly?: boolean }) {
+function ScopePicker({ selected, onChange, readOnly = false, options = AVAILABLE_SCOPES }: { selected: Scope[]; onChange: Dispatch<SetStateAction<Scope[]>>; readOnly?: boolean; options?: readonly ScopeOption[] }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const root = useRef<HTMLDivElement>(null);
@@ -44,7 +45,7 @@ function ScopePicker({ selected, onChange, readOnly = false }: { selected: Scope
     document.addEventListener('pointerdown', closeOutside);
     return () => document.removeEventListener('pointerdown', closeOutside);
   }, [open]);
-  const filtered = AVAILABLE_SCOPES.filter(scope => (scope.id + ' ' + scope.desc).toLowerCase().includes(query.trim().toLowerCase()));
+  const filtered = options.filter(scope => (scope.id + ' ' + scope.desc).toLowerCase().includes(query.trim().toLowerCase()));
   return <div ref={root} className="space-y-2" onKeyDown={event => {
     if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); }
   }}>
@@ -90,6 +91,7 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
       expiresAt = d.toISOString().slice(0, 10);
     }
     if (live) {
+      if (selectedScopes.length) { setError('Restricted permissions are not supported for live key issuance.'); return; }
       const days = expiryOption === 'custom' ? Math.ceil((Date.parse(customExpiry) - Date.parse(dateNow())) / 86400000) : Number.parseInt(expiryOption);
       if (!Number.isInteger(days) || days < 1 || days > 3650) { setError('Choose an expiration between 1 and 3650 days.'); return; }
       setBusy(true); setError('');
@@ -162,7 +164,8 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
     {isCreateOpen && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label="Create Scoped API Key" onSubmit={create} className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-5">
       <div className="flex justify-between items-center"><h3 className="text-sm font-semibold text-zinc-100">Create Scoped API Key</h3><button type="button" aria-label="Close create key" disabled={busy} onClick={() => setIsCreateOpen(false)}><X className="w-4 h-4 text-zinc-400"/></button></div>
       <label className="block text-xs text-zinc-400 space-y-1"><span>Key Name</span><input className={input} required maxLength={100} value={keyName} onChange={e => setKeyName(e.target.value)} placeholder="e.g., Billing Service Ingestion"/></label>
-      <ScopePicker selected={selectedScopes} onChange={setSelectedScopes} readOnly={!!live} />
+      <ScopePicker selected={selectedScopes} onChange={setSelectedScopes} readOnly={!!live} options={live ? live.scopeOptions ?? [] : undefined} />
+      {live && <p className="text-xs text-zinc-400">This creates a standard project key. Restricted permissions are not available for live issuance yet.</p>}
       <label className="block space-y-1 text-xs text-zinc-400"><span>Expiration</span><select aria-label="Expiration" className={input} value={expiryOption} onChange={e => setExpiryOption(e.target.value as Expiry)}><option value="30d">30 days</option><option value="90d">90 days (Recommended)</option><option value="365d">1 year</option><option value="custom">Custom date</option><option value="never" disabled={!!live}>No expiration</option></select></label>
       {expiryOption==='custom' && <label className="block space-y-1 text-xs text-zinc-400"><span>Custom expiration date</span><input className={input} type="date" required min={dateNow()} value={customExpiry} onChange={e => setCustomExpiry(e.target.value)}/></label>}
       {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}

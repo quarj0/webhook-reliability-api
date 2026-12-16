@@ -3048,7 +3048,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
             </div>
           )}
 
-          <fieldset className="contents" disabled={live && !['overview','projects','security','destinations','sources','logs'].includes(activeNav)}>
+          <fieldset className="contents" disabled={live && !['overview','projects','security','destinations','sources','logs','dlq','portal'].includes(activeNav)}>
           {/* 1. OVERVIEW VIEW */}
           {!showNoProjectEmptyState && activeNav === 'overview' && (
             <DeliveryOverviewSection
@@ -3064,7 +3064,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               copiedId={copiedId}
               onCopySecret={copyToClipboard}
               onToggleEndpoint={handleToggleEndpoint}
-              onOpenAddDestModal={() => setShowAddDestModal(true)}
+              onOpenAddDestModal={() => { if (live) setActiveNav('destinations'); setShowAddDestModal(true); }}
               onSelectEvent={setSelectedEventId}
               onNavigate={setActiveNav}
               isSandboxEnv={isSandboxEnv}
@@ -3180,6 +3180,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                           <td className="py-3 px-4 text-right">
                             <button
                               type="button"
+                              disabled={live}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleReplayEvent(ev.id);
@@ -3195,7 +3196,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     {dlqEvents.length === 0 && (
                       <tr>
                         <td colSpan={5} className="py-12 text-center text-zinc-500">
-                          Dead Letter Queue is empty — all accepted events have been delivered.
+                          {live ? (liveResources.loading ? 'Loading delivery history…' : liveResources.eventCount === null ? 'Delivery history unavailable.' : 'No failed or retrying events in the loaded history.') : 'Dead Letter Queue is empty — all accepted events have been delivered.'}
                         </td>
                       </tr>
                     )}
