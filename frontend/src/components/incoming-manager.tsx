@@ -11,7 +11,7 @@ import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
 import { IncomingDestinationPicker } from "@/components/incoming-destination-picker";
 import { singleDestination } from "@/lib/incoming-destination-picker";
-import { advancedRouteAvailable, effectiveIncomingRouting, parseRouteConditions, referenceRoutingAvailable, routeConditionsMatch, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
+import { advancedRouteAvailable, effectiveIncomingRouting, goIngressUrl, parseRouteConditions, referenceRoutingAvailable, routeConditionsMatch, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -159,8 +159,6 @@ export function IncomingManager({
   const [editingSource, setEditingSource] = useState<string | null>(null);
   const [newProviderSecret, setNewProviderSecret] = useState("");
   const root = "/api/control/projects/" + projectId + "/incoming/";
-  const ingestOrigin =
-    process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN?.replace(/\/$/, "");
   const shopifyUnavailable = provider === "shopify" && !shopifyIngestOrigin;
   const goRuleOnly = !referenceRoutingAvailable(provider, Boolean(shopifyIngestOrigin), Boolean(goCustomEnabled));
   const effectiveRouting = effectiveIncomingRouting(provider, routing, Boolean(shopifyIngestOrigin), Boolean(goCustomEnabled));
@@ -195,14 +193,7 @@ export function IncomingManager({
 
 
   function webhookURL(source: IncomingSource) {
-    const origin =
-      source.ingest_origin ||
-      (source.runtime === "go" || source.provider === "shopify"
-        ? ""
-        : ingestOrigin);
-    return origin
-      ? origin.replace(/\/$/, "") + "/ingest/v1/" + source.id + "/"
-      : "";
+    return source.runtime === "go" ? goIngressUrl(source.ingest_origin, source.id) : "";
   }
 
   async function copyWebhookURL(source: IncomingSource) {
@@ -986,12 +977,7 @@ export function IncomingManager({
         destination={selectedDestination}
         routes={routes}
         bindings={bindings}
-        ingestOrigin={
-          selected?.ingest_origin ||
-          (selected?.runtime === "go" || selected?.provider === "shopify"
-            ? undefined
-            : ingestOrigin)
-        }
+        ingestOrigin={selected?.runtime === "go" ? selected.ingest_origin : undefined}
       />
       <section className="workspace-card">
         <h2>Event routing rules</h2>
