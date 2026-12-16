@@ -100,7 +100,10 @@ test('live standard key lifecycle uses backend responses and never stores the se
   await expect(page.getByRole('button',{name:'—',exact:true}).first()).toBeDisabled();
   await page.getByRole('button',{name:'Create API Key',exact:true}).click();
   await page.getByLabel('Key Name').fill('Fixture key');
-  await expect(page.getByText('This key has standard project permissions.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('dialog',{name:'Create Scoped API Key'})).toBeVisible();
+  await page.getByRole('button',{name:/Permissions \(Scopes\) Standard project permissions/}).click();
+  await expect(page.getByRole('group',{name:'Available permissions'}).getByRole('checkbox').first()).toBeDisabled();
+  await page.getByRole('button',{name:'Done',exact:true}).click();
   await page.getByRole('button',{name:'Generate Secret Key'}).click();
   await expect(page.getByRole('alert').filter({hasText:'Backend request failed.'})).toBeVisible();
   await expect(page.getByTestId('one-time-api-key')).toHaveCount(0);
@@ -199,20 +202,15 @@ test('live destination controls persist only accepted backend changes and displa
   expect(stored).not.toContain(rotated);
 });
 
-test('live API key edit preserves permissions and deletion requires confirmation',async({page,context})=>{
+test('original API key action layout does not introduce Production-only edit or delete controls',async({page,context})=>{
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   const id='33333333-3333-3333-3333-333333333333';
-  let keys:Record<string,unknown>[]=[{id,name:'Receiver key',masked_key:'whr_…1234',scopes:null,is_active:true,expires_at:'2099-01-01T00:00:00Z',revoked_at:null}];
-  const writes:Record<string,unknown>[]=[];let rejectDelete=true;
+  const keys:Record<string,unknown>[]=[{id,name:'Receiver key',masked_key:'whr_…1234',scopes:null,is_active:true,expires_at:'2099-01-01T00:00:00Z',revoked_at:null}];
+  const writes:Record<string,unknown>[]=[];
   await page.route('**/api/dashboard/live**',async route=>{
     const req=route.request(),url=new URL(req.url());
     if(req.method()==='POST'){
       const body=req.postDataJSON();writes.push(body);
-      if(body.key_action==='edit'){keys=[{...keys[0],name:body.name}];return route.fulfill({json:{id}});}
-      if(body.key_action==='delete'){
-        if(rejectDelete)return route.fulfill({status:409,json:{detail:'Backend request failed.'}});
-        keys=[];return route.fulfill({status:204,body:''});
-      }
       return route.fulfill({status:400,json:{detail:'Unsupported action'}});
     }
     if(url.searchParams.get('section')==='security')return route.fulfill({json:{keys,canManage:true,create:true,edit:true,remove:true,catalog:{scopes:[]}}});
@@ -221,25 +219,14 @@ test('live API key edit preserves permissions and deletion requires confirmation
   });
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
-  await page.getByRole('button',{name:'Edit',exact:true}).click();
-  const edit=page.getByRole('dialog',{name:'Edit API key'});
-  await edit.getByLabel('Key Name').fill('Renamed key');
-  await edit.getByRole('button',{name:'Save Key'}).click();
-  await expect(page.getByText('Renamed key',{exact:true})).toBeVisible();
-  expect(writes[0]).toEqual({key_action:'edit',project_id:projectId,key_id:id,name:'Renamed key'});
-  await page.getByRole('button',{name:'Delete',exact:true}).click();
-  const del=page.getByRole('dialog',{name:'Delete API key'});
-  await expect(del.getByRole('button',{name:'Confirm Deletion'})).toBeDisabled();
-  await del.getByLabel('Confirm key name').fill('Renamed key');
-  await del.getByRole('button',{name:'Confirm Deletion'}).click();
-  await expect(del.getByRole('alert')).toContainText('Backend request failed.');
-  rejectDelete=false;
-  await del.getByRole('button',{name:'Confirm Deletion'}).click();
-  await expect(page.getByText('No API keys in this environment yet.')).toBeVisible();
-  expect(writes[2]).toEqual({key_action:'delete',project_id:projectId,key_id:id,confirmation_name:'Renamed key'});
-  await expect(page.getByTestId('one-time-api-key')).toHaveCount(0);
+  await expect(page.getByText('Receiver key',{exact:true})).toBeVisible();
+  const row=page.getByRole('row').filter({hasText:'Receiver key'});
+  await expect(row.getByRole('button',{name:'Rotate',exact:true})).toBeEnabled();
+  await expect(row.getByRole('button',{name:'Revoke',exact:true})).toBeEnabled();
+  await expect(row.getByRole('button',{name:'Edit',exact:true})).toHaveCount(0);
+  await expect(row.getByRole('button',{name:'Delete',exact:true})).toHaveCount(0);
+  expect(writes).toEqual([]);
 });
-
 
 test('Production uses the original dashboard layout with live reads and no mock mutations',async({page,context})=>{
  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
