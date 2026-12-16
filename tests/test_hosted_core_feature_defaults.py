@@ -37,3 +37,19 @@ class HostedCoreFeatureDefaultsTests(TestCase):
                 self.assertIn('command: ["serve-public-ingress"]', source)
                 for name in COMMON | {"HOOKSTRIDE_GO_PUBLIC_API_ENABLED"}:
                     self.assertNotIn(f"{name}:", source)
+
+    def test_removed_hosted_environment_variables_stay_out_of_manifests(self):
+        obsolete = CONTROL | {
+            "HOOKSTRIDE_GO_INBOUND_CONFIG_FILE",
+            "HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID",
+        }
+        for filename in (
+            "docker-compose.coolify.staging.yml",
+            "docker-compose.coolify.staging.registry.yml",
+            "docker-compose.go-staging.yml",
+            "docker-compose.go-staging.registry.yml",
+        ):
+            with self.subTest(filename=filename):
+                source = (ROOT / filename).read_text()
+                for name in obsolete:
+                    self.assertNotIn(f"{name}:", source)
