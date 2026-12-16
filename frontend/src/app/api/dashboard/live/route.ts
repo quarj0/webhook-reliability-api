@@ -49,6 +49,12 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const section = query.get("section");
   const projectId = query.get("project");
+  if (section === "delivery-contract") {
+    const destination = query.get("destination");
+    if (!projectId || !uuid.test(projectId) || !destination || !uuid.test(destination) || query.size !== 3 ||
+      ["section","project","destination"].some(k=>query.getAll(k).length!==1)) return failure(400);
+    return deliveryContractRead(token, projectId, destination);
+  }
   if (!section && !projectId && query.size === 0) {
     const [profile, inventory] = await Promise.all([
       read(token, "/control/v2/me/"),
@@ -148,6 +154,7 @@ export async function POST(request: NextRequest) {
   if (record(body) && typeof body.key_action === "string") return keyMutation(token, body);
   if (record(body) && typeof body.destination_action === "string") return destinationMutation(token, body);
   if (record(body) && typeof body.ingress_action === "string") return ingressMutation(token, body);
+  if (record(body) && typeof body.contract_action === "string") return deliveryContractMutation(token, body);
   if (!record(body) || typeof body.account_id !== "string" || !uuid.test(body.account_id) ||
     typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120 ||
     Object.keys(body).some(k => k !== "account_id" && k !== "name")) return failure(400);
@@ -478,5 +485,92 @@ async function ingressMutation(token:string, body:Row) {
     }
     if(action==="create_condition_route" && !validConditions(data.conditions)) return failure(502);
     return reply({id:data.id},201);
+  }catch{return failure(503);}
+}
+
+function formatValid(v:unknown): v is string { return typeof v==="string" && ["envelope","raw","mapped"].includes(v); }
+function mapPath(v:string,max:number) {
+  return v.length<=160 && v.split(".").length<=max && v.split(".").every(part=>/^[A-Za-z_][A-Za-z0-9_]*$/.test(part)&&!["__proto__","prototype","constructor"].includes(part));
+}
+function fieldMapValid(format:unknown, value:unknown): boolean {
+  if(!formatValid(format)||!record(value))return false;
+  const entries=Object.entries(value);
+  if(format!=="mapped")return entries.length===0;
+  if(entries.length<1||entries.length>24||JSON.stringify(value).length>4096)return false;
+  const keys=Object.keys(value);
+  return entries.every(([target,source])=>mapPath(target,5)&&
+    !keys.some(other=>other!==target&&(other.startsWith(target+".")||target.startsWith(other+".")))&&
+    (typeof source==="string" ? mapPath(source,8)&&(["event.id","event.type","event.created_at"].includes(source)||source.startsWith("payload.")) :
+      record(source)&&Object.keys(source).length===1&&"const" in source&&
+      (source.const===null||typeof source.const==="boolean"||(typeof source.const==="string"&&source.const.length<=255)||
+      (typeof source.const==="number"&&Number.isFinite(source.const)))));
+}
+async function contractAccess(token:string, projectId:string, destination:string) {
+  const inventory=await read(token,"/control/v2/projects/?environment=production");
+  if(inventory.status!==200)return {error:failure(inventory.status)};
+  const projects=productionProjects(inventory.data);
+  if(!projects)return {error:failure(502)};
+  const project=projects.find(p=>p.id===projectId);
+  if(!project)return {error:failure(404)};
+  const root="/control/v2/projects/"+projectId+"/";
+  const result=await read(token,root+"destinations/"+destination+"/");
+  if(result.status!==200)return {error:failure(result.status)};
+  if(!validDestination(result.data)||result.data.id!==destination)return {error:failure(502)};
+  return {root, path:root+"destinations/"+destination+"/delivery/", canManage:["owner","admin","developer"].includes(String(project.role))};
+}
+function contractMetadata(data:unknown,destination:string) {
+  if(!record(data)||data.endpoint!==destination||!fieldMapValid(data.payload_format,data.field_map)||
+     !["signed","bearer","api_key"].includes(String(data.auth_mode))||typeof data.credential_configured!=="boolean")return null;
+  return {endpoint:data.endpoint,payload_format:data.payload_format,field_map:data.field_map,
+    auth_mode:data.auth_mode,credential_configured:data.credential_configured};
+}
+async function deliveryContractRead(token:string,projectId:string,destination:string) {
+  const access=await contractAccess(token,projectId,destination);
+  if(access.error)return access.error;
+  const data=await read(token,access.path!);
+  if(data.status!==200)return failure(data.status);
+  const contract=contractMetadata(data.data,destination);
+  if(!contract)return failure(502);
+  const [save,preview]=await Promise.all([access.canManage&&supportsMethod(token,access.path!,"POST"),
+    access.canManage?read(token,access.root!+"delivery-preview/"):Promise.resolve({status:403,data:null})]);
+  return reply({contract,canSave:!!save,canPreview:preview.status===200&&record(preview.data)&&preview.data.available===true});
+}
+async function deliveryContractMutation(token:string,body:Row) {
+  const action=body.contract_action, project=body.project_id, destination=body.destination_id;
+  if((action!=="save"&&action!=="preview")||typeof project!=="string"||!uuid.test(project)||typeof destination!=="string"||!uuid.test(destination))return failure(400);
+  const allowed=["contract_action","project_id","destination_id","payload_format","field_map",...(action==="preview"?["event_type","payload"]:[])];
+  if(Object.keys(body).some(k=>!allowed.includes(k))||!fieldMapValid(body.payload_format,body.field_map))
+    return reply({detail:"Choose a valid format and bounded field map."},400);
+  if(action==="preview"&&(!shortString(body.event_type,160)||!("payload" in body)||
+      new TextEncoder().encode(JSON.stringify(body.payload)).length>16384))return failure(400);
+  const gate=await environmentGate(token);
+  if(gate)return gate;
+  const access=await contractAccess(token,project,destination);
+  if(access.error)return access.error;
+  if(!access.canManage)return failure(403);
+  const current=await read(token,access.path!);
+  if(current.status!==200)return failure(current.status);
+  if(!contractMetadata(current.data,destination))return failure(502);
+  const path=action==="save"?access.path!:access.root!+"delivery-preview/";
+  if(action==="preview"){
+    const available=await read(token,path);
+    if(available.status!==200)return failure(available.status);
+    if(!record(available.data)||available.data.available!==true)return failure(409);
+  }
+  if(!await supportsMethod(token,path,"POST"))return failure(405);
+  // Do not send auth_mode or credential: transformation changes must preserve existing receiver auth.
+  const payload={payload_format:body.payload_format,field_map:body.field_map,
+    ...(action==="preview"?{event_type:body.event_type,payload:body.payload}:{})};
+  try{
+    const response=await djangoFetch(path,{method:"POST",signal:AbortSignal.timeout(10000),body:JSON.stringify(payload)},token);
+    if(response.status!==200)return response.status===403?reply({detail:"This operation is unavailable for your current plan or role."},403):failure(response.status);
+    const data:unknown=await response.json();
+    if(action==="save"){
+      const contract=contractMetadata(data,destination);
+      return contract&&contract.payload_format===body.payload_format?reply({contract}):failure(502);
+    }
+    if(!record(data)||typeof data.body!=="string"||typeof data.bytes!=="number"||data.bytes<0||data.bytes>65536||
+      new TextEncoder().encode(data.body).length!==data.bytes||data.payload_format!==body.payload_format)return failure(502);
+    return reply({body:data.body,bytes:data.bytes,payload_format:data.payload_format});
   }catch{return failure(503);}
 }
