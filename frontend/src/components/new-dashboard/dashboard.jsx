@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback, createContext, useContext } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, createContext, useContext } from 'react';
 import {
   Activity,
   Webhook,
@@ -1425,11 +1425,12 @@ export function SearchableLogsSection({
                         HTTP {ev.httpCode}
                       </span>
                       <div className="text-[11px] text-zinc-500 mt-0.5">
-                        {ev.latencyMs}ms • {ev.attempts.length} att
+                        {typeof ev.latencyMs==='number'?ev.latencyMs+'ms':ev.latencyMs} • {live?(ev.attemptCount??'—'):ev.attempts.length} att
                       </div>
                     </td>
                     <td className="py-3 px-4 align-top text-right">
                       <button
+                        disabled={live}
                         onClick={(e) => {
                           e.stopPropagation();
                           if(!live)onReplayEvent(ev.id);
@@ -1461,7 +1462,7 @@ export function SearchableLogsSection({
 // ============================================================================
 // 6. MODULAR EVENT INSPECTOR DRAWER (Target: src/components/delivery-inspector.tsx)
 // ============================================================================
-export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay, onClose }) {
+export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay, onClose, live=false }) {
   useEffect(() => {
     if (!selectedEvent) return;
     const handleKeyDown = (e) => {
@@ -1498,6 +1499,7 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={live}
               onClick={() => onReplay(selectedEvent.id)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
             >
@@ -1518,7 +1520,7 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
               <span className="text-[10px] font-mono uppercase text-zinc-500 block">HMAC Auth</span>
-              <span className="font-mono text-emerald-400 mt-0.5 block">Verified</span>
+              <span className="font-mono text-emerald-400 mt-0.5 block">{live?'—':'Verified'}</span>
             </div>
             <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
               <span className="text-[10px] font-mono uppercase text-zinc-500 block">DNS / TCP / TLS</span>
@@ -1583,14 +1585,14 @@ export function EventInspectorDrawer({ selectedEvent, copiedId, onCopy, onReplay
               <h4 className="font-mono text-[11px] uppercase text-zinc-400">Event JSON Payload</h4>
               <button
                 type="button"
-                onClick={() => onCopy(JSON.stringify(selectedEvent.payload, null, 2), 'pay')}
+                onClick={() => onCopy((selectedEvent.payloadIsRaw?selectedEvent.payload:JSON.stringify(selectedEvent.payload, null, 2)), 'pay')}
                 className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 cursor-pointer"
               >
                 {copiedId === 'pay' ? 'Copied' : 'Copy Payload'}
               </button>
             </div>
             <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto">
-              {JSON.stringify(selectedEvent.payload, null, 2)}
+              {(selectedEvent.payloadIsRaw?selectedEvent.payload:JSON.stringify(selectedEvent.payload, null, 2))}
             </pre>
           </div>
         </div>
@@ -1747,6 +1749,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const rawSources = live ? liveResources.sources : previewSources;
   const connections = live ? liveResources.connections : previewConnections;
   const [liveSecrets,setLiveSecrets]=useState({});
+  const activeScopeRef=useRef(scope);activeScopeRef.current=scope;
   const endpoints = useMemo(()=>live?liveResources.destinations.map(ep=>({...ep,secret:liveSecrets[activeProjectId]?.[ep.id]||''})):previewEndpoints,[live,liveResources.destinations,previewEndpoints,liveSecrets,activeProjectId]);
   const sources = useMemo(() => rawSources.map(src => ({
     ...src, connectedDestinations: new Set(connections.filter(c => c.sourceId === src.id).map(c => c.destinationId)).size,
@@ -1803,7 +1806,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const [testEventType, setTestEventType, clearTestEventType] = useScopedValue(scope, 'project-studio-event-type', 'payment_intent.succeeded');
   const [testSimulateStatus, setTestSimulateStatus, clearTestStatus] = useScopedValue(scope, 'project-studio-status', '200');
   const [testPayloadJson, setTestPayloadJson, clearTestPayload] = useScopedValue(scope, 'project-studio-payload',
-    JSON.stringify(
+    live?'{}':JSON.stringify(
       {
         id: 'pi_3Q9xM9eZvKYlo2C1',
         object: 'payment_intent',
@@ -1819,7 +1822,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   // Interactive Transformation Studio State
   const [transformInputJson, setTransformInputJson, clearTransformInput] = useScopedValue(scope, 'project-transform-input',
-    JSON.stringify(
+    live?'{}':JSON.stringify(
       {
         event: 'invoice.paid',
         data: {
@@ -1834,10 +1837,10 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     )
   );
   const [transformEnvelopeMode, setTransformEnvelopeMode, clearTransformEnvelope] = useScopedValue(scope, 'project-transform-envelope', 'envelope');
-  const [transformTopicRename, setTransformTopicRename, clearTransformTopic] = useScopedValue(scope, 'project-transform-topic', 'billing.invoice.settled');
+  const [transformTopicRename, setTransformTopicRename, clearTransformTopic] = useScopedValue(scope, 'project-transform-topic', live?'':'billing.invoice.settled');
 
   // Interactive Customer Portal Simulator State
-  const [portalSubscribedEvents, setPortalSubscribedEvents, clearPortalSubscriptions] = useScopedValue(scope, 'project-portal-subscriptions', {
+  const [portalSubscribedEvents, setPortalSubscribedEvents, clearPortalSubscriptions] = useScopedValue(scope, 'project-portal-subscriptions', live?{}:{
     'payment.completed': true,
     'payment.failed': true,
     'refund.processed': true,
@@ -1845,13 +1848,14 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     'subscription.cancelled': false,
   });
   const [portalMerchantUrl, setPortalMerchantUrl, clearPortalUrl] = useScopedValue(scope, 'project-portal-url',
-    'https://merchant-app.example.com/webhooks'
+    live?'':'https://merchant-app.example.com/webhooks'
   );
   const [portalTestReceipt,setPortalTestReceipt,clearPortalTestReceipt] = useScopedValue(scope,'project-portal-test-receipt',null);
 
   // Destination Creation (with Optional Auto-Replay defaults) & Secret Reveal
   const [revealedSecrets, setRevealedSecrets] = useState({});
   const [copiedId, setCopiedId] = useState(null);
+  useEffect(()=>{if(live&&activeNav!=='destinations'){setLiveSecrets({});setRevealedSecrets({});}},[live,activeNav]);
   useEffect(() => {
     setSelectedEventId(null);
     setRevealedSecrets({});
@@ -1877,7 +1881,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const [showAddDestModal, setShowAddDestModal] = useState(false);
   const [newDestName, setNewDestName] = useState('');
   const [newDestUrl, setNewDestUrl] = useState('');
-  const [newDestAutoReplayEnabled, setNewDestAutoReplayEnabled] = useState(true);
+  const [newDestAutoReplayEnabled, setNewDestAutoReplayEnabled] = useState(!live);
   const [newDestAutoReplayMode, setNewDestAutoReplayMode] = useState('on-recovery');
   const [newDestAutoReplayMaxAttempts, setNewDestAutoReplayMaxAttempts] = useState(5);
 
@@ -2412,11 +2416,12 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   };
 
   const [liveDestinationBusy,setLiveDestinationBusy]=useState(false);
+  const destinationWriteRef=useRef(false);
   const canDestination=action=>!live||(!liveDestinationBusy&&!liveResources.loading&&liveResources.destinationCapabilities?.[action]===true);
   async function mutateDestination(action,payload){
-    if(!live||liveDestinationBusy||!activeProjectId)throw Error('Operation unavailable.');
-    setLiveDestinationBusy(true);
-    try{const result=await liveRequest('/api/dashboard/live',{method:'POST',body:JSON.stringify({destination_action:action,project_id:activeProjectId,...payload})});liveResources.refresh();return result;}finally{setLiveDestinationBusy(false);}
+    if(!live||destinationWriteRef.current||!activeProjectId)throw Error('Operation unavailable.');
+    destinationWriteRef.current=true;setLiveDestinationBusy(true);
+    try{const result=await liveRequest('/api/dashboard/live',{method:'POST',body:JSON.stringify({destination_action:action,project_id:activeProjectId,...payload})});if(activeScopeRef.current!==scope)throw Error('Project selection changed. The backend accepted the operation.');liveResources.refresh();return result;}finally{destinationWriteRef.current=false;setLiveDestinationBusy(false);}
   }
   const handleToggleEndpoint = async (epId) => {
     const endpoint = endpoints.find(ep => ep.id === epId);
@@ -2449,7 +2454,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   };
 
   const handleRotateEndpointSecret = async (epId) => {
-    if(live){if(!canDestination('rotate'))return;if(!window.confirm('Rotate this signing secret? The previous credential will no longer be valid.'))return;try{const result=await mutateDestination('rotate',{destination_id:epId});if(typeof result?.signing_secret==='string'){setLiveSecrets(prev=>({...prev,[activeProjectId]:{...prev[activeProjectId],[epId]:result.signing_secret}}));setRevealedSecrets(prev=>({...prev,[epId]:true}));}}catch(e){triggerToast('Rotation failed',e.message);}return;}
+    if(live){if(!canDestination('rotate'))return;try{const result=await mutateDestination('rotate',{destination_id:epId});if(typeof result?.signing_secret==='string'){setLiveSecrets(prev=>({...prev,[activeProjectId]:{...prev[activeProjectId],[epId]:result.signing_secret}}));setRevealedSecrets(prev=>({...prev,[epId]:true}));}}catch(e){triggerToast('Rotation failed',e.message);}return;}
     const freshSecret = generatePreviewSigningSecret();
     setEndpoints((prev) =>
       prev.map((ep) => (ep.id === epId ? { ...ep, secret: freshSecret } : ep))
@@ -3540,7 +3545,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                       <div className="flex items-center justify-between text-[11px] font-mono text-zinc-500">
                         <span>24h Accepted: {src.accepted24h.toLocaleString()}</span>
                         <span>Routes: {src.connectedDestinations} destinations</span>
-                        <span className="text-emerald-400">Dedup: {src.deduplication ? 'ON' : 'OFF'}</span>
+                        <span className="text-emerald-400">Dedup: {live&&src.deduplication==null?'—':src.deduplication ? 'ON' : 'OFF'}</span>
                       </div>
                       <div className="flex flex-wrap gap-2 text-xs"><button type="button" disabled={live} onClick={() => setSources(prev => prev.map(item => item.id === src.id ? {...item,status:item.status === 'Active' ? 'Paused' : 'Active'} : item))} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">{src.status === 'Active' ? 'Pause' : 'Resume'}</button><button type="button" disabled={live} aria-label={'Edit source '+src.name} onClick={() => setResourceEdit({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800">Edit</button><button type="button" disabled={live} aria-label={'Delete source '+src.name} onClick={() => setResourceDelete({kind:'source',item:src})} className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-rose-300">Delete</button></div>
                     </div>
@@ -3630,7 +3635,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               <div className="space-y-3">
                 {endpoints.map((ep) => {
                   const isRevealed = !!revealedSecrets[ep.id];
-                  const autoPolicy = (replayAccess.automatic && ep.autoReplay) || {
+                  const autoPolicy = ((live || replayAccess.automatic) && ep.autoReplay) || {
                     enabled: false,
                     mode: 'on-recovery',
                     maxAttempts: 5,
@@ -3726,7 +3731,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                             <button
                               disabled={live&&!ep.secret}
                               onClick={() =>
-                                setRevealedSecrets((prev) => ({ ...prev, [ep.id]: !prev[ep.id] }))
+                                {if(live&&revealedSecrets[ep.id])setLiveSecrets(prev=>{const next={...prev[activeProjectId]};delete next[ep.id];return {...prev,[activeProjectId]:next};});setRevealedSecrets((prev) => ({ ...prev, [ep.id]: !prev[ep.id] }));}
                               }
                               className="p-1 text-zinc-400 hover:text-zinc-200 cursor-pointer"
                               title="Toggle Secret Visibility"
@@ -3754,10 +3759,11 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         <div className="flex items-center gap-2.5">
                           <button
                             type="button"
-                            disabled={!replayAccess.automatic}
+                            disabled={live ? !ep.autoReplayAvailable||!canDestination('edit') : !replayAccess.automatic}
                             onClick={() => {
                               const nextEnabled = !autoPolicy.enabled;
                               handleUpdateEndpointAutoReplay(ep.id, { enabled: nextEnabled });
+                              if(live)return;
                               triggerToast(
                                 nextEnabled ? 'Auto-Replay Enabled' : 'Auto-Replay Disabled',
                                 nextEnabled
@@ -3771,7 +3777,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                                 : 'bg-zinc-900 text-zinc-400 border-zinc-700 hover:text-zinc-200'
                             }`}
                           >
-                            {!replayAccess.automatic ? 'Auto-Replay: Flex / Team' : autoPolicy.enabled ? 'Auto-Replay: Enabled' : 'Auto-Replay: Off (Opt-in)'}
+                            {!(live ? ep.autoReplayAvailable||autoPolicy.enabled : replayAccess.automatic) ? 'Auto-Replay: Flex / Team' : autoPolicy.enabled ? 'Auto-Replay: Enabled' : 'Auto-Replay: Off (Opt-in)'}
                           </button>
                           <span className="text-zinc-400">
                             {autoPolicy.enabled
@@ -3783,7 +3789,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         {autoPolicy.enabled && (
                           <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
                             <select
+                              disabled={live}
                               value={autoPolicy.mode}
+                              
                               onChange={(e) => {
                                 handleUpdateEndpointAutoReplay(ep.id, { mode: e.target.value });
                                 triggerToast(
@@ -3793,11 +3801,13 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                               }}
                               className="bg-[#111113] border border-zinc-800 rounded px-2 py-1 text-zinc-200 cursor-pointer"
                             >
+                              {live&&<option value="">Trigger: —</option>}
                               <option value="on-recovery">Trigger: When Endpoint Recovers</option>
                               <option value="scheduled">Trigger: Scheduled Backoff Sweeps</option>
                             </select>
 
                             <select
+                              disabled={live}
                               value={autoPolicy.maxAttempts}
                               onChange={(e) =>
                                 handleUpdateEndpointAutoReplay(ep.id, {
@@ -3806,6 +3816,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                               }
                               className="bg-[#111113] border border-zinc-800 rounded px-2 py-1 text-zinc-300 cursor-pointer"
                             >
+                              {live&&<option value="">Cap: —</option>}
                               <option value={3}>Cap: 3 replays</option>
                               <option value={5}>Cap: 5 replays</option>
                               <option value={10}>Cap: 10 replays</option>
@@ -3868,7 +3879,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     Live Transformed Output Preview
                   </div>
                   <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto h-[218px]">
-                    {transformedOutputPreview}
+                    {live?'—':transformedOutputPreview}
                   </pre>
                 </div>
               </div>
@@ -4246,16 +4257,16 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Delivery Data Plane</span>
                         <span className="font-mono text-emerald-400">
-                          {workspace.dataPlaneStatus}
+                          {live?'—':workspace.dataPlaneStatus}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Tenant Isolation</span>
-                        <span className="font-mono text-zinc-200">{workspace.tenantIsolation}</span>
+                        <span className="font-mono text-zinc-200">{live?'—':workspace.tenantIsolation}</span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-zinc-400">Default Protection</span>
-                        <span className="font-mono text-indigo-300">Durable Outbox + Optional Auto-Replay</span>
+                        <span className="font-mono text-indigo-300">{live?'—':'Durable Outbox + Optional Auto-Replay'}</span>
                       </div>
                     </div>
                   </div>
@@ -4517,7 +4528,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         Purchase Prepaid Credits of Choice
                       </h3>
                     </div>
-                    <p className="text-zinc-400 mt-1">Local billing preview — no payment is collected.</p>
+                    <p className="text-zinc-400 mt-1">{live?'': 'Local billing preview — no payment is collected.'}</p>
                     <p className="text-zinc-400 mt-1">
                       Select a preset pack or enter any custom credit volume ($2.99 per 25,000 non-expiring credits). Auto-replays on failed deliveries never deduct extra credits.
                     </p>
@@ -4859,6 +4870,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         onCopy={copyToClipboard}
         onReplay={handleReplayEvent}
         onClose={() => setSelectedEventId(null)}
+        live={live}
       />
 
       {/* ===================================================================== */}
@@ -4986,7 +4998,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   </div>
                   <button
                     type="button"
-                    disabled={!replayAccess.automatic}
+                    disabled={live||!replayAccess.automatic}
                     onClick={() => setNewDestAutoReplayEnabled((v) => !v)}
                     className={`px-2.5 py-1 rounded font-mono text-[11px] border cursor-pointer ${
                       newDestAutoReplayEnabled
@@ -4998,7 +5010,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   </button>
                 </div>
 
-                {replayAccess.automatic && newDestAutoReplayEnabled && (
+                {!live && replayAccess.automatic && newDestAutoReplayEnabled && (
                   <div className="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
                     <select
                       value={newDestAutoReplayMode}
@@ -5031,6 +5043,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               </button>
               <button
                 type="submit"
+                disabled={!canDestination('create')}
                 className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
               >
                 Create Destination
