@@ -299,9 +299,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const reportingWindow = page.getByRole("navigation", {
     name: "Reporting window",
   });
-  await reportingWindow.getByRole("link", { name: "30 days" }).click();
+  // Free includes basic analytics, while 30-day analytics requires Team.
+  await expect(reportingWindow.getByRole("link", { name: "30 days" })).toHaveCount(0);
+  await expect(page.getByText("Team includes 30-day analytics.")).toBeVisible();
+  await reportingWindow.getByRole("link", { name: "1 day", exact: true }).click();
   await expect(
-    reportingWindow.getByRole("link", { name: "30 days" }),
+    reportingWindow.getByRole("link", { name: "1 day", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await page.goto(deliveryLogs + "?q=history-outage-fixture&page_size=10");
   await expect(
@@ -605,12 +608,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await unavailable.getByRole("button", { name: "Retry settings" }).click();
   const contract = page.getByRole("region", { name: "Delivery format & authentication" });
   await expect(contract.getByLabel("Payload format")).toHaveValue("envelope");
-  // The existing Django backend does not advertise workspace plan features
-  // and supports legacy mapped payloads; do not assume the newer entitlement.
-  await expect(contract.getByLabel("Payload format").locator('option[value="mapped"]')).toBeEnabled();
-  await contract.getByLabel("Payload format").selectOption("mapped");
-  await contract.getByRole("button", { name: "Use example mapping" }).click();
-  await expect(contract.getByLabel(/Field map \(JSON\)/)).toHaveValue(/event\.id/);
+  // Free retains the signed envelope; transformations require Flex or Team.
+  await expect(contract.getByLabel("Payload format").locator('option[value="mapped"]')).toBeDisabled();
+  await expect(contract.getByLabel("Payload format").locator('option[value="raw"]')).toBeDisabled();
+  await expect(contract.getByText("Flex and Team include original and mapped JSON.")).toBeVisible();
   await contract.getByLabel("Destination authorization").selectOption("bearer");
   await expect(contract.getByLabel("Receiver credential")).toHaveJSProperty("required", true);
   await contract.getByLabel("Destination authorization").selectOption("signed");
