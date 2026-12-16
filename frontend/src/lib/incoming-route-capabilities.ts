@@ -63,7 +63,7 @@ export function routeConditionsMatch(expected: RouteConditions, actual: unknown)
 
 
 export function canonicalGoIngressOrigin(origin?: string): string {
-  return origin?.replace(/\\/+$/, "").replace(/\\/go$/, "") ?? "";
+  return origin?.replace(/\/+$/, "").replace(/\/go$/, "") ?? "";
 }
 
 export function goIngressUrl(origin: string | undefined, sourceId: string | undefined): string {
