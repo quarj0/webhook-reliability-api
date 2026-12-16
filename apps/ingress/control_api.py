@@ -521,7 +521,9 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
                 try:
                     conditions = validate_conditions(serializer.validated_data["conditions"])
                 except ValueError:
-                    raise ValidationError({"conditions": "Invalid typed routing conditions."}) from None
+                    raise ValidationError({
+                        "conditions": "Invalid typed routing conditions.",
+                    }) from None
                 pattern = route.effective_event_pattern
                 if route.match_path or route.match_value or (
                     source.provider == "shopify" and pattern not in ("*", "shopify.event")
