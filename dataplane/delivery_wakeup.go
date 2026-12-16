@@ -19,7 +19,7 @@ type deliveryObservation struct {
 }
 
 func deliveryNotificationsEnabled() bool {
-	return os.Getenv("HOOKSTRIDE_GO_DELIVERY_WAKEUP") == "1"
+	return os.Getenv("HOOKSTRIDE_GO_DELIVERY_WAKEUP") != "0"
 }
 
 func configuredDeliveryParallelism() (int, error) {
