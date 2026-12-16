@@ -48,6 +48,8 @@ import {
 import { hookstrideApi } from './preview-client';
 import { ApiKeysSection } from './api-keys-section';
 import { ConnectionsSection } from './connections-section';
+import { RoutingPreview } from './routing-preview';
+import { canReplay, recoverPreviewEvents, replayEntitlements } from './replay-policy';
 
 // ============================================================================
 // 2. SEED DATA & PLAN ENTITLEMENT CONSTANTS
@@ -469,7 +471,7 @@ const PLAN_TIERS = [
       '50,000 monthly accepted events',
       '7-day searchable event history',
       '1 project & up to 3 destinations',
-      'Optional auto-replay & manual replay',
+      'Manual replay',
     ],
   },
   {
@@ -2027,10 +2029,17 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     [envScopedEvents]
   );
 
-  const autoReplayEnabledCount = useMemo(
-    () => endpoints.filter((ep) => ep.autoReplay?.enabled).length,
-    [endpoints]
-  );
+  const replayAccess = replayEntitlements(currentPlanId);
+  const autoReplayEnabledCount = replayAccess.automatic ? endpoints.filter(ep => ep.autoReplay?.enabled).length : 0;
+  // The preview has no network receiver. Recovery is simulated only after an
+  // explicit recovery action or a scheduled sweep against an active endpoint.
+  useEffect(() => {
+    if (!isSandboxEnv || !hasProjects || accountDeletedScreen || !replayAccess.automatic) return;
+    const timer = setInterval(() => {
+      setEvents(previous => recoverPreviewEvents(previous, endpoints, 'scheduled', Date.now()));
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [isSandboxEnv, hasProjects, accountDeletedScreen, replayAccess.automatic, endpoints, setEvents]);
 
   // Filtered, Sorted & Paginated Inbound Sources
   const filteredSources = useMemo(() => {
@@ -2287,6 +2296,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       payload: parsedPayload,
     };
 
+    if (httpCode >= 500) setEndpoints(prev => prev.map(ep => ep.id === dest.id ? { ...ep, status: 'Degraded', circuitState: 'Open' } : ep));
     setEvents((prev) => [dispatched, ...prev]);
     setSelectedEventId(isSandboxEnv ? newId.replace('evt_01', 'evt_test_') : newId);
     triggerToast(
@@ -2295,75 +2305,29 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     );
   };
 
-  const handleReplayEvent = async (eventId) => {
-    if (!isSandboxEnv && activeProject) {
-      try {
-        await hookstrideApi.replayEvent(activeProject.id, eventId);
-      } catch (err) {
-        triggerToast('Production API Replay', `No live backend connected; this replay is a local simulation.`);
-      }
-    }
-    setEvents((prev) =>
-      prev.map((ev) => {
-        if (ev.id !== eventId && ev.id.replace('evt_01', 'evt_test_') !== eventId) {
-          return ev;
-        }
-        const nextAttempt = ev.attempts.length + 1;
-        return {
-          ...ev,
-          status: 'Delivered',
-          httpCode: 200,
-          latencyMs: 94,
-          relativeTime: 'just now',
-          attempts: [
-            ...ev.attempts,
-            {
-              attempt: nextAttempt,
-              timestamp: new Date().toTimeString().split(' ')[0],
-              status: 200,
-              durationMs: 94,
-              note: 'Manual Replay — 200 OK acknowledged by receiver',
-            },
-          ],
-        };
-      })
-    );
-    triggerToast(
-      isSandboxEnv ? 'Testing Sandbox Replay' : 'Event Replayed',
-      `Dispatched replay for ${eventId} and recorded 200 OK.`
-    );
+  const handleReplayEvent = (eventId) => {
+    if (!isSandboxEnv) { triggerToast('Delivery unavailable', 'No live delivery service is connected.'); return; }
+    const event = events.find(ev => ev.id === eventId || ev.id.replace('evt_01', 'evt_test_') === eventId);
+    if (!event || !canReplay(event, endpoints)) { triggerToast('Replay unavailable', 'The destination must be active and healthy.'); return; }
+    setEvents(prev => recoverPreviewEvents(prev, endpoints, 'manual', Date.now(), event.id));
+    triggerToast('Replay simulated', 'Recorded a simulated delivery attempt.');
   };
 
   const handleBulkReplay = () => {
-    const count = dlqEvents.length;
-    if (count === 0) return;
-    setEvents((prev) =>
-      prev.map((ev) =>
-        ev.status === 'Failed / DLQ' || ev.status === 'Retrying'
-          ? {
-              ...ev,
-              status: 'Delivered',
-              httpCode: 200,
-              latencyMs: 105,
-              relativeTime: 'just now',
-              attempts: [
-                ...ev.attempts,
-                {
-                  attempt: ev.attempts.length + 1,
-                  timestamp: new Date().toTimeString().split(' ')[0],
-                  status: 200,
-                  durationMs: 105,
-                  note: 'Bulk Recovery Replay — 200 OK',
-                },
-              ],
-            }
-          : ev
-      )
-    );
-    triggerToast(
-      'Bulk Replay Dispatched',
-      `Queued ${count} eligible recovery events for immediate delivery.`
-    );
+    if (!replayAccess.bulk) { triggerToast('Upgrade required', 'Bulk replay is available on Flex and Team.'); return; }
+    if (!isSandboxEnv) { triggerToast('Delivery unavailable', 'No live delivery service is connected.'); return; }
+    setEvents(prev => recoverPreviewEvents(prev, endpoints, 'bulk', Date.now()));
+    triggerToast('Bulk replay simulated', 'Eligible events were replayed to healthy destinations.');
+  };
+
+  const handleSimulateRecovery = epId => {
+    if (!isSandboxEnv) return;
+    const recovered = endpoints.map(ep => ep.id === epId ? { ...ep, status: 'Active', circuitState: 'Closed' } : ep);
+    setEndpoints(recovered);
+    if (replayAccess.automatic) {
+      setEvents(prev => recoverPreviewEvents(prev, recovered, 'on-recovery', Date.now(), epId));
+    }
+    triggerToast('Recovery simulated', 'Endpoint is healthy. Eligible auto-replay events have been processed.');
   };
 
   const handleToggleEndpoint = (epId) => {
@@ -2375,6 +2339,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   };
 
   const handleUpdateEndpointAutoReplay = (epId, patch) => {
+    if (!replayAccess.automatic) { triggerToast('Upgrade required', 'Automatic replay is available on Flex and Team.'); return; }
     setEndpoints((prev) =>
       prev.map((ep) => {
         if (ep.id !== epId) return ep;
@@ -2427,7 +2392,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       lastDelivery: 'Never',
       subscribedTypes: ['*'],
       autoReplay: {
-        enabled: newDestAutoReplayEnabled,
+        enabled: replayAccess.automatic && newDestAutoReplayEnabled,
         mode: newDestAutoReplayMode,
         maxAttempts: Number(newDestAutoReplayMaxAttempts) || 5,
         windowHours: 24,
@@ -3012,7 +2977,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   <button
                     type="button"
                     onClick={handleBulkReplay}
-                    disabled={dlqEvents.length === 0}
+                    disabled={dlqEvents.length === 0 || !replayAccess.bulk || !isSandboxEnv}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
@@ -3035,7 +3000,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   <tbody className="divide-y divide-zinc-800/70 text-xs">
                     {dlqEvents.map((ev) => {
                       const ep = endpoints.find((d) => d.id === ev.destinationId);
-                      const isAuto = !!ep?.autoReplay?.enabled;
+                      const isAuto = replayAccess.automatic && !!ep?.autoReplay?.enabled;
                       return (
                         <tr
                           key={ev.id}
@@ -3536,7 +3501,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
               <div className="space-y-3">
                 {endpoints.map((ep) => {
                   const isRevealed = !!revealedSecrets[ep.id];
-                  const autoPolicy = ep.autoReplay || {
+                  const autoPolicy = (replayAccess.automatic && ep.autoReplay) || {
                     enabled: false,
                     mode: 'on-recovery',
                     maxAttempts: 5,
@@ -3592,6 +3557,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         </div>
                       </div>
 
+                      {isSandboxEnv && ep.status !== 'Paused' && (ep.status !== 'Active' || ep.circuitState !== 'Closed') && (
+                        <button type="button" className="text-xs text-indigo-300 hover:text-indigo-100" onClick={() => handleSimulateRecovery(ep.id)}>Simulate Endpoint Recovery</button>
+                      )}
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 text-xs">
                         <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
                           <span className="text-[10px] font-mono uppercase text-zinc-500 block">
@@ -3656,6 +3624,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         <div className="flex items-center gap-2.5">
                           <button
                             type="button"
+                            disabled={!replayAccess.automatic}
                             onClick={() => {
                               const nextEnabled = !autoPolicy.enabled;
                               handleUpdateEndpointAutoReplay(ep.id, { enabled: nextEnabled });
@@ -3672,7 +3641,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                                 : 'bg-zinc-900 text-zinc-400 border-zinc-700 hover:text-zinc-200'
                             }`}
                           >
-                            {autoPolicy.enabled ? 'Auto-Replay: Enabled' : 'Auto-Replay: Off (Opt-in)'}
+                            {!replayAccess.automatic ? 'Auto-Replay: Flex / Team' : autoPolicy.enabled ? 'Auto-Replay: Enabled' : 'Auto-Replay: Off (Opt-in)'}
                           </button>
                           <span className="text-zinc-400">
                             {autoPolicy.enabled
@@ -3724,15 +3693,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
           {/* 7. ROUTING & INTERACTIVE TRANSFORMATION STUDIO */}
           {!showNoProjectEmptyState && activeNav === 'routing' && (
             <div className="space-y-4">
-              <FeaturePendingNotice
-                title="Advanced Conditional Routing & Bounded JSON Transformations"
-                endpointContract="POST /api/control/projects/{projectId}/route-transforms"
-                description="Test your declarative JSON mappings and envelope transformations interactively below. Saving rules will bind automatically once the backend route is merged."
-                onProbeEndpoint={() =>
-                  handleProbeEndpointReadiness('/api/control/projects/{projectId}/route-transforms')
-                }
-                probing={probingRoute}
-              />
+              <RoutingPreview key={scope} sources={sources} destinations={endpoints} connections={connections} />
 
               <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-wrap items-center gap-3 text-xs">
                 <div>
@@ -4922,6 +4883,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                   </div>
                   <button
                     type="button"
+                    disabled={!replayAccess.automatic}
                     onClick={() => setNewDestAutoReplayEnabled((v) => !v)}
                     className={`px-2.5 py-1 rounded font-mono text-[11px] border cursor-pointer ${
                       newDestAutoReplayEnabled
@@ -4929,11 +4891,11 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         : 'bg-zinc-900 text-zinc-400 border-zinc-700'
                     }`}
                   >
-                    {newDestAutoReplayEnabled ? 'Enabled' : 'Off'}
+                    {!replayAccess.automatic ? 'Flex / Team' : newDestAutoReplayEnabled ? 'Enabled' : 'Off'}
                   </button>
                 </div>
 
-                {newDestAutoReplayEnabled && (
+                {replayAccess.automatic && newDestAutoReplayEnabled && (
                   <div className="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
                     <select
                       value={newDestAutoReplayMode}

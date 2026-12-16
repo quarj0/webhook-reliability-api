@@ -217,3 +217,14 @@ test('project configuration stays isolated across projects and environments afte
   await navigate(page,'Customer Portal');
   await expect(page.getByLabel('Merchant Receiving URL')).toHaveValue('https://checkout.example.invalid/webhook');
 });
+
+test('routing evaluates persisted connection filters without dispatch', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Routing & Transforms');
+  await page.getByLabel('Routing source',{exact:true}).selectOption('src_stripe_primary');
+  await page.getByLabel('Routing event type',{exact:true}).fill('payment_intent.succeeded');
+  await expect(page.getByText('Primary Order Fulfillment',{exact:true})).toBeVisible();
+  await page.getByLabel('Routing event type',{exact:true}).fill('nonmatching.event');
+  await expect(page.getByText('No matching routes.',{exact:true})).toBeVisible();
+});
