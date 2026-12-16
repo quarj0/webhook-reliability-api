@@ -16,10 +16,13 @@ from production_candidate_admission import GO_IMAGES, IMAGE
 ROLES = ("worker", "delivery-recovery", "beat")
 STOP_ORDER = tuple(reversed(ROLES))
 # Version 2 applies to an already commissioned fleet, not the initial ownership handoff.
-# Dependencies start before their consumers; shutdown runs in reverse.
-RUNTIME_ROLES = ("go-database-gateway", "go-egress-proxy", "go-api",
-                 "go-destination-probe", "go-worker", *ROLES)
-RUNTIME_FIELDS = {"schema_version", "images"}
+# Ordinary releases keep fixed-address infrastructure running. API replicas are
+# prepared alongside the serving generation; only singleton consumers drain.
+INGRESS_ROLES = ("go-api", "go-destination-probe")
+SINGLETON_ROLES = ("go-worker", *ROLES)
+RUNTIME_ROLES = (*INGRESS_ROLES, *SINGLETON_ROLES)
+RETAINED_ROLES = ("go-database-gateway", "go-egress-proxy")
+RUNTIME_FIELDS = {"schema_version", "images", "retained"}
 SHA = re.compile(r"[a-f0-9]{40}")
 CONTAINER = re.compile(r"[a-f0-9]{64}")
 MAX_BYTES = 8192
@@ -79,6 +82,11 @@ def validate(plan):
                 "Incomplete service set")
         ids.extend(group.values())
     ids.append(plan["gateway"])
+    if plan_roles(plan) == RUNTIME_ROLES:
+        retained = plan["retained"]
+        require(isinstance(retained, dict) and set(retained) == set(RETAINED_ROLES),
+                "Missing stable infrastructure identities")
+        ids.extend(retained.values())
     require(
         all(isinstance(i, str) and CONTAINER.fullmatch(i) for i in ids)
         and len(set(ids)) == len(ids), "Ambiguous container identities",
@@ -162,11 +170,21 @@ def _restore(host, journal, plan):
     # Adapter methods MUST be idempotent and check exact identity and state.
     # Never force-kill a worker, touch a third container or discard its queue.
     host.validate_recovery(plan)
-    host.restore_route(plan)
-    for role in reversed(plan_roles(plan)):
-        host.ensure_stopped(role, plan["new"][role])
-    for role in plan_roles(plan):
-        host.ensure_running(role, plan["old"][role], plan["new"][role])
+    if plan_roles(plan) == RUNTIME_ROLES:
+        require(host.verify_retained(plan) is True, "Stable infrastructure changed")
+        require(host.verify_previous_ingress(plan) is True, "Previous ingress is unavailable")
+        host.restore_route(plan)
+        for role in reversed(SINGLETON_ROLES):
+            host.ensure_stopped(role, plan["new"][role])
+        for role in SINGLETON_ROLES:
+            host.ensure_running(role, plan["old"][role], plan["new"][role])
+        host.discard_candidate_ingress(plan)
+    else:
+        host.restore_route(plan)
+        for role in reversed(ROLES):
+            host.ensure_stopped(role, plan["new"][role])
+        for role in ROLES:
+            host.ensure_running(role, plan["old"][role], plan["new"][role])
     require(host.verify_restored(plan) is True, "Rollback verification failed")
     journal.finish(plan, "rolled-back")
 
@@ -197,11 +215,23 @@ def apply(host, journal, plan, *, approved_revision):
         require(host.validate_prepared(plan) is True, "Full-stack preflight refused")
         journal.begin(plan)
         try:
-            for role in reversed(plan_roles(plan)):
+            if plan_roles(plan) == RUNTIME_ROLES:
+                require(host.verify_retained(plan) is True, "Stable infrastructure changed")
+                require(host.verify_previous_ingress(plan) is True, "Previous ingress unavailable")
+                host.start_candidate_ingress(plan)
+                require(host.verify_candidate_ingress(plan) is True, "Candidate ingress not ready")
+                require(host.verify_previous_ingress(plan) is True, "Previous ingress unavailable")
+                roles = SINGLETON_ROLES
+            else:
+                roles = ROLES
+            for role in reversed(roles):
                 host.ensure_stopped(role, plan["old"][role])
-            for role in plan_roles(plan):
+            for role in roles:
                 host.ensure_running(role, plan["new"][role], plan["old"][role])
             require(host.verify_new_services(plan) is True, "New service health failed")
+            if plan_roles(plan) == RUNTIME_ROLES:
+                require(host.verify_retained(plan) is True, "Stable infrastructure changed")
+                require(host.verify_candidate_ingress(plan) is True, "Candidate ingress not ready")
             host.switch_route(plan)
             require(host.verify_release(plan) is True, "Release verification failed")
         except Exception:
