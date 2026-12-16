@@ -129,3 +129,31 @@ class CoordinatorTests(unittest.TestCase):
         self.files(file("config/urls.py"), file("scripts/ops/production_route_transaction.py"))
         self.assertEqual(self.run_release(), "eligible-for-private-staging")
         self.host.reconcile.assert_called_once_with(apply=False)
+
+
+    def test_same_controller_accepts_two_successive_releases_without_reconfiguration(self):
+        final = "f" * 40
+        current = dict(ACTIVE)
+        self.host.active.side_effect = lambda: dict(current)
+
+        def switch(active, candidate, slot):
+            self.assertEqual(active, current)
+            current.update(revision=candidate["revision"], slot=slot)
+
+        self.host.switch.side_effect = switch
+        for revision in (NEW, final):
+            before = current["revision"]
+            self.discover.return_value = dict(CANDIDATE, revision=revision)
+            self.github.metadata.side_effect = [
+                {
+                    "status": "ahead", "behind_by": 0,
+                    "base_commit": {"sha": before}, "merge_base_commit": {"sha": before},
+                    "files": [file("config/urls.py")],
+                },
+                {"ref": "refs/heads/main", "object": {"type": "commit", "sha": revision}},
+            ]
+            result = run_once(self.host, self.github, self.discover, apply=True)
+            self.assertEqual(result, ("switched", revision))
+        self.assertEqual(current["revision"], final)
+        self.assertEqual(self.host.switch.call_count, 2)
+        self.assertEqual(self.host.lock.call_count, 2)
