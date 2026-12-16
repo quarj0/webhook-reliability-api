@@ -1,6 +1,5 @@
 import type { IncomingBinding, IncomingRoute, IncomingSource } from "@/lib/console-entities";
 import type { Destination } from "@/lib/types";
-import { goIngressUrl } from "@/lib/incoming-route-capabilities";
 
 export const inventoryUuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -46,7 +45,8 @@ export function inventoryWebhookUrl(source: IncomingSource): string | null {
     const origin = new URL(source.ingest_origin);
     if (origin.protocol !== "https:" || origin.username || origin.password || origin.search || origin.hash ||
       !["/", "/go", "/go/"].includes(origin.pathname)) return null;
-    return goIngressUrl(source.ingest_origin, source.id) || null;
+    const base = source.ingest_origin.replace(/\\/+$/, "").replace(/\\/go$/, "");
+    return base ? `${base}/ingest/v2/${source.id}/` : null;
   } catch {
     return null;
   }
