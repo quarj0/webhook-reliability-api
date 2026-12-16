@@ -51,7 +51,6 @@ class Command(BaseCommand):
                 with target.transaction(), target.cursor() as cursor:
                     cursor.execute("SET TRANSACTION READ ONLY")
                     cursor.execute("SET LOCAL statement_timeout = '5s'")
-                    _require_guards(cursor, roles["worker_login"])
                     cursor.execute(
                         """SELECT count(*) = 3 FROM pg_roles
                            WHERE rolname::text = ANY(%s::text[]) AND rolcanlogin
@@ -63,11 +62,17 @@ class Command(BaseCommand):
                         (list(roles.values()),),
                     )
                     if not cursor.fetchone()[0]:
-                        raise GoEscrowConflict("Distinct unprivileged fleet logins are required.")
+                        raise GoEscrowConflict(
+                            "Configured fleet login names must match three existing, distinct "
+                            "unprivileged PostgreSQL roles."
+                        )
+                    _require_guards(cursor, roles["worker_login"])
             except GoEscrowConflict as exc:
                 raise CommandError(str(exc)) from None
-            except psycopg.Error:
-                raise CommandError("Fleet database preflight failed.") from None
+            except psycopg.Error as exc:
+                raise CommandError(
+                    f"Fleet database preflight failed (SQLSTATE {exc.sqlstate or 'unknown'})."
+                ) from None
             if options["check"]:
                 self.stdout.write("Fleet target identity, roles and database guards verified.")
                 return

@@ -56,9 +56,10 @@ def test_apply_rejects_wrong_target_even_without_workspaces(preflight):
 
 
 def test_apply_rejects_unprivileged_role_check_failure(preflight):
-    _, _, commission, account, cursor = preflight
+    _, guards, commission, account, cursor = preflight
     cursor.fetchone.return_value = (False,)
-    with pytest.raises(CommandError, match="unprivileged fleet logins"):
+    with pytest.raises(CommandError, match="existing, distinct unprivileged PostgreSQL roles"):
         Command().handle(check=False, apply=True, expected_target_id=TARGET)
+    guards.assert_not_called()
     account.objects.filter.assert_not_called()
     commission.assert_not_called()

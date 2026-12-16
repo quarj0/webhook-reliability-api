@@ -64,11 +64,11 @@ retired_pins = {
     "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID",
     "HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS",
     "HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID",
-    "HOOKSTRIDE_GO_INBOUND_CONFIG_FILE",
 }
 for service in (api, sync, worker):
     assert all(service["environment"].get(name) == "" for name in retired_pins)
 retired_flags = {
+    "HOOKSTRIDE_GO_INBOUND_CONFIG_FILE",
     "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED",
     "HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED",
     "HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED",

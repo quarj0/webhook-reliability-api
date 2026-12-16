@@ -310,6 +310,19 @@ are on by default and retain polling fallback. Customer-level alert preferences
 and plan permissions remain authoritative. Do not claim fleet readiness based on
 an HTTP health response alone; verify a fresh project and real delivery first.
 
+For the staging bootstrap renderer, the configured role names must match the roles actually created:
+
+```env
+HOOKSTRIDE_GO_FLEET_WORKER_LOGIN=hookstride_go_fleet_worker
+HOOKSTRIDE_GO_FLEET_LEGACY_LOGIN=hookstride_go_fleet_legacy
+HOOKSTRIDE_GO_FLEET_PUBLISHER_LOGIN=hookstride_go_fleet_publisher
+```
+
+The worker database URL must use the same worker login. Delete obsolete Coolify
+advanced-routing, commercial-entitlement and inbound-config-file variables;
+these are no longer supplied by the staging manifests. Keep the explicit public
+inbound security gate. Never create alternate roles to compensate for a typo.
+
 Before running the recurring fleet commissioning process against a new target,
 run the read-only preflight inside the config-sync container:
 
