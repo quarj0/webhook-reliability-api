@@ -59,9 +59,15 @@ test('signed-in dashboard uses real inventory without writing Production data to
   expect(writes).toEqual([{project_id:projectId,confirmation_name:'Backend Project'},{project_id:projectId,confirmation_name:'Backend Project'}]);
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Backend Project',exact:true})).toHaveCount(0);
-  await page.locator('aside').getByRole('button',{name:'Account Settings',exact:true}).click();
+  await page.locator('nav').getByRole('button',{name:/^Account Settings/}).click();
   await expect(page.getByText('Email changes require your authenticated account service.')).toBeVisible();
-  await expect(page.getByRole('button',{name:'Send Verification',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Send Verification',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Delete Account',exact:true})).toBeDisabled();
+  await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Fixture User');
+  await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
+  await page.locator('aside').getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Send Verification',exact:true})).toBeDisabled();
+  await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Fixture User');
   await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
 });
 
@@ -98,9 +104,16 @@ test('live standard key lifecycle uses backend responses and never stores the se
   });
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
+  await expect(page.getByRole('heading',{name:'Authentication & MFA'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Delivery Network Hardening'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'—',exact:true})).toHaveCount(3);
+  await expect(page.getByRole('button',{name:'—',exact:true}).first()).toBeDisabled();
   await page.getByRole('button',{name:'Create API Key',exact:true}).click();
   await page.getByLabel('Key Name').fill('Fixture key');
-  await expect(page.getByText('This key has standard project permissions.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('dialog',{name:'Create Scoped API Key'})).toBeVisible();
+  await page.getByRole('button',{name:/Permissions \(Scopes\) Standard project permissions/}).click();
+  await expect(page.getByRole('group',{name:'Available permissions'}).getByRole('checkbox').first()).toBeDisabled();
+  await page.getByRole('button',{name:'Done',exact:true}).click();
   await page.getByRole('button',{name:'Generate Secret Key'}).click();
   await expect(page.getByRole('alert').filter({hasText:'Backend request failed.'})).toBeVisible();
   await expect(page.getByTestId('one-time-api-key')).toHaveCount(0);
@@ -167,29 +180,27 @@ test('live destination controls persist only accepted backend changes and displa
   await page.getByRole('button',{name:'Register Destination',exact:true}).click();
   const dialog=page.getByRole('dialog');
   await dialog.getByLabel('Destination Name').fill('Live Receiver');
-  await dialog.getByLabel('Receiver URL').fill('https://receiver.example.invalid/webhook');
-  await dialog.getByRole('button',{name:'Register Destination',exact:true}).click();
+  await dialog.getByLabel('HTTPS Receiver URL').fill('https://receiver.example.invalid/webhook');
+  await dialog.getByRole('button',{name:'Create Destination',exact:true}).click();
   await expect(page.getByTestId('one-time-destination-secret')).toHaveText(secret);
-  await page.getByRole('button',{name:'Dismiss signing secret'}).click();
+  await page.getByTitle('Toggle Secret Visibility').click();
   await expect(page.getByRole('heading',{name:'Live Receiver',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Pause',exact:true}).click();
   await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'Resume',exact:true}).click();
   await expect(page.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
-  await page.getByRole('button',{name:'Auto-Replay: Off',exact:true}).click();
+  await page.getByRole('button',{name:'Auto-Replay: Off (Opt-in)',exact:true}).click();
   await expect(page.getByRole('button',{name:'Auto-Replay: Enabled',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'Edit destination Live Receiver'}).click();
-  await dialog.getByLabel('Destination Name').fill('Renamed Receiver');
-  await dialog.getByRole('button',{name:'Save Destination'}).click();
+  await dialog.getByLabel('Display name').fill('Renamed Receiver');
+  await dialog.getByRole('button',{name:'Save Changes'}).click();
   await expect(page.getByRole('heading',{name:'Renamed Receiver',exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Rotate Signing Secret',exact:true}).click();
-  await dialog.getByRole('button',{name:'Confirm Rotation'}).click();
+  await page.getByTitle('Rotate Signing Secret').click();
   await expect(page.getByTestId('one-time-destination-secret')).toHaveText(rotated);
-  await page.getByRole('button',{name:'Dismiss signing secret'}).click();
+  await page.getByTitle('Toggle Secret Visibility').click();
   await page.getByRole('button',{name:'Delete destination Renamed Receiver'}).click();
-  await dialog.getByLabel('Confirm destination name').fill('Renamed Receiver');
   await dialog.getByRole('button',{name:'Confirm Deletion'}).click();
-  await expect(dialog.getByRole('alert')).toContainText('Pause it instead');
+  await expect(page.getByText('Pause it instead to preserve history.',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Renamed Receiver',exact:true})).toBeVisible();
   protectedDelete=false;
   await dialog.getByRole('button',{name:'Confirm Deletion'}).click();
@@ -201,160 +212,15 @@ test('live destination controls persist only accepted backend changes and displa
   expect(stored).not.toContain(rotated);
 });
 
-test('live inbound source and routing use authoritative inventory and one-time custom secrets',async({page,context})=>{
-  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
-  const sourceId='66666666-6666-6666-6666-666666666666';
-  const destinationId='77777777-7777-7777-7777-777777777777';
-  const routeId='88888888-8888-8888-8888-888888888888';
-  const secret='fixture-source-signing-secret-not-real';
-  let sources:Record<string,unknown>[]=[];
-  let routes:Record<string,unknown>[]=[];
-  let failRoute=true;
-  const writes:Record<string,unknown>[]=[];
-  await page.route('**/api/dashboard/live**',async route=>{
-    const req=route.request(),url=new URL(req.url());
-    if(req.method()==='POST'){
-      const body=req.postDataJSON();writes.push(body);
-      if(body.ingress_action==='create_source'){
-        sources=[{id:sourceId,name:body.name,provider:'custom',routing:'rules',is_active:true,advanced_conditions:true,ingest_url:'https://api.example.invalid/ingest/v2/'+sourceId+'/'}];
-        return route.fulfill({status:201,json:{source:sources[0],signing_secret:secret}});
-      }
-      if(body.ingress_action==='create_route'||body.ingress_action==='create_condition_route'){
-        if(failRoute)return route.fulfill({status:409,json:{detail:'Backend request failed.'}});
-        routes=[...routes,{id:routeId,source:sourceId,endpoint:destinationId,event_pattern:body.event_pattern,is_active:true,conditions:body.conditions??{}}];
-        return route.fulfill({status:201,json:{id:routeId}});
-      }
-      return route.fulfill({status:400,json:{detail:'Unsupported operation'}});
-    }
-    if(['sources','routing'].includes(url.searchParams.get('section')??''))return route.fulfill({json:{
-      sources,routes,destinations:[{id:destinationId,name:'Receiver',is_active:true,url:'https://receiver.example.invalid'}],
-      destinationPage:1,hasNext:false,hasPrevious:false,shopifyAvailable:false,
-      capabilities:{createSource:true,createRoute:true,createConditions:true,updateSecret:true}}});
-    if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
-  });
-  await page.goto('/dashboard');
-  await page.locator('nav').getByRole('button',{name:/Inbound Sources/}).click();
-  await page.getByRole('button',{name:'New Source',exact:true}).click();
-  const dialog=page.getByRole('dialog');
-  await dialog.getByLabel('Source Name').fill('Custom Source');
-  await expect(dialog.locator('option[value="shopify"][disabled]')).toHaveCount(1);
-  await expect(dialog.locator('option[value="resend"]')).toHaveCount(0);
-  await dialog.getByRole('button',{name:'Create Source'}).click();
-  await expect(page.getByTestId('one-time-source-secret')).toHaveText(secret);
-  await page.getByRole('button',{name:'Dismiss source secret'}).click();
-  await expect(page.getByRole('heading',{name:'Custom Source',exact:true})).toBeVisible();
-  await page.locator('nav').getByRole('button',{name:/Routing & Transforms/}).click();
-  await page.getByRole('button',{name:'Add Conditional Route'}).click();
-  await dialog.getByLabel('Destination',{exact:true}).selectOption(destinationId);
-  await dialog.getByLabel('Event Filter').fill('payment.*');
-  await dialog.getByRole('button',{name:'Save Connection'}).click();
-  await expect(dialog.getByRole('alert')).toContainText('Backend request failed.');
-  await expect(page.getByText('No connections configured.')).toBeVisible();
-  failRoute=false;
-  await dialog.getByRole('button',{name:'Save Connection'}).click();
-  await expect(page.getByRole('cell',{name:'payment.*',exact:true})).toBeVisible();
-  expect(writes.map(w=>w.ingress_action)).toEqual(['create_source','create_condition_route','create_condition_route']);
-  expect(writes.every(w=>w.project_id===projectId)).toBe(true);
-  expect(writes[0]).not.toHaveProperty('signing_secret');
-  expect(writes[2].conditions).toEqual({mode:'all',rules:[{path:'data.currency',op:'eq',value:'USD'}]});
-  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(secret);
-});
-
-test('delivery contract uses backend preview and saves payload format without changing receiver auth',async({page,context})=>{
-  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
-  const destinationId='55555555-5555-5555-5555-555555555555';
-  let contract={endpoint:destinationId,payload_format:'envelope',field_map:{},field_map_json:'{}',auth_mode:'bearer',credential_configured:true};
-  let rejectSave=true;
-  const writes:Record<string,unknown>[]=[];
-  await page.route('**/api/dashboard/live**',async route=>{
-    const req=route.request(),url=new URL(req.url());
-    if(req.method()==='POST'){
-      const body=req.postDataJSON();writes.push(body);
-      if(body.contract_action==='preview')return route.fulfill({json:{body:'{"order_id":"sample-123"}',bytes:25,payload_format:'mapped'}});
-      if(rejectSave)return route.fulfill({status:403,json:{detail:'This operation is unavailable for your current plan or role.'}});
-      contract={...contract,payload_format:body.payload_format,field_map:JSON.parse(body.field_map_json),field_map_json:body.field_map_json};
-      return route.fulfill({json:{contract}});
-    }
-    if(url.searchParams.get('section')==='delivery-contract')return route.fulfill({json:{contract,canSave:true,canPreview:true}});
-    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:[{id:destinationId,name:'Receiver',url:'https://receiver.example.invalid',is_active:true,auto_replay_available:false,auto_replay_enabled:false}],count:1,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true}}});
-    if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
-  });
-  await page.goto('/dashboard');
-  await page.locator('nav').getByRole('button',{name:/Destinations/}).click();
-  await page.getByRole('button',{name:'Configure delivery for Receiver'}).click();
-  const dialog=page.getByRole('dialog',{name:'Delivery Format'});
-  await dialog.getByLabel('Payload Format').selectOption('mapped');
-  await dialog.getByLabel('Field Map JSON').fill('{"order_id":{"const":9007199254740993}}');
-  await dialog.getByLabel('Sample Payload').fill('{"order":{"id":9007199254740993}}');
-  await dialog.getByRole('button',{name:'Preview Payload'}).click();
-  await expect(dialog.getByTestId('delivery-preview')).toHaveText('{"order_id":"sample-123"}');
-  await dialog.getByRole('button',{name:'Save Delivery Format'}).click();
-  await expect(dialog.getByRole('alert')).toContainText('unavailable for your current plan');
-  expect(contract.payload_format).toBe('envelope');
-  rejectSave=false;
-  await dialog.getByRole('button',{name:'Save Delivery Format'}).click();
-  await expect(dialog.getByText('Delivery format saved.')).toBeVisible();
-  expect(contract.payload_format).toBe('mapped');
-  expect(contract.auth_mode).toBe('bearer');
-  expect(writes.map(w=>w.contract_action)).toEqual(['preview','save','save']);
-  expect(writes[0].payload_json).toContain('9007199254740993');
-  expect(writes[2].field_map_json).toContain('9007199254740993');
-  expect(writes.every(w=>!('auth_mode' in w)&&!('credential' in w)&&w.project_id===projectId&&w.destination_id===destinationId)).toBe(true);
-  await dialog.getByRole('button',{name:'Close',exact:true}).click();
-  await page.getByRole('button',{name:'Configure delivery for Receiver'}).click();
-  await expect(dialog.getByLabel('Payload Format')).toHaveValue('mapped');
-});
-
-test('delivery inspector filters and paginates authoritative history and inspects redacted attempts',async({page,context})=>{
-  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
-  const eventId='99999999-9999-9999-9999-999999999999';
-  const event={id:eventId,event_type:'payment.succeeded',destination_name:'Receiver',status:'failed',attempt_count:2,origin:'incoming',created_at:'2026-12-16T12:00:00Z'};
-  const queries:URLSearchParams[]=[];
-  await page.route('**/api/dashboard/live**',async route=>{
-    const req=route.request(),url=new URL(req.url());
-    if(url.searchParams.get('section')==='logs'){
-      queries.push(url.searchParams);
-      return route.fulfill({json:{results:[event],count:26,page:Number(url.searchParams.get('page')??1),hasNext:url.searchParams.get('page')!=='2',hasPrevious:url.searchParams.get('page')==='2'}});
-    }
-    if(url.searchParams.get('section')==='event-detail')return route.fulfill({json:{event,payload_json:'{"order_id":9007199254740993,"token":"[redacted]"}',attempts:[{attempt_number:2,status_code:503,duration_ms:42,error:'Receiver unavailable',request_headers:{authorization:'[redacted]'}}]}});
-    if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
-  });
-  await page.goto('/dashboard');
-  await page.locator('nav').getByRole('button',{name:/Delivery Inspector/}).click();
-  await page.getByLabel('Search deliveries').fill('payment');
-  await page.getByLabel('Delivery status').selectOption('failed');
-  await page.getByRole('button',{name:'Apply Filters'}).click();
-  await expect.poll(()=>queries.some(q=>q.get('q')==='payment'&&q.get('status')==='failed')).toBe(true);
-  await page.getByRole('button',{name:'Next',exact:true}).click();
-  await expect(page.getByText('Page 2 · 26 deliveries')).toBeVisible();
-  expect(queries.at(-1)?.get('status')).toBe('failed');
-  await page.getByRole('button',{name:/payment.succeeded/}).click();
-  const dialog=page.getByRole('dialog',{name:'Delivery Details'});
-  await expect(dialog.getByTestId('event-payload')).toContainText('9007199254740993');
-  await dialog.getByText('Attempt 2 · HTTP 503 · 42 ms').click();
-  await expect(dialog.getByText('Error: Receiver unavailable')).toBeVisible();
-  await expect(dialog.getByText('Replay is not connected here:',{exact:false})).toBeVisible();
-  await dialog.getByRole('button',{name:'Close delivery details'}).click();
-  await expect(dialog).toHaveCount(0);
-});
-
-test('live API key edit preserves permissions and deletion requires confirmation',async({page,context})=>{
+test('original API key action layout does not introduce Production-only edit or delete controls',async({page,context})=>{
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   const id='33333333-3333-3333-3333-333333333333';
-  let keys:Record<string,unknown>[]=[{id,name:'Receiver key',masked_key:'whr_…1234',scopes:null,is_active:true,expires_at:'2099-01-01T00:00:00Z',revoked_at:null}];
-  const writes:Record<string,unknown>[]=[];let rejectDelete=true;
+  const keys:Record<string,unknown>[]=[{id,name:'Receiver key',masked_key:'whr_…1234',scopes:null,is_active:true,expires_at:'2099-01-01T00:00:00Z',revoked_at:null}];
+  const writes:Record<string,unknown>[]=[];
   await page.route('**/api/dashboard/live**',async route=>{
     const req=route.request(),url=new URL(req.url());
     if(req.method()==='POST'){
       const body=req.postDataJSON();writes.push(body);
-      if(body.key_action==='edit'){keys=[{...keys[0],name:body.name}];return route.fulfill({json:{id}});}
-      if(body.key_action==='delete'){
-        if(rejectDelete)return route.fulfill({status:409,json:{detail:'Backend request failed.'}});
-        keys=[];return route.fulfill({status:204,body:''});
-      }
       return route.fulfill({status:400,json:{detail:'Unsupported action'}});
     }
     if(url.searchParams.get('section')==='security')return route.fulfill({json:{keys,canManage:true,create:true,edit:true,remove:true,catalog:{scopes:[]}}});
@@ -363,80 +229,57 @@ test('live API key edit preserves permissions and deletion requires confirmation
   });
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
-  await page.getByRole('button',{name:'Edit',exact:true}).click();
-  const edit=page.getByRole('dialog',{name:'Edit API key'});
-  await edit.getByLabel('Key Name').fill('Renamed key');
-  await edit.getByRole('button',{name:'Save Key'}).click();
-  await expect(page.getByText('Renamed key',{exact:true})).toBeVisible();
-  expect(writes[0]).toEqual({key_action:'edit',project_id:projectId,key_id:id,name:'Renamed key'});
-  await page.getByRole('button',{name:'Delete',exact:true}).click();
-  const del=page.getByRole('dialog',{name:'Delete API key'});
-  await expect(del.getByRole('button',{name:'Confirm Deletion'})).toBeDisabled();
-  await del.getByLabel('Confirm key name').fill('Renamed key');
-  await del.getByRole('button',{name:'Confirm Deletion'}).click();
-  await expect(del.getByRole('alert')).toContainText('Backend request failed.');
-  rejectDelete=false;
-  await del.getByRole('button',{name:'Confirm Deletion'}).click();
-  await expect(page.getByText('No API keys in this environment yet.')).toBeVisible();
-  expect(writes[2]).toEqual({key_action:'delete',project_id:projectId,key_id:id,confirmation_name:'Renamed key'});
-  await expect(page.getByTestId('one-time-api-key')).toHaveCount(0);
+  await expect(page.getByText('Receiver key',{exact:true})).toBeVisible();
+  const row=page.getByRole('row').filter({hasText:'Receiver key'});
+  await expect(row.getByRole('button',{name:'Rotate',exact:true})).toBeEnabled();
+  await expect(row.getByRole('button',{name:'Revoke',exact:true})).toBeEnabled();
+  await expect(row.getByRole('button',{name:'Edit',exact:true})).toHaveCount(0);
+  await expect(row.getByRole('button',{name:'Delete',exact:true})).toHaveCount(0);
+  expect(writes).toEqual([]);
 });
 
-test('reference routing persists bindings and issues and revokes one-time registration keys',async({page,context})=>{
-  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
-  const sourceId='66666666-6666-6666-6666-666666666666',destinationId='77777777-7777-7777-7777-777777777777';
-  const bindingId='88888888-8888-8888-8888-888888888888',keyId='33333333-3333-3333-3333-333333333333';
-  const source={id:sourceId,name:'Reference source',provider:'stripe',routing:'reference',is_active:true,reference_path:'data.customer'};
-  const destination={id:destinationId,name:'Receiver',is_active:true,url:'https://receiver.example.invalid'};
-  const secret='fixture-registration-key-not-real';
-  let bindings:Record<string,unknown>[]=[];let keys:Record<string,unknown>[]=[];let conflict=true;
-  const writes:Record<string,unknown>[]=[];
-  await page.route('**/api/dashboard/live**',async route=>{
-    const req=route.request(),url=new URL(req.url());
-    if(req.method()==='POST'){
-      const body=req.postDataJSON();writes.push(body);
-      if(body.reference_action==='bind'){
-        if(conflict)return route.fulfill({status:409,json:{detail:'Reference already assigned.'}});
-        bindings=[{id:bindingId,source:sourceId,endpoint:destinationId,reference:body.reference}];
-        return route.fulfill({status:201,json:{id:bindingId,created:true}});
-      }
-      if(body.reference_action==='issue'){
-        keys=[{id:keyId,source:sourceId,endpoint:destinationId,name:body.name,masked_key:'reg_…1234',expires_at:'2099-01-01T00:00:00Z',is_active:true}];
-        return route.fulfill({status:201,json:{id:keyId,key:secret}});
-      }
-      if(body.reference_action==='revoke'){keys=keys.map(k=>({...k,is_active:false}));return route.fulfill({json:{revoked:true}});}
-      return route.fulfill({status:400,json:{detail:'Unsupported action'}});
-    }
-    if(url.searchParams.get('section')==='reference-routing')return route.fulfill({json:{sources:[source],destinations:[destination],bindings,keys,page:1,hasNext:false,hasPrevious:false,capabilities:{createBinding:true,createKey:true,revoke:true}}});
-    if(url.searchParams.get('section')==='routing')return route.fulfill({json:{sources:[source],routes:[],destinations:[destination],destinationPage:1,hasNext:false,hasPrevious:false,capabilities:{createRoute:true,createConditions:true}}});
-    if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
-    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
-  });
-  await page.goto('/dashboard');
-  await page.locator('nav').getByRole('button',{name:/Routing & Transforms/}).click();
-  await page.getByRole('button',{name:'Add Binding'}).click();
-  const binding=page.getByRole('dialog',{name:'Add Reference Binding'});
-  await binding.getByLabel('Binding Destination').selectOption(destinationId);
-  await binding.getByLabel('Reference',{exact:true}).fill('customer-123');
-  await binding.getByRole('button',{name:'Save Binding'}).click();
-  await expect(binding.getByRole('alert')).toContainText('Reference already assigned.');
-  conflict=false;
-  await binding.getByRole('button',{name:'Save Binding'}).click();
-  await expect(page.getByRole('cell',{name:'customer-123',exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Issue Registration Key'}).click();
-  const issue=page.getByRole('dialog',{name:'Issue Registration Key'});
-  await issue.getByLabel('Binding Destination').selectOption(destinationId);
-  await issue.getByLabel('Registration Key Name').fill('Customer registration');
-  await issue.getByRole('button',{name:'Generate Registration Key'}).click();
-  await expect(page.getByTestId('one-time-registration-key')).toHaveText(secret);
-  await page.getByRole('button',{name:'Dismiss registration key'}).click();
-  await page.getByRole('button',{name:'Revoke Key',exact:true}).click();
-  const revoke=page.getByRole('dialog',{name:'Revoke Registration Key'});
-  await expect(revoke.getByRole('button',{name:'Confirm Revocation'})).toBeDisabled();
-  await revoke.getByLabel('Confirm registration key name').fill('Customer registration');
-  await revoke.getByRole('button',{name:'Confirm Revocation'}).click();
-  await expect(page.getByRole('cell',{name:'Revoked',exact:true})).toBeVisible();
-  expect(writes.map(x=>x.reference_action)).toEqual(['bind','bind','issue','revoke']);
-  expect(writes.every(x=>x.project_id===projectId)).toBe(true);
-  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(secret);
+test('Production uses the original dashboard layout with live reads and no mock mutations',async({page,context})=>{
+ await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+ const sourceId='66666666-6666-6666-6666-666666666666',destinationId='77777777-7777-7777-7777-777777777777';
+ const eventId='88888888-8888-8888-8888-888888888888';
+ const event={id:eventId,event_type:'payment.succeeded',endpoint:destinationId,destination_name:'Live receiver',status:'delivered',origin:'incoming',attempt_count:1,created_at:'2026-12-16T12:00:00Z'};
+ const writes:unknown[]=[];
+ await page.route('**/api/dashboard/live**',async route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()!=='GET'){writes.push(req.postDataJSON());return route.fulfill({status:400,json:{detail:'Unexpected mutation'}});}
+  const section=url.searchParams.get('section');
+  if(section==='sources')return route.fulfill({json:{sources:[{id:sourceId,name:'Live source',provider:'shopify',routing:'rules',is_active:true,ingest_url:'https://api.example.invalid/ingest/v2/'+sourceId+'/'}],routes:[{id:'route-fixture',source:sourceId,endpoint:destinationId,event_pattern:'*',is_active:true}],destinations:[],destinationPage:1,hasNext:false,hasPrevious:false}});
+  if(section==='destinations')return route.fulfill({json:{results:[{id:destinationId,name:'Live receiver',url:'https://receiver.example.invalid',is_active:true,auto_replay_enabled:false}],count:1,hasNext:false,capabilities:{}}});
+  if(section==='logs')return route.fulfill({json:{results:[event],count:1,hasNext:false}});
+  if(section==='event-detail')return route.fulfill({json:{event,endpoint_url:'https://receiver.example.invalid',payload_json:'{"id":9007199254740993,"token":"[REDACTED]"}',attempts:[{attempt_number:1,status_code:200,duration_ms:42,created_at:'2026-12-16T12:00:00Z',request_headers:{}}]}});
+  if(section==='overview')return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_used:3,event_quota:250000}},metrics:{events:{total:17,terminal_success_rate:100}}}});
+  if(section==='security')return route.fulfill({json:{keys:[],canManage:false,create:false}});
+  return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+ });
+ await page.goto('/dashboard');
+ const nav=page.locator('nav');
+ await expect(page.getByText('Total Accepted (24h)',{exact:true})).toBeVisible();
+ await expect(page.getByText('17',{exact:true})).toBeVisible();
+ await nav.getByRole('button',{name:/Inbound Sources/}).click();
+ await expect(page.getByText('Live source',{exact:true}).first()).toBeVisible();
+ await expect(page.getByRole('button',{name:'Compact Table',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'New Source',exact:true})).toBeDisabled();
+ await nav.getByRole('button',{name:/Routing & Transforms/}).click();
+ await expect(page.getByRole('heading',{name:'Routing Rule Preview'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Add Connection',exact:true})).toBeDisabled();
+ await nav.getByRole('button',{name:/Delivery Inspector/}).click();
+ await page.getByText(eventId,{exact:true}).click();
+ await expect(page.getByText('{"id":9007199254740993,"token":"[REDACTED]"}',{exact:true})).toBeVisible();
+ await page.keyboard.press('Escape');
+ await nav.getByRole('button',{name:/Workspace & Team/}).click();
+ await expect(page.getByRole('heading',{name:'Organization Profile'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Invite Team Collaborator'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Send Workspace Invite'})).toBeDisabled();
+ await nav.getByRole('button',{name:/Account Settings/}).click();
+ await expect(page.getByRole('heading',{name:'Personal Profile'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Delete Account',exact:true})).toBeDisabled();
+ await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Personal Profile'})).toBeVisible();
+ expect(writes).toEqual([]);
+ expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('hookstride.dashboard.preview.v2:Production:')))).toEqual([]);
 });
