@@ -10,7 +10,7 @@ const AVAILABLE_SCOPES = [
   { id: 'destinations:manage', desc: 'Create, pause, and rotate endpoints' },
 ] as const;
 type Scope = string;
-type LiveKeyOptions = { canManage: boolean; canCreate: boolean; mutate: (action: 'create' | 'rotate' | 'revoke', payload: { name?: string; expires_days?: number; key_id?: string }) => Promise<{ id: string; key: string } | null> };
+type LiveKeyOptions = { canManage: boolean; canCreate: boolean; canEdit?: boolean; canDelete?: boolean; mutate: (action: 'create' | 'rotate' | 'revoke' | 'edit' | 'delete', payload: { name?: string; expires_days?: number; key_id?: string; confirmation_name?: string }) => Promise<{ id: string; key: string } | null> };
 type ApiKeyRecord = { id: string; name: string; prefix: string; last4: string; scopes: Scope[]; createdAt: string; expiresAt: string | null; status: 'active' | 'revoked'; rotatedAt?: string; maskedKey?: string; standard?: boolean; expiryKnown?: boolean };
 type Secret = { id: string; label: string; fullKey: string; action: 'created' | 'rotated' };
 type Expiry = '30d' | '90d' | '365d' | 'never' | 'custom';
@@ -75,6 +75,11 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
   const [customExpiry, setCustomExpiry] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<ApiKeyRecord | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDays, setEditDays] = useState('');
+  const [deleting,setDeleting] = useState<ApiKeyRecord | null>(null);
+  const [deleteName,setDeleteName] = useState('');
   const [confirmation, setConfirmation] = useState<{ action: 'rotate' | 'revoke'; key: ApiKeyRecord } | null>(null);
   const dismiss = () => { setRevealedSecret(null); setCopied(false); setError(''); };
   async function create(e: FormEvent) {
@@ -136,6 +141,26 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
     }
     setConfirmation(null);
   }
+  async function saveEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!live?.canManage || !live.canEdit || !editing || busy) return;
+    const name=editName.trim(), days=editDays.trim()?Number(editDays):undefined;
+    if(!name || name.length>120 || (days!==undefined && (!Number.isInteger(days)||days<1||days>3650))) {setError('Enter a valid name and optional lifetime of 1–3650 days.');return;}
+    const changes={...(name!==editing.name?{name}:{}),...(days!==undefined?{expires_days:days}:{})};
+    if(!Object.keys(changes).length){setEditing(null);return;}
+    setBusy(true);setError('');
+    try{await live.mutate('edit',{key_id:editing.id,...changes});setEditing(null);}
+    catch(e){setError(e instanceof Error?e.message:'Could not edit key.');}
+    finally{setBusy(false);}
+  }
+  async function deleteKey(e: FormEvent){
+    e.preventDefault();
+    if(!live?.canManage||!live.canDelete||!deleting||deleteName!==deleting.name||busy)return;
+    setBusy(true);setError('');
+    try{await live.mutate('delete',{key_id:deleting.id,confirmation_name:deleteName});if(revealedSecret?.id===deleting.id)dismiss();setDeleting(null);}
+    catch(e){setError(e instanceof Error?e.message:'Could not delete key.');}
+    finally{setBusy(false);}
+  }
   async function copy() {
     if (!revealedSecret) return;
     try { await navigator.clipboard.writeText(revealedSecret.fullKey); setCopied(true); setError(''); }
@@ -156,7 +181,7 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
       <tbody className="divide-y divide-zinc-800/70 text-xs">{apiKeys.map(k => {
         const expired = k.expiresAt !== null && (live ? Date.parse(k.expiresAt) <= Date.now() : k.expiresAt < dateNow());
         const status = k.status === 'revoked' ? 'Revoked' : expired ? 'Expired' : 'Active';
-        return <tr key={k.id}><td className="px-4 py-3"><div className="flex items-center gap-2 font-medium text-zinc-100"><Key className="w-3.5 h-3.5 text-zinc-500"/>{k.name}</div><div className="font-mono text-zinc-500 text-[11px] mt-1">{live ? k.maskedKey : <>{k.prefix}••••{k.last4}</>}</div></td><td className="px-4 py-3"><div className="flex flex-wrap gap-1.5">{live && k.standard === true && <span>Standard project permissions</span>}{live && k.standard === undefined && <span>Not reported</span>}{k.scopes.map(scope => <span key={scope} className="bg-indigo-500/10 text-indigo-300 px-2 py-1 rounded font-mono text-[11px]">{scope}</span>)}</div></td><td className="px-4 py-3 text-zinc-400 whitespace-nowrap">{live && k.expiryKnown === false ? 'Not reported' : k.expiresAt || 'No expiration'}</td><td className="px-4 py-3"><span className={status === 'Active' ? 'text-emerald-300' : 'text-rose-300'}>{status}</span></td><td className="px-4 py-3">{status === 'Active' ? <div className="flex gap-2"><button type="button" className={secondary} disabled={busy || (live ? !live.canManage || k.standard !== true : false)} onClick={() => {setError('');setConfirmation({action:'rotate',key:k});}}><RefreshCw className="w-3.5 h-3.5"/>Rotate</button><button type="button" className={secondary+' text-rose-300'} disabled={busy || (live ? !live.canManage : false)} onClick={() => {setError('');setConfirmation({action:'revoke',key:k});}}><Ban className="w-3.5 h-3.5"/>Revoke</button></div> : <span className="text-zinc-500">Deactivated</span>}</td></tr>;
+        return <tr key={k.id}><td className="px-4 py-3"><div className="flex items-center gap-2 font-medium text-zinc-100"><Key className="w-3.5 h-3.5 text-zinc-500"/>{k.name}</div><div className="font-mono text-zinc-500 text-[11px] mt-1">{live ? k.maskedKey : <>{k.prefix}••••{k.last4}</>}</div></td><td className="px-4 py-3"><div className="flex flex-wrap gap-1.5">{live && k.standard === true && <span>Standard project permissions</span>}{live && k.standard === undefined && <span>Not reported</span>}{k.scopes.map(scope => <span key={scope} className="bg-indigo-500/10 text-indigo-300 px-2 py-1 rounded font-mono text-[11px]">{scope}</span>)}</div></td><td className="px-4 py-3 text-zinc-400 whitespace-nowrap">{live && k.expiryKnown === false ? 'Not reported' : k.expiresAt || 'No expiration'}</td><td className="px-4 py-3"><span className={status === 'Active' ? 'text-emerald-300' : 'text-rose-300'}>{status}</span></td><td className="px-4 py-3">{live && <div className="flex gap-2 mb-2">{status === 'Active' && <button type="button" className={secondary} disabled={busy||!live.canManage||!live.canEdit} onClick={()=>{setError('');setEditing(k);setEditName(k.name);setEditDays('');}}>Edit</button>}<button type="button" className={secondary+' text-rose-300'} disabled={busy||!live.canManage||!live.canDelete} onClick={()=>{setError('');setDeleting(k);setDeleteName('');}}>Delete</button></div>}{status === 'Active' ? <div className="flex gap-2"><button type="button" className={secondary} disabled={busy || (live ? !live.canManage || k.standard !== true : false)} onClick={() => {setError('');setConfirmation({action:'rotate',key:k});}}><RefreshCw className="w-3.5 h-3.5"/>Rotate</button><button type="button" className={secondary+' text-rose-300'} disabled={busy || (live ? !live.canManage : false)} onClick={() => {setError('');setConfirmation({action:'revoke',key:k});}}><Ban className="w-3.5 h-3.5"/>Revoke</button></div> : <span className="text-zinc-500">Deactivated</span>}</td></tr>;
       })}{!apiKeys.length && <tr><td colSpan={5} className="py-10 text-center text-zinc-500">No API keys in this environment yet.</td></tr>}</tbody></table>
     </div>
     {isCreateOpen && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label={live ? "Create API Key" : "Create Scoped API Key"} onSubmit={create} className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-5">
@@ -168,6 +193,8 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
       {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
       <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={() => setIsCreateOpen(false)}>Cancel</button><button type="submit" className={primary} disabled={busy || !keyName.trim() || (live ? !live.canCreate : !selectedScopes.length)}>Generate Secret Key</button></div>
     </form></div>}
+    {editing && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label="Edit API key" onSubmit={saveEdit} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold">Edit API key</h3><label className="block text-xs space-y-1">Key Name<input className={input} value={editName} maxLength={120} required onChange={e=>setEditName(e.target.value)}/></label><label className="block text-xs space-y-1">New Lifetime (days)<input className={input} type="number" min={1} max={3650} value={editDays} placeholder="Keep current expiration" onChange={e=>setEditDays(e.target.value)}/></label><p className="text-xs text-zinc-400">Leaving lifetime blank preserves the current expiration. Permissions and the secret do not change.</p>{error&&<p role="alert" className="text-xs text-rose-300">{error}</p>}<div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>setEditing(null)}>Cancel</button><button type="submit" className={primary} disabled={busy||!editName.trim()}>Save Key</button></div></form></div>}
+    {deleting && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label="Delete API key" onSubmit={deleteKey} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold">Delete API key</h3><p className="text-xs text-zinc-400">Permanently delete this credential. Applications using it will lose access. Type the key name to confirm.</p><input aria-label="Confirm key name" className={input} required value={deleteName} onChange={e=>setDeleteName(e.target.value)}/>{error&&<p role="alert" className="text-xs text-rose-300">{error}</p>}<div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>setDeleting(null)}>Cancel</button><button type="submit" className="rounded-lg bg-rose-600 px-3 py-2 text-xs text-white disabled:opacity-50" disabled={busy||deleteName!==deleting.name}>Confirm Deletion</button></div></form></div>}
     {confirmation && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label={confirmation.action==='rotate'?'Rotate API key':'Revoke API key'} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold text-zinc-100">{confirmation.action==='rotate'?'Rotate':'Revoke'} &quot;{confirmation.key.name}&quot;?</h3><p className="text-xs text-zinc-400">{live ? (confirmation.action==='rotate' ? 'Rotate this live credential. The old key may stop working immediately.' : 'Revoke this live credential. Applications using it will lose access.') : (confirmation.action==='rotate'?'Replace the old preview credential and show a new one-time secret.':'Permanently deactivate this preview key.') + ' No live services are affected.'}</p>{error && <p role="alert" className="text-xs text-rose-300">{error}</p>}<div className="flex justify-end gap-2"><button type="button" disabled={busy} className={secondary} onClick={() => setConfirmation(null)}>Cancel</button><button type="button" className={confirmation.action==='revoke'?'rounded-lg bg-rose-600 px-3 py-2 text-xs text-white':primary} disabled={busy} onClick={confirm}>{confirmation.action==='rotate'?'Confirm Rotation':'Confirm Revocation'}</button></div></div></div>}
   </div>;
 }

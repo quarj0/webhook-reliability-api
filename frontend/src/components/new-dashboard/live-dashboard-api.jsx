@@ -121,14 +121,14 @@ function LiveKeys({projectId, initial}) {
       setSnapshot(next);setError('');
     } catch {
       setError('Change accepted, but the key inventory could not be refreshed. Reopen this section to refresh before another mutation.');
-      setSnapshot(prev=>({...prev,canManage:false,create:false}));
+      setSnapshot(prev=>({...prev,canManage:false,create:false,edit:false,remove:false}));
     }
     return result;
   }
   if (!Array.isArray(snapshot?.keys)) return <Notice>API key inventory unavailable.</Notice>;
   return <div className="space-y-5">
     {error && <Notice>{error}</Notice>}
-    <ApiKeysSection environment="Production" projectId={projectId} apiKeys={keys} setApiKeys={()=>{}} live={{canManage:snapshot.canManage===true,canCreate:snapshot.create===true,mutate}}/>
+    <ApiKeysSection environment="Production" projectId={projectId} apiKeys={keys} setApiKeys={()=>{}} live={{canManage:snapshot.canManage===true,canCreate:snapshot.create===true,canEdit:snapshot.edit===true,canDelete:snapshot.remove===true,mutate}}/>
     <section className={card}><h2 className="text-sm font-semibold">Permissions (Scopes)</h2>{Array.isArray(snapshot?.catalog?.scopes) ? <><p className="text-xs text-zinc-400">Canonical backend scope catalog. Restricted issuance is not integrated.</p><div className="max-h-60 overflow-y-auto space-y-2">{snapshot.catalog.scopes.map(s=><div key={s.id} className="text-xs border-b border-zinc-800 pb-2"><code>{text(s.id)}</code> · {s.available===true?'Available':'Unavailable'}<p className="text-zinc-400">{text(s.description)}</p></div>)}</div></> : <p className="text-xs text-zinc-400">Scope catalog unavailable.</p>}</section>
   </div>;
 }
