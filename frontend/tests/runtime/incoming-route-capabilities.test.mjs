@@ -46,3 +46,9 @@ test("Go-managed provider selection cannot submit a stale reference routing stat
   assert.equal(effectiveIncomingRouting("custom", "reference", false, false), "reference");
   assert.equal(effectiveIncomingRouting("stripe", "reference", false, false), "reference");
 });
+
+test("Go rule-only providers keep the effective default destination selector visible", () => {
+  const component = readFileSync(new URL("../../src/components/incoming-manager.tsx", import.meta.url), "utf8");
+  assert.match(component, /\{effectiveRouting === "rules" && \(/);
+  assert.doesNotMatch(component, /\{routing === "rules" && \(/);
+});
