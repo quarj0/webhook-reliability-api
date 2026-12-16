@@ -21,7 +21,11 @@ from apps.billing.go_escrow import (
 )
 from apps.billing.models import WorkspaceGoAllocation
 from apps.controlplane.go_delivery_sync import sync_destination_delivery
-from apps.controlplane.go_history_key import fleet_history_token, history_key_digest, sync_history_key
+from apps.controlplane.go_history_key import (
+    fleet_history_token,
+    history_key_digest,
+    sync_history_key,
+)
 from apps.controlplane.go_inbound_sync import sync_inbound_sources
 from apps.controlplane.go_paid_pending_publisher import (
     _require_dormant_guard,
