@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 from queue import SimpleQueue
 from types import SimpleNamespace
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 import httpx
@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -140,14 +141,28 @@ def test_pilot_workspace_allows_only_unused_free_archived_siblings(staging_proje
 
 
 @pytest.fixture
-def go_intake(monkeypatch):
+def go_intake(monkeypatch, request):
     binary = os.environ.get("HOOKSTRIDE_DATA_PLANE_TEST_BINARY")
     dsn = os.environ.get("HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL")
     if not binary or not dsn:
         pytest.skip("Set the Go fixture binary and local database URL for cross-runtime tests.")
     url = urlsplit(dsn)
-    assert url.hostname == "127.0.0.1"
-    assert url.path == "/hookstride_data_plane_test"
+    if os.environ.get("HOOKSTRIDE_TEST_SHARED_POSTGRES") == "1":
+        request.getfixturevalue("transactional_db")
+        assert os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+        assert connection.vendor == "postgresql"
+        assert connection.settings_dict["NAME"] == "test_hookstride_ci"
+        url = urlsplit(os.environ["DATABASE_URL"])
+        assert url.hostname == "127.0.0.1" and url.path == "/hookstride_ci"
+        assert url.username == "ci"
+        dsn = urlunsplit(url._replace(path="/test_hookstride_ci"))
+        with psycopg.connect(dsn) as target:
+            assert target.execute(
+                "SELECT to_regclass('public.webhooks_project') IS NOT NULL"
+            ).fetchone() == (True,)
+    else:
+        assert url.hostname == "127.0.0.1"
+        assert url.path == "/hookstride_data_plane_test"
     monkeypatch.setenv("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL", dsn)
     env = {**os.environ, "HOOKSTRIDE_DATA_PLANE_DATABASE_URL": dsn}
     with socket.socket() as listener:
