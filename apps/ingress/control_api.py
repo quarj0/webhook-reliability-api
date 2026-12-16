@@ -281,7 +281,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         data = serializer.validated_data.copy()
         default_destination = data.pop("default_destination", None)
         go_origin = shopify_ingest_origin(project)
-        if not go_origin:
+        if uses_go_history(project) and not go_origin:
             raise ValidationError({
                 "provider": "Go ingress is temporarily unavailable for this project.",
             })
