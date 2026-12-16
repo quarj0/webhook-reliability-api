@@ -13,6 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func hostedAPI() bool {
+	return os.Getenv("HOOKSTRIDE_RUNTIME_ROLE") == "hosted-api"
+}
+
 func main() {
 	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|check-health|check-worker-network}"
 	if len(os.Args) != 2 {
@@ -162,7 +166,7 @@ func main() {
 		}
 	}
 	var previewAuthorization func(context.Context, [32]byte, string) error
-	if !idleSelection && os.Getenv("HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED") == "1" {
+	if !idleSelection && (hostedAPI() || os.Getenv("HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED") == "1") {
 		previewAuthorization = (postgresStore{ingressReader}).authorizeDeliveryPreview
 	}
 	srv := http.Server{
@@ -170,7 +174,7 @@ func main() {
 		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
 			publicManagedIngress: os.Args[1] == "serve-public-ingress",
 			previewAuthorization: previewAuthorization,
-			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
+			publicProjectAPI:     !idleSelection && (hostedAPI() || os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1"),
 			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:            admission,

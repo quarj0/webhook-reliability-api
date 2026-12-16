@@ -101,6 +101,35 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
         with self.assertRaises(EventQuotaExceeded):
             consume_event_quota(self.project)
 
+    def test_free_successor_reserves_only_unused_calendar_allowance(self):
+        self.subscription.delete()
+        self.sibling.is_active = False
+        self.sibling.save(update_fields=["is_active"])
+        target = uuid4()
+        previous = reserve_remaining_free(workspace_id=self.owner.pk, target_id=target)
+        go_escrow._settle(self.owner.pk, previous.pk, 3, {str(self.project.pk): 3})
+        with self.assertRaises(GoEscrowConflict):
+            reserve_remaining_free(workspace_id=self.owner.pk, target_id=target)
+        successor = reserve_remaining_free(
+            workspace_id=self.owner.pk, target_id=target, allow_successor=True,
+        )
+        self.assertEqual(successor.units, 7)
+        self.assertNotEqual(successor.pk, previous.pk)
+        self.assertEqual(successor.epoch, previous.epoch + 1)
+        self.assertEqual(
+            reserve_remaining_free(
+                workspace_id=self.owner.pk, target_id=target, allow_successor=True,
+            ).pk,
+            successor.pk,
+        )
+        go_escrow._settle(self.owner.pk, successor.pk, 2, {str(self.project.pk): 2})
+        self.assertEqual(usage_snapshot(self.project)["events_remaining"], 5)
+        self.assertEqual(
+            UsageMonthly.objects.get(project=self.project, period_start=successor.month)
+            .go_events_ingested,
+            5,
+        )
+
     def test_fleet_reserves_only_remaining_flex_and_reuses_same_target(self):
         consume_event_quota(self.sibling, quantity=3)
         target = uuid4()
@@ -552,6 +581,57 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
         self.assertEqual(Project.objects.filter(
             account=self.owner, django_admission_epoch=grant.pk,
         ).count(), 2)
+
+        # Exercise a same-month Free -> Flex successor, including a failed
+        # publication after the reservation and target grant have committed.
+        with self.target.transaction():
+            self.target.execute(
+                """INSERT INTO hookstride_data.monthly_usage (project_id, month, accepted)
+                   VALUES (%s, %s, 2)""", (self.project.pk, grant.month),
+            )
+        ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="flex",
+            metadata={"flex_credits": 10},
+        )
+        with (
+            patch(
+                "apps.controlplane.go_fleet_commission._target_usage",
+                return_value={str(self.project.pk): 3},
+            ),
+            self.assertRaisesRegex(GoEscrowConflict, "does not match project counters"),
+        ):
+            commission_workspace(self.target, **args)
+        grant.refresh_from_db()
+        self.assertEqual(grant.consumed, 2)
+        successor = WorkspaceGoAllocation.objects.get(
+            workspace=self.owner, consumed__isnull=True,
+        )
+        self.assertEqual(successor.units, 10)
+        self.assertEqual(successor.epoch, grant.epoch + 1)
+        with self.target.transaction():
+            self.assertEqual(self.target.execute(
+                """SELECT admission_ready, consumed FROM hookstride_data.workspace_intake_grants
+                   WHERE allocation_id=%s""", (successor.pk,),
+            ).fetchone(), (False, 0))
+        self.assertEqual(commission_workspace(self.target, **args), "refreshed")
+        with self.target.transaction():
+            self.assertEqual(self.target.execute(
+                """SELECT admission_ready, consumed FROM hookstride_data.workspace_intake_grants
+                   WHERE allocation_id=%s""", (successor.pk,),
+            ).fetchone(), (True, 0))
+            self.target.execute(
+                """UPDATE hookstride_data.monthly_usage SET accepted=accepted+4
+                   WHERE project_id=%s AND month=%s""", (self.project.pk, grant.month),
+            )
+        observed = reconcile_open_usage(
+            self.target, workspace_id=self.owner.pk, allocation_id=successor.pk,
+        )
+        self.assertEqual(observed.observed_consumed, 4)
+        self.assertEqual(observed.project_usage, {str(self.project.pk): 4})
+        self.assertEqual(
+            UsageMonthly.objects.get(project=self.project, period_start=grant.month)
+            .go_events_ingested, 6,
+        )
 
     def test_automatic_paid_preparation_is_retryable_without_activation(self):
         if connection.vendor != "postgresql":
@@ -1021,3 +1101,29 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                 "SELECT sealed_at IS NOT NULL FROM hookstride_data.workspace_intake_grants "
                 "WHERE allocation_id = %s", (grant.pk,),
             ).fetchone()[0])
+
+
+class GrantVersionAccountingTests(TransactionTestCase):
+    def test_successor_snapshot_excludes_prior_grants_without_losing_archived_usage(self):
+        old, shared, new = (str(uuid4()) for _ in range(3))
+        baseline = go_escrow._settled_usage_baseline([
+            (5, {old: 2, shared: 3}),
+            (4, {shared: 4}),
+            (0, None),
+        ])
+        self.assertEqual(baseline, {old: 2, shared: 7})
+        self.assertEqual(
+            go_escrow._grant_usage_delta({old: 2, shared: 10, new: 1}, baseline),
+            {shared: 3, new: 1},
+        )
+        self.assertEqual(go_escrow._grant_usage_delta(baseline, baseline), {})
+
+    def test_successor_rejects_unsettled_or_inconsistent_predecessors(self):
+        pk = str(uuid4())
+        for rows in (
+            [(None, {pk: 1})], [(2, {pk: 1})], [(1, None)], [(0, {pk: -1})],
+        ):
+            with self.subTest(rows=rows), self.assertRaises(GoEscrowConflict):
+                go_escrow._settled_usage_baseline(rows)
+        with self.assertRaises(GoEscrowConflict):
+            go_escrow._grant_usage_delta({pk: 1}, {pk: 2})

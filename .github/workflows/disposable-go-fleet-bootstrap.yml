@@ -1,0 +1,94 @@
+name: Disposable Go fleet bootstrap
+on:
+  push:
+    branches: ['**']
+    paths:
+      - .github/workflows/disposable-go-fleet-bootstrap.yml
+      - apps/controlplane/management/commands/install_go_fleet_authority.py
+      - apps/controlplane/management/commands/commission_go_fleet.py
+      - apps/controlplane/go_fleet_commission.py
+      - apps/controlplane/go_paid_pending_publisher.py
+      - apps/billing/go_escrow.py
+      - apps/billing/models.py
+      - apps/billing/migrations/**
+      - config/hosted_policy.py
+      - tests/test_hosted_core_feature_defaults.py
+      - docs/GO_FLEET_HOSTED_BOOTSTRAP.md
+      - docs/RELEASE2_HOSTED_FEATURE_DEFAULTS.md
+      - apps/controlplane/go_history_key.py
+      - apps/events/go_history.py
+      - apps/destinations/go_test.py
+      - apps/alerts/recovery_tasks.py
+      - apps/alerts/fanout_worker.py
+      - config/settings.py
+      - tests/test_recovery_alerts.py
+      - docker-compose.coolify.staging*.yml
+      - docker-compose.go-staging*.yml
+      - tests/test_go_fleet_bootstrap.py
+      - tests/test_go_workspace_escrow.py
+      - deploy/go-staging/**
+      - dataplane/**
+permissions:
+  contents: read
+concurrency:
+  group: go-fleet-bootstrap-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  fleet-bootstrap:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      django:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-fixture-only
+          POSTGRES_DB: hookstride_django_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_django_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      go:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-fixture-only
+          POSTGRES_DB: hookstride_data_plane_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_data_plane_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - run: uv sync --frozen --all-groups
+      - name: Build disposable Go fixture
+        working-directory: dataplane
+        run: go build -o "$RUNNER_TEMP/hookstride-go-fleet" .
+      - name: Verify guard installation, new-project admission and private tenant history
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          GO_PORT: ${{ job.services.go.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_TEST_BINARY="$RUNNER_TEMP/hookstride-go-fleet"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/fleet.xml" tests/test_go_fleet_bootstrap.py
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "fleet.xml").findall(".//testcase")
+          assert len(cases) == 1 and all(len(case) == 0 for case in cases), "fleet fixture did not pass"
+          PY

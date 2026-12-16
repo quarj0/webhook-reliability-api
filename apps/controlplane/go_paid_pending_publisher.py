@@ -15,6 +15,7 @@ from apps.billing.go_escrow import (
     provision,
     reserve_remaining_free,
     reserve_remaining_paid,
+    retained_scope_matches,
 )
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
@@ -34,7 +35,9 @@ def _require_dormant_guard(cursor):
         raise GoEscrowConflict("The dormant project database guard is not installed.")
 
 
-def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id):
+def publish_inactive_paid_project_shells(
+    target, *, workspace_id, allocation_id, project_ids=None,
+):
     """Publish only dormant metadata from a durable paid Django reservation.
 
     The standalone PostgreSQL guard must be installed before invoking this primitive.
@@ -65,11 +68,19 @@ def publish_inactive_paid_project_shells(target, *, workspace_id, allocation_id)
                     account_id=workspace_id, account__is_active=True, is_active=True,
                 ).values_list("pk", flat=True)
             }
-            if not 0 < len(active) <= 200 or active != set(allocation.project_ids):
+            if not 0 < len(active) <= 200 or (
+                active != set(allocation.project_ids) if project_ids is None else
+                not retained_scope_matches(workspace_id, active, allocation.project_ids)
+            ):
                 raise GoEscrowConflict("The workspace does not match the reserved project scope.")
 
+            selected = active if project_ids is None else {str(pk) for pk in project_ids}
+            if not selected or not selected <= active:
+                raise GoEscrowConflict(
+                    "The dormant project scope is outside the current reservation."
+                )
             identity = (allocation.pk, allocation.epoch, allocation.expires_at)
-            for project_id in sorted(active):
+            for project_id in sorted(selected):
                 cursor.execute(
                     """INSERT INTO hookstride_data.projects
                          (id, active, monthly_limit, config_expires_at,

@@ -25,6 +25,26 @@ ALTER TABLE hookstride_data.workspace_intake_grants
 CREATE UNIQUE INDEX IF NOT EXISTS workspace_intake_allocation_id_uniq
     ON hookstride_data.workspace_intake_grants (allocation_id);
 
+-- Preserve every sealed version, including the existing allocation-id foreign keys.
+-- A pending successor occupies the sole open slot but cannot accept events.
+ALTER TABLE hookstride_data.workspace_intake_grants
+    ADD COLUMN IF NOT EXISTS grant_row_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    ADD COLUMN IF NOT EXISTS admission_ready boolean NOT NULL DEFAULT true;
+CREATE UNIQUE INDEX IF NOT EXISTS workspace_intake_open_month_uniq
+    ON hookstride_data.workspace_intake_grants (workspace_id, month)
+    WHERE sealed_at IS NULL;
+DO $migration$
+BEGIN
+    IF EXISTS (SELECT FROM pg_constraint
+        WHERE conrelid = 'hookstride_data.workspace_intake_grants'::regclass
+          AND conname = 'workspace_intake_grants_pkey') THEN
+        ALTER TABLE hookstride_data.workspace_intake_grants
+            DROP CONSTRAINT workspace_intake_grants_pkey,
+            ADD CONSTRAINT workspace_intake_grants_row_pkey PRIMARY KEY (grant_row_id);
+    END IF;
+END;
+$migration$;
+
 CREATE TABLE IF NOT EXISTS hookstride_data.workspace_intake_grant_projects (
     allocation_id uuid NOT NULL REFERENCES hookstride_data.workspace_intake_grants(allocation_id),
     project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),
@@ -45,6 +65,7 @@ RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
 DECLARE
     owner_id uuid;
     version_id uuid;
+    grant_row uuid;
     units bigint;
 BEGIN
     IF TG_OP = 'UPDATE' AND (NEW.project_id <> OLD.project_id OR NEW.month <> OLD.month) THEN
@@ -68,8 +89,10 @@ BEGIN
     END IF;
     -- Check freshness after locking the authoritative budget row. Expiry
     -- or a missing period fails closed rather than minting free credits.
-    SELECT allocation_id INTO version_id FROM hookstride_data.workspace_intake_grants
-    WHERE workspace_id = owner_id AND month = NEW.month FOR UPDATE;
+    SELECT allocation_id, grant_row_id INTO version_id, grant_row
+    FROM hookstride_data.workspace_intake_grants
+    WHERE workspace_id = owner_id AND month = NEW.month
+      AND sealed_at IS NULL AND admission_ready FOR UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION USING ERRCODE = 'HSB02', MESSAGE = 'workspace intake grant unavailable';
     END IF;
@@ -81,12 +104,14 @@ BEGIN
     END IF;
     UPDATE hookstride_data.workspace_intake_grants
     SET consumed = consumed + units
-    WHERE workspace_id = owner_id AND month = NEW.month
-      AND sealed_at IS NULL AND expires_at > clock_timestamp() AND units <= allocated - consumed;
+    WHERE grant_row_id = grant_row
+      AND sealed_at IS NULL AND admission_ready
+      AND expires_at > clock_timestamp() AND units <= allocated - consumed;
     IF NOT FOUND THEN
         IF EXISTS (SELECT 1 FROM hookstride_data.workspace_intake_grants
-            WHERE workspace_id = owner_id AND month = NEW.month
-              AND (sealed_at IS NOT NULL OR expires_at <= clock_timestamp())) THEN
+            WHERE grant_row_id = grant_row
+              AND (sealed_at IS NOT NULL OR NOT admission_ready
+                   OR expires_at <= clock_timestamp())) THEN
             RAISE EXCEPTION USING ERRCODE = 'HSB02', MESSAGE = 'workspace intake grant unavailable';
         END IF;
         RAISE EXCEPTION USING ERRCODE = 'HS429', MESSAGE = 'workspace intake grant exhausted';

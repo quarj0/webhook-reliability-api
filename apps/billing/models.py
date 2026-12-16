@@ -33,7 +33,10 @@ class WorkspaceGoAllocation(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["workspace", "month"], name="go_escrow_month"),
+            models.UniqueConstraint(
+                fields=["workspace", "month"], condition=models.Q(consumed__isnull=True),
+                name="go_escrow_open_month",
+            ),
             models.CheckConstraint(
                 condition=(models.Q(source="free", subscription__isnull=True)
                            | models.Q(source="flex", subscription__isnull=False)

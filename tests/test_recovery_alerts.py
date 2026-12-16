@@ -22,6 +22,7 @@ from apps.alerts.recovery_tasks import (
 )
 from apps.alerts.tasks import MAX_PER_PROJECT_HOUR, _safe_message, deliver_failure_alerts
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
+from apps.events.go_history import GoHistoryUnavailable
 from apps.webhooks.models import Account, Endpoint, Project
 
 
@@ -286,3 +287,69 @@ class RecoveryAlertTests(TestCase):
             preference.refresh_from_db()
             self.assertEqual(preference.go_last_sequence, 0)
             self.assertFalse(FailureAlertOutbox.objects.exists())
+
+    def test_fleet_alerts_discover_multiple_projects_without_a_pilot(self):
+        first = self.project
+        # Persist two independently owned Go-fenced projects and one unfenced project.
+        first.django_admission_epoch = uuid4()
+        first.save(update_fields=["django_admission_epoch"])
+        second_account = Account.objects.create(name="Second", slug="second-alerts")
+        second = Project.objects.create(
+            account=second_account, name="Second", slug="second", django_admission_epoch=uuid4(),
+        )
+        third = Project.objects.create(account=second_account, name="Third", slug="third")
+        second_owner = get_user_model().objects.create_user(
+            username="second@example.net", email="second@example.net",
+        )
+        AccountMembership.objects.create(
+            account=second_account, user=second_owner, role=AccountMembership.Role.OWNER,
+        )
+        endpoints = {first.pk: self.endpoint}
+        for project, owner in ((first, self.owner), (second, second_owner), (third, second_owner)):
+            ProjectSubscription.objects.update_or_create(
+                project=project, defaults={"provider": "direct", "plan_code": "team"},
+            )
+            RecoveryAlertPreference.objects.create(
+                project=project, owner=owner, enabled=True, enabled_at=timezone.now(),
+            )
+            FailureAlertPreference.objects.create(project=project, owner=owner, enabled=True)
+            if project.pk != first.pk:
+                endpoints[project.pk] = Endpoint.objects.create(
+                    project=project, name="Receiver", url="https://receiver.example.net",
+                )
+
+        def feed(project, *_args, **_kwargs):
+            if project.pk == first.pk:
+                raise GoHistoryUnavailable
+            return {
+                "project": str(project.pk), "high_water": 2,
+                "results": [
+                    {**self.row(1), "destination": str(endpoints[project.pk].pk)},
+                    {
+                        **self.row(2, "terminal_failure"),
+                        "destination": str(endpoints[project.pk].pk),
+                        "event_id": str(uuid4()),
+                    },
+                ],
+            }
+
+        with (
+            self.settings(GO_DASHBOARD_PROJECT_ID="", GO_TERMINAL_ALERTS_ENABLED=True),
+            patch("apps.alerts.recovery_tasks.go_history._read", side_effect=feed) as read,
+        ):
+            reconcile_recovery_alerts()
+            reconcile_go_terminal_failures()
+            self.assertEqual(
+                {call.args[0].pk for call in read.call_args_list}, {first.pk, second.pk},
+            )
+            self.assertEqual(read.call_count, 4)
+            self.assertEqual(
+                RecoveryAlertOutbox.objects.get().project_id, second.pk,
+            )
+            self.assertEqual(FailureAlertOutbox.objects.get().project_id, second.pk)
+            with patch("apps.alerts.recovery_tasks.send_recovery_email") as send:
+                deliver_recovery_alerts()
+                send.assert_called_once()
+                self.assertEqual(send.call_args.args[0].recipient_email, second_owner.email)
+        self.assertEqual(RecoveryAlertPreference.objects.get(project=first).last_sequence, 0)
+        self.assertEqual(RecoveryAlertPreference.objects.get(project=third).last_sequence, 0)

@@ -63,7 +63,9 @@ class GoDestinationTestView(ControlPlaneAuthenticatedView):
 
         try:
             response = _client.post(
-                go_api_url("events/"),
+                go_api_url(
+                    "events/", public_v2=project.django_admission_epoch is not None,
+                ),
                 headers={
                     "Authorization": f"Bearer {key}",
                     "Idempotency-Key": f"destination-test:{data.validated_data['request_id']}",
@@ -92,7 +94,7 @@ class GoDestinationTestView(ControlPlaneAuthenticatedView):
                     and response.json().get("code") == "EVENT_QUOTA_EXCEEDED"
                 ):
                     return Response(
-                        {"detail": "This project has used its event allowance."}, status=429
+                        {"detail": "This workspace has used its event allowance."}, status=429
                     )
         except httpx.HTTPError, httpx.InvalidURL, KeyError, TypeError, ValueError, AttributeError:
             pass

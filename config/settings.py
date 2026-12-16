@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 from .billing_catalog import catalog_defaults, verify_revised_staging_catalog
 from .db_url import parse_postgres_url
+from .hosted_policy import mandatory_feature
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
@@ -65,6 +66,16 @@ def env_optional_float(name: str, default: float) -> float:
 
 def env_optional_text(name: str, default: str) -> str:
     return os.getenv(name, "").strip() or default
+
+
+RUNTIME_ROLE = env_optional_text("HOOKSTRIDE_RUNTIME_ROLE", "")
+
+
+def product_feature(name: str, *, optional=False) -> bool:
+    if mandatory_feature(RUNTIME_ROLE, name):
+        return True
+    parser = env_optional_bool if optional else env_bool
+    return parser(name, False)
 
 
 DEBUG = env_bool("DJANGO_DEBUG", True)
@@ -447,8 +458,8 @@ HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR = env_optional_int(
     "HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR",
 )
 
-HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = env_optional_bool(
-    "HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED", False,
+HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = product_feature(
+    "HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED", optional=True,
 )
 
 # Preserve the legacy Free offer independently of custom workspace quotas.
@@ -549,9 +560,9 @@ WEBHOOK_SIGNING_ALLOW_PLAINTEXT = env_optional_bool("WEBHOOK_SIGNING_ALLOW_PLAIN
 # Inbound gateway is opt-in until its credential encryption and egress controls are configured.
 
 
-WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
-WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = env_optional_bool(
-    "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED", False,
+WEBHOOK_INGRESS_ENABLED = product_feature("WEBHOOK_INGRESS_ENABLED", optional=True)
+WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = product_feature(
+    "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED", optional=True,
 )
 WEBHOOK_MAX_FANOUT = env_optional_int("WEBHOOK_MAX_FANOUT", 25)
 WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
@@ -684,7 +695,9 @@ LOGGING = {
 # Exact externally configured origin used for Paystack's Next.js callback.
 GO_DELIVERY_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", "")
 GO_DASHBOARD_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID", "")
-GO_PAYLOAD_CONTRACTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED", False)
+GO_PAYLOAD_CONTRACTS_ENABLED = product_feature(
+    "HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED", optional=True,
+)
 GO_DASHBOARD_ORIGIN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_ORIGIN", "")
 GO_DESTINATION_PROBE_ORIGIN = env_optional_text("HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN", "")
 GO_DESTINATION_PROBE_SERVICE_TOKEN = env_optional_text(
@@ -693,9 +706,20 @@ GO_DESTINATION_PROBE_SERVICE_TOKEN = env_optional_text(
 GO_EVENT_API_ORIGIN = env_optional_text("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "")
 GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
-# Separate, disabled-by-default pilot; requires verified private feed and migration.
-GO_RECOVERY_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", False)
-GO_TERMINAL_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", False)
+GO_FLEET_HISTORY_KEY = env_optional_text("HOOKSTRIDE_GO_FLEET_HISTORY_KEY", "")
+GO_FLEET_TARGET_ID = env_optional_text("HOOKSTRIDE_GO_FLEET_TARGET_ID", "")
+# Hosted fleet commissioning is performed by the dedicated config-sync
+# service. Do not send owner-database credentials to the control-plane worker
+# or race a second periodic ownership controller against that service.
+if RUNTIME_ROLE not in {"hosted-control", "hosted-publisher"}:
+    CELERY_BEAT_SCHEDULE["auto-commission-go-fleet-workspaces"] = {
+        "task": "apps.billing.tasks.auto_commission_go_fleet",
+        "schedule": 60.0,
+        "options": {"expires": 55},
+    }
+# Hosted alerts are product capabilities; recipients still explicitly opt in.
+GO_RECOVERY_ALERTS_ENABLED = product_feature("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED")
+GO_TERMINAL_ALERTS_ENABLED = product_feature("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED")
 if GO_RECOVERY_ALERTS_ENABLED or GO_TERMINAL_ALERTS_ENABLED:
     CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.alerts.recovery_tasks")
 if GO_RECOVERY_ALERTS_ENABLED:
@@ -723,7 +747,7 @@ if WEBHOOK_INGRESS_ENABLED and WEBHOOK_LOCAL_FORWARDING_ENABLED:
 
 # Account erasure is enabled only after the separate erasure journal and
 # pre-access backup restore procedure have been commissioned.
-ACCOUNT_ERASURE_ENABLED = env_bool("HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED", False)
+ACCOUNT_ERASURE_ENABLED = product_feature("HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED")
 ACCOUNT_ERASURE_JOURNAL_DSN = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN", "")
 ACCOUNT_ERASURE_JOURNAL_KEY = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY", "")
 ACCOUNT_ERASURE_JOURNAL_ID = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_ID", "")

@@ -79,8 +79,12 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		}
 	}
 
-	extendedRecovery:=os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
-	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
+	// Commissioned fleet workers always produce recovery and terminal notices.
+	// Extended retry classification remains separate from notification availability.
+	circuit := fleet || circuitBreakerEnabled()
+	adaptive := fleet || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1"
+	extendedRecovery := os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
+	if extendedRecovery && (!circuit || !adaptive) {
 		log.Fatal("extended recovery requires circuit breaking and adaptive destination concurrency")
 	}
 	client := deliveryReceiverClient(proxy, parallelism)
@@ -88,12 +92,12 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	worker := deliveryWorker{
 		store: postgresStore{pool},
 		client: client, notify: deliveryNotificationsEnabled(),
-		circuit: circuitBreakerEnabled(),
+		circuit: circuit,
 		commissioned: epoch != "",
 		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
-		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
+		adaptiveDestination: adaptive,
 		extendedRecovery: extendedRecovery,
-		terminalNotices: os.Getenv("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED") == "1",
+		terminalNotices: fleet || os.Getenv("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED") == "1",
 		observeHTTP: configuredDeliveryHTTPObserver(),
 	}
 	if fleet {
