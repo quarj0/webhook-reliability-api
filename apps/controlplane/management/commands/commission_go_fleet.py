@@ -52,7 +52,7 @@ class Command(BaseCommand):
             raise CommandError(
                 "Configure required Go fleet dependencies: " + ", ".join(missing)
             )
-        roles = {key: roles[name] for name, key in role_env.items()}
+        roles = {key: role_values[name] for name, key in role_env.items()}
         try:
             delivery = delivery_config_key(os.environ["HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY"])
             inbound = inbound_config_key(os.environ["HOOKSTRIDE_GO_INBOUND_CONFIG_KEY"])
