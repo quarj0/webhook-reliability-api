@@ -253,6 +253,45 @@ class GatewayStreamTests(IsolatedAsyncioTestCase):
         assert self.proxy.active == 0
 
 
+    async def test_drain_preserves_existing_session_and_closes_listener(self):
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        try:
+            writer.write(b"existing session")
+            await writer.drain()
+            for _ in range(100):
+                if self.proxy.active == 1:
+                    break
+                await asyncio.sleep(0.01)
+            assert self.proxy.active == 1
+            draining = asyncio.create_task(self.proxy.drain(self.server, timeout=3))
+            await asyncio.sleep(0)
+            assert not self.proxy.accepting
+            assert not draining.done()
+            writer.write_eof()
+            assert await asyncio.wait_for(reader.read(), 2) == b"noisses gnitsixe"
+            await gateway.close(writer)
+            await draining
+            assert self.proxy.active == 0
+        finally:
+            await gateway.close(writer)
+
+    async def test_unfinished_session_fails_drain_instead_of_reporting_success(self):
+        _, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        try:
+            for _ in range(100):
+                if self.proxy.active == 1:
+                    break
+                await asyncio.sleep(0.01)
+            assert self.proxy.active == 1
+            with pytest.raises(TimeoutError):
+                await self.proxy.drain(self.server, timeout=0.05)
+            assert not self.proxy.accepting
+            assert self.proxy.active == 1
+        finally:
+            await gateway.close(writer)
+            await asyncio.wait_for(self.proxy.drained.wait(), 2)
+
+
 def test_idle_gateway_health_is_listener_only_but_explicit_sql_check_remains():
     with (
         patch.dict("os.environ", {"DATABASE_URL": DSN, "WEBHOOK_DATABASE_IDLE_MODE": "1"}),
