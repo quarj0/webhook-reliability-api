@@ -1,6 +1,8 @@
 """Staging bridge from existing typed routes to the legacy-safe sentinel."""
 
 from django.db import migrations, models
+
+from ._typed_route_reconciliation import ReconcileTypedRoutes
 from django.db.models import F, Q
 
 
@@ -20,7 +22,7 @@ def convert_typed_routes(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [("ingress", "0008_route_conditions")]
-    operations = [
+    shared_operations = [
         migrations.AddField(
             model_name="eventroute", name="condition_pattern",
             field=models.CharField(blank=True, default="", db_default="", max_length=160),
@@ -63,3 +65,7 @@ class Migration(migrations.Migration):
             ),
         ),
     ]
+
+    operations = [ReconcileTypedRoutes(
+        database_operations=shared_operations, state_operations=shared_operations,
+    )]
