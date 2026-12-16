@@ -6,9 +6,11 @@ The production API and all Django workers remain unchanged during preparation.
 
 ## Prerequisites
 
-- Verify exact candidate CI and immutable Go/Django image digests; the existing
-  production receipt currently covers Django only. Extend receipt verification
-  to Go before deploying these images.
+- Verify exact candidate CI and immutable Go, Go egress proxy and Django image
+  digests; the existing production receipt currently covers Django only. Extend
+  receipt verification to Go and its egress proxy before deploying these images.
+  Supply `HOOKSTRIDE_PRODUCTION_GO_EGRESS_IMAGE` as a verified digest reference;
+  never build a production runtime image on the deployment host.
 - Run the read-only `audit_go_production --expected-database DATABASE` command
   against the actual production control database with the candidate code.
 - Use the existing production PostgreSQL database, with separate schemas,
