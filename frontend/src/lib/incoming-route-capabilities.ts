@@ -62,6 +62,15 @@ export function routeConditionsMatch(expected: RouteConditions, actual: unknown)
 }
 
 
+export function canonicalGoIngressOrigin(origin?: string): string {
+  return origin?.replace(/\\/+$/, "").replace(/\\/go$/, "") ?? "";
+}
+
+export function goIngressUrl(origin: string | undefined, sourceId: string | undefined): string {
+  const base = canonicalGoIngressOrigin(origin);
+  return base && sourceId ? `${base}/ingest/v2/${sourceId}/` : "";
+}
+
 export function referenceRoutingAvailable(provider: string, goOriginAvailable: boolean, goCustomEnabled: boolean): boolean {
   if (provider === "shopify") return false;
   if (provider === "custom") return !(goCustomEnabled || goOriginAvailable);
