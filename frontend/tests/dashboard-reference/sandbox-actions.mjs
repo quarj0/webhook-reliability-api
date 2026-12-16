@@ -124,9 +124,21 @@ export async function verifySandboxActions({ browser, origin, cookieValue }) {
     await expect(page.getByRole("row").filter({ hasText: "Action suite edited receiver" })).toContainText("Delivered");
 
     await go("API Keys & Security");
-    await page.getByPlaceholder("Key label (e.g. Worker Prod)").fill("Action suite key");
     await button("Generate Key").click();
-    await expect(page.getByText("Action suite key", { exact: true })).toBeVisible();
+    const keyDialog = page.getByRole("dialog", { name: "Generate API key" });
+    await keyDialog.getByLabel("Key name").fill("Action suite key");
+    await keyDialog.getByLabel("Key lifetime").selectOption("7");
+    const generateKey = keyDialog.getByRole("button", { name: "Generate API key" });
+    await expect(generateKey).toBeDisabled();
+    await keyDialog.getByRole("checkbox", { name: /Read events/ }).check();
+    await generateKey.click();
+    await expect(keyDialog).toHaveCount(0);
+    const createdKey = page.getByRole("row").filter({ hasText: "Action suite key" });
+    await expect(createdKey).toContainText("events:read");
+    await expect(createdKey).not.toContainText("events:write");
+    const expiration = new Date();
+    expiration.setUTCDate(expiration.getUTCDate() + 7);
+    await expect(createdKey).toContainText(expiration.toISOString().slice(0, 10));
 
     await go("Account Settings");
     await tab("Account settings tabs", "Security").click();

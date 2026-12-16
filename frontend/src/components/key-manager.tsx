@@ -9,6 +9,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import type { ApiKey } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 import { SettingsDialog } from "@/components/settings-dialog";
+import { ProjectKeyCreateDialog, keyLifetimes } from "@/components/project-key-create-dialog";
 import styles from "./key-manager.module.css";
 
 export function KeyManager({
@@ -36,7 +37,6 @@ export function KeyManager({
   }, []);
   const capacity = keyCapacity(keys, activeLimit, now);
   const [name, setName] = useState("");
-  const [days, setDays] = useState("90");
   const [secret, setSecret] = useState("");
   const [creating,setCreating]=useState(false);
   const [editing,setEditing]=useState<ApiKey|null>(null);
@@ -49,8 +49,7 @@ export function KeyManager({
   const [unknown, setUnknown] = useState(false);
   const pending = useRef(false);
 
-  async function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function create({ name, expiresDays }: { name: string; expiresDays: number }) {
     if (!canManage || pending.current || secret || unknown || capacity.atLimit) return;
     pending.current = true;
     setBusy(true);
@@ -61,7 +60,7 @@ export function KeyManager({
         signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, expires_days: Number(days) }),
+        body: JSON.stringify({ name, expires_days: expiresDays }),
       }), r => r.json(), 10000);
       const data = response?.data as {
         detail?: string;
@@ -75,7 +74,6 @@ export function KeyManager({
       setKeys((old) => [data.api_key!, ...old]);
       setCreating(false);
       setSecret(data.key);
-      setName("");
     } catch {
       setUnknown(true);
       toast.error("Key operation could not be confirmed. Reload key history before retrying.");
@@ -224,11 +222,10 @@ export function KeyManager({
   const status=(key:ApiKey)=>keyIsActive(key,now)?"Active":key.is_active&&!key.revoked_at?"Expired":"Revoked";
   const date=(value:string|null)=>value?new Date(value).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}):"—";
   const filtered=keys.filter(key=>(filter==="all"||status(key).toLowerCase()===filter)&&[key.name,key.masked_key].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())));
-  const lifetimes=[["7","7 days"],["30","30 days"],["90","90 days (recommended)"],["180","180 days"],["365","1 year"],["730","2 years"],["1095","3 years"],["3650","Up to 10 years (higher risk)"]];
   return <section className={styles.manager+" hs-project-keys"} id="keys" aria-label="API key management">
     <div className={styles.toolbar}>
       <span className="workspace-muted">{capacity.active} active{activeLimit!==null?" · "+capacity.remaining+" slots available":""}</span>
-      {canManage&&<button type="button" className="workspace-button" disabled={disabled||capacity.atLimit} onClick={()=>{setName("");setDays("90");setCreating(true);}}>+ Generate API key</button>}
+      {canManage&&<button type="button" className="workspace-button" disabled={disabled||capacity.atLimit} onClick={()=>setCreating(true)}>+ Generate API key</button>}
     </div>
     {activeLimit!==null&&<p className="key-policy-note" aria-label="Active API key capacity">{capacity.active} of {activeLimit} active API keys · {capacity.remaining} available slots.{capacity.atLimit&&" Active keys can still be rotated."} Capacity is advisory and may change. <button type="button" className="workspace-back" disabled={busy||Boolean(secret)} onClick={()=>window.location.reload()}>Refresh capacity</button></p>}
     {unknown&&<p role="alert">Key operation unconfirmed. <button type="button" className="workspace-back" onClick={()=>window.location.reload()}>Reload keys</button></p>}
@@ -253,17 +250,12 @@ export function KeyManager({
       </table>
     </div>
     <p className="workspace-muted">Showing {filtered.length} of {keys.length} keys. Full secrets are only available when issued or rotated.</p>
-    {creating&&<SettingsDialog title="Generate API key" busy={busy} onClose={()=>setCreating(false)}>
-      <form className={styles.form} onSubmit={create}>
-        <label className="workspace-field">Key name<input required autoFocus maxLength={120} autoComplete="off" placeholder="Production API key" value={name} onChange={event=>setName(event.target.value)}/></label>
-        <label className="workspace-field">Expires after<select aria-label="Key lifetime" value={days} onChange={event=>setDays(event.target.value)}>{lifetimes.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
-        <div className="workspace-actions"><button className="workspace-button" disabled={disabled||capacity.atLimit||!name.trim()}>{busy?"Generating…":"Generate API key"}</button><button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={()=>setCreating(false)}>Cancel</button></div>
-      </form>
-    </SettingsDialog>}
+    {creating && <ProjectKeyCreateDialog busy={busy} disabled={disabled || capacity.atLimit}
+      onClose={() => setCreating(false)} onCreate={create} />}
     {editing&&canEdit&&<SettingsDialog title="Edit API key" busy={busy} onClose={()=>setEditing(null)}>
       <form className={styles.form} onSubmit={edit}>
         <label className="workspace-field">Key name<input required autoFocus maxLength={120} value={name} onChange={event=>setName(event.target.value)}/></label>
-        <label className="workspace-field">Expiration<select value={editDays} onChange={event=>setEditDays(event.target.value)}><option value="">Keep current expiration</option>{lifetimes.map(([value,label])=><option key={value} value={value}>{label} from today</option>)}</select></label>
+        <label className="workspace-field">Expiration<select value={editDays} onChange={event=>setEditDays(event.target.value)}><option value="">Keep current expiration</option>{keyLifetimes.map(([value,label])=><option key={value} value={value}>{label} from today</option>)}</select></label>
         <p className="workspace-muted">Changing the lifetime does not rotate the secret.</p>
         <div className="workspace-actions"><button className="workspace-button" disabled={disabled||!name.trim()}>Save changes</button><button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={()=>setEditing(null)}>Cancel</button></div>
       </form>
