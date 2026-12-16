@@ -100,11 +100,10 @@ class IncomingSourceCreateSerializer(IncomingSourceSerializer):
         project = self.context["request"].auth.project
         secret = validated_data.pop("signing_secret", None)
         # Import here because control_api also uses ingress serializers.
-        from apps.events.go_history import uses_go_history
         from apps.ingress.control_api import shopify_ingest_origin
 
         origin = shopify_ingest_origin(project)
-        if uses_go_history(project) and not origin:
+        if not origin:
             raise serializers.ValidationError({
                 "provider": "Go ingress is temporarily unavailable. Use the dashboard when ready.",
             })
