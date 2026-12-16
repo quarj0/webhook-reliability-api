@@ -15,6 +15,8 @@ on:
       - scripts/ops/production_receipt_r2.py
       - scripts/ops/verify_production_candidate.py
       - dataplane/**
+      - apps/controlplane/management/commands/production_expand_schema.py
+      - tests/test_production_schema_expansion.py
       - .github/workflows/ci.yml
       - .github/workflows/production-go-private-compose.yml
 permissions:
@@ -140,6 +142,46 @@ jobs:
           uv run --frozen python manage.py migrate --noinput
           (cd dataplane && go build -o "$RUNNER_TEMP/hookstride-go" .)
           HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$DATABASE_URL?sslmode=disable" "$RUNNER_TEMP/hookstride-go" init-schema
+      - name: Rehearse forward-only schema expansion against disposable PostgreSQL
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          uv run --frozen pytest -q tests/test_production_schema_expansion.py
+          fixture=apps/controlplane/migrations/9999_rollout_expansion_fixture.py
+          test ! -e "$fixture"
+          trap 'rm -f "$fixture"' EXIT
+          uv run --frozen python manage.py shell -c '
+          from pathlib import Path
+          from django.db import connection
+          from django.db.migrations.executor import MigrationExecutor
+          leaves = MigrationExecutor(connection).loader.graph.leaf_nodes("controlplane")
+          assert len(leaves) == 1
+          Path("apps/controlplane/migrations/9999_rollout_expansion_fixture.py").write_text(
+              "from django.db import migrations, models\n"
+              "class Migration(migrations.Migration):\n"
+              f"    dependencies = {leaves!r}\n"
+              "    operations = [migrations.AddField(model_name=\"projectsubscription\", "
+              "name=\"rollout_fixture\", field=models.TextField(null=True))]\n"
+          )'
+          cmd=(uv run --frozen python manage.py production_expand_schema --expected-database hookstride_production_fixture)
+          "${cmd[@]}" > "$RUNNER_TEMP/expansion.json"
+          digest="$(python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["migrations"] == [["controlplane","9999_rollout_expansion_fixture"]] and not d["applied"]; print(d["plan_sha256"])' < "$RUNNER_TEMP/expansion.json")"
+          if "${cmd[@]}" --apply-plan wrong; then exit 1; fi
+          "${cmd[@]}" --apply-plan "$digest"
+          "${cmd[@]}" | python3 -c 'import json,sys; assert json.load(sys.stdin)["migrations"] == []'
+          if "${cmd[@]}" --apply-plan "$digest"; then exit 1; fi
+          uv run --frozen python manage.py shell -c '
+          from django.db import connection
+          from apps.controlplane.models import ProjectSubscription
+          with connection.cursor() as c:
+              c.execute("SELECT is_nullable FROM information_schema.columns WHERE table_schema = %s AND table_name = %s AND column_name = %s", ["public", ProjectSubscription._meta.db_table, "rollout_fixture"])
+              assert c.fetchone() == ("YES",)
+          '
+          if uv run --frozen python manage.py production_expand_schema --expected-database wrong_database; then exit 1; fi
+
       - name: Rehearse fresh bootstrap and refusal of wrong database, pin and rerun
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
