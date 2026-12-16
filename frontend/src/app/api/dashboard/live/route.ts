@@ -374,6 +374,8 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
   const [createSource, createRoute, createConditions] = await Promise.all([
     canManage && supportsMethod(token,root+"incoming/sources/","POST"),
     canManage && supportsMethod(token,root+"incoming/routes/","POST"),
+    // Dedicated typed endpoint exists on backend-dev and main. Never fall back
+    // to legacy incoming/routes/: older serializers can silently discard conditions.
     canManage && supportsMethod(token,root+"incoming/condition-routes/","POST"),
   ]);
   // Only public metadata; signing credentials are never part of inventory.
@@ -474,6 +476,7 @@ async function ingressMutation(token:string, body:Row) {
       if(data.provider==="custom"&&(typeof data.signing_secret!=="string"||!data.signing_secret))return failure(502);
       return reply({source:sourceMetadata(data,result.data.ingest_path),...(data.provider==="custom"?{signing_secret:data.signing_secret}:{})},201);
     }
+    if(action==="create_condition_route" && !validConditions(data.conditions)) return failure(502);
     return reply({id:data.id},201);
   }catch{return failure(503);}
 }

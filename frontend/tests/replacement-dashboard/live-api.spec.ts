@@ -234,7 +234,7 @@ test('live inbound source and routing use authoritative inventory and one-time c
   await page.getByRole('button',{name:'New Source',exact:true}).click();
   const dialog=page.getByRole('dialog');
   await dialog.getByLabel('Source Name').fill('Custom Source');
-  await expect(dialog.locator('option[value="shopify"]')).toBeDisabled();
+  await expect(dialog.locator('option[value="shopify"][disabled]')).toHaveCount(1);
   await expect(dialog.locator('option[value="resend"]')).toHaveCount(0);
   await dialog.getByRole('button',{name:'Create Source'}).click();
   await expect(page.getByTestId('one-time-source-secret')).toHaveText(secret);
