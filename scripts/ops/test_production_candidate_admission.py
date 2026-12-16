@@ -26,7 +26,12 @@ from production_candidate_admission import (
     select_receipt_transport,
 )
 from production_receipt_r2 import BUCKET, ReleaseBucket, object_key
-from verify_production_candidate import GitHub, verified_candidate, verified_go_candidate
+from verify_production_candidate import (
+    GitHub,
+    verified_candidate,
+    verified_go_candidate,
+    verified_runtime_candidate,
+)
 
 REVISION = "a" * 40
 IMAGE = "ghcr.io/quarj0/hookstride-production-django@sha256:" + "b" * 64
@@ -439,3 +444,52 @@ class GoReceiptTests(unittest.TestCase):
         client.job_log = moved
         with self.assertRaisesRegex(ValueError, "Main moved"):
             verified_go_candidate(client, 123, Bucket())
+
+
+    def test_full_runtime_verifier_requires_both_receipts_from_one_attempt(self):
+        owner = self
+        django = R2ReceiptTests()
+        django.setUp()
+        go_data = json.dumps(self.receipt).encode()
+        log = django.log + GO_HASH_MARKER + hashlib.sha256(go_data).hexdigest().encode() + b"\n"
+
+        class Client:
+            revision = REVISION
+
+            def metadata(self, path):
+                if path == "/git/ref/heads/main":
+                    return {"ref": "refs/heads/main", "object": {
+                        "type": "commit", "sha": self.revision,
+                    }}
+                if path == "/actions/runs/123":
+                    return owner.run
+                if path == "/actions/runs/123/attempts/2/jobs?per_page=100":
+                    return {"total_count": 1, "jobs": owner.jobs}
+                raise AssertionError(path)
+
+            def job_log(self, job_id):
+                owner.assertEqual(job_id, 42)
+                return log
+
+        class Bucket:
+            def read(self, revision, run_id, attempt, *, kind="django"):
+                owner.assertEqual((revision, run_id, attempt), (REVISION, 123, 2))
+                return django.payload if kind == "django" else go_data
+
+        client = Client()
+        result = verified_runtime_candidate(client, 123, Bucket())
+        self.assertEqual(result["images"], {"django": IMAGE, **self.receipt["images"]})
+        self.assertEqual(result["image"], IMAGE)
+        self.jobs[0]["steps"][-1]["conclusion"] = "skipped"
+        with self.assertRaises(ValueError):
+            verified_runtime_candidate(client, 123, Bucket())
+        self.jobs[0]["steps"][-1]["conclusion"] = "success"
+
+        class ChangedBucket(Bucket):
+            def read(self, revision, run_id, attempt, *, kind="django"):
+                if kind == "go":
+                    client.revision = "c" * 40
+                return super().read(revision, run_id, attempt, kind=kind)
+
+        with self.assertRaisesRegex(ValueError, "Main moved"):
+            verified_runtime_candidate(client, 123, ChangedBucket())
