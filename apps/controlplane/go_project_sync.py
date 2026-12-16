@@ -34,6 +34,10 @@ class ProjectSyncConflict(Exception):
 
 
 def go_pilot_disabled_reason(project):
+    # A workspace that has crossed the fenced Go handoff is governed by the
+    # fleet allocation, not the single-project pilot restrictions below.
+    if getattr(project, "django_admission_epoch", None) is not None:
+        return None
     project_id = project.pk
     if (
         ProjectSubscription.objects.filter(project_id=project_id)
