@@ -38,7 +38,7 @@ test("refresh remains reachable when deleting one of 51 destinations from page o
 test("creation and editing cannot strand an evicted destination row", () => {
   const manager = readFileSync(new URL("../../src/components/destination-manager.tsx", import.meta.url), "utf8");
   const form = readFileSync(new URL("../../src/components/destination-create-form.tsx", import.meta.url), "utf8");
-  assert.match(manager, /interactionLocked=\{navigationLocked\}/);
+  assert.match(manager, /interactionLocked=\{navigationLocked \|\| createUnconfirmed\}/);
   assert.match(manager, /navigationLocked = workflowLocked \|\| anyPending \|\| hasDrafts/);
   assert.match(manager, /workflowLocked = creating \|\| Boolean\(secret \|\| testing \|\| configuring\)/);
   assert.match(manager, /if \(createPending\.current \|\| pendingRows\.current\.size \|\| navigationLocked\) return false/);

@@ -130,7 +130,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("link", { name: "Add project", exact: true }).click();
   const create = page.getByRole("dialog", { name: "Create Application Project" });
   await expect(create).toBeVisible();
-  await expect(page.getByText(/don’t need to create a new workspace to add another project/)).toBeVisible();
+  await expect(create.getByText(/don’t need to create a new workspace to add another project/)).toBeVisible();
   const workspaceId = await create.getByRole("combobox", { name: "Workspace", exact: true }).inputValue();
   await create.getByLabel("Project Display Name").fill(longProject);
   const workspaceWrites: string[] = [];
