@@ -157,7 +157,7 @@ export function liveEventRecord(event,detail){
     headers:last?.request_headers??{},attempts,attemptCount:event.attempt_count,
     timing:{dnsMs:'—',tcpMs:'—',tlsMs:'—',receiverMs:shown(last?.receiver_response_ms)}};
 }
-const noResources=Object.freeze({sources:[],destinations:[],connections:[],events:[],eventCount:null,overview:null,destinationCapabilities:{},loading:false});
+const noResources=Object.freeze({sources:[],destinations:[],connections:[],events:[],eventCount:null,overview:null,destinationCapabilities:{},sourceCapabilities:{},loading:false});
 export function useLiveResources(enabled,projectId){
   const [snapshot,setSnapshot]=useState(null);
   const [version,setVersion]=useState(0);
@@ -188,7 +188,7 @@ export function useLiveResources(enabled,projectId){
         sourceName:sources.find(x=>x.id===route.source)?.name??route.source,destinationName:rows.find(x=>x.id===route.endpoint)?.name??route.endpoint,
         eventFilter:route.event_pattern,contractMode:'—',forwarded24h:'—',conditions:Array.isArray(route.conditions?.rules)?route.conditions.rules:[]}));
       setSnapshot({projectId,loading:false,sources,destinations:rows,connections,events:(Array.isArray(logs?.results)?logs.results:[]).map(ev=>liveEventRecord(ev)),
-        eventCount:typeof logs?.count==='number'?logs.count:null,overview,destinationCapabilities:d?.capabilities??{},
+        eventCount:typeof logs?.count==='number'?logs.count:null,overview,destinationCapabilities:d?.capabilities??{},sourceCapabilities:ingress?.capabilities??{},
         failed:results.some(x=>x.status==='rejected')});
     });
     return()=>controller.abort();

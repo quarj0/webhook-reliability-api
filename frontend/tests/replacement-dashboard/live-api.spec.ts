@@ -231,6 +231,43 @@ test('original API key action layout does not introduce Production-only edit or 
   expect(writes).toEqual([]);
 });
 
+test('source rename keeps the original dialog and only submits the supported display name',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const sourceId='66666666-6666-6666-6666-666666666666';
+  let name='Live source',reject=true;
+  const writes:unknown[]=[];
+  await page.route('**/api/dashboard/live**',async route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(req.method()==='POST'){
+      const body=req.postDataJSON();writes.push(body);
+      if(reject)return route.fulfill({status:503,json:{detail:'Backend request failed.'}});
+      name=body.name;
+      return route.fulfill({json:{id:sourceId,name}});
+    }
+    if(url.searchParams.get('section')==='sources')return route.fulfill({json:{sources:[{id:sourceId,name,provider:'shopify',routing:'rules',is_active:true}],routes:[],capabilities:{renameSource:true}}});
+    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
+    if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team'}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/Inbound Sources/}).click();
+  await page.getByRole('button',{name:'Edit source Live source',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Edit source'});
+  await expect(dialog.getByRole('checkbox',{name:'Enable deduplication'})).toBeDisabled();
+  await expect(dialog.getByRole('checkbox',{name:'Enable deduplication'})).toHaveJSProperty('indeterminate',true);
+  await dialog.getByLabel('Display name').fill('Renamed source');
+  await dialog.getByRole('button',{name:'Save Changes'}).click();
+  await expect(page.getByText('Update failed',{exact:true})).toBeVisible();
+  await expect(dialog).toBeVisible();
+  await expect(page.getByText('Live source',{exact:true})).toBeVisible();
+  reject=false;
+  await dialog.getByRole('button',{name:'Save Changes'}).click();
+  await expect(page.getByRole('button',{name:'Edit source Renamed source',exact:true})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'Pause',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Delete source Renamed source',exact:true})).toBeDisabled();
+  expect(writes).toEqual(Array(2).fill({ingress_action:'rename_source',project_id:projectId,source_id:sourceId,name:'Renamed source'}));
+});
+
 test('Production uses the original dashboard layout with live reads and no mock mutations',async({page,context})=>{
  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
  const sourceId='66666666-6666-6666-6666-666666666666',destinationId='77777777-7777-7777-7777-777777777777';
@@ -257,6 +294,7 @@ test('Production uses the original dashboard layout with live reads and no mock 
  await expect(page.getByText('Live source',{exact:true}).first()).toBeVisible();
  await expect(page.getByRole('button',{name:'Compact Table',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'New Source',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'Edit source Live source',exact:true})).toBeDisabled();
  await nav.getByRole('button',{name:/Routing & Transforms/}).click();
  await expect(page.getByRole('heading',{name:'Routing Rule Preview'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Add Connection',exact:true})).toBeDisabled();

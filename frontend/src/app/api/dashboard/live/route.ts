@@ -406,12 +406,13 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
       !record(b) || !Array.isArray(b.routes) || !b.routes.every(validRoute) ||
       !record(d) || !Array.isArray(d.results) || !d.results.every(validDestination) ||
       !(d.next === null || typeof d.next === "string") || !(d.previous === null || typeof d.previous === "string")) return failure(502);
-  const [createSource, createRoute, createConditions] = await Promise.all([
+  const [createSource, createRoute, createConditions, renameSource] = await Promise.all([
     canManage && supportsMethod(token,root+"incoming/sources/","POST"),
     canManage && supportsMethod(token,root+"incoming/routes/","POST"),
     // Dedicated typed endpoint exists on backend-dev and main. Never fall back
     // to legacy incoming/routes/: older serializers can silently discard conditions.
     canManage && supportsMethod(token,root+"incoming/condition-routes/","POST"),
+    canManage && !!a.sources[0] && supportsMethod(token,root+"incoming/sources/"+a.sources[0].id+"/","PATCH"),
   ]);
   // Only public metadata; signing credentials are never part of inventory.
   const sourceList = a.sources.map(src=>sourceMetadata(src,a.ingest_path));
@@ -420,7 +421,7 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
   return reply({sources:sourceList,routes:routeList,destinations:d.results.map(destinationMetadata),
     destinationPage:Number(page),hasNext:d.next!==null,hasPrevious:d.previous!==null,
     shopifyAvailable:!!secureOrigin(a.shopify_ingest_origin),
-    capabilities:{createSource,createRoute,createConditions,updateSecret:canManage}});
+    capabilities:{createSource,createRoute,createConditions,renameSource,updateSecret:canManage}});
 }
 function shortString(v:unknown, max:number): v is string {
   return typeof v === "string" && v.trim().length > 0 && v.length <= max;
@@ -443,10 +444,11 @@ function validConditions(value:unknown): boolean {
 async function ingressMutation(token:string, body:Row) {
   const action=body.ingress_action, projectId=body.project_id;
   if (typeof projectId!=="string" || !uuid.test(projectId) ||
-    !["create_source","provider_secret","create_route","create_condition_route"].includes(String(action))) return failure(400);
+    !["create_source","rename_source","provider_secret","create_route","create_condition_route"].includes(String(action))) return failure(400);
   const common=["ingress_action","project_id"];
   const allowed=action==="create_source"?[...common,"name","provider","signing_secret","default_destination"]:
     action==="provider_secret"?[...common,"source_id","signing_secret"]:
+    action==="rename_source"?[...common,"source_id","name"]:
     [...common,"source_id","destination_id","event_pattern",...(action==="create_condition_route"?["conditions"]:[])];
   if(Object.keys(body).some(k=>!allowed.includes(k)))return failure(400);
   if(action==="create_source"){
@@ -460,7 +462,8 @@ async function ingressMutation(token:string, body:Row) {
   } else {
     if(typeof body.source_id!=="string"||!uuid.test(body.source_id))return failure(400);
     if(action==="provider_secret" && !shortString(body.signing_secret,255))return failure(400);
-    if(action!=="provider_secret" && (typeof body.destination_id!=="string"||!uuid.test(body.destination_id)||
+    if(action==="rename_source" && !shortString(body.name,120))return failure(400);
+    if((action==="create_route"||action==="create_condition_route") && (typeof body.destination_id!=="string"||!uuid.test(body.destination_id)||
        !shortString(body.event_pattern,160)))return failure(400);
     if(action==="create_condition_route"&&!validConditions(body.conditions))return reply({detail:"Use a valid all/any condition set with 1–5 equality or existence rules."},400);
   }
@@ -492,19 +495,24 @@ async function ingressMutation(token:string, body:Row) {
     if(!validDestination(d.data)||d.data.id!==destination||!d.data.is_active)return failure(409);
   }
   const path=root+(action==="create_source"?"incoming/sources/":action==="provider_secret"?"incoming/sources/"+body.source_id+"/secret/":
+    action==="rename_source"?"incoming/sources/"+body.source_id+"/":
     action==="create_condition_route"?"incoming/condition-routes/":"incoming/routes/");
-  if(!await supportsMethod(token,path,"POST"))return failure(405);
+  const method=action==="rename_source"?"PATCH":"POST";
+  if(!await supportsMethod(token,path,method))return failure(405);
   const payload=action==="create_source"?{name:String(body.name).trim(),provider:body.provider,routing:"rules",
       ...(body.signing_secret!==undefined?{signing_secret:body.signing_secret}:{}),
       ...(body.default_destination?{default_destination:body.default_destination}:{})}:
     action==="provider_secret"?{signing_secret:body.signing_secret}:
+    action==="rename_source"?{name:String(body.name).trim()}:
     {source:body.source_id,endpoint:body.destination_id,event_pattern:String(body.event_pattern).trim(),
       ...(action==="create_condition_route"?{conditions:body.conditions}:{})};
   try{
-    const response=await djangoFetch(path,{method:"POST",signal:AbortSignal.timeout(15000),body:JSON.stringify(payload)},token);
-    if(response.status!==(action==="provider_secret"?200:201))return failure(response.status);
+    const response=await djangoFetch(path,{method,signal:AbortSignal.timeout(15000),body:JSON.stringify(payload)},token);
+    if(response.status!==(["provider_secret","rename_source"].includes(String(action))?200:201))return failure(response.status);
     const data:unknown=await response.json();
     if(action==="provider_secret")return record(data)&&data.updated===true?reply({updated:true}):failure(502);
+    if(action==="rename_source")return record(data)&&data.id===body.source_id&&data.name===String(body.name).trim()
+      ?reply({id:data.id,name:data.name}):failure(502);
     if(!record(data)||typeof data.id!=="string"||!uuid.test(data.id))return failure(502);
     if(action==="create_source"){
       if(!validSource(data)||data.provider!==body.provider)return failure(502);
