@@ -1,9 +1,9 @@
 """Staging bridge from existing typed routes to the legacy-safe sentinel."""
 
 from django.db import migrations, models
+from django.db.models import F, Q
 
 from ._typed_route_reconciliation import ReconcileTypedRoutes
-from django.db.models import F, Q
 
 
 def convert_typed_routes(apps, schema_editor):
