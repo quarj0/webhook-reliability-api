@@ -453,3 +453,41 @@ test('customer portal test receipt is persistent and only available in Testing',
   await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByText('Last customer test · Simulated',{exact:true})).toHaveCount(0);
 });
+
+test('team invitations can be edited and canceled without affecting the other environment', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Workspace & Team');
+  const email='new-member@example.invalid';
+  await page.getByPlaceholder('colleague@company.com').fill(email);
+  await page.getByRole('button',{name:'Send Workspace Invite'}).click();
+  const role=page.getByLabel('Role for '+email,{exact:true});
+  await expect(role).toHaveValue('Developer');
+  await role.selectOption('Viewer');
+  await page.reload();
+  await navigate(page,'Workspace & Team');
+  await expect(role).toHaveValue('Viewer');
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(role).toHaveCount(0);
+  await page.getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(role).toHaveValue('Viewer');
+  await page.getByRole('button',{name:'Remove member '+email,exact:true}).click();
+  await page.getByRole('dialog',{name:'Remove team member'}).getByRole('button',{name:'Confirm Removal'}).click();
+  await expect(role).toHaveCount(0);
+});
+
+test('project resource counts reflect the actual environment inventory', async ({page})=>{
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Projects');
+  const project=page.getByRole('heading',{name:'Checkout Core',exact:true}).locator('../../../..');
+  await expect(project).toContainText('3 dest');
+  await navigate(page,'Destinations');
+  await page.getByRole('button',{name:'Delete destination Primary Order Fulfillment',exact:true}).click();
+  await page.getByRole('dialog',{name:'Delete destination',exact:true}).getByRole('button',{name:'Confirm Deletion'}).click();
+  await navigate(page,'Projects');
+  await expect(project).toContainText('2 dest');
+  await page.reload();
+  await navigate(page,'Projects');
+  await expect(project).toContainText('2 dest');
+});

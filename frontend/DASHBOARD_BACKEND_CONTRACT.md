@@ -35,3 +35,6 @@ The preview uses supplied historic prices and provisional entitlements; the sepa
 
 ## Future explicit project promotion
 Not implemented. Promotion must copy an explicitly selected, validated configuration snapshot into a new Production project, remap IDs, reissue ingestion URLs and credentials, review destination endpoints and alerts, and require confirmation. Never copy historical events, attempts, usage, invoices, test credits, API secrets, HMAC secrets, integration credentials or environment-specific auth. Reject invalid/missing references, enforce plan limits and preserve source project state.
+
+### Administration clarification
+Project summaries must return counts derived from actual inventory, including active non-expired API keys. Workspace member role changes and pending invitation cancellation are environment-scoped, permission-checked, and audited. Protect the workspace owner from demotion or removal through ordinary member operations.

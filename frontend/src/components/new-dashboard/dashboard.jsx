@@ -1670,7 +1670,7 @@ function useScopedList(scope, field, seed) {
       return next;
     });
   }, [environment, setRecords]);
-  return [items, setItems, removeProject];
+  return [items, setItems, removeProject, records];
 }
 
 export default function App({ initialEnvironment = 'Testing' } = {}) {
@@ -1720,8 +1720,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
   // Per-project, per-environment resources; no shared event or destination arrays.
   const scope = activeEnvironment + ':' + activeProjectId;
-  const [rawSources, setSources, clearSources] = useScopedList(scope, 'sources', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_SOURCES } : {});
-  const [endpoints, setEndpoints, clearEndpoints] = useScopedList(scope, 'destinations', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_ENDPOINTS } : {});
+  const [rawSources, setSources, clearSources, sourceRecords] = useScopedList(scope, 'sources', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_SOURCES } : {});
+  const [endpoints, setEndpoints, clearEndpoints, destinationRecords] = useScopedList(scope, 'destinations', isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_ENDPOINTS } : {});
   const [connections, setConnections, clearConnections] = useScopedList(scope, 'connections', isSandboxEnv ? {
     [INITIAL_SCOPE]: INITIAL_CONNECTIONS.map(c => ({
       ...c,
@@ -1856,13 +1856,18 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const [teamMembers, setTeamMembers] = usePersistentState(activeEnvironment, 'team', isSandboxEnv ? INITIAL_TEAM : []);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('Developer');
-  const [apiKeys, setApiKeys, clearApiKeys] = useScopedList(scope, 'api-keys', isSandboxEnv ? {
+  const [memberToRemove,setMemberToRemove] = useState(null);
+  const [apiKeys, setApiKeys, clearApiKeys, keyRecords] = useScopedList(scope, 'api-keys', isSandboxEnv ? {
     [INITIAL_SCOPE]: [{
       id: 'key_01', name: 'Primary Backend Worker', prefix: 'hs_test_9a4f1c...',
       last4: '8e2b', scopes: ['webhooks:write', 'webhooks:read', 'replay:execute'],
       createdAt: '2026-11-02', expiresAt: '2027-05-02', status: 'active',
     }],
   } : {});
+  const projectInventory = useMemo(() => projects.map(p => {
+    const key = activeEnvironment + ':' + p.id;
+    return {...p, destinationsCount:(destinationRecords[key] || []).length, sourcesCount:(sourceRecords[key] || []).length, activeKeysCount:(keyRecords[key] || []).filter(k=>k.status==='active' && (!k.expiresAt || k.expiresAt >= new Date().toISOString().slice(0,10))).length};
+  }),[projects,activeEnvironment,destinationRecords,sourceRecords,keyRecords]);
   const [mfaEnabled, setMfaEnabled] = usePersistentState(activeEnvironment, 'mfa', true);
   const [ssrfProtection, setSsrfProtection] = usePersistentState(activeEnvironment, 'ssrf', true);
   const [payloadRedaction, setPayloadRedaction] = usePersistentState(activeEnvironment, 'redaction', true);
@@ -2795,10 +2800,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
         currentPlan={currentPlan}
         effectiveQuotaLimit={effectiveQuotaLimit}
         accountUsage={accountUsage}
-        projects={projects.map(p => ({
-          ...p,
-          eventsThisPeriod: isSandboxEnv ? p.eventsThisPeriod : 0,
-        }))}
+        projects={projectInventory}
         activeProjectId={activeProjectId}
         onSelectProject={setActiveProjectId}
         activeEnvironment={activeEnvironment}
@@ -4019,7 +4021,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     Workspace Projects ({projects.length} / {currentPlan.projectLimit})
                   </h2>
                   <p className="text-xs text-zinc-400 mt-0.5">
-                    Each project is automatically provisioned in the delivery data plane with isolated policies and retention.
+                    Manage projects with isolated policies, resources and retention.
                   </p>
                 </div>
                 <button
@@ -4051,7 +4053,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {projects.map((proj) => (
+                  {projectInventory.map((proj) => (
                     <div
                       key={proj.id}
                       className={`p-4 rounded-xl bg-[#111113] border space-y-3 ${
@@ -4107,7 +4109,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                             Period Usage & Resources
                           </span>
                           <span className="font-mono text-zinc-200 mt-0.5 block">
-                            {(isSandboxEnv ? proj.eventsThisPeriod : 0).toLocaleString()} ev • {isSandboxEnv ? proj.destinationsCount : (proj.id === activeProjectId ? endpoints.length : 0)} dest
+                            {(proj.eventsThisPeriod || 0).toLocaleString()} ev • {proj.destinationsCount} dest • {proj.sourcesCount} sources • {proj.activeKeysCount} keys
                           </span>
                         </div>
                       </div>
@@ -4173,13 +4175,13 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     onSubmit={(e) => {
                       e.preventDefault();
                       if (!inviteEmail.trim()) return;
-                      if (teamMembers.some(m => m.email.toLowerCase() === inviteEmail.trim().toLowerCase())) { triggerToast('Already invited', 'This email already belongs to the workspace.'); return; }
+                      if (userAccount.email.toLowerCase() === inviteEmail.trim().toLowerCase() || teamMembers.some(m => m.email.toLowerCase() === inviteEmail.trim().toLowerCase())) { triggerToast('Already invited', 'This email already belongs to the workspace.'); return; }
                       setTeamMembers((prev) => [
                         ...prev,
                         {
                           id: `mem_${crypto.randomUUID()}`,
-                          name: inviteEmail.split('@')[0],
-                          email: inviteEmail.trim(),
+                          name: inviteEmail.trim().split('@')[0],
+                          email: inviteEmail.trim().toLowerCase(),
                           role: inviteRole,
                           mfaEnabled: false,
                           projectAccess: 'All Projects',
@@ -4231,13 +4233,14 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/70 text-xs">
+                    {teamMembers.length===0 && <tr><td colSpan={5} className="py-10 text-center text-zinc-500">No team members or invitations yet.</td></tr>}
                     {teamMembers.map((m) => (
                       <tr key={m.id}>
                         <td className="py-3 px-4">
                           <div className="font-medium text-zinc-100">{m.name}</div>
                           <div className="text-zinc-500 font-mono text-[11px]">{m.email}</div>
                         </td>
-                        <td className="py-3 px-4 font-mono text-indigo-300">{m.role}</td>
+                        <td className="py-3 px-4 font-mono text-indigo-300">{m.role === 'Owner' ? m.role : <select aria-label={'Role for '+m.email} value={m.role} className="rounded-lg border border-zinc-800 bg-[#09090b] p-1.5 text-xs" onChange={e=>{const role=e.target.value;setTeamMembers(prev=>prev.map(member=>member.id===m.id&&member.role!=='Owner'?{...member,role}:member));}}><option>Admin</option><option>Developer</option><option>Viewer</option></select>}</td>
                         <td className="py-3 px-4 text-zinc-400">{m.projectAccess}</td>
                         <td className="py-3 px-4 font-mono">
                           {m.mfaEnabled ? (
@@ -4247,7 +4250,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                           )}
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <StatusPill status={m.status} />
+                          <div className="flex flex-wrap justify-end items-center gap-2"><StatusPill status={m.status} />{m.role !== 'Owner' && <button type="button" aria-label={'Remove member '+m.email} className="px-2 py-1 rounded-lg border border-zinc-800 text-rose-300" onClick={()=>setMemberToRemove(m)}>{m.status==='Pending Invite'?'Cancel invite':'Remove'}</button>}</div>
                         </td>
                       </tr>
                     ))}
@@ -4764,6 +4767,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       {/* ===================================================================== */}
       {/* MODAL: REGISTER INBOUND SOURCE                                        */}
       {/* ===================================================================== */}
+      {memberToRemove && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label="Remove team member" className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold text-zinc-100">{memberToRemove.status==='Pending Invite'?'Cancel invitation?':'Remove team member?'}</h3><p className="text-xs text-zinc-400 break-all">{memberToRemove.email} will be removed from this environment's local team.</p><div className="flex justify-end gap-2"><button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 text-xs" onClick={()=>setMemberToRemove(null)}>Cancel</button><button type="button" className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs" onClick={()=>{setTeamMembers(prev=>prev.filter(m=>m.id!==memberToRemove.id||m.role==='Owner'));setMemberToRemove(null);}}>Confirm Removal</button></div></div></div>}
       {resourceEdit && <ResourceEditDialog key={scope+':'+resourceEdit.item.id} kind={resourceEdit.kind} item={resourceEdit.item} onCancel={() => setResourceEdit(null)} onSave={values => saveResourceEdit(resourceEdit.kind, resourceEdit.item.id, values)} />}
       {resourceDelete && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label={'Delete '+resourceDelete.kind} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold text-zinc-100">Delete {resourceDelete.kind}?</h3><p className="text-xs text-zinc-400 break-words">{resourceDelete.item.name} and its connected routes will be removed from this project. Historical event records will remain.</p><div className="flex justify-end gap-2"><button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 text-xs" onClick={() => setResourceDelete(null)}>Cancel</button><button type="button" className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs" onClick={confirmResourceDeletion}>Confirm Deletion</button></div></div></div>}
       {showAddSourceModal && (

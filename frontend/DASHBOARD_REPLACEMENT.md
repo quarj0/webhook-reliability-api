@@ -35,3 +35,6 @@ Overview uses timestamped records for rolling traffic buckets, 24-hour accepted 
 
 ## Additional acceptance coverage
 Both environments have 15-screen desktop/mobile acceptance tests, including card separation and the absence of legacy API requests. Local Flex credit purchases reject invalid quantities (5,000-credit increments and a preview-only numeric safety cap) and show explicitly local payment references; final prices and limits remain the billing workstream's responsibility. Customer portal test creates a persisted, project-scoped simulated receipt after validating HTTPS and subscriptions, with no external network request; real merchant sessions remain a backend dependency. Test Studio rejects empty event types and unavailable selected destinations.
+
+## Administration acceptance
+Project cards derive source, destination and active-key counts directly from the environment-scoped resource stores, rather than stale seeded counters. Team roles can be edited and invitations canceled or members removed with confirmation; the owner cannot be removed or demoted. These local operations do not send invitations or grant real permissions. The backend must enforce ownership and membership authorization independently.
