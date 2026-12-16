@@ -309,3 +309,18 @@ application capabilities, not operator activation switches. Delivery wakeups
 are on by default and retain polling fallback. Customer-level alert preferences
 and plan permissions remain authoritative. Do not claim fleet readiness based on
 an HTTP health response alone; verify a fresh project and real delivery first.
+
+Before running the recurring fleet commissioning process against a new target,
+run the read-only preflight inside the config-sync container:
+
+```sh
+python manage.py commission_go_fleet --check \
+  --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID"
+```
+
+The command checks the pinned database identity, installed authority guards,
+and three distinct restricted logins even if no workspace exists yet. It does
+not prepare project records, reserve quota, freeze admission or transfer
+ownership. The recurring commissioning command performs the same preflight
+before touching workspace state. A successful preflight is necessary but not
+sufficient evidence of completed delivery ownership or end-to-end readiness.
