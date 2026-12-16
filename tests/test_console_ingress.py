@@ -1,6 +1,7 @@
 """Session dashboard ingress onboarding, CSRF and tenant isolation."""
 
 import time
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
@@ -490,3 +491,28 @@ class DashboardIngressTests(TestCase):
         self.assertEqual(response.context["sources"][0].ingest_url, "")
         self.assertNotContains(response, f"/ingest/v1/{source.pk}/")
         self.assertNotContains(response, f"/ingest/v2/{source.pk}/")
+
+    def test_console_builds_canonical_v2_url_from_legacy_go_origin(self):
+        source = IncomingSource.objects.create(
+            project=self.project,
+            name="Shopify canonical origin",
+            provider="shopify",
+            routing="rules",
+            signing_secret="fixture-only-shopify-secret",
+            is_active=False,
+        )
+        with self.settings(
+            GO_DASHBOARD_PROJECT_ID=str(self.project.pk),
+            GO_INBOUND_ORIGIN="https://go-fixture.example.test/go",
+        ), patch(
+            "apps.ingress.control_api._managed_ingress_reachable",
+            return_value=True,
+        ):
+            response = self.client.get(reverse("console"))
+        self.assertEqual(response.status_code, 200)
+        row = next(item for item in response.context["sources"] if item.pk == source.pk)
+        self.assertEqual(
+            row.ingest_url,
+            f"https://go-fixture.example.test/ingest/v2/{source.pk}/",
+        )
+        self.assertNotIn("/go/ingest/v2/", row.ingest_url)
