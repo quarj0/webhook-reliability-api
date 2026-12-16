@@ -15,6 +15,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.billing.workspace_entitlements import lock_workspace
+from apps.events.delivery_plane import require_django_delivery
+
+from .acceptance_receipts import active_receipts, compact_receipt, payload_digest
+from .allowances import usage_snapshot
 from .intake_transaction import bounded_intake_transaction
 from .log_redaction import safe_text
 from .metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
@@ -48,8 +53,10 @@ class UsageView(APIView):
 
     @extend_schema(responses=UsageMonthlySerializer)
     def get(self, request):
-        usage = get_current_usage(request.auth.project)
-        return Response(UsageMonthlySerializer(usage).data)
+        project = request.auth.project
+        usage = get_current_usage(project)
+        allowance = usage_snapshot(project, current=usage)
+        return Response(UsageMonthlySerializer(usage, context={"allowance": allowance}).data)
 
 
 class EndpointListCreateView(ListCreateAPIView):
@@ -173,7 +180,25 @@ class EventListView(ListCreateAPIView):
             )
 
         with bounded_intake_transaction():
+            lock_workspace(request.auth.project.account_id, require_active=True)
             if idempotency_key:
+                receipt = active_receipts(request.auth.project.pk, idempotency_key).filter(
+                    destination_id=validated["endpoint"].pk,
+                ).first()
+                if receipt:
+                    if receipt.payload_digest != payload_digest(
+                        validated["event_type"], validated["payload"],
+                    ):
+                        return Response({
+                            "detail": "Idempotency-Key was already used with different data.",
+                            "code": "IDEMPOTENCY_KEY_CONFLICT",
+                        }, status=status.HTTP_409_CONFLICT)
+                    return Response(compact_receipt(receipt), status=status.HTTP_200_OK)
+                existing = Event.objects.filter(
+                    endpoint=validated["endpoint"], idempotency_key=idempotency_key,
+                ).first()
+                if existing is None:
+                    require_django_delivery(request.auth.project.pk)
                 event, created = Event.objects.get_or_create(
                     endpoint=validated["endpoint"],
                     idempotency_key=idempotency_key,
@@ -199,6 +224,7 @@ class EventListView(ListCreateAPIView):
                         status=status.HTTP_409_CONFLICT,
                     )
             else:
+                require_django_delivery(request.auth.project.pk)
                 event = Event.objects.create(
                     **validated,
                     api_key_name=getattr(request.auth, "name", ""),

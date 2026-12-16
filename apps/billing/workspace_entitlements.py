@@ -1,0 +1,186 @@
+"""Shared workspace allowances backed by the original prepaid purchase records."""
+
+from dataclasses import dataclass
+
+from django.conf import settings
+from django.db.models import Min, Q
+from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
+
+from apps.controlplane.models import ProjectSubscription
+from apps.webhooks.models import Account, Project
+
+from .plan_policy import FEATURE_PLANS, POLICY_VERSION, active_project_limits
+
+
+@dataclass(frozen=True)
+class WorkspaceEntitlement:
+    plan: str
+    monthly_limit: int | None
+    flex: tuple[ProjectSubscription, ...] = ()
+    has_paid_plan: bool = False
+    flex_suspended: bool = False
+    team: tuple[ProjectSubscription, ...] = ()
+
+
+def lock_workspace(account_id, *, require_active=False):
+    # Keep FK inserts compatible with this lock. Intake and billing mutations
+    # take the workspace lock before individual subscriptions and usage rows.
+    workspaces = Account.objects.select_for_update(no_key=True)
+    if not require_active:
+        workspaces.only("pk").get(pk=account_id)
+        return
+    # Check the row after locking it, never the account cached by request auth.
+    workspace = workspaces.only("pk", "is_active").get(pk=account_id)
+    if not workspace.is_active:
+        raise PermissionDenied({
+            "detail": "This workspace is inactive.",
+            "code": "WORKSPACE_INACTIVE",
+        })
+
+
+def active_paid_subscriptions(account_id, *, now=None):
+    now = now or timezone.now()
+    return (
+        ProjectSubscription.objects.filter(
+            project__account_id=account_id,
+            provider__in=[ProjectSubscription.Provider.DIRECT, ProjectSubscription.Provider.MANUAL],
+            status=ProjectSubscription.Status.ACTIVE,
+            plan_code__in=["team", "flex"],
+        )
+        .filter(
+            Q(plan_code="flex") | Q(current_period_end__isnull=True) | Q(current_period_end__gt=now)
+        )
+        .select_related("project")
+        .order_by("pk")
+    )
+
+
+def workspace_entitlement(project, *, subscriptions=None):
+    paid = tuple(
+        active_paid_subscriptions(project.account_id) if subscriptions is None else subscriptions
+    )
+    team = tuple(row for row in paid if row.plan_code == "team")
+    flex = tuple(row for row in paid if row.plan_code == "flex")
+    if team:
+        allowances = [row.project.monthly_event_quota for row in team]
+        quota = sum(allowances) if all(value is not None for value in allowances) else None
+        return WorkspaceEntitlement("team", quota, flex, has_paid_plan=True, team=team)
+    if flex:
+        return WorkspaceEntitlement("flex", None, flex, has_paid_plan=True)
+
+    if ProjectSubscription.objects.filter(
+        project__account_id=project.account_id, plan_code="flex",
+        provider=ProjectSubscription.Provider.DIRECT,
+    ).exists():
+        return WorkspaceEntitlement("free", 0, flex_suspended=True)
+
+    # Historic operator-provisioned projects can carry a custom lower limit.
+    limit = Project.objects.filter(
+        account_id=project.account_id, is_active=True,
+    ).aggregate(limit=Min("monthly_event_quota"))["limit"]
+    if limit is None or limit > settings.CONTROL_DEFAULT_EVENT_QUOTA:
+        limit = settings.CONTROL_DEFAULT_EVENT_QUOTA
+    return WorkspaceEntitlement("free", limit)
+
+
+def flex_credits(subscription):
+    return max(0, int((subscription.metadata or {}).get("flex_credits", 0)))
+
+
+def require_team_invitations(account_id):
+    if not can_invite(account_id):
+        raise PermissionDenied({
+            "detail": "Workspace invitations require Team or Flex.",
+            "code": "PAID_WORKSPACE_REQUIRED",
+        })
+
+def can_invite(account_id):
+    return active_paid_subscriptions(account_id).exists()
+
+
+@dataclass(frozen=True)
+class WorkspaceProjectAllowance:
+    plan: str
+    active: int
+    limit: int | None
+
+    @property
+    def remaining(self):
+        return None if self.limit is None else max(0, self.limit - self.active)
+
+    @property
+    def can_create(self):
+        return self.limit is None or self.active < self.limit
+
+    def as_dict(self):
+        return {
+            "plan": self.plan,
+            "active_projects": self.active,
+            "active_project_limit": self.limit,
+            "remaining_project_slots": self.remaining,
+        }
+
+
+def effective_resource_plan(account_id):
+    """Resolve workspace capacity plan without multiplying slots by purchases."""
+    plans = set(active_paid_subscriptions(account_id).values_list("plan_code", flat=True))
+    if "team" in plans:
+        return "team"
+    if "flex" in plans:
+        return "flex"
+    return "free"
+
+
+def plan_feature_available(account_id, feature):
+    return not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED or (
+        effective_resource_plan(account_id) in FEATURE_PLANS[feature]
+    )
+
+
+def workspace_plan_features(account_id):
+    if not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
+        return None
+    plan = effective_resource_plan(account_id)
+    return {
+        "version": POLICY_VERSION,
+        "plan": plan,
+        "included": {feature: plan in plans for feature, plans in FEATURE_PLANS.items()},
+    }
+
+
+def require_plan_feature(project, feature):
+    if not plan_feature_available(project.account_id, feature):
+        raise PermissionDenied({
+            "detail": "This feature is unavailable on the current workspace plan.",
+            "code": "PLAN_FEATURE_REQUIRED",
+            "feature": feature,
+        })
+
+
+def workspace_project_allowance(account_id):
+    """Read-only advisory snapshot; enforce creation only under workspace lock.
+
+    Team takes precedence over Flex, as in the event entitlement. Multiple
+    purchases do not multiply infrastructure resource slots.
+    """
+    subscriptions = tuple(active_paid_subscriptions(account_id))
+    plans = {row.plan_code for row in subscriptions}
+    limits = active_project_limits()
+    if "team" in plans:
+        plan, limit = "team", limits["team"]
+    elif "flex" in plans:
+        plan, limit = "flex", limits["flex"]
+        # An exhausted Flex purchase does not admit additional projects. Keep
+        # the advisory allowance and the transactional creation gate identical.
+        if not any(flex_credits(row) > 0 for row in subscriptions if row.plan_code == "flex"):
+            limit = 1
+    else:
+        plan, limit = "free", 1
+    active = Project.objects.filter(account_id=account_id, is_active=True).count()
+    return WorkspaceProjectAllowance(plan, active, limit)
+
+
+def can_add_project(account_id):
+    return workspace_project_allowance(account_id).can_create
+

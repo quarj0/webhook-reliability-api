@@ -69,6 +69,7 @@ class ControlToken(models.Model):
     last_used_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
     mfa_verified_at = models.DateTimeField(null=True, blank=True)
+    dashboard_without_mfa = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -81,7 +82,7 @@ class ControlToken(models.Model):
 
     @classmethod
     def issue(
-        cls, *, user, name: str, expires_at, mfa_verified=False
+        cls, *, user, name: str, expires_at, mfa_verified=False, dashboard_without_mfa=False
     ) -> tuple[ControlToken, str]:
         raw_token, prefix, digest = generate_control_token_material()
         token = cls.objects.create(
@@ -92,6 +93,7 @@ class ControlToken(models.Model):
             last_four=raw_token[-4:],
             expires_at=expires_at,
             mfa_verified_at=timezone.now() if mfa_verified else None,
+            dashboard_without_mfa=dashboard_without_mfa,
         )
         return token, raw_token
 
@@ -303,13 +305,14 @@ class UserMFA(models.Model):
     )
     encrypted_secret = models.TextField()
     confirmed_at = models.DateTimeField(null=True, blank=True)
+    enrollment_deferred = models.BooleanField(default=False)
     last_counter = models.BigIntegerField(default=-1)
     recovery_digests = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)
 
 
 class BillingRecord(models.Model):
-    """Local source of truth for charges from direct and marketplace channels."""
+    """Local source of truth for direct and historical marketplace charges."""
 
     class Provider(models.TextChoices):
         DIRECT = "direct", "Direct"
@@ -317,7 +320,8 @@ class BillingRecord(models.Model):
         JOJAPI = "jojapi", "JoJ API"
 
     class Status(models.TextChoices):
-        PENDING = "pending", "Pending"
+        UNVERIFIED = "unverified", "Awaiting provider verification"
+        PENDING = "pending", "Paystack pending"
         SUCCEEDED = "succeeded", "Succeeded"
         FAILED = "failed", "Failed"
         ABANDONED = "abandoned", "Abandoned"
@@ -332,13 +336,35 @@ class BillingRecord(models.Model):
     plan_code = models.CharField(max_length=80, blank=True)
     amount_minor = models.PositiveBigIntegerField()
     currency = models.CharField(max_length=3)
+    # Unmarked historical checkout records retain their original calendar-month terms.
+    team_allowance_window = models.CharField(max_length=20, default="calendar_month")
+    provider_status = models.CharField(max_length=20, blank=True, default="")
+    next_verification_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # Internal keyed integration identity; never exposed to customers.
+    unissued_checkout_identity = models.CharField(max_length=64, blank=True, default="")
+    checkout_absent_at = models.DateTimeField(null=True, blank=True)
     # Snapshot of the actual Flex credits granted at verified settlement.
     # Historical charges without a snapshot must be reviewed before refunds.
     credits_granted = models.PositiveIntegerField(null=True, blank=True)
+    # Immutable trusted plan terms for newly reserved purchases; legacy rows are null.
+    reserved_plan = models.JSONField(null=True, blank=True)
     purchase_terms = models.JSONField(null=True, blank=True, editable=False)
     status = models.CharField(max_length=20, choices=Status.choices)
     occurred_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def customer_status(self):
+        # Historical abandoned records were set only from verified Paystack responses.
+        if self.status in (self.Status.SUCCEEDED, self.Status.REFUNDED, self.Status.ABANDONED):
+            return self.status
+        if self.provider_status in ("failed", "abandoned"):
+            return self.provider_status
+        if self.provider_status in ("pending", "ongoing", "processing", "queued"):
+            return "pending"
+        if self.provider_status == "success":
+            return "review_required"
+        return "unverified"
 
     class Meta:
         constraints = [
@@ -408,3 +434,27 @@ class WorkspaceAuditEvent(models.Model):
                 name="ctl_workspace_audit_recent",
             ),
         ]
+
+
+class AccountErasure(models.Model):
+    """Browser approval followed by a resumable account purge."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="erasure",
+    )
+    session = models.ForeignKey(ControlToken, null=True, on_delete=models.SET_NULL)
+    token_digest = models.CharField(max_length=64, blank=True)
+    browser_digest = models.CharField(max_length=64, blank=True)
+    expires_at = models.DateTimeField()
+    confirmed_at = models.DateTimeField(null=True)
+    purge_after = models.DateTimeField(null=True)
+    workspace_ids = models.JSONField(default=list)
+    project_ids = models.JSONField(default=list)
+
+
+class RetainedFinancialRecord(models.Model):
+    """Restricted, expiring financial facts detached from deleted identities."""
+
+    payment_id = models.UUIDField(unique=True)
+    details = models.JSONField()
+    expires_at = models.DateTimeField(db_index=True)

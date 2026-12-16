@@ -1,0 +1,189 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+func runDestinationProbeServer() {
+	proxy, err := parseDeliveryProxy(os.Getenv("HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	project := strings.ToLower(os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"))
+	token := os.Getenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN")
+	serviceToken := os.Getenv("HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN")
+	client, err := destinationProbeClient(proxy)
+	if err != nil {
+		log.Fatal(err)
+	}
+	server := http.Server{
+		Addr: ":8088", Handler: destinationProbeRoutes(project, token, serviceToken, client),
+		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
+		WriteTimeout: 6 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8 * 1024,
+	}
+	if err := server.ListenAndServe(); err != nil {
+		log.Fatal("Go destination probe server failed")
+	}
+}
+
+// The probe accepts customer-controlled HTTPS destinations. In addition to
+// the filtering proxy policy, constrain every transport dial to the configured
+// proxy itself so a transport configuration mistake cannot enable direct egress.
+func destinationProbeClient(proxy *url.URL) (*http.Client, error) {
+	if proxy == nil {
+		return nil, errProxyUnavailable
+	}
+	port := proxy.Port()
+	if port == "" {
+		switch proxy.Scheme {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		default:
+			return nil, errProxyUnavailable
+		}
+	}
+	if proxy.Hostname() == "" || (proxy.Scheme != "http" && proxy.Scheme != "https") {
+		return nil, errProxyUnavailable
+	}
+	address := net.JoinHostPort(proxy.Hostname(), port)
+	client := syntheticReceiverClient(proxy)
+	transport := client.Transport.(*http.Transport)
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, target string) (net.Conn, error) {
+		if target != address {
+			return nil, errProxyPolicy
+		}
+		return dial(ctx, network, target)
+	}
+	client.Timeout = 3 * time.Second
+	return client, nil
+}
+
+func destinationProbeRoutes(project, token, serviceToken string, client *http.Client) http.Handler {
+	ready := uuidPattern.MatchString(project) && strings.HasPrefix(token, "whdr_") &&
+		len(token) == len("whdr_")+64
+	digest := sha256.Sum256([]byte(token + "\x00" + project))
+	mux := http.NewServeMux()
+	slots := make(chan struct{}, 4)
+	mux.HandleFunc("POST /api/v1/destination-probes/{$}", bounded(slots,
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Hookstride-Data-Plane", "go")
+			if !ready {
+				writeError(w, http.StatusServiceUnavailable, "destination check is unavailable")
+				return
+			}
+			key, ok := dashboardHistoryKeyDigest(r)
+			if !ok || subtle.ConstantTimeCompare(key[:], digest[:]) != 1 {
+				writeError(w, http.StatusUnauthorized, "invalid project credential")
+				return
+			}
+			probeDestination(w, r, client)
+		}))
+	if validDestinationProbeServiceToken(serviceToken) {
+		expected := sha256.Sum256([]byte(serviceToken))
+		mux.HandleFunc("POST /api/v1/destination-probes/delegated/{$}", bounded(slots,
+			func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Hookstride-Data-Plane", "go")
+				scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+				given := sha256.Sum256([]byte(token))
+				if !ok || !strings.EqualFold(scheme, "Bearer") ||
+					!uuidPattern.MatchString(r.Header.Get("X-Hookstride-Project")) ||
+					subtle.ConstantTimeCompare(given[:], expected[:]) != 1 {
+					writeError(w, http.StatusUnauthorized, "invalid probe service credential")
+					return
+				}
+				probeDestination(w, r, client)
+			}))
+	}
+	return mux
+}
+
+func validDestinationProbeServiceToken(token string) bool {
+	const prefix = "whprobe_"
+	if !strings.HasPrefix(token, prefix) || len(token) != len(prefix)+64 {
+		return false
+	}
+	raw := token[len(prefix):]
+	if raw != strings.ToLower(raw) {
+		return false
+	}
+	_, err := hex.DecodeString(raw)
+	return err == nil
+}
+
+// Probe targets are customer-controlled by design. Reject nonpublic literals
+// and local names here; the mandatory filtering proxy enforces policy on
+// resolved addresses at CONNECT time, including DNS rebinding, without redirects.
+func validProbeReceiverURL(raw string) bool {
+	if !validReceiverURL(raw) {
+		return false
+	}
+	target, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
+	if host == "" || strings.Contains(host, "%") {
+		return false
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		return addr.IsGlobalUnicast() && !addr.IsPrivate() &&
+			!netip.MustParsePrefix("100.64.0.0/10").Contains(addr)
+	}
+	for _, suffix := range []string{"localhost", "local", "internal", "home.arpa", "test", "invalid"} {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return false
+		}
+	}
+	return strings.Contains(host, ".")
+}
+
+func probeDestination(w http.ResponseWriter, r *http.Request, client *http.Client) {
+	var input struct {
+		URL string `json:"url"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	var trailing json.RawMessage
+	if decoder.Decode(&input) != nil || decoder.Decode(&trailing) != io.EOF ||
+		len(input.URL) > 500 || !validProbeReceiverURL(input.URL) {
+		writeError(w, http.StatusBadRequest, "enter an HTTPS destination URL on port 443")
+		return
+	}
+	head, err := http.NewRequestWithContext(r.Context(), http.MethodHead, input.URL, nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid destination URL")
+		return
+	}
+	head.Header.Set("User-Agent", "Hookstride-Destination-Check")
+	response, err := client.Do(head)
+	if err != nil {
+		if errors.Is(err, errProxyUnavailable) || errors.Is(err, errProxyTunnel) {
+			writeError(w, http.StatusServiceUnavailable, "destination check is temporarily unavailable")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"reachable": false})
+		return
+	}
+	defer response.Body.Close()
+	code := response.StatusCode
+	// A receiver can be POST-only or require delivery authentication.
+	reachable := (code >= 200 && code < 300) || code == 401 || code == 403 || code == 405
+	writeJSON(w, http.StatusOK, map[string]any{"reachable": reachable, "status": code})
+}

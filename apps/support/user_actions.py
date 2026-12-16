@@ -14,6 +14,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.alerts.api import ProjectFailureAlertsView, ProjectFailureAlertTestView
+from apps.billing.workspace_entitlements import require_team_invitations
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.models import AccountMembership, WorkspaceInvitation
 from apps.controlplane.serializers import ProjectCreateSerializer, ProjectUpdateSerializer
@@ -251,6 +252,7 @@ def plan(user, project, action, payload, *, lock=False):
             body=data,
         )
     if action == "team.invite":
+        require_team_invitations(project.account_id)
         _fields(payload, {"email", "role"}, required={"email", "role"})
         data = _validated(InviteSerializer, payload)
         if (
@@ -322,6 +324,8 @@ def plan(user, project, action, payload, *, lock=False):
             and member.role != AccountMembership.Role.OWNER
         ):
             raise PermissionDenied("Only owners may resend admin invitations.")
+        if action == "team.resend":
+            require_team_invitations(project.account_id)
         if action == "team.resend" and invitation.expires_at <= timezone.now():
             raise ValidationError("This invitation has expired.")
         view = (

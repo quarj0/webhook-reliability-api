@@ -1,14 +1,5 @@
 """Backwards-compatible console imports; implementations are grouped by feature."""
 
-from apps.console.auth import (
-    SignInForm,
-    SignUpForm,
-    _auth_limited,
-    _login_page,
-    sign_in,
-    sign_out,
-    sign_up,
-)
 from apps.console.common import (
     KEY_EXPIRY_DAYS,
     SELECTED_PROJECT_SESSION_KEY,
@@ -47,17 +38,10 @@ from apps.console.keys import (
     revoke_key,
     rotate_key,
 )
-from apps.console.projects import create_project
+from apps.console.projects import create_project, delete_project
 from apps.webhooks.tasks import deliver_event
 
 __all__ = [
-    "SignUpForm",
-    "SignInForm",
-    "_auth_limited",
-    "_login_page",
-    "sign_up",
-    "sign_in",
-    "sign_out",
     "_projects",
     "_select_project",
     "_may_write",
@@ -65,6 +49,7 @@ __all__ = [
     "console",
     "_console_action",
     "create_project",
+    "delete_project",
     "_key_expiry",
     "_key_audit",
     "create_key",

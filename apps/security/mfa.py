@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -50,7 +51,9 @@ def _totp(secret, counter):
     return f"{number % 1000000:06d}"
 
 
+@transaction.atomic
 def start_enrollment(user):
+    user = get_user_model().objects.select_for_update().get(pk=user.pk)
     if UserMFA.objects.filter(user=user, confirmed_at__isnull=False).exists():
         raise ValidationError("MFA is already enabled.")
     secret = base64.b32encode(os.urandom(20)).decode().rstrip("=")
@@ -80,7 +83,7 @@ def check_code(user, code, *, enrolling=False):
         raise ValidationError("MFA is not configured.") from None
     if enrolling and device.confirmed_at:
         raise ValidationError("MFA is already enabled.")
-    if not enrolling and not device.confirmed_at:
+    if not device.encrypted_secret or (not enrolling and not device.confirmed_at):
         raise ValidationError("MFA enrollment is incomplete.")
     token = str(code).strip().replace(" ", "")
     if not token.isdigit() or len(token) != 6:
@@ -96,12 +99,15 @@ def check_code(user, code, *, enrolling=False):
             device.last_counter = current
             if enrolling:
                 device.confirmed_at = timezone.now()
+                device.enrollment_deferred = False
                 recovery = [secrets.token_hex(8) for _ in range(10)]
                 device.recovery_digests = [
                     digest(f"mfa-recovery:{c}") for c in recovery
                 ]
                 device.save(
-                    update_fields=["confirmed_at", "last_counter", "recovery_digests"]
+                    update_fields=[
+                        "confirmed_at", "enrollment_deferred", "last_counter", "recovery_digests"
+                    ]
                 )
                 return recovery
             device.save(update_fields=["last_counter"])

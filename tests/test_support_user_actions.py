@@ -9,7 +9,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from apps.alerts.models import FailureAlertPreference
+from apps.alerts.models import FailureAlertPreference, FailureAlertRateWindow
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
 from apps.ingress.models import EndpointDeliveryContract, IncomingSource, ReferenceBinding
 from apps.support.billing_context import usage_snapshot
@@ -185,6 +185,8 @@ class SupportUserActionTests(TestCase):
         self.assertEqual(self.project.slug, "project")
 
     def test_binding_and_delivery_format_preserve_existing_authentication(self):
+        self.sub.plan_code = "team"
+        self.sub.save(update_fields=["plan_code"])
         source = IncomingSource.objects.create(
             project=self.project,
             name="Ref",
@@ -344,6 +346,9 @@ class SupportUserActionTests(TestCase):
         from types import SimpleNamespace
 
         body = self.body("team.invite", {"email": "new@example.test", "role": "developer"})
+        self.assertEqual(self.post("preview", body).status_code, 403)
+        self.sub.plan_code = "team"
+        self.sub.save(update_fields=["plan_code"])
         with patch(
             "apps.workspaces.api_views.send_invitation",
             return_value=SimpleNamespace(pk=uuid.uuid4()),
@@ -372,7 +377,8 @@ class SupportUserActionTests(TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 response = self.post("confirm", approved)
             self.assertEqual(response.status_code, 200, response.data)
-            send.assert_called_once_with(str(self.project.pk), str(self.user.pk))
+            counter = FailureAlertRateWindow.objects.get(project=self.project)
+            send.assert_called_once_with(str(self.project.pk), str(self.user.pk), counter.pk)
         self.member.role = "admin"
         self.member.save(update_fields=["role"])
         self.assertEqual(

@@ -1,0 +1,83 @@
+import uuid
+
+from django.conf import settings
+from django.db import models
+
+
+class WorkspaceGoAllocation(models.Model):
+    """Source-side reservation; only fleet Flex capacity may grow monotonically."""
+
+    class Source(models.TextChoices):
+        FREE = "free", "Free calendar month"
+        TEAM = "team", "Team prepaid period"
+        FLEX = "flex", "Flex credits"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    subscription = models.ForeignKey(
+        "controlplane.ProjectSubscription", on_delete=models.CASCADE, null=True,
+    )
+    epoch = models.PositiveBigIntegerField()
+    target_id = models.UUIDField(null=True)
+    month = models.DateField()
+    source = models.CharField(max_length=4, choices=Source)
+    period_start = models.DateTimeField(null=True)
+    expires_at = models.DateTimeField()
+    units = models.PositiveBigIntegerField()
+    project_ids = models.JSONField()
+    refund_seal_requested_at = models.DateTimeField(null=True)
+    consumed = models.PositiveBigIntegerField(null=True)
+    observed_consumed = models.PositiveBigIntegerField(null=True)
+    usage_observed_at = models.DateTimeField(null=True)
+    project_usage = models.JSONField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["workspace", "month"], name="go_escrow_month"),
+            models.CheckConstraint(
+                condition=(models.Q(source="free", subscription__isnull=True)
+                           | models.Q(source="flex", subscription__isnull=False)
+                           | models.Q(source="team", subscription__isnull=False)),
+                name="go_escrow_source_subscription",
+            ),
+            models.UniqueConstraint(fields=["workspace", "epoch"], name="go_escrow_epoch"),
+            models.CheckConstraint(
+                condition=models.Q(units__gt=0, epoch__gt=0),
+                name="go_escrow_positive",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(consumed__isnull=True) | models.Q(consumed__lte=models.F("units"))
+                ),
+                name="go_escrow_consumed",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(observed_consumed__isnull=True)
+                    | models.Q(observed_consumed__lte=models.F("units"), consumed__isnull=True,
+                               usage_observed_at__isnull=False)
+                ),
+                name="go_escrow_observed_consumed",
+            ),
+        ]
+
+
+class UsdCheckoutQuote(models.Model):
+    """Accepted terms persist alongside a GHS billing record through settlement."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey("webhooks.Project", on_delete=models.CASCADE)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    plan_code = models.CharField(max_length=8)
+    bundles = models.PositiveSmallIntegerField()
+    list_amount_minor = models.PositiveIntegerField()
+    fx_source = models.CharField(max_length=64)
+    fx_observed_at = models.DateTimeField()
+    fx_ghs_per_usd = models.DecimalField(max_digits=16, decimal_places=12)
+    plan = models.JSONField()
+    expires_at = models.DateTimeField(db_index=True)
+    record = models.OneToOneField(
+        "controlplane.BillingRecord", null=True, on_delete=models.CASCADE,
+    )
+    integration_identity = models.CharField(max_length=64, blank=True)
+    authorization_url = models.URLField(max_length=2048, blank=True)

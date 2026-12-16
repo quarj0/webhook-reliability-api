@@ -1,19 +1,37 @@
 from django.urls import path
 
+from apps.alerts.activity import ProjectNotificationActivityView, ProjectRecentAlertsView
 from apps.alerts.api import ProjectFailureAlertsView, ProjectFailureAlertTestView
+from apps.alerts.channel_api import ProjectNotificationChannelView
+from apps.alerts.fanout_settings import ProjectAlertChannelKindView, ProjectAlertChannelsView
+from apps.alerts.issue_api import (
+    ProjectAlertIssueMuteDetailView,
+    ProjectAlertIssueMutesView,
+    ProjectAlertIssueView,
+)
+from apps.alerts.recovery_api import ProjectRecoveryAlertsView
 from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotateView
+from apps.billing.catalog_api import public_billing_catalog
 from apps.billing.control_api import (
     BillingCheckoutView,
     BillingOverviewView,
+    BillingRenewalView,
     BillingVerifyView,
+    FlexBillingCheckoutView,
+    WorkspaceTeamRenewalView,
 )
+from apps.billing.usd_checkout_api import UsdCheckoutView, UsdQuoteView
 from apps.destinations.api_views import (
     DestinationDeliveryContractView,
     DestinationDetailView,
     DestinationListView,
     DestinationRotateSecretView,
 )
+from apps.destinations.go_test import GoDestinationTestView
 from apps.destinations.payload_preview import DeliveryPayloadPreviewView
+from apps.destinations.reachability import DestinationProbeView
+from apps.destinations.recovery_health import DestinationRecoveryHealthView
+from apps.destinations.recovery_settings import ProjectRecoverySettingsView
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectDeliveryWindowMetricsView,
@@ -22,11 +40,13 @@ from apps.events.api_views import (
     ProjectEventReplayView,
     ProjectEventsView,
 )
+from apps.events.bulk_replay import ProjectBulkReplayView
 from apps.ingress.control_api import (
     IncomingBindingsView,
     IncomingConditionRoutesView,
     IncomingRegistrationKeysView,
     IncomingRegistrationRevokeView,
+    IncomingRouteConditionsView,
     IncomingRoutesView,
     IncomingSourceSecretView,
     IncomingSourcesView,
@@ -37,6 +57,7 @@ from apps.ingress.forwarding_api import (
     LocalSessionPollView,
     LocalSessionRevokeView,
 )
+from apps.security.account_erasure_api import AccountErasureConfirmView, AccountErasureStartView
 from apps.security.account_security_api import (
     AuthenticatorStatusView,
     ManagementTokenIssueView,
@@ -45,7 +66,13 @@ from apps.security.account_security_api import (
     RecoveryCodeRotationView,
 )
 from apps.security.google_api import GoogleTokenView
-from apps.security.mfa_api import MFACompleteView, MFAEnrollmentStartView
+from apps.security.mfa_api import (
+    MFACompleteView,
+    MFAEnrollmentDeferView,
+    MFAEnrollmentStartView,
+    MFASettingsDisableView,
+    MFASettingsStartView,
+)
 from apps.security.support_api import SupportContactView
 from apps.support.announcements import CustomerAnnouncementsView
 from apps.support.api import (
@@ -61,6 +88,7 @@ from apps.support.assisted_actions import (
     SupportProjectActionView,
     SupportWorkspacesView,
 )
+from apps.support.guest import GuestSupportStartView, GuestSupportThreadView, GuestSupportVerifyView
 from apps.support.human import CustomerHumanView
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
@@ -70,6 +98,8 @@ from apps.workspaces.api_views import (
     WorkspaceTeamView,
     WorkspaceTransferOwnerView,
 )
+from apps.workspaces.provisioning_api import WorkspaceCreateView
+from apps.workspaces.settings_api import WorkspaceSettingsView
 
 from .passwordless_api import EmailCodeStartView, EmailCodeVerifyView
 from .views import (
@@ -84,6 +114,21 @@ from .views import (
 )
 
 urlpatterns = [
+    path("billing/catalog/", public_billing_catalog, name="control-public-billing-catalog"),
+    path(
+        "projects/<uuid:project_id>/recovery-settings/",
+        ProjectRecoverySettingsView.as_view(), name="control-project-recovery-settings",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/", WorkspaceSettingsView.as_view(),
+        name="control-workspace-settings",
+    ),
+    path("workspaces/", WorkspaceCreateView.as_view(), name="control-workspace-create"),
+    path("account/deletion/", AccountErasureStartView.as_view(), name="account-erasure-start"),
+    path(
+        "account/deletion/confirm/", AccountErasureConfirmView.as_view(),
+        name="account-erasure-confirm",
+    ),
     path("projects/<uuid:project_id>/local-sessions/", LocalSessionListView.as_view()),
     path(
         "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/poll/",
@@ -98,8 +143,44 @@ urlpatterns = [
         LocalSessionAckView.as_view(),
     ),
     path(
+        "projects/<uuid:project_id>/recovery-alerts/",
+        ProjectRecoveryAlertsView.as_view(), name="control-project-recovery-alerts",
+    ),
+    path(
         "projects/<uuid:project_id>/alerts/",
         ProjectFailureAlertsView.as_view(), name="control-project-failure-alerts",
+    ),
+    path(
+        "projects/<uuid:project_id>/alerts/issues/mutes/",
+        ProjectAlertIssueMutesView.as_view(), name="control-project-alert-issue-mutes",
+    ),
+    path(
+        "projects/<uuid:project_id>/alerts/issues/mutes/<int:mute_id>/",
+        ProjectAlertIssueMuteDetailView.as_view(), name="control-project-alert-issue-mute-detail",
+    ),
+    path(
+        "projects/<uuid:project_id>/alerts/issues/<uuid:notification_id>/",
+        ProjectAlertIssueView.as_view(), name="control-project-alert-issue",
+    ),
+    path(
+        "projects/<uuid:project_id>/alerts/channels/",
+        ProjectAlertChannelsView.as_view(), name="control-project-alert-channels",
+    ),
+    path(
+        "projects/<uuid:project_id>/alerts/channels/<str:kind>/",
+        ProjectAlertChannelKindView.as_view(), name="control-project-alert-channel-kind",
+    ),
+    path(
+        "projects/<uuid:project_id>/alerts/channel/",
+        ProjectNotificationChannelView.as_view(), name="control-project-notification-channel",
+    ),
+    path(
+        "projects/<uuid:project_id>/alerts/activity/",
+        ProjectNotificationActivityView.as_view(), name="control-project-notification-activity",
+    ),
+    path(
+        "projects/<uuid:project_id>/alerts/activity/recent/",
+        ProjectRecentAlertsView.as_view(), name="control-project-recent-alerts",
     ),
     path(
         "projects/<uuid:project_id>/alerts/test/",
@@ -119,6 +200,7 @@ urlpatterns = [
         "auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"
     ),
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
+    path("auth/mfa/defer/", MFAEnrollmentDeferView.as_view(), name="control-mfa-defer"),
     path("me/", MeView.as_view(), name="control-me"),
     path(
         "support/contact/", SupportContactView.as_view(), name="control-support-contact"
@@ -134,6 +216,9 @@ urlpatterns = [
     path("support/feedback/", SupportFeedbackView.as_view(), name="support-feedback"),
     path("support/tickets/", SupportTicketView.as_view(), name="support-tickets"),
     path("support/human/", CustomerHumanView.as_view(), name="support-human-list"),
+    path("support/guest/<uuid:ticket_id>/", GuestSupportThreadView.as_view()),
+    path("support/guest/<uuid:ticket_id>/start/", GuestSupportStartView.as_view()),
+    path("support/guest/<uuid:ticket_id>/verify/", GuestSupportVerifyView.as_view()),
     path("support/announcements/", CustomerAnnouncementsView.as_view()),
     path(
         "support/human/<uuid:ticket_id>/", CustomerHumanView.as_view(), name="support-human-detail"
@@ -145,6 +230,11 @@ urlpatterns = [
         "security/authenticator/",
         AuthenticatorStatusView.as_view(),
         name="control-authenticator-status",
+    ),
+    path("security/authenticator/start/", MFASettingsStartView.as_view(), name="control-mfa-start"),
+    path(
+        "security/authenticator/disable/", MFASettingsDisableView.as_view(),
+        name="control-mfa-disable",
     ),
     path(
         "security/management-token/",
@@ -186,6 +276,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/incoming/routes/",
         IncomingRoutesView.as_view(),
         name="control-incoming-routes",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/routes/<uuid:route_id>/conditions/",
+        IncomingRouteConditionsView.as_view(),
+        name="control-incoming-route-conditions",
     ),
     path(
         "projects/<uuid:project_id>/incoming/bindings/",
@@ -243,6 +338,31 @@ urlpatterns = [
         name="control-billing-checkout",
     ),
     path(
+        "projects/<uuid:project_id>/billing/flex-checkout/",
+        FlexBillingCheckoutView.as_view(),
+        name="control-billing-flex-checkout",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/usd-quote/",
+        UsdQuoteView.as_view(),
+        name="control-billing-usd-quote",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/usd-checkout/",
+        UsdCheckoutView.as_view(),
+        name="control-billing-usd-checkout",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/renewal/",
+        BillingRenewalView.as_view(),
+        name="control-billing-renewal",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/workspace-team-renewal/",
+        WorkspaceTeamRenewalView.as_view(),
+        name="control-workspace-team-renewal",
+    ),
+    path(
         "projects/<uuid:project_id>/billing/verify/",
         BillingVerifyView.as_view(),
         name="control-billing-verify",
@@ -251,6 +371,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/",
         DestinationListView.as_view(),
         name="control-destination-list",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/reachability/",
+        DestinationProbeView.as_view(),
+        name="control-destination-reachability",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/",
@@ -263,9 +388,18 @@ urlpatterns = [
         name="control-destination-rotate",
     ),
     path(
+        "projects/<uuid:project_id>/destinations/<uuid:destination_id>/go-test/",
+        GoDestinationTestView.as_view(),
+        name="control-destination-go-test",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/<uuid:destination_id>/health/",
+        DestinationRecoveryHealthView.as_view(),
+        name="control-destination-recovery-health",
+    ),
+    path(
         "projects/<uuid:project_id>/delivery-preview/",
-        DeliveryPayloadPreviewView.as_view(),
-        name="control-delivery-payload-preview",
+        DeliveryPayloadPreviewView.as_view(), name="control-delivery-payload-preview",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/delivery/",
@@ -286,6 +420,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/events/<uuid:event_id>/",
         ProjectEventDetailView.as_view(),
         name="control-project-event-detail",
+    ),
+    path(
+        "projects/<uuid:project_id>/events/bulk-replay/",
+        ProjectBulkReplayView.as_view(),
+        name="control-project-bulk-replay",
     ),
     path(
         "projects/<uuid:project_id>/events/<uuid:event_id>/replay/",

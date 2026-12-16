@@ -16,7 +16,7 @@ User = get_user_model()
 
 
 def _issue_control_token(
-    user, *, name: str = "Dashboard session", mfa_verified=False
+    user, *, name: str = "Dashboard session", mfa_verified=False, dashboard_without_mfa=False
 ) -> tuple[ControlToken, str]:
     # Dashboard login credentials are short-lived; explicitly named legacy
     # integration credentials retain their configured expiry. Dedicated
@@ -26,7 +26,8 @@ def _issue_control_token(
         ttl_hours = min(ttl_hours, 12)
     expires_at = timezone.now() + timedelta(hours=ttl_hours)
     return ControlToken.issue(
-        user=user, name=name, expires_at=expires_at, mfa_verified=mfa_verified
+        user=user, name=name, expires_at=expires_at, mfa_verified=mfa_verified,
+        dashboard_without_mfa=dashboard_without_mfa,
     )
 
 

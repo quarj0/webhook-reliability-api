@@ -671,6 +671,7 @@ function BillingManagerContent({
                   <DisplayPrice
                     amount={code === "flex" ? Math.round(plan.amount_major * 100) * flexBundles / 100 : plan.amount_major}
                     settlementCurrency={plan.currency}
+                    compact
                   />
                   {code === "team" && <span> / 30 days</span>}
                   {code === "flex" && (

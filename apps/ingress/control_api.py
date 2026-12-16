@@ -1,8 +1,13 @@
 """Scoped incoming-provider configuration for authenticated Hookstride workspaces."""
 
 from datetime import timedelta
+from hashlib import sha256
+from secrets import compare_digest
+from urllib.parse import urlsplit
 
+import httpx
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
@@ -12,9 +17,18 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.billing.ingress_capacity import (
+    ingress_capacity,
+    lock_ingress_capacity,
+    require_ingress_slot,
+)
+from apps.billing.reference_capacity import get_or_create_binding, reference_capacity
+from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.go_project_sync import go_pilot_disabled_reason
 from apps.controlplane.models import AccountMembership
+from apps.events.go_history import uses_go_history
 from apps.ingress.models import (
     EventRoute,
     IncomingSource,
@@ -24,7 +38,9 @@ from apps.ingress.models import (
 )
 from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 from apps.ingress.verification import valid_event_pattern, valid_match_path
-from apps.webhooks.models import Endpoint
+from apps.webhooks.models import Endpoint, Project
+
+_ingress_edge = httpx.Client(timeout=1.0, follow_redirects=False, trust_env=False)
 
 
 class SourceInput(serializers.Serializer):
@@ -78,6 +94,8 @@ class RouteInput(serializers.Serializer):
         max_length=255, allow_blank=True, required=False
     )
 
+    conditions = serializers.JSONField(required=False)
+
     def validate(self, attrs):
         if not valid_event_pattern(attrs["event_pattern"]):
             raise ValidationError({"event_pattern": "Invalid event pattern."})
@@ -85,6 +103,13 @@ class RouteInput(serializers.Serializer):
         value = attrs.get("match_value", "")
         if bool(path) != bool(value) or (path and not valid_match_path(path)):
             raise ValidationError({"match_path": "Invalid selector fields."})
+        try:
+            conditions = validate_conditions(attrs.get("conditions", {}))
+        except ValueError:
+            raise ValidationError({"conditions": "Invalid typed routing conditions."}) from None
+        if conditions and (path or value):
+            raise ValidationError({"conditions": "Choose advanced or legacy matching, not both."})
+        attrs["conditions"] = conditions
         return attrs
 
 
@@ -103,11 +128,15 @@ class ConditionRouteInput(serializers.Serializer):
             raise ValidationError({"event_pattern": "Use an exact event type or trailing *."})
         try:
             conditions = validate_conditions(attrs["conditions"])
-        except ValueError as exc:
-            raise ValidationError({"conditions": str(exc)}) from None
+        except ValueError:
+            raise ValidationError({"conditions": "Invalid typed routing conditions."}) from None
         if not conditions:
             raise ValidationError({"conditions": "Provide at least one typed condition."})
         return {**attrs, "conditions": conditions}
+
+
+class RouteConditionsInput(serializers.Serializer):
+    conditions = serializers.JSONField()
 
 
 class BindingInput(serializers.Serializer):
@@ -134,9 +163,79 @@ def _project(request, project_id, *, write=False):
     return project
 
 
-def _source_dict(source):
+def _managed_ingress_reachable(origin):
+    key = "go-ingress-edge:" + sha256(origin.encode()).hexdigest()
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    # Probe an unassigned source without a signature. It cannot accept an event.
+    check = origin + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
+    try:
+        with _ingress_edge.stream("POST", check) as response:
+            ready = (
+                response.status_code == 404
+                and response.headers.get("X-Hookstride-Data-Plane") == "go"
+                and response.headers.get("X-Hookstride-Managed-Ingress") == "1"
+            )
+    except (httpx.HTTPError, httpx.InvalidURL):
+        ready = False
+    cache.set(key, ready, timeout=45 if ready else 15)
+    return ready
+
+
+def shopify_ingest_origin(project):
+    if not uses_go_history(project):
+        return ""
+    # Reuse the public Go API edge when no separate ingress edge is configured.
+    # A derived origin always needs to prove that it serves managed ingress.
+    configured = settings.GO_INBOUND_ORIGIN
+    public_origin = configured or settings.GO_EVENT_API_ORIGIN
+    try:
+        origin = urlsplit(public_origin)
+        if (
+            origin.scheme == "https"
+            and origin.hostname
+            and origin.port in (None, 443)
+            and origin.username is None
+            and origin.password is None
+            and origin.path in ("", "/", "/go", "/go/")
+            and not origin.query
+            and not origin.fragment
+        ):
+            base = origin._replace(path="").geturl()
+            needs_probe = not configured or origin.path.rstrip("/") == "/go"
+            if not needs_probe or _managed_ingress_reachable(base):
+                # Preserve the advertised origin until all callback consumers migrate.
+                return public_origin.rstrip("/")
+    except ValueError:
+        pass
+    return ""
+
+
+def shopify_setup_available(project):
+    return (
+        go_pilot_disabled_reason(project) is None
+        and workspace_entitlement(project).monthly_limit is not None
+    )
+
+
+def _lock_shopify_credentials(project, secret, *, origin, exclude=None):
+    if not origin:
+        raise ValidationError({"provider": "Shopify is unavailable on this deployment."})
+    if len(secret) < 16:
+        raise ValidationError({"signing_secret": "Enter the Shopify app signing secret."})
+    Project.objects.select_for_update().get(pk=project.pk)
+    sources = IncomingSource.objects.filter(
+        project=project, provider=IncomingSource.Provider.SHOPIFY,
+    ).exclude(pk=exclude)
+    if any(
+        compare_digest(secret.encode(), source.get_signing_secret().encode()) for source in sources
+    ):
+        raise ValidationError({"signing_secret": "This Shopify signing secret is already in use."})
+
+
+def _source_dict(source, go_origin=""):
     return {
-        "advanced_conditions": advanced_route_available(source),
         "id": str(source.pk),
         "name": source.name,
         "provider": source.provider,
@@ -144,6 +243,8 @@ def _source_dict(source):
         "reference_path": source.reference_path,
         "is_active": source.is_active,
         "created_at": source.created_at,
+        "advanced_conditions": advanced_route_available(source),
+        **({"ingest_origin": go_origin, "runtime": "go"} if source.uses_go else {}),
     }
 
 
@@ -151,13 +252,20 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         project = _project(request, project_id)
+        go_origin = shopify_ingest_origin(project)
+        shopify_origin = go_origin if go_origin and shopify_setup_available(project) else ""
         return Response(
             {
+                "shopify_ingest_origin": shopify_origin,
+                "go_custom_enabled": bool(go_origin),
                 "sources": [
-                    _source_dict(src)
-                    for src in IncomingSource.objects.filter(project=project)
+                    _source_dict(src, go_origin)
+                    for src in IncomingSource.objects.filter(
+                        project=project,
+                    ).select_related("project")
                 ],
-                "ingest_path": "/ingest/v1/<source_id>/",
+                "ingest_path": "/ingest/v2/<source_id>/",
+                "capacity": ingress_capacity(project, "source"),
             }
         )
 
@@ -168,6 +276,20 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data.copy()
         default_destination = data.pop("default_destination", None)
+        go_origin = (
+            shopify_ingest_origin(project) if data["provider"] in ("custom", "shopify") else ""
+        )
+        go_custom = data["provider"] == "custom" and bool(go_origin)
+        if go_custom and (
+            data["routing"] != IncomingSource.Routing.RULES or data.get("reference_path")
+        ):
+            raise ValidationError({"routing": "Go Custom sources use event-rule routing."})
+        if data["provider"] == "shopify" and (
+            data["routing"] != IncomingSource.Routing.RULES
+            or not default_destination
+            or data.get("reference_path")
+        ):
+            raise ValidationError({"routing": "Select a destination for Shopify events."})
         if default_destination and data["routing"] != IncomingSource.Routing.RULES:
             raise ValidationError({
                 "default_destination": "Choose event-rule routing to use a default destination."
@@ -187,10 +309,22 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             and not serializer.validated_data.get("signing_secret")
         )
         with transaction.atomic():
+            lock_ingress_capacity(project)
+            if active:
+                require_ingress_slot(project, "source")
+            if endpoint:
+                require_ingress_slot(project, "route")
+            if data["provider"] == "shopify":
+                _lock_shopify_credentials(project, secret, origin=go_origin)
+                if not shopify_setup_available(project):
+                    raise ValidationError({
+                        "provider": "Shopify delivery is not ready for this project.",
+                    })
             source = IncomingSource.objects.create(
                 project=project,
                 signing_secret=secret,
                 is_active=active,
+                go_managed=go_custom,
                 **data,
             )
             route = (
@@ -199,7 +333,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 )
                 if endpoint else None
             )
-        result = _source_dict(source)
+        result = _source_dict(source, go_origin)
         if route:
             result["default_route"] = {
                 "id": str(route.pk),
@@ -227,9 +361,21 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
         secret = serializer.validated_data["signing_secret"]
         if source.provider == "stripe" and not secret.startswith("whsec_"):
             raise ValidationError("Stripe secrets must start with whsec_.")
-        source.signing_secret = secret
-        source.is_active = True
-        source.save(update_fields=["signing_secret", "is_active", "updated_at"])
+        with transaction.atomic():
+            locked = lock_ingress_capacity(project)
+            if source.provider == "shopify":
+                _lock_shopify_credentials(
+                    project, secret, origin=shopify_ingest_origin(project), exclude=source.pk,
+                )
+            if locked:
+                source = get_object_or_404(
+                    IncomingSource.objects.select_for_update(), pk=source.pk, project=project,
+                )
+                if not source.is_active:
+                    require_ingress_slot(project, "source")
+            source.signing_secret = secret
+            source.is_active = True
+            source.save(update_fields=["signing_secret", "is_active", "updated_at"])
         return Response({"updated": True})
 
 
@@ -239,6 +385,7 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
         project = _project(request, project_id)
         return Response(
             {
+                "capacity": ingress_capacity(project, "route"),
                 "routes": [
                     {
                         "id": str(route.pk),
@@ -258,8 +405,6 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
     @extend_schema(request=RouteInput, responses={201: dict})
     def post(self, request, project_id):
         project = _project(request, project_id, write=True)
-        if isinstance(request.data, dict) and "conditions" in request.data:
-            raise ValidationError({"conditions": "Use the typed condition route endpoint."})
         serializer = RouteInput(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -275,18 +420,38 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
             project=project,
             is_active=True,
         )
+        if source.provider == "shopify" and (
+            data.get("match_path") or data["event_pattern"] not in ("*", "shopify.event")
+        ):
+            raise ValidationError({"event_pattern": "Use * or shopify.event for Shopify routing."})
+        if source.go_managed and data.get("match_path"):
+            raise ValidationError({"match_path": "Go Custom sources currently match event types."})
         try:
             with transaction.atomic():
-                route = EventRoute.objects.create(
-                    source=source,
-                    endpoint=endpoint,
-                    event_pattern=data["event_pattern"],
-                    match_path=data.get("match_path", ""),
-                    match_value=data.get("match_value", ""),
-                )
+                lock_ingress_capacity(project)
+                require_ingress_slot(project, "route")
+                if data["conditions"]:
+                    if not advanced_route_available(source):
+                        raise PermissionDenied({
+                            "conditions": "Advanced routing is unavailable for this source.",
+                        })
+                    route = EventRoute.objects.create(
+                        source=source, endpoint=endpoint, event_pattern="",
+                        condition_pattern=data["event_pattern"], conditions=data["conditions"],
+                    )
+                else:
+                    route = EventRoute.objects.create(
+                        source=source, endpoint=endpoint, event_pattern=data["event_pattern"],
+                        match_path=data.get("match_path", ""),
+                        match_value=data.get("match_value", ""),
+                    )
+        except DjangoValidationError:
+            raise ValidationError({"conditions": "Invalid or unavailable typed route."}) from None
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
-        return Response({"id": str(route.pk)}, status=status.HTTP_201_CREATED)
+        return Response(
+            {"id": str(route.pk), "conditions": route.conditions}, status=status.HTTP_201_CREATED,
+        )
 
 
 class IncomingConditionRoutesView(ControlPlaneAuthenticatedView):
@@ -306,10 +471,14 @@ class IncomingConditionRoutesView(ControlPlaneAuthenticatedView):
         endpoint = get_object_or_404(
             Endpoint, pk=data["endpoint"], project=project, is_active=True,
         )
+        if source.provider == "shopify" and data["event_pattern"] not in ("*", "shopify.event"):
+            raise ValidationError({"event_pattern": "Use * or shopify.event for Shopify routing."})
         if not advanced_route_available(source):
             raise PermissionDenied({"conditions": "Advanced routing requires Flex or Team."})
         try:
             with transaction.atomic():
+                lock_ingress_capacity(project)
+                require_ingress_slot(project, "route")
                 # No valid signed event has an empty type. Older Django
                 # revisions cannot match a typed row as a plain event route.
                 route = EventRoute.objects.create(
@@ -318,12 +487,71 @@ class IncomingConditionRoutesView(ControlPlaneAuthenticatedView):
                 )
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
-        except DjangoValidationError as exc:
-            raise ValidationError({"conditions": exc.messages}) from None
+        except DjangoValidationError:
+            raise ValidationError({"conditions": "Invalid or unavailable typed route."}) from None
         return Response(
             {"id": str(route.pk), "conditions": route.conditions},
             status=status.HTTP_201_CREATED,
         )
+
+
+class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=RouteConditionsInput, responses={200: dict})
+    def patch(self, request, project_id, route_id):
+        project = _project(request, project_id, write=True)
+        serializer = RouteConditionsInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        routes = EventRoute.objects.filter(
+            pk=route_id, source__project=project, endpoint__project=project, is_active=True,
+        )
+        try:
+            with transaction.atomic():
+                lock_ingress_capacity(project)
+                source_id = get_object_or_404(routes.only("source_id")).source_id
+                source = get_object_or_404(
+                    IncomingSource.objects.select_for_update(), pk=source_id, project=project,
+                )
+                route = get_object_or_404(
+                    routes.select_for_update(of=("self",)), source_id=source_id,
+                )
+                if not route.condition_pattern and not source.uses_go:
+                    from django.http import Http404
+
+                    raise Http404
+                try:
+                    conditions = validate_conditions(serializer.validated_data["conditions"])
+                except ValueError:
+                    raise ValidationError({
+                        "conditions": "Invalid typed routing conditions.",
+                    }) from None
+                pattern = route.effective_event_pattern
+                if route.match_path or route.match_value or (
+                    source.provider == "shopify" and pattern not in ("*", "shopify.event")
+                ):
+                    raise ValidationError({"conditions": "Unsupported typed route selector."})
+                if conditions:
+                    if not advanced_route_available(source):
+                        raise PermissionDenied({
+                            "conditions": "Advanced routing is unavailable for this source.",
+                        })
+                    route.event_pattern = ""
+                    route.condition_pattern = pattern
+                    route.conditions = conditions
+                    route.save(update_fields=["event_pattern", "condition_pattern", "conditions"])
+                elif source.uses_go:
+                    route.event_pattern = pattern
+                    route.condition_pattern = route.condition_signature = ""
+                    route.conditions = {}
+                    route.save(update_fields=[
+                        "event_pattern", "condition_pattern", "condition_signature", "conditions",
+                    ])
+                else:
+                    raise ValidationError({"conditions": "A typed Django route needs conditions."})
+        except DjangoValidationError:
+            raise ValidationError({"conditions": "Invalid or unavailable typed route."}) from None
+        except IntegrityError:
+            raise ValidationError("This route already exists.") from None
+        return Response({"id": str(route.pk), "conditions": route.conditions})
 
 
 class IncomingBindingsView(ControlPlaneAuthenticatedView):
@@ -332,6 +560,7 @@ class IncomingBindingsView(ControlPlaneAuthenticatedView):
         project = _project(request, project_id)
         return Response(
             {
+                "capacity": reference_capacity(project, "reference_binding"),
                 "bindings": [
                     {
                         "id": str(binding.pk),
@@ -365,7 +594,7 @@ class IncomingBindingsView(ControlPlaneAuthenticatedView):
             is_active=True,
         )
         with transaction.atomic():
-            binding, created = ReferenceBinding.objects.get_or_create(
+            binding, created = get_or_create_binding(
                 source=source,
                 reference=data["reference"],
                 defaults={"endpoint": endpoint},
@@ -387,6 +616,7 @@ class IncomingRegistrationKeysView(ControlPlaneAuthenticatedView):
         project = _project(request, project_id)
         return Response(
             {
+                "capacity": reference_capacity(project, "registration_key"),
                 "keys": [
                     {
                         "id": str(key.pk),

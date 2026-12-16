@@ -72,6 +72,42 @@ class ProductionTypedRoutingTests(TestCase):
             HTTP_X_WEBHOOK_TIMESTAMP=timestamp, HTTP_X_WEBHOOK_SIGNATURE="sha256=" + signature,
         )
 
+    def test_update_typed_conditions_preserves_legacy_fence_and_scope(self):
+        plan = ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team", status="active",
+        )
+        created = self.control.post(
+            self.control_url("incoming/condition-routes"), self.typed_body(), format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        route = EventRoute.objects.get(pk=created.data["id"])
+        original_signature = route.condition_signature
+        suffix = f"incoming/routes/{route.pk}/conditions"
+        new_conditions = self.typed_body()["conditions"]
+        new_conditions["rules"][0]["value"] = False
+        update = {"conditions": new_conditions}
+
+        self.assertEqual(self.control.patch(
+            self.control_url(suffix, self.other), update, format="json",
+        ).status_code, 404)
+        self.assertEqual(self.control.patch(
+            self.control_url(suffix), update, format="json",
+        ).status_code, 200)
+        route.refresh_from_db()
+        self.assertEqual(route.conditions, new_conditions)
+        self.assertEqual(route.condition_pattern, "order.*")
+        self.assertEqual(route.event_pattern, "")
+        self.assertNotEqual(route.condition_signature, original_signature)
+
+        plan.status = "canceled"
+        plan.save(update_fields=["status"])
+        self.assertEqual(self.control.patch(
+            self.control_url(suffix), update, format="json",
+        ).status_code, 403)
+        route.refresh_from_db()
+        self.assertEqual(route.conditions, new_conditions)
+        self.assertEqual(route.event_pattern, "")
+
     @patch("apps.ingress.views.deliver_event.delay")
     def test_paid_typed_route_fails_closed_for_legacy_workers_and_wrong_json_type(self, delay):
         typed = self.control_url("incoming/condition-routes")
@@ -84,7 +120,14 @@ class ProductionTypedRoutingTests(TestCase):
             project=self.project, provider="direct", plan_code="team", status="active",
         )
         self.assertTrue(self.control.get(sources).data["sources"][0]["advanced_conditions"])
-        self.assertEqual(self.control.post(legacy, body, format="json").status_code, 400)
+        # The dashboard-compatible alias must store the same fail-closed representation.
+        aliased = self.control.post(legacy, body, format="json")
+        self.assertEqual(aliased.status_code, 201, aliased.data)
+        alias_route = EventRoute.objects.get(pk=aliased.data["id"])
+        self.assertEqual(alias_route.event_pattern, "")
+        self.assertEqual(alias_route.condition_pattern, "order.*")
+        self.assertEqual(alias_route.conditions, body["conditions"])
+        alias_route.delete()
         self.assertEqual(self.control.post(
             self.control_url("incoming/condition-routes", self.other), body, format="json",
         ).status_code, 404)
@@ -130,6 +173,9 @@ class ProductionTypedRoutingTests(TestCase):
                          ({}, "", ""))
 
     def test_preview_uses_existing_formats_without_creating_or_charging_delivery(self):
+        ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team", status="active",
+        )
         url = reverse("control-delivery-payload-preview", args=[self.project.pk])
         self.assertEqual(self.control.get(url).data, {"available": True})
         self.assertEqual(self.control.get(

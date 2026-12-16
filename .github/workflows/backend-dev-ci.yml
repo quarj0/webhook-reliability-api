@@ -8,14 +8,38 @@ on:
       - 'config/**'
       - 'tests/**'
       - 'docker-compose.api-dev.yml'
+      - 'docker-compose.*staging*.yml'
+      - 'deploy/go-staging/**'
+      - 'deploy/staging-pilot/**'
+      - 'scripts/ci/staging-images.sh'
+      - 'scripts/ci/check-go-staging-compose.py'
+      - 'scripts/ci/organization-postgres-acceptance.sh'
+      - '.github/workflows/organization-postgres-acceptance.yml'
       - 'deploy/egress/**'
       - 'scripts/hookstride_app_pilot.py'
       - 'scripts/ci/rootless-docker.sh'
+      - 'scripts/ci/dev_upgrade_fixture.py'
+      - 'scripts/ci/go-hosted-fixture.sh'
+      - '.github/workflows/release2-dev-upgrade-acceptance.yml'
       - 'Dockerfile'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/backend-dev-ci.yml'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/dependency-security-audit.yml'
+      - 'frontend/**'
   workflow_dispatch:
+    inputs:
+      isolated_go_load:
+        description: Run 100,000 events per direction on a disposable Go fixture
+        default: false
+        type: boolean
+
+      intake_diagnostics:
+        description: Profile disposable intake fixtures on two CI runners (diagnostics only)
+        default: false
+        type: boolean
+
 
 permissions:
   contents: read
@@ -27,7 +51,7 @@ concurrency:
 jobs:
   api:
     # Run checks on a disposable GitHub-hosted VM.
-    if: github.repository == 'quarj0/webhook-reliability-api'
+    if: github.repository == 'quarj0/webhook-reliability-api' && !inputs.isolated_go_load && !inputs.intake_diagnostics
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -62,6 +86,92 @@ jobs:
           docker compose -f docker-compose.api-dev.yml config --services | sort > "$RUNNER_TEMP/services.txt"
           printf 'api\nbeat\negress-proxy\nmigrate\npostgres\nredis\nworker\n' > "$RUNNER_TEMP/expected.txt"
           diff -u "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/services.txt"
+      - name: Validate the actual Coolify staging Compose
+        env:
+          DATABASE_URL: postgresql://ci:ci-only@db.example.com/staging?sslmode=require
+          DJANGO_SECRET_KEY: ci-only-not-a-real-password-and-please-change-for-deploy-1234567890
+          DJANGO_ALLOWED_HOSTS: api-dev.example.com
+          HOOKSTRIDE_FRONTEND_ORIGIN: https://staging.example.com
+        run: |
+          docker compose -f docker-compose.coolify.staging.yml config --quiet
+          docker compose -f docker-compose.coolify.staging.yml config --format json | uv run python -c 'import json,sys; c=json.load(sys.stdin); assert c["networks"]["egress"]["ipam"]["config"][0]["subnet"] == "10.240.243.0/29"; assert c["services"]["worker"]["networks"]["egress"]["ipv4_address"] == "10.240.243.2"; assert c["services"]["egress-proxy"]["networks"]["egress"]["ipv4_address"] == "10.240.243.3"; assert c["services"]["egress-proxy"]["build"]["dockerfile"] == "deploy/egress/Dockerfile.staging"'
+          docker compose -f docker-compose.coolify.staging.yml config --format json \
+            | uv run python scripts/ci/check-go-staging-compose.py --django
+      - name: Validate isolated Go staging Compose
+        env:
+          HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD: ci-fixture-password
+          HOOKSTRIDE_GO_STAGING_DJANGO_SECRET_KEY: ci-only-not-a-real-password-and-please-change-for-deploy-1234567890
+          HOOKSTRIDE_GO_STAGING_SOURCE_DATABASE_URL: postgresql://ci:ci-only@db.example.com/staging?sslmode=require
+          HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEYS: '{"k1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
+          HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: 00000000-0000-0000-0000-000000000001
+        run: |
+          set -euo pipefail
+          sh -n deploy/go-staging/refresh-project.sh
+          bash -n scripts/ci/deploy-coolify-staging.sh
+          docker compose --project-name hookstride-ci-go-staging -f docker-compose.go-staging.yml config --format json \
+            | uv run python scripts/ci/check-go-staging-compose.py
+          HOOKSTRIDE_GO_DASHBOARD_NETWORK=hookstride-ci-dashboard \
+            docker compose -f docker-compose.go-staging.yml -f docker-compose.go-staging.dashboard.yml config --format json \
+            | uv run python scripts/ci/check-go-staging-compose.py --dashboard-network hookstride-ci-dashboard
+      - name: Validate image-only staging Compose parity
+        run: |
+          python3 - <<'PY'
+          import copy, json, os, subprocess
+          env = dict(os.environ)
+          env.update({
+              "DATABASE_URL": "postgresql://ci:ci-only@db.example.com/staging?sslmode=require",
+              "DJANGO_SECRET_KEY": "ci-only-not-a-real-password-and-please-change-for-deploy-1234567890",
+              "DJANGO_ALLOWED_HOSTS": "api-dev.example.com",
+              "HOOKSTRIDE_FRONTEND_ORIGIN": "https://staging.example.com",
+              "HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD": "ci-fixture-password",
+              "HOOKSTRIDE_GO_STAGING_DJANGO_SECRET_KEY": "ci-only-not-a-real-password-and-please-change-for-deploy-1234567890",
+              "HOOKSTRIDE_GO_STAGING_SOURCE_DATABASE_URL": "postgresql://ci:ci-only@db.example.com/staging?sslmode=require",
+              "HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEYS": '{"k1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}',
+              "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+              "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID": "00000000-0000-0000-0000-000000000001",
+              "HOOKSTRIDE_GO_DASHBOARD_NETWORK": "hookstride-ci-dashboard",
+          })
+          roles = {"DJANGO":"django", "DJANGO_EGRESS":"django-egress", "GO":"go", "GO_SYNC":"go-sync", "GO_EGRESS":"go-egress"}
+          for i, (var, role) in enumerate(roles.items(), 1):
+              env[f"HOOKSTRIDE_STAGING_{var}_IMAGE"] = f"ghcr.io/quarj0/hookstride-staging-{role}@sha256:{i:064x}"
+          def render(path, extra=()):
+              cmd = ["docker", "compose", "-p", "hookstride-ci-parity", "-f", path]
+              for file in extra:
+                  cmd.extend(["-f", file])
+              rendered = json.loads(subprocess.check_output(cmd + ["config", "--format", "json"], env=env))
+              # Compose keeps the source anchors as extension fields, even after it expands
+              # their values into services. Compare those expanded services and the runtime model.
+              return {key: value for key, value in rendered.items() if not key.startswith("x-")}
+          def check(source, candidate, mapping, extra=()):
+              expected = copy.deepcopy(render(source, extra))
+              actual = render(candidate, extra)
+              for service, role in mapping.items():
+                  assert "build" in expected["services"][service], service
+                  expected["services"][service].pop("build")
+                  expected["services"][service]["image"] = env[f"HOOKSTRIDE_STAGING_{role}_IMAGE"]
+              assert all("build" not in service for service in actual["services"].values())
+              assert expected == actual, f"Registry Compose differs beyond image references: {candidate}"
+          django = {name: "DJANGO" for name in ("api", "worker", "beat", "migrate")}
+          django["egress-proxy"] = "DJANGO_EGRESS"
+          go = {name: "GO" for name in ("go-api", "go-worker", "init-schema", "go-destination-probe")}
+          go.update({"config-sync":"GO_SYNC", "egress-proxy":"GO_EGRESS"})
+          check("docker-compose.coolify.staging.yml", "docker-compose.coolify.staging.registry.yml", django)
+          check("docker-compose.go-staging.yml", "docker-compose.go-staging.registry.yml", go)
+          check("docker-compose.go-staging.yml", "docker-compose.go-staging.registry.yml", go,
+                ("docker-compose.go-staging.dashboard.yml",))
+          print("Registry Compose service, network, volume and runtime parity verified.")
+          PY
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Validate Go data plane
+        working-directory: dataplane
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          go build ./...
       - name: Smoke test dry-run application pilot (no network)
         run: uv run python scripts/hookstride_app_pilot.py
       - name: Lint backend
@@ -71,21 +181,287 @@ jobs:
       - name: Offline static compilation
         run: uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
 
-  docker:
-    # Dev images run on the disposable GitHub-hosted VM.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/backend-dev'
+  isolated-go-load:
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.ref == 'refs/heads/backend-dev' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.isolated_go_load && !inputs.intake_diagnostics
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency:
+      group: hookstride-isolated-go-load
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Benchmark both Go intake paths on an isolated database
+        run: bash scripts/ci/go-hosted-fixture.sh go-load
+      - name: Benchmark delivery latency and retry recovery
+        if: success() || failure()
+        run: bash scripts/ci/go-hosted-fixture.sh go-delivery-load
+
+  delivery-load:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/perf/delivery-latency' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Measure delivery latency and retry recovery in an isolated database
+        run: bash scripts/ci/go-hosted-fixture.sh go-delivery-load
+
+  intake-diagnostics:
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.ref == 'refs/heads/backend-dev' &&
+      github.event_name == 'workflow_dispatch' && inputs.intake_diagnostics
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Profile disposable fixtures
+        run: bash scripts/ci/go-hosted-fixture.sh go-diagnostics
+
+  docker:
+    # Dev images run with a disposable rootless daemon on the CI-only runner.
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && github.ref == 'refs/heads/backend-dev'
     needs: api
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: staging-docker-${{ github.ref }}${{ github.ref == 'refs/heads/backend-dev' && format('-{0}', github.sha) || '' }}
+      cancel-in-progress: false
     env:
       COMPOSE_PROJECT_NAME: hookstride-squid-ci
       DJANGO_SECRET_KEY: ci-only-not-a-real-password-and-please-change-for-deploy-1234567890
       DJANGO_ALLOWED_HOSTS: api-dev.example.com
       POSTGRES_PASSWORD: ci-only-docker-postgres-password
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Validate rootless builder script
-        run: bash -n scripts/ci/rootless-docker.sh
+      - name: Validate rootless builder scripts
+        run: |
+          bash -n scripts/ci/rootless-docker.sh
+          bash -n scripts/ci/staging-images.sh
       - name: Build and verify isolated dev image and egress policy
+        env:
+          HOOKSTRIDE_STAGE_GHCR_ENABLED: ${{ vars.HOOKSTRIDE_STAGE_GHCR_ENABLED }}
+          GHCR_TOKEN: ${{ github.ref == 'refs/heads/backend-dev' && vars.HOOKSTRIDE_STAGE_GHCR_ENABLED == 'true' && github.token || '' }}
+        run: |
+          rm -f "$RUNNER_TEMP/hookstride-staging-images.json"
+          bash scripts/ci/rootless-docker.sh backend-dev
+      - name: Verify and publish exact staging image digests to the job summary
+        if: github.ref == 'refs/heads/backend-dev' && vars.HOOKSTRIDE_STAGE_GHCR_ENABLED == 'true'
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+
+          def unique_fields(pairs):
+              result = dict(pairs)
+              if len(result) != len(pairs):
+                  raise ValueError("Duplicate staging image manifest field.")
+              return result
+
+          manifest = Path(os.environ["RUNNER_TEMP"]) / "hookstride-staging-images.json"
+          data = json.loads(manifest.read_text(), object_pairs_hook=unique_fields)
+          revision = os.environ["GITHUB_SHA"]
+          run_id, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
+          roles = ("django", "django-egress", "go", "go-sync", "go-egress")
+          if (
+              not re.fullmatch(r"[0-9a-f]{40}", revision) or revision == "0" * 40
+              or any(not re.fullmatch(r"[1-9][0-9]*", value) for value in (run_id, attempt))
+              or not isinstance(data, dict) or set(data) != {"commit", "run_id", "run_attempt", "images"}
+              or (data["commit"], data["run_id"], data["run_attempt"]) != (revision, run_id, attempt)
+              or not isinstance(data["images"], dict) or set(data["images"]) != set(roles)
+          ):
+              raise SystemExit("Staging image manifest does not match this exact workflow attempt.")
+          for role in roles:
+              ref = data["images"][role]
+              pattern = rf"ghcr\.io/quarj0/hookstride-staging-{role}@sha256:[0-9a-f]{{64}}"
+              if not isinstance(ref, str) or not re.fullmatch(pattern, ref):
+                  raise SystemExit("Invalid staging image digest reference.")
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+              summary.write(
+                  "## Verified staging candidate image manifest\n\n"
+                  f"Commit: `{revision}` · Run: `{run_id}` · Attempt: `{attempt}`\n\n"
+                  "These are build outputs, not deployment or rollout evidence.\n\n"
+                  "```json\n" + json.dumps(data, indent=2, sort_keys=True) + "\n```\n"
+              )
+          PY
+      - name: Upload a convenience copy of the staging image manifest
+        id: staging_image_manifest_upload
+        if: github.ref == 'refs/heads/backend-dev' && vars.HOOKSTRIDE_STAGE_GHCR_ENABLED == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hookstride-staging-images-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hookstride-staging-images.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Report an unavailable convenience upload
+        if: ${{ !cancelled() && steps.staging_image_manifest_upload.outcome == 'failure' }}
+        run: echo "::warning::Manifest ZIP unavailable; use the verified manifest in this job's Summary."
+
+  classify-staging-push:
+    name: Determine whether backend-dev needs a runtime deploy
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/backend-dev' &&
+      github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      kind: ${{ steps.classify.outputs.kind }}
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        working-directory: ${{ github.workspace }}
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify the trusted push tree diff
+        id: classify
+        run: python3 scripts/ci/classify-staging-deploy.py
+
+  organization-postgres:
+    needs: classify-staging-push
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/backend-dev' &&
+      needs.classify-staging-push.outputs.kind == 'runtime'
+    uses: ./.github/workflows/organization-postgres-acceptance.yml
+
+  deploy-staging:
+    name: Deploy verified Django and Go staging commit to Coolify
+    needs: [api, docker, classify-staging-push, organization-postgres]
+    # An operator can fence ordinary staging deployments during the API-slot rehearsal.
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/backend-dev' &&
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      vars.HOOKSTRIDE_STAGING_CUTOVER_REHEARSAL != 'true' &&
+      needs.classify-staging-push.outputs.kind == 'runtime'
+    runs-on: ubuntu-24.04
+    environment: staging
+    env:
+      STAGING_DJANGO_AUTO_DEPLOY: 'true'
+      STAGING_GO_AUTO_DEPLOY: 'true'
+    concurrency:
+      group: coolify-staging
+      cancel-in-progress: false
+    timeout-minutes: 105
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require successful general CI for the same commit
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          headers=(--header "Authorization: Bearer $GH_TOKEN" --header "Accept: application/vnd.github+json")
+          for _ in $(seq 1 270); do
+            candidate_status="$(python3 scripts/ci/classify-staging-deploy.py approve-candidate)"
+            if [[ "$candidate_status" == superseded ]]; then
+              echo "::notice::Skipping stale staging commit."
+              echo "deploy=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            [[ "$candidate_status" == current ]]
+            all_passed=true
+            for workflow in ci.yml dev-go-acceptance.yml; do
+              runs="$(curl --fail --silent --show-error --retry 2 "${headers[@]}" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=backend-dev&head_sha=$GITHUB_SHA&event=push&per_page=10")"
+              candidate_ci="$(python3 scripts/ci/classify-staging-deploy.py ci-result <<< "$runs")"
+              case "$candidate_ci" in
+                success) ;;
+                waiting) all_passed=false ;;
+                *) echo "::error::$workflow did not pass for this commit."; exit 1 ;;
+              esac
+            done
+            if [[ "$all_passed" == true ]]; then
+              echo "deploy=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::General CI and Go reliability did not finish within the verification window."
+          exit 1
+
+      - name: Deploy the verified Django staging revision
+        if: steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true'
+        env:
+          COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/deploy-coolify-staging.sh django
+
+      - name: Deploy the verified Go staging revision after Django
+        if: steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true' && env.STAGING_GO_AUTO_DEPLOY == 'true'
+        env:
+          COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
+          COOLIFY_GO_STAGING_READ_TOKEN: ${{ secrets.COOLIFY_GO_STAGING_READ_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/deploy-coolify-staging.sh go
+
+  docker-candidate:
+    # Rehearse exact release candidate images without registry credentials or deployment access.
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    needs: api
+    permissions:
+      contents: read
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test release candidate staging images
+        env:
+          HOOKSTRIDE_STAGE_GHCR_ENABLED: 'false'
         run: bash scripts/ci/rootless-docker.sh backend-dev
+
+  organization-candidate:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation')
+    needs: api
+    uses: ./.github/workflows/organization-postgres-acceptance.yml

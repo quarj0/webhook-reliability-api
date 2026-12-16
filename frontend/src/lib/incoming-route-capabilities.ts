@@ -9,7 +9,9 @@ export function sourceRouteMode(source: IncomingSource | undefined): "shopify" |
 }
 
 export function advancedRouteAvailable(source: IncomingSource | undefined): boolean {
-  return source?.advanced_conditions === true && sourceRouteMode(source) === "conditional";
+  const mode = sourceRouteMode(source);
+  return source?.advanced_conditions === true && (mode === "conditional" ||
+    (source.runtime === "go" && (mode === "event" || mode === "shopify")));
 }
 
 export function routeFields(source: IncomingSource | undefined, pattern: string, path: string, value: string) {
@@ -66,10 +68,11 @@ export function routeSubmission(
   conditionText: string | null,
   matchPath: string,
   matchValue: string,
+  runtime?: IncomingSource["runtime"],
 ) {
   if (conditionText === null) {
     return { path: "routes", payload: { ...base, match_path: matchPath, match_value: matchValue } };
   }
   const conditions = parseRouteConditions(conditionText);
-  return conditions ? { path: "condition-routes", payload: { ...base, conditions } } : null;
+  return conditions ? { path: runtime === "go" ? "routes" : "condition-routes", payload: { ...base, conditions } } : null;
 }

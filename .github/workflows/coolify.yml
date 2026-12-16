@@ -1,7 +1,6 @@
-name: Deploy to Coolify
+name: Verify production candidate
 
-# Deploy only after the entire CI workflow (tests and Docker build) passes.
-# A push alone never starts a production deployment from this workflow.
+# Private operators handle deployment separately.
 on:
   workflow_run:
     workflows: ["CI"]
@@ -11,20 +10,20 @@ on:
 permissions:
   contents: read
 
-# Prevent overlapping production deployment requests.
+# Prevent overlapping production candidate checks.
 concurrency:
   group: coolify-production
   cancel-in-progress: false
 
 jobs:
   deploy:
-    name: Deploy verified main commit
+    name: Verify current main after CI
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:
@@ -48,93 +47,8 @@ jobs:
             echo "CI passed for the current main commit."
           fi
 
-      - name: Validate Coolify deployment configuration
+      - name: Record production candidate only
         if: steps.verify.outputs.deploy == 'true'
         env:
-          COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
-          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
-        run: |
-          set -euo pipefail
-
-          if [[ -z "$COOLIFY_WEBHOOK" || -z "$COOLIFY_TOKEN" ]]; then
-            echo "::error::Set the COOLIFY_WEBHOOK and COOLIFY_TOKEN Actions secrets."
-            exit 1
-          fi
-
-          if [[ "$COOLIFY_WEBHOOK" != https://* ]]; then
-            echo "::error::COOLIFY_WEBHOOK must use a reachable HTTPS URL."
-            exit 1
-          fi
-
-          if [[ "$COOLIFY_WEBHOOK" != *"/api/v1/deploy?"* || "$COOLIFY_WEBHOOK" != *"uuid="* ]]; then
-            echo "::error::Use the application's authenticated deploy webhook (with uuid=)."
-            exit 1
-          fi
-
-      - name: Trigger Coolify production deployment
-        if: steps.verify.outputs.deploy == 'true'
-        env:
-          COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
-          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
-        run: |
-          set -euo pipefail
-
-          # Capture the status and response privately. Never print arbitrary
-          # response bodies, headers, tokens, or deployment URLs to CI logs.
-          umask 077
-          body="$(mktemp)"
-          headers="$(mktemp)"
-          trap 'rm -f "$body" "$headers"' EXIT
-
-          if ! status="$(curl --silent --show-error --request POST \
-            --connect-timeout 10 --max-time 90 \
-            --header "Authorization: Bearer $COOLIFY_TOKEN" \
-            --header "Accept: application/json" \
-            --output "$body" --dump-header "$headers" \
-            --write-out '%{http_code}' "$COOLIFY_WEBHOOK")"; then
-            echo "::error::Coolify request failed at the transport layer; check connectivity before retrying."
-            exit 1
-          fi
-
-          if [[ ! "$status" =~ ^2[0-9][0-9]$ ]]; then
-            echo "::error::Coolify deployment endpoint returned HTTP $status."
-            message="$(jq -r 'if type == "object" then (.message // "" | strings) else "" end' "$body" 2>/dev/null || true)"
-            case "$message" in
-              "API is disabled.")
-                echo "::error::Coolify REST API access is disabled."
-                ;;
-              "You are not allowed to access the API.")
-                echo "::error::Check Coolify API source-IP restrictions."
-                ;;
-              "Missing required permissions:"*)
-                echo "::error::Coolify rejected the token permissions."
-                ;;
-              "This API token has more access than you have in this team."*)
-                echo "::error::Coolify rejected the token owner's current access."
-                ;;
-              "This API token is limited to selected projects, environments, or resources,"*)
-                echo "::error::Coolify rejected the token resource scope."
-                ;;
-              "Unauthenticated."|"Invalid token.")
-                echo "::error::Coolify rejected token authentication."
-                ;;
-              *)
-                if grep -qi '^cf-mitigated:[[:space:]]*challenge' "$headers"; then
-                  echo "::error::Cloudflare challenge blocked the API request."
-                elif jq -e 'type == "object"' "$body" >/dev/null 2>&1; then
-                  echo "::error::JSON error returned; check Coolify API audit logs, project scope, and permissions."
-                else
-                  echo "::error::Non-JSON error returned; check proxy, Cloudflare security events, and origin logs."
-                fi
-                ;;
-            esac
-            exit 1
-          fi
-
-          # A successful HTTP response must also confirm a deployment was queued.
-          if ! jq -e '.deployments | type == "array" and length > 0' "$body" >/dev/null; then
-            echo "::error::Coolify did not confirm a queued deployment."
-            exit 1
-          fi
-
-          echo "Coolify accepted the deployment request. Check its deployment logs for health."
+          VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: echo "Production candidate $VERIFIED_SHA passed CI. No deployment performed." >> "$GITHUB_STEP_SUMMARY"
