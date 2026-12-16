@@ -397,3 +397,59 @@ test('quota usage is shared across projects but not environments', async ({page}
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(usage).toHaveText(before);
 });
+
+for (const [name, viewport, mobile] of [
+  ['desktop', {width:1366,height:768}, false],
+  ['mobile', {width:390,height:844}, true],
+] as const) {
+  test('production '+name+': all screens render independently without network requests', async ({page}) => {
+    await page.setViewportSize(viewport);
+    const errors:string[]=[];
+    const requests:string[]=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.route('**/api/**',async route=>{requests.push(route.request().url());await route.abort();});
+    await page.goto('/dashboard');
+    if(mobile)await page.getByRole('button',{name:'Open navigation menu'}).click();
+    await page.getByRole('button',{name:'Production',exact:true}).click();
+    await navigate(page,'Projects',mobile);
+    await page.getByRole('button',{name:'New Project',exact:true}).click();
+    await page.getByPlaceholder('e.g. Checkout Core EU').fill('Production acceptance');
+    await page.getByRole('button',{name:'Provision Project'}).click();
+    for(const [nav,heading] of screens){
+      await navigate(page,nav,mobile);
+      await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
+      await assertCardSpacing(page);
+    }
+    expect(errors).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+}
+
+test('invalid credit quantities do not create billing records and valid local purchases are isolated', async ({page})=>{
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await navigate(page,'Billing & Quota');
+  const amount=page.getByLabel('Custom Credit Amount',{exact:true});
+  await amount.fill('4999');
+  await expect(page.getByRole('button',{name:/Buy .* Flex Credits/})).toBeDisabled();
+  await expect(page.getByText('No payment history yet.',{exact:true})).toBeVisible();
+  await amount.fill('25000');
+  await page.getByRole('button',{name:/Buy 25,000 Flex Credits/}).click();
+  await expect(page.getByRole('row').filter({hasText:'Flex Prepaid Credit Pack'})).toBeVisible();
+  await page.getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page.getByRole('row').filter({hasText:'PREVIEW_FLEX_'})).toHaveCount(0);
+});
+
+test('customer portal test receipt is persistent and only available in Testing',async({page})=>{
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page,'Customer Portal');
+  await page.getByRole('button',{name:'Send Customer Test Event',exact:true}).click();
+  await expect(page.getByText('Last customer test · Simulated',{exact:true})).toBeVisible();
+  await page.reload();
+  await navigate(page,'Customer Portal');
+  await expect(page.getByText('Last customer test · Simulated',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByText('Last customer test · Simulated',{exact:true})).toHaveCount(0);
+});

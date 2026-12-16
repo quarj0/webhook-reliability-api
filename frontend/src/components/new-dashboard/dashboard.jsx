@@ -1820,6 +1820,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   const [portalMerchantUrl, setPortalMerchantUrl, clearPortalUrl] = useScopedValue(scope, 'project-portal-url',
     'https://merchant-app.example.com/webhooks'
   );
+  const [portalTestReceipt,setPortalTestReceipt,clearPortalTestReceipt] = useScopedValue(scope,'project-portal-test-receipt',null);
 
   // Destination Creation (with Optional Auto-Replay defaults) & Secret Reveal
   const [revealedSecrets, setRevealedSecrets] = useState({});
@@ -1841,6 +1842,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     setShowAddDestModal(false);
     setResourceEdit(null);
     setResourceDelete(null);
+    setSupportPrompt('');
+    setSupportReply('Ask any question about delivery retries, auto-replay policies, HMAC verification, or paste an Event ID for troubleshooting.');
   }, [scope]);
   const [showAddDestModal, setShowAddDestModal] = useState(false);
   const [newDestName, setNewDestName] = useState('');
@@ -1897,10 +1900,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
     [currentPlanId, flexPurchasedBalance, currentPlan.quotaLimit]
   );
 
-  const flexComputedPrice = useMemo(() => {
-    const safeCredits = Math.max(5000, Number(flexCreditsChoice) || 25000);
-    return ((safeCredits / FLEX_UNIT_CREDITS) * FLEX_UNIT_PRICE).toFixed(2);
-  }, [flexCreditsChoice]);
+  const flexCreditAmount = Number(flexCreditsChoice);
+  const validFlexAmount = Number.isSafeInteger(flexCreditAmount) && flexCreditAmount >= 5000 && flexCreditAmount <= 1000000000 && flexCreditAmount % 5000 === 0;
+  const flexComputedPrice = validFlexAmount ? ((flexCreditAmount / FLEX_UNIT_CREDITS) * FLEX_UNIT_PRICE).toFixed(2) : '—';
 
   const triggerToast = (title, message) => {
     setToast({ title, message });
@@ -2120,10 +2122,12 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   // ============================================================================
   const handlePurchaseFlexCredits = (e) => {
     e?.preventDefault();
-    const creditsToBuy = Math.max(5000, Math.round(Number(flexCreditsChoice) || 25000));
+    if (!validFlexAmount) { triggerToast('Invalid credit amount', 'Enter a whole multiple of 5,000 credits between 5,000 and 1,000,000,000.'); return; }
+    const creditsToBuy = flexCreditAmount;
     const totalPrice = ((creditsToBuy / FLEX_UNIT_CREDITS) * FLEX_UNIT_PRICE).toFixed(2);
     const nextBalance =
       currentPlanId === 'flex' ? flexPurchasedBalance + creditsToBuy : creditsToBuy;
+    if (!Number.isSafeInteger(nextBalance)) { triggerToast('Balance limit', 'The preview balance cannot safely represent this purchase.'); return; }
 
     setCurrentPlanId('flex');
     setFlexPurchasedBalance(nextBalance);
@@ -2263,6 +2267,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       triggerToast('Testing Only', 'Switch to Testing to simulate delivery. Production has no connected data flow.');
       return;
     }
+    if (!testEventType.trim()) { triggerToast('Event type required','Enter the event type before dispatching.'); return; }
     if (endpoints.filter(ep => ep.status !== 'Paused').length === 0) {
       triggerToast(
         'No Destination Configured',
@@ -2278,7 +2283,8 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
       return;
     }
 
-    const dest = endpoints.find(ep => ep.id === testDestId && ep.status !== 'Paused') || endpoints.find(ep => ep.status !== 'Paused');
+    const dest = endpoints.find(ep => ep.id === testDestId && ep.status !== 'Paused');
+    if (!dest) { triggerToast('Destination unavailable','Select an active destination.'); return; }
     const httpCode = Number(testSimulateStatus);
     const status =
       httpCode >= 200 && httpCode < 300
@@ -2482,7 +2488,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
   };
 
   const clearProjectConfiguration = projectId => {
-    clearTestPayload(projectId); clearTransformInput(projectId); clearTransformEnvelope(projectId); clearTransformTopic(projectId); clearPortalSubscriptions(projectId); clearPortalUrl(projectId); clearStreamActive(projectId); clearTestSource(projectId); clearTestEventType(projectId); clearTestStatus(projectId); clearTestDestination(projectId); clearAlertChannels(projectId);
+    clearTestPayload(projectId); clearTransformInput(projectId); clearTransformEnvelope(projectId); clearTransformTopic(projectId); clearPortalSubscriptions(projectId); clearPortalUrl(projectId); clearPortalTestReceipt(projectId); clearStreamActive(projectId); clearTestSource(projectId); clearTestEventType(projectId); clearTestStatus(projectId); clearTestDestination(projectId); clearAlertChannels(projectId);
   };
 
   const handleConfirmDeleteProject = async (e) => {
@@ -3118,7 +3124,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                       className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
                     >
                       {endpoints.map((ep) => (
-                        <option key={ep.id} value={ep.id}>
+                        <option key={ep.id} value={ep.id} disabled={ep.status === 'Paused'}>
                           {ep.name}
                         </option>
                       ))}
@@ -3839,18 +3845,22 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         </h3>
                       </div>
                       <button
-                        onClick={() =>
-                          triggerToast(
-                            'Customer test unavailable',
-                            'Customer session delivery requires the portal backend.'
-                          )
-                        }
+                        onClick={() => {
+                          if (!isSandboxEnv) return;
+                          let url;
+                          try { url = new URL(portalMerchantUrl); if(url.protocol !== 'https:' || url.username || url.password) throw Error(); } catch { triggerToast('Invalid merchant URL','Enter a valid HTTPS receiver URL.'); return; }
+                          const eventType = Object.keys(portalSubscribedEvents).find(type => portalSubscribedEvents[type]);
+                          if (!eventType) { triggerToast('No subscription','Select at least one event type before testing.'); return; }
+                          setPortalTestReceipt({id:'portal_test_'+crypto.randomUUID(),eventType,receiver:url.toString(),timestamp:new Date().toISOString(),status:'Simulated'});
+                          triggerToast('Customer test simulated','A local portal test receipt was recorded. No network delivery was attempted.');
+                        }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
                       >
                         <Send className="w-3.5 h-3.5" />
                         Send Customer Test Event
                       </button>
                     </div>
+                    {portalTestReceipt && <div role="status" className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 space-y-1 break-all"><p className="text-indigo-300 font-semibold">Last customer test · Simulated</p><p>{portalTestReceipt.eventType} · {portalTestReceipt.timestamp}</p><p className="font-mono text-zinc-400">{portalTestReceipt.receiver}</p><p className="text-zinc-500">{portalTestReceipt.id} — no network delivery</p></div>}
 
                     <div>
                       <label htmlFor="portal-merchant-url" className="text-zinc-400 block mb-1">Merchant Receiving URL</label>
@@ -4340,13 +4350,13 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                           </span>
                           <span className="text-xs text-zinc-500">
                             {isFlex
-                              ? `for ${Number(flexCreditsChoice || 25000).toLocaleString()} credits`
+                              ? `for ${(validFlexAmount ? flexCreditAmount.toLocaleString() : '—')} credits`
                               : plan.period}
                           </span>
                         </div>
                         <p className="text-xs font-mono text-emerald-400">
                           {isFlex
-                            ? `${Number(flexCreditsChoice || 25000).toLocaleString()} non-expiring credits`
+                            ? `${(validFlexAmount ? flexCreditAmount.toLocaleString() : '—')} non-expiring credits`
                             : plan.allowanceLabel}
                         </p>
                         <ul className="space-y-1.5 pt-2 text-xs text-zinc-400">
@@ -4363,11 +4373,12 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         <button
                           type="button"
                           onClick={handlePurchaseFlexCredits}
+                          disabled={!validFlexAmount}
                           className="w-full py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
                         >
                           {isCurrent
-                            ? `Top Up +${Number(flexCreditsChoice || 25000).toLocaleString()} Credits ($${flexComputedPrice})`
-                            : `Buy ${Number(flexCreditsChoice || 25000).toLocaleString()} Flex Credits ($${flexComputedPrice})`}
+                            ? `Top Up +${(validFlexAmount ? flexCreditAmount.toLocaleString() : '—')} Credits ($${flexComputedPrice})`
+                            : `Buy ${(validFlexAmount ? flexCreditAmount.toLocaleString() : '—')} Flex Credits ($${flexComputedPrice})`}
                         </button>
                       ) : (
                         <button
@@ -4408,6 +4419,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                         Purchase Prepaid Credits of Choice
                       </h3>
                     </div>
+                    <p className="text-zinc-400 mt-1">Local billing preview — no payment is collected.</p>
                     <p className="text-zinc-400 mt-1">
                       Select a preset pack or enter any custom credit volume ($2.99 per 25,000 non-expiring credits). Auto-replays on failed deliveries never deduct extra credits.
                     </p>
@@ -4455,7 +4467,9 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     </label>
                     <input
                       type="number"
+                      aria-label="Custom Credit Amount"
                       min={5000}
+                      max={1000000000}
                       step={5000}
                       required
                       value={flexCreditsChoice}
@@ -4466,11 +4480,12 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
 
                   <button
                     type="submit"
-                    className="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center justify-center gap-2 cursor-pointer"
+                    disabled={!validFlexAmount}
+                    className="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     <CreditCard className="w-3.5 h-3.5" />
                     <span>
-                      Purchase {Number(flexCreditsChoice || 25000).toLocaleString()} Credits • $
+                      Purchase {(validFlexAmount ? flexCreditAmount.toLocaleString() : '—')} Credits • $
                       {flexComputedPrice}
                     </span>
                   </button>
@@ -4499,6 +4514,7 @@ function EnvironmentDashboard({ activeEnvironment, setActiveEnvironment, activeN
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/70 text-xs">
+                    {billingRecords.length === 0 && <tr><td colSpan={5} className="py-10 text-center text-zinc-500">No payment history yet.</td></tr>}
                     {billingRecords.map((rec) => (
                       <tr key={rec.id}>
                         <td className="py-3 px-4 font-mono text-zinc-400">{rec.date}</td>
