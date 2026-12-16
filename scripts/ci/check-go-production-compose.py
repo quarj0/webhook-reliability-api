@@ -28,6 +28,12 @@ def main():
         if name != "egress-proxy":
             require(re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", service.get("image", "")),
                     "Runtime image must be pinned by digest")
+    go_images = {services[name]["image"] for name in ("go-api", "go-worker", "go-destination-probe")}
+    require(len(go_images) == 1, "All Go services must use the same verified candidate image")
+    require(set(services["database-gateway"]["networks"]) == {"production-db", "go-db"},
+            "Database gateway must only bridge the production and private database networks")
+    require(set(services["egress-proxy"]["networks"]) == {"proxy-uplink", "go-egress"},
+            "Filtering proxy must not join database or dashboard networks")
     for network in ("go-db", "go-egress"):
         require(networks[network].get("internal") is True, "Go data networks must be internal")
     require(networks["go-private"].get("external") is True,
@@ -41,7 +47,11 @@ def main():
     gateway = services["database-gateway"]["environment"]
     baseline = urlsplit(gateway["DATABASE_URL"])
     require(baseline.hostname and baseline.path not in ("", "/"), "Missing database identity")
-    usernames = set()
+    require(baseline.username and baseline.password, "Missing control database login")
+    expected_roles = {
+        "go-api": "hookstride_prod_go_api",
+        "go-worker": "hookstride_prod_go_worker",
+    }
     for name in ("go-api", "go-worker"):
         service = services[name]
         env = service["environment"]
@@ -56,7 +66,8 @@ def main():
         require(set(query) <= {"sslmode", "sslrootcert", "connect_timeout"},
                 "Unexpected DSN options could bypass the private database gateway")
         require(dsn.username and dsn.password, "Missing scoped database login")
-        usernames.add(dsn.username)
+        require(dsn.username == expected_roles[name] and dsn.username != baseline.username,
+                "Go must use its dedicated production role, distinct from the control login")
         aliases = service.get("extra_hosts", {})
         if isinstance(aliases, list):
             require(f"{baseline.hostname}=10.240.246.4" in aliases
@@ -65,9 +76,13 @@ def main():
         else:
             require(aliases.get(baseline.hostname) in ("10.240.246.4", ["10.240.246.4"]),
                     "Database hostname must resolve to the private gateway")
-    require(len(usernames) == 2, "API and delivery worker must use distinct database logins")
     worker = services["go-worker"]["environment"]
     api = services["go-api"]["environment"]
+    probe = services["go-destination-probe"]["environment"]
+    require(worker.get("HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY") ==
+            probe.get("HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY") ==
+            "http://hookstride-production-go-egress:3128",
+            "Worker and probe must use the private filtering proxy")
     require(worker["HOOKSTRIDE_GO_FLEET_TARGET_ID"] == api["HOOKSTRIDE_GO_FLEET_TARGET_ID"],
             "Go fleet identity must agree")
     require(worker["HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY"] == "1"
