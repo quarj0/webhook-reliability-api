@@ -104,7 +104,10 @@ test('scoped API keys are created, revealed once, rotated and revoked; productio
   await page.getByRole('button',{name:'Create API Key'}).click();
   const dialog=page.getByRole('dialog',{name:'Create Scoped API Key'});
   await dialog.getByLabel('Key Name').fill('Preview worker');
-  await dialog.getByText('replay:execute',{exact:true}).click();
+  await dialog.getByRole('button',{name:/Permissions \(Scopes\)/}).click();
+  await dialog.getByRole('textbox',{name:'Search permissions'}).fill('replay');
+  await dialog.getByRole('checkbox',{name:/replay:execute/}).check();
+  await dialog.getByRole('button',{name:'Done',exact:true}).click();
   await dialog.getByLabel('Expiration',{exact:true}).selectOption('never');
   await dialog.getByRole('button',{name:'Generate Secret Key'}).click();
   const secret=page.getByTestId('one-time-api-key');

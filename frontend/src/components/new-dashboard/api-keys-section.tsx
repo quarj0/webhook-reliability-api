@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, type FormEvent, type Dispatch, type SetStateAction } from 'react';
-import { Key, Plus, Copy, Check, RefreshCw, Ban, ShieldAlert, X } from 'lucide-react';
+import { useState, useRef, useEffect, type FormEvent, type Dispatch, type SetStateAction } from 'react';
+import { Key, Plus, Copy, Check, RefreshCw, Ban, ShieldAlert, X, ChevronDown, Search } from 'lucide-react';
 
 const AVAILABLE_SCOPES = [
   { id: 'webhooks:write', desc: 'Ingest and send webhook events' },
@@ -13,7 +13,7 @@ type Scope = typeof AVAILABLE_SCOPES[number]['id'];
 type ApiKeyRecord = { id: string; name: string; prefix: string; last4: string; scopes: Scope[]; createdAt: string; expiresAt: string | null; status: 'active' | 'revoked'; rotatedAt?: string };
 type Secret = { id: string; label: string; fullKey: string; action: 'created' | 'rotated' };
 type Expiry = '30d' | '90d' | '365d' | 'never' | 'custom';
-const DEFAULT_SCOPES: Scope[] = ['webhooks:write', 'webhooks:read'];
+const DEFAULT_SCOPES: Scope[] = [];
 const input = 'w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100';
 const secondary = 'inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 hover:bg-zinc-800 cursor-pointer';
 const primary = 'inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer';
@@ -25,6 +25,40 @@ function generateMockApiKey(environment: string) {
   // Preview credentials are deliberately unusable as live credentials.
   const prefix = environment === 'Production' ? 'hs_preview_' : 'hs_test_';
   return { fullKey: prefix + token, prefix: prefix + token.slice(0, 6) + '...', last4: token.slice(-4) };
+}
+
+// The list is searchable and bounded so the key dialog stays compact as scopes grow.
+function ScopePicker({ selected, onChange }: { selected: Scope[]; onChange: Dispatch<SetStateAction<Scope[]>> }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const root = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    search.current?.focus();
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [open]);
+  const filtered = AVAILABLE_SCOPES.filter(scope => (scope.id + ' ' + scope.desc).toLowerCase().includes(query.trim().toLowerCase()));
+  return <div ref={root} className="space-y-2" onKeyDown={event => {
+    if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); }
+  }}>
+    <label id="scope-picker-label" className="block text-xs text-zinc-400">Permissions (Scopes)</label>
+    <button type="button" ref={trigger} aria-labelledby="scope-picker-label scope-picker-summary" aria-expanded={open} aria-controls="scope-picker-options" className={input + ' flex items-center justify-between gap-2 text-left'} onClick={() => { setQuery(''); setOpen(value => !value); }}>
+      <span id="scope-picker-summary">{selected.length ? selected.length + ' permission' + (selected.length === 1 ? '' : 's') + ' selected' : 'Select permissions'}</span>
+      <ChevronDown className={'w-4 h-4 shrink-0 text-zinc-400 transition-transform ' + (open ? 'rotate-180' : '')} />
+    </button>
+    {selected.length > 0 && <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">{selected.map(scope => <button type="button" key={scope} aria-label={'Remove ' + scope} onClick={() => onChange(prev => prev.filter(id => id !== scope))} className="inline-flex items-center gap-1.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 px-2 py-1 text-[11px] font-mono text-indigo-200 hover:bg-indigo-500/20"><span>{scope}</span><X className="w-3 h-3"/></button>)}</div>}
+    {open && <div id="scope-picker-options" className="rounded-lg border border-zinc-700 bg-[#111113] shadow-xl overflow-hidden">
+      <div className="flex items-center gap-2 p-2 border-b border-zinc-800"><Search className="w-4 h-4 shrink-0 text-zinc-500"/><input ref={search} aria-label="Search permissions" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} placeholder="Search permissions…" className="w-full min-w-0 bg-transparent px-1 py-1 text-xs text-zinc-100 outline-none" /></div>
+      <div role="group" aria-label="Available permissions" className="max-h-48 overflow-y-auto p-1">{filtered.map(scope => <label key={scope.id} className={'flex cursor-pointer items-start gap-3 rounded-md px-2.5 py-2 hover:bg-zinc-800/60 ' + (selected.includes(scope.id) ? 'bg-indigo-500/10' : '')}><input type="checkbox" className="mt-0.5 accent-indigo-600" checked={selected.includes(scope.id)} onChange={() => onChange(prev => prev.includes(scope.id) ? prev.filter(id => id !== scope.id) : [...prev, scope.id])}/><span className="min-w-0 text-xs"><span className="block font-mono text-zinc-100">{scope.id}</span><span className="text-zinc-400">{scope.desc}</span></span></label>)}{filtered.length === 0 && <p className="p-3 text-xs text-zinc-500">No permissions found.</p>}</div>
+      <div className="flex items-center justify-between border-t border-zinc-800 p-2"><button type="button" className="text-xs text-zinc-400 hover:text-zinc-100" onClick={() => onChange([])}>Clear selection</button><button type="button" className="text-xs text-indigo-300 hover:text-indigo-100" onClick={() => {setOpen(false);trigger.current?.focus();}}>Done</button></div>
+    </div>}
+  </div>;
 }
 
 export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys }: {
@@ -81,7 +115,7 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys }: 
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-4">
       <div><h2 className="text-sm font-semibold text-zinc-100">Scoped Project API Keys</h2><p className="mt-1 text-xs text-zinc-400">Manage scoped keys for {environment}. Secrets are displayed once. Preview credentials do not authenticate live requests.</p></div>
-      <button type="button" className={primary} onClick={() => { dismiss(); setIsCreateOpen(true); }}><Plus className="w-4 h-4" /> Create API Key</button>
+      <button type="button" className={primary} onClick={() => { dismiss(); setKeyName(''); setSelectedScopes(DEFAULT_SCOPES); setExpiryOption('90d'); setCustomExpiry(''); setIsCreateOpen(true); }}><Plus className="w-4 h-4" /> Create API Key</button>
     </div>
     {revealedSecret && <div role="status" className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/35 flex items-start gap-3">
       <ShieldAlert className="w-5 h-5 text-amber-300 shrink-0" />
@@ -99,7 +133,7 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys }: 
     {isCreateOpen && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label="Create Scoped API Key" onSubmit={create} className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-5">
       <div className="flex justify-between items-center"><h3 className="text-sm font-semibold text-zinc-100">Create Scoped API Key</h3><button type="button" aria-label="Close create key" onClick={() => setIsCreateOpen(false)}><X className="w-4 h-4 text-zinc-400"/></button></div>
       <label className="block text-xs text-zinc-400 space-y-1"><span>Key Name</span><input className={input} required maxLength={100} value={keyName} onChange={e => setKeyName(e.target.value)} placeholder="e.g., Billing Service Ingestion"/></label>
-      <fieldset className="space-y-2"><legend className="text-xs text-zinc-400">Permissions (Scopes)</legend>{AVAILABLE_SCOPES.map(scope => <label key={scope.id} className={'flex items-start gap-3 rounded-lg p-3 border cursor-pointer '+(selectedScopes.includes(scope.id)?'border-indigo-500/50 bg-indigo-500/10':'border-zinc-800')}><input type="checkbox" checked={selectedScopes.includes(scope.id)} onChange={() => setSelectedScopes(prev => prev.includes(scope.id)?prev.filter(id=>id!==scope.id):[...prev,scope.id])}/><span className="text-xs"><span className="block font-mono text-zinc-100">{scope.id}</span><span className="text-zinc-400">{scope.desc}</span></span></label>)}</fieldset>
+      <ScopePicker selected={selectedScopes} onChange={setSelectedScopes} />
       <label className="block space-y-1 text-xs text-zinc-400"><span>Expiration</span><select aria-label="Expiration" className={input} value={expiryOption} onChange={e => setExpiryOption(e.target.value as Expiry)}><option value="30d">30 days</option><option value="90d">90 days (Recommended)</option><option value="365d">1 year</option><option value="custom">Custom date</option><option value="never">No expiration</option></select></label>
       {expiryOption==='custom' && <label className="block space-y-1 text-xs text-zinc-400"><span>Custom expiration date</span><input className={input} type="date" required min={dateNow()} value={customExpiry} onChange={e => setCustomExpiry(e.target.value)}/></label>}
       {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
