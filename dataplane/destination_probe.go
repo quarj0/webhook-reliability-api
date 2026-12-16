@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -24,8 +26,10 @@ func runDestinationProbeServer() {
 	project := strings.ToLower(os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"))
 	token := os.Getenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN")
 	serviceToken := os.Getenv("HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN")
-	client := syntheticReceiverClient(proxy)
-	client.Timeout = 3 * time.Second
+	client, err := destinationProbeClient(proxy)
+	if err != nil {
+		log.Fatal(err)
+	}
 	server := http.Server{
 		Addr: ":8088", Handler: destinationProbeRoutes(project, token, serviceToken, client),
 		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
@@ -34,6 +38,41 @@ func runDestinationProbeServer() {
 	if err := server.ListenAndServe(); err != nil {
 		log.Fatal("Go destination probe server failed")
 	}
+}
+
+// The probe accepts customer-controlled HTTPS destinations. In addition to
+// the filtering proxy policy, constrain every transport dial to the configured
+// proxy itself so a transport configuration mistake cannot enable direct egress.
+func destinationProbeClient(proxy *url.URL) (*http.Client, error) {
+	if proxy == nil {
+		return nil, errProxyUnavailable
+	}
+	port := proxy.Port()
+	if port == "" {
+		switch proxy.Scheme {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		default:
+			return nil, errProxyUnavailable
+		}
+	}
+	if proxy.Hostname() == "" || (proxy.Scheme != "http" && proxy.Scheme != "https") {
+		return nil, errProxyUnavailable
+	}
+	address := net.JoinHostPort(proxy.Hostname(), port)
+	client := syntheticReceiverClient(proxy)
+	transport := client.Transport.(*http.Transport)
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, target string) (net.Conn, error) {
+		if target != address {
+			return nil, errProxyPolicy
+		}
+		return dial(ctx, network, target)
+	}
+	client.Timeout = 3 * time.Second
+	return client, nil
 }
 
 func destinationProbeRoutes(project, token, serviceToken string, client *http.Client) http.Handler {

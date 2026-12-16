@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -154,7 +156,10 @@ func TestDestinationProbeHonorsFilteringProxyDenial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := syntheticReceiverClient(proxyURL)
+	client, err := destinationProbeClient(proxyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer client.CloseIdleConnections()
 	result := httptest.NewRecorder()
 	probeDestination(result, httptest.NewRequest(http.MethodPost, "/",
@@ -169,5 +174,30 @@ func TestDestinationProbeHonorsFilteringProxyDenial(t *testing.T) {
 		}
 	default:
 		t.Fatal("destination probe bypassed filtering proxy")
+	}
+}
+
+func TestDestinationProbeTransportCannotDialDestinationDirectly(t *testing.T) {
+	if _, err := destinationProbeClient(nil); !errors.Is(err, errProxyUnavailable) {
+		t.Fatalf("missing proxy must fail closed: %v", err)
+	}
+	proxy, err := url.Parse("http://proxy.example.test:3128")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := destinationProbeClient(proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	transport := client.Transport.(*http.Transport)
+	for _, target := range []string{"example.com:443", "127.0.0.1:443", "169.254.169.254:443", "proxy.example.test:443"} {
+		conn, err := transport.DialContext(context.Background(), "tcp", target)
+		if conn != nil {
+			conn.Close()
+		}
+		if !errors.Is(err, errProxyPolicy) {
+			t.Fatalf("direct dial to %s was not rejected by policy: %v", target, err)
+		}
 	}
 }
