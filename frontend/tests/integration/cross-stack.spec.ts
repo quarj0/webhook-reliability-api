@@ -842,36 +842,13 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const sourceShown = await connectionSecret.locator(".hs-secret-dialog-value").textContent();
   expect(sourceShown?.trim() === createdSource.signing_secret).toBe(true);
   await connectionSecret.getByRole("button", { name: "Done" }).click();
-  const wizardTest = page.getByRole("region", { name: "Confirm a real delivery" });
-  await expect(wizardTest.getByLabel("Incoming HTTPS URL value"))
-    .toContainText("/ingest/v1/" + createdSource.id + "/");
-  let fixtureDelivered = false;
-  await page.route(activityRoute, (route) => {
-    const query = new URL(route.request().url()).searchParams;
-    expect(query.get("origin")).toBe("incoming");
-    expect(query.get("source_id")).toBe(createdSource.id);
-    expect(query.get("endpoint")).toBe(createdDestination.destination!.id!);
-    return route.fulfill({ json: {
-      count: 1, next: null, previous: null,
-      results: [{
-        id: "11111111-1111-4111-8111-111111111111",
-        endpoint: createdDestination.destination!.id!,
-        origin: "incoming",
-        event_type: "wizard.fixture",
-        destination_name: "CI Receiver",
-        created_at: "2026-12-10T00:00:00Z",
-        delivered_at: fixtureDelivered ? "2026-12-10T00:00:01Z" : null,
-        status: fixtureDelivered ? "delivered" : "pending",
-        attempt_count: fixtureDelivered ? 1 : 0,
-      }],
-    } });
-  });
-  await page.getByRole("button", { name: "Check delivery status" }).click();
-  await expect(page.getByText(/Accepted for delivery, but not delivered yet/)).toBeVisible();
-  fixtureDelivered = true;
-  await page.getByRole("button", { name: "Check delivery status" }).click();
-  await expect(page.getByText(/Delivered. The receiver accepted the webhook/)).toBeVisible();
-  await page.unroute(activityRoute);
+  // This control-plane-only CI fixture has no Go fleet target credentials.
+  // It must fail closed rather than advertise a Django v1 or guessed v2 URL.
+  await expect(page.getByText(
+    "Source and route are saved, but an HTTPS ingress address was not confirmed.",
+    { exact: true },
+  )).toBeVisible();
+  await expect(page.getByRole("region", { name: "Confirm a real delivery" })).toHaveCount(0);
 
   await page.goto("/dashboard/projects/" + projectId + "/incoming");
   await expect(page.getByText("CI inbound", { exact: true }).first()).toBeVisible();
@@ -880,7 +857,6 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
 
   const testStep = page.getByRole("region", { name: "Confirm a real delivery" });
   const idValue = testStep.getByLabel("Source ID value");
-  const urlValue = testStep.getByLabel("Incoming HTTPS URL value");
   const routing = page.locator("#incoming-routing");
   await routing.getByRole("combobox", { name: "Source", exact: true }).selectOption(createdSource.id!);
   const routeInputs = [
@@ -890,11 +866,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ];
   const addRoute = routing.getByRole("button", { name: "Add event route" });
   await expect(idValue).toHaveText(createdSource.id!);
-  await expect(urlValue).toContainText("/ingest/v1/" + createdSource.id + "/");
-  const expectedIngest = (await urlValue.textContent())?.trim();
+  await expect(testStep.getByLabel("Incoming HTTPS URL value")).toHaveCount(0);
+  await expect(testStep.getByRole("button", { name: "Copy webhook URL" })).toHaveCount(0);
   await expect(testStep.getByText("Source ID:", { exact: true })).toBeVisible();
-  await expect(testStep.getByText("Incoming HTTPS URL:", { exact: true })).toBeVisible();
-  await expect(testStep.locator("input[readonly]")).toHaveCount(0);
+  await expect(testStep.getByText("Incoming HTTPS URL:", { exact: true })).toHaveCount(0);
   await expect(testStep.getByText(createdSource.signing_secret!, { exact: true })).toHaveCount(0);
 
   await page.evaluate(() => {
@@ -906,18 +881,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   });
   const copied = () => page.evaluate(() => document.body.dataset.incomingCopied);
   const idCopy = testStep.getByRole("button", { name: "Copy Source ID", exact: true });
-  const urlCopy = testStep.getByRole("button", { name: "Copy webhook URL", exact: true });
   await expect(idCopy.locator("svg")).toHaveCount(1);
-  await expect(urlCopy.locator("svg")).toHaveCount(1);
   await idCopy.focus();
   await page.keyboard.press("Enter");
   await expect.poll(copied).toBe(createdSource.id);
-  await urlCopy.click();
-  await expect.poll(copied).toBe(expectedIngest);
   await idCopy.click();
   await expect.poll(copied).toBe(createdSource.id);
-  await urlCopy.click();
-  await expect.poll(copied).toBe(expectedIngest);
 
   await page.setViewportSize({ width: 1366, height: 768 });
   await expect.poll(async () => {
@@ -940,8 +909,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(connectionRows.getByRole("link", { name: "CI inbound", exact: true })).toBeVisible();
   await connectionRows.getByRole("link", { name: "CI inbound", exact: true }).click();
   await expect(page.getByRole("heading", { name: "CI inbound", exact: true })).toBeVisible();
-  await expect(page.getByLabel("Incoming webhook URL"))
-    .toContainText("/ingest/v1/" + createdSource.id + "/");
+  await expect(page.getByText("Incoming URL is unavailable for this source.")).toBeVisible();
+  await expect(page.getByLabel("Incoming webhook URL")).toHaveCount(0);
   await projectNavigation.getByRole("link", { name: "Issues", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Period" })).toBeVisible();
