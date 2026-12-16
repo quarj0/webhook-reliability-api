@@ -60,11 +60,15 @@ assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress"}
 assert set(sync["networks"]) == {"control-db", "source-uplink"}
 assert sync["build"]["dockerfile"] == "deploy/go-staging/Dockerfile.sync"
 # Feature availability is enforced by application entitlements, not deployment flags.
-retired_flags = {
+retired_pins = {
     "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID",
     "HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS",
     "HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID",
     "HOOKSTRIDE_GO_INBOUND_CONFIG_FILE",
+}
+for service in (api, sync, worker):
+    assert all(service["environment"].get(name) == "" for name in retired_pins)
+retired_flags = {
     "WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED",
     "HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED",
     "HOOKSTRIDE_GO_PAYLOAD_CONTRACTS_ENABLED",

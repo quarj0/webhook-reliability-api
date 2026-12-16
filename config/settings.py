@@ -544,7 +544,7 @@ WEBHOOK_SIGNING_WRITE_MODE = os.getenv("WEBHOOK_SIGNING_WRITE_MODE", "encrypted"
 # Temporary read compatibility while an existing fleet is upgraded/backfilled.
 WEBHOOK_SIGNING_ALLOW_PLAINTEXT = env_optional_bool("WEBHOOK_SIGNING_ALLOW_PLAINTEXT", True)
 
-# Inbound gateway activates automatically when its encryption credentials are configured.
+# Advanced routing is available by plan; public ingress retains its security gate.
 WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
 WEBHOOK_MAX_FANOUT = env_optional_int("WEBHOOK_MAX_FANOUT", 25)
 WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
@@ -688,8 +688,8 @@ GO_EVENT_API_ORIGIN = env_optional_text("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "")
 GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
 # Alert availability is further gated by project ownership, plan and preference.
-GO_RECOVERY_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", True)
-GO_TERMINAL_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", True)
+GO_RECOVERY_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", True)
+GO_TERMINAL_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", True)
 if GO_RECOVERY_ALERTS_ENABLED or GO_TERMINAL_ALERTS_ENABLED:
     CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.alerts.recovery_tasks")
 if GO_RECOVERY_ALERTS_ENABLED:
