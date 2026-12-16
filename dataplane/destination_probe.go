@@ -48,6 +48,7 @@ func runDestinationProbeServer() {
 		}
 		stopped <- nil
 	}()
+	log.Print("Go destination probe shutdown handler installed")
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal("Go destination probe server failed")
 	}
