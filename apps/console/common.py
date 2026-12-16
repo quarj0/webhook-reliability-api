@@ -147,12 +147,15 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
         else []
     )
     go_origin = shopify_ingest_origin(project) if sources else ""
+    # The configured origin may retain the historical /go prefix for existing
+    # provider callbacks. New v2 callbacks are served at the canonical host root.
+    canonical_go_origin = go_origin.removesuffix("/go").rstrip("/") if go_origin else ""
     for source in sources:
-        # Django no longer executes webhook ingress. Never advertise a v2 URL
+        # Django no longer executes webhook ingress. Never advertise a URL
         # unless this exact source is confirmed Go-managed and has a ready origin.
         source.ingest_url = (
-            f"{go_origin}/ingest/v2/{source.id}/"
-            if source.uses_go and go_origin
+            f"{canonical_go_origin}/ingest/v2/{source.id}/"
+            if source.uses_go and canonical_go_origin
             else ""
         )
     rules = (
