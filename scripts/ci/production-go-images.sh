@@ -26,6 +26,7 @@ export DOCKER_HOST=unix:///var/run/docker.sock
 cleanup() {
   local status=$?
   trap - EXIT
+  if [[ -n "${staged_probe:-}" ]]; then docker rm -f "$staged_probe" >/dev/null 2>&1 || true; fi
   if [[ -n "${probe:-}" ]]; then docker rm -f "$probe" >/dev/null 2>&1 || true; fi
   if [[ -n "${db:-}" ]]; then docker rm -f -v "$db" >/dev/null 2>&1 || true; fi
   if [[ -n "${network:-}" ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
@@ -51,7 +52,14 @@ status=0
 output="$(docker run --rm --network none "$go_image" serve-public-ingress 2>&1)" || status=$?
 [[ "$status" == 1 && "$output" == *"HOOKSTRIDE_DATA_PLANE_DATABASE_URL is required"* ]]
 # Verify the exact scratch image can handle TERM without a shell or Python.
-probe="$(docker run -d --network none -e HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://fixture-proxy:3128 "$go_image" serve-probes)"
+network="hs-go-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+docker network create --internal "$network" >/dev/null
+probe="$(docker run -d --network "$network" --network-alias fixture-serving-probe \
+  --label com.docker.compose.project=hookstride-go-production \
+  --label com.docker.compose.service=go-destination-probe \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --restart unless-stopped \
+  -e HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://fixture-proxy:3128 "$go_image" serve-probes)"
 ready=0
 for _ in {1..30}; do
   if docker logs "$probe" 2>&1 | grep -Fq "Go destination probe shutdown handler installed" &&
@@ -69,12 +77,43 @@ if [[ "$ready" != 1 ]]; then
   fi
   exit 1
 fi
+# Reuse the actual host lifecycle adapter on this disposable runner only.
+staged_probe="hookstride-prod-managed-go-destination-probe-${GITHUB_SHA:0:7}"
+PYTHONPATH=scripts/ops python3 - "$probe" "$go_image" "$GITHUB_SHA" "$work" <<'PY'
+import sys
+import time
+from pathlib import Path
+
+from production_full_stack_docker import DockerEngine
+
+old_id, image, revision, directory = sys.argv[1:]
+signals = Path(directory) / "signals"
+signals.mkdir(mode=0o700)
+engine = DockerEngine("hookstride-go-production", signal_dir=signals)
+old = engine.inspect(old_id)
+image_id = engine.image(image)["Id"]
+candidate = engine.create_ingress_peer("go-destination-probe", old, image, image_id, revision)
+engine.start_ingress_peer("go-destination-probe", candidate, old_id, image_id, revision)
+for _ in range(30):
+    if engine.term_ready(candidate):
+        break
+    time.sleep(1)
+else:
+    raise RuntimeError("Staged probe never became signal-ready")
+assert engine.inspect(old_id)["State"]["Running"] is True
+assert engine.inspect(candidate)["State"]["Running"] is True
+engine.stop("go-destination-probe", candidate)
+assert engine.inspect(old_id)["State"]["Running"] is True
+assert engine.inspect(candidate)["State"]["ExitCode"] == 0
+print("PASS: real ingress candidate staged and drained without stopping serving peer")
+PY
+docker rm "$staged_probe" >/dev/null
+unset staged_probe
+docker update --restart no "$probe" >/dev/null
 docker kill --signal TERM "$probe" >/dev/null
 [[ "$(timeout 20s docker wait "$probe")" == 0 ]]
 docker rm "$probe" >/dev/null
 unset probe
-network="hs-go-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-docker network create --internal "$network" >/dev/null
 password="$(openssl rand -hex 24)"
 db="$(docker run -d --network "$network" --network-alias fixture-db -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=fixture postgres:18)"
 ready=0
