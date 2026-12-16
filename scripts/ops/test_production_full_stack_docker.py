@@ -89,6 +89,36 @@ class ShutdownReadinessTests(unittest.TestCase):
         stop.assert_called_once_with(engine, "worker", OLD)
 
 
+class GoLifecycleTests(unittest.TestCase):
+    def test_go_signal_probe_runs_binary_not_python(self):
+        engine = DockerEngine("hookstride-go-production")
+        engine.inspect = Mock(return_value={
+            "Id": OLD, "Config": {"Labels": {
+                "com.docker.compose.project": engine.project,
+                "com.docker.compose.service": "go-worker",
+            }},
+        })
+        with patch("production_full_stack_docker.subprocess.run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(engine.term_ready(OLD))
+            self.assertEqual(run.call_args.args[0][-2:],
+                             ["/hookstride-data-plane", "check-signal-ready"])
+
+    def test_go_project_cannot_operate_django_roles(self):
+        engine = DockerEngine("hookstride-go-production")
+        engine.request = Mock()
+        with self.assertRaises(ValueError):
+            engine.containers("worker")
+        engine.request.assert_not_called()
+
+    def test_django_project_cannot_operate_go_roles(self):
+        engine = DockerEngine("fixture")
+        engine.request = Mock()
+        with self.assertRaises(ValueError):
+            engine.containers("go-worker")
+        engine.request.assert_not_called()
+
+
 class ResumableStartTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
