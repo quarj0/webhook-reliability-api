@@ -11,20 +11,13 @@ import {
   DisplayPrice,
 } from "./display-currency";
 import { PlanFeatures, UsageMeteringNote } from "./plan-features";
-import "./public-flex-estimator.css";
 
 export function PricingPlans() {
   const [catalog, setCatalog] = useState<{
     offers: PublicBillingCatalog;
     devUsd: boolean;
   } | null>(null);
-  const [quantity, setQuantity] = useState(1);
   const offers = catalog?.offers;
-  const flex = offers?.flex;
-  const maxBundles = flex
-    ? Math.min(20, Math.floor(2147483647 / flex.amount_minor), Math.floor(2147483647 / flex.credits_per_purchase))
-    : 0;
-  const bundles = Math.max(1, Math.min(quantity, maxBundles));
   const devUsd = catalog?.devUsd ?? false;
   const displayAmount = (plan: "flex" | "team") =>
     (devUsd ? DEV_USD_LIST_CENTS[plan] : offers?.[plan].amount_minor ?? 0) / 100;
@@ -118,26 +111,6 @@ export function PricingPlans() {
                 Get started with Team →
               </a>
             </article>
-          </section>
-          <section className="feature public-flex-estimator" aria-labelledby="flex-estimator-title">
-            <h3 id="flex-estimator-title">Estimate your Flex credits</h3>
-            {flex && maxBundles > 0 ? (
-              <>
-                <label>Credit bundles
-                  <select value={bundles} onChange={(event) => setQuantity(Number(event.currentTarget.value))}>
-                    {Array.from({ length: maxBundles }, (_, index) => index + 1).map((count) => (
-                      <option key={count} value={count}>{count}</option>
-                    ))}
-                  </select>
-                </label>
-                <dl aria-live="polite">
-                  <div><dt>Total credits</dt><dd>{(bundles * flex.credits_per_purchase).toLocaleString("en-US")}</dd></div>
-                  <div><dt>Estimated total</dt><dd><DisplayPrice amount={displayAmount("flex") * bundles} usdList={devUsd} /></dd></div>
-                  <div><dt>Per 1,000 credits</dt><dd><DisplayPrice amount={displayAmount("flex") * 1000 / flex.credits_per_purchase} usdList={devUsd} /></dd></div>
-                </dl>
-                <p>The current bundle rate stays the same at every quantity. Your workspace confirms the final price in GHS before payment.</p>
-              </>
-            ) : <p>Pricing is unavailable here. Open Billing for a verified quote.</p>}
           </section>
           <p className="pricing-footnote">
             Project limits apply per workspace; other resource limits apply per project.{" "}
