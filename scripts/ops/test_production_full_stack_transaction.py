@@ -245,8 +245,20 @@ class RuntimeFakeHost(FakeHost):
 
     def verify_new_services(self, spec):
         expected = set(spec["new"].values()) | set(spec["retained"].values())
-        expected.update(spec["old"][role] for role in INGRESS_ROLES)
-        return self.running == expected
+        allowed = expected | {spec["old"][role] for role in INGRESS_ROLES}
+        return expected <= self.running <= allowed
+
+    def retire_previous_ingress(self, spec):
+        if self.route != spec["new_slot"]:
+            raise RuntimeError("Cannot retire ingress before cutover")
+        for role in reversed(INGRESS_ROLES):
+            identity = spec["old"][role]
+            if identity in self.running:
+                self.running.remove(identity)
+                self.act(("retire-ingress", identity))
+
+    def verify_ingress_retired(self, spec):
+        return all(spec["old"][role] not in self.running for role in INGRESS_ROLES)
 
     def verify_restored(self, spec):
         expected = set(spec["old"].values()) | set(spec["retained"].values())
@@ -295,8 +307,36 @@ class RuntimeTransactionTests(unittest.TestCase):
         expected += [("stop", self.plan["old"][r]) for r in reversed(SINGLETON_ROLES)]
         expected += [("start", self.plan["new"][r]) for r in SINGLETON_ROLES]
         expected += [("route", self.plan["new_slot"])]
+        expected += [("retire-ingress", self.plan["old"][r]) for r in reversed(INGRESS_ROLES)]
         self.assertEqual(self.host.actions, expected)
         self.assertEqual(recover(self.host, self.journal), "committed")
+        self.assertEqual(self.host.actions, expected)
+        self.assertTrue(self.host.verify_ingress_retired(self.plan))
+
+    def test_interrupted_committed_retirement_never_restores_old_route(self):
+        self.host.supports_runtime_v2 = True
+        self.host.crash = ("retire-ingress", self.plan["old"][INGRESS_ROLES[-1]])
+        with self.assertRaises(SimulatedCrash):
+            apply(self.host, self.journal, self.plan, approved_revision=NEW)
+        self.assertEqual(self.journal.read()["state"], "committed")
+        self.assertEqual(self.host.route, self.plan["new_slot"])
+        self.assertEqual(recover(self.host, self.journal), "committed")
+        self.assertTrue(self.host.verify_ingress_retired(self.plan))
+        self.assertNotIn(("restore", self.plan["old_slot"]), self.host.actions)
+
+    def test_failed_committed_retirement_preserves_new_route_and_journal(self):
+        self.host.supports_runtime_v2 = True
+        self.host.failure = ("retire-ingress", self.plan["old"][INGRESS_ROLES[-1]])
+        with self.assertRaises(RuntimeError):
+            apply(self.host, self.journal, self.plan, approved_revision=NEW)
+        self.assertEqual(self.journal.read()["state"], "committed")
+        self.assertEqual(self.host.route, self.plan["new_slot"])
+        self.host.retained_healthy = False
+        with self.assertRaisesRegex(ValueError, "Stable infrastructure changed"):
+            recover(self.host, self.journal)
+        self.host.retained_healthy = True
+        self.assertEqual(recover(self.host, self.journal), "committed")
+        self.assertTrue(self.host.verify_ingress_retired(self.plan))
 
     def test_interrupted_runtime_update_restores_previous_generation(self):
         self.host.supports_runtime_v2 = True
@@ -332,3 +372,4 @@ class RuntimeTransactionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
