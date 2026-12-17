@@ -37,6 +37,8 @@ def test_periodic_refresh_requires_nonzero_target(monkeypatch):
 def test_periodic_refresh_sanitizes_failures(monkeypatch):
     monkeypatch.setenv("HOOKSTRIDE_GO_FLEET_WORKER_LOGIN", "hookstride_prod_go_worker")
     monkeypatch.setenv("HOOKSTRIDE_GO_FLEET_TARGET_ID", TARGET)
-    with patch(f"{MODULE}.call_command", side_effect=RuntimeError("private detail")):
-        with pytest.raises(CommandError, match="^Production fleet configuration refresh failed"):
-            refresh_production_go_fleet.run()
+    with (
+        patch(f"{MODULE}.call_command", side_effect=RuntimeError("private detail")),
+        pytest.raises(CommandError, match="^Production fleet configuration refresh failed"),
+    ):
+        refresh_production_go_fleet.run()
