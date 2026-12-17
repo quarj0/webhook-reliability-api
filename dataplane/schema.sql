@@ -222,6 +222,11 @@ ALTER TABLE hookstride_data.inbound_receipts
 ALTER TABLE hookstride_data.inbound_receipts
     ALTER COLUMN accepted_at SET DEFAULT transaction_timestamp();
 
+-- Scope the rolling source-volume read by project and source before time.
+CREATE INDEX IF NOT EXISTS inbound_receipts_source_accepted_idx
+    ON hookstride_data.inbound_receipts(project_id,source_id,accepted_at)
+    WHERE accepted_at IS NOT NULL;
+
 -- Persist the start of trustworthy volume observation; repeated schema
 -- initialization must not reset the coverage window. This is not a quota ledger.
 CREATE TABLE IF NOT EXISTS hookstride_data.inbound_volume_epoch (
