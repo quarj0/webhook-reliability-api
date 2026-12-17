@@ -11,12 +11,14 @@ from rest_framework.views import APIView
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.models import ControlToken
 from apps.controlplane.serializers import UserSerializer
+from apps.security.session_metadata import api_login_metadata
 
 User = get_user_model()
 
 
 def _issue_control_token(
-    user, *, name: str = "Dashboard session", mfa_verified=False, dashboard_without_mfa=False
+    user, *, name: str = "Dashboard session", mfa_verified=False, dashboard_without_mfa=False,
+    request=None,
 ) -> tuple[ControlToken, str]:
     # Dashboard login credentials are short-lived; explicitly named legacy
     # integration credentials retain their configured expiry. Dedicated
@@ -28,6 +30,7 @@ def _issue_control_token(
     return ControlToken.issue(
         user=user, name=name, expires_at=expires_at, mfa_verified=mfa_verified,
         dashboard_without_mfa=dashboard_without_mfa,
+        **(api_login_metadata(request) if name == "Dashboard session" else {}),
     )
 
 

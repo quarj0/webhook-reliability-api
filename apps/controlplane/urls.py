@@ -71,6 +71,7 @@ from apps.security.account_security_api import (
     RecoveryCodeRotationView,
 )
 from apps.security.google_api import GoogleTokenView
+from apps.security.login_metadata_api import LoginMetadataView
 from apps.security.login_sessions_api import LoginSessionListView, LoginSessionRevokeView
 from apps.security.mfa_api import (
     MFACompleteView,
@@ -209,6 +210,7 @@ urlpatterns = [
     path("auth/mfa/defer/", MFAEnrollmentDeferView.as_view(), name="control-mfa-defer"),
     path("me/", MeView.as_view(), name="control-me"),
     path("security/sessions/", LoginSessionListView.as_view(), name="control-login-sessions"),
+    path("security/sessions/metadata/", LoginMetadataView.as_view(), name="control-login-metadata"),
     path(
         "security/sessions/<uuid:session_id>/revoke/", LoginSessionRevokeView.as_view(),
         name="control-login-session-revoke",

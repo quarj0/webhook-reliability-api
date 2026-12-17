@@ -119,7 +119,7 @@ class EmailCodeVerifyView(APIView):
             # The Next.js client explicitly opts into a bounded MFA challenge.
             if request.headers.get("X-Hookstride-MFA-Flow") == "next":
                 if deferred_enrollment(user):
-                    return Response(_issue_deferred_session(user))
+                    return Response(_issue_deferred_session(user, request=request))
                 return Response(
                     challenge_payload(user),
                     status=status.HTTP_202_ACCEPTED,
@@ -128,5 +128,5 @@ class EmailCodeVerifyView(APIView):
                 {"detail": "Complete MFA through the secure dashboard."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        token, raw = _issue_control_token(user)
+        token, raw = _issue_control_token(user, request=request)
         return Response(_auth_payload(user, token, raw))
