@@ -40,6 +40,7 @@ from apps.ingress.models import (
     new_source_secret,
 )
 from apps.ingress.route_conditions import advanced_route_available, validate_conditions
+from apps.ingress.source_volume import source_volume_24h
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint, Project
 
@@ -333,6 +334,8 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         offset, limit = data["offset"], data.get("limit")
         if limit is not None:
             sources = sources[offset:offset + limit]
+        sources = list(sources)
+        volume = source_volume_24h(project, sources)
         go_origin = shopify_ingest_origin(project)
         shopify_origin = go_origin if go_origin and shopify_setup_available(project) else ""
         return Response(
@@ -343,6 +346,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                     {
                         **_source_dict(src, go_origin),
                         "connected_destinations": src.connected_destinations,
+                        "accepted_24h": volume.get(str(src.pk)),
                     }
                     for src in sources
                 ],

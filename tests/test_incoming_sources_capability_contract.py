@@ -39,11 +39,16 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
         patch("apps.ingress.control_api.IncomingSource.objects.filter", return_value=sources),
         patch("apps.ingress.control_api.ingress_capacity", return_value={"limit": 5}),
         patch("apps.ingress.control_api.advanced_route_available", return_value=False),
+        patch(
+            "apps.ingress.control_api.source_volume_24h",
+            return_value={str(source.pk): 7},
+        ) as volume,
     ):
         response = IncomingSourcesView().get(
             SimpleNamespace(query_params=QueryDict()), project_id=str(project.id)
         )
 
+    volume.assert_called_once_with(project, [source])
     assert response.status_code == 200
     assert response.data["go_custom_enabled"] is True
     assert response.data["shopify_ingest_origin"] == "https://go-dev.example.test"
@@ -51,4 +56,5 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
     assert response.data["count"] == 1
     assert response.data["sources"][0]["connected_destinations"] == 2
     assert response.data["sources"][0]["runtime"] == "go"
+    assert response.data["sources"][0]["accepted_24h"] == 7
     assert response.data["sources"][0]["ingest_origin"] == "https://go-dev.example.test"

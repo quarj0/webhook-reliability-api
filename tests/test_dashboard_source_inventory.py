@@ -85,6 +85,7 @@ class DashboardSourceInventoryTests(TestCase):
         rows = {row["id"]: row for row in response.data["sources"]}
         self.assertEqual(set(rows), {str(self.alpha.pk), str(self.beta.pk), str(self.gamma.pk)})
         self.assertEqual(rows[str(self.alpha.pk)]["connected_destinations"], 2)
+        self.assertEqual(rows[str(self.alpha.pk)]["accepted_24h"], 0)
         self.assertEqual(rows[str(self.gamma.pk)]["connected_destinations"], 0)
         self.assertNotIn("signing_secret", rows[str(self.alpha.pk)])
 
