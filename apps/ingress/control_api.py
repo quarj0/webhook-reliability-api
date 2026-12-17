@@ -4,12 +4,15 @@ from datetime import timedelta
 from hashlib import sha256
 from secrets import compare_digest
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import httpx
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Q, TextField
+from django.db.models.functions import Cast, Lower
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -79,6 +82,20 @@ class SourceInput(serializers.Serializer):
         path = attrs.get("reference_path", "")
         if path and not valid_match_path(path):
             raise ValidationError({"reference_path": "Invalid JSON field path."})
+        return attrs
+
+
+class SourceInventoryQuery(serializers.Serializer):
+    q = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    provider = serializers.ChoiceField(choices=IncomingSource.Provider.choices, required=False)
+    status = serializers.ChoiceField(choices=("active", "paused"), required=False)
+    sort = serializers.ChoiceField(choices=("name", "routes", "newest", "volume"), default="newest")
+    limit = serializers.IntegerField(min_value=1, max_value=100, required=False)
+    offset = serializers.IntegerField(min_value=0, max_value=100000, default=0)
+
+    def validate(self, attrs):
+        if attrs["offset"] and "limit" not in attrs:
+            raise ValidationError({"offset": "An offset requires a page limit."})
         return attrs
 
 
@@ -270,12 +287,83 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         project = _project(request, project_id)
+        # Preserve legacy unpaginated requests; explicit filtering and pagination
+        # are applied only to the authorized project, never to the global inventory.
+        query = request.query_params
+        serializer = SourceInventoryQuery(data=query)
+        for field in serializer.fields:
+            if len(query.getlist(field)) > 1:
+                raise ValidationError({field: "Supply a single value."})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        sources = IncomingSource.objects.filter(project=project)
+        if "provider" in data:
+            sources = sources.filter(provider=data["provider"])
+        if "status" in data:
+            sources = sources.filter(is_active=data["status"] == "active")
+        if search := data.get("q"):
+            # An ingestion URL is just a search term, not an authorization input
+            # or network target. Extract its source identifier when present.
+            identifier = search.rsplit("/ingest/v2/", 1)[-1].rstrip("/")
+            try:
+                id_match = Q(pk=UUID(identifier))
+            except ValueError:
+                sources = sources.annotate(source_id_text=Cast("id", TextField()))
+                id_match = Q(source_id_text__icontains=identifier or search)
+            sources = sources.filter(
+                Q(name__icontains=search) | Q(provider__icontains=search) | id_match
+            )
+        count = sources.count()
+        sources = sources.annotate(
+            connected_destinations=Count(
+                "routes__endpoint",
+                filter=Q(
+                    routes__is_active=True,
+                    routes__endpoint__project=project,
+                    routes__endpoint__is_active=True,
+                ),
+                distinct=True,
+            ),
+        ).select_related("project").defer("signing_secret")
+        ordering = {
+            "name": (Lower("name"), "pk"),
+            "routes": ("-connected_destinations", Lower("name"), "pk"),
+            "newest": ("-created_at", "pk"),
+        }
+        offset, limit = data["offset"], data.get("limit")
+        volume_metadata = {}
+        if data["sort"] == "volume":
+            # Filter by authorized project first. Unknown observations sort last
+            # and are explicitly reported, never substituted with a zero.
+            sources = list(sources.order_by(Lower("name"), "pk"))
+            count = len(sources)
+            end = timezone.now()
+            volume = source_volume_24h(project, sources, window_end=end)
+
+            def volume_key(source):
+                observed = volume.get(str(source.pk))
+                return (
+                    observed is None, -observed if observed is not None else 0,
+                    source.name.casefold(), str(source.pk),
+                )
+
+            sources.sort(key=volume_key)
+            volume_metadata = {
+                "volume_complete": all(
+                    volume.get(str(source.pk)) is not None for source in sources
+                ),
+                "volume_as_of": end.isoformat(),
+            }
+            if limit is not None:
+                sources = sources[offset:offset + limit]
+        else:
+            sources = sources.order_by(*ordering[data["sort"]])
+            if limit is not None:
+                sources = sources[offset:offset + limit]
+            sources = list(sources)
+            volume = source_volume_24h(project, sources)
         go_origin = shopify_ingest_origin(project)
         shopify_origin = go_origin if go_origin and shopify_setup_available(project) else ""
-        sources = list(
-            IncomingSource.objects.filter(project=project).select_related("project")
-        )
-        volume = source_volume_24h(project, sources)
         return Response(
             {
                 "shopify_ingest_origin": shopify_origin,
@@ -283,10 +371,15 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 "sources": [
                     {
                         **_source_dict(src, go_origin),
+                        "connected_destinations": src.connected_destinations,
                         "accepted_24h": volume.get(str(src.pk)),
                     }
                     for src in sources
                 ],
+                "count": count,
+                **volume_metadata,
+                "limit": limit,
+                "offset": offset,
                 "ingest_path": "/ingest/v2/<source_id>/",
                 "capacity": ingress_capacity(project, "source"),
             }
@@ -441,7 +534,9 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                         "match_value": route.match_value,
                         "is_active": route.is_active,
                     }
-                    for route in EventRoute.objects.filter(source__project=project)
+                    for route in EventRoute.objects.filter(
+                        source__project=project, endpoint__project=project,
+                    )
                 ]
             }
         )
@@ -611,7 +706,7 @@ class IncomingBindingsView(ControlPlaneAuthenticatedView):
                         "reference": binding.reference,
                     }
                     for binding in ReferenceBinding.objects.filter(
-                        source__project=project
+                        source__project=project, endpoint__project=project,
                     )
                 ]
             }
@@ -670,7 +765,7 @@ class IncomingRegistrationKeysView(ControlPlaneAuthenticatedView):
                         "is_active": key.is_active,
                     }
                     for key in ReferenceRegistrationKey.objects.filter(
-                        source__project=project
+                        source__project=project, endpoint__project=project,
                     )
                 ]
             }
@@ -715,3 +810,4 @@ class IncomingRegistrationRevokeView(ControlPlaneAuthenticatedView):
         key.is_active = False
         key.save(update_fields=["is_active"])
         return Response({"revoked": True})
+
