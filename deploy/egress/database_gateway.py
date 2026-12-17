@@ -7,6 +7,7 @@ payloads, destination selection or generic proxy protocol is accepted here.
 import argparse
 import asyncio
 import os
+import signal
 import socket
 import sys
 from contextlib import suppress
@@ -64,14 +65,18 @@ class DatabaseGateway:
     def __init__(self, config):
         self.config = config
         self.active = 0
+        self.accepting = True
+        self.drained = asyncio.Event()
+        self.drained.set()
 
     async def client(self, reader, writer):
         # No await between the limit check and reservation: concurrent accepts
         # cannot create unbounded waiting tasks or upstream connections.
-        if self.active >= self.config.max_connections:
+        if not self.accepting or self.active >= self.config.max_connections:
             await close(writer)
             return
         self.active += 1
+        self.drained.clear()
         upstream = None
         copies = []
         try:
@@ -115,18 +120,41 @@ class DatabaseGateway:
             if upstream is not None:
                 await close(upstream)
             self.active -= 1
+            if not self.active:
+                self.drained.set()
+
+    async def drain(self, server, *, timeout=30):
+        # Consumers must already be fenced and drained by the controller.
+        # Stop accepting new sessions; do not sever an existing transaction
+        # and report successful shutdown. Timeout propagates as a failure.
+        self.accepting = False
+        server.close()
+        await asyncio.wait_for(self.drained.wait(), timeout=timeout)
+        await asyncio.wait_for(server.wait_closed(), timeout=timeout)
 
     async def serve(self):
-        server = await asyncio.start_server(
-            self.client,
-            self.config.bind_host,
-            self.config.bind_port,
-            limit=64 * 1024,
-            backlog=self.config.max_connections,
-        )
-        print("Database gateway listening on its private interface.", flush=True)
-        async with server:
-            await server.serve_forever()
+        loop = asyncio.get_running_loop()
+        stopping = asyncio.Event()
+        signals = (signal.SIGTERM, signal.SIGINT)
+        for sig in signals:
+            loop.add_signal_handler(sig, stopping.set)
+        try:
+            server = await asyncio.start_server(
+                self.client,
+                self.config.bind_host,
+                self.config.bind_port,
+                limit=64 * 1024,
+                backlog=self.config.max_connections,
+            )
+            print("Database gateway listening on its private interface.", flush=True)
+            try:
+                await stopping.wait()
+                await self.drain(server)
+            finally:
+                server.close()
+        finally:
+            for sig in signals:
+                loop.remove_signal_handler(sig)
 
 
 def check_database(config, *, worker=False):

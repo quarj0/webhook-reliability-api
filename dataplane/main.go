@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-worker-network}"
+	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-production-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|deliver-production-fleet|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-worker-network|check-signal-ready|check-probe-health|check-fleet-worker}"
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
@@ -32,18 +32,40 @@ func main() {
 			log.Fatal("Go data plane health check failed")
 		}
 		return
+	case "check-probe-health":
+		if err := checkDestinationProbeHealth(); err != nil {
+			log.Fatal("Go destination probe health check failed")
+		}
+		return
+	case "check-fleet-worker":
+		if err := checkLocalReady("http://127.0.0.1:8089"); err != nil {
+			log.Fatal("Go production fleet worker readiness check failed")
+		}
+		return
+	case "check-signal-ready":
+		if err := checkRuntimeSignal(); err != nil {
+			log.Fatal(err)
+		}
+		return
 	case "check-worker-network":
 		if err := checkWorkerNetwork(); err != nil {
 			log.Fatal(err)
 		}
 		return
-	case "serve", "serve-public-ingress", "init-schema", "deliver-synthetic", "deliver-project":
+	case "serve", "serve-public-ingress", "serve-production-ingress", "init-schema",
+		"deliver-synthetic", "deliver-project", "deliver-production-fleet":
 	default:
 		log.Fatal(usage)
 	}
 	dsn := os.Getenv("HOOKSTRIDE_DATA_PLANE_DATABASE_URL")
 	if dsn == "" {
 		log.Fatal("HOOKSTRIDE_DATA_PLANE_DATABASE_URL is required")
+	}
+	if os.Args[1] == "serve-production-ingress" && !productionDSNVerified(dsn, productionAPILogin) {
+		log.Fatal("production Go intake database or network binding is unavailable")
+	}
+	if os.Args[1] == "deliver-production-fleet" && !productionDSNVerified(dsn, productionWorkerLogin) {
+		log.Fatal("production Go worker database binding is unavailable")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -54,8 +76,8 @@ func main() {
 		runSyntheticWorker(ctx, startup, dsn)
 		return
 	}
-	if os.Args[1] == "deliver-project" {
-		runProjectWorker(ctx, startup, dsn)
+	if os.Args[1] == "deliver-project" || os.Args[1] == "deliver-production-fleet" {
+		runProjectWorker(ctx, startup, dsn, os.Args[1] == "deliver-production-fleet")
 		return
 	}
 
@@ -128,6 +150,15 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	productionIngress := os.Args[1] == "serve-production-ingress"
+	publicIngress := os.Args[1] == "serve-public-ingress" || productionIngress
+	targetID := os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID")
+	if productionIngress {
+		if !fleet || checkWorkerNetwork() != nil ||
+			checkProductionFleetBinding(startup, writer, productionAPILogin, targetID) != nil {
+			log.Fatal("production Go intake database or network binding is unavailable")
+		}
+	}
 	// V2 is the normal public data-plane API. Tenant authorization and
 	// database ownership, not a deployment feature flag, gate execution.
 	const publicV2 = true
@@ -138,7 +169,7 @@ func main() {
 		managedKey = ""
 	}
 	managedSources, err := configureRuntimeManagedInbound(ingressReader, pilot, managedKey,
-		fleet, publicV2, os.Args[1] == "serve-public-ingress", len(sources) > 0)
+		fleet, publicV2, publicIngress, len(sources) > 0)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -173,7 +204,7 @@ func main() {
 	srv := http.Server{
 		Addr: listen,
 		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
-			publicManagedIngress: os.Args[1] == "serve-public-ingress",
+			publicManagedIngress: publicIngress,
 			previewAuthorization: previewAuthorization,
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			publicV2API:          publicV2,
@@ -182,6 +213,11 @@ func main() {
 			destinationHealthReader: postgresStore{metrics},
 			recoveryNoticeReader: postgresStore{metrics},
 			ready: func(ctx context.Context) error {
+				if productionIngress {
+					if err := checkProductionFleetBinding(ctx, writer, productionAPILogin, targetID); err != nil {
+						return err
+					}
+				}
 				if err := writer.Ping(ctx); err != nil {
 					return err
 				}
@@ -194,19 +230,25 @@ func main() {
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 * 1024,
 	}
-	stopped := make(chan struct{})
+	stopped := make(chan error, 1)
 	go func() {
-		defer close(stopped)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(shutdown)
+		if err := srv.Shutdown(shutdown); err != nil {
+			_ = srv.Close()
+			stopped <- err
+			return
+		}
+		stopped <- nil
 	}()
 	log.Print("Go data-plane prototype starting")
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal("data-plane HTTP server failed")
 	}
-	<-stopped
+	if err := <-stopped; err != nil {
+		log.Fatal("Go data-plane HTTP server did not drain within shutdown deadline")
+	}
 }
 
 func openPool(ctx context.Context, dsn string, max int32) *pgxpool.Pool {
@@ -238,3 +280,5 @@ func newRuntimePool(ctx context.Context, cfg *pgxpool.Config, max int32, epoch s
 	}
 	return pool
 }
+
+

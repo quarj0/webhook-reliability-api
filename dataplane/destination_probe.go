@@ -14,7 +14,9 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -35,8 +37,27 @@ func runDestinationProbeServer() {
 		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
 		WriteTimeout: 6 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8 * 1024,
 	}
-	if err := server.ListenAndServe(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	stopped := make(chan error, 1)
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			_ = server.Close()
+			stopped <- err
+			return
+		}
+		stopped <- nil
+	}()
+	log.Print("Go destination probe shutdown handler installed")
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal("Go destination probe server failed")
+	}
+	stop()
+	if err := <-stopped; err != nil {
+		log.Fatal("Go destination probe did not drain within shutdown deadline")
 	}
 }
 
@@ -114,6 +135,37 @@ func destinationProbeRoutes(project, token, serviceToken string, client *http.Cl
 	return mux
 }
 
+// Health is local-only and tests the delegated authorization route, not a
+// customer URL. Missing/invalid service-token configuration must fail readiness.
+func checkDestinationProbeHealth() error {
+	client := &http.Client{
+		Transport: &http.Transport{Proxy: nil},
+		Timeout: 3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	defer client.CloseIdleConnections()
+	return checkDelegatedProbeRoute(client, "http://127.0.0.1:8088")
+}
+
+func checkDelegatedProbeRoute(client *http.Client, origin string) error {
+	request, err := http.NewRequest(http.MethodPost, origin+"/api/v1/destination-probes/delegated/", nil)
+	if err != nil {
+		return errors.New("invalid local probe health request")
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return errors.New("local delegated probe route unavailable")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized ||
+		response.Header.Get("X-Hookstride-Data-Plane") != "go" {
+		return errors.New("local delegated probe route not ready")
+	}
+	return nil
+}
+
 func validDestinationProbeServiceToken(token string) bool {
 	const prefix = "whprobe_"
 	if !strings.HasPrefix(token, prefix) || len(token) != len(prefix)+64 {
@@ -187,3 +239,4 @@ func probeDestination(w http.ResponseWriter, r *http.Request, client *http.Clien
 	reachable := (code >= 200 && code < 300) || code == 401 || code == 403 || code == 405
 	writeJSON(w, http.StatusOK, map[string]any{"reachable": reachable, "status": code})
 }
+

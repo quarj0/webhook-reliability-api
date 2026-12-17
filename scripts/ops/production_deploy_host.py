@@ -75,11 +75,14 @@ class ProductionHost(ShadowHost):
         _dirsync(receipt.parent)
         return outcome
 
-    def stage_private(self, active, candidate, slot):
+    def stage_private(self, active, candidate, slot, *, before_ready=None):
         terminal = (self._receipt(result, slot) for result in ("committed", "rolled-back"))
         if any(os.path.lexists(path) for path in terminal):
             raise RuntimeError("This slot already has a terminal rollout receipt")
-        stage_private(active, candidate, slot)
+        if before_ready is None:
+            stage_private(active, candidate, slot)
+        else:
+            stage_private(active, candidate, slot, before_ready=before_ready)
 
     def compatible(self, active, candidate, slot):
         return compatible(active, candidate, slot)

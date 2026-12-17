@@ -1,0 +1,141 @@
+# Private production Go fleet. Never use as an ordinary Coolify redeploy.
+# Operator supplies verified image digests, same-database TLS DSNs and private
+# network identities. No public routes, automatic schema changes or handoff.
+name: hookstride-go-production
+
+x-go: &go
+  image: ${HOOKSTRIDE_PRODUCTION_GO_IMAGE:?Verified Go image digest required}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+
+services:
+  database-gateway:
+    image: ${HOOKSTRIDE_PRODUCTION_DJANGO_IMAGE:?Verified Django image digest required}
+    command: ["python", "deploy/egress/database_gateway.py"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Production control database URL required}
+      DATABASE_GATEWAY_BIND_HOST: "10.240.246.4"
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:?Production database CA required}:/run/hookstride-db/ca.crt:ro
+    networks:
+      production-db: {}
+      go-db:
+        ipv4_address: 10.240.246.4
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "deploy/egress/database_gateway.py", "--health-check"]
+      interval: 20s
+      timeout: 12s
+      retries: 6
+
+  go-api:
+    <<: *go
+    command: ["serve-production-ingress"]
+    environment:
+      HOOKSTRIDE_DATA_PLANE_DATABASE_URL: ${HOOKSTRIDE_GO_API_DATABASE_URL:?TLS Go API DSN required}
+      HOOKSTRIDE_GO_INBOUND_CONFIG_KEY: ${HOOKSTRIDE_GO_INBOUND_CONFIG_KEY:?}
+      HOOKSTRIDE_GO_FLEET_TARGET_ID: ${HOOKSTRIDE_GO_FLEET_TARGET_ID:?}
+      HOOKSTRIDE_GO_PUBLIC_API_ENABLED: "1"
+      HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR: "0.0.0.0:8088"
+    extra_hosts:
+      - "${HOOKSTRIDE_PRODUCTION_DB_HOST:?TLS database hostname required}:10.240.246.4"
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:?}:/run/hookstride-db/ca.crt:ro
+    networks:
+      go-db: {}
+      go-private:
+        aliases: [hookstride-production-go-api]
+    depends_on:
+      database-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/hookstride-data-plane", "check-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  go-worker:
+    <<: *go
+    command: ["deliver-production-fleet"]
+    environment:
+      HOOKSTRIDE_DATA_PLANE_DATABASE_URL: ${HOOKSTRIDE_GO_WORKER_DATABASE_URL:?Restricted TLS worker DSN required}
+      HOOKSTRIDE_GO_FLEET_TARGET_ID: ${HOOKSTRIDE_GO_FLEET_TARGET_ID:?}
+      HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY: "1"
+      HOOKSTRIDE_GO_DELIVERY_AUTHORITY_EPOCH: "1"
+      HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER: "1"
+      HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: ${HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY:?}
+      HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY: "http://hookstride-production-go-egress:3128"
+      HOOKSTRIDE_GO_DELIVERY_PARALLELISM: "${HOOKSTRIDE_GO_DELIVERY_PARALLELISM:-4}"
+    extra_hosts:
+      - "${HOOKSTRIDE_PRODUCTION_DB_HOST:?}:10.240.246.4"
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:?}:/run/hookstride-db/ca.crt:ro
+    networks: [go-db, go-egress]
+    depends_on:
+      database-gateway:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_healthy
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "/hookstride-data-plane", "check-fleet-worker"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+
+  go-destination-probe:
+    <<: *go
+    command: ["serve-probes"]
+    environment:
+      HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN: ${HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN:?}
+      HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY: "http://hookstride-production-go-egress:3128"
+    networks:
+      go-private:
+        aliases: [hookstride-production-go-probe]
+      go-egress: {}
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/hookstride-data-plane", "check-probe-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  egress-proxy:
+    image: ${HOOKSTRIDE_PRODUCTION_GO_EGRESS_IMAGE:?Verified Go egress image digest required}
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    networks:
+      proxy-uplink: {}
+      go-egress:
+        aliases: [hookstride-production-go-egress]
+    healthcheck:
+      test: ["CMD", "squid", "-k", "check"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+
+networks:
+  production-db:
+    external: true
+    name: ${HOOKSTRIDE_PRODUCTION_DB_NETWORK:?Existing production DB network required}
+  go-db:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.240.246.0/29
+  go-egress:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.240.247.0/29
+  go-private:
+    external: true
+    name: ${HOOKSTRIDE_PRODUCTION_GO_PRIVATE_NETWORK:?Operator-created internal bridge required}
+  proxy-uplink: {}
+

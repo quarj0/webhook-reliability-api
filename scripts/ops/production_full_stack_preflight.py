@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 from production_candidate_admission import IMAGE
+from production_deploy_private import GO_ORIGINS, PUBLIC_GO_ORIGINS, generation_environment
 
 PROJECT = "d4nqvxmg57abggqkd2ijljnx"
 CA = "/run/hookstride-db/ca.crt"
@@ -97,7 +98,28 @@ def profile(container):
     return environment(container), ca_mount(container)
 
 
-def service_profile(role, container, api_env, api_ca, networks):
+def runtime_background_bridge(role, container, private_network, revision, network_info):
+    """Return the only extra network allowed for commissioned private Go access."""
+    values = environment(container)
+    attached = container["NetworkSettings"]["Networks"]
+    if role == "database-gateway":
+        require(private_network not in attached, "Django gateway must not join Go ingress")
+        return set()
+    require(container["Config"]["Labels"].get("org.opencontainers.image.revision") == revision,
+            "Django background generation differs from serving API")
+    generation_environment(values, revision, revision, background=True)
+    needs_private = any(values.get(key) for key in GO_ORIGINS)
+    require((private_network in attached) == needs_private,
+            "Background Go origin and commissioned bridge do not match")
+    if needs_private:
+        require(network_info["Name"] == private_network and network_info["Driver"] == "bridge"
+                and network_info["Internal"] is True and network_info["EnableIPv6"] is False,
+                "Background Go access requires the isolated IPv4 ingress bridge")
+    return {private_network} if needs_private else set()
+
+
+def service_profile(role, container, api_env, api_ca, networks, *,
+                    private_network=None, old_revision=None, new_revision=None):
     cfg = container["Config"]
     labels = cfg["Labels"]
     require(
@@ -115,9 +137,19 @@ def service_profile(role, container, api_env, api_ca, networks):
     require(set(attached) <= set(networks) and bool(attached), "Unknown service network")
     egress = PROJECT + "_egress"
     backend = PROJECT + "_backend"
+    extra = set()
+    if private_network is not None:
+        extra = runtime_background_bridge(
+            role, container, private_network, old_revision, networks[private_network],
+        )
+        if role != "database-gateway":
+            updated = generation_environment(env, old_revision, new_revision, background=True)
+            require(all(not updated.get(key) or updated[key] == api_env.get(key)
+                        for key in (*GO_ORIGINS, *PUBLIC_GO_ORIGINS)),
+                    "Background Go origins differ from verified candidate API")
     if role == "worker":
         require(
-            set(attached) == {egress, backend}
+            set(attached) == {egress, backend} | extra
             and all(networks[name]["Internal"] is True for name in attached)
             and attached[egress]["IPAddress"] == "10.240.242.2"
             and env.get("HOOKSTRIDE_WORKER_ISOLATION") == "production"
@@ -143,7 +175,8 @@ def service_profile(role, container, api_env, api_ca, networks):
     }
 
 
-def build_plan(candidate, api, image, services, networks):
+def build_plan(candidate, api, image, services, networks, *,
+               private_network=None, old_revision=None):
     require(
         SHA.fullmatch(candidate["revision"]) and re.fullmatch(IMAGE, candidate["image"])
         and type(candidate["run_id"]) is int and candidate["run_id"] > 0
@@ -166,8 +199,22 @@ def build_plan(candidate, api, image, services, networks):
         "Unexpected production broker aliases",
     )
     require(set(services) == set(ROLES), "Incomplete background service inventory")
-    result = {role: service_profile(role, services[role], api_env, api_ca, networks)
-              for role in ROLES}
+    if private_network is not None:
+        require(private_network not in (PROJECT + "_egress", PROJECT + "_backend", "coolify")
+                and private_network in api["NetworkSettings"]["Networks"],
+                "Invalid runtime ingress network")
+        bridge = networks[private_network]
+        require(bridge["Name"] == private_network and bridge["Driver"] == "bridge"
+                and bridge["Internal"] is True and bridge["EnableIPv6"] is False,
+                "Runtime candidate requires the isolated IPv4 ingress bridge")
+        generation_environment(api_env, candidate["revision"], candidate["revision"])
+    result = {
+        role: service_profile(
+            role, services[role], api_env, api_ca, networks, private_network=private_network,
+            old_revision=old_revision, new_revision=candidate["revision"],
+        )
+        for role in ROLES
+    }
     require(len({value["id"] for value in result.values()}) == len(ROLES),
             "Duplicate service identity")
     return {"candidate": candidate["revision"], "image": candidate["image"],

@@ -1,0 +1,233 @@
+name: Private production Go topology
+on:
+  push:
+    branches: [release/r2-production-go-infrastructure]
+  pull_request:
+    branches: [release/backend-dashboard-parity]
+    paths:
+      - docker-compose.go-production.private.yml
+      - deploy/egress/Dockerfile.go-production
+      - deploy/go-production/**
+      - scripts/ci/check-go-production-compose.py
+      - scripts/ci/rehearse-production-publisher.sql
+      - scripts/ci/production-go-images.sh
+      - scripts/ci/production_candidate.py
+      - scripts/ops/production_candidate_admission.py
+      - scripts/ops/production_receipt_r2.py
+      - scripts/ops/verify_production_candidate.py
+      - dataplane/**
+      - apps/controlplane/management/commands/production_expand_schema.py
+      - apps/billing/go_escrow.py
+      - tests/test_go_workspace_escrow.py
+      - tests/test_production_schema_expansion.py
+      - .github/workflows/ci.yml
+      - .github/workflows/production-go-private-compose.yml
+permissions:
+  contents: read
+jobs:
+  validate-private-topology:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      HOOKSTRIDE_PRODUCTION_GO_IMAGE: ghcr.io/example/go@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      HOOKSTRIDE_PRODUCTION_GO_EGRESS_IMAGE: ghcr.io/example/egress@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+      HOOKSTRIDE_PRODUCTION_DJANGO_IMAGE: ghcr.io/example/django@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      DATABASE_URL: postgresql://control:fixture@db.example.com:5432/hookstride?sslmode=verify-full
+      HOOKSTRIDE_GO_API_DATABASE_URL: postgresql://hookstride_prod_go_api:fixture@db.example.com:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt
+      HOOKSTRIDE_GO_WORKER_DATABASE_URL: postgresql://hookstride_prod_go_worker:fixture@db.example.com:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt
+      HOOKSTRIDE_PRODUCTION_DB_HOST: db.example.com
+      HOOKSTRIDE_DB_CA_PATH: /etc/ssl/certs/ca-certificates.crt
+      HOOKSTRIDE_PRODUCTION_DB_NETWORK: fixture-production-db
+      HOOKSTRIDE_PRODUCTION_GO_PRIVATE_NETWORK: fixture-private
+      HOOKSTRIDE_GO_FLEET_TARGET_ID: 00000000-0000-4000-8000-000000000001
+      HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      HOOKSTRIDE_GO_INBOUND_CONFIG_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN: whprobe_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate private configuration without pulling images or accessing production
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          docker compose -f docker-compose.go-production.private.yml config --format json \
+            | python3 scripts/ci/check-go-production-compose.py
+      - name: Reject worker connection to a different database
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_GO_WORKER_DATABASE_URL="postgresql://hookstride_prod_go_worker:fixture@db.example.com:5432/wrong?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
+          docker compose -f docker-compose.go-production.private.yml config --format json > "$RUNNER_TEMP/wrong.json"
+          if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong.json"; then
+            exit 1
+          fi
+      - name: Reject unverified worker TLS
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_GO_WORKER_DATABASE_URL="postgresql://hookstride_prod_go_worker:fixture@db.example.com:5432/hookstride?sslmode=disable"
+          docker compose -f docker-compose.go-production.private.yml config --format json > "$RUNNER_TEMP/wrong-tls.json"
+          if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong-tls.json"; then
+            exit 1
+          fi
+
+      - name: Reject control or wrong role credentials
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_GO_API_DATABASE_URL="postgresql://control:fixture@db.example.com:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
+          docker compose -f docker-compose.go-production.private.yml config --format json > "$RUNNER_TEMP/wrong-role.json"
+          if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong-role.json"; then
+            exit 1
+          fi
+      - name: Reject inconsistent image and proxy network
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.go-production.private.yml config --format json > "$RUNNER_TEMP/valid.json"
+          python3 -c 'import json,sys; d=json.load(sys.stdin); d["services"]["go-worker"]["image"]="ghcr.io/example/go@sha256:"+"c"*64; json.dump(d,sys.stdout)' < "$RUNNER_TEMP/valid.json" > "$RUNNER_TEMP/wrong-image.json"
+          if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong-image.json"; then
+            exit 1
+          fi
+          python3 -c 'import json,sys; d=json.load(sys.stdin); d["services"]["egress-proxy"]["networks"]["go-db"]=None; json.dump(d,sys.stdout)' < "$RUNNER_TEMP/valid.json" > "$RUNNER_TEMP/wrong-network.json"
+          if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/wrong-network.json"; then
+            exit 1
+          fi
+
+      - name: Reject mutable egress image and host build
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_PRODUCTION_GO_EGRESS_IMAGE=ghcr.io/example/egress:latest
+          docker compose -f docker-compose.go-production.private.yml config --format json > "$RUNNER_TEMP/mutable-egress.json"
+          if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/mutable-egress.json"; then
+            exit 1
+          fi
+          python3 -c 'import json,sys; d=json.load(sys.stdin); d["services"]["egress-proxy"]["build"]={"context":"."}; json.dump(d,sys.stdout)' < "$RUNNER_TEMP/valid.json" > "$RUNNER_TEMP/host-build.json"
+          if python3 scripts/ci/check-go-production-compose.py < "$RUNNER_TEMP/host-build.json"; then
+            exit 1
+          fi
+
+  rehearse-shared-database-bootstrap:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-bootstrap-fixture
+          POSTGRES_DB: hookstride_production_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_production_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Initialize disposable shared database only
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ && "$PG_PORT" =~ ^[0-9]+$ ]]
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          uv sync --frozen --all-groups
+          uv run --frozen python manage.py migrate --noinput
+          (cd dataplane && go build -o "$RUNNER_TEMP/hookstride-go" .)
+          HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$DATABASE_URL?sslmode=disable" "$RUNNER_TEMP/hookstride-go" init-schema
+      - name: Rehearse forward-only schema expansion against disposable PostgreSQL
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          uv run --frozen pytest -q tests/test_production_schema_expansion.py
+          uv run --frozen pytest -q tests/test_go_workspace_escrow.py -k commissioned_usage
+          fixture=apps/controlplane/migrations/9999_rollout_expansion_fixture.py
+          test ! -e "$fixture"
+          trap 'rm -f "$fixture"' EXIT
+          uv run --frozen python manage.py shell -c '
+          from pathlib import Path
+          from django.db import connection
+          from django.db.migrations.executor import MigrationExecutor
+          leaves = MigrationExecutor(connection).loader.graph.leaf_nodes("controlplane")
+          assert len(leaves) == 1
+          Path("apps/controlplane/migrations/9999_rollout_expansion_fixture.py").write_text(
+              "from django.db import migrations, models\n"
+              "class Migration(migrations.Migration):\n"
+              f"    dependencies = {leaves!r}\n"
+              "    operations = [migrations.AddField(model_name=\"projectsubscription\", "
+              "name=\"rollout_fixture\", field=models.TextField(null=True))]\n"
+          )'
+          cmd=(uv run --frozen python manage.py production_expand_schema --expected-database hookstride_production_fixture)
+          "${cmd[@]}" > "$RUNNER_TEMP/expansion.json"
+          digest="$(python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["migrations"] == [["controlplane","9999_rollout_expansion_fixture"]] and not d["applied"]; print(d["plan_sha256"])' < "$RUNNER_TEMP/expansion.json")"
+          if "${cmd[@]}" --apply-plan wrong; then exit 1; fi
+          "${cmd[@]}" --apply-plan "$digest"
+          "${cmd[@]}" | python3 -c 'import json,sys; assert json.load(sys.stdin)["migrations"] == []'
+          if "${cmd[@]}" --apply-plan "$digest"; then exit 1; fi
+          uv run --frozen python manage.py shell -c '
+          from django.db import connection
+          from apps.controlplane.models import ProjectSubscription
+          with connection.cursor() as c:
+              c.execute("SELECT is_nullable FROM information_schema.columns WHERE table_schema = %s AND table_name = %s AND column_name = %s", ["public", ProjectSubscription._meta.db_table, "rollout_fixture"])
+              assert c.fetchone() == ("YES",)
+          '
+          if uv run --frozen python manage.py production_expand_schema --expected-database wrong_database; then exit 1; fi
+
+      - name: Rehearse fresh bootstrap and refusal of wrong database, pin and rerun
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          sql() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_production_fixture "$@"; }
+          pin="$(sql -Atc 'SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton')"
+          sh -n deploy/go-production/render-fleet-bootstrap.sh
+          if sh deploy/go-production/render-fleet-bootstrap.sh hookstride_go_staging "$pin"; then exit 1; fi
+          sh deploy/go-production/render-fleet-bootstrap.sh wrong_database "$pin" > "$RUNNER_TEMP/wrong-db.sql"
+          if sql < "$RUNNER_TEMP/wrong-db.sql"; then exit 1; fi
+          sh deploy/go-production/render-fleet-bootstrap.sh hookstride_production_fixture 00000000-0000-0000-0000-000000000000 > "$RUNNER_TEMP/wrong-pin.sql"
+          if sql < "$RUNNER_TEMP/wrong-pin.sql"; then exit 1; fi
+          sh deploy/go-production/render-fleet-bootstrap.sh hookstride_production_fixture "$pin" > "$RUNNER_TEMP/bootstrap.sql"
+          sql < "$RUNNER_TEMP/bootstrap.sql"
+          if sql < "$RUNNER_TEMP/bootstrap.sql"; then exit 1; fi
+          test "$(sql -Atc "SELECT count(*) FROM pg_roles WHERE rolname IN ('hookstride_prod_go_api','hookstride_prod_go_worker','hookstride_prod_go_legacy','hookstride_prod_go_publisher') AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication) AND rolcanlogin")" = 4
+          test "$(sql -Atc "SELECT count(*) FROM hookstride_data.compatible_delivery_logins")" = 0
+          test "$(sql -Atc "SELECT count(*) FROM hookstride_data.projects")" = 0
+          test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','public.webhooks_project','SELECT') OR has_table_privilege('hookstride_prod_go_api','public.webhooks_project','SELECT')")" = f
+          test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.events','SELECT')")" = t
+          test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.projects','UPDATE')")" = f
+
+      - name: Verify restricted publisher session identity, scope, and grant idempotency
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
+            -d hookstride_production_fixture < scripts/ci/rehearse-production-publisher.sql
+
+  rehearse-exact-go-images:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Rehearse actual Go and egress images without registry credentials
+        run: |
+          bash -n scripts/ci/production-go-images.sh
+          bash scripts/ci/production-go-images.sh rehearse
