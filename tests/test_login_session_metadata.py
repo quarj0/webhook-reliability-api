@@ -12,10 +12,11 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.controlplane.base import User, _issue_control_token
-from apps.controlplane.models import ControlToken
+from apps.controlplane.models import AccountMembership, ControlToken
 from apps.security.login_metadata_api import metadata_signature
 from apps.security.session_metadata import device_hint
 from apps.security.tasks import prune_login_metadata
+from apps.webhooks.models import Account
 
 URL = "/control/v2/security/sessions/"
 ATTEST = URL + "metadata/"
@@ -94,6 +95,10 @@ def test_old_sessions_and_management_cannot_receive_attestation(session):
 @override_settings(TRUSTED_PROXY_CIDRS=[])
 def test_actual_passwordless_login_captures_api_peer_not_spoofed_header(session):
     user, _, _ = session
+    account = Account.objects.create(name="Metadata", slug="metadata")
+    AccountMembership.objects.create(
+        account=account, user=user, role=AccountMembership.Role.DEVELOPER,
+    )
     cache.clear()
     client = APIClient()
     with patch("apps.controlplane.passwordless._mail") as sent:
