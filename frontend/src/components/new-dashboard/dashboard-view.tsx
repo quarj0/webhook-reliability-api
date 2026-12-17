@@ -365,87 +365,87 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
       {/* ===================================================================== */}
       <div className="flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-y-auto overscroll-contain">
         {/* Top Bar */}
-        <header className="h-14 px-3 sm:px-6 border-b border-zinc-800/90 bg-[#09090b]/95 backdrop-blur sticky top-0 z-20 shrink-0 flex items-center justify-between gap-2 sm:gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="hs-dashboard-toolbar border-b border-zinc-800/90 bg-[#09090b]/95 backdrop-blur sticky top-0 z-20 shrink-0">
+          <div className="hs-toolbar-context">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-2 rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-zinc-200 cursor-pointer shrink-0"
+              className="hs-toolbar-control hs-toolbar-menu lg:hidden rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-zinc-200 cursor-pointer"
               aria-label="Open navigation menu"
             >
-              <Menu className="w-4 h-4" />
+              <Menu className="w-4 h-4" aria-hidden="true" />
             </button>
-
-            <h1 className="text-sm sm:text-base font-semibold tracking-tight text-zinc-100 truncate">
-              {pageTitles[activeNav]}
-            </h1>
-            {activeProject ? (
-              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono bg-zinc-900 border border-zinc-800 text-zinc-400 shrink-0">
-                {activeProject.slug}
+            <div className="hs-toolbar-heading">
+              <h1 className="text-sm sm:text-base font-semibold tracking-tight text-zinc-100 truncate" title={pageTitles[activeNav]}>
+                {pageTitles[activeNav]}
+              </h1>
+              <span
+                className={`hs-toolbar-project font-mono ${activeProject ? "text-zinc-400" : "text-amber-300"}`}
+                title={activeProject ? activeProject.slug : "No active project"}
+              >
+                {activeProject ? activeProject.slug : "No active project"}
               </span>
-            ) : (
-              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono bg-amber-500/10 border border-amber-500/25 text-amber-300 shrink-0">
-                no-project
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            </div>
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              className={`lg:hidden inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-mono border cursor-pointer ${
+              aria-label={`Open navigation menu for ${activeEnvironment}`}
+              className={`hs-toolbar-control hs-toolbar-mode lg:hidden rounded-md text-[11px] font-mono border cursor-pointer ${
                 activeEnvironment === "Production"
                   ? "bg-emerald-500/12 text-emerald-300 border-emerald-500/25"
                   : "bg-amber-500/12 text-amber-300 border-amber-500/25"
               }`}
             >
               <span
+                aria-hidden="true"
                 className={`w-1.5 h-1.5 rounded-full ${
-                  activeEnvironment === "Production"
-                    ? "bg-emerald-400"
-                    : "bg-amber-400"
+                  activeEnvironment === "Production" ? "bg-emerald-400" : "bg-amber-400"
                 }`}
               />
               {activeEnvironment === "Production" ? "Prod" : "Test"}
             </button>
+          </div>
 
+          <div className="hs-toolbar-actions">
             <button
+              type="button"
               onClick={() => setActiveNav("logs")}
-              className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 transition-colors cursor-pointer"
+              aria-label="Search event logs"
+              title="Search event logs"
+              className="hs-toolbar-control rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 transition-colors cursor-pointer"
             >
-              <Search className="w-3.5 h-3.5 text-zinc-500" />
-              <span>Search event logs...</span>
-              <kbd className="text-[10px] font-mono px-1.5 py-0.2 bg-zinc-900 border border-zinc-700 rounded text-zinc-500">
-                /
-              </kbd>
+              <Search className="w-4 h-4 text-zinc-400" aria-hidden="true" />
+              <span className="hs-toolbar-wide-label">Search event logs…</span>
+              <kbd aria-hidden="true" className="hs-toolbar-wide-label text-[10px] font-mono px-1.5 bg-zinc-900 border border-zinc-700 rounded text-zinc-400">/</kbd>
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveNav("test-studio")}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white shadow-sm shadow-indigo-500/20 transition-colors cursor-pointer"
+              aria-label="Send Test Event"
+              title="Send Test Event"
+              className="hs-toolbar-control rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white shadow-sm shadow-indigo-500/20 transition-colors cursor-pointer"
             >
-              <Send className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Send Test Event</span>
+              <Send className="w-4 h-4" aria-hidden="true" />
+              <span className="hs-toolbar-send-label">Send Test Event</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveNav("account")}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 cursor-pointer"
+              className="hs-toolbar-control rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 cursor-pointer"
+              aria-label="Account Settings"
               title="Account Settings"
             >
-              <UserCog className="w-3.5 h-3.5 text-indigo-400" />
-              <span className="max-w-30 truncate">
-                {userAccount.email}
-              </span>
+              <UserCog className="w-4 h-4 text-indigo-400" aria-hidden="true" />
+              <span className="hs-toolbar-wide-label hs-toolbar-account">{userAccount.email}</span>
             </button>
           </div>
         </header>
 
         {/* Toast Notification */}
         {toast && (
-          <div className="fixed bottom-5 right-5 z-50 max-w-sm bg-[#141417] border border-zinc-700/90 shadow-2xl rounded-xl p-3.5 flex items-start gap-3">
+          <div className="hs-dashboard-toast fixed bottom-5 right-5 z-50 max-w-sm bg-[#141417] border border-zinc-700/90 shadow-2xl rounded-xl p-3.5 flex items-start gap-3">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <div className="text-xs">
               <p className="font-semibold text-zinc-100">{toast.title}</p>

@@ -19,7 +19,7 @@ const screens = [
 ] as const;
 
 async function navigate(page: Page, name: string, mobile = false) {
-  if (mobile) await page.getByRole('button', { name: 'Open navigation menu' }).click();
+  if (mobile) await page.getByRole('button', { name: 'Open navigation menu', exact: true }).click();
   await page.locator('nav').getByRole('button', { name: new RegExp('^' + name.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&')) }).click();
 }
 
@@ -49,10 +49,48 @@ async function assertCardSpacing(page: Page) {
   expect(failures).toEqual([]);
 }
 
-for (const [name, viewport, mobile] of [
+async function assertResponsiveGeometry(page: Page) {
+  const failures = await page.locator('.hs-dashboard-toolbar').evaluate(header => {
+    const viewport = document.documentElement.clientWidth;
+    const main = document.querySelector('main');
+    const issues: string[] = [];
+    if (document.documentElement.scrollWidth > viewport + 1) issues.push('document overflows');
+    if (main && main.scrollWidth > main.clientWidth + 1) issues.push('main overflows');
+    const headerRect = header.getBoundingClientRect();
+    const elements = [...header.querySelectorAll('button, .hs-toolbar-heading')]
+      .filter(element => element.getBoundingClientRect().width > 0);
+    for (const element of elements) {
+      const rect = element.getBoundingClientRect();
+      const name = element.getAttribute('aria-label') || 'page heading';
+      if (rect.left < headerRect.left - 1 || rect.right > headerRect.right + 1) issues.push(name + ' outside header');
+      if (element.tagName === 'BUTTON' && (rect.width < 43 || rect.height < 43)) issues.push(name + ' undersized');
+    }
+    for (let i = 0; i < elements.length; i++) {
+      for (let j = i + 1; j < elements.length; j++) {
+        const a = elements[i].getBoundingClientRect(), b = elements[j].getBoundingClientRect();
+        if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+            Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) {
+          issues.push('toolbar controls overlap');
+        }
+      }
+    }
+    return issues;
+  });
+  expect(failures).toEqual([]);
+}
+
+const responsiveViewports = [
+  ['small phone', {width:320,height:720}, true],
+  ['phone', {width:390,height:844}, true],
+  ['large phone', {width:430,height:932}, true],
+  ['small tablet', {width:640,height:900}, true],
+  ['tablet', {width:778,height:653}, true],
+  ['wide tablet', {width:1023,height:768}, true],
+  ['compact desktop', {width:1024,height:768}, false],
   ['desktop', {width:1366,height:768}, false],
-  ['mobile', {width:390,height:844}, true],
-] as const) {
+] as const;
+
+for (const [name, viewport, mobile] of responsiveViewports) {
   test(name + ': every screen renders with separated cards and no legacy API requests', async ({ page }) => {
     await page.setViewportSize(viewport);
     const legacyRequests: string[] = [];
@@ -71,6 +109,7 @@ for (const [name, viewport, mobile] of [
       await expect(page.getByRole('heading', { name: heading, exact:true })).toBeVisible();
       expect(errors, `Runtime errors after opening ${nav}`).toEqual([]);
       await assertCardSpacing(page);
+      await assertResponsiveGeometry(page);
     }
     expect(legacyRequests).toEqual([]);
     expect(errors).toEqual([]);
@@ -401,10 +440,7 @@ test('quota usage is shared across projects but not environments', async ({page}
   await expect(usage).toHaveText(before);
 });
 
-for (const [name, viewport, mobile] of [
-  ['desktop', {width:1366,height:768}, false],
-  ['mobile', {width:390,height:844}, true],
-] as const) {
+for (const [name, viewport, mobile] of responsiveViewports) {
   test('production '+name+': all screens render independently without network requests', async ({page}) => {
     await page.setViewportSize(viewport);
     const errors:string[]=[];
@@ -412,7 +448,7 @@ for (const [name, viewport, mobile] of [
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('**/api/**',async route=>{requests.push(route.request().url());await route.abort();});
     await page.goto('/dashboard');
-    if(mobile)await page.getByRole('button',{name:'Open navigation menu'}).click();
+    if(mobile)await page.getByRole('button',{name:'Open navigation menu',exact:true}).click();
     await page.getByRole('button',{name:'Production',exact:true}).click();
     await navigate(page,'Projects',mobile);
     await page.getByRole('button',{name:'New Project',exact:true}).click();
@@ -422,6 +458,7 @@ for (const [name, viewport, mobile] of [
       await navigate(page,nav,mobile);
       await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
       await assertCardSpacing(page);
+      await assertResponsiveGeometry(page);
     }
     expect(errors).toEqual([]);
     expect(requests).toEqual([]);
@@ -493,4 +530,24 @@ test('project resource counts reflect the actual environment inventory', async (
   await page.reload();
   await navigate(page,'Projects');
   await expect(project).toContainText('2 dest');
+});
+
+test('tablet toolbar separates the project and Test badge while shortcuts stay usable', async ({ page }) => {
+  await page.setViewportSize({ width: 778, height: 653 });
+  await page.goto('/dashboard');
+  const toolbar = page.locator('.hs-dashboard-toolbar');
+  await toolbar.getByRole('button', { name: 'Open navigation menu', exact: true }).click();
+  await page.locator('aside:visible select').selectOption('proj_billing_sync');
+  await page.getByRole('button', { name: 'Close navigation menu', exact: true }).click();
+  await expect(toolbar.locator('.hs-toolbar-project')).toHaveText('subscription-ledger');
+  await expect(toolbar.getByRole('button', { name: 'Open navigation menu for Testing' })).toBeVisible();
+  await assertResponsiveGeometry(page);
+
+  await toolbar.getByRole('button', { name: 'Search event logs' }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'Delivery Inspector', exact: true })).toBeVisible();
+  await toolbar.getByRole('button', { name: 'Send Test Event' }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'Interactive Test Webhook Studio', exact: true })).toBeVisible();
+  await toolbar.getByRole('button', { name: 'Account Settings' }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'Personal Account, Email & Deletion', exact: true })).toBeVisible();
+  await assertResponsiveGeometry(page);
 });
