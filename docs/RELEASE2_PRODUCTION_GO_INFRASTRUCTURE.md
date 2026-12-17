@@ -348,3 +348,17 @@ job tests the source writer and reservation/scope races with controlled
 target snapshots, in addition to the real restricted SQL rehearsal. The
 recurring scheduler is not switched to this adapter until restricted
 configuration publication and remaining renewal/refund paths are complete.
+
+### Exact-image egress denial rehearsal
+
+The hosted image workflow starts the actual candidate proxy and probe on a
+disposable internal bridge matching the production egress source ACL. A
+synthetic dotted DNS name resolves to a private bridge address. From the
+probe network namespace, a CONNECT request must receive an explicit Squid
+access-denied response, not a TCP failure, timeout or unavailable proxy.
+The authorized Go probe then checks the same hostname and must report it
+unreachable. No public uplink is attached, no production credential is
+used, and no customer-selected target is contacted. This tests the actual
+image's private-destination filtering; it does not replace production-host
+network isolation, real DNS/TLS and public-receiver validation or close the
+outstanding parent security review on its own.

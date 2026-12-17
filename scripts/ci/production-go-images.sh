@@ -28,6 +28,7 @@ cleanup() {
   trap - EXIT
   if [[ -n "${staged_probe:-}" ]]; then docker rm -f "$staged_probe" >/dev/null 2>&1 || true; fi
   if [[ -n "${probe:-}" ]]; then docker rm -f "$probe" >/dev/null 2>&1 || true; fi
+  if [[ -n "${egress:-}" ]]; then docker rm -f "$egress" >/dev/null 2>&1 || true; fi
   if [[ -n "${worker:-}" ]]; then docker rm -f "$worker" >/dev/null 2>&1 || true; fi
   if [[ -n "${db:-}" ]]; then docker rm -f -v "$db" >/dev/null 2>&1 || true; fi
   if [[ -n "${network:-}" ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
@@ -54,8 +55,12 @@ output="$(docker run --rm --network none "$go_image" serve-public-ingress 2>&1)"
 [[ "$status" == 1 && "$output" == *"HOOKSTRIDE_DATA_PLANE_DATABASE_URL is required"* ]]
 # Verify the exact scratch image can handle TERM without a shell or Python.
 network="hs-go-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-docker network create --internal "$network" >/dev/null
+# Match the real proxy's worker source ACL. No public uplink is attached to
+# this disposable fixture; all requests below terminate within this bridge.
+docker network create --internal --subnet 10.240.247.0/29 "$network" >/dev/null
+egress="$(docker run -d --network "$network" --network-alias fixture-proxy "$egress_image")"
 probe="$(docker run -d --network "$network" --network-alias fixture-serving-probe \
+  --network-alias private-receiver.example \
   --label com.docker.compose.project=hookstride-go-production \
   --label com.docker.compose.service=go-destination-probe \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
@@ -80,6 +85,50 @@ if [[ "$ready" != 1 ]]; then
   fi
   exit 1
 fi
+# Verify actual proxy enforcement, not just squid -k parse. The otherwise
+# valid DNS name resolves to the probe's private address. From the same
+# permitted network namespace, demand Squid's explicit ACL denial rather
+# than treating a connection failure or timeout as evidence of filtering.
+ready=0
+for _ in {1..30}; do
+  if docker exec "$egress" squid -k check >/dev/null 2>&1; then ready=1; break; fi
+  sleep 1
+done
+if [[ "$ready" != 1 ]]; then
+  docker logs "$egress" >&2
+  exit 1
+fi
+docker run --rm -i --network "container:$probe" --entrypoint bash postgres:18 -seu <<'BASH'
+  set -o pipefail
+  address="$(getent ahostsv4 private-receiver.example | awk 'NR==1 {print $1}')"
+  [[ "$address" =~ ^10\.240\.247\.[2-6]$ ]]
+  exec 3<>/dev/tcp/fixture-proxy/3128
+  printf "CONNECT private-receiver.example:443 HTTP/1.1\r\nHost: private-receiver.example:443\r\nConnection: close\r\n\r\n" >&3
+  IFS= read -r -t 5 status <&3
+  [[ "$status" == *" 403 "* ]]
+  denied=0
+  while IFS= read -r -t 5 header <&3; do
+    header="${header%$'\r'}"
+    [[ -n "$header" ]] || break
+    if [[ "${header,,}" == "x-squid-error: err_access_denied "* ]]; then denied=1; fi
+  done
+  [[ "$denied" == 1 ]]
+  exec 3>&-
+  # The public-facing Go probe must also refuse the same DNS-resolved private
+  # destination, through this exact proxy. An unavailable tunnel is not a
+  # successful destination reachability result.
+  token="whprobe_$(printf "%064d" 1)"
+  body='{"url":"https://private-receiver.example/"}'
+  exec 4<>/dev/tcp/127.0.0.1/8088
+  printf "POST /api/v1/destination-probes/delegated/ HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer %s\r\nX-Hookstride-Project: 00000000-0000-4000-8000-000000000001\r\nContent-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s" "$token" "${#body}" "$body" >&4
+  IFS= read -r -t 8 status <&4
+  response="$(timeout 8 cat <&4)"
+  # The probe represents a policy denial as reachable=false rather than a
+  # service outage. Require that result, not just an arbitrary error.
+  [[ "$status" == *" 200 "* && "$response" == *'"reachable":false'* ]]
+  exec 4>&-
+  echo "PASS: real production proxy blocked a DNS-resolved private receiver and Go probe failed closed"
+BASH
 # Reuse the actual host lifecycle adapter on this disposable runner only.
 staged_probe="hookstride-prod-managed-go-destination-probe-${GITHUB_SHA:0:7}"
 PYTHONPATH=scripts/ops python3 - "$probe" "$go_image" "$GITHUB_SHA" "$work" <<'PY'
