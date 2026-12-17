@@ -243,10 +243,14 @@ SET active = true, delivery_authority_login = 'hookstride_prod_go_worker'::regro
 WHERE id = '20000000-0000-4000-8000-000000000003';
 INSERT INTO hookstride_data.workspace_intake_grants
  (workspace_id, month, allocation_id, allocation_epoch, allocated, consumed, expires_at)
-SELECT workspace_id, month, id, epoch, 10, 3, expires_at
+SELECT workspace_id, month, id, epoch, 10, 0, expires_at
 FROM public.billing_workspacegoallocation WHERE id = '30000000-0000-4000-8000-000000000003';
 INSERT INTO hookstride_data.workspace_intake_grant_projects (allocation_id, project_id)
 VALUES ('30000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000003');
+-- Materialize the metered counter through the same trigger as production.
+INSERT INTO hookstride_data.monthly_usage (project_id, month, accepted)
+SELECT '20000000-0000-4000-8000-000000000003', month, 3
+FROM public.billing_workspacegoallocation WHERE id = '30000000-0000-4000-8000-000000000003';
 SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
 SELECT hookstride_data.publish_commissioned_workspace_grant(
  '10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000003',
@@ -268,6 +272,173 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'Publisher did not preserve Flex consumption and expiry';
     END IF;
+END;
+$$;
+
+-- The restricted publisher can observe only verified metering for a complete
+-- commissioned workspace, never read the underlying tables or seal live quota.
+SET ROLE hookstride_prod_go_publisher;
+DO $$
+BEGIN
+    BEGIN
+        PERFORM hookstride_data.snapshot_commissioned_workspace_grant(
+          '10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000003',
+          (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton),
+          '30000000-0000-4000-8000-000000000003', false);
+        RAISE EXCEPTION 'SET ROLE impersonated the snapshot publisher';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END;
+$$;
+RESET ROLE;
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+DECLARE
+    pin uuid := (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton);
+    snap record;
+BEGIN
+    SELECT * INTO snap FROM hookstride_data.snapshot_commissioned_workspace_grant(
+      '10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000003',
+      pin, '30000000-0000-4000-8000-000000000003', false);
+    IF snap.consumed <> 3 OR snap.project_usage IS DISTINCT FROM
+      '{"20000000-0000-4000-8000-000000000003":3}'::jsonb
+      OR snap.observed_at IS NULL OR snap.sealed_at IS NOT NULL THEN
+        RAISE EXCEPTION 'Publisher usage observation did not match actual metering';
+    END IF;
+    BEGIN
+        PERFORM 1 FROM hookstride_data.monthly_usage;
+        RAISE EXCEPTION 'Publisher read unscoped usage';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        PERFORM hookstride_data.snapshot_commissioned_workspace_grant(
+          '10000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000003',
+          pin, '30000000-0000-4000-8000-000000000003', false);
+        RAISE EXCEPTION 'Publisher observed another workspace allocation';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        PERFORM hookstride_data.snapshot_commissioned_workspace_grant(
+          '10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000003',
+          '00000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000003', false);
+        RAISE EXCEPTION 'Publisher observed an unpinned target';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        PERFORM hookstride_data.snapshot_commissioned_workspace_grant(
+          '10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000003',
+          pin, '30000000-0000-4000-8000-000000000001', false);
+        RAISE EXCEPTION 'Publisher observed a stale handoff';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        PERFORM hookstride_data.snapshot_commissioned_workspace_grant(
+          '10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000003',
+          pin, '30000000-0000-4000-8000-000000000003', true);
+        RAISE EXCEPTION 'Publisher sealed a live grant';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+
+-- Correct workspace, allocation and login are insufficient when the actual
+-- target grant membership includes an unrelated project.
+INSERT INTO hookstride_data.workspace_intake_grant_projects (allocation_id, project_id)
+VALUES ('30000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000001');
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+BEGIN
+    BEGIN
+        PERFORM hookstride_data.snapshot_commissioned_workspace_grant(
+          '10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000003',
+          (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton),
+          '30000000-0000-4000-8000-000000000003', false);
+        RAISE EXCEPTION 'Publisher observed a grant with unrelated project membership';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+DELETE FROM hookstride_data.workspace_intake_grant_projects
+WHERE allocation_id = '30000000-0000-4000-8000-000000000003'
+  AND project_id = '20000000-0000-4000-8000-000000000001';
+
+-- Simulate a counter discrepancy: the publisher must never return a balance
+-- that cannot be justified by the complete project ledger.
+UPDATE hookstride_data.workspace_intake_grants SET consumed = 4
+WHERE allocation_id = '30000000-0000-4000-8000-000000000003';
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+BEGIN
+    BEGIN
+        PERFORM hookstride_data.snapshot_commissioned_workspace_grant(
+          '10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000003',
+          (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton),
+          '30000000-0000-4000-8000-000000000003', false);
+        RAISE EXCEPTION 'Publisher returned inconsistent usage';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+UPDATE hookstride_data.workspace_intake_grants SET consumed = 3
+WHERE allocation_id = '30000000-0000-4000-8000-000000000003';
+
+-- Rehearse an expired allocation and idempotent final snapshots. Sealing
+-- must not write source-side settlement: that is a subsequent Django commit.
+UPDATE public.billing_workspacegoallocation SET expires_at = now() - interval '1 second'
+WHERE id = '30000000-0000-4000-8000-000000000003';
+UPDATE hookstride_data.workspace_intake_grants SET expires_at = now() - interval '1 second'
+WHERE allocation_id = '30000000-0000-4000-8000-000000000003';
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+DECLARE
+    pin uuid := (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton);
+    first_snap record;
+    retry_snap record;
+BEGIN
+    SELECT * INTO first_snap FROM hookstride_data.snapshot_commissioned_workspace_grant(
+      '10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000003',
+      pin, '30000000-0000-4000-8000-000000000003', true);
+    SELECT * INTO retry_snap FROM hookstride_data.snapshot_commissioned_workspace_grant(
+      '10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000003',
+      pin, '30000000-0000-4000-8000-000000000003', true);
+    IF first_snap.consumed <> 3 OR retry_snap.consumed <> 3
+       OR first_snap.sealed_at IS NULL OR first_snap.sealed_at IS DISTINCT FROM retry_snap.sealed_at
+       OR first_snap.project_usage IS DISTINCT FROM retry_snap.project_usage THEN
+        RAISE EXCEPTION 'Publisher did not preserve final metering snapshot';
+    END IF;
+    BEGIN
+        PERFORM hookstride_data.snapshot_commissioned_workspace_grant(
+          '10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000003',
+          pin, '30000000-0000-4000-8000-000000000003', false);
+        RAISE EXCEPTION 'Publisher observed sealed usage as open';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM hookstride_data.workspace_intake_grants g
+        JOIN public.billing_workspacegoallocation a ON a.id = g.allocation_id
+        WHERE g.allocation_id = '30000000-0000-4000-8000-000000000003'
+          AND g.allocated = 20 AND g.consumed = 3 AND g.sealed_at IS NOT NULL
+          AND a.consumed IS NULL AND a.units = 20
+    ) OR has_function_privilege('hookstride_prod_go_worker',
+        'hookstride_data.snapshot_commissioned_workspace_grant(uuid,uuid,uuid,uuid,boolean)', 'EXECUTE')
+       OR has_function_privilege('hookstride_prod_go_api',
+        'hookstride_data.snapshot_commissioned_workspace_grant(uuid,uuid,uuid,uuid,boolean)', 'EXECUTE') THEN
+        RAISE EXCEPTION 'Publisher snapshot modified source settlement or leaked privilege';
+    END IF;
+    BEGIN
+        UPDATE hookstride_data.monthly_usage SET accepted = 4
+        WHERE project_id = '20000000-0000-4000-8000-000000000003';
+        RAISE EXCEPTION 'Sealed grant accepted more usage';
+    EXCEPTION WHEN SQLSTATE 'HSB02' THEN NULL;
+    END;
 END;
 $$;
 ROLLBACK;

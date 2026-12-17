@@ -313,3 +313,25 @@ primitive: the recurring Django orchestration still needs the scoped
 configuration and settlement operations before the production publisher
 can replace its existing owner connection. No production rollout or live
 role verification is implied by installation of this contract.
+
+### Restricted usage and expiry-seal snapshot
+
+The bootstrap also installs `snapshot_commissioned_workspace_grant`. The
+authenticated publisher can observe the consumed counter and exact project
+usage for a pinned, currently commissioned workspace allocation without
+direct metering-table access. A source reservation, complete fenced source
+scope, matching Go binding, worker and publisher OIDs, grant identity and
+membership must all agree. Under the workspace and grant locks, a fresh
+READ COMMITTED usage query verifies the sum of the project counters. The
+operation can seal an expired grant only, returning an idempotent final
+snapshot; it cannot seal live capacity, invent usage, modify the source
+reservation or charge credits. Usage inconsistencies fail closed.
+
+The hosted shared-database fixture exercises actual usage metering, rejects
+cross-workspace and stale authority, counter mismatches, direct reads and
+early sealing, verifies repeated final snapshots, and checks that sealed
+grants reject further consumption. The initial restricted operation requires
+an exact source/target held balance; a committed but unpublished Flex top-up
+needs separate reconciliation before this operation can return a final
+snapshot. Refund-initiated early sealing, Django-side settlement and the
+recurring orchestration remain outside this primitive.
