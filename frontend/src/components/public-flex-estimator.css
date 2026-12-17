@@ -1,0 +1,5 @@
+.public-flex-estimator { margin-block: 1.5rem; }
+.public-flex-estimator label { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.public-flex-estimator select { font: inherit; color: CanvasText; background: Canvas; border: 1px solid; border-radius: .5rem; padding: .4rem .8rem; }
+.public-flex-estimator dl { display: flex; flex-wrap: wrap; gap: 1rem 2rem; margin-block: 1rem; }
+.public-flex-estimator dd { margin-inline-start: 0; margin-block-start: .25rem; font-size: 1.12rem; font-weight: 650; }

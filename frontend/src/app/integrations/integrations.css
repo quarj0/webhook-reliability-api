@@ -51,3 +51,11 @@ html[data-theme="dark"] .integration-feature-list a { color: #89d1bb; }
 @media (min-width: 761px) and (max-width: 1000px) {
   .integration-feature-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.public-source-filters { display: flex; flex-wrap: wrap; gap: .65rem; margin-block: 1rem; }
+.public-source-filters button { cursor: pointer; }
+.public-source-filters button[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: 2px; font-weight: 700; }
+.public-source-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; padding: 0; margin-block: 1rem; list-style: none; }
+.public-source-grid li { padding: 1rem; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: .75rem; }
+.public-source-grid h3 { margin-block: .35rem; }
+.public-source-grid li p { margin-block: 0 .65rem; }

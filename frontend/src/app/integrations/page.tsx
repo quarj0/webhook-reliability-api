@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { PublicSourceDirectory } from "@/components/public-source-directory";
 import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
@@ -93,6 +94,8 @@ export default function IntegrationsPage() {
               </Link>
             </article>
           </div>
+
+          <PublicSourceDirectory />
 
           <section
             className="integration-section"
