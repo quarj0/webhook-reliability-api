@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from io import StringIO
 from pathlib import Path
 from unittest import skipUnless
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import psycopg
@@ -24,6 +24,7 @@ from apps.billing.go_escrow import (
     extend_flex_allowance,
     prepare_managed_inbound_project,
     provision,
+    reconcile_commissioned_usage,
     reconcile_open_usage,
     renew_workspace_allowance,
     reserve,
@@ -39,7 +40,7 @@ from apps.controlplane.go_paid_pending_publisher import (
     publish_inactive_paid_project_shells,
 )
 from apps.controlplane.models import AccountMembership, ProjectSubscription
-from apps.events.django_admission import freeze_workspace_admission
+from apps.events.django_admission import AdmissionFreezeConflict, freeze_workspace_admission
 from apps.events.legacy_receipts import stage_legacy_outbound_receipts
 from apps.webhooks.acceptance_receipts import payload_digest
 from apps.webhooks.allowances import usage_snapshot
@@ -79,6 +80,128 @@ class WorkspaceEscrowCase(TransactionTestCase):
 
 
 class WorkspaceEscrowTests(WorkspaceEscrowCase):
+    def _commissioned_usage_fixture(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires real PostgreSQL source admission guards")
+        pin = uuid4()
+        grant = reserve_remaining_paid(workspace_id=self.owner.pk, target_id=pin)
+        freeze_workspace_admission(
+            workspace_id=self.owner.pk, project_ids=grant.project_ids, epoch=grant.pk,
+        )
+        args = {
+            "workspace_id": self.owner.pk, "allocation_id": grant.pk,
+            "expected_target_id": pin, "handoff_epoch": grant.pk,
+        }
+        target = MagicMock()
+        cursor = target.cursor.return_value.__enter__.return_value
+        return grant, args, target, cursor
+
+    def test_commissioned_usage_observes_then_settles_exactly_once(self):
+        grant, args, target, cursor = self._commissioned_usage_fixture()
+        usage = {str(self.project.pk): 2, str(self.sibling.pk): 1}
+        cursor.fetchone.side_effect = [(3, usage, timezone.now(), None), None]
+        with patch.object(go_escrow, "_target_identity", return_value=grant.target_id):
+            observed = reconcile_commissioned_usage(target, **args)
+            self.assertEqual(observed.observed_consumed, 3)
+            self.assertIsNone(observed.consumed)
+            self.subscription.refresh_from_db()
+            self.assertEqual(self.subscription.metadata["flex_credits"], 10)
+            self.assertEqual(UsageMonthly.objects.get(project=self.project).go_events_ingested, 2)
+            self.assertIn(
+                "snapshot_commissioned_workspace_grant", cursor.execute.call_args.args[0],
+            )
+            self.assertEqual(cursor.execute.call_args.args[1], (
+                self.owner.pk, grant.pk, grant.target_id, grant.pk, False,
+            ))
+
+            # Simulate an expired source reservation and the committed Go seal.
+            grant.expires_at = timezone.now() - timedelta(seconds=1)
+            grant.save(update_fields=["expires_at"])
+            sealed_at = timezone.now()
+            cursor.fetchone.side_effect = [(3, usage, sealed_at, sealed_at), None]
+            with (
+                patch.object(go_escrow, "_settle", side_effect=RuntimeError("source unavailable")),
+                self.assertRaisesRegex(RuntimeError, "source unavailable"),
+            ):
+                reconcile_commissioned_usage(target, **args, seal_expired=True)
+            grant.refresh_from_db()
+            self.assertIsNone(grant.consumed)
+            self.subscription.refresh_from_db()
+            self.assertEqual(self.subscription.metadata["flex_credits"], 10)
+
+            # The same committed seal can safely be read and settled again.
+            cursor.fetchone.side_effect = [(3, usage, sealed_at, sealed_at), None]
+            settled = reconcile_commissioned_usage(target, **args, seal_expired=True)
+            self.assertEqual(settled.consumed, 3)
+            self.assertIsNone(settled.observed_consumed)
+            self.subscription.refresh_from_db()
+            self.assertEqual(self.subscription.metadata["flex_credits"], 7)
+            target.cursor.reset_mock()
+            retry = reconcile_commissioned_usage(target, **args, seal_expired=True)
+            self.assertEqual(retry.consumed, 3)
+            target.cursor.assert_not_called()
+            self.subscription.refresh_from_db()
+            self.assertEqual(self.subscription.metadata["flex_credits"], 7)
+
+    def test_commissioned_usage_rejects_source_reservation_race(self):
+        grant, args, target, cursor = self._commissioned_usage_fixture()
+        cursor.fetchone.side_effect = [(2, {str(self.project.pk): 2}, timezone.now(), None), None]
+
+        def change_reservation(*_):
+            WorkspaceGoAllocation.objects.filter(pk=grant.pk).update(units=grant.units + 1)
+
+        target.transaction.return_value.__exit__.side_effect = change_reservation
+        with (
+            patch.object(go_escrow, "_target_identity", return_value=grant.target_id),
+            self.assertRaisesRegex(GoEscrowConflict, "source reservation changed"),
+        ):
+            reconcile_commissioned_usage(target, **args)
+        grant.refresh_from_db()
+        self.assertIsNone(grant.observed_consumed)
+        self.assertIsNone(grant.consumed)
+        self.assertFalse(UsageMonthly.objects.filter(
+            project=self.project, go_events_ingested__gt=0,
+        ).exists())
+
+    def test_commissioned_usage_rejects_source_scope_race(self):
+        grant, args, target, cursor = self._commissioned_usage_fixture()
+        cursor.fetchone.side_effect = [(2, {str(self.project.pk): 2}, timezone.now(), None), None]
+
+        def change_scope(*_):
+            Project.objects.filter(pk=self.sibling.pk).update(is_active=False)
+
+        target.transaction.return_value.__exit__.side_effect = change_scope
+        with (
+            patch.object(go_escrow, "_target_identity", return_value=grant.target_id),
+            self.assertRaisesRegex(AdmissionFreezeConflict, "Active project scope changed"),
+        ):
+            reconcile_commissioned_usage(target, **args)
+        grant.refresh_from_db()
+        self.assertIsNone(grant.observed_consumed)
+        self.assertIsNone(grant.consumed)
+        self.assertFalse(UsageMonthly.objects.filter(
+            project=self.project, go_events_ingested__gt=0,
+        ).exists())
+
+    def test_commissioned_usage_rejects_foreign_snapshot_and_live_seal(self):
+        grant, args, target, cursor = self._commissioned_usage_fixture()
+        now = timezone.now()
+        with patch.object(go_escrow, "_target_identity", return_value=grant.target_id):
+            for row, seal in (
+                ((2, {str(self.foreign.pk): 2}, now, None), False),
+                ((2, {str(self.project.pk): 2}, now, now), True),
+                ((2, {str(self.project.pk): 1}, now, None), False),
+            ):
+                cursor.fetchone.side_effect = [row, None]
+                with self.assertRaisesRegex(GoEscrowConflict, "snapshot is inconsistent"):
+                    reconcile_commissioned_usage(target, **args, seal_expired=seal)
+        grant.refresh_from_db()
+        self.assertIsNone(grant.observed_consumed)
+        self.assertIsNone(grant.consumed)
+        self.assertFalse(UsageMonthly.objects.filter(
+            project=self.project, go_events_ingested__gt=0,
+        ).exists())
+
     def test_free_handoff_preserves_workspace_usage_and_holds_remaining_allowance(self):
         self.subscription.delete()
         consume_event_quota(self.sibling, quantity=3)

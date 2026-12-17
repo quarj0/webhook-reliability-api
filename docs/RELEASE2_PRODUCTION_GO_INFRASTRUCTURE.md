@@ -310,7 +310,7 @@ rows, rejects impersonation, wrong pins, foreign scope and unsettled
 allocations, tests direct permission denials, and verifies idempotent
 publication before rolling back. This is one restricted execution
 primitive: the recurring Django orchestration still needs the scoped
-configuration and settlement operations before the production publisher
+configuration and settlement integration before the production publisher
 can replace its existing owner connection. No production rollout or live
 role verification is implied by installation of this contract.
 
@@ -333,5 +333,18 @@ early sealing, verifies repeated final snapshots, and checks that sealed
 grants reject further consumption. The initial restricted operation requires
 an exact source/target held balance; a committed but unpublished Flex top-up
 needs separate reconciliation before this operation can return a final
-snapshot. Refund-initiated early sealing, Django-side settlement and the
-recurring orchestration remain outside this primitive.
+snapshot. Refund-initiated early sealing remains outside this primitive.
+
+The Django `reconcile_commissioned_usage` adapter calls only the restricted
+snapshot operation on the target connection. It validates the returned
+counter, project IDs and seal timestamps, commits the target transaction,
+then uses the existing durable Django usage/settlement writer. Before a
+source write it rechecks the immutable reservation identity and complete
+frozen workspace scope under the normal Django workspace lock. This avoids
+holding source row locks while a separate connection needs those same rows.
+An observation does not deduct reserved Flex credits; a final settlement
+deducts once and retries are idempotent. The dedicated hosted PostgreSQL
+job tests the source writer and reservation/scope races with controlled
+target snapshots, in addition to the real restricted SQL rehearsal. The
+recurring scheduler is not switched to this adapter until restricted
+configuration publication and remaining renewal/refund paths are complete.

@@ -9,6 +9,7 @@ from django.utils import timezone
 from psycopg.pq import TransactionStatus
 
 from apps.controlplane.models import ProjectSubscription
+from apps.events.django_admission import _locked_workspace_scope
 from apps.webhooks.models import Project, UsageMonthly
 
 from .go_escrow_balances import outstanding_flex_credits, refunds_requiring_review, team_escrow
@@ -636,10 +637,92 @@ def reconcile_open_usage(target, *, workspace_id, allocation_id):
     return _publish_open_usage(allocation.workspace_id, allocation_id, consumed, usage, observed_at)
 
 
+def _commissioned_reservation_identity(allocation):
+    return (
+        allocation.pk, allocation.workspace_id, allocation.target_id, allocation.epoch,
+        allocation.month, allocation.source, allocation.subscription_id, allocation.period_start,
+        allocation.expires_at, allocation.units, tuple(sorted(allocation.project_ids)),
+        allocation.refund_seal_requested_at,
+    )
+
+
+def _require_commissioned_snapshot_binding(allocation, binding):
+    """Recheck source reservation and frozen scope after the Go snapshot commits."""
+    reservation, handoff_epoch = binding
+    if _commissioned_reservation_identity(allocation) != reservation:
+        raise GoEscrowConflict("The source reservation changed after the Go usage snapshot.")
+    projects = _locked_workspace_scope(
+        allocation.workspace_id, allocation.project_ids, handoff_epoch,
+    )
+    if any(project.django_admission_epoch != handoff_epoch for project in projects):
+        raise GoEscrowConflict("The source handoff changed after the Go usage snapshot.")
+
+
+def reconcile_commissioned_usage(
+    target, *, workspace_id, allocation_id, expected_target_id, handoff_epoch, seal_expired=False,
+):
+    """Use the production publisher contract, not table-owner access.
+
+    The restricted target transaction must commit before the Django workspace
+    lock is acquired. The source reservation and handoff are then rechecked
+    in the same durable transaction as the normal usage/settlement writer.
+    This operation never commissions a project or seals unexpired capacity.
+    """
+    expected_target_id = UUID(str(expected_target_id))
+    handoff_epoch = UUID(str(handoff_epoch))
+    if not expected_target_id.int or not handoff_epoch.int or type(seal_expired) is not bool:
+        raise GoEscrowConflict("Expected a pinned target and a nonzero handoff epoch.")
+    allocation = _read_allocation(workspace_id, allocation_id)
+    if allocation.target_id != expected_target_id or _target_identity(target) != expected_target_id:
+        raise GoEscrowConflict("The allocation has no matching commissioned database.")
+    if allocation.consumed is not None:
+        return allocation
+    binding = (_commissioned_reservation_identity(allocation), handoff_epoch)
+    with target.transaction(), target.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        cursor.execute("SET LOCAL statement_timeout = '5s'")
+        cursor.execute(
+            """SELECT consumed, project_usage, observed_at, sealed_at
+               FROM hookstride_data.snapshot_commissioned_workspace_grant(%s, %s, %s, %s, %s)""",
+            (
+                allocation.workspace_id, allocation.pk, expected_target_id,
+                handoff_epoch, seal_expired,
+            ),
+        )
+        row = cursor.fetchone()
+        if row is None or cursor.fetchone() is not None:
+            raise GoEscrowConflict("Expected exactly one commissioned usage snapshot.")
+        consumed, usage, observed_at, sealed_at = row
+        if (
+            type(consumed) is not int or not isinstance(usage, dict)
+            or any(type(count) is not int or count <= 0 for count in usage.values())
+            or not _usage_matches_grant(allocation, consumed, usage)
+            or not isinstance(observed_at, datetime) or timezone.is_naive(observed_at)
+            or (seal_expired and (
+                not isinstance(sealed_at, datetime) or timezone.is_naive(sealed_at)
+                or not allocation.expires_at <= sealed_at <= observed_at
+            )) or (not seal_expired and sealed_at is not None)
+        ):
+            raise GoEscrowConflict("The commissioned usage snapshot is inconsistent.")
+    if seal_expired:
+        return _settle(
+            allocation.workspace_id, allocation.pk, consumed, usage,
+            observed_at=observed_at, commissioned_binding=binding,
+        )
+    return _publish_open_usage(
+        allocation.workspace_id, allocation.pk, consumed, usage, observed_at,
+        commissioned_binding=binding,
+    )
+
+
 @transaction.atomic(durable=True)
-def _publish_open_usage(workspace_id, allocation_id, consumed, usage, observed_at):
+def _publish_open_usage(
+    workspace_id, allocation_id, consumed, usage, observed_at, *, commissioned_binding=None,
+):
     lock_workspace(workspace_id)
     allocation = _read_allocation(workspace_id, allocation_id)
+    if commissioned_binding is not None:
+        _require_commissioned_snapshot_binding(allocation, commissioned_binding)
     if allocation.consumed is not None:
         return allocation
     prior_usage = allocation.project_usage or {}
@@ -674,9 +757,13 @@ def _record_project_usage(allocation, usage):
 
 
 @transaction.atomic(durable=True)
-def _settle(workspace_id, allocation_id, consumed, usage, *, observed_at=None):
+def _settle(
+    workspace_id, allocation_id, consumed, usage, *, observed_at=None, commissioned_binding=None,
+):
     lock_workspace(workspace_id)
     allocation = _read_allocation(workspace_id, allocation_id)
+    if commissioned_binding is not None:
+        _require_commissioned_snapshot_binding(allocation, commissioned_binding)
     if allocation.consumed is not None:
         if (allocation.consumed, allocation.project_usage) != (consumed, usage):
             raise GoEscrowConflict("The final consumption differs from the previous settlement.")
