@@ -90,7 +90,7 @@ class ProfileNameInput(serializers.Serializer):
 
     def to_internal_value(self, data):
         if not isinstance(data, dict) or set(data) != {"full_name"}:
-            raise serializers.ValidationError("Provide the full name only.")
+            raise serializers.ValidationError({"full_name": "Provide the full name only."})
         value = data["full_name"]
         if not isinstance(value, str) or any(ord(char) < 32 or ord(char) == 127 for char in value):
             raise serializers.ValidationError({"full_name": "Enter a printable name."})
