@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestInboundSourceVolume(t *testing.T) {
@@ -68,6 +70,17 @@ func TestInboundSourceVolume(t *testing.T) {
 		len(result.Counts) != 1 || result.Counts[owner.project] != 2 {
 		t.Fatalf("unexpected receipt volume: %+v", result)
 	}
+	// Explicit observation boundaries support multiple batches with one
+	// 24-hour window. Both start and end must be echoed exactly.
+	end := time.Now().UTC().Truncate(time.Microsecond)
+	fixed := request(token, owner.project, path+"&window_end="+url.QueryEscape(end.Format(time.RFC3339Nano)), http.StatusOK)
+	if !fixed.WindowEnd.Equal(end) || !fixed.WindowStart.Equal(end.Add(-24*time.Hour)) ||
+		fixed.Counts[owner.project] != 2 {
+		t.Fatalf("unexpected fixed observation: %+v", fixed)
+	}
+	request(token, owner.project, path+"&window_end=invalid", http.StatusBadRequest)
+	request(token, owner.project, path+"&window_end="+url.QueryEscape(end.Add(-time.Hour).Format(time.RFC3339Nano)), http.StatusBadRequest)
+	request(token, owner.project, path+"&window_end="+url.QueryEscape(end.Format(time.RFC3339Nano))+"&window_end="+url.QueryEscape(end.Format(time.RFC3339Nano)), http.StatusBadRequest)
 	request(token, peer.project, path, http.StatusUnauthorized)
 	request(owner.key, owner.project, path, http.StatusUnauthorized)
 	request(token, owner.project, "/api/v1/inbound-source-volume/?source=invalid", http.StatusBadRequest)

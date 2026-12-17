@@ -1,6 +1,7 @@
 """Source inventory pagination and cross-project connection scope."""
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
@@ -111,6 +112,46 @@ class DashboardSourceInventoryTests(TestCase):
         self.assertEqual(empty.data["count"], 3)
         self.assertEqual(empty.data["sources"], [])
 
+
+    def test_volume_ranking_applies_to_entire_filtered_inventory_before_pagination(self):
+        expected = {
+            str(self.alpha.pk): 0, str(self.beta.pk): 19, str(self.gamma.pk): None,
+        }
+
+        def observed(project, sources, *, window_end):
+            self.assertEqual(project.pk, self.project.pk)
+            self.assertIsNotNone(window_end)
+            self.assertEqual({str(source.pk) for source in sources}, set(expected))
+            return expected
+
+        with patch("apps.ingress.control_api.source_volume_24h", side_effect=observed):
+            first = self.client.get(self.path(), {"sort": "volume", "limit": 1})
+            second = self.client.get(self.path(), {"sort": "volume", "limit": 1, "offset": 1})
+            third = self.client.get(self.path(), {"sort": "volume", "limit": 1, "offset": 2})
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(first.data["sources"][0]["id"], str(self.beta.pk))
+        self.assertEqual(first.data["sources"][0]["accepted_24h"], 19)
+        self.assertEqual(second.data["sources"][0]["id"], str(self.alpha.pk))
+        self.assertEqual(second.data["sources"][0]["accepted_24h"], 0)
+        self.assertEqual(third.data["sources"][0]["id"], str(self.gamma.pk))
+        self.assertIsNone(third.data["sources"][0]["accepted_24h"])
+        for response in (first, second, third):
+            self.assertEqual(response.data["count"], 3)
+            self.assertFalse(response.data["volume_complete"])
+            self.assertIn("volume_as_of", response.data)
+
+        def filtered_volume(project, sources, *, window_end):
+            self.assertEqual(project.pk, self.project.pk)
+            self.assertEqual([source.pk for source in sources], [self.beta.pk])
+            return {str(self.beta.pk): 19}
+
+        with patch("apps.ingress.control_api.source_volume_24h", side_effect=filtered_volume):
+            filtered = self.client.get(self.path(), {
+                "sort": "volume", "status": "paused", "limit": 1,
+            })
+        self.assertEqual(filtered.data["count"], 1)
+        self.assertTrue(filtered.data["volume_complete"])
+
     def test_source_identifier_search_cannot_escape_project(self):
         for source, count in ((self.alpha, 1), (self.sibling_source, 0), (self.foreign_source, 0)):
             for q in (str(source.pk), f"https://example.com/ingest/v2/{source.pk}/"):
@@ -122,7 +163,7 @@ class DashboardSourceInventoryTests(TestCase):
 
     def test_invalid_and_duplicate_query_fields_rejected(self):
         for query in (
-            "provider=unsupported", "status=unknown", "sort=volume", "limit=0", "limit=101",
+            "provider=unsupported", "status=unknown", "sort=unsupported", "limit=0", "limit=101",
             "offset=-1", "offset=1", "limit=1&limit=2", "q=" + "x" * 301,
         ):
             with self.subTest(query=query):

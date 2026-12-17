@@ -13,7 +13,7 @@ import (
 const maxInboundVolumeSources = 100
 
 type inboundVolumeStore interface {
-	inboundSourceVolume(context.Context, [32]byte, string, []string) (inboundVolumeSnapshot, error)
+	inboundSourceVolume(context.Context, [32]byte, string, []string, *time.Time) (inboundVolumeSnapshot, error)
 }
 
 type inboundVolumeSnapshot struct {
@@ -35,9 +35,29 @@ func (a api) inboundVolume(w http.ResponseWriter, r *http.Request) {
 	project := strings.ToLower(r.Header.Get("X-Hookstride-Project"))
 	query := r.URL.Query()
 	sources := query["source"]
-	if len(query) != 1 || len(sources) == 0 || len(sources) > maxInboundVolumeSources {
+	if len(sources) == 0 || len(sources) > maxInboundVolumeSources {
 		writeError(w, http.StatusBadRequest, "Choose between 1 and 100 source IDs.")
 		return
+	}
+	for name := range query {
+		if name != "source" && name != "window_end" {
+			writeError(w, http.StatusBadRequest, "Invalid volume filter.")
+			return
+		}
+	}
+	var windowEnd *time.Time
+	if values, exists := query["window_end"]; exists {
+		if len(values) != 1 {
+			writeError(w, http.StatusBadRequest, "Supply one observation window.")
+			return
+		}
+		end, err := time.Parse(time.RFC3339Nano, values[0])
+		now := time.Now()
+		if err != nil || end.Before(now.Add(-2*time.Minute)) || end.After(now.Add(5*time.Second)) {
+			writeError(w, http.StatusBadRequest, "Observation window must be current.")
+			return
+		}
+		windowEnd = &end
 	}
 	seen := make(map[string]bool, len(sources))
 	for i, source := range sources {
@@ -51,7 +71,7 @@ func (a api) inboundVolume(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	snapshot, err := a.inboundVolumeReader.inboundSourceVolume(ctx, digest, project, sources)
+	snapshot, err := a.inboundVolumeReader.inboundSourceVolume(ctx, digest, project, sources, windowEnd)
 	if err != nil {
 		writeStoreError(w, err)
 		return
@@ -59,7 +79,7 @@ func (a api) inboundVolume(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, snapshot)
 }
 
-func (s postgresStore) inboundSourceVolume(ctx context.Context, digest [32]byte, project string, sources []string) (inboundVolumeSnapshot, error) {
+func (s postgresStore) inboundSourceVolume(ctx context.Context, digest [32]byte, project string, sources []string, windowEnd *time.Time) (inboundVolumeSnapshot, error) {
 	snapshot := inboundVolumeSnapshot{}
 	// Authorization and aggregation share a statement snapshot. Never count
 	// receipts by source ID alone; project is part of the receipt identity.
@@ -72,8 +92,8 @@ func (s postgresStore) inboundSourceVolume(ctx context.Context, digest [32]byte,
 			  AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
 			  AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
 		), bounds AS (
-			SELECT statement_timestamp() - interval '24 hours' AS start_at,
-			       statement_timestamp() AS end_at
+			SELECT COALESCE($4::timestamptz, statement_timestamp()) - interval '24 hours' AS start_at,
+			       COALESCE($4::timestamptz, statement_timestamp()) AS end_at
 		), coverage AS (
 			SELECT COALESCE(
 				(SELECT started_at <= bounds.start_at
@@ -93,7 +113,7 @@ func (s postgresStore) inboundSourceVolume(ctx context.Context, digest [32]byte,
 				) counts
 			), '{}'::jsonb)
 		FROM authorized a CROSS JOIN bounds b CROSS JOIN coverage
-	`, digest[:], project, sources).Scan(
+	`, digest[:], project, sources, windowEnd).Scan(
 		&snapshot.Project, &snapshot.WindowStart, &snapshot.WindowEnd,
 		&snapshot.CoverageComplete, &snapshot.Counts,
 	)

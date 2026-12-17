@@ -89,7 +89,7 @@ class SourceInventoryQuery(serializers.Serializer):
     q = serializers.CharField(max_length=300, required=False, allow_blank=True)
     provider = serializers.ChoiceField(choices=IncomingSource.Provider.choices, required=False)
     status = serializers.ChoiceField(choices=("active", "paused"), required=False)
-    sort = serializers.ChoiceField(choices=("name", "routes", "newest"), default="newest")
+    sort = serializers.ChoiceField(choices=("name", "routes", "newest", "volume"), default="newest")
     limit = serializers.IntegerField(min_value=1, max_value=100, required=False)
     offset = serializers.IntegerField(min_value=0, max_value=100000, default=0)
 
@@ -330,12 +330,38 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             "routes": ("-connected_destinations", Lower("name"), "pk"),
             "newest": ("-created_at", "pk"),
         }
-        sources = sources.order_by(*ordering[data["sort"]])
         offset, limit = data["offset"], data.get("limit")
-        if limit is not None:
-            sources = sources[offset:offset + limit]
-        sources = list(sources)
-        volume = source_volume_24h(project, sources)
+        volume_metadata = {}
+        if data["sort"] == "volume":
+            # Filter by authorized project first. Unknown observations sort last
+            # and are explicitly reported, never substituted with a zero.
+            sources = list(sources.order_by(Lower("name"), "pk"))
+            count = len(sources)
+            end = timezone.now()
+            volume = source_volume_24h(project, sources, window_end=end)
+
+            def volume_key(source):
+                observed = volume.get(str(source.pk))
+                return (
+                    observed is None, -observed if observed is not None else 0,
+                    source.name.casefold(), str(source.pk),
+                )
+
+            sources.sort(key=volume_key)
+            volume_metadata = {
+                "volume_complete": all(
+                    volume.get(str(source.pk)) is not None for source in sources
+                ),
+                "volume_as_of": end.isoformat(),
+            }
+            if limit is not None:
+                sources = sources[offset:offset + limit]
+        else:
+            sources = sources.order_by(*ordering[data["sort"]])
+            if limit is not None:
+                sources = sources[offset:offset + limit]
+            sources = list(sources)
+            volume = source_volume_24h(project, sources)
         go_origin = shopify_ingest_origin(project)
         shopify_origin = go_origin if go_origin and shopify_setup_available(project) else ""
         return Response(
@@ -351,6 +377,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                     for src in sources
                 ],
                 "count": count,
+                **volume_metadata,
                 "limit": limit,
                 "offset": offset,
                 "ingest_path": "/ingest/v2/<source_id>/",
