@@ -537,7 +537,7 @@ test('tablet toolbar separates the project and Test badge while shortcuts stay u
   await page.goto('/dashboard');
   const toolbar = page.locator('.hs-dashboard-toolbar');
   await toolbar.getByRole('button', { name: 'Open navigation menu', exact: true }).click();
-  await page.locator('aside select').first().selectOption('proj_billing_sync');
+  await page.locator('aside:visible select').selectOption('proj_billing_sync');
   await page.getByRole('button', { name: 'Close navigation menu', exact: true }).click();
   await expect(toolbar.locator('.hs-toolbar-project')).toHaveText('subscription-ledger');
   await expect(toolbar.getByRole('button', { name: 'Open navigation menu for Testing' })).toBeVisible();
