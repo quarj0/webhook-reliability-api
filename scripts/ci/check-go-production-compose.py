@@ -28,6 +28,11 @@ def main():
         require(not service.get("build"), "Production runtime must not build images on the host")
         require(re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", service.get("image", "")),
                 "Runtime image must be pinned by digest")
+    require(services["go-api"]["command"] == ["serve-production-ingress"]
+            and services["go-worker"]["command"] == ["deliver-production-fleet"]
+            and services["go-worker"]["healthcheck"]["test"] ==
+            ["CMD", "/hookstride-data-plane", "check-fleet-worker"],
+            "Production Go processes must verify the pinned identity and worker readiness")
     go_images = {
         services[name]["image"] for name in ("go-api", "go-worker", "go-destination-probe")
     }
@@ -96,3 +101,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

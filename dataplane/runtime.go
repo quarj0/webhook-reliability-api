@@ -8,6 +8,10 @@ import (
 )
 
 func checkHealth() error {
+	return checkLocalReady("http://127.0.0.1:8088")
+}
+
+func checkLocalReady(origin string) error {
 	client := &http.Client{
 		Transport: &http.Transport{Proxy: nil},
 		Timeout: 2 * time.Second,
@@ -16,7 +20,7 @@ func checkHealth() error {
 		},
 	}
 	defer client.CloseIdleConnections()
-	return checkAPIReadiness(client, "http://127.0.0.1:8088")
+	return checkAPIReadiness(client, origin)
 }
 
 func checkAPIReadiness(client *http.Client, origin string) error {
@@ -50,4 +54,5 @@ func runtimeHealth() map[string]string {
 	}
 	return health
 }
+
 

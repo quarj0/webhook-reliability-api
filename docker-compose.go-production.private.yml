@@ -34,7 +34,7 @@ services:
 
   go-api:
     <<: *go
-    command: ["serve-public-ingress"]
+    command: ["serve-production-ingress"]
     environment:
       HOOKSTRIDE_DATA_PLANE_DATABASE_URL: ${HOOKSTRIDE_GO_API_DATABASE_URL:?TLS Go API DSN required}
       HOOKSTRIDE_GO_INBOUND_CONFIG_KEY: ${HOOKSTRIDE_GO_INBOUND_CONFIG_KEY:?}
@@ -60,7 +60,7 @@ services:
 
   go-worker:
     <<: *go
-    command: ["deliver-project"]
+    command: ["deliver-production-fleet"]
     environment:
       HOOKSTRIDE_DATA_PLANE_DATABASE_URL: ${HOOKSTRIDE_GO_WORKER_DATABASE_URL:?Restricted TLS worker DSN required}
       HOOKSTRIDE_GO_FLEET_TARGET_ID: ${HOOKSTRIDE_GO_FLEET_TARGET_ID:?}
@@ -81,6 +81,11 @@ services:
       egress-proxy:
         condition: service_healthy
     stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "/hookstride-data-plane", "check-fleet-worker"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
 
   go-destination-probe:
     <<: *go

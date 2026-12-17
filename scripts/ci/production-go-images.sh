@@ -28,6 +28,7 @@ cleanup() {
   trap - EXIT
   if [[ -n "${staged_probe:-}" ]]; then docker rm -f "$staged_probe" >/dev/null 2>&1 || true; fi
   if [[ -n "${probe:-}" ]]; then docker rm -f "$probe" >/dev/null 2>&1 || true; fi
+  if [[ -n "${worker:-}" ]]; then docker rm -f "$worker" >/dev/null 2>&1 || true; fi
   if [[ -n "${db:-}" ]]; then docker rm -f -v "$db" >/dev/null 2>&1 || true; fi
   if [[ -n "${network:-}" ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
   docker logout ghcr.io >/dev/null 2>&1 || true
@@ -131,8 +132,76 @@ done
 [[ "$ready" == 1 ]]
 docker run --rm --network "$network" -e HOOKSTRIDE_DATA_PLANE_DATABASE_URL="postgresql://postgres:$password@fixture-db:5432/fixture?sslmode=disable" "$go_image" init-schema
 [[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc "SELECT to_regclass('hookstride_data.events') IS NOT NULL")" == t ]]
+# Rehearse the production worker using a real, restricted SQL login and TLS.
+# The fixture is empty, on a disposable internal network, with no tenant
+# credentials or permission to deliver to the public internet.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=fixture-db \
+  -addext subjectAltName=DNS:fixture-db -keyout "$work/server.key" -out "$work/server.crt" >/dev/null 2>&1
+chmod 0444 "$work/server.crt"
+docker cp "$work/server.crt" "$db:/tmp/hs-server.crt"
+docker cp "$work/server.key" "$db:/tmp/hs-server.key"
+docker exec -u 0 "$db" sh -c 'chown postgres:postgres /tmp/hs-server.crt /tmp/hs-server.key && chmod 0600 /tmp/hs-server.key'
+docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
+  -c "ALTER SYSTEM SET ssl_cert_file = '/tmp/hs-server.crt'" \
+  -c "ALTER SYSTEM SET ssl_key_file = '/tmp/hs-server.key'" \
+  -c "ALTER SYSTEM SET ssl = on"
+docker restart "$db" >/dev/null
+ready=0
+for _ in {1..60}; do
+  if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d fixture >/dev/null; then ready=1; break; fi
+  sleep 1
+done
+[[ "$ready" == 1 ]]
+docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
+  -c "CREATE TABLE public.webhooks_project (id uuid PRIMARY KEY)"
+target="$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton')"
+sh deploy/go-production/render-fleet-bootstrap.sh fixture "$target" | \
+  docker exec -i "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1
+worker_password="$(openssl rand -hex 24)"
+docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
+  -c "ALTER ROLE hookstride_prod_go_worker PASSWORD '$worker_password'"
+worker_args=(
+  --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges:true
+  -v "$work/server.crt:/run/hookstride-db/ca.crt:ro"
+  -e HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY=1
+  -e HOOKSTRIDE_GO_DELIVERY_AUTHORITY_EPOCH=1
+  -e HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER=1
+  -e HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY="$(openssl rand -base64 32)"
+  -e HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://fixture-proxy:3128
+)
+worker_dsn="postgresql://hookstride_prod_go_worker:$worker_password@fixture-db:5432/fixture"
+wrong_target=00000000-0000-0000-0000-000000000001
+if [[ "$wrong_target" == "$target" ]]; then wrong_target=00000000-0000-0000-0000-000000000002; fi
+for failure in wrong-target plaintext; do
+  probe_target="$target"
+  probe_dsn="$worker_dsn?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
+  if [[ "$failure" == wrong-target ]]; then probe_target="$wrong_target"; else probe_dsn="$worker_dsn?sslmode=disable"; fi
+  worker="$(docker run -d "${worker_args[@]}" -e HOOKSTRIDE_GO_FLEET_TARGET_ID="$probe_target" \
+    -e HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$probe_dsn" "$go_image" deliver-production-fleet)"
+  [[ "$(timeout 20s docker wait "$worker")" == 1 ]]
+  docker logs "$worker" 2>&1 | grep -Fq 'production Go worker database binding is unavailable'
+  docker rm "$worker" >/dev/null
+  unset worker
+done
+worker="$(docker run -d "${worker_args[@]}" -e HOOKSTRIDE_GO_FLEET_TARGET_ID="$target" \
+  -e HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$worker_dsn?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt" \
+  "$go_image" deliver-production-fleet)"
+ready=0
+for _ in {1..30}; do
+  if docker exec "$worker" /hookstride-data-plane check-fleet-worker >/dev/null 2>&1; then ready=1; break; fi
+  sleep 1
+done
+if [[ "$ready" != 1 ]]; then
+  docker logs "$worker" >&2
+  exit 1
+fi
+docker kill --signal TERM "$worker" >/dev/null
+[[ "$(timeout 30s docker wait "$worker")" == 0 ]]
+docker rm "$worker" >/dev/null
+unset worker worker_password worker_dsn worker_args probe_dsn
+echo "PASS: production worker rejects wrong target/plaintext; restricted TLS worker becomes ready and drains"
 if [[ "$mode" == rehearse ]]; then
-  echo "Go image schema initialization and egress configuration checks passed; publishing disabled."
+  echo "Go image schema, worker binding, and egress configuration checks passed; publishing disabled."
   exit 0
 fi
 printf '%s' "$token" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin

@@ -22,7 +22,7 @@ def profile(role, identity, revision):
             "Image": "old@sha256:" + "e" * 64,
             "Hostname": name, "User": "65532:65532",
             "Entrypoint": ["/hookstride-data-plane"],
-            "Cmd": ["serve-public-ingress" if role == "go-api" else "serve-probes"],
+            "Cmd": ["serve-production-ingress" if role == "go-api" else "serve-probes"],
             "Env": ["HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://hookstride-production-go-egress:3128"],
             "Labels": {"org.opencontainers.image.revision": revision,
                        "com.docker.compose.project": GO_PROJECT,

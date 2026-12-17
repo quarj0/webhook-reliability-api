@@ -12,7 +12,7 @@ import (
 	"os"
 )
 
-func runProjectWorker(ctx, startup context.Context, dsn string) {
+func runProjectWorker(ctx, startup context.Context, dsn string, production bool) {
 	if os.Getenv("HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER") == "1" {
 		if err := checkWorkerNetwork(); err != nil {
 			log.Fatal(err)
@@ -61,8 +61,15 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	if fleet && (epoch == "" || os.Getenv("HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER") != "1") {
 		log.Fatal("fleet delivery requires pinned authority and isolated worker networking")
 	}
+	if production && (!fleet || epoch != "1") {
+		log.Fatal("production Go worker requires a pinned fleet and authority epoch")
+	}
 	pool := openPoolWithEpoch(startup, dsn, int32(parallelism), epoch)
 	defer pool.Close()
+	targetID := os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID")
+	if production && checkProductionFleetBinding(startup, pool, productionWorkerLogin, targetID) != nil {
+		log.Fatal("production Go worker database binding is unavailable")
+	}
 	if !(postgresStore{pool}).projectWorkerReady(startup, projects, allowIdle || fleet) {
 		log.Fatal("delivery schema or synced project is unavailable")
 	}
@@ -97,6 +104,18 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		observeHTTP: configuredDeliveryHTTPObserver(),
 	}
 	if fleet {
+		if production {
+			closeHealth, err := startProductionWorkerReadiness(ctx, func(check context.Context) error {
+				if err := checkProductionFleetBinding(check, pool, productionWorkerLogin, targetID); err != nil {
+					return err
+				}
+				return (postgresStore{pool}).checkDeliveryAuthority(check, nil, true)
+			})
+			if err != nil {
+				log.Fatal("production Go worker readiness listener unavailable")
+			}
+			defer closeHealth()
+		}
 		log.Print("Go commissioned fleet worker started")
 		runCommissionedFleet(ctx, worker, key, parallelism)
 		return
@@ -219,3 +238,4 @@ func (s postgresStore) projectWorkerReady(ctx context.Context, projects []string
 		  ))`, projects, allowIdle).Scan(&ready)
 	return err == nil && ready
 }
+

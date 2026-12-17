@@ -179,3 +179,22 @@ recurring configuration publisher once its credentials and same-database TLS
 connection have been verified. Initial ownership transfer still needs the
 separate verified ingress and delivery handoff gate, not a recurring blind
 `--apply` during private staging.
+
+### Production database identity and worker readiness
+
+The private production topology uses the dedicated `serve-production-ingress`
+and `deliver-production-fleet` commands. They reject the wrong database
+identity, wrong SQL login, privileged or inheriting SQL roles, and a
+non-TLS database session. The worker also pins delivery authority epoch 1
+and verifies the existing database-side delivery guards. The bootstrap
+grants both roles only the narrow target-identity read needed for this
+binding; it does not install API application privileges or attest worker
+compatibility.
+
+The worker's readiness listener binds only to loopback, and the container
+health check executes `check-fleet-worker`. Readiness rechecks database
+identity and authority, and is not a demonstration of successful delivery
+for every workspace. Hosted image rehearsal uses an empty disposable TLS
+database to test rejected target/plaintext connections and normal worker
+startup and drain. This is not a production traffic or tenant isolation
+acceptance test.

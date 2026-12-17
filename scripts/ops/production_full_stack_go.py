@@ -14,7 +14,7 @@ from production_full_stack_transaction import INGRESS_ROLES
 
 DB_BRIDGE = GO_PROJECT + "_go-db"
 EGRESS_BRIDGE = GO_PROJECT + "_go-egress"
-COMMANDS = {"go-api": ["serve-public-ingress"], "go-destination-probe": ["serve-probes"]}
+COMMANDS = {"go-api": ["serve-production-ingress"], "go-destination-probe": ["serve-probes"]}
 CHECKS = {"go-api": "check-health", "go-destination-probe": "check-probe-health"}
 
 
