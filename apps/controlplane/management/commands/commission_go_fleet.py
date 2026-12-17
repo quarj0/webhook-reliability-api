@@ -25,6 +25,10 @@ class Command(BaseCommand):
         mode.add_argument(
             "--check", action="store_true", help="Check fleet prerequisites without writes.",
         )
+        mode.add_argument(
+            "--refresh-only", action="store_true",
+            help="Refresh existing Go ownership without transferring new workspaces.",
+        )
         parser.add_argument("--expected-target-id", required=True, type=UUID)
 
     def handle(self, *args, **options):
@@ -43,7 +47,10 @@ class Command(BaseCommand):
             raise CommandError(str(exc)) from None
         password = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD")
         kwargs = {"password": password} if password else {}
+        refresh_only = options.get("refresh_only", False)
         counts = {"activated": 0, "draining": 0, "refreshed": 0, "blocked": 0}
+        if refresh_only:
+            counts["uncommissioned"] = 0
         with psycopg.connect(dsn, autocommit=True, connect_timeout=5, **kwargs) as target:
             try:
                 if _target_identity(target) != options["expected_target_id"]:
@@ -85,6 +92,7 @@ class Command(BaseCommand):
                         target, workspace_id=workspace,
                         expected_target_id=options["expected_target_id"],
                         delivery_key=delivery, inbound_key=inbound, **roles,
+                        **({"refresh_only": True} if refresh_only else {}),
                     )
                     counts[state] += 1
                 except (GoEscrowConflict, AdmissionFreezeConflict, ProjectSyncConflict) as exc:
@@ -96,3 +104,4 @@ class Command(BaseCommand):
         self.stdout.write(str(counts))
         if counts["blocked"]:
             raise CommandError("Some workspaces could not safely transfer ownership.")
+

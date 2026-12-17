@@ -165,3 +165,17 @@ corresponding reviewed Go lifecycle module. The remaining host integration
 must prove stable gateway and filtering proxy identities, worker database
 authority, configuration publication, generation-specific Django upstream
 configuration and real origin/edge traffic before ordinary automatic releases.
+
+### Guarded configuration refresh
+
+The existing fleet reconciler now offers
+`python manage.py commission_go_fleet --refresh-only --expected-target-id UUID`.
+It runs the same pinned-target and role/trigger checks as full commissioning,
+then renews or refreshes only already Go-owned workspaces. Uncommissioned
+workspaces are counted and left untouched; partially owned workspaces are
+reported as blocked. The new mode cannot enter initial allowance reservation,
+Django admission freezing or authority publication. It is suitable for the
+recurring configuration publisher once its credentials and same-database TLS
+connection have been verified. Initial ownership transfer still needs the
+separate verified ingress and delivery handoff gate, not a recurring blind
+`--apply` during private staging.

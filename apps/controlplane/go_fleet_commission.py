@@ -154,9 +154,12 @@ def _active_scope(workspace_id):
 
 def commission_workspace(
     target, *, workspace_id, expected_target_id, worker_login, legacy_login, publisher_login,
-    delivery_key, inbound_key,
+    delivery_key, inbound_key, refresh_only=False,
 ):
     """Retry the existing prepare, freeze, drain, receipt and activation steps.
+
+    A refresh-only caller can renew already transferred workspaces, but never
+    reserve initial authority, freeze Django admission or transfer a new one.
 
     This is an explicit operator path. The target must already have the
     reviewed authority SQL and distinct, attested restricted roles installed.
@@ -202,6 +205,12 @@ def commission_workspace(
         _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                  delivery_key, inbound_key, initial=False)
         return "refreshed"
+
+    if refresh_only:
+        # This must be decided before any allocation, authority preparation
+        # or admission fence. The active Go rows above are required evidence
+        # for the refresh path, not merely the Django project registry.
+        return "uncommissioned"
 
     # Validate configurations before reserving balances or freezing a workspace.
     with transaction.atomic(durable=True):
@@ -332,3 +341,4 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 )
                 if not sync_inbound_sources(cursor, project_id, config.inbound):
                     raise GoEscrowConflict("An inbound source belongs to another project.")
+

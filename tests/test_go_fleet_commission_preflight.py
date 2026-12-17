@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 import pytest
@@ -63,3 +63,76 @@ def test_apply_rejects_unprivileged_role_check_failure(preflight):
     guards.assert_not_called()
     account.objects.filter.assert_not_called()
     commission.assert_not_called()
+
+
+
+def test_refresh_only_propagates_guarded_mode(preflight):
+    _, _, commission, account, _ = preflight
+    workspace = UUID("22222222-2222-2222-2222-222222222222")
+    accounts = account.objects.filter.return_value.order_by.return_value
+    accounts.values_list.return_value.distinct.return_value.iterator.return_value = [workspace]
+    commission.return_value = "uncommissioned"
+    Command().handle(check=False, apply=False, refresh_only=True, expected_target_id=TARGET)
+    assert commission.call_args.kwargs["workspace_id"] == workspace
+    assert commission.call_args.kwargs["refresh_only"] is True
+
+
+def test_refresh_only_does_not_reserve_or_freeze_uncommissioned_workspace():
+    from apps.controlplane.go_fleet_commission import commission_workspace
+
+    module = "apps.controlplane.go_fleet_commission"
+    workspace = UUID("22222222-2222-2222-2222-222222222222")
+    project = UUID("33333333-3333-3333-3333-333333333333")
+    target = MagicMock()
+    cursor = target.cursor.return_value.__enter__.return_value
+    for rows in ([], [(project, False, None)]):
+        cursor.fetchall.return_value = rows
+        with (
+            patch(f"{module}._target_identity", return_value=TARGET),
+            patch(f"{module}._active_scope", return_value=[project]),
+            patch(f"{module}._lock_target_workspace"),
+            patch(f"{module}._require_guards"),
+            patch(f"{module}.prepare_paid_workspace") as reserve,
+            patch(f"{module}.freeze_workspace_admission") as freeze,
+            patch(f"{module}._publish") as publish,
+            patch(f"{module}.renew_workspace_allowance") as renew,
+        ):
+            assert commission_workspace(
+                target, workspace_id=workspace, expected_target_id=TARGET,
+                worker_login="worker", legacy_login="legacy", publisher_login="publisher",
+                delivery_key=bytes(32), inbound_key=bytes(32), refresh_only=True,
+            ) == "uncommissioned"
+            reserve.assert_not_called()
+            freeze.assert_not_called()
+            publish.assert_not_called()
+            renew.assert_not_called()
+
+
+def test_refresh_only_rejects_partial_ownership():
+    from apps.billing.go_escrow import GoEscrowConflict
+    from apps.controlplane.go_fleet_commission import commission_workspace
+
+    module = "apps.controlplane.go_fleet_commission"
+    workspace = UUID("22222222-2222-2222-2222-222222222222")
+    first = UUID("33333333-3333-3333-3333-333333333333")
+    second = UUID("44444444-4444-4444-4444-444444444444")
+    target = MagicMock()
+    target.cursor.return_value.__enter__.return_value.fetchall.return_value = [
+        (first, True, TARGET), (second, False, None),
+    ]
+    with (
+        patch(f"{module}._target_identity", return_value=TARGET),
+        patch(f"{module}._active_scope", return_value=[first, second]),
+        patch(f"{module}._lock_target_workspace"),
+        patch(f"{module}._require_guards"),
+        patch(f"{module}.prepare_paid_workspace") as reserve,
+        patch(f"{module}._publish") as publish,
+        pytest.raises(GoEscrowConflict, match="explicit reconciliation"),
+    ):
+        commission_workspace(
+            target, workspace_id=workspace, expected_target_id=TARGET,
+            worker_login="worker", legacy_login="legacy", publisher_login="publisher",
+            delivery_key=bytes(32), inbound_key=bytes(32), refresh_only=True,
+        )
+    reserve.assert_not_called()
+    publish.assert_not_called()
