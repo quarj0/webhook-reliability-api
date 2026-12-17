@@ -137,9 +137,16 @@ func parsePollingBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return decoder.Decode(&extra) == io.EOF
 }
 
+func pollingRoutes(store pollingStore) http.Handler {
+	return pollingRoutesWithLimiter(
+		store,
+		newPollingRateLimiter(defaultEmptyPollRateLimit, defaultEmptyPollRateWindow, defaultPollingLimiterMaxKey),
+	)
+}
+
 // Isolated route registration for acceptance tests. Do not attach this mux to
 // the public runtime until routing, retention, entitlement and gateway gates pass.
-func pollingRoutes(store pollingStore) http.Handler {
+func pollingRoutesWithLimiter(store pollingStore, emptyLimiter *pollingRateLimiter) http.Handler {
 	mux := http.NewServeMux()
 	handle := func(ack bool) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -189,6 +196,21 @@ func pollingRoutes(store pollingStore) http.Handler {
 			if err != nil {
 				writePollingError(w, err)
 				return
+			}
+			if len(events) == 0 && emptyLimiter != nil {
+				scopeKey := target.project + ":" + target.destination + ":" + target.consumer
+				if allowed, retryAfter := emptyLimiter.allow(scopeKey, time.Now().UTC()); !allowed {
+					secs := int(retryAfter.Seconds())
+					if secs < 1 {
+						secs = 1
+					}
+					w.Header().Set("Retry-After", strconv.Itoa(secs))
+					writeJSON(w, http.StatusTooManyRequests, map[string]string{
+						"code":   "POLLING_RATE_LIMITED",
+						"detail": "too many empty polls",
+					})
+					return
+				}
 			}
 			if events == nil {
 				events = []pollingEvent{}
