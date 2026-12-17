@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { recordLoginMetadata } from "@/lib/login-metadata";
 import {
   cookieOptions,
   MFA_COOKIE,
@@ -68,6 +69,7 @@ export async function POST(request: NextRequest) {
         { ...cookieOptions(), maxAge: 600 },
       );
     } else if (!enabling && data.token && data.expires_at) {
+      await recordLoginMetadata(request, data.token);
       result.cookies.set(
         SESSION_COOKIE,
         sealSessionToken(data.token, data.expires_at),

@@ -72,6 +72,8 @@ export default defineConfig({
       // Store this in Cloudflare as a secret (32+ random characters), never in Git.
       // Explicit declaration protects it from being omitted during cf deploys.
       HOOKSTRIDE_SESSION_SECRET: bindings.secret(),
+      // Separate, environment-specific key shared only with the matching Django API.
+      HOOKSTRIDE_LOGIN_METADATA_SECRET: bindings.secret(),
       // Google sign-in is enabled in production only. Keep its credentials
       // as encrypted Worker secrets, but do not require either on the
       // isolated development Worker used for UI and email-sign-in tests.

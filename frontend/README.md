@@ -103,3 +103,16 @@ Redis namespace, Resend configuration and Paystack test keys), then verify:
 
 Do not merge development changes to `main`, alter production routing, or
 trigger a Coolify production deployment until every gate passes.
+
+
+### Login session metadata
+
+The matching Django API and each deployed Cloudflare Worker use a dedicated
+`HOOKSTRIDE_LOGIN_METADATA_SECRET` runtime secret (32+ random characters).
+Dev and production must have different keys; do not reuse session encryption
+or OAuth keys. The Worker sends a fresh token-bound HMAC after successful
+email/Google/MFA login or authenticator session replacement. Only Cloudflare's
+edge-observed IP is relayed, never arbitrary forwarding headers. An absent key
+or transport failure does not block login. Apply the backend migration and
+verify the actual edge path before enabling the live relay. Device labels are
+user-agent hints, not authenticated identities.

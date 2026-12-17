@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { recordLoginMetadata } from "@/lib/login-metadata";
 import {
   cookieOptions,
   MFA_COOKIE,
@@ -68,6 +69,7 @@ export async function POST(request: NextRequest) {
         { detail: "Invalid MFA response." },
         { status: 502 },
       );
+    await recordLoginMetadata(request, data.token);
     const result = NextResponse.json(
       { success: true, recovery_codes: data.recovery_codes ?? [] },
       { headers: { "Cache-Control": "no-store" } },
