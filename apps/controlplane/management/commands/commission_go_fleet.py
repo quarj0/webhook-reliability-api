@@ -15,7 +15,6 @@ from apps.controlplane.go_project_sync import ProjectSyncConflict
 from apps.events.django_admission import AdmissionFreezeConflict
 from apps.webhooks.models import Account
 
-
 PRODUCTION_ROLES = {
     "worker_login": "hookstride_prod_go_worker",
     "legacy_login": "hookstride_prod_go_legacy",
