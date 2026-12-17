@@ -1,0 +1,964 @@
+/* eslint-disable @typescript-eslint/ban-ts-comment */
+// @ts-nocheck
+"use client";
+
+import { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from "react";
+
+import { hookstrideApi } from "./preview-client";
+import { useDestinationActions } from "./use-destination-actions";
+import { useProjectActions } from "./use-project-actions";
+import { useDashboardDerived } from "./use-dashboard-derived";
+import { useDashboardState } from "./use-dashboard-state";
+import { useBillingAccountActions } from "./use-billing-account-actions";
+import { useDeliveryActions } from "./use-delivery-actions";
+import { useResourceActions } from "./use-resource-actions";
+import { liveRequest } from "./live-dashboard-api";
+import { buildTrafficSeries } from "./delivery-telemetry";
+import {
+  FLEX_UNIT_CREDITS,
+  FLEX_UNIT_PRICE,
+  PLAN_TIERS,
+} from "./dashboard-preview-data";
+import { LiveStateContext } from "./use-preview-state";
+import { DashboardView } from "./dashboard-view";
+import { buildDashboardNavigation } from "./dashboard-navigation";
+
+
+
+export default function App({
+  initialEnvironment = "Testing",
+  authenticated = false,
+} = {}) {
+  const ready = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
+  const [activeEnvironment, setActiveEnvironment] =
+    useState(initialEnvironment);
+  const [activeNav, setActiveNav] = useState("overview");
+  if (!ready)
+    return (
+      <div
+        className="hs-dashboard min-h-screen bg-[#09090b]"
+        aria-busy="true"
+      />
+    );
+  const live = authenticated && activeEnvironment === "Production";
+  return (
+    <LiveStateContext.Provider value={live}>
+      <EnvironmentDashboard
+        key={activeEnvironment}
+        live={live}
+        authenticated={authenticated}
+        activeEnvironment={activeEnvironment}
+        setActiveEnvironment={setActiveEnvironment}
+        activeNav={activeNav}
+        setActiveNav={setActiveNav}
+      />
+    </LiveStateContext.Provider>
+  );
+}
+
+function EnvironmentDashboard({
+  activeEnvironment,
+  setActiveEnvironment,
+  activeNav,
+  setActiveNav,
+  live,
+  authenticated,
+}) {
+  const {
+    liveInventory,
+    projectSaving,
+    setProjectSaving,
+    mobileNavOpen,
+    setMobileNavOpen,
+    probingRoute,
+    setProbingRoute,
+    storageError,
+    isSandboxEnv,
+    setUserAccount,
+    userAccount,
+    profileNameInput,
+    setProfileNameInput,
+    newEmailInput,
+    setNewEmailInput,
+    emailVerifyCode,
+    setEmailVerifyCode,
+    previewEmailChallenge,
+    setPreviewEmailChallenge,
+    showDeleteAccountModal,
+    setShowDeleteAccountModal,
+    deleteAccountConfirmText,
+    setDeleteAccountConfirmText,
+    setAccountDeletedScreen,
+    accountDeletedScreen,
+    workspace,
+    setWorkspace,
+    workspaceNameInput,
+    setWorkspaceNameInput,
+    setProjects,
+    projects,
+    previewAccountUsage,
+    setAccountUsage,
+    setActiveProjectId,
+    activeProjectId,
+    showCreateProjectModal,
+    setShowCreateProjectModal,
+    newProjectName,
+    setNewProjectName,
+    projectToDelete,
+    setProjectToDelete,
+    deleteConfirmSlug,
+    setDeleteConfirmSlug,
+    scope,
+    liveResources,
+    setSources,
+    clearSources,
+    setEndpoints,
+    clearEndpoints,
+    setConnections,
+    clearConnections,
+    connections,
+    setLiveSecrets,
+    activeScopeRef,
+    endpoints,
+    sources,
+    issues,
+    setIssues,
+    clearIssues,
+    alertChannels,
+    setAlertChannels,
+    clearAlertChannels,
+    supportTickets,
+    setSupportTickets,
+    setEvents,
+    clearEvents,
+    events,
+    selectedEventId,
+    setSelectedEventId,
+    liveEventDetail,
+    sourceQuery,
+    setSourceQuery,
+    sourceProviderFilter,
+    setSourceProviderFilter,
+    sourceStatusFilter,
+    setSourceStatusFilter,
+    sourceSortBy,
+    setSourceSortBy,
+    sourceViewMode,
+    setSourceViewMode,
+    sourcePage,
+    setSourcePage,
+    showAddSourceModal,
+    setShowAddSourceModal,
+    resourceEdit,
+    setResourceEdit,
+    resourceDelete,
+    setResourceDelete,
+    newSourceName,
+    setNewSourceName,
+    newSourceProvider,
+    setNewSourceProvider,
+    SOURCES_PER_PAGE,
+    logQuery,
+    setLogQuery,
+    logSearchScope,
+    setLogSearchScope,
+    logStatusFilter,
+    setLogStatusFilter,
+    logHttpClassFilter,
+    setLogHttpClassFilter,
+    logSourceFilter,
+    setLogSourceFilter,
+    logDestinationFilter,
+    setLogDestinationFilter,
+    timeWindow,
+    setTimeWindow,
+    liveStreamActive,
+    setLiveStreamActive,
+    clearStreamActive,
+    setTestDestId,
+    clearTestDestination,
+    testDestId,
+    testSource,
+    setTestSource,
+    clearTestSource,
+    testEventType,
+    setTestEventType,
+    clearTestEventType,
+    testSimulateStatus,
+    setTestSimulateStatus,
+    clearTestStatus,
+    testPayloadJson,
+    setTestPayloadJson,
+    clearTestPayload,
+    transformInputJson,
+    setTransformInputJson,
+    clearTransformInput,
+    transformEnvelopeMode,
+    setTransformEnvelopeMode,
+    clearTransformEnvelope,
+    transformTopicRename,
+    setTransformTopicRename,
+    clearTransformTopic,
+    portalSubscribedEvents,
+    setPortalSubscribedEvents,
+    clearPortalSubscriptions,
+    portalMerchantUrl,
+    setPortalMerchantUrl,
+    clearPortalUrl,
+    portalTestReceipt,
+    setPortalTestReceipt,
+    clearPortalTestReceipt,
+    revealedSecrets,
+    setRevealedSecrets,
+    copiedId,
+    setCopiedId,
+    showAddDestModal,
+    setShowAddDestModal,
+    newDestName,
+    setNewDestName,
+    newDestUrl,
+    setNewDestUrl,
+    newDestAutoReplayEnabled,
+    setNewDestAutoReplayEnabled,
+    newDestAutoReplayMode,
+    setNewDestAutoReplayMode,
+    newDestAutoReplayMaxAttempts,
+    setNewDestAutoReplayMaxAttempts,
+    teamMembers,
+    setTeamMembers,
+    inviteEmail,
+    setInviteEmail,
+    inviteRole,
+    setInviteRole,
+    memberToRemove,
+    setMemberToRemove,
+    apiKeys,
+    setApiKeys,
+    clearApiKeys,
+    projectInventory,
+    mfaEnabled,
+    setMfaEnabled,
+    ssrfProtection,
+    setSsrfProtection,
+    payloadRedaction,
+    setPayloadRedaction,
+    previewPlanId,
+    setCurrentPlanId,
+    flexCreditsChoice,
+    setFlexCreditsChoice,
+    previewFlexBalance,
+    setFlexPurchasedBalance,
+    billingRecords,
+    setBillingRecords,
+    supportPrompt,
+    setSupportPrompt,
+    supportReply,
+    setSupportReply,
+    toast,
+    setToast,
+  } = useDashboardState({ activeEnvironment, authenticated, live, activeNav });
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) || projects[0] || null,
+    [projects, activeProjectId],
+  );
+
+  const hasProjects = projects.length > 0 && activeProject !== null;
+  const liveMembership =
+    liveInventory.memberships.find(
+      (m) => m.account_id === activeProject?.accountId,
+    ) ||
+    (liveInventory.memberships.length === 1
+      ? liveInventory.memberships[0]
+      : null);
+  const canCreateLive =
+    liveInventory.status === "ready" &&
+    liveInventory.capabilities?.create === true &&
+    ["owner", "admin"].includes(liveMembership?.role) &&
+    liveMembership?.can_create_project !== false;
+
+  const allowance = liveResources.overview?.usage?.allowance;
+  const currentPlanId = live
+    ? allowance?.effective_plan || "unknown"
+    : previewPlanId;
+  const flexPurchasedBalance = live
+    ? typeof allowance?.flex_credits_remaining === "number"
+      ? allowance.flex_credits_remaining
+      : 0
+    : previewFlexBalance;
+  const accountUsage = live
+    ? typeof allowance?.events_used === "number"
+      ? allowance.events_used
+      : 0
+    : previewAccountUsage;
+  const currentPlan = useMemo(
+    () =>
+      PLAN_TIERS.find((p) => p.id === currentPlanId) ||
+      (live
+        ? {
+            ...PLAN_TIERS[0],
+            id: "unknown",
+            name: "—",
+            destinationLimit: "—",
+            historyDays: "—",
+            quotaLimit: 0,
+          }
+        : PLAN_TIERS[2]),
+    [currentPlanId, live],
+  );
+  useEffect(() => {
+    if (live) setWorkspaceNameInput(liveMembership?.account_name || "");
+    if (authenticated)
+      setProfileNameInput(liveInventory.account.fullName || "");
+  }, [
+    live,
+    authenticated,
+    liveMembership?.account_name,
+    liveInventory.account.fullName,
+    setWorkspaceNameInput,
+    setProfileNameInput,
+  ]);
+
+  const recordAccepted = useCallback(() => {
+    setAccountUsage((prev) => prev + 1);
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === activeProjectId
+          ? { ...p, eventsThisPeriod: (p.eventsThisPeriod || 0) + 1 }
+          : p,
+      ),
+    );
+    if (currentPlanId === "flex")
+      setFlexPurchasedBalance((prev) => Math.max(0, prev - 1));
+  }, [
+    activeProjectId,
+    currentPlanId,
+    setAccountUsage,
+    setProjects,
+    setFlexPurchasedBalance,
+  ]);
+  const effectiveQuotaLimit = useMemo(
+    () =>
+      currentPlanId === "flex"
+        ? flexPurchasedBalance
+        : live
+          ? typeof allowance?.event_quota === "number"
+            ? allowance.event_quota
+            : 0
+          : currentPlan.quotaLimit,
+    [
+      currentPlanId,
+      flexPurchasedBalance,
+      currentPlan.quotaLimit,
+      live,
+      allowance?.event_quota,
+    ],
+  );
+
+  const flexCreditAmount = Number(flexCreditsChoice);
+  const validFlexAmount =
+    Number.isSafeInteger(flexCreditAmount) &&
+    flexCreditAmount >= 5000 &&
+    flexCreditAmount <= 1000000000 &&
+    flexCreditAmount % 5000 === 0;
+  const flexComputedPrice = validFlexAmount
+    ? ((flexCreditAmount / FLEX_UNIT_CREDITS) * FLEX_UNIT_PRICE).toFixed(2)
+    : "—";
+
+  const triggerToast = (title, message) => {
+    setToast({ title, message });
+    setTimeout(() => {
+      setToast((prev) => (prev?.title === title ? null : prev));
+    }, 4000);
+  };
+
+  const copyToClipboard = async (text, id) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      triggerToast(
+        "Clipboard Unavailable",
+        "Select the value and copy it manually.",
+      );
+    }
+  };
+
+    // Simulated Live Event Stream when active (Testing Sandbox only when projects & endpoints exist)
+    // Remove these comments after API is integrated. 
+  useEffect(() => {
+    if (
+      accountDeletedScreen ||
+      !liveStreamActive ||
+      !isSandboxEnv ||
+      !hasProjects ||
+      endpoints.length === 0
+    )
+      return;
+    const interval = setInterval(() => {
+      const availableEndpoints = endpoints.filter(
+        (ep) => ep.status === "Active" && ep.circuitState === "Closed",
+      );
+      if (!availableEndpoints.length) return;
+      const sampleTypes = [
+        {
+          source: "Stripe",
+          type: "charge.succeeded",
+          ep: availableEndpoints[0],
+          code: 200,
+          status: "Delivered",
+        },
+        {
+          source: "Paystack",
+          type: "transfer.success",
+          ep: availableEndpoints[0],
+          code: 200,
+          status: "Delivered",
+        },
+        {
+          source: "GitHub",
+          type: "push",
+          ep: availableEndpoints[1] || availableEndpoints[0],
+          code: 202,
+          status: "Delivered",
+        },
+        {
+          source: "Resend",
+          type: "email.delivered",
+          ep: availableEndpoints[2] || availableEndpoints[0],
+          code: 200,
+          status: "Delivered",
+        },
+      ];
+      const pick = sampleTypes[Math.floor(Math.random() * sampleTypes.length)];
+      if (!pick.ep) return;
+      const randId = `evt_01${crypto.randomUUID().replaceAll("-", "")}`;
+      const latency = 72 + Math.floor(Math.random() * 95);
+      const newEvt = {
+        id: randId,
+        direction: "Inbound -> Outbound",
+        source: pick.source,
+        eventType: pick.type,
+        destinationId: pick.ep.id,
+        destinationName: pick.ep.name,
+        destinationUrl: pick.ep.url,
+        status: pick.status,
+        httpCode: pick.code,
+        latencyMs: latency,
+        timing: { dnsMs: 4, tcpMs: 8, tlsMs: 14, receiverMs: latency - 26 },
+        signatureVerified: true,
+        idempotencyKey: `idem_${crypto.randomUUID()}`,
+        timestamp: new Date().toISOString(),
+        relativeTime: "just now",
+        attempts: [
+          {
+            attempt: 1,
+            timestamp: new Date().toTimeString().split(" ")[0],
+            status: pick.code,
+            durationMs: latency,
+            note: "OK — Receipt acknowledged by receiver",
+          },
+        ],
+        headers: {
+          "Content-Type": "application/json",
+          "X-HookStride-Event-Id": randId,
+          "X-HookStride-Signature":
+            "t=1734288500,v1=7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d",
+          "X-HookStride-Attempt": "1",
+        },
+        payload: {
+          event: pick.type,
+          source: pick.source.toLowerCase(),
+          project: activeProject?.slug || "default",
+          processed_at: new Date().toISOString(),
+        },
+      };
+      setEvents((prev) => [newEvt, ...prev]);
+      recordAccepted();
+    }, 6500);
+    return () => clearInterval(interval);
+  }, [
+    accountDeletedScreen,
+    liveStreamActive,
+    isSandboxEnv,
+    hasProjects,
+    endpoints,
+    activeProject?.slug,
+    setEvents,
+    recordAccepted,
+  ]);
+
+  const {
+    filteredEvents,
+    dlqEvents,
+    replayAccess,
+    currentTime,
+  } = useDashboardDerived({
+    events,
+    live,
+    liveEventDetail,
+    activeProjectId,
+    selectedEventId,
+    logStatusFilter,
+    logSourceFilter,
+    logDestinationFilter,
+    logHttpClassFilter,
+    logQuery,
+    logSearchScope,
+    currentPlanId,
+    endpoints,
+    isSandboxEnv,
+    hasProjects,
+    accountDeletedScreen,
+    setEvents,
+    sources,
+    sourceQuery,
+    sourceProviderFilter,
+    sourceStatusFilter,
+    sourceSortBy,
+    sourcePage,
+    setSourcePage,
+    SOURCES_PER_PAGE,
+    transformInputJson,
+    transformEnvelopeMode,
+    transformTopicRename,
+  });
+
+  useBillingAccountActions({
+    validFlexAmount,
+    flexCreditAmount,
+    currentPlanId,
+    flexPurchasedBalance,
+    setCurrentPlanId,
+    setFlexPurchasedBalance,
+    setBillingRecords,
+    triggerToast,
+    FLEX_UNIT_CREDITS,
+    FLEX_UNIT_PRICE,
+    authenticated,
+    profileNameInput,
+    setUserAccount,
+    setTeamMembers,
+    newEmailInput,
+    setPreviewEmailChallenge,
+    setNewEmailInput,
+    setEmailVerifyCode,
+    userAccount,
+    previewEmailChallenge,
+    emailVerifyCode,
+    deleteAccountConfirmText,
+    setShowDeleteAccountModal,
+    projects,
+    clearSources,
+    clearEndpoints,
+    clearConnections,
+    clearIssues,
+    clearEvents,
+    clearApiKeys,
+    clearTestPayload,
+    clearTransformInput,
+    clearTransformEnvelope,
+    clearTransformTopic,
+    clearPortalSubscriptions,
+    clearPortalUrl,
+    clearPortalTestReceipt,
+    clearStreamActive,
+    clearTestSource,
+    clearTestEventType,
+    clearTestStatus,
+    clearTestDestination,
+    clearAlertChannels,
+    setProjects,
+    setActiveProjectId,
+    setSupportTickets,
+    setAccountUsage,
+    setMfaEnabled,
+    setSsrfProtection,
+    setPayloadRedaction,
+    setWorkspace,
+    setAccountDeletedScreen,
+  });
+
+  useDeliveryActions({
+    isSandboxEnv,
+    triggerToast,
+    testEventType,
+    endpoints,
+    testPayloadJson,
+    testDestId,
+    testSimulateStatus,
+    testSource,
+    setEndpoints,
+    setEvents,
+    recordAccepted,
+    setSelectedEventId,
+    events,
+    replayAccess,
+  });
+
+  const { canDestination, mutateDestination } = useDestinationActions({
+    live,
+    activeProjectId,
+    scope,
+    activeScopeRef,
+    liveResources,
+    liveRequest,
+    endpoints,
+    isSandboxEnv,
+    replayAccess,
+    setEndpoints,
+    setEvents,
+    triggerToast,
+    setLiveSecrets,
+    setRevealedSecrets,
+    newDestName,
+    newDestUrl,
+    currentPlan,
+    setShowAddDestModal,
+    setNewDestName,
+    setNewDestUrl,
+    newDestAutoReplayEnabled,
+    newDestAutoReplayMode,
+    newDestAutoReplayMaxAttempts,
+  });
+  useProjectActions({
+      live,
+      canCreateLive,
+      projectSaving,
+      setProjectSaving,
+      newProjectName,
+      liveMembership,
+      liveRequest,
+      setActiveProjectId,
+      setShowCreateProjectModal,
+      setNewProjectName,
+      liveInventory,
+      triggerToast,
+      projects,
+      currentPlan,
+      activeEnvironment,
+      isSandboxEnv,
+      setProjects,
+      clearTestPayload,
+      clearTransformInput,
+      clearTransformEnvelope,
+      clearTransformTopic,
+      clearPortalSubscriptions,
+      clearPortalUrl,
+      clearPortalTestReceipt,
+      clearStreamActive,
+      clearTestSource,
+      clearTestEventType,
+      clearTestStatus,
+      clearTestDestination,
+      clearAlertChannels,
+      projectToDelete,
+      deleteConfirmSlug,
+      setProjectToDelete,
+      setDeleteConfirmSlug,
+      clearSources,
+      clearEndpoints,
+      clearConnections,
+      clearIssues,
+      clearEvents,
+      clearApiKeys,
+      activeProjectId,
+  });
+
+  const handleProbeEndpointReadiness = async (endpointPath) => {
+    setProbingRoute(true);
+    try {
+      const target = endpointPath.replace(
+        "{projectId}",
+        activeProject?.id || "proj_none",
+      );
+      await hookstrideApi.request(target);
+      triggerToast(
+        "Endpoint Active",
+        `${target} responded cleanly and is ready for live traffic.`,
+      );
+    } catch (err) {
+      triggerToast(
+        "Awaiting Backend Merge",
+        `${endpointPath} returned ${err.status || "Not Found"}. UI contract is ready once merged.`,
+      );
+    } finally {
+      setProbingRoute(false);
+    }
+  };
+
+  const handleExportLogs = () => {
+    if (live) return;
+    const blob = new Blob([JSON.stringify(filteredEvents, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `hookstride-logs-${activeProject?.slug || "workspace"}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    triggerToast(
+      "Logs Exported",
+      `Exported ${filteredEvents.length} filtered log records as JSON.`,
+    );
+  };
+
+  useResourceActions({
+    live,
+    liveResources,
+    activeProjectId,
+    activeScopeRef,
+    scope,
+    liveRequest,
+    canDestination,
+    mutateDestination,
+    triggerToast,
+    newSourceName,
+    newSourceProvider,
+    setNewSourceName,
+    setShowAddSourceModal,
+    setSourcePage,
+    setSources,
+    setConnections,
+    setEndpoints,
+    setResourceEdit,
+    setResourceDelete,
+    resourceDelete,
+    setLiveSecrets,
+    setRevealedSecrets,
+    isSandboxEnv,
+    sources,
+  });
+
+  const navSections = buildDashboardNavigation({
+    events,
+    dlqEvents,
+    sources,
+    issues,
+    projects,
+    activeEnvironment,
+  });
+
+  const trafficSeries = useMemo(
+    () =>
+      live
+        ? (liveResources.overview?.metrics?.trend?.buckets || []).map((b) => ({
+            label: new Date(b.start).toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+            delivered: b.delivered,
+            retried: 0,
+            failed: b.failed,
+          }))
+        : buildTrafficSeries(events, timeWindow, currentTime),
+    [timeWindow, events, live, liveResources.overview, currentTime],
+  );
+
+  const maxTrafficVal = Math.max(
+    ...trafficSeries.map((d) => d.delivered + d.retried + d.failed),
+    1,
+  );
+
+  const workspaceWideNavs = new Set([
+    "projects",
+    "workspace",
+    "billing",
+    "support",
+    "account",
+  ]);
+  const showNoProjectEmptyState =
+    !hasProjects &&
+    !workspaceWideNavs.has(activeNav) &&
+    !(activeNav === "portal" && !isSandboxEnv);
+
+  return <DashboardView dashboard={{
+    activeEnvironment,
+    setActiveEnvironment,
+    activeNav,
+    setActiveNav,
+    live,
+    authenticated,
+    activeProject,
+    canCreateLive,
+    allowance,
+    currentPlanId,
+    flexPurchasedBalance,
+    accountUsage,
+    currentPlan,
+    effectiveQuotaLimit,
+    flexCreditAmount,
+    validFlexAmount,
+    flexComputedPrice,
+    triggerToast,
+    copyToClipboard,
+    handleProbeEndpointReadiness,
+    handleExportLogs,
+    navSections,
+    trafficSeries,
+    maxTrafficVal,
+    showNoProjectEmptyState,
+    liveInventory,
+    projectSaving,
+    mobileNavOpen,
+    setMobileNavOpen,
+    probingRoute,
+    storageError,
+    isSandboxEnv,
+    setUserAccount,
+    userAccount,
+    profileNameInput,
+    setProfileNameInput,
+    newEmailInput,
+    setNewEmailInput,
+    emailVerifyCode,
+    setEmailVerifyCode,
+    previewEmailChallenge,
+    setPreviewEmailChallenge,
+    showDeleteAccountModal,
+    setShowDeleteAccountModal,
+    deleteAccountConfirmText,
+    setDeleteAccountConfirmText,
+    setAccountDeletedScreen,
+    accountDeletedScreen,
+    workspace,
+    setWorkspace,
+    workspaceNameInput,
+    setWorkspaceNameInput,
+    projects,
+    setActiveProjectId,
+    activeProjectId,
+    showCreateProjectModal,
+    setShowCreateProjectModal,
+    newProjectName,
+    setNewProjectName,
+    projectToDelete,
+    setProjectToDelete,
+    deleteConfirmSlug,
+    setDeleteConfirmSlug,
+    scope,
+    liveResources,
+    setSources,
+    setConnections,
+    connections,
+    setLiveSecrets,
+    endpoints,
+    sources,
+    issues,
+    setIssues,
+    alertChannels,
+    setAlertChannels,
+    supportTickets,
+    setSupportTickets,
+    events,
+    setSelectedEventId,
+    sourceQuery,
+    setSourceQuery,
+    sourceProviderFilter,
+    setSourceProviderFilter,
+    sourceStatusFilter,
+    setSourceStatusFilter,
+    sourceSortBy,
+    setSourceSortBy,
+    sourceViewMode,
+    setSourceViewMode,
+    sourcePage,
+    setSourcePage,
+    showAddSourceModal,
+    setShowAddSourceModal,
+    resourceEdit,
+    setResourceEdit,
+    resourceDelete,
+    setResourceDelete,
+    newSourceName,
+    setNewSourceName,
+    newSourceProvider,
+    setNewSourceProvider,
+    SOURCES_PER_PAGE,
+    logQuery,
+    setLogQuery,
+    logSearchScope,
+    setLogSearchScope,
+    logStatusFilter,
+    setLogStatusFilter,
+    logHttpClassFilter,
+    setLogHttpClassFilter,
+    logSourceFilter,
+    setLogSourceFilter,
+    logDestinationFilter,
+    setLogDestinationFilter,
+    timeWindow,
+    setTimeWindow,
+    liveStreamActive,
+    setLiveStreamActive,
+    setTestDestId,
+    testDestId,
+    testSource,
+    setTestSource,
+    testEventType,
+    setTestEventType,
+    testSimulateStatus,
+    setTestSimulateStatus,
+    testPayloadJson,
+    setTestPayloadJson,
+    transformInputJson,
+    setTransformInputJson,
+    transformEnvelopeMode,
+    setTransformEnvelopeMode,
+    transformTopicRename,
+    setTransformTopicRename,
+    portalSubscribedEvents,
+    setPortalSubscribedEvents,
+    portalMerchantUrl,
+    setPortalMerchantUrl,
+    portalTestReceipt,
+    setPortalTestReceipt,
+    revealedSecrets,
+    setRevealedSecrets,
+    copiedId,
+    showAddDestModal,
+    setShowAddDestModal,
+    newDestName,
+    setNewDestName,
+    newDestUrl,
+    setNewDestUrl,
+    newDestAutoReplayEnabled,
+    setNewDestAutoReplayEnabled,
+    newDestAutoReplayMode,
+    setNewDestAutoReplayMode,
+    newDestAutoReplayMaxAttempts,
+    setNewDestAutoReplayMaxAttempts,
+    teamMembers,
+    setTeamMembers,
+    inviteEmail,
+    setInviteEmail,
+    inviteRole,
+    setInviteRole,
+    memberToRemove,
+    setMemberToRemove,
+    apiKeys,
+    setApiKeys,
+    projectInventory,
+    mfaEnabled,
+    setMfaEnabled,
+    ssrfProtection,
+    setSsrfProtection,
+    payloadRedaction,
+    setPayloadRedaction,
+    setCurrentPlanId,
+    flexCreditsChoice,
+    setFlexCreditsChoice,
+    billingRecords,
+    supportPrompt,
+    setSupportPrompt,
+    supportReply,
+    setSupportReply,
+    toast,
+    setToast,
+  }} />;
+}

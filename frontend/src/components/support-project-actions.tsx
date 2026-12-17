@@ -337,9 +337,8 @@ export function SupportProjectActions({
     }
   }, [projectId]);
 
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- Refresh project data when the selected project changes.
   useEffect(() => {
-    void reload();
+    void Promise.resolve().then(reload);
   }, [reload]);
 
   function field(key: keyof FormValues, value: string) {

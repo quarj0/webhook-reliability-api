@@ -7,6 +7,7 @@ export class BackendNotConnectedError extends Error {
 }
 export const hookstrideApi = {
   async request(path: string, _options: RequestOptions = {}): Promise<never> {
+    void _options;
     throw new BackendNotConnectedError(path);
   },
   replayEvent(projectId: string, eventId: string) {

@@ -1,0 +1,303 @@
+"use client";
+
+import { X, type LucideIcon } from "lucide-react";
+
+export interface NavItem {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  badge?: string | null;
+}
+
+export interface NavSection {
+  label: string;
+  items: NavItem[];
+}
+
+export interface SidebarProject {
+  id: string;
+  name: string;
+}
+
+export interface SidebarUserAccount {
+  fullName: string;
+  email: string;
+}
+
+export interface SidebarAllowance {
+  events_used?: number;
+  event_quota?: number;
+}
+
+export interface DashboardSidebarProps {
+  currentPlan: { id: string; name: string };
+  effectiveQuotaLimit: number;
+  accountUsage: number;
+  projects: SidebarProject[];
+  activeProjectId: string;
+  onSelectProject: (id: string) => void;
+  activeEnvironment: string;
+  onSelectEnvironment: (env: string) => void;
+  navSections: NavSection[];
+  activeNav: string;
+  onSelectNav: (id: string) => void;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  userAccount: SidebarUserAccount;
+  live?: boolean;
+  allowance?: SidebarAllowance | null;
+}
+
+export function DashboardSidebar({
+  currentPlan,
+  effectiveQuotaLimit,
+  accountUsage,
+  projects,
+  activeProjectId,
+  onSelectProject,
+  activeEnvironment,
+  onSelectEnvironment,
+  navSections,
+  activeNav,
+  onSelectNav,
+  mobileOpen,
+  onCloseMobile,
+  userAccount,
+  live = false,
+  allowance,
+}: DashboardSidebarProps) {
+  const quotaCap = effectiveQuotaLimit;
+  const isFlex = currentPlan.id === "flex";
+  const usagePct =
+    live && (!allowance || typeof allowance.events_used !== "number")
+      ? 0
+      : quotaCap > 0
+        ? Math.min(100, Math.round((accountUsage / quotaCap) * 100))
+        : accountUsage > 0
+          ? 100
+          : 0;
+
+  const sidebarContent = (
+    <aside className="w-64 h-full bg-[#0c0c0e] border-r border-zinc-800/90 flex flex-col justify-between overflow-hidden">
+      <div className="p-4 border-b border-zinc-800/90 space-y-3 shrink-0">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center font-mono font-bold text-xs text-white">
+              HS
+            </div>
+            <div>
+              <span className="font-semibold text-sm tracking-tight text-zinc-100 block leading-none">
+                HookStride
+              </span>
+              <span className="text-[10px] font-mono text-zinc-500">
+                Webhook Infrastructure
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="lg:hidden p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 cursor-pointer"
+            aria-label="Close navigation menu"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="space-y-1">
+          <span className="text-[10px] font-mono uppercase text-zinc-500 block">
+            Environment
+          </span>
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#09090b] border border-zinc-800">
+            {["Production", "Testing"].map((env) => {
+              const selected = activeEnvironment === env;
+              return (
+                <button
+                  key={env}
+                  type="button"
+                  onClick={() => onSelectEnvironment(env)}
+                  className={`py-1.5 px-2 rounded-md text-[11px] font-mono transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                    selected
+                      ? env === "Production"
+                        ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                        : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                      : "text-zinc-500 hover:text-zinc-300"
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      env === "Production" ? "bg-emerald-400" : "bg-amber-400"
+                    }`}
+                  />
+                  {env}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-[10px] font-mono uppercase text-zinc-500 block">
+            Active Project
+          </label>
+          {projects.length > 0 ? (
+            <select
+              value={activeProjectId}
+              onChange={(e) => onSelectProject(e.target.value)}
+              className="w-full bg-[#111113] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-indigo-500/60 cursor-pointer"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                onSelectNav("projects");
+                onCloseMobile();
+              }}
+              className="w-full bg-[#111113] hover:bg-zinc-900 border border-dashed border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-indigo-300 text-left flex items-center justify-between cursor-pointer"
+            >
+              <span>No projects yet</span>
+              <span className="font-mono text-[10px]">+ Create</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-5">
+        {navSections.map((sec) => (
+          <div key={sec.label} className="space-y-1">
+            <div className="px-2.5 text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+              {sec.label}
+            </div>
+            {sec.items.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeNav === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectNav(item.id);
+                    onCloseMobile();
+                  }}
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                    isActive
+                      ? "bg-indigo-600/15 text-indigo-200 border border-indigo-500/30 font-medium"
+                      : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900/70"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <Icon
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        isActive ? "text-indigo-400" : "text-zinc-500"
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badge != null && (
+                    <span className="px-1.5 py-0.2 rounded bg-zinc-900 border border-zinc-800 font-mono text-[10px] text-zinc-400">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+
+      <div className="p-3.5 border-t border-zinc-800/90 bg-[#09090b] space-y-3 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            onSelectNav("account");
+            onCloseMobile();
+          }}
+          className="w-full p-2 rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800/90 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
+        >
+          <div className="w-7 h-7 rounded-full bg-indigo-600/25 border border-indigo-500/40 flex items-center justify-center font-mono text-[11px] font-semibold text-indigo-200 shrink-0">
+            {userAccount.fullName
+              .split(" ")
+              .map((n) => n[0])
+              .join("")
+              .slice(0, 2)
+              .toUpperCase()}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-medium text-zinc-100 truncate">
+              {userAccount.fullName}
+            </div>
+            <div className="text-[10px] font-mono text-zinc-500 truncate">
+              {userAccount.email}
+            </div>
+          </div>
+        </button>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-medium text-zinc-300">
+              {isFlex
+                ? "Flex credits remaining"
+                : `${currentPlan.name} Allowance`}
+            </span>
+            <span className="font-mono text-zinc-400">
+              {live &&
+              (!allowance ||
+                (!isFlex && typeof allowance.events_used !== "number"))
+                ? "—"
+                : isFlex
+                  ? quotaCap.toLocaleString()
+                  : `${usagePct}%`}
+            </span>
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+            <div
+              className="h-full bg-indigo-500 rounded-full"
+              style={{
+                width: `${isFlex ? (quotaCap > 0 ? 100 : 0) : usagePct}%`,
+              }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
+            <span data-testid="account-usage">
+              {live && typeof allowance?.events_used !== "number"
+                ? "—"
+                : accountUsage.toLocaleString()}{" "}
+              used
+            </span>
+            {!isFlex && (
+              <span>
+                {live && typeof allowance?.event_quota !== "number"
+                  ? "—"
+                  : quotaCap.toLocaleString()}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+
+  return (
+    <>
+      <div className="hidden lg:block lg:h-screen lg:sticky lg:top-0 shrink-0">
+        {sidebarContent}
+      </div>
+
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
+            onClick={onCloseMobile}
+          />
+          <div className="relative z-10 h-full">{sidebarContent}</div>
+        </div>
+      )}
+    </>
+  );
+}
