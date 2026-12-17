@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from production_full_stack_docker import MANAGED
 from production_full_stack_host import (
     RuntimeFullStackHost,
     RuntimeProductionHost,
@@ -12,11 +13,10 @@ from production_full_stack_host import (
     current_host,
     new_migration_files,
     run_runtime,
+    superseded_runtime_plan,
     supported_paths,
     supported_runtime_paths,
-    superseded_runtime_plan,
 )
-from production_full_stack_docker import MANAGED
 from production_full_stack_transaction import RETAINED_ROLES, RUNTIME_ROLES, Journal
 from production_route_transaction import encode, encode_runtime
 

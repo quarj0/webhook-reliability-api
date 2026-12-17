@@ -71,6 +71,11 @@ cat "$root/dataplane/paid_pending_publisher_draft.sql" \
     "$root/dataplane/delivery_retention_authority.sql"
 cat <<'SQL'
 
+-- Refresh verifies the entire active target workspace, including unexpected
+-- project bindings. Keep this bounded by workspace rather than scanning the fleet.
+CREATE INDEX IF NOT EXISTS workspace_intake_projects_workspace_idx
+    ON hookstride_data.workspace_intake_projects (workspace_id, project_id);
+
 -- No passwords or worker compatibility attestation are installed here.
 -- The API login receives only schema and target-identity read access until
 -- its reviewed application grants are installed.

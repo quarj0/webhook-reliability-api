@@ -136,9 +136,11 @@ class RemovalTests(unittest.TestCase):
         request.assert_not_called()
 
     def test_idempotent_lookup_rejects_partial_or_wrong_identity(self):
-        with patch.object(self.engine, "request", return_value=[{"Id": NEW}]):
-            with self.assertRaises(ValueError):
-                self.engine.find_exact(OLD)
+        with (
+            patch.object(self.engine, "request", return_value=[{"Id": NEW}]),
+            self.assertRaises(ValueError),
+        ):
+            self.engine.find_exact(OLD)
         with patch.object(self.engine, "request", return_value=[]) as request:
             self.engine.remove_stopped(OLD)
         self.assertEqual(request.call_count, 1)

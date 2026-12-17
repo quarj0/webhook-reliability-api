@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS hookstride_data.workspace_intake_projects (
     project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id),
     workspace_id uuid NOT NULL
 );
+CREATE INDEX IF NOT EXISTS workspace_intake_projects_workspace_idx
+    ON hookstride_data.workspace_intake_projects (workspace_id, project_id);
 
 -- All existing acceptance paths meter through monthly_usage. AFTER triggers
 -- observe the actual inserted/updated row, not the tentative INSERT of an

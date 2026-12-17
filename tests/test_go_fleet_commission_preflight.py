@@ -5,6 +5,7 @@ import pytest
 from django.core.management.base import CommandError
 
 from apps.billing.go_escrow import GoEscrowConflict
+from apps.controlplane.go_fleet_commission import _require_owned_workspace_scope
 from apps.controlplane.management.commands.commission_go_fleet import (
     PRODUCTION_ROLES,
     Command,
@@ -202,3 +203,85 @@ def test_concurrent_production_refresh_does_not_scan_workspaces(preflight):
         Command().handle(production_refresh=True, expected_target_id=TARGET)
     account.objects.filter.assert_not_called()
     commission.assert_not_called()
+
+
+@pytest.mark.parametrize("mismatch", (
+    "foreign_workspace", "missing_project", "extra_project", "stale_epoch",
+    "wrong_worker", "wrong_publisher", "wrong_generation", "wrong_grant_scope",
+))
+def test_refresh_scope_rejects_identity_without_exact_resource_scope(mismatch):
+    workspace = UUID("22222222-2222-2222-2222-222222222222")
+    project = UUID("33333333-3333-3333-3333-333333333333")
+    extra = UUID("44444444-4444-4444-4444-444444444444")
+    row = (project, workspace, TARGET, 1, True, True, True)
+    rows = [row]
+    if mismatch == "foreign_workspace":
+        rows = [(project, extra, *row[2:])]
+    elif mismatch == "missing_project":
+        rows = []
+    elif mismatch == "extra_project":
+        rows.append((extra, *row[1:]))
+    elif mismatch == "stale_epoch":
+        rows = [(*row[:2], extra, *row[3:])]
+    elif mismatch == "wrong_worker":
+        rows = [(*row[:4], False, True, True)]
+    elif mismatch == "wrong_publisher":
+        rows = [(*row[:5], False, True)]
+    elif mismatch == "wrong_generation":
+        rows = [(*row[:3], 2, *row[4:])]
+    elif mismatch == "wrong_grant_scope":
+        rows = [(*row[:-1], False)]
+    cursor = MagicMock()
+    cursor.fetchall.return_value = rows
+    with pytest.raises(GoEscrowConflict, match="workspace scope or delivery publisher"):
+        _require_owned_workspace_scope(
+            cursor, workspace, [project], TARGET, "worker", "publisher",
+        )
+
+
+def test_refresh_scope_accepts_only_the_complete_bound_workspace():
+    workspace = UUID("22222222-2222-2222-2222-222222222222")
+    scope = [UUID("33333333-3333-3333-3333-333333333333"),
+             UUID("44444444-4444-4444-4444-444444444444")]
+    cursor = MagicMock()
+    cursor.fetchall.return_value = [
+        (project, workspace, TARGET, 1, True, True, True) for project in scope
+    ]
+    _require_owned_workspace_scope(cursor, workspace, scope, TARGET, "worker", "publisher")
+    query, params = cursor.execute.call_args.args
+    assert "FOR UPDATE OF p, b" in query
+    assert params == ("worker", "publisher", scope, workspace)
+
+
+def test_scope_failure_precedes_all_quota_and_configuration_writes():
+    from apps.controlplane.go_fleet_commission import commission_workspace
+
+    module = "apps.controlplane.go_fleet_commission"
+    workspace = UUID("22222222-2222-2222-2222-222222222222")
+    project = UUID("33333333-3333-3333-3333-333333333333")
+    target = MagicMock()
+    cursor = target.cursor.return_value.__enter__.return_value
+    cursor.fetchall.side_effect = [
+        [(project, True, TARGET)],
+        [(project, UUID("44444444-4444-4444-4444-444444444444"), TARGET, 1, True, True, True)],
+    ]
+    with (
+        patch(f"{module}._target_identity", return_value=TARGET),
+        patch(f"{module}._active_scope", return_value=[project]),
+        patch(f"{module}._lock_target_workspace"),
+        patch(f"{module}._require_guards"),
+        patch(f"{module}.renew_workspace_allowance") as renew,
+        patch(f"{module}.extend_flex_allowance") as extend,
+        patch(f"{module}._publish") as publish,
+        patch(f"{module}.prepare_paid_workspace") as prepare,
+        pytest.raises(GoEscrowConflict, match="workspace scope or delivery publisher"),
+    ):
+        commission_workspace(
+            target, workspace_id=workspace, expected_target_id=TARGET,
+            worker_login="worker", legacy_login="legacy", publisher_login="publisher",
+            delivery_key=bytes(32), inbound_key=bytes(32), refresh_only=True,
+        )
+    renew.assert_not_called()
+    extend.assert_not_called()
+    publish.assert_not_called()
+    prepare.assert_not_called()

@@ -270,3 +270,22 @@ restricted refresh contract must preserve workspace/project and allocation
 scope, trigger checks and ownership fences without granting blanket schema
 writes or bypassing row-level protections. Live production validation and
 consecutive normal-release rehearsals remain required.
+
+
+### Scope-aware recurring publication
+
+Before a refresh can renew a workspace grant, extend Flex credits or publish
+configuration, the target transaction verifies the complete active Go
+workspace binding, exact worker and publisher login OIDs, handoff epoch and
+existing grant allocation/epoch/project membership. It checks for extra
+active target projects as well as missing or foreign project bindings. The
+Django workspace and project admission fences are then rechecked under
+the source-side lock. Publication repeats those checks under the target
+workspace lock before touching a grant or writing any project configuration.
+Expired or sealed prior grants remain valid ownership evidence for renewal,
+but cannot themselves authorize new intake.
+
+This adds a workspace/project index and negative tests for foreign bindings,
+extra active projects, wrong publisher and wrong grant allocation. It does
+not grant a restricted publisher login the schema owner's current powers.
+That database execution boundary still needs a separately verified contract.

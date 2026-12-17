@@ -553,6 +553,88 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
             account=self.owner, django_admission_epoch=grant.pk,
         ).count(), 2)
 
+        # A valid worker/publisher identity is insufficient if a target
+        # binding points outside the Django workspace. Reject the entire
+        # sweep before any quota or configuration publication.
+        with self.target.transaction():
+            before = self.target.execute(
+                """SELECT id, config_generation FROM hookstride_data.projects
+                   WHERE id=ANY(%s) ORDER BY id""", (scope,),
+            ).fetchall()
+            self.target.execute(
+                """UPDATE hookstride_data.workspace_intake_projects SET workspace_id=%s
+                   WHERE project_id=%s""", (self.foreign.account_id, self.sibling.pk),
+            )
+        try:
+            with self.assertRaisesRegex(GoEscrowConflict, "workspace scope"):
+                commission_workspace(self.target, **args, refresh_only=True)
+        finally:
+            with self.target.transaction():
+                self.target.execute(
+                    """UPDATE hookstride_data.workspace_intake_projects SET workspace_id=%s
+                       WHERE project_id=%s""", (self.owner.pk, self.sibling.pk),
+                )
+        with self.target.transaction():
+            self.target.execute(
+                """UPDATE hookstride_data.projects
+                   SET delivery_publisher_login='fleet_legacy_fixture'::regrole::oid
+                   WHERE id=%s""", (self.sibling.pk,),
+            )
+        try:
+            with self.assertRaisesRegex(GoEscrowConflict, "publisher authority"):
+                commission_workspace(self.target, **args, refresh_only=True)
+        finally:
+            with self.target.transaction():
+                self.target.execute(
+                    """UPDATE hookstride_data.projects
+                       SET delivery_publisher_login='fleet_publisher_fixture'::regrole::oid
+                       WHERE id=%s""", (self.sibling.pk,),
+                )
+        with self.target.transaction():
+            self.target.execute(
+                """UPDATE hookstride_data.projects SET delivery_authority_allocation_id=%s
+                   WHERE id=%s""", (uuid4(), self.sibling.pk),
+            )
+        try:
+            with self.assertRaisesRegex(GoEscrowConflict, "workspace scope"):
+                commission_workspace(self.target, **args, refresh_only=True)
+        finally:
+            with self.target.transaction():
+                self.target.execute(
+                    """UPDATE hookstride_data.projects SET delivery_authority_allocation_id=%s
+                       WHERE id=%s""", (grant.pk, self.sibling.pk),
+                )
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.projects SET active=true WHERE id=%s",
+                (self.foreign.pk,),
+            )
+            self.target.execute(
+                """INSERT INTO hookstride_data.workspace_intake_projects
+                   (project_id, workspace_id) VALUES (%s, %s)""",
+                (self.foreign.pk, self.owner.pk),
+            )
+        try:
+            with self.assertRaisesRegex(GoEscrowConflict, "explicit reconciliation"):
+                commission_workspace(self.target, **args, refresh_only=True)
+        finally:
+            with self.target.transaction():
+                self.target.execute(
+                    "DELETE FROM hookstride_data.workspace_intake_projects WHERE project_id=%s",
+                    (self.foreign.pk,),
+                )
+                self.target.execute(
+                    "UPDATE hookstride_data.projects SET active=false WHERE id=%s",
+                    (self.foreign.pk,),
+                )
+        with self.target.transaction():
+            self.assertEqual(self.target.execute(
+                """SELECT id, config_generation FROM hookstride_data.projects
+                   WHERE id=ANY(%s) ORDER BY id""", (scope,),
+            ).fetchall(), before)
+        self.assertEqual(WorkspaceGoAllocation.objects.filter(workspace=self.owner).count(), 1)
+        self.assertEqual(commission_workspace(self.target, **args, refresh_only=True), "refreshed")
+
     def test_automatic_paid_preparation_is_retryable_without_activation(self):
         if connection.vendor != "postgresql":
             self.skipTest("Requires two disposable PostgreSQL databases")
