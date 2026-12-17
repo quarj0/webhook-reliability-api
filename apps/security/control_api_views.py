@@ -43,7 +43,7 @@ class RegisterView(APIView):
 
         with transaction.atomic():
             user = register_account(data)
-            token, raw_token = _issue_control_token(user)
+            token, raw_token = _issue_control_token(user, request=request)
 
         return Response(
             _auth_payload(user, token, raw_token),
@@ -71,7 +71,7 @@ class LoginView(APIView):
         if user is None or not user.is_active:
             raise AuthenticationFailed("Invalid email or password.")
 
-        token, raw_token = _issue_control_token(user)
+        token, raw_token = _issue_control_token(user, request=request)
         return Response(_auth_payload(user, token, raw_token))
 
 

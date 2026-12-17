@@ -50,8 +50,9 @@ class LoginSessionListView(ControlPlaneAuthenticatedView):
             "sessions": [
                 {
                     "id": str(token.pk),
-                    "device": None,
-                    "ip": None,
+                    "device": token.login_device,
+                    "ip": token.login_ip,
+                    "metadata_source": token.login_metadata_source,
                     "created_at": token.created_at,
                     "last_active": token.last_used_at,
                     "expires_at": token.expires_at,

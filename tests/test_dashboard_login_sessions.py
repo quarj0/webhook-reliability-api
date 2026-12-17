@@ -50,7 +50,8 @@ def test_list_only_own_active_login_sessions(account):
     assert rows[str(other_session.pk)]["current"] is False
     for row in rows.values():
         assert set(row) == {
-            "id", "device", "ip", "created_at", "last_active", "expires_at", "current",
+            "id", "device", "ip", "metadata_source", "created_at", "last_active",
+            "expires_at", "current",
         }
         assert row["device"] is None and row["ip"] is None
     assert not data["has_more"]

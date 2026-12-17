@@ -140,6 +140,9 @@ INSTALLED_APPS = [
     "apps.operator_dashboard",
 ]
 
+# A dedicated frontend attestation key; never reuse the cookie encryption key.
+HOOKSTRIDE_LOGIN_METADATA_SECRET = os.getenv("HOOKSTRIDE_LOGIN_METADATA_SECRET", "")
+
 # Exact trusted reverse-proxy peers and upstream proxy ranges only. Empty
 # means forwarded headers never select the client address. See the edge runbook.
 TRUSTED_PROXY_CIDRS = [
@@ -614,6 +617,10 @@ CELERY_BEAT_SCHEDULE = {
     "expire-direct-prepaid-subscriptions": {
         "task": "apps.controlplane.tasks.expire_direct_billing_periods",
         "schedule": 24 * 60 * 60,
+    },
+    "prune-login-metadata": {
+        "task": "apps.security.tasks.prune_login_metadata",
+        "schedule": 900.0,
     },
     "prune-support-conversations": {
         "task": "apps.support.tasks.prune_support_conversations",

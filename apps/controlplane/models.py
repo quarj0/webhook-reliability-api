@@ -70,6 +70,9 @@ class ControlToken(models.Model):
     revoked_at = models.DateTimeField(null=True, blank=True)
     mfa_verified_at = models.DateTimeField(null=True, blank=True)
     dashboard_without_mfa = models.BooleanField(default=False)
+    login_ip = models.GenericIPAddressField(null=True, blank=True, editable=False)
+    login_device = models.CharField(max_length=64, null=True, blank=True, editable=False)
+    login_metadata_source = models.CharField(max_length=20, null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -78,11 +81,16 @@ class ControlToken(models.Model):
             models.Index(
                 fields=["user", "created_at"], name="ctl_token_user_created_idx"
             ),
+            models.Index(
+                fields=["expires_at"], name="ctl_session_metadata_exp_idx",
+                condition=models.Q(login_metadata_source__isnull=False),
+            ),
         ]
 
     @classmethod
     def issue(
-        cls, *, user, name: str, expires_at, mfa_verified=False, dashboard_without_mfa=False
+        cls, *, user, name: str, expires_at, mfa_verified=False, dashboard_without_mfa=False,
+        login_ip=None, login_device=None, login_metadata_source=None,
     ) -> tuple[ControlToken, str]:
         raw_token, prefix, digest = generate_control_token_material()
         token = cls.objects.create(
@@ -94,6 +102,9 @@ class ControlToken(models.Model):
             expires_at=expires_at,
             mfa_verified_at=timezone.now() if mfa_verified else None,
             dashboard_without_mfa=dashboard_without_mfa,
+            login_ip=login_ip if name == "Dashboard session" else None,
+            login_device=login_device if name == "Dashboard session" else None,
+            login_metadata_source=login_metadata_source if name == "Dashboard session" else None,
         )
         return token, raw_token
 
@@ -115,7 +126,10 @@ class ControlToken(models.Model):
     def revoke(self) -> None:
         self.is_active = False
         self.revoked_at = timezone.now()
-        self.save(update_fields=["is_active", "revoked_at"])
+        self.login_ip = self.login_device = self.login_metadata_source = None
+        self.save(update_fields=[
+            "is_active", "revoked_at", "login_ip", "login_device", "login_metadata_source",
+        ])
 
     def __str__(self) -> str:
         return f"{self.user} / {self.name} ({self.masked_token})"
