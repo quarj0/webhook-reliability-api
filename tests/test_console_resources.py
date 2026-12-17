@@ -248,9 +248,11 @@ class ConsoleResourcesTests(TestCase):
             return handler
 
         for acknowledged in (False, True):
-            with httpx.Client(transport=httpx.MockTransport(response_for(acknowledged))) as client:
-                with patch("apps.events.go_history._client", client):
-                    response = self.client.get(self.path("events/"), {"latest_http_status": "5xx"})
+            with (
+                httpx.Client(transport=httpx.MockTransport(response_for(acknowledged))) as client,
+                patch("apps.events.go_history._client", client),
+            ):
+                response = self.client.get(self.path("events/"), {"latest_http_status": "5xx"})
             self.assertEqual(response.status_code, 200 if acknowledged else 503)
             if acknowledged:
                 self.assertEqual(response.data["count"], 0)

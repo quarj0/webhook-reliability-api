@@ -106,11 +106,13 @@ def _read(project, path, params=None, *, event=False):
             if response.status_code == 400 and params:
                 raise ValidationError("Invalid delivery history filters.")
             response.raise_for_status()
-            if params and (latest_filter := params.get("latest_http_status")):
-                if response.headers.get("X-Hookstride-Latest-HTTP-Status-Filter") != latest_filter:
-                    # Older Go binaries ignore unknown query parameters. Never
-                    # return their unfiltered rows as a successful filter result.
-                    raise GoHistoryUnavailable
+            if (
+                params and (latest_filter := params.get("latest_http_status"))
+                and response.headers.get("X-Hookstride-Latest-HTTP-Status-Filter") != latest_filter
+            ):
+                # Older Go binaries ignore unknown query parameters. Never
+                # return their unfiltered rows as a successful filter result.
+                raise GoHistoryUnavailable
             body = bytearray()
             for chunk in response.iter_bytes():
                 if len(body) + len(chunk) > _max_response_bytes:
