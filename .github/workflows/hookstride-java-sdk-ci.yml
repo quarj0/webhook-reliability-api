@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        java: ["17", "21"]
+        java: ["21", "25"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,3 +39,4 @@ jobs:
           classpath="target/hookstride-java-0.1.0-SNAPSHOT.jar:$(cat target/runtime-classpath)"
           javac --release 17 -encoding UTF-8 -cp "$classpath" -d target consumer/ConsumerSmoke.java
           java -cp "$classpath:target" ConsumerSmoke
+

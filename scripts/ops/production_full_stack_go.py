@@ -111,8 +111,10 @@ class GoIngressLifecycle:
         require(ingress_profile(self.engine, role, new, revision) == shared,
                 "Candidate ingress bridge changed")
         verify_ingress_peer(old, new, image["Id"], revision, role)
-        require(all(item["Id"] in {old["Id"], new["Id"]}
-                    for item in self.engine.containers(role)), "Unexpected third ingress generation")
+        require(
+            all(item["Id"] in {old["Id"], new["Id"]} for item in self.engine.containers(role)),
+            "Unexpected third ingress generation",
+        )
         return old, new, image["Id"], shared
 
     def _healthy(self, obj, role):
