@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { PublicDeliveryDemo } from "@/components/public-delivery-demo";
 import { publicMetadata, siteDescription } from "@/lib/public-metadata";
 import { PricingPlans } from "@/components/pricing-plans";
 import { PublicShell } from "@/components/public-shell";
@@ -60,7 +59,6 @@ export default function HomePage() {
               <h2 id="delivery-flow-heading">From accepted event to signed delivery.</h2>
               <p>Hookstride persists accepted events, processes delivery asynchronously, and records the outcome of each attempt.</p>
               <a className="text-link" href="/how-it-works">Explore the delivery lifecycle →</a>
-              <PublicDeliveryDemo />
             </div>
             <div
               className="delivery-preview"
