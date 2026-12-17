@@ -27,6 +27,40 @@ type DashboardViewProps = { dashboard: Record<string, unknown> };
 
 export function DashboardView({ dashboard }: DashboardViewProps) {
   const {
+    envScopedEvents,
+    selectedEvent,
+    filteredEvents,
+    dlqEvents,
+    replayAccess,
+    autoReplayEnabledCount,
+    filteredSources,
+    totalSourcePages,
+    paginatedSources,
+    sourceProviderCounts,
+    transformedOutputPreview,
+    handlePurchaseFlexCredits,
+    handleSaveProfileName,
+    handleRequestEmailChange,
+    handleVerifyNewEmail,
+    handleRevokeSession,
+    handleConfirmDeleteAccount,
+    handleDispatchTestWebhook,
+    handleReplayEvent,
+    handleBulkReplay,
+    handleSimulateRecovery,
+    canDestination,
+    handleToggleEndpoint,
+    handleUpdateEndpointAutoReplay,
+    handleRotateEndpointSecret,
+    handleCreateDestination,
+    handleCreateProject,
+    handleConfirmDeleteProject,
+    liveSourceBusy,
+    canRenameSource,
+    handleCreateSource,
+    saveResourceEdit,
+    confirmResourceDeletion,
+    handlePopulateScaleSources,
     activeEnvironment,
     setActiveEnvironment,
     activeNav,
@@ -656,6 +690,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Destination inventory and replay policies */}
                 {!showNoProjectEmptyState && activeNav === "destinations" && (
                   <DestinationsSection
+                    triggerToast={triggerToast}
                     currentPlan={currentPlan}
                     endpoints={endpoints}
                     canDestination={canDestination}
@@ -684,6 +719,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Source connection rules and routing preview */}
                 {!showNoProjectEmptyState && activeNav === "routing" && (
                   <RoutingSection
+                    live={live}
                     sources={sources}
                     endpoints={endpoints}
                     connections={connections}
@@ -752,6 +788,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Project inventory and selection */}
                 {activeNav === "projects" && (
                   <ProjectsSection
+                    currentPlan={currentPlan}
                     projects={projects}
                     live={live}
                     canCreateLive={canCreateLive}
@@ -850,6 +887,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
       </div>
 
       <DashboardOverlays
+        activeEnvironment={activeEnvironment}
+        canCreateLive={canCreateLive}
+        canDestination={canDestination}
         selectedEvent={selectedEvent}
         copiedId={copiedId}
         copyToClipboard={copyToClipboard}
@@ -901,6 +941,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         setDeleteAccountConfirmText={setDeleteAccountConfirmText}
         userAccount={userAccount}
         projectToDelete={projectToDelete}
+        setProjectToDelete={setProjectToDelete}
         handleConfirmDeleteProject={handleConfirmDeleteProject}
         deleteConfirmSlug={deleteConfirmSlug}
         setDeleteConfirmSlug={setDeleteConfirmSlug}

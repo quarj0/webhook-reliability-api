@@ -63,10 +63,13 @@ for (const [name, viewport, mobile] of [
       await route.abort();
     });
     await page.goto('/dashboard');
-    await expect(page.locator('.hs-dashboard')).toBeVisible();
+    // The hydration placeholder also has .hs-dashboard; wait for the actual view.
+    await expect(page.getByRole('heading', { name: 'Delivery Overview & Telemetry', exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
     for (const [nav, heading] of screens) {
       await navigate(page, nav, mobile);
       await expect(page.getByRole('heading', { name: heading, exact:true })).toBeVisible();
+      expect(errors, `Runtime errors after opening ${nav}`).toEqual([]);
       await assertCardSpacing(page);
     }
     expect(legacyRequests).toEqual([]);

@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && node scripts/check-dashboard-bindings.mjs",
     "lint": "eslint .",
     "dev:vinext": "vite dev --port 3001",
     "build:vinext": "vite build",

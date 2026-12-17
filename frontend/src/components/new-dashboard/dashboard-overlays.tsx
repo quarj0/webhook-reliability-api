@@ -7,6 +7,7 @@ import { EventInspectorDrawer } from './event-inspector-drawer';
 import { ResourceEditDialog } from './resource-edit-dialog';
 
 export function DashboardOverlays({
+  activeEnvironment, canCreateLive, canDestination,
   selectedEvent, copiedId, copyToClipboard, handleReplayEvent, setSelectedEventId, live,
   memberToRemove, setMemberToRemove, setTeamMembers, resourceEdit, scope, liveSourceBusy,
   setResourceEdit, saveResourceEdit, resourceDelete, setResourceDelete, confirmResourceDeletion,
@@ -19,7 +20,7 @@ export function DashboardOverlays({
   handleCreateProject, projectSaving, setShowCreateProjectModal, newProjectName,
   setNewProjectName, showDeleteAccountModal, handleConfirmDeleteAccount,
   setShowDeleteAccountModal, deleteAccountConfirmText, setDeleteAccountConfirmText,
-  userAccount, projectToDelete, handleConfirmDeleteProject, deleteConfirmSlug,
+  userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug,
   setDeleteConfirmSlug,
 }) {
   return (
