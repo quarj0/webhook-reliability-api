@@ -124,7 +124,7 @@ class Command(BaseCommand):
                 raise CommandError(
                     f"Fleet database preflight failed (SQLSTATE {exc.sqlstate or 'unknown'})."
                 ) from None
-            if options["check"]:
+            if options.get("check", False):
                 self.stdout.write("Fleet target identity, roles and database guards verified.")
                 return
             if production_refresh:
