@@ -1,6 +1,7 @@
 """Start and confirm an account email change from a fresh dashboard session."""
 
 import secrets
+import logging
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -16,17 +17,20 @@ from rest_framework.throttling import ScopedRateThrottle
 from apps.controlplane.account_erasure import digest
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountEmailChange, ControlToken
+from apps.controlplane.serializers import USERNAME_MAX_LENGTH
 from apps.security.mfa import has_mfa
 from apps.security.passwordless import _mail
+from apps.security.login_sessions_api import _active_sessions
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 CODE_LIFETIME = timedelta(minutes=15)
 SESSION_FRESHNESS = timedelta(minutes=20)
 MAX_ATTEMPTS = 5
 
 
 class StartEmailChangeSerializer(serializers.Serializer):
-    email = serializers.EmailField(max_length=254)
+    email = serializers.EmailField(max_length=USERNAME_MAX_LENGTH)
 
 
 class ConfirmEmailChangeSerializer(serializers.Serializer):
@@ -154,6 +158,17 @@ class AccountEmailChangeConfirmView(ControlPlaneAuthenticatedView):
         with transaction.atomic():
             user = User.objects.select_for_update().get(pk=request.user.pk)
             now = timezone.now()
+            if not user.is_active:
+                raise PermissionDenied("This account is no longer active.")
+            if request.auth is None or request.auth.name != "Dashboard session":
+                raise PermissionDenied("A signed-in dashboard session is required.")
+            if not (
+                _active_sessions(user, now)
+                .select_for_update()
+                .filter(pk=request.auth.pk)
+                .exists()
+            ):
+                raise PermissionDenied("This session is no longer active.")
             pending = (
                 AccountEmailChange.objects.select_for_update()
                 .filter(user=user, session=session)
@@ -204,6 +219,11 @@ class AccountEmailChangeConfirmView(ControlPlaneAuthenticatedView):
             if _normalize_email(user.username) == _normalize_email(old_email):
                 user.username = new_email
                 update_fields.append("username")
+            # Rotate the passwordless user's session hash so existing /app/
+            # sessions fail validation on their next request without a table scan.
+            if not user.has_usable_password():
+                user.set_unusable_password()
+                update_fields.append("password")
 
             try:
                 user.save(update_fields=update_fields)
@@ -214,8 +234,25 @@ class AccountEmailChangeConfirmView(ControlPlaneAuthenticatedView):
                 )
 
             pending.delete()
-            ControlToken.objects.filter(
-                user=user, is_active=True, revoked_at__isnull=True
-            ).exclude(pk=session.pk).update(is_active=False, revoked_at=now)
-            transaction.on_commit(lambda: _notify_previous_email(old_email, new_email))
+            _active_sessions(user, now).exclude(pk=request.auth.pk).update(
+                is_active=False, revoked_at=now
+            )
+
+            def _notify_old_email():
+                try:
+                    _mail(
+                        old_email,
+                        "Your Hookstride email address was changed",
+                        (
+                            f"Your account email was updated to {new_email}. "
+                            "All other dashboard sessions have been signed out."
+                        ),
+                    )
+                except Exception:
+                    logger.exception(
+                        "Failed to send post-commit email-change notice for user=%s",
+                        user.pk,
+                    )
+
+            transaction.on_commit(_notify_old_email)
             return Response({"email": new_email}, status=status.HTTP_200_OK)

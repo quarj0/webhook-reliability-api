@@ -1,13 +1,14 @@
 package main
 
 import (
+	"strings"
 	"sync"
 	"time"
 )
 
 const (
 	defaultMaxPollBatchBytes    = 512 * 1024 // 512 KiB conservative batch cap
-	pollEventEnvelopeOverhead   = 256        // estimated JSON metadata bytes per event
+	pollEventEnvelopeOverhead   = 256        // fixed metadata and response framing, excluding event type
 	defaultEmptyPollRateLimit   = 60         // empty polls per window per consumer
 	defaultEmptyPollRateWindow  = time.Minute
 	defaultPollingLimiterMaxKey = 16384
@@ -21,7 +22,9 @@ func trimPollingBatchByBytes(events []pollingEvent, maxBytes int) []pollingEvent
 	}
 	total := 0
 	for i, ev := range events {
-		size := len(ev.Payload) + pollEventEnvelopeOverhead
+		// Printable ASCII event types need one extra byte per quote or backslash.
+		size := len(ev.Payload) + pollEventEnvelopeOverhead + 2 + len(ev.Type) +
+			strings.Count(ev.Type, `"`) + strings.Count(ev.Type, `\`)
 		if i > 0 && total+size > maxBytes {
 			return events[:i]
 		}

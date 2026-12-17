@@ -1,13 +1,13 @@
 package main
 
 import (
-	"encoding/json"
-	"testing"
-	"time"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"testing"
+	"time"
 )
 
 func TestTrimPollingBatchByBytes(t *testing.T) {
@@ -116,5 +116,54 @@ func TestPollingRoutesEmptyPollRateLimit(t *testing.T) {
 		if out.Code != http.StatusOK {
 			t.Fatalf("non-empty poll %d expected 200, got %d", i+1, out.Code)
 		}
+	}
+}
+
+func TestPollingResponseDoesNotEscapeHTML(t *testing.T) {
+	token, err := generatePollingToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		proj = "11111111-1111-4111-8111-111111111111"
+		dest = "22222222-2222-4222-8222-222222222222"
+		cons = "33333333-3333-4333-8333-333333333333"
+	)
+	raw := `{"html":"<script>a&b>c</script>"}`
+	handler := pollingRoutesWithLimiter(
+		stubPollingStore{events: []pollingEvent{{Position: 1, ID: "evt_1", Payload: json.RawMessage(raw)}}},
+		newPollingRateLimiter(10, time.Minute, 16),
+	)
+	req := httptest.NewRequest(http.MethodPost, "/api/v2/polling/"+proj+"/"+dest+"/"+cons+"/poll/", strings.NewReader(`{"limit":1}`))
+	req.Header.Set("Authorization", "Bearer "+token.Token)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `<script>a&b>c</script>`) {
+		t.Fatalf("expected unescaped HTML chars on wire, got %s", rec.Body.String())
+	}
+}
+
+func TestPollingEncodedTypeBudget(t *testing.T) {
+	event := pollingEvent{
+		Position: 1, ID: "11111111-1111-4111-8111-111111111111",
+		Type:    strings.Repeat(`"\`, 80),
+		Payload: json.RawMessage(`{"pad":"` + strings.Repeat("x", 261860) + `"}`),
+	}
+	pair := []pollingEvent{event, event}
+	wireSize := func(events []pollingEvent) int {
+		rec := httptest.NewRecorder()
+		writeJSONNoEscape(rec, http.StatusOK, map[string]any{"events": events})
+		return rec.Body.Len()
+	}
+	if wireSize(pair) <= defaultMaxPollBatchBytes {
+		t.Fatal("fixture must exceed the wire budget")
+	}
+	batch := trimPollingBatchByBytes(pair, defaultMaxPollBatchBytes)
+	if len(batch) != 1 || wireSize(batch) > defaultMaxPollBatchBytes {
+		t.Fatal("expected one event within the wire budget")
 	}
 }

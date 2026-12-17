@@ -184,8 +184,12 @@ func (s postgresStore) revokePollingCredential(ctx context.Context, projectID, d
 	return revoked, nil
 }
 
-// rotatePollingCredential issues the replacement credential before monotonically
-// revoking oldDigest inside one transaction so a failure cannot lock out the consumer.
+var errPollingCredentialUnavailable = errors.New("previous polling credential is not active")
+
+// rotatePollingCredential locks and verifies the previous credential BEFORE
+// issuing the replacement so:
+//  1. lock order matches authorize_polling_consumer (credential -> stream -> consumer), preventing deadlocks;
+//  2. unknown, cross-consumer, expired, or already-revoked digests fail closed without minting new credentials.
 func (s postgresStore) rotatePollingCredential(ctx context.Context, params issuePollingCredentialParams, oldDigest [32]byte) (rotatedPollingCredential, error) {
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
@@ -193,18 +197,47 @@ func (s postgresStore) rotatePollingCredential(ctx context.Context, params issue
 	}
 	defer tx.Rollback(ctx)
 
+	var locked bool
+	err = tx.QueryRow(ctx, `
+		SELECT true
+		FROM hookstride_data.polling_credentials
+		WHERE digest = $1
+		  AND project_id = $2::uuid
+		  AND destination_id = $3::uuid
+		  AND consumer_id = $4::uuid
+		  AND revoked_at IS NULL
+		  AND expires_at > clock_timestamp()
+		FOR UPDATE
+	`, oldDigest[:], params.ProjectID, params.DestinationID, params.ConsumerID).Scan(&locked)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return rotatedPollingCredential{}, errPollingCredentialUnavailable
+		}
+		return rotatedPollingCredential{}, err
+	}
+
 	issued, err := issuePollingCredentialTx(ctx, tx, params, time.Now().UTC())
 	if err != nil {
 		return rotatedPollingCredential{}, err
 	}
-	var revoked bool
-	if err := tx.QueryRow(ctx, `
-		SELECT hookstride_data.revoke_polling_credential($1::uuid, $2::uuid, $3::uuid, $4)
-	`, params.ProjectID, params.DestinationID, params.ConsumerID, oldDigest[:]).Scan(&revoked); err != nil {
+
+	// Issuance may wait on stream and consumer locks. Recheck the locked
+	// predecessor against database time now. A failed update rolls back issuance.
+	result, err := tx.Exec(ctx, `
+		UPDATE hookstride_data.polling_credentials
+		SET revoked_at = clock_timestamp()
+		WHERE digest = $1 AND project_id = $2::uuid
+		  AND destination_id = $3::uuid AND consumer_id = $4::uuid
+		  AND revoked_at IS NULL AND expires_at > clock_timestamp()
+	`, oldDigest[:], params.ProjectID, params.DestinationID, params.ConsumerID)
+	if err != nil {
 		return rotatedPollingCredential{}, err
+	}
+	if result.RowsAffected() != 1 {
+		return rotatedPollingCredential{}, errPollingCredentialUnavailable
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return rotatedPollingCredential{}, err
 	}
-	return rotatedPollingCredential{Issued: issued, RevokedPrevious: revoked}, nil
+	return rotatedPollingCredential{Issued: issued, RevokedPrevious: true}, nil
 }

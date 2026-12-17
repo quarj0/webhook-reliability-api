@@ -18,6 +18,24 @@ func TestPollingManagementStoreEndToEnd(t *testing.T) {
 	if _, err := pool.Exec(ctx, "ALTER TABLE hookstride_data.destinations DROP CONSTRAINT go_destination_http_transport_only"); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		steps := []string{
+			"DELETE FROM hookstride_data.polling_credentials WHERE project_id=$1::uuid",
+			"DELETE FROM hookstride_data.polling_items WHERE project_id=$1::uuid",
+			"DELETE FROM hookstride_data.polling_consumers WHERE project_id=$1::uuid",
+			"DELETE FROM hookstride_data.polling_streams WHERE project_id=$1::uuid",
+			"DELETE FROM hookstride_data.events WHERE project_id=$1::uuid AND destination_id IN (SELECT id FROM hookstride_data.destinations WHERE project_id=$1::uuid AND transport='polling')",
+			"DELETE FROM hookstride_data.destinations WHERE project_id=$1::uuid AND transport='polling'",
+		}
+		for _, stmt := range steps {
+			if _, err := pool.Exec(ctx, stmt, tenant.project); err != nil {
+				t.Errorf("cleanup %q failed: %v", stmt, err)
+			}
+		}
+		if _, err := pool.Exec(ctx, "ALTER TABLE hookstride_data.destinations ADD CONSTRAINT go_destination_http_transport_only CHECK (transport = 'http')"); err != nil {
+			t.Errorf("restore go_destination_http_transport_only failed: %v", err)
+		}
+	})
 	var destination string
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO hookstride_data.destinations(project_id,id,transport)
@@ -104,6 +122,18 @@ func TestPollingManagementStoreEndToEnd(t *testing.T) {
 		t.Fatalf("rotatePollingCredential revoked=%v err=%v", rotated.RevokedPrevious, err)
 	}
 
+	// Repeated rotation with the already-revoked digest must fail without minting another key.
+	if _, err := store.rotatePollingCredential(ctx, issuePollingCredentialParams{
+		ProjectID:     tenant.project,
+		DestinationID: destination,
+		ConsumerID:    consumerA,
+		AllowRead:     true,
+		AllowAck:      true,
+		ExpiresAt:     exp.Add(2 * time.Hour),
+	}, issued.Digest); !errors.Is(err, errPollingCredentialUnavailable) {
+		t.Fatalf("expected errPollingCredentialUnavailable on repeated rotation, got %v", err)
+	}
+
 	if _, err := store.poll(ctx, issued.Digest, targetA, 10); !errors.As(err, &pgErr) || pgErr.Code != "HSP03" {
 		t.Fatalf("expected HSP03 for rotated-out credential, got %v", err)
 	}
@@ -111,5 +141,56 @@ func TestPollingManagementStoreEndToEnd(t *testing.T) {
 	acked, err := store.acknowledgePoll(ctx, rotated.Issued.Digest, targetA, 1)
 	if err != nil || acked != 1 {
 		t.Fatalf("acknowledgePoll with rotated credential acked=%d err=%v", acked, err)
+	}
+
+	// Hold the stream until the locked predecessor expires during issuance.
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback(ctx)
+	if _, err := blocker.Exec(ctx, `SELECT 1 FROM hookstride_data.polling_streams
+		WHERE project_id=$1 AND destination_id=$2 FOR UPDATE`, tenant.project, destination); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.polling_credentials
+		SET expires_at=clock_timestamp()+interval '2 seconds' WHERE digest=$1`, rotated.Issued.Digest[:]); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := store.rotatePollingCredential(ctx, issuePollingCredentialParams{
+			ProjectID: tenant.project, DestinationID: destination, ConsumerID: consumerA,
+			AllowRead: true, AllowAck: true, ExpiresAt: exp.Add(2 * time.Hour),
+		}, rotated.Issued.Digest)
+		done <- err
+	}()
+	for {
+		var blocked, expired bool
+		if err := blocker.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+		), expires_at <= clock_timestamp() FROM hookstride_data.polling_credentials WHERE digest=$1`,
+			rotated.Issued.Digest[:]).Scan(&blocked, &expired); err != nil {
+			t.Fatal(err)
+		}
+		if expired {
+			if !blocked {
+				t.Fatal("rotation did not wait for the stream lock")
+			}
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := blocker.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, errPollingCredentialUnavailable) {
+		t.Fatalf("rotation after expiry: %v", err)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM hookstride_data.polling_credentials
+		WHERE project_id=$1 AND destination_id=$2 AND consumer_id=$3 AND revoked_at IS NULL`,
+		tenant.project, destination, consumerA).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected only the expired predecessor, count=%d err=%v", count, err)
 	}
 }

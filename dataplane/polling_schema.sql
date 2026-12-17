@@ -420,3 +420,87 @@ REVOKE ALL ON FUNCTION hookstride_data.lock_polling_management_stream(uuid, uuid
 REVOKE ALL ON FUNCTION hookstride_data.create_polling_consumer(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.issue_polling_credential(uuid, uuid, uuid, bytea, boolean, boolean, timestamptz) FROM PUBLIC;
 REVOKE ALL ON FUNCTION hookstride_data.revoke_polling_credential(uuid, uuid, uuid, bytea) FROM PUBLIC;
+
+-- Bounded polling read: stops at max_bytes inside PostgreSQL using true
+-- uncompressed JSON byte length so delivered_position always matches the
+-- exact last event returned in the response. Always returns at least 1 item.
+CREATE OR REPLACE FUNCTION hookstride_data.read_polling_batch_bounded(
+    target_project uuid, target_destination uuid, target_consumer uuid,
+    batch_limit integer, max_bytes integer
+) RETURNS TABLE(item_position bigint, item_event_id uuid, item_payload jsonb)
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+DECLARE
+    floor_position bigint;
+    acknowledged bigint;
+BEGIN
+    IF batch_limit IS NULL OR batch_limit < 1 OR batch_limit > 100 THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid polling batch size';
+    END IF;
+    IF max_bytes IS NULL OR max_bytes < 1024 OR max_bytes > 4194304 THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid polling batch byte limit';
+    END IF;
+    -- Consistent stream -> consumer lock order also coordinates retention.
+    SELECT retained_from INTO floor_position FROM hookstride_data.polling_streams
+    WHERE project_id = target_project AND destination_id = target_destination
+    FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling stream unavailable';
+    END IF;
+    SELECT acknowledged_position INTO acknowledged FROM hookstride_data.polling_consumers
+    WHERE project_id = target_project AND destination_id = target_destination
+        AND id = target_consumer
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'polling consumer unavailable';
+    END IF;
+    IF acknowledged < floor_position - 1 THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSP01', MESSAGE = 'polling retention gap';
+    END IF;
+    RETURN QUERY
+    WITH candidates AS (
+        SELECT i.position, i.event_id, e.payload,
+            row_number() OVER (ORDER BY i.position) AS rn,
+            -- Count escaped quotes and backslashes in the printable ASCII type.
+            -- 256 covers UUID, timestamp, position, keys, delimiters and wrapper.
+            sum(pg_catalog.octet_length(e.payload::text)::bigint
+                + pg_catalog.octet_length(pg_catalog.to_json(e.event_type)::text) + 256)
+                OVER (ORDER BY i.position) AS running_bytes
+        FROM hookstride_data.polling_items i
+        JOIN hookstride_data.events e ON e.id = i.event_id
+            AND e.project_id = i.project_id AND e.destination_id = i.destination_id
+        WHERE i.project_id = target_project AND i.destination_id = target_destination
+            AND i.position > acknowledged
+        ORDER BY i.position
+        LIMIT batch_limit
+    ), batch AS MATERIALIZED (
+        SELECT c.position, c.event_id, c.payload
+        FROM candidates c
+        WHERE c.rn = 1 OR c.running_bytes <= max_bytes
+    ), advanced AS (
+        UPDATE hookstride_data.polling_consumers pc
+        SET delivered_position = GREATEST(pc.delivered_position,
+            COALESCE((SELECT max(b.position) FROM batch b), pc.delivered_position))
+        WHERE pc.project_id = target_project AND pc.destination_id = target_destination
+            AND pc.id = target_consumer
+        RETURNING pc.id
+    )
+    SELECT b.position, b.event_id, b.payload FROM batch b CROSS JOIN advanced
+    ORDER BY b.position;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION hookstride_data.poll_with_credential_bounded(
+    key_digest bytea, target_project uuid, target_destination uuid,
+    target_consumer uuid, batch_limit integer, max_bytes integer
+) RETURNS TABLE(item_position bigint, item_event_id uuid, item_payload jsonb)
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
+BEGIN
+    PERFORM hookstride_data.authorize_polling_consumer(
+        key_digest, target_project, target_destination, target_consumer, 'read');
+    RETURN QUERY SELECT * FROM hookstride_data.read_polling_batch_bounded(
+        target_project, target_destination, target_consumer, batch_limit, max_bytes);
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION hookstride_data.read_polling_batch_bounded(uuid, uuid, uuid, integer, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.poll_with_credential_bounded(bytea, uuid, uuid, uuid, integer, integer) FROM PUBLIC;

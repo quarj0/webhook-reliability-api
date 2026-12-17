@@ -62,11 +62,11 @@ func (s postgresStore) poll(ctx context.Context, digest [32]byte, target polling
 	defer tx.Rollback(ctx)
 	rows, err := tx.Query(ctx, `
 		SELECT b.item_position,b.item_event_id::text,e.event_type,b.item_payload,e.created_at
-		FROM hookstride_data.poll_with_credential($1,$2::uuid,$3::uuid,$4::uuid,$5) b
+		FROM hookstride_data.poll_with_credential_bounded($1,$2::uuid,$3::uuid,$4::uuid,$5,$6) b
 		JOIN hookstride_data.events e ON e.id=b.item_event_id
 		  AND e.project_id=$2::uuid AND e.destination_id=$3::uuid
 		ORDER BY b.item_position
-	`, digest[:], target.project, target.destination, target.consumer, limit)
+	`, digest[:], target.project, target.destination, target.consumer, limit, defaultMaxPollBatchBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -137,6 +137,15 @@ func parsePollingBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return decoder.Decode(&extra) == io.EOF
 }
 
+func writeJSONNoEscape(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(body)
+}
+
 func pollingRoutes(store pollingStore) http.Handler {
 	return pollingRoutesWithLimiter(
 		store,
@@ -198,7 +207,7 @@ func pollingRoutesWithLimiter(store pollingStore, emptyLimiter *pollingRateLimit
 				return
 			}
 			if len(events) == 0 && emptyLimiter != nil {
-				scopeKey := target.project + ":" + target.destination + ":" + target.consumer
+				scopeKey := strings.ToLower(target.project) + ":" + strings.ToLower(target.destination) + ":" + strings.ToLower(target.consumer)
 				if allowed, retryAfter := emptyLimiter.allow(scopeKey, time.Now().UTC()); !allowed {
 					secs := int(retryAfter.Seconds())
 					if secs < 1 {
@@ -215,7 +224,7 @@ func pollingRoutesWithLimiter(store pollingStore, emptyLimiter *pollingRateLimit
 			if events == nil {
 				events = []pollingEvent{}
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"events": events})
+			writeJSONNoEscape(w, http.StatusOK, map[string]any{"events": events})
 		}
 	}
 	slots := make(chan struct{}, 4)
