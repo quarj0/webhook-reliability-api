@@ -71,6 +71,30 @@ class CloneTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_peer(self.old, self.new, IMAGE, REV)
 
+    def test_runtime_peer_moves_private_origins_only_and_verifies_exact_parity(self):
+        old_revision = "a" * 40
+        self.old["Config"]["Labels"]["org.opencontainers.image.revision"] = old_revision
+        self.old["Config"]["Env"] += [
+            "HOOKSTRIDE_GO_DASHBOARD_ORIGIN=http://hookstride-prod-managed-go-api-aaaaaaa:8088",
+            "HOOKSTRIDE_GO_EVENT_API_ORIGIN=https://api.hookstride.com",
+        ]
+        request = clone_request(self.old, IMAGE, REV, previous_revision=old_revision)
+        self.assertIn(
+            "HOOKSTRIDE_GO_DASHBOARD_ORIGIN=http://hookstride-prod-managed-go-api-ddddddd:8088",
+            request["Env"],
+        )
+        self.assertIn("HOOKSTRIDE_GO_EVENT_API_ORIGIN=https://api.hookstride.com", request["Env"])
+        self.new["Config"]["Env"] = list(request["Env"])
+        self.new["Config"]["Labels"] = request["Labels"]
+        verify_peer(self.old, self.new, IMAGE, REV, previous_revision=old_revision)
+        with self.assertRaises(ValueError):
+            verify_peer(self.old, self.new, IMAGE, REV)
+        self.new["Config"]["Env"] = list(self.old["Config"]["Env"])
+        with self.assertRaises(ValueError):
+            verify_peer(self.old, self.new, IMAGE, REV, previous_revision=old_revision)
+        with self.assertRaises(ValueError):
+            clone_request(self.old, IMAGE, REV, previous_revision="b" * 40)
+
     def test_rejects_unsupported_primary_network(self):
         self.old["HostConfig"]["NetworkMode"] = "host"
         with self.assertRaises(ValueError):

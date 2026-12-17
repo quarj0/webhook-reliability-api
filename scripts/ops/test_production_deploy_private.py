@@ -51,8 +51,8 @@ class PrivateRuntimeTests(unittest.TestCase):
     def test_generation_origins_are_exact_and_preserve_credentials(self):
         values = {
             "HOOKSTRIDE_GO_DASHBOARD_ORIGIN": "http://hookstride-prod-managed-go-api-aaaaaaa:8088",
-            "HOOKSTRIDE_GO_EVENT_API_ORIGIN": "http://hookstride-prod-managed-go-api-aaaaaaa:8088",
-            "HOOKSTRIDE_GO_INBOUND_ORIGIN": "http://hookstride-prod-managed-go-api-aaaaaaa:8088",
+            "HOOKSTRIDE_GO_EVENT_API_ORIGIN": "https://api.hookstride.com",
+            "HOOKSTRIDE_GO_INBOUND_ORIGIN": "https://api.hookstride.com/go",
             "HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN":
                 "http://hookstride-prod-managed-go-destination-probe-aaaaaaa:8088",
             "DATABASE_URL": "private fixture",
@@ -61,14 +61,46 @@ class PrivateRuntimeTests(unittest.TestCase):
         self.assertEqual(result["DATABASE_URL"], values["DATABASE_URL"])
         self.assertEqual(result["HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN"],
                          "http://hookstride-prod-managed-go-destination-probe-bbbbbbb:8088")
-        self.assertEqual(result["HOOKSTRIDE_GO_EVENT_API_ORIGIN"],
-                         "http://hookstride-prod-managed-go-api-bbbbbbb:8088")
+        self.assertEqual(result["HOOKSTRIDE_GO_EVENT_API_ORIGIN"], "https://api.hookstride.com")
+        self.assertEqual(result["HOOKSTRIDE_GO_INBOUND_ORIGIN"], "https://api.hookstride.com/go")
         for unexpected in ("", "https://example.invalid", "http://shared-go:8088"):
-            with self.assertRaisesRegex(ValueError, "commissioned generation"):
+            with self.assertRaisesRegex(ValueError, "production HTTPS edge"):
                 generation_environment(
                     {**values, "HOOKSTRIDE_GO_EVENT_API_ORIGIN": unexpected},
                     "a" * 40, "b" * 40,
                 )
+            with self.assertRaisesRegex(ValueError, "commissioned generation"):
+                generation_environment(
+                    {**values, "HOOKSTRIDE_GO_DASHBOARD_ORIGIN": unexpected},
+                    "a" * 40, "b" * 40,
+                )
+
+    def test_background_keeps_unconfigured_origins_unconfigured(self):
+        values = {"DATABASE_URL": "fixture", "HOOKSTRIDE_GO_DASHBOARD_ORIGIN": ""}
+        self.assertEqual(
+            generation_environment(values, "a" * 40, "b" * 40, background=True), values,
+        )
+        with self.assertRaises(ValueError):
+            generation_environment(values, "a" * 40, "b" * 40)
+
+    def test_runtime_compatibility_refuses_stale_candidate_origin(self):
+        old = {
+            "HOOKSTRIDE_GO_DASHBOARD_ORIGIN": "http://hookstride-prod-managed-go-api-aaaaaaa:8088",
+            "HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN":
+                "http://hookstride-prod-managed-go-destination-probe-aaaaaaa:8088",
+            "HOOKSTRIDE_GO_EVENT_API_ORIGIN": "https://api.hookstride.com",
+        }
+        with (
+            patch("production_deploy_private._active_revision", side_effect=["a" * 40, "b" * 40]),
+            patch("production_deploy_private._inspect"),
+            patch("production_deploy_private._profile", side_effect=[(old, "ca"), (old, "ca")]),
+            patch("production_deploy_private._docker") as docker,
+        ):
+            self.assertFalse(compatible(
+                {"slot": "old", "revision": "a" * 40}, {"revision": "b" * 40}, "new",
+                private_network="private",
+            ))
+        docker.assert_not_called()
 
     @patch("production_deploy_private._docker")
     @patch("production_deploy_private._ready")

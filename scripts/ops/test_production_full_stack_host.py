@@ -82,6 +82,21 @@ class RuntimeAdapterTests(unittest.TestCase):
         self.host.retire_previous_ingress(self.plan)
         self.host.ingress.retire_previous_ingress.assert_called_once_with(self.plan)
 
+    def test_django_background_bridge_is_bound_to_exact_generation(self):
+        self.plan.update(old_revision="a" * 40, revision="b" * 40)
+        self.host.private_network = "private"
+        self.host.engine = Mock()
+        old = {
+            "Id": "old-django",
+            "Config": {"Labels": {"org.opencontainers.image.revision": "a" * 40}, "Env": []},
+            "NetworkSettings": {"Networks": {}},
+        }
+        self.assertEqual(self.host._background_bridge("worker", old), set())
+        with self.assertRaises(ValueError):
+            self.host._background_bridge("worker", {**old, "Id": "third"})
+        with self.assertRaises(ValueError):
+            self.host._background_bridge("worker", {**old, "Id": "new-django"})
+
     def test_runtime_adapter_refuses_unknown_plan_and_identity(self):
         with self.assertRaisesRegex(ValueError, "plan changed"):
             self.host.start_candidate_ingress({})

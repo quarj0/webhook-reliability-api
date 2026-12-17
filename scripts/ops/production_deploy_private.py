@@ -161,18 +161,31 @@ def _host_settings(profile):
 
 GO_ORIGINS = {
     "HOOKSTRIDE_GO_DASHBOARD_ORIGIN": "go-api",
-    "HOOKSTRIDE_GO_EVENT_API_ORIGIN": "go-api",
-    "HOOKSTRIDE_GO_INBOUND_ORIGIN": "go-api",
     "HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN": "go-destination-probe",
 }
 
 
-def generation_environment(values, old_revision, revision):
+PUBLIC_GO_ORIGINS = ("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "HOOKSTRIDE_GO_INBOUND_ORIGIN")
+PUBLIC_API = "https://api.hookstride.com"
+
+
+def generation_environment(values, old_revision, revision, *, background=False):
     """Change only the exact commissioned private Go origins."""
     if not SHA.fullmatch(old_revision) or not SHA.fullmatch(revision):
         raise ValueError("Exact Go generation required")
     result = dict(values)
+    for key in PUBLIC_GO_ORIGINS:
+        value = result.get(key, "")
+        permitted = {PUBLIC_API, PUBLIC_API + "/"}
+        if key == "HOOKSTRIDE_GO_INBOUND_ORIGIN":
+            permitted |= {"", PUBLIC_API + "/go", PUBLIC_API + "/go/"}
+        if background and not value:
+            continue
+        if value not in permitted:
+            raise ValueError("Public Go origin must remain on the production HTTPS edge")
     for key, role in GO_ORIGINS.items():
+        if background and not result.get(key):
+            continue
         old = f"http://hookstride-prod-managed-{role}-{old_revision[:7]}:8088"
         if result.get(key) != old:
             raise ValueError("Go origin does not match commissioned generation")
@@ -281,6 +294,13 @@ def compatible(active, candidate, slot, *, private_network=None):
         or _active_revision(slot, **network_args) != candidate["revision"]
     ):
         return False
+    if private_network is not None:
+        old_env, old_ca = _profile(_inspect("container", active["slot"]), **network_args)
+        new_env, new_ca = _profile(_inspect("container", slot), **network_args)
+        if (old_ca != new_ca or generation_environment(
+            old_env, active["revision"], candidate["revision"],
+        ) != new_env):
+            return False
     for name in (active["slot"], slot):
         if private_network is None:
             _ready(name)

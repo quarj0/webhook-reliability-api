@@ -16,7 +16,6 @@ from discover_production_candidate import discover_runtime_release, main_revisio
 from production_deploy_host import ProductionHost, discover_release
 from production_deploy_orchestration import HOST_CONTROL, _revision_tree, changed_paths, run_once
 from production_deploy_private import (
-    GO_ORIGINS,
     _docker,
     compatible,
     expand_candidate_schema,
@@ -34,7 +33,7 @@ from production_full_stack_go import (
     private_bridge,
     worker_profile,
 )
-from production_full_stack_preflight import PROJECT, build_plan
+from production_full_stack_preflight import PROJECT, build_plan, runtime_background_bridge
 from production_full_stack_transaction import (
     INGRESS_ROLES,
     ROLES,
@@ -246,20 +245,26 @@ class FullStackHost:
             require(all(obj["Config"]["Labels"].get("com.docker.compose.project") == PROJECT
                         and obj["Config"]["Labels"].get("com.docker.compose.service") == role
                         for obj in (old, new)), "Service labels changed")
-            verify_peer(old, new, image["Id"], self.revision)
+            self._verify_background_peer(plan, old, new, image["Id"])
             allowed = {old["Id"], new["Id"]}
             require(all(item["Id"] in allowed for item in self.engine.containers(role)),
                     "Unexpected third consumer")
 
-    def _preflight(self, candidate, slot):
+    def _verify_background_peer(self, plan, old, new, image_id):
+        verify_peer(old, new, image_id, self.revision)
+
+    def _preflight(self, candidate, slot, *, private_network=None, old_revision=None):
         services = {role: self.engine.inspect(_exact_service(role))
                     for role in (*ROLES, GATEWAY)}
         names = {name for obj in services.values()
                  for name in obj["NetworkSettings"]["Networks"]}
+        if private_network is not None:
+            names.add(private_network)
         networks = {name: self.engine.network(name) for name in names}
         api = self.engine.inspect(slot)
         image = self.engine.image(candidate["image"])
-        build_plan(candidate, api, image, services, networks)
+        build_plan(candidate, api, image, services, networks,
+                   private_network=private_network, old_revision=old_revision)
         worker = services["worker"]
         endpoint = worker["NetworkSettings"]["Networks"][PROJECT + "_egress"]
         require((endpoint.get("IPAMConfig") or {}).get("IPv4Address") == "10.240.242.2",
@@ -327,14 +332,18 @@ class FullStackHost:
     def ensure_stopped(self, role, identity):
         self.engine.stop(role, identity)
 
+    def _background_bridge(self, role, obj):
+        return set()
+
     def _healthy(self, role, identity):
         obj = self.engine.inspect(identity)
         if (obj["State"]["Running"] is not True or _exact_service(role) != identity
                 or not self.engine.term_ready(identity)):
             return False
+        extra = self._background_bridge(role, obj)
         if role == "worker":
             networks = obj["NetworkSettings"]["Networks"]
-            expected = {PROJECT + "_backend", PROJECT + "_egress"}
+            expected = {PROJECT + "_backend", PROJECT + "_egress"} | extra
             if (set(networks) != expected or networks[PROJECT + "_egress"]["IPAddress"]
                     != "10.240.242.2" or not all(
                         self.engine.network(name)["Internal"] is True for name in expected)):
@@ -425,6 +434,23 @@ class RuntimeFullStackHost(FullStackHost):
             "status": "verified", **_candidate_record(plan), "images": plan["images"],
         }
 
+    def _verify_background_peer(self, plan, old, new, image_id):
+        self._bound(plan)
+        verify_peer(old, new, image_id, self.revision, previous_revision=plan["old_revision"])
+        for obj in (old, new):
+            self._background_bridge(obj["Config"]["Labels"]["com.docker.compose.service"], obj)
+
+    def _background_bridge(self, role, obj):
+        require(role in ROLES, "Unknown Django background role")
+        identity = obj["Id"]
+        require(identity in (self.plan["old"][role], self.plan["new"][role]),
+                "Unknown Django background generation")
+        revision = (self.plan["old_revision"] if identity == self.plan["old"][role]
+                    else self.plan["revision"])
+        return runtime_background_bridge(
+            role, obj, self.private_network, revision, self.engine.network(self.private_network),
+        )
+
     def verify_retained(self, plan):
         self._bound(plan)
         return self._gateway(plan) and self.retained.verify_retained(plan)
@@ -481,9 +507,15 @@ class RuntimeFullStackHost(FullStackHost):
         if not compatible(_old_active(plan), _candidate_record(plan), plan["new_slot"],
                           private_network=self.private_network):
             return False
+        services, _ = self._preflight(
+            _candidate_record(plan), plan["new_slot"], private_network=self.private_network,
+            old_revision=plan["old_revision"],
+        )
         self._pairs(plan)
         return (
-            self.verify_retained(plan)
+            all(services[role]["Id"] == plan["old"][role] for role in ROLES)
+            and services[GATEWAY]["Id"] == plan["gateway"]
+            and self.verify_retained(plan)
             and self.verify_previous_ingress(plan)
             and self.worker.verify_worker(plan, "old")
             and self._services_healthy(plan, "old")
@@ -666,14 +698,9 @@ def prepare_runtime(host, active, candidate, migrations):
     stage_private(active, candidate, slot, private_network=private, before_ready=before_ready)
     require(compatible(active, candidate, slot, private_network=private),
             "Runtime schema parity failed")
-    services, django_image = base._preflight(candidate, slot)
-    # The existing singleton clone preserves its complete environment. Refuse
-    # stale generation-specific origins rather than silently retaining a dead
-    # endpoint in a scheduler or control-plane worker.
-    for role in ROLES:
-        require(not any(entry.partition("=")[0] in GO_ORIGINS and entry.partition("=")[2]
-                        for entry in services[role]["Config"]["Env"]),
-                "Django background Go origins require generation-aware peer preparation")
+    services, django_image = base._preflight(
+        candidate, slot, private_network=private, old_revision=active["revision"],
+    )
     plan = {
         **candidate, "schema_version": 2,
         "old_revision": active["revision"], "old_slot": active["slot"], "new_slot": slot,
@@ -695,6 +722,7 @@ def prepare_runtime(host, active, candidate, migrations):
     for role in ROLES:
         plan["new"][role] = base.engine.create_peer(
             role, services[role], candidate["image"], django_image["Id"], revision,
+            previous_revision=active["revision"],
         )
     validate(plan)
     adapter = RuntimeFullStackHost(

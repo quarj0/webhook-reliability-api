@@ -68,6 +68,57 @@ class PreflightTests(unittest.TestCase):
     def plan(self):
         return build_plan(self.receipt, self.api, self.image, self.services, self.networks)
 
+    def runtime_fixture(self):
+        private = "commissioned-go-private"
+        old_revision = "e" * 40
+        self.networks[private] = {
+            "Name": private, "Driver": "bridge", "Internal": True, "EnableIPv6": False,
+        }
+        self.api["NetworkSettings"]["Networks"][private] = {}
+        self.api["Config"]["Env"] += [
+            "HOOKSTRIDE_GO_DASHBOARD_ORIGIN=http://hookstride-prod-managed-go-api-aaaaaaa:8088",
+            "HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN="
+            "http://hookstride-prod-managed-go-destination-probe-aaaaaaa:8088",
+            "HOOKSTRIDE_GO_EVENT_API_ORIGIN=https://api.hookstride.com",
+        ]
+        for role in ("worker", "beat", "delivery-recovery"):
+            self.services[role]["Config"]["Labels"]["org.opencontainers.image.revision"] = (
+                old_revision
+            )
+        worker = self.services["worker"]
+        worker["Config"]["Env"] += [
+            "HOOKSTRIDE_GO_DASHBOARD_ORIGIN=http://hookstride-prod-managed-go-api-eeeeeee:8088",
+            "HOOKSTRIDE_GO_EVENT_API_ORIGIN=https://api.hookstride.com",
+        ]
+        worker["NetworkSettings"]["Networks"][private] = {}
+        return private, old_revision
+
+    def test_runtime_preflight_preserves_worker_isolation_and_configured_private_access(self):
+        private, old_revision = self.runtime_fixture()
+        result = build_plan(self.receipt, self.api, self.image, self.services, self.networks,
+                            private_network=private, old_revision=old_revision)
+        self.assertEqual(set(result["services"]["worker"]["networks"]),
+                         {EGRESS, BACKEND, private})
+        self.assertNotIn(private, result["services"]["beat"]["networks"])
+        self.networks[private]["Internal"] = False
+        with self.assertRaises(ValueError):
+            build_plan(self.receipt, self.api, self.image, self.services, self.networks,
+                       private_network=private, old_revision=old_revision)
+
+    def test_runtime_preflight_refuses_uncommissioned_private_connectivity(self):
+        private, old_revision = self.runtime_fixture()
+        del self.services["worker"]["NetworkSettings"]["Networks"][private]
+        with self.assertRaises(ValueError):
+            build_plan(self.receipt, self.api, self.image, self.services, self.networks,
+                       private_network=private, old_revision=old_revision)
+
+    def test_runtime_preflight_refuses_gateway_ingress_attachment(self):
+        private, old_revision = self.runtime_fixture()
+        self.services["database-gateway"]["NetworkSettings"]["Networks"][private] = {}
+        with self.assertRaises(ValueError):
+            build_plan(self.receipt, self.api, self.image, self.services, self.networks,
+                       private_network=private, old_revision=old_revision)
+
     def test_valid_plan_redacts_secrets_and_does_not_authorize_apply(self):
         result = self.plan()
         self.assertFalse(result["apply_authorized"])

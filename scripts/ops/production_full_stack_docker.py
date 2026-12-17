@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+from production_deploy_private import generation_environment
 from production_full_stack_drain import (
     GO_PROJECT,
     graceful_stop,
@@ -114,7 +115,16 @@ def _mounts(obj):
     )
 
 
-def clone_request(old, image, revision):
+def runtime_peer_environment(old, revision, *, previous_revision):
+    labels = old["Config"]["Labels"]
+    require(labels.get("com.docker.compose.service") in ROLES
+            and labels.get("org.opencontainers.image.revision") == previous_revision,
+            "Runtime environment updates require an exact Django background generation")
+    return generation_environment(_environment(old["Config"]["Env"]),
+                                  previous_revision, revision, background=True)
+
+
+def clone_request(old, image, revision, *, previous_revision=None):
     """Return a private Engine create payload with restart disabled."""
     hc = copy.deepcopy(old["HostConfig"])
     require(
@@ -131,17 +141,25 @@ def clone_request(old, image, revision):
     cfg.pop("Hostname", None)
     cfg["Image"] = image
     cfg["Labels"] = _labels(old, revision)
+    if previous_revision is not None:
+        values = runtime_peer_environment(old, revision, previous_revision=previous_revision)
+        cfg["Env"] = [f"{key}={value}" for key, value in values.items()]
     endpoints = _endpoints(old)
     require(hc["NetworkMode"] in endpoints, "Primary network is not a named endpoint")
     return {**cfg, "HostConfig": hc, "NetworkingConfig": {"EndpointsConfig": endpoints}}
 
 
-def verify_peer(old, new, image_id, revision):
+def verify_peer(old, new, image_id, revision, *, previous_revision=None):
     """Require parity, excluding only identity and deliberate restart fencing."""
+    expected = _config(old)
+    if previous_revision is not None:
+        expected["Env"] = runtime_peer_environment(
+            old, revision, previous_revision=previous_revision,
+        )
     require(
         old["Id"] != new["Id"] and new["Image"] == image_id
         and new["Config"]["Labels"] == _labels(old, revision)
-        and _config(old) == _config(new)
+        and expected == _config(new)
         and _host_config(old) == _host_config(new)
         and _mounts(old) == _mounts(new)
         and _endpoints(old) == _endpoints(new),
@@ -233,9 +251,11 @@ class DockerEngine:
         query = urlencode({"all": "0" if running else "1", "filters": json.dumps(filters)})
         return self.request("GET", "/containers/json?" + query)
 
-    def create_peer(self, role, old, image, image_id, revision):
+    def create_peer(self, role, old, image, image_id, revision, *, previous_revision=None):
         require(role in roles_for_project(self.project) and re.fullmatch(r"[0-9a-f]{40}", revision),
                 "Invalid candidate identity")
+        require(previous_revision is None or (self.project != GO_PROJECT and role in ROLES),
+                "Generation origin updates are restricted to Django background services")
         name = "hookstride-prod-managed-" + role + "-" + revision[:7]
         matches = [item for item in self.containers(role, running=False)
                    if "/" + name in item["Names"]]
@@ -243,11 +263,11 @@ class DockerEngine:
         if matches:
             peer = self.inspect(matches[0]["Id"])
         else:
-            payload = clone_request(old, image, revision)
+            payload = clone_request(old, image, revision, previous_revision=previous_revision)
             result = self.request("POST", "/containers/create?" + urlencode({"name": name}),
                                   payload, expected=(201,))
             peer = self.inspect(result["Id"])
-        verify_peer(old, peer, image_id, revision)
+        verify_peer(old, peer, image_id, revision, previous_revision=previous_revision)
         require(peer["State"]["Status"] == "created" and _restart(peer)["Name"] == "no",
                 "Prepared peer must not have started")
         return peer["Id"]
