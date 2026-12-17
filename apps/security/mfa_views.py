@@ -6,6 +6,7 @@ from django import forms
 from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
+from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
@@ -17,6 +18,7 @@ from apps.security.mfa import (
     check_code,
     has_mfa,
     mark_session_mfa_verified,
+    sign_in_identity_stamp,
     start_enrollment,
 )
 from apps.security.passwordless import require_secure_transport
@@ -48,7 +50,8 @@ def mfa_challenge(request):
         request.session.pop("auth_mfa_pending_id", None)
         return redirect("console-login")
     user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
-    if user is None or not has_mfa(user):
+    if (user is None or not has_mfa(user)
+            or request.session.get("auth_mfa_pending_identity") != sign_in_identity_stamp(user)):
         return redirect("console-login")
     if request.method == "GET":
         return _page(request, heading="Complete two-step verification")
@@ -57,19 +60,24 @@ def mfa_challenge(request):
         return _page(request, heading="Complete two-step verification", form=form)
     try:
         require_secure_transport(request)
-        attempt_key = f"mfa:attempts:{user.pk}"
-        if not cache.add(attempt_key, 1, timeout=900) and cache.incr(attempt_key) > 5:
-            raise ValidationError("Too many failed attempts. Try again later.")
-        check_code(user, form.cleaned_data["code"])
-        cache.delete(attempt_key)
-        request.session.pop("auth_mfa_pending_id", None)
-        request.session.pop("auth_mfa_pending_at", None)
-        login(request, user, backend="django.contrib.auth.backends.ModelBackend")
-        mark_session_mfa_verified(request, user)
-        from apps.security.auth_views import _pending_invitation
+        with transaction.atomic():
+            user = get_user_model().objects.select_for_update().filter(pk=user.pk, is_active=True).first()
+            if user is None or request.session.get("auth_mfa_pending_identity") != sign_in_identity_stamp(user):
+                return redirect("console-login")
+            attempt_key = f"mfa:attempts:{user.pk}"
+            if not cache.add(attempt_key, 1, timeout=900) and cache.incr(attempt_key) > 5:
+                raise ValidationError("Too many failed attempts. Try again later.")
+            check_code(user, form.cleaned_data["code"])
+            cache.delete(attempt_key)
+            request.session.pop("auth_mfa_pending_id", None)
+            request.session.pop("auth_mfa_pending_at", None)
+            request.session.pop("auth_mfa_pending_identity", None)
+            login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+            mark_session_mfa_verified(request, user)
+            from apps.security.auth_views import _pending_invitation
 
-        _pending_invitation(request, user)
-        return redirect("console")
+            _pending_invitation(request, user)
+            return redirect("console")
     except ValidationError as exc:
         return _page(
             request,

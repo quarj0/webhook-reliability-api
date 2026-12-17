@@ -70,6 +70,7 @@ from apps.security.account_security_api import (
     ManagementTokenRevokeView,
     RecoveryCodeRotationView,
 )
+from apps.security.email_change_api import AccountEmailChangeView, AccountEmailChangeVerifyView
 from apps.security.google_api import GoogleTokenView
 from apps.security.login_metadata_api import LoginMetadataView
 from apps.security.login_sessions_api import LoginSessionListView, LoginSessionRevokeView
@@ -209,6 +210,8 @@ urlpatterns = [
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
     path("auth/mfa/defer/", MFAEnrollmentDeferView.as_view(), name="control-mfa-defer"),
     path("me/", MeView.as_view(), name="control-me"),
+    path("security/email-change/", AccountEmailChangeView.as_view(), name="control-email-change"),
+    path("security/email-change/verify/", AccountEmailChangeVerifyView.as_view(), name="control-email-change-verify"),
     path("security/sessions/", LoginSessionListView.as_view(), name="control-login-sessions"),
     path("security/sessions/metadata/", LoginMetadataView.as_view(), name="control-login-metadata"),
     path(

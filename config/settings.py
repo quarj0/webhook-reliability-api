@@ -335,6 +335,7 @@ REST_FRAMEWORK = {
         ),
         "mfa_rotation": "5/hour",
         "account_erasure": "20/hour",
+        "account_email_change": "30/hour",
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
@@ -617,6 +618,10 @@ CELERY_BEAT_SCHEDULE = {
     "expire-direct-prepaid-subscriptions": {
         "task": "apps.controlplane.tasks.expire_direct_billing_periods",
         "schedule": 24 * 60 * 60,
+    },
+    "prune-account-email-changes": {
+        "task": "apps.security.tasks.prune_account_email_changes",
+        "schedule": 900.0,
     },
     "prune-login-metadata": {
         "task": "apps.security.tasks.prune_login_metadata",
