@@ -65,7 +65,7 @@ func (s *openLoopStore) report(t *testing.T, reader, writer *pgxpool.Pool) {
 }
 
 func TestOpenLoopStorePropagatesStageFailures(t *testing.T) {
-	a := newProjectAdmission(4, 32, func(context.Context, [32]byte) (string, error) {
+	a := newProjectAdmission(4, 32, func(context.Context, [32]byte, string) (string, error) {
 		return "", context.DeadlineExceeded
 	})
 	a.rate = func(context.Context, string) (bool, error) { return false, context.Canceled }

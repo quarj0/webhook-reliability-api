@@ -77,9 +77,9 @@ func (a api) routes() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
-	projectRoute := func(method, path string, handler http.HandlerFunc) {
+	projectRoute := func(method, path, scope string, handler http.HandlerFunc) {
 		if method == http.MethodPost && a.admission != nil {
-			handler = a.admission.wrap(handler)
+			handler = a.admission.wrap(scope, handler)
 		}
 		mux.HandleFunc(method+" "+path, handler)
 		publicHandler := func(w http.ResponseWriter, r *http.Request) {
@@ -97,15 +97,15 @@ func (a api) routes() http.Handler {
 			mux.HandleFunc(method+" "+strings.Replace(path, "/api/v1/", "/api/v2/", 1), publicHandler)
 		}
 	}
-	projectRoute("POST", "/api/v1/events/{$}", intakeTiming(bounded(singles, a.acceptSingle)))
-	projectRoute("POST", "/api/v1/events/fanout/{$}", intakeTiming(bounded(fanouts, a.acceptFanout)))
-	projectRoute("POST", "/api/v1/events/{id}/replay/{$}", intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
-	projectRoute("GET", "/api/v1/events/dead-letter/{$}", bounded(make(chan struct{}, 2), a.deadLetters))
-	projectRoute("POST", "/api/v1/events/bulk-replay/{$}", bounded(make(chan struct{}, 2), a.bulkReplay))
-	projectRoute("GET", "/api/v1/events/{$}", bounded(make(chan struct{}, 2), a.listEvents))
-	projectRoute("GET", "/api/v1/events/{id}/{$}", bounded(reads, a.lookup))
-	projectRoute("GET", "/api/v1/stats/{$}", bounded(make(chan struct{}, 1), a.eventStats))
-	projectRoute("GET", "/api/v1/delivery-metrics/{$}", bounded(make(chan struct{}, 2), a.deliveryMetrics))
+	projectRoute("POST", "/api/v1/events/{$}", admissionWriteScope, intakeTiming(bounded(singles, a.acceptSingle)))
+	projectRoute("POST", "/api/v1/events/fanout/{$}", admissionWriteScope, intakeTiming(bounded(fanouts, a.acceptFanout)))
+	projectRoute("POST", "/api/v1/events/{id}/replay/{$}", admissionReplayScope, intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
+	projectRoute("GET", "/api/v1/events/dead-letter/{$}", "events:read", bounded(make(chan struct{}, 2), a.deadLetters))
+	projectRoute("POST", "/api/v1/events/bulk-replay/{$}", admissionReplayScope, bounded(make(chan struct{}, 2), a.bulkReplay))
+	projectRoute("GET", "/api/v1/events/{$}", "events:read", bounded(make(chan struct{}, 2), a.listEvents))
+	projectRoute("GET", "/api/v1/events/{id}/{$}", "events:read", bounded(reads, a.lookup))
+	projectRoute("GET", "/api/v1/stats/{$}", "metrics:read", bounded(make(chan struct{}, 1), a.eventStats))
+	projectRoute("GET", "/api/v1/delivery-metrics/{$}", "metrics:read", bounded(make(chan struct{}, 2), a.deliveryMetrics))
 	mux.HandleFunc("GET /api/v1/destinations/{id}/health/{$}", bounded(make(chan struct{}, 2), a.destinationHealth))
 	mux.HandleFunc("GET /api/v1/recovery-notices/{$}", bounded(make(chan struct{}, 2), a.recoveryNoticeHistory))
 	if a.publicProjectAPI {
