@@ -1,12 +1,10 @@
-"""Change a primary email only through a distinct, session-bound proof."""
+"""Start and confirm an account email change from a fresh dashboard session."""
 
-import hmac
 import logging
 import secrets
-import uuid
 from datetime import timedelta
 
-from django.core.cache import cache
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -17,9 +15,10 @@ from rest_framework.exceptions import APIException, PermissionDenied, Throttled,
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
-from apps.controlplane.base import ControlPlaneAuthenticatedView, User
+from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountEmailChange, ControlToken, EmailChallenge, OAuthIdentity
-from apps.controlplane.serializers import UserSerializer
+from apps.controlplane.serializers import USERNAME_MAX_LENGTH
+from apps.security.login_sessions_api import _active_sessions
 from apps.security.mfa import has_mfa
 from apps.security.passwordless import (
     _mail,
@@ -29,9 +28,10 @@ from apps.security.passwordless import (
     throttle,
 )
 
+User = get_user_model()
 logger = logging.getLogger(__name__)
-FRESHNESS = timedelta(minutes=20)
-LIFETIME = timedelta(minutes=10)
+CODE_LIFETIME = timedelta(minutes=15)
+SESSION_FRESHNESS = timedelta(minutes=20)
 MAX_ATTEMPTS = 5
 
 
@@ -40,29 +40,13 @@ class EmailDeliveryUnavailable(APIException):
     default_detail = "Email verification is temporarily unavailable."
 
 
-class EmailChangeStartInput(serializers.Serializer):
-    email = serializers.EmailField(max_length=150)
-
-    def to_internal_value(self, data):
-        if (
-            not isinstance(data, dict) or set(data) != {"email"}
-            or not isinstance(data["email"], str)
-        ):
-            raise ValidationError({"email": "Provide the new email only."})
-        return super().to_internal_value(data)
+class StartEmailChangeSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=USERNAME_MAX_LENGTH)
 
 
-class EmailChangeVerifyInput(serializers.Serializer):
-    challenge = serializers.UUIDField()
+class ConfirmEmailChangeSerializer(serializers.Serializer):
     code = serializers.RegexField(r"\A[0-9]{6}\Z")
-
-    def to_internal_value(self, data):
-        if (
-            not isinstance(data, dict) or set(data) != {"challenge", "code"}
-            or any(not isinstance(data[key], str) for key in ("challenge", "code"))
-        ):
-            raise ValidationError({"detail": "Invalid verification request."})
-        return super().to_internal_value(data)
+    challenge = serializers.CharField(max_length=64, required=False)
 
 
 def _response(data=None, *, code=status.HTTP_200_OK):
@@ -72,134 +56,80 @@ def _response(data=None, *, code=status.HTTP_200_OK):
 
 
 def _locked_identity(request, *, fresh):
-    """Authentication is not authority to change arbitrary credentials or targets."""
-    require_secure_transport(request)
-    if request.auth.name != "Dashboard session":
-        raise PermissionDenied("A signed-in dashboard session is required.")
+    require_secure_transport(request._request)
     user = User.objects.select_for_update().filter(pk=request.user.pk, is_active=True).first()
     now = timezone.now()
-    if user is None or user.is_staff or user.is_superuser:
-        raise PermissionDenied("This account requires operator-assisted email changes.")
-    session = ControlToken.objects.select_for_update().filter(
-        pk=request.auth.pk, user=user, name="Dashboard session", is_active=True,
-        revoked_at__isnull=True, expires_at__gt=now,
-    ).first()
+    if user is None:
+        raise PermissionDenied("This account is no longer active.")
+    session = _active_sessions(user, now).select_for_update().filter(pk=request.auth.pk).first()
     if session is None:
-        raise PermissionDenied("Sign in again before changing your email.")
+        raise PermissionDenied("A signed-in dashboard session is required.")
     if fresh and (
-        session.created_at < now - FRESHNESS
+        session.created_at < now - SESSION_FRESHNESS
         or (has_mfa(user) and (
-            session.mfa_verified_at is None or session.mfa_verified_at < now - FRESHNESS
+            not session.mfa_verified_at or session.mfa_verified_at < now - SESSION_FRESHNESS
         ))
     ):
-        raise PermissionDenied("Sign in again before changing your email.")
+        raise PermissionDenied("Sign in again in this browser before changing your email.")
     return user, session, now
 
 
 def _require_changeable_identity(user):
-    # The existing Google sign-in contract rejects an address mismatch. Do not
-    # silently disconnect or transfer an external identity or legacy username.
+    # Linked Google accounts must keep their provider identity coherent.
     if (
-        not user.email or email_address(user.username) != email_address(user.email)
-        or user.has_usable_password()
-        or OAuthIdentity.objects.filter(user=user).exists()
+        user.is_staff or user.is_superuser
+        or not user.email or email_address(user.username) != email_address(user.email)
+        or user.has_usable_password() or OAuthIdentity.objects.filter(user=user).exists()
     ):
         raise PermissionDenied("This sign-in identity requires a linked-account email change.")
 
 
-def _target_taken(user, address):
+def _target_taken(user, target):
     return User.objects.exclude(pk=user.pk).filter(
-        Q(username__iexact=address) | Q(email__iexact=address)
+        Q(email__iexact=target) | Q(username__iexact=target)
     ).exists()
 
 
-def _digest(challenge, session, previous, target, code):
-    # No login/registration code can satisfy this separate purpose.
-    return digest(f"email-change:v1:{challenge}:{session}:{previous}:{target}:{code}")
+def _code_digest(user, pending, code):
+    # Bind the proof to its exact generation, session, identity and destination.
+    return digest(
+        f"email-change:v1:{pending.pk}:{user.pk}:{pending.session_id}:"
+        f"{email_address(user.email)}:{user.get_session_auth_hash()}:{pending.new_email}:{code}"
+    )
 
 
-def _summary(challenge):
+def _summary(pending):
     return {
-        "challenge": str(challenge.pk),
-        "pending_email": challenge.target_email,
-        "expires_at": challenge.expires_at,
+        "challenge": str(pending.pk),
+        "pending_email": pending.new_email,
+        "expires_at": pending.expires_at.isoformat(),
     }
 
 
-def _rate_limit(request, user, target):
-    peer = request.META.get("REMOTE_ADDR", "")
-    ip_key = f"email-change:ip:{digest(peer)}"
-    if not cache.add(ip_key, 1, timeout=60) and cache.incr(ip_key) > 60:
-        raise Throttled(wait=60)
-    if not throttle(f"email-change:user:{digest(str(user.pk))}", seconds=60):
-        raise Throttled(wait=60)
-    if not throttle(f"email-change:target:{digest(target)}", seconds=60):
-        raise Throttled(wait=60)
-
-
-def _notify_previous(address):
+def _notify_previous_email(old_email):
     try:
-        _mail(address, "Your Hookstride account email was changed",
-              "Your primary account email was changed. If you did not make this change, "
-              "contact Hookstride support immediately.")
+        _mail(
+            old_email,
+            "Your Hookstride account email was changed",
+            "Your account email was updated. All other dashboard sessions have been "
+            "signed out. If you did not make this change, contact support immediately.",
+        )
     except Exception as exc:
         logger.warning("Email change security notification failed (%s)", type(exc).__name__)
 
 
-class EmailChangeAuthenticatedView(ControlPlaneAuthenticatedView):
+class AccountEmailChangeStartView(ControlPlaneAuthenticatedView):
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "account_email_change"
 
-
-class AccountEmailChangeView(EmailChangeAuthenticatedView):
     @extend_schema(responses={200: OpenApiTypes.OBJECT})
     @transaction.atomic
     def get(self, request):
         user, session, now = _locked_identity(request, fresh=False)
-        challenge = AccountEmailChange.objects.filter(
+        pending = AccountEmailChange.objects.filter(
             user=user, session=session, expires_at__gt=now, attempts__lt=MAX_ATTEMPTS,
         ).first()
-        return _response({"pending": _summary(challenge) if challenge else None})
-
-    @extend_schema(request=EmailChangeStartInput, responses={202: OpenApiTypes.OBJECT})
-    def post(self, request):
-        form = EmailChangeStartInput(data=request.data)
-        form.is_valid(raise_exception=True)
-        target = email_address(form.validated_data["email"])
-        if len(target) > 150:
-            raise ValidationError({"email": "Enter a shorter email address."})
-        with transaction.atomic():
-            user, session, now = _locked_identity(request, fresh=True)
-            _require_changeable_identity(user)
-            previous = email_address(user.email)
-            if target == previous:
-                raise ValidationError({"email": "Enter a different email address."})
-            _rate_limit(request, user, target)
-            # One current challenge per account, but only the issuing session
-            # can inspect/verify/cancel it. A reserved address gets a decoy
-            # challenge and no email, not an explicit account-existence signal.
-            AccountEmailChange.objects.filter(user=user).delete()
-            challenge_id = uuid.uuid4()
-            code = f"{secrets.randbelow(1000000):06d}"
-            deliverable = not _target_taken(user, target)
-            challenge = AccountEmailChange.objects.create(
-                id=challenge_id, user=user, session=session, previous_email=previous,
-                target_email=target, deliverable=deliverable,
-                code_digest=_digest(challenge_id, session.pk, previous, target, code),
-                expires_at=now + LIFETIME,
-            )
-        if deliverable:
-            try:
-                _mail(target, "Verify your new Hookstride email",
-                      f"Your email change verification code is {code}. It expires in 10 minutes. "
-                      "If you did not request this change, ignore this email.")
-            except Exception:
-                # Never remove a replacement challenge from another request.
-                AccountEmailChange.objects.filter(
-                    pk=challenge_id, user=user, session=session,
-                ).delete()
-                raise EmailDeliveryUnavailable() from None
-        return _response(_summary(challenge), code=status.HTTP_202_ACCEPTED)
+        return _response({"pending": _summary(pending) if pending else None})
 
     @extend_schema(request=None, responses={204: None})
     @transaction.atomic
@@ -208,65 +138,130 @@ class AccountEmailChangeView(EmailChangeAuthenticatedView):
         AccountEmailChange.objects.filter(user=user, session=session).delete()
         return _response(code=status.HTTP_204_NO_CONTENT)
 
-
-class AccountEmailChangeVerifyView(EmailChangeAuthenticatedView):
-    @extend_schema(request=EmailChangeVerifyInput, responses={200: OpenApiTypes.OBJECT})
+    @extend_schema(
+        request=StartEmailChangeSerializer, responses={202: OpenApiTypes.OBJECT}
+    )
+    @transaction.atomic
     def post(self, request):
-        form = EmailChangeVerifyInput(data=request.data)
+        form = StartEmailChangeSerializer(data=request.data)
         form.is_valid(raise_exception=True)
-        data = form.validated_data
-        changed = False
+        new_email = email_address(form.validated_data["email"])
+        user, session, now = _locked_identity(request, fresh=True)
+        _require_changeable_identity(user)
+        if new_email == email_address(user.email):
+            raise ValidationError({"email": "Enter a different email address."})
+
+        # Preserve the existing explicit duplicate-address response, while
+        # bounding attempts against a target across all authenticated accounts.
+        if not throttle(f"email-change:target:{digest(new_email)}", seconds=60):
+            raise Throttled(wait=60)
+        if _target_taken(user, new_email):
+            raise ValidationError({"email": "That email address is already in use."})
+
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        AccountEmailChange.objects.filter(user=user).delete()
+        pending = AccountEmailChange.objects.create(
+            user=user, session=session, new_email=new_email, code_digest="",
+            expires_at=now + CODE_LIFETIME,
+        )
+        pending.code_digest = _code_digest(user, pending, code)
+        pending.save(update_fields=["code_digest"])
+
+        def send():
+            try:
+                _mail(
+                    new_email,
+                    "Confirm your Hookstride email change",
+                    f"Your verification code is: {code}\n\n"
+                    "This code expires in 15 minutes. If you did not request an email "
+                    "change, you can safely ignore this message.",
+                )
+            except Exception:
+                # A failed send must not remove a replacement generation.
+                AccountEmailChange.objects.filter(
+                    pk=pending.pk, user=user, session=session,
+                ).delete()
+                raise EmailDeliveryUnavailable() from None
+
+        transaction.on_commit(send)
+        return _response(_summary(pending), code=status.HTTP_202_ACCEPTED)
+
+
+class AccountEmailChangeConfirmView(ControlPlaneAuthenticatedView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "account_email_change"
+
+    @extend_schema(
+        request=ConfirmEmailChangeSerializer, responses={200: OpenApiTypes.OBJECT}
+    )
+    def post(self, request):
+        form = ConfirmEmailChangeSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        code = form.validated_data["code"]
+        generation = form.validated_data.get("challenge")
         with transaction.atomic():
             user, session, now = _locked_identity(request, fresh=True)
             _require_changeable_identity(user)
-            challenge = AccountEmailChange.objects.select_for_update().filter(
-                pk=data["challenge"], user=user, session=session,
-                expires_at__gt=now, attempts__lt=MAX_ATTEMPTS,
+            pending = AccountEmailChange.objects.select_for_update().filter(
+                user=user, session=session,
             ).first()
-            if challenge is not None:
-                previous, target = challenge.previous_email, challenge.target_email
-                correct = hmac.compare_digest(
-                    challenge.code_digest,
-                    _digest(challenge.pk, session.pk, previous, target, data["code"]),
+            if pending is None or (generation is not None and generation != str(pending.pk)):
+                return _response(
+                    {"code": ["No pending email change found for this session."]},
+                    code=status.HTTP_400_BAD_REQUEST,
                 )
-                challenge.attempts += 1
-                challenge.save(update_fields=["attempts"])
-                if (
-                    correct and challenge.deliverable
-                    and email_address(user.email) == previous
-                    and target != previous and not _target_taken(user, target)
-                ):
-                    # The canonical normalized username is unique. Catch a
-                    # concurrent registration/identity change in a savepoint.
-                    try:
-                        with transaction.atomic():
-                            user.email = target
-                            user.username = target
-                            # Rotate the unusable marker, not a real password.
-                            # This invalidates older Django sessions and MFA proofs,
-                            # including if an address is later changed back.
-                            user.set_unusable_password()
-                            user.save(update_fields=["email", "username", "password"])
-                    except IntegrityError:
-                        challenge.delete()
-                    else:
-                        changed = True
-                        challenge.delete()
-                        EmailChallenge.objects.filter(
-                            email__in=[previous, target], expires_at__gt=now,
-                        ).update(expires_at=now)
-                        # Keep the initiating dashboard session, revoke other
-                        # interactive sessions; management credentials are
-                        # account-bound and deliberately unchanged.
-                        ControlToken.objects.filter(
-                            user=user, name="Dashboard session", is_active=True,
-                        ).exclude(pk=session.pk).update(
-                            is_active=False, revoked_at=now, login_ip=None,
-                            login_device=None, login_metadata_source=None,
-                        )
-                        transaction.on_commit(lambda: _notify_previous(previous))
-        # Failed attempts commit; returning an exception inside the atomic
-        # block would roll back the brute-force counter.
-        if not changed:
-            raise ValidationError({"code": "Invalid or expired verification code."})
-        return _response(UserSerializer(user).data)
+            if pending.expires_at <= now or pending.attempts >= MAX_ATTEMPTS:
+                pending.delete()
+                return _response(
+                    {"code": ["Verification code expired. Request a new code."]},
+                    code=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if not secrets.compare_digest(pending.code_digest, _code_digest(user, pending, code)):
+                pending.attempts += 1
+                if pending.attempts >= MAX_ATTEMPTS:
+                    pending.delete()
+                    return _response(
+                        {"code": ["Too many attempts. Request a new code."]},
+                        code=status.HTTP_400_BAD_REQUEST,
+                    )
+                pending.save(update_fields=["attempts"])
+                return _response(
+                    {"code": ["Invalid verification code."]},
+                    code=status.HTTP_400_BAD_REQUEST,
+                )
+
+            old_email, new_email = email_address(user.email), pending.new_email
+            if new_email == old_email or _target_taken(user, new_email):
+                pending.delete()
+                return _response(
+                    {"email": ["That email address is already in use."]},
+                    code=status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                # The inner savepoint keeps the outer transaction usable
+                # if a concurrent signup claims the unique username.
+                with transaction.atomic():
+                    user.email = new_email
+                    user.username = new_email
+                    user.set_unusable_password()
+                    user.save(update_fields=["email", "username", "password"])
+            except IntegrityError:
+                pending.delete()
+                return _response(
+                    {"email": ["That email address is already in use."]},
+                    code=status.HTTP_400_BAD_REQUEST,
+                )
+
+            pending.delete()
+            EmailChallenge.objects.filter(
+                email__in=[old_email, new_email], expires_at__gt=now,
+            ).update(expires_at=now)
+            ControlToken.objects.filter(
+                user=user, name="Dashboard session", is_active=True,
+            ).exclude(pk=session.pk).update(
+                is_active=False, revoked_at=now, login_ip=None,
+                login_device=None, login_metadata_source=None,
+            )
+            transaction.on_commit(lambda: _notify_previous_email(old_email))
+            return _response({"email": new_email})

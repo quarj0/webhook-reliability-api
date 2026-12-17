@@ -22,7 +22,7 @@ def prune_login_metadata():
 def prune_account_email_changes():
     now = timezone.now()
     stale = AccountEmailChange.objects.filter(
-        Q(expires_at__lte=now) | Q(attempts__gte=5)
+        Q(expires_at__lte=now) | Q(attempts__gte=5) | Q(session__isnull=True)
         | Q(session__expires_at__lte=now) | Q(session__is_active=False)
         | Q(session__revoked_at__isnull=False)
     )

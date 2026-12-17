@@ -37,6 +37,7 @@ URL = f"https://github.com/{REPOSITORY}.git"
 STAGING_WORKFLOW = b".github/workflows/backend-dev-ci.yml"
 AUTO_DEPLOY_MARKER = b"      STAGING_DJANGO_AUTO_DEPLOY: 'true'"
 GO_AUTO_DEPLOY_MARKER = b"      STAGING_GO_AUTO_DEPLOY: 'true'"
+GO_RUNTIME_TRIGGER_MARKER = b"      - 'dataplane/**'"
 
 
 def classify(diff):
@@ -90,12 +91,12 @@ def verified_diff(before, after):
 
 
 def staging_policy_change(before, after, diff):
-    """Detect a deployment enable/disable transition, not arbitrary CI edits."""
+    """Detect deployment activation or Go trigger changes, not arbitrary CI edits."""
     if STAGING_WORKFLOW not in diff.split(b"\0")[1:-1:2]:
         return None
     path = STAGING_WORKFLOW.decode("ascii")
     old, new = (set(git("show", f"{rev}:{path}").splitlines()) for rev in (before, after))
-    markers = {AUTO_DEPLOY_MARKER, GO_AUTO_DEPLOY_MARKER}
+    markers = {AUTO_DEPLOY_MARKER, GO_AUTO_DEPLOY_MARKER, GO_RUNTIME_TRIGGER_MARKER}
     if (new - old) & markers:
         return False, True
     if (old - new) & markers:

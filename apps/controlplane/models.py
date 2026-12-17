@@ -264,23 +264,6 @@ class EmailChallenge(models.Model):
         ]
 
 
-class AccountEmailChange(models.Model):
-    """One pending identity change, bound to its initiating dashboard session."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    user = models.OneToOneField(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="pending_email_change",
-    )
-    session = models.ForeignKey(ControlToken, on_delete=models.CASCADE)
-    previous_email = models.EmailField(max_length=150)
-    target_email = models.EmailField(max_length=150)
-    code_digest = models.CharField(max_length=64)
-    deliverable = models.BooleanField(default=False)
-    attempts = models.PositiveSmallIntegerField(default=0)
-    expires_at = models.DateTimeField(db_index=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
 class OAuthIdentity(models.Model):
     """Federated identity keyed by provider subject, never mutable email."""
 
@@ -489,3 +472,17 @@ class RetainedFinancialRecord(models.Model):
     payment_id = models.UUIDField(unique=True)
     details = models.JSONField()
     expires_at = models.DateTimeField(db_index=True)
+
+
+class AccountEmailChange(models.Model):
+    """Pending email change bound to the initiating dashboard session."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="email_change"
+    )
+    session = models.ForeignKey(ControlToken, null=True, on_delete=models.SET_NULL)
+    new_email = models.EmailField(max_length=254)
+    code_digest = models.CharField(max_length=64)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
