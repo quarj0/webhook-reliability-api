@@ -25,7 +25,7 @@ from apps.controlplane.base import (
     _issue_control_token,
 )
 from apps.controlplane.models import ControlToken, UserMFA
-from apps.security.mfa import check_code, has_mfa, start_enrollment
+from apps.security.mfa import check_code, has_mfa, sign_in_identity_stamp, start_enrollment
 from apps.security.mfa_policy import authenticator_optional
 from apps.security.passwordless import digest, require_secure_transport
 
@@ -45,10 +45,18 @@ def _cache_key(challenge):
     return "control:mfa-api:" + digest("control-mfa:" + challenge)
 
 
+def _identity_binding(user):
+    return {"user": str(user.pk), "identity": sign_in_identity_stamp(user)}
+
+
+def _challenge_current(user, key):
+    return cache.get(key) == _identity_binding(user)
+
+
 def issue_api_challenge(user):
     """Return bearer proof usable only for the MFA endpoints, never as an API token."""
     challenge = secrets.token_urlsafe(32)
-    cache.set(_cache_key(challenge), str(user.pk), timeout=CHALLENGE_SECONDS)
+    cache.set(_cache_key(challenge), _identity_binding(user), timeout=CHALLENGE_SECONDS)
     return challenge
 
 
@@ -80,15 +88,15 @@ def _store_preference(user):
 
 def _challenge_user(challenge):
     key = _cache_key(challenge)
-    user_id = cache.get(key)
-    if not user_id:
+    binding = cache.get(key)
+    if not isinstance(binding, dict) or not binding.get("user"):
         raise ValidationError("MFA challenge is invalid or expired.")
     attempts_key = key + ":attempts"
     if cache.get(attempts_key, 0) >= MAX_MFA_ATTEMPTS:
         cache.delete(key)
         raise ValidationError("Too many attempts. Sign in again.")
-    user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
-    if user is None:
+    user = get_user_model().objects.filter(pk=binding["user"], is_active=True).first()
+    if user is None or not _challenge_current(user, key):
         cache.delete(key)
         raise ValidationError("MFA challenge is invalid or expired.")
     return user, key, attempts_key
@@ -107,7 +115,7 @@ class MFAEnrollmentStartView(APIView):
         serializer.is_valid(raise_exception=True)
         user, key, _ = _challenge_user(serializer.validated_data["challenge"])
         user = get_user_model().objects.select_for_update().get(pk=user.pk)
-        if not user.is_active or not cache.get(key):
+        if not user.is_active or not _challenge_current(user, key):
             raise ValidationError("MFA challenge is invalid or expired.")
         if has_mfa(user):
             raise ValidationError(
@@ -138,7 +146,7 @@ class MFACompleteView(APIView):
         data = serializer.validated_data
         user, key, attempts_key = _challenge_user(data["challenge"])
         user = get_user_model().objects.select_for_update().get(pk=user.pk)
-        if not user.is_active or not cache.get(key):
+        if not user.is_active or not _challenge_current(user, key):
             raise ValidationError("MFA challenge is invalid or expired.")
         if (
             not cache.add(attempts_key, 1, timeout=CHALLENGE_SECONDS)
@@ -176,7 +184,7 @@ class MFAEnrollmentDeferView(APIView):
         user, key, attempts_key = _challenge_user(serializer.validated_data["challenge"])
         user = get_user_model().objects.select_for_update().get(pk=user.pk)
         if (
-            not user.is_active or not cache.get(key)
+            not user.is_active or not _challenge_current(user, key)
             or not authenticator_optional(user) or has_mfa(user)
         ):
             raise ValidationError("Authenticator setup cannot be skipped for this account.")
@@ -190,11 +198,19 @@ class MFASettingsStartView(ControlPlaneAuthenticatedView):
     throttle_scope = "control_auth"
 
     @extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
+    @transaction.atomic
     def post(self, request):
         require_secure_transport(request._request)
-        if request.auth.name != "Dashboard session" or has_mfa(request.user):
+        user = get_user_model().objects.select_for_update().filter(
+            pk=request.user.pk, is_active=True,
+        ).first()
+        session = ControlToken.objects.select_for_update().filter(
+            pk=request.auth.pk, user=user, name="Dashboard session", is_active=True,
+            revoked_at__isnull=True, expires_at__gt=timezone.now(),
+        ).first() if user is not None else None
+        if session is None or has_mfa(user):
             raise ValidationError("Sign into the dashboard to start authenticator enrollment.")
-        return Response(challenge_payload(request.user))
+        return Response(challenge_payload(user))
 
 
 class MFADisableInput(serializers.Serializer):

@@ -623,6 +623,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.security.tasks.prune_login_metadata",
         "schedule": 900.0,
     },
+    "prune-account-email-changes": {
+        "task": "apps.security.tasks.prune_account_email_changes",
+        "schedule": 900.0,
+    },
     "prune-support-conversations": {
         "task": "apps.support.tasks.prune_support_conversations",
         "schedule": 86400.0,
