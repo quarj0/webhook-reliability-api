@@ -61,8 +61,13 @@ def mfa_challenge(request):
     try:
         require_secure_transport(request)
         with transaction.atomic():
-            user = get_user_model().objects.select_for_update().filter(pk=user.pk, is_active=True).first()
-            if user is None or request.session.get("auth_mfa_pending_identity") != sign_in_identity_stamp(user):
+            user = get_user_model().objects.select_for_update().filter(
+                pk=user.pk, is_active=True,
+            ).first()
+            if (
+                user is None
+                or request.session.get("auth_mfa_pending_identity") != sign_in_identity_stamp(user)
+            ):
                 return redirect("console-login")
             attempt_key = f"mfa:attempts:{user.pk}"
             if not cache.add(attempt_key, 1, timeout=900) and cache.incr(attempt_key) > 5:

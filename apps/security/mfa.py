@@ -177,7 +177,9 @@ def session_mfa_verified(request):
 
 def sign_in_identity_stamp(user):
     """Invalidate pending proof when the primary identity/password generation changes."""
-    return digest(f"mfa-identity:v1:{user.pk}:{email_address(user.email)}:{user.get_session_auth_hash()}")
+    return digest(
+        f"mfa-identity:v1:{user.pk}:{email_address(user.email)}:{user.get_session_auth_hash()}"
+    )
 
 
 def start_session_mfa_challenge(request, user):

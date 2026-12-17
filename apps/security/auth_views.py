@@ -5,7 +5,7 @@ import uuid
 
 from django import forms
 from django.conf import settings
-from django.contrib.auth import get_user_model, login, logout
+from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
@@ -24,6 +24,7 @@ from apps.security.passwordless import (
     email_address,
     issue_code,
     issue_login_code,
+    lock_verified_email_user,
     registered_user,
     require_secure_transport,
     verified_user,
@@ -192,12 +193,7 @@ def verify_email(request):
                         accept_invitation(token=invite_token, user=user)
                     mark_invite_accepted(request)
                     request.session.pop("workspace_invite_token", None)
-            user = get_user_model().objects.select_for_update().filter(
-                pk=user.pk, is_active=True, username__iexact=challenge.email,
-                email__iexact=challenge.email,
-            ).first()
-            if user is None:
-                raise ValidationError("Invalid or expired code.")
+            user = lock_verified_email_user(user, challenge)
             pending_google = request.session.pop("pending_google_link", None)
             if (
                 isinstance(pending_google, dict)

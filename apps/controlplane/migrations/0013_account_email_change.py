@@ -1,8 +1,8 @@
 import uuid
 
+import django.db.models.deletion
 from django.conf import settings
 from django.db import migrations, models
-import django.db.models.deletion
 
 
 class Migration(migrations.Migration):
@@ -15,7 +15,9 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="AccountEmailChange",
             fields=[
-                ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ("id", models.UUIDField(
+                    default=uuid.uuid4, editable=False, primary_key=True, serialize=False,
+                )),
                 ("previous_email", models.EmailField(max_length=150)),
                 ("target_email", models.EmailField(max_length=150)),
                 ("code_digest", models.CharField(max_length=64)),
@@ -23,8 +25,13 @@ class Migration(migrations.Migration):
                 ("attempts", models.PositiveSmallIntegerField(default=0)),
                 ("expires_at", models.DateTimeField(db_index=True)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
-                ("session", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to="controlplane.controltoken")),
-                ("user", models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name="pending_email_change", to=settings.AUTH_USER_MODEL)),
+                ("session", models.ForeignKey(
+                    on_delete=django.db.models.deletion.CASCADE, to="controlplane.controltoken",
+                )),
+                ("user", models.OneToOneField(
+                    on_delete=django.db.models.deletion.CASCADE,
+                    related_name="pending_email_change", to=settings.AUTH_USER_MODEL,
+                )),
             ],
         ),
     ]

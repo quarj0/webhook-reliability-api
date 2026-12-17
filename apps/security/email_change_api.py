@@ -21,7 +21,13 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView, User
 from apps.controlplane.models import AccountEmailChange, ControlToken, EmailChallenge, OAuthIdentity
 from apps.controlplane.serializers import UserSerializer
 from apps.security.mfa import has_mfa
-from apps.security.passwordless import _mail, digest, email_address, require_secure_transport, throttle
+from apps.security.passwordless import (
+    _mail,
+    digest,
+    email_address,
+    require_secure_transport,
+    throttle,
+)
 
 logger = logging.getLogger(__name__)
 FRESHNESS = timedelta(minutes=20)
@@ -38,7 +44,10 @@ class EmailChangeStartInput(serializers.Serializer):
     email = serializers.EmailField(max_length=150)
 
     def to_internal_value(self, data):
-        if not isinstance(data, dict) or set(data) != {"email"} or not isinstance(data["email"], str):
+        if (
+            not isinstance(data, dict) or set(data) != {"email"}
+            or not isinstance(data["email"], str)
+        ):
             raise ValidationError({"email": "Provide the new email only."})
         return super().to_internal_value(data)
 
@@ -131,7 +140,8 @@ def _rate_limit(request, user, target):
 def _notify_previous(address):
     try:
         _mail(address, "Your Hookstride account email was changed",
-              "Your primary account email was changed. If you did not make this change, contact Hookstride support immediately.")
+              "Your primary account email was changed. If you did not make this change, "
+              "contact Hookstride support immediately.")
     except Exception as exc:
         logger.warning("Email change security notification failed (%s)", type(exc).__name__)
 
@@ -185,7 +195,9 @@ class AccountEmailChangeView(EmailChangeAuthenticatedView):
                       "If you did not request this change, ignore this email.")
             except Exception:
                 # Never remove a replacement challenge from another request.
-                AccountEmailChange.objects.filter(pk=challenge_id, user=user, session=session).delete()
+                AccountEmailChange.objects.filter(
+                    pk=challenge_id, user=user, session=session,
+                ).delete()
                 raise EmailDeliveryUnavailable() from None
         return _response(_summary(challenge), code=status.HTTP_202_ACCEPTED)
 
@@ -241,7 +253,7 @@ class AccountEmailChangeVerifyView(EmailChangeAuthenticatedView):
                         changed = True
                         challenge.delete()
                         EmailChallenge.objects.filter(
-                            email__in=[previous, target], used_at__isnull=True,
+                            email__in=[previous, target], expires_at__gt=now,
                         ).update(expires_at=now)
                         # Keep the initiating dashboard session, revoke other
                         # interactive sessions; management credentials are

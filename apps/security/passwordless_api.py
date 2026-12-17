@@ -10,7 +10,6 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.controlplane.base import User
 from apps.controlplane.models import AccountMembership
 from apps.controlplane.serializers import (
     AuthTokenResponseSerializer,
@@ -26,6 +25,7 @@ from apps.security.passwordless import (
     consume_code,
     issue_code,
     issue_login_code,
+    lock_verified_email_user,
     registered_user,
     require_secure_transport,
     verified_user,
@@ -110,12 +110,7 @@ class EmailCodeVerifyView(APIView):
             # Recheck the verified address while holding the same user lock used
             # by a primary email change. A consumed old-address code cannot issue
             # a token after that change commits.
-            user = User.objects.select_for_update().filter(
-                pk=user.pk, is_active=True, username__iexact=challenge.email,
-                email__iexact=challenge.email,
-            ).first()
-            if user is None:
-                raise ValidationError("Invalid or expired code.")
+            user = lock_verified_email_user(user, challenge)
             # Never bypass privileged MFA by issuing a long-lived API token from
             # proof of email alone. Privileged members must enroll/verify in browser.
             privileged = (

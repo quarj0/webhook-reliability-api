@@ -11,7 +11,12 @@ from rest_framework.test import APIClient
 
 from apps.controlplane.base import User
 from apps.controlplane.models import (
-    AccountEmailChange, AccountMembership, ControlToken, EmailChallenge, OAuthIdentity, UserMFA,
+    AccountEmailChange,
+    AccountMembership,
+    ControlToken,
+    EmailChallenge,
+    OAuthIdentity,
+    UserMFA,
 )
 from apps.security.mfa_api import issue_api_challenge
 from apps.security.passwordless import digest, registered_user
@@ -40,7 +45,9 @@ def customer(db):
     cache.clear()
     user = User.objects.create_user(username=OLD, email=OLD, first_name="Name")
     account = Account.objects.create(name="Email change", slug="email-change")
-    AccountMembership.objects.create(user=user, account=account, role=AccountMembership.Role.DEVELOPER)
+    AccountMembership.objects.create(
+        user=user, account=account, role=AccountMembership.Role.DEVELOPER,
+    )
     token, client = issue(user)
     yield user, token, client
     cache.clear()
@@ -64,15 +71,23 @@ def confirm(client, challenge, code=CODE):
     )
 
 
-def test_verified_change_updates_only_own_identity(customer, mail, django_capture_on_commit_callbacks):
+def test_verified_change_updates_only_own_identity(
+    customer, mail, django_capture_on_commit_callbacks,
+):
     user, current, client = customer
-    other = User.objects.create_user(username="unrelated@example.test", email="unrelated@example.test")
+    other = User.objects.create_user(
+        username="unrelated@example.test", email="unrelated@example.test",
+    )
     other_session, other_client = issue(other)
     old_session, old_client = issue(user)
     management, _ = issue(user, "Management API access", mfa_verified=True)
     login_challenge = EmailChallenge.objects.create(
         email=OLD, code_digest=digest(f"{OLD}:{CODE}"),
         expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    consumed_login = EmailChallenge.objects.create(
+        email=OLD, code_digest=digest(f"{OLD}:87654321"),
+        expires_at=timezone.now() + timedelta(minutes=5), used_at=timezone.now(),
     )
     browser = Client()
     browser.force_login(user)
@@ -110,16 +125,20 @@ def test_verified_change_updates_only_own_identity(customer, mail, django_captur
     management.refresh_from_db()
     old_session.refresh_from_db()
     login_challenge.refresh_from_db()
+    consumed_login.refresh_from_db()
     assert user.email == user.username == NEW
     assert user.get_session_auth_hash() != legacy_stamp
     assert not browser.get("/app/", secure=True).wsgi_request.user.is_authenticated
-    assert client.post("/control/v2/auth/mfa/enroll/", {"challenge": pending_mfa}, format="json", secure=True).status_code == 400
+    assert client.post(
+        "/control/v2/auth/mfa/enroll/", {"challenge": pending_mfa}, format="json", secure=True,
+    ).status_code == 400
     assert other.email == other.username == "unrelated@example.test"
     assert registered_user(NEW) == user
     assert registered_user(OLD) is None
     assert current.is_usable() and other_session.is_usable() and management.is_usable()
     assert not old_session.is_usable()
     assert login_challenge.expires_at <= timezone.now()
+    assert consumed_login.expires_at <= timezone.now()
     assert not AccountEmailChange.objects.exists()
     assert confirm(client, challenge.pk).status_code == 400
     # Simulate an old code whose lookup returned a stale user object while
@@ -197,9 +216,13 @@ def test_requires_dashboard_scope_recent_auth_and_mfa(customer, mail):
     _, machine = issue(user, "Management API access")
     assert start(machine).status_code == 403
     assert start(APIClient()).status_code == 401
-    assert client.post(URL, {"email": NEW, "user_id": user.pk}, format="json", secure=True).status_code == 400
+    assert client.post(
+        URL, {"email": NEW, "user_id": user.pk}, format="json", secure=True,
+    ).status_code == 400
     assert start(client, OLD).status_code == 400
-    ControlToken.objects.filter(pk=current.pk).update(created_at=timezone.now() - timedelta(minutes=21))
+    ControlToken.objects.filter(pk=current.pk).update(
+        created_at=timezone.now() - timedelta(minutes=21),
+    )
     assert start(client).status_code == 403
     _, fresh = issue(user)
     UserMFA.objects.create(user=user, encrypted_secret="not-used", confirmed_at=timezone.now())
@@ -207,7 +230,9 @@ def test_requires_dashboard_scope_recent_auth_and_mfa(customer, mail):
     verified, fresh_verified = issue(user, mfa_verified=True)
     assert start(fresh_verified).status_code == 202
     challenge = AccountEmailChange.objects.get(user=user)
-    ControlToken.objects.filter(pk=verified.pk).update(mfa_verified_at=timezone.now() - timedelta(minutes=21))
+    ControlToken.objects.filter(pk=verified.pk).update(
+        mfa_verified_at=timezone.now() - timedelta(minutes=21),
+    )
     assert confirm(fresh_verified, challenge.pk).status_code == 403
     assert mail.call_count == 1
 

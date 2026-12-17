@@ -201,7 +201,9 @@ class MFASettingsStartView(ControlPlaneAuthenticatedView):
     @transaction.atomic
     def post(self, request):
         require_secure_transport(request._request)
-        user = get_user_model().objects.select_for_update().filter(pk=request.user.pk, is_active=True).first()
+        user = get_user_model().objects.select_for_update().filter(
+            pk=request.user.pk, is_active=True,
+        ).first()
         session = ControlToken.objects.select_for_update().filter(
             pk=request.auth.pk, user=user, name="Dashboard session", is_active=True,
             revoked_at__isnull=True, expires_at__gt=timezone.now(),
