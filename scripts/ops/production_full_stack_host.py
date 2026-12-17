@@ -12,15 +12,24 @@ import subprocess
 import sys
 import time
 
-from discover_production_candidate import main_revision
+from discover_production_candidate import discover_runtime_release, main_revision
 from production_deploy_host import ProductionHost, discover_release
 from production_deploy_orchestration import HOST_CONTROL, _revision_tree, changed_paths, run_once
 from production_deploy_private import _docker, expand_candidate_schema
 from production_deploy_shadow import HOST_HOME
 from production_full_stack_docker import DockerEngine, verify_peer
+from production_full_stack_drain import GO_PROJECT
+from production_full_stack_go import GoIngressLifecycle, GoRetainedInfrastructure, GoWorkerLifecycle
 from production_full_stack_preflight import PROJECT, build_plan
-from production_full_stack_transaction import ROLES, Journal, apply, recover
-from production_route_transaction import _atomic_route, _dirsync, _read_route, cutover, identify
+from production_full_stack_transaction import ROLES, RUNTIME_ROLES, Journal, apply, recover, validate
+from production_route_transaction import (
+    _atomic_route,
+    _dirsync,
+    _read_route,
+    cutover,
+    identify,
+    identify_runtime,
+)
 from verify_production_candidate import GitHub
 
 PENDING = HOST_HOME / "pending-full-stack-rollout.json"
@@ -361,6 +370,160 @@ class FullStackHost:
         return (self.host.active() == _old_active(plan)
                 and self.host.public_healthy(plan["old_slot"])
                 and self._services_healthy(plan, "old"))
+
+
+class RuntimeFullStackHost(FullStackHost):
+    """Bind the runtime-v2 journal to exact Go and Django lifecycle adapters.
+
+    The caller must supply a commissioned dual-runtime host and a prepared
+    version-2 plan. No initial ownership transfer or implicit commissioning
+    is performed. The legacy CLI is not switched to this adapter yet.
+    """
+
+    supports_runtime_v2 = True
+
+    def __init__(self, host, plan, *, private_network, database_network):
+        validate(plan)
+        require(plan.get("schema_version") == 2, "Runtime-v2 journal required")
+        super().__init__(host, plan["revision"])
+        self.plan = plan
+        self.private_network = private_network
+        signal_dir = HOST_HOME / ("full-stack-go-signals-" + self.revision)
+        go = DockerEngine(GO_PROJECT, signal_dir=_private_dir(signal_dir))
+        self.ingress = GoIngressLifecycle(go, _docker, host._observe)
+        self.worker = GoWorkerLifecycle(go, _docker)
+        self.retained = GoRetainedInfrastructure(go, _docker, database_network)
+
+    def _bound(self, plan):
+        require(plan == self.plan, "Runtime transaction plan changed")
+
+    def _fresh(self, plan):
+        self._bound(plan)
+        return discover_runtime_release(self.host.github, plan["old_revision"]) == {
+            "status": "verified", **_candidate_record(plan), "images": plan["images"],
+        }
+
+    def verify_retained(self, plan):
+        self._bound(plan)
+        return self._gateway(plan) and self.retained.verify_retained(plan)
+
+    def verify_previous_ingress(self, plan):
+        self._bound(plan)
+        return self.ingress.verify_previous_ingress(plan)
+
+    def verify_candidate_ingress(self, plan):
+        self._bound(plan)
+        return self.ingress.verify_candidate_ingress(plan)
+
+    def start_candidate_ingress(self, plan):
+        self._bound(plan)
+        self.ingress.start_candidate_ingress(plan)
+
+    def discard_candidate_ingress(self, plan):
+        self._bound(plan)
+        self.ingress.discard_candidate_ingress(plan)
+
+    def retire_previous_ingress(self, plan):
+        self._bound(plan)
+        self.ingress.retire_previous_ingress(plan)
+
+    def verify_ingress_retired(self, plan):
+        self._bound(plan)
+        return self.ingress.verify_ingress_retired(plan)
+
+    def ensure_stopped(self, role, identity):
+        require(role in RUNTIME_ROLES and identity in {
+            self.plan["old"][role], self.plan["new"][role],
+        }, "Unknown runtime service identity")
+        if role == "go-worker":
+            self.worker.ensure_stopped(self.plan, identity)
+        else:
+            require(role in ROLES, "Ingress retirement requires route verification")
+            super().ensure_stopped(role, identity)
+
+    def ensure_running(self, role, identity, peer):
+        require(role in RUNTIME_ROLES and (identity, peer) in (
+            (self.plan["old"][role], self.plan["new"][role]),
+            (self.plan["new"][role], self.plan["old"][role]),
+        ), "Unknown runtime generation pair")
+        if role == "go-worker":
+            self.worker.ensure_running(self.plan, identity, peer)
+        else:
+            require(role in ROLES, "Ingress staging requires parallel readiness")
+            super().ensure_running(role, identity, peer)
+
+    def validate_prepared(self, plan):
+        self._bound(plan)
+        if not self._fresh(plan) or self.host.active() != _old_active(plan):
+            return False
+        from production_deploy_private import compatible
+
+        if not compatible(_old_active(plan), _candidate_record(plan), plan["new_slot"],
+                          private_network=self.private_network):
+            return False
+        self._pairs(plan)
+        return (
+            self.verify_retained(plan)
+            and self.verify_previous_ingress(plan)
+            and self.worker.verify_worker(plan, "old")
+            and self._services_healthy(plan, "old")
+            and all(self.engine.inspect(plan["new"][role])["State"]["Status"] == "created"
+                    for role in ROLES)
+            and self.host.public_healthy(plan["old_slot"])
+        )
+
+    def validate_recovery(self, plan):
+        self._bound(plan)
+        self._pairs(plan)
+        route, _ = _read_route(self.host.route)
+        require(identify_runtime(route) in (plan["old_slot"], plan["new_slot"]),
+                "Unknown runtime route during recovery")
+        require(self.verify_retained(plan), "Retained infrastructure changed")
+
+    def verify_new_services(self, plan):
+        self._bound(plan)
+        return (self.verify_retained(plan) and self._services_healthy(plan, "new")
+                and self.worker.verify_worker(plan, "new"))
+
+    def switch_route(self, plan):
+        self._bound(plan)
+
+        def verify():
+            require(self._fresh(plan) and main_revision(self.host.github) == self.revision,
+                    "Runtime release changed before route switch")
+            require(self.verify_new_services(plan) and self.verify_candidate_ingress(plan),
+                    "Runtime readiness changed before route switch")
+
+        cutover(self.host.route, self.route_journal, plan["old_slot"], plan["new_slot"],
+                self.host._observe, lease=self.host.lease, before_switch=verify, runtime=True)
+
+    def restore_route(self, plan):
+        self._bound(plan)
+        current, _ = _read_route(self.host.route)
+        if not os.path.lexists(self.route_journal):
+            require(identify_runtime(current) == plan["old_slot"], "Unknown runtime route")
+        else:
+            before, _ = _read_route(self.route_journal / "before.json")
+            after, _ = _read_route(self.route_journal / "candidate.json")
+            require(identify_runtime(before) == plan["old_slot"]
+                    and identify_runtime(after) == plan["new_slot"]
+                    and current in (before, after), "Unknown runtime route journal state")
+            if current == after:
+                _atomic_route(self.host.route, after, before, self.host.lease)
+        require(self.host._observe(plan["old_slot"]), "Previous runtime route unverified")
+
+    def verify_release(self, plan):
+        self._bound(plan)
+        return (self.host.active() == {"slot": plan["new_slot"], "revision": plan["revision"]}
+                and self.host.public_healthy(plan["new_slot"])
+                and self.verify_candidate_ingress(plan) and self.verify_new_services(plan))
+
+    def verify_restored(self, plan):
+        self._bound(plan)
+        return (self.host.active() == _old_active(plan)
+                and self.host.public_healthy(plan["old_slot"])
+                and self.verify_retained(plan) and self.verify_previous_ingress(plan)
+                and self.worker.verify_worker(plan, "old") and self._services_healthy(plan, "old"))
 
 
 def finish(host):

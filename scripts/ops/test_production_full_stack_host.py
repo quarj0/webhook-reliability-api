@@ -1,8 +1,8 @@
 """Policy checks for explicit full-stack scope and unsafe change refusal."""
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from production_full_stack_host import new_migration_files, supported_paths
+from production_full_stack_host import RuntimeFullStackHost, new_migration_files, supported_paths
 
 
 class ScopeTests(unittest.TestCase):
@@ -43,6 +43,42 @@ class ScopeTests(unittest.TestCase):
                 self.assertRaises(ValueError),
             ):
                 new_migration_files(None, "a", "b", {path})
+
+
+class RuntimeAdapterTests(unittest.TestCase):
+    def setUp(self):
+        # Exercise the bound coordinator interface without creating containers.
+        self.host = RuntimeFullStackHost.__new__(RuntimeFullStackHost)
+        self.plan = {
+            "old": {"go-worker": "old", "worker": "old-django", "go-api": "old-api"},
+            "new": {"go-worker": "new", "worker": "new-django", "go-api": "new-api"},
+        }
+        self.host.plan = self.plan
+        self.host.worker = Mock()
+        self.host.ingress = Mock()
+        self.host.retained = Mock()
+
+    def test_go_worker_dispatches_to_exact_pair_adapter(self):
+        self.host.ensure_stopped("go-worker", "old")
+        self.host.ensure_running("go-worker", "new", "old")
+        self.host.worker.ensure_stopped.assert_called_once_with(self.plan, "old")
+        self.host.worker.ensure_running.assert_called_once_with(self.plan, "new", "old")
+
+    def test_ingress_requires_route_aware_lifecycle(self):
+        with self.assertRaisesRegex(ValueError, "route verification"):
+            self.host.ensure_stopped("go-api", "old-api")
+        with self.assertRaisesRegex(ValueError, "parallel readiness"):
+            self.host.ensure_running("go-api", "new-api", "old-api")
+        self.host.retire_previous_ingress(self.plan)
+        self.host.ingress.retire_previous_ingress.assert_called_once_with(self.plan)
+
+    def test_runtime_adapter_refuses_unknown_plan_and_identity(self):
+        with self.assertRaisesRegex(ValueError, "plan changed"):
+            self.host.start_candidate_ingress({})
+        with self.assertRaisesRegex(ValueError, "Unknown runtime"):
+            self.host.ensure_stopped("go-worker", "third")
+        self.host.worker.ensure_stopped.assert_not_called()
+        self.host.ingress.start_candidate_ingress.assert_not_called()
 
 
 if __name__ == "__main__":
