@@ -152,8 +152,25 @@ for _ in {1..60}; do
   sleep 1
 done
 [[ "$ready" == 1 ]]
-docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
-  -c "CREATE TABLE public.webhooks_project (id uuid PRIMARY KEY)"
+# Only the worker image is exercised here; the separate shared-database job
+# installs real Django migrations and exercises publication. Give this empty
+# image fixture the source relations and column types needed by the exact
+# production bootstrap, rather than weakening its shared-database guard.
+docker exec -i "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 <<'SQL'
+CREATE TABLE public.webhooks_account (
+    id uuid PRIMARY KEY, is_active boolean NOT NULL
+);
+CREATE TABLE public.webhooks_project (
+    id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES public.webhooks_account(id),
+    is_active boolean NOT NULL, django_admission_epoch uuid
+);
+CREATE TABLE public.billing_workspacegoallocation (
+    id uuid PRIMARY KEY, workspace_id uuid NOT NULL REFERENCES public.webhooks_account(id),
+    epoch bigint NOT NULL, target_id uuid, month date NOT NULL, source varchar(4) NOT NULL,
+    expires_at timestamptz NOT NULL, units bigint NOT NULL, project_ids jsonb NOT NULL,
+    refund_seal_requested_at timestamptz, consumed bigint
+);
+SQL
 target="$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton')"
 sh deploy/go-production/render-fleet-bootstrap.sh fixture "$target" | \
   docker exec -i "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1
