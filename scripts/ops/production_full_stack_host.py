@@ -553,7 +553,18 @@ class RuntimeProductionHost(ProductionHost):
     public_healthy = RuntimeShadowHost.public_healthy
 
     def _observe(self, slot):
-        return _retry(lambda: self.active()["slot"] == slot and self.public_healthy(slot), 65)
+        consecutive = 0
+
+        def check():
+            nonlocal consecutive
+            try:
+                healthy = self.active()["slot"] == slot and self.public_healthy(slot)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                healthy = False
+            consecutive = consecutive + 1 if healthy else 0
+            return consecutive >= 2
+
+        return _retry(check, 65)
 
 
 def current_host(github=None):
@@ -795,8 +806,10 @@ def main():
             github = GitHub(os.environ["HOOKSTRIDE_GITHUB_READ_TOKEN"])
             host = current_host(github)
             if isinstance(host, RuntimeProductionHost):
-                outcome = run_runtime(host, github, apply_changes=bool(args.apply or args.full_stack),
-                                      explicit=args.full_stack)
+                outcome = run_runtime(
+                    host, github, apply_changes=bool(args.apply or args.full_stack),
+                    explicit=args.full_stack,
+                )
             elif args.full_stack:
                 outcome = run_full_stack(host, github, args.full_stack)
             else:
