@@ -18,7 +18,7 @@ export function DashboardOverlays({
   setNewDestAutoReplayEnabled, newDestAutoReplayMode, setNewDestAutoReplayMode,
   newDestAutoReplayMaxAttempts, setNewDestAutoReplayMaxAttempts, showCreateProjectModal,
   handleCreateProject, projectSaving, setShowCreateProjectModal, newProjectName,
-  setNewProjectName, showDeleteAccountModal, handleConfirmDeleteAccount,
+  setNewProjectName, showDeleteAccountModal, handleConfirmDeleteAccount, accountBusy, authenticated,
   setShowDeleteAccountModal, deleteAccountConfirmText, setDeleteAccountConfirmText,
   userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug,
   setDeleteConfirmSlug,
@@ -509,6 +509,7 @@ export function DashboardOverlays({
               </div>
               <button
                 type="button"
+                disabled={accountBusy === "delete"}
                 onClick={() => {
                   setShowDeleteAccountModal(false);
                   setDeleteAccountConfirmText("");
@@ -543,6 +544,7 @@ export function DashboardOverlays({
                 <input
                   type="text"
                   required
+                  disabled={accountBusy === "delete"}
                   value={deleteAccountConfirmText}
                   onChange={(e) => setDeleteAccountConfirmText(e.target.value)}
                   placeholder={userAccount.email}
@@ -564,7 +566,7 @@ export function DashboardOverlays({
               </button>
               <button
                 type="submit"
-                disabled={deleteAccountConfirmText.trim() !== userAccount.email}
+                disabled={accountBusy === "delete" || (authenticated ? !userAccount.email || deleteAccountConfirmText !== userAccount.email : deleteAccountConfirmText.trim() !== userAccount.email)}
                 className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
               >
                 Permanently Delete Account

@@ -2,6 +2,10 @@
 // @ts-nocheck
 'use client';
 
+import { useRef, useState } from 'react';
+import { liveRequest } from './live-dashboard-api';
+import { accountPath } from './use-live-account';
+
 export function useBillingAccountActions({
   validFlexAmount, flexCreditAmount, currentPlanId, flexPurchasedBalance,
   setCurrentPlanId, setFlexPurchasedBalance, setBillingRecords, triggerToast,
@@ -15,8 +19,18 @@ export function useBillingAccountActions({
   clearTestSource, clearTestEventType, clearTestStatus, clearTestDestination,
   clearAlertChannels, setProjects, setActiveProjectId, setSupportTickets,
   setAccountUsage, setMfaEnabled, setSsrfProtection, setPayloadRedaction,
-  setWorkspace, setAccountDeletedScreen,
+  setWorkspace, setAccountDeletedScreen, liveAccount, liveInventory,
 }) {
+  const accountFlight = useRef(false);
+  const [accountBusy, setAccountBusy] = useState('');
+  async function runAccountMutation(action, work) {
+    if (accountFlight.current) return;
+    accountFlight.current = true;
+    setAccountBusy(action);
+    try { await work(); }
+    catch (error) { triggerToast('Account request failed', error.message || 'Try again.'); }
+    finally { accountFlight.current = false; setAccountBusy(''); }
+  }
   const clearProjectConfiguration = (projectId) => {
     clearTestPayload(projectId);
     clearTransformInput(projectId);
@@ -84,7 +98,18 @@ export function useBillingAccountActions({
   // ============================================================================
   const handleSaveProfileName = (e) => {
     e.preventDefault();
-    if (authenticated) return;
+    if (authenticated) {
+      if (!liveAccount.capabilities.profile || !profileNameInput.trim()) return;
+      void runAccountMutation('profile', async () => {
+        await liveRequest(accountPath, {
+          method: 'PATCH', body: JSON.stringify({ full_name: profileNameInput.trim() }),
+        });
+        liveAccount.refresh();
+        liveInventory.refresh();
+        triggerToast('Profile Updated', 'Your display name has been updated.');
+      });
+      return;
+    }
     if (!profileNameInput.trim()) return;
     const trimmed = profileNameInput.trim();
     setUserAccount((prev) => ({ ...prev, fullName: trimmed }));
@@ -179,7 +204,17 @@ export function useBillingAccountActions({
   };
 
   const handleRevokeSession = (sessionId) => {
-    if (authenticated) return;
+    if (authenticated) {
+      if (!liveAccount.sessions?.some(item => item.id === sessionId && !item.current)) return;
+      void runAccountMutation('session', async () => {
+        await liveRequest(accountPath, {
+          method: 'POST', body: JSON.stringify({ session_id: sessionId }),
+        });
+        liveAccount.refresh();
+        triggerToast('Session Revoked', 'The selected login session has been signed out.');
+      });
+      return;
+    }
     setUserAccount((prev) => ({
       ...prev,
       activeSessions: prev.activeSessions.filter((s) => s.id !== sessionId),
@@ -192,7 +227,22 @@ export function useBillingAccountActions({
 
   const handleConfirmDeleteAccount = (e) => {
     e.preventDefault();
-    if (authenticated) return;
+    if (authenticated) {
+      if (!liveAccount.capabilities.deletion || !liveAccount.user?.email || deleteAccountConfirmText !== liveAccount.user.email) return;
+      void runAccountMutation('delete', async () => {
+        const response = await fetch('/api/account/deletion', {
+          method: 'DELETE', credentials: 'same-origin', cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ confirmation_email: deleteAccountConfirmText }),
+        });
+        if (response.status !== 202) {
+          const data = await response.json().catch(() => null);
+          throw new Error(typeof data?.detail === 'string' ? data.detail : 'Account deletion was not accepted.');
+        }
+        window.location.replace('/account/deletion/complete');
+      });
+      return;
+    }
     if (deleteAccountConfirmText.trim() !== userAccount.email) {
       triggerToast(
         "Confirmation Mismatch",
@@ -244,6 +294,6 @@ export function useBillingAccountActions({
 
   return {
     handlePurchaseFlexCredits, handleSaveProfileName, handleRequestEmailChange,
-    handleVerifyNewEmail, handleRevokeSession, handleConfirmDeleteAccount,
+    handleVerifyNewEmail, handleRevokeSession, handleConfirmDeleteAccount, accountBusy,
   };
 }

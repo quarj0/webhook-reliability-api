@@ -70,6 +70,7 @@ function EnvironmentDashboard({
 }) {
   const {
     liveInventory,
+    liveAccount,
     projectSaving,
     setProjectSaving,
     mobileNavOpen,
@@ -312,12 +313,12 @@ function EnvironmentDashboard({
   useEffect(() => {
     if (live) setWorkspaceNameInput(liveMembership?.account_name || "");
     if (authenticated)
-      setProfileNameInput(liveInventory.account.fullName || "");
+      setProfileNameInput(userAccount.fullName || "");
   }, [
     live,
     authenticated,
     liveMembership?.account_name,
-    liveInventory.account.fullName,
+    userAccount.fullName,
     setWorkspaceNameInput,
     setProfileNameInput,
   ]);
@@ -543,6 +544,7 @@ function EnvironmentDashboard({
     handleVerifyNewEmail,
     handleRevokeSession,
     handleConfirmDeleteAccount,
+    accountBusy,
   } = useBillingAccountActions({
     validFlexAmount,
     flexCreditAmount,
@@ -596,6 +598,8 @@ function EnvironmentDashboard({
     setPayloadRedaction,
     setWorkspace,
     setAccountDeletedScreen,
+    liveAccount,
+    liveInventory,
   });
 
   const {
@@ -832,6 +836,8 @@ function EnvironmentDashboard({
     handleVerifyNewEmail,
     handleRevokeSession,
     handleConfirmDeleteAccount,
+    accountBusy,
+    liveAccount,
     handleDispatchTestWebhook,
     handleReplayEvent,
     handleBulkReplay,
