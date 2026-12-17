@@ -28,6 +28,14 @@ DO \$\$
 BEGIN
     IF current_database() <> current_setting('hookstride.bootstrap_database')
        OR to_regclass('public.webhooks_project') IS NULL
+       OR to_regclass('public.webhooks_account') IS NULL
+       OR to_regclass('public.billing_workspacegoallocation') IS NULL
+       OR NOT has_table_privilege(current_user, 'public.webhooks_project', 'SELECT')
+       OR NOT has_table_privilege(current_user, 'public.webhooks_project', 'UPDATE')
+       OR NOT has_table_privilege(current_user, 'public.webhooks_account', 'SELECT')
+       OR NOT has_table_privilege(current_user, 'public.webhooks_account', 'UPDATE')
+       OR NOT has_table_privilege(current_user, 'public.billing_workspacegoallocation', 'SELECT')
+       OR NOT has_table_privilege(current_user, 'public.billing_workspacegoallocation', 'UPDATE')
        OR current_user <> session_user
        OR current_setting('session_replication_role') <> 'origin'
        OR current_user <> (SELECT pg_get_userbyid(relowner)
@@ -109,6 +117,6 @@ GRANT INSERT ON hookstride_data.delivery_attempts TO hookstride_prod_go_worker;
 GRANT UPDATE(status) ON hookstride_data.events TO hookstride_prod_go_worker;
 -- Deliberately no compatibility attestation here: only an operator who has
 -- verified the actual worker binary may attest the login.
-COMMIT;
 SQL
-
+cat "$root/dataplane/production_publisher_grants.sql"
+printf '\nCOMMIT;\n'

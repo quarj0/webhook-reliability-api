@@ -289,3 +289,27 @@ This adds a workspace/project index and negative tests for foreign bindings,
 extra active projects, wrong publisher and wrong grant allocation. It does
 not grant a restricted publisher login the schema owner's current powers.
 That database execution boundary still needs a separately verified contract.
+
+
+### Restricted grant publisher primitive
+
+The private production bootstrap installs the narrowly granted
+`hookstride_data.publish_commissioned_workspace_grant` operation. The
+authenticated publisher session can provision a grant from a durable,
+current Django reservation and publish a monotone held Flex extension.
+It cannot supply arbitrary capacity, change tenant bindings, alter project
+authority, open a grant after an unsettled prior allocation, modify
+consumption, or perform direct table writes. The database verifies actual
+session identity, the pinned target, the complete canonical source scope,
+handoff and worker/publisher roles, allocation identity and grant
+membership under locks. The function uses a fixed search path and no
+public execute privilege.
+
+The hosted shared-PostgreSQL rehearsal creates synthetic source and target
+rows, rejects impersonation, wrong pins, foreign scope and unsettled
+allocations, tests direct permission denials, and verifies idempotent
+publication before rolling back. This is one restricted execution
+primitive: the recurring Django orchestration still needs the scoped
+configuration and settlement operations before the production publisher
+can replace its existing owner connection. No production rollout or live
+role verification is implied by installation of this contract.

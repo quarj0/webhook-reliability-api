@@ -9,6 +9,7 @@ on:
       - deploy/egress/Dockerfile.go-production
       - deploy/go-production/**
       - scripts/ci/check-go-production-compose.py
+      - scripts/ci/rehearse-production-publisher.sql
       - scripts/ci/production-go-images.sh
       - scripts/ci/production_candidate.py
       - scripts/ops/production_candidate_admission.py
@@ -204,6 +205,16 @@ jobs:
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','public.webhooks_project','SELECT') OR has_table_privilege('hookstride_prod_go_api','public.webhooks_project','SELECT')")" = f
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.events','SELECT')")" = t
           test "$(sql -Atc "SELECT has_table_privilege('hookstride_prod_go_worker','hookstride_data.projects','UPDATE')")" = f
+
+      - name: Verify restricted publisher session identity, scope, and grant idempotency
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
+            -d hookstride_production_fixture < scripts/ci/rehearse-production-publisher.sql
 
   rehearse-exact-go-images:
     if: github.repository == 'quarj0/webhook-reliability-api'
