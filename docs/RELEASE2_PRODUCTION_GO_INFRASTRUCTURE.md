@@ -198,3 +198,15 @@ for every workspace. Hosted image rehearsal uses an empty disposable TLS
 database to test rejected target/plaintext connections and normal worker
 startup and drain. This is not a production traffic or tenant isolation
 acceptance test.
+
+
+### Journal-compatible worker replacement
+
+The Go worker lifecycle adapter validates the exact old and candidate IDs,
+the verified Go image digest, the restricted container profile, unchanged
+credentials and authority settings, and both isolated networks before any
+mutation. It refuses concurrent consumers, requires a clean restart-fenced
+peer before starting its replacement, and invokes both the native network
+check and the live worker readiness command before enabling restart. The
+same lifecycle supports rollback to the exact previous worker. This is an
+adapter component; it is not yet wired to the live runtime-v2 host entrypoint.

@@ -3,8 +3,8 @@ import copy
 import unittest
 from unittest.mock import Mock
 
-from production_full_stack_docker import GO_PROJECT, ingress_name, ingress_request
-from production_full_stack_go import DB_BRIDGE, EGRESS_BRIDGE, GoIngressLifecycle
+from production_full_stack_docker import GO_PROJECT, clone_request, ingress_name, ingress_request
+from production_full_stack_go import DB_BRIDGE, EGRESS_BRIDGE, GoIngressLifecycle, GoWorkerLifecycle, WORKER_FLAGS
 from production_full_stack_transaction import INGRESS_ROLES
 
 OLD, NEW = "a" * 40, "b" * 40
@@ -160,6 +160,80 @@ class GoIngressTests(unittest.TestCase):
         old["Config"]["Env"] = []
         with self.assertRaisesRegex(ValueError, "filtering proxy"):
             self.host.verify_previous_ingress(self.plan)
+
+
+class GoWorkerTests(unittest.TestCase):
+    def setUp(self):
+        self.plan = {
+            "revision": NEW, "old_revision": OLD, "images": {"go": DIGEST},
+            "old": {"go-worker": "1" * 64}, "new": {"go-worker": "2" * 64},
+        }
+        self.engine = FakeEngine({"old": {role: f"{i:064x}" for i, role in enumerate(INGRESS_ROLES, 3)},
+                                  "new": {role: f"{i:064x}" for i, role in enumerate(INGRESS_ROLES, 5)}})
+        self.engine.objects.clear()
+        self.old_id, self.new_id = self.plan["old"]["go-worker"], self.plan["new"]["go-worker"]
+        old = profile("go-api", self.old_id, OLD)
+        old["Name"] = "/hookstride-prod-managed-go-worker-" + OLD[:7]
+        old["Config"].update(Cmd=["deliver-production-fleet"],
+                             Healthcheck={"Test": ["CMD", "/hookstride-data-plane", "check-fleet-worker"]},
+                             Env=[key + "=" + value for key, value in WORKER_FLAGS.items()] +
+                             ["HOOKSTRIDE_GO_FLEET_TARGET_ID=11111111-1111-1111-1111-111111111111"])
+        old["Config"]["Labels"]["com.docker.compose.service"] = "go-worker"
+        old["NetworkSettings"]["Networks"] = {
+            key: {"IPAMConfig": None, "Aliases": ["go-worker"]}
+            for key in (DB_BRIDGE, EGRESS_BRIDGE)
+        }
+        request = clone_request(old, DIGEST, NEW)
+        new = copy.deepcopy(old)
+        new.update(Id=self.new_id, Image=IMAGE, Name="/hookstride-prod-managed-go-worker-" + NEW[:7],
+                   Config={**old["Config"], "Image": DIGEST, "Labels": request["Labels"]},
+                   HostConfig=request["HostConfig"],
+                   State={**old["State"], "Running": False, "Status": "created"})
+        self.engine.objects = {self.old_id: old, self.new_id: new}
+        def start(role, identity, peer):
+            assert not self.engine.inspect(peer)["State"]["Running"]
+            self.engine.inspect(identity)["State"].update(Running=True, Status="running")
+        self.engine.start = Mock(side_effect=start)
+        self.docker = Mock()
+        self.host = GoWorkerLifecycle(self.engine, self.docker)
+
+    def test_replacement_and_rollback_require_exclusive_worker_and_live_readiness(self):
+        self.assertTrue(self.host.verify_worker(self.plan, "old"))
+        with self.assertRaisesRegex(ValueError, "stopped"):
+            self.host.ensure_running(self.plan, self.new_id, self.old_id)
+        self.host.ensure_stopped(self.plan, self.old_id)
+        self.host.ensure_running(self.plan, self.new_id, self.old_id)
+        self.docker.assert_any_call(["exec", self.new_id, "/hookstride-data-plane", "check-fleet-worker"], 10)
+        self.host.ensure_stopped(self.plan, self.new_id)
+        self.host.ensure_running(self.plan, self.old_id, self.new_id)
+        self.assertTrue(self.host.verify_worker(self.plan, "old"))
+
+    def test_worker_profile_rejects_network_and_authority_drift(self):
+        self.engine.external = DB_BRIDGE
+        with self.assertRaisesRegex(ValueError, "isolated"):
+            self.host.verify_worker(self.plan, "old")
+        self.engine.external = None
+        self.engine.inspect(self.new_id)["Config"]["Env"].remove(
+            "HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY=1")
+        with self.assertRaisesRegex(ValueError, "fleet binding"):
+            self.host.ensure_stopped(self.plan, self.old_id)
+        self.assertTrue(self.engine.inspect(self.old_id)["State"]["Running"])
+
+    def test_refuses_third_worker_or_unverified_image(self):
+        other = copy.deepcopy(self.engine.inspect(self.old_id))
+        other["Id"] = "f" * 64
+        self.engine.objects[other["Id"]] = other
+        with self.assertRaisesRegex(ValueError, "concurrent"):
+            self.host.ensure_stopped(self.plan, self.old_id)
+        del self.engine.objects[other["Id"]]
+        self.engine.image = Mock(return_value={"RepoDigests": []})
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            self.host.ensure_stopped(self.plan, self.old_id)
+
+    def test_health_failure_is_not_success(self):
+        self.docker.side_effect = RuntimeError("not ready")
+        with self.assertRaisesRegex(RuntimeError, "not ready"):
+            self.host.verify_worker(self.plan, "old")
 
 
 if __name__ == "__main__":

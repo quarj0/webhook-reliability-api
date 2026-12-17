@@ -1,14 +1,15 @@
-"""Go ingress lifecycle for the shared, journaled production rollout.
+"""Go ingress and delivery worker lifecycle for the shared, journaled production rollout.
 
 The installed controller must supply the existing route observation callback
 and hold the same writer lease around mutations. This component does not
 commission a fleet, change database authority, or authorize public routing.
 """
 import re
+import subprocess
 import time
 
 from production_candidate_admission import GO_IMAGES
-from production_full_stack_docker import ingress_name, verify_ingress_peer
+from production_full_stack_docker import ingress_name, verify_ingress_peer, verify_peer
 from production_full_stack_drain import GO_PROJECT, require_stopped_peer
 from production_full_stack_transaction import INGRESS_ROLES
 
@@ -184,3 +185,131 @@ class GoIngressLifecycle:
             old, _, _, _ = self._pair(plan, role)
             require_stopped_peer(self.engine, role, old["Id"])
         return True
+
+
+WORKER = "go-worker"
+WORKER_FLAGS = {
+    "HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY": "1",
+    "HOOKSTRIDE_GO_DELIVERY_AUTHORITY_EPOCH": "1",
+    "HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER": "1",
+    "HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY": "http://hookstride-production-go-egress:3128",
+}
+
+
+def worker_profile(engine, obj, revision):
+    """Refuse a worker outside the commissioned, isolated delivery profile."""
+    config, hc = obj["Config"], obj["HostConfig"]
+    labels = config["Labels"]
+    require(re.fullmatch(r"[a-f0-9]{64}", obj["Id"])
+            and labels.get("org.opencontainers.image.revision") == revision
+            and labels.get("com.docker.compose.project") == GO_PROJECT
+            and labels.get("com.docker.compose.service") == WORKER
+            and labels.get("traefik.enable", "false") == "false"
+            and config["Cmd"] == ["deliver-production-fleet"]
+            and config["Entrypoint"] == ["/hookstride-data-plane"]
+            and config["User"] == "65532:65532"
+            and config.get("Healthcheck", {}).get("Test") ==
+            ["CMD", "/hookstride-data-plane", "check-fleet-worker"]
+            and hc["Privileged"] is False and hc["ReadonlyRootfs"] is True
+            and not hc.get("PortBindings") and not hc.get("CapAdd")
+            and "ALL" in (hc.get("CapDrop") or [])
+            and any(value in ("no-new-privileges", "no-new-privileges:true")
+                    for value in (hc.get("SecurityOpt") or []))
+            and not hc.get("PidMode") and hc.get("IpcMode") != "host"
+            and not hc.get("Links") and not hc.get("VolumesFrom"),
+            "Go worker security profile changed")
+    endpoints = obj["NetworkSettings"]["Networks"]
+    require(set(endpoints) == {DB_BRIDGE, EGRESS_BRIDGE}
+            and hc["NetworkMode"] in endpoints, "Unexpected Go worker network")
+    for name, endpoint in endpoints.items():
+        private_bridge(engine, name)
+        require(not endpoint.get("IPAMConfig") and not endpoint.get("Links")
+                and not endpoint.get("DriverOpts"), "Unexpected Go worker endpoint")
+    mounts = obj["Mounts"]
+    require(len(mounts) == 1 and mounts[0]["Type"] == "bind"
+            and mounts[0]["Destination"] == "/run/hookstride-db/ca.crt"
+            and mounts[0]["RW"] is False, "Go worker database CA mount changed")
+    env = {}
+    for entry in config["Env"]:
+        key, sep, value = entry.partition("=")
+        require(sep and key not in env, "Invalid Go worker environment")
+        env[key] = value
+    require(all(env.get(key) == value for key, value in WORKER_FLAGS.items())
+            and re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}",
+                             env.get("HOOKSTRIDE_GO_FLEET_TARGET_ID", ""))
+            and env["HOOKSTRIDE_GO_FLEET_TARGET_ID"] != "00000000-0000-0000-0000-000000000000"
+            and not any(env.get(key) for key in (
+                "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", "HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS",
+                "HOOKSTRIDE_GO_INBOUND_CONFIG_FILE")),
+            "Go worker fleet binding changed")
+
+
+class GoWorkerLifecycle:
+    """Singleton adapter for the existing runtime journal, not a commissioning CLI."""
+
+    def __init__(self, engine, docker):
+        require(engine.project == GO_PROJECT, "Go worker requires the production Go project")
+        self.engine, self.docker = engine, docker
+
+    def _pair(self, plan):
+        revision, digest = plan["revision"], plan["images"]["go"]
+        require(re.fullmatch(GO_IMAGES["go"], digest), "Invalid Go image receipt")
+        image = self.engine.image(digest)
+        require(digest in image["RepoDigests"]
+                and image["Config"]["Labels"]["org.opencontainers.image.revision"] == revision,
+                "Go worker image differs from verified receipt")
+        old, new = (self.engine.inspect(plan[side][WORKER]) for side in ("old", "new"))
+        require(old["Id"] == plan["old"][WORKER] and new["Id"] == plan["new"][WORKER]
+                and new["Name"] == "/hookstride-prod-managed-go-worker-" + revision[:7],
+                "Go worker identity changed")
+        worker_profile(self.engine, old, plan["old_revision"])
+        worker_profile(self.engine, new, revision)
+        verify_peer(old, new, image["Id"], revision)
+        running = self.engine.containers(WORKER)
+        require(len(running) <= 1 and all(item["Id"] in {old["Id"], new["Id"]} for item in running),
+                "Unexpected concurrent Go worker")
+        return old, new
+
+    def _healthy(self, identity):
+        obj = self.engine.inspect(identity)
+        if (not obj["State"]["Running"] or obj["State"].get("Restarting")
+                or [item["Id"] for item in self.engine.containers(WORKER)] != [identity]
+                or not self.engine.term_ready(identity)):
+            return False
+        self.docker(["exec", identity, "/hookstride-data-plane", "check-worker-network"], 10)
+        self.docker(["exec", identity, "/hookstride-data-plane", "check-fleet-worker"], 10)
+        return True
+
+    def verify_worker(self, plan, side):
+        require(side in ("old", "new"), "Invalid Go worker generation")
+        old, new = self._pair(plan)
+        active, inactive = (old, new) if side == "old" else (new, old)
+        require_stopped_peer(self.engine, WORKER, inactive["Id"])
+        return self._healthy(active["Id"])
+
+    def ensure_stopped(self, plan, identity):
+        old, new = self._pair(plan)
+        require(identity in (old["Id"], new["Id"]), "Unknown Go worker identity")
+        self.engine.stop(WORKER, identity)
+        require_stopped_peer(self.engine, WORKER, identity)
+
+    def ensure_running(self, plan, identity, peer):
+        old, new = self._pair(plan)
+        require((identity, peer) in ((old["Id"], new["Id"]), (new["Id"], old["Id"])),
+                "Unknown Go worker generation")
+        require_stopped_peer(self.engine, WORKER, peer)
+        self.engine.start(WORKER, identity, peer)
+        deadline = time.monotonic() + 75
+        while True:
+            self._pair(plan)
+            require_stopped_peer(self.engine, WORKER, peer)
+            try:
+                if self._healthy(identity):
+                    break
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                pass
+            require(time.monotonic() < deadline, "Go worker readiness timed out")
+            time.sleep(2)
+        self.engine.set_restart_policy(identity, "unless-stopped")
+        require(self.verify_worker(plan, "new" if identity == new["Id"] else "old") is True,
+                "Go worker readiness changed")
