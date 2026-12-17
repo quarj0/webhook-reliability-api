@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-worker-network|check-signal-ready}"
+	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-worker-network|check-signal-ready|check-probe-health}"
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
@@ -30,6 +30,11 @@ func main() {
 	case "check-health":
 		if err := checkHealth(); err != nil {
 			log.Fatal("Go data plane health check failed")
+		}
+		return
+	case "check-probe-health":
+		if err := checkDestinationProbeHealth(); err != nil {
+			log.Fatal("Go destination probe health check failed")
 		}
 		return
 	case "check-signal-ready":
@@ -199,19 +204,25 @@ func main() {
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 * 1024,
 	}
-	stopped := make(chan struct{})
+	stopped := make(chan error, 1)
 	go func() {
-		defer close(stopped)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(shutdown)
+		if err := srv.Shutdown(shutdown); err != nil {
+			_ = srv.Close()
+			stopped <- err
+			return
+		}
+		stopped <- nil
 	}()
 	log.Print("Go data-plane prototype starting")
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal("data-plane HTTP server failed")
 	}
-	<-stopped
+	if err := <-stopped; err != nil {
+		log.Fatal("Go data-plane HTTP server did not drain within shutdown deadline")
+	}
 }
 
 func openPool(ctx context.Context, dsn string, max int32) *pgxpool.Pool {
@@ -243,3 +254,4 @@ func newRuntimePool(ctx context.Context, cfg *pgxpool.Config, max int32, epoch s
 	}
 	return pool
 }
+

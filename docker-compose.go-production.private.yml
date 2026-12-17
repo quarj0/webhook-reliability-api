@@ -95,6 +95,11 @@ services:
     depends_on:
       egress-proxy:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/hookstride-data-plane", "check-probe-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
   egress-proxy:
     image: ${HOOKSTRIDE_PRODUCTION_GO_EGRESS_IMAGE:?Verified Go egress image digest required}
@@ -128,3 +133,4 @@ networks:
     external: true
     name: ${HOOKSTRIDE_PRODUCTION_GO_PRIVATE_NETWORK:?Operator-created internal bridge required}
   proxy-uplink: {}
+

@@ -59,11 +59,13 @@ probe="$(docker run -d --network "$network" --network-alias fixture-serving-prob
   --label com.docker.compose.service=go-destination-probe \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --restart unless-stopped \
+  -e HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN="whprobe_$(printf '%064d' 1)" \
   -e HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY=http://fixture-proxy:3128 "$go_image" serve-probes)"
 ready=0
 for _ in {1..30}; do
   if docker logs "$probe" 2>&1 | grep -Fq "Go destination probe shutdown handler installed" &&
-     docker exec "$probe" /hookstride-data-plane check-signal-ready >/dev/null 2>&1; then
+     docker exec "$probe" /hookstride-data-plane check-signal-ready >/dev/null 2>&1 &&
+     docker exec "$probe" /hookstride-data-plane check-probe-health >/dev/null 2>&1; then
     ready=1; break
   fi
   sleep 1
@@ -80,6 +82,7 @@ fi
 # Reuse the actual host lifecycle adapter on this disposable runner only.
 staged_probe="hookstride-prod-managed-go-destination-probe-${GITHUB_SHA:0:7}"
 PYTHONPATH=scripts/ops python3 - "$probe" "$go_image" "$GITHUB_SHA" "$work" <<'PY'
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -95,7 +98,11 @@ image_id = engine.image(image)["Id"]
 candidate = engine.create_ingress_peer("go-destination-probe", old, image, image_id, revision)
 engine.start_ingress_peer("go-destination-probe", candidate, old_id, image_id, revision)
 for _ in range(30):
-    if engine.term_ready(candidate):
+    ready = subprocess.run(
+        ["docker", "exec", candidate, "/hookstride-data-plane", "check-probe-health"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+    )
+    if engine.term_ready(candidate) and ready.returncode == 0:
         break
     time.sleep(1)
 else:
@@ -134,3 +141,4 @@ docker push "$go_image" > "$work/go.log"
 docker push "$egress_image" > "$work/egress.log"
 python3 scripts/ci/production_candidate.py "$work/go.log" "$RUNNER_TEMP/hookstride-production-go-images.json" --go-egress-push-output "$work/egress.log"
 echo "Published tested Go image digests; no production runtime was changed."
+
