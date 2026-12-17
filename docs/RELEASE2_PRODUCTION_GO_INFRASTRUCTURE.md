@@ -137,3 +137,31 @@ stopping the entire fleet in dependency order is not a zero-downtime ingress
 rollout: normal releases need private staging and healthy ingress replacement
 before retiring the old serving generation. Fixed-address dependencies must
 remain stable unless a separately verified replacement strategy is available.
+
+
+
+### Ingress generation retirement and readiness
+
+The version-2 journal now commits the new generation before any prior Go
+ingress is retired. If a stop fails or the process is interrupted after that
+commit, recovery retries retirement of the exact former container IDs. It
+must not restore a route to an ingress replica that may already be stopped.
+The previous containers remain available as forensic evidence; no persistent
+volumes are deleted. An unexpected third running generation blocks another
+rollout.
+
+The Go ingress lifecycle component inspects exact managed names, immutable
+image receipts, generation-specific aliases, private bridge isolation and
+container security profiles. It requires the Go API's private database
+readiness, not merely public liveness, and the destination-probe server's
+delegated authorization route to return 401 without contacting a customer.
+The live observer additionally checks that neither ingress process can
+bypass its private network. Failed HTTP shutdown no longer reports a
+successful drain.
+
+These are building blocks for the existing permanent controller, not a
+commissioning command. Do not install the shadow changes without the
+corresponding reviewed Go lifecycle module. The remaining host integration
+must prove stable gateway and filtering proxy identities, worker database
+authority, configuration publication, generation-specific Django upstream
+configuration and real origin/edge traffic before ordinary automatic releases.

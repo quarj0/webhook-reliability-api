@@ -1,0 +1,184 @@
+"""Go ingress lifecycle for the shared, journaled production rollout.
+
+The installed controller must supply the existing route observation callback
+and hold the same writer lease around mutations. This component does not
+commission a fleet, change database authority, or authorize public routing.
+"""
+import re
+import time
+
+from production_candidate_admission import GO_IMAGES
+from production_full_stack_docker import ingress_name, verify_ingress_peer
+from production_full_stack_drain import GO_PROJECT, require_stopped_peer
+from production_full_stack_transaction import INGRESS_ROLES
+
+DB_BRIDGE = GO_PROJECT + "_go-db"
+EGRESS_BRIDGE = GO_PROJECT + "_go-egress"
+COMMANDS = {"go-api": ["serve-public-ingress"], "go-destination-probe": ["serve-probes"]}
+CHECKS = {"go-api": "check-health", "go-destination-probe": "check-probe-health"}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def private_bridge(engine, name):
+    network = engine.network(name)
+    require(network["Name"] == name and network["Driver"] == "bridge"
+            and network["Internal"] is True and network.get("EnableIPv6") is False,
+            "Go ingress requires an isolated IPv4 bridge")
+    return network
+
+
+def ingress_profile(engine, role, obj, revision):
+    """Check live or staged ingress without dumping environment or secrets."""
+    require(role in COMMANDS and re.fullmatch(r"[a-f0-9]{40}", revision),
+            "Unexpected Go ingress role or revision")
+    labels = obj["Config"]["Labels"]
+    config = obj["Config"]
+    hc = obj["HostConfig"]
+    require(re.fullmatch(r"[a-f0-9]{64}", obj["Id"])
+            and obj["Name"] == "/" + ingress_name(role, revision)
+            and labels.get("org.opencontainers.image.revision") == revision
+            and labels.get("com.docker.compose.project") == GO_PROJECT
+            and labels.get("com.docker.compose.service") == role
+            and labels.get("traefik.enable", "false") == "false"
+            and config["Cmd"] == COMMANDS[role]
+            and config["Entrypoint"] == ["/hookstride-data-plane"]
+            and config["User"] == "65532:65532"
+            and hc["Privileged"] is False and hc["ReadonlyRootfs"] is True
+            and hc.get("PortBindings") in (None, {})
+            and not hc.get("CapAdd") and "ALL" in (hc.get("CapDrop") or [])
+            and any(value in ("no-new-privileges", "no-new-privileges:true")
+                    for value in (hc.get("SecurityOpt") or []))
+            and not hc.get("PidMode") and hc.get("IpcMode") != "host"
+            and not hc.get("Links") and not hc.get("VolumesFrom"),
+            "Go ingress security profile changed")
+    endpoints = obj["NetworkSettings"]["Networks"]
+    edge = DB_BRIDGE if role == "go-api" else EGRESS_BRIDGE
+    remaining = set(endpoints) - {edge}
+    require(edge in endpoints and len(remaining) == 1
+            and hc["NetworkMode"] in endpoints, "Unexpected Go ingress network")
+    shared = remaining.pop()
+    require(shared not in (DB_BRIDGE, EGRESS_BRIDGE),
+            "Private ingress bridge overlaps delivery or database network")
+    for name, endpoint in endpoints.items():
+        private_bridge(engine, name)
+        require(not endpoint.get("IPAMConfig") and not endpoint.get("Links")
+                and not endpoint.get("DriverOpts")
+                and set(endpoint.get("Aliases") or []) == {ingress_name(role, revision)},
+                "Go ingress must use dynamic, generation-specific network aliases")
+    if role == "go-destination-probe":
+        values = {}
+        for entry in config["Env"]:
+            key, sep, value = entry.partition("=")
+            require(sep and key not in values, "Invalid Go probe environment")
+            values[key] = value
+        require(values.get("HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY")
+                == "http://hookstride-production-go-egress:3128",
+                "Go destination probe filtering proxy changed")
+    if role == "go-api":
+        mounts = obj["Mounts"]
+        require(len(mounts) == 1 and mounts[0]["Type"] == "bind"
+                and mounts[0]["Destination"] == "/run/hookstride-db/ca.crt"
+                and mounts[0]["RW"] is False, "Go ingress database CA mount changed")
+    else:
+        require(not obj["Mounts"], "Destination probe must not mount host data")
+    return shared
+
+
+class GoIngressLifecycle:
+    """Exact-ID lifecycle and private readiness checks for generation pairs."""
+
+    def __init__(self, engine, docker, observe):
+        require(engine.project == GO_PROJECT, "Go ingress requires the production Go project")
+        self.engine, self.docker, self.observe = engine, docker, observe
+
+    def _pair(self, plan, role):
+        require(role in INGRESS_ROLES, "Unknown ingress role")
+        revision = plan["revision"]
+        digest = plan["images"]["go"]
+        require(re.fullmatch(GO_IMAGES["go"], digest), "Invalid Go image receipt")
+        image = self.engine.image(digest)
+        require(digest in image["RepoDigests"]
+                and image["Config"]["Labels"]["org.opencontainers.image.revision"] == revision,
+                "Go image identity differs from verified receipt")
+        old, new = (self.engine.inspect(plan[side][role]) for side in ("old", "new"))
+        require(old["Id"] == plan["old"][role] and new["Id"] == plan["new"][role],
+                "Ingress container identity changed")
+        shared = ingress_profile(self.engine, role, old, plan["old_revision"])
+        require(ingress_profile(self.engine, role, new, revision) == shared,
+                "Candidate ingress bridge changed")
+        verify_ingress_peer(old, new, image["Id"], revision, role)
+        require(all(item["Id"] in {old["Id"], new["Id"]}
+                    for item in self.engine.containers(role)), "Unexpected third ingress generation")
+        return old, new, image["Id"], shared
+
+    def _healthy(self, obj, role):
+        if not obj["State"]["Running"] or obj["State"].get("Restarting"):
+            return False
+        identity = obj["Id"]
+        if not self.engine.term_ready(identity):
+            return False
+        self.docker(["exec", identity, "/hookstride-data-plane", "check-worker-network"], 10)
+        self.docker(["exec", identity, "/hookstride-data-plane", CHECKS[role]], 10)
+        return True
+
+    def _verify(self, plan, side):
+        bridges = set()
+        for role in INGRESS_ROLES:
+            old, new, _, shared = self._pair(plan, role)
+            bridges.add(shared)
+            obj = old if side == "old" else new
+            if not self._healthy(obj, role):
+                return False
+        return len(bridges) == 1
+
+    def verify_previous_ingress(self, plan):
+        return self._verify(plan, "old")
+
+    def verify_candidate_ingress(self, plan):
+        return self._verify(plan, "new")
+
+    def start_candidate_ingress(self, plan):
+        require(self.verify_previous_ingress(plan) is True, "Serving ingress not ready")
+        for role in INGRESS_ROLES:
+            old, new, image_id, _ = self._pair(plan, role)
+            self.engine.start_ingress_peer(
+                role, new["Id"], old["Id"], image_id, plan["revision"],
+            )
+            deadline = time.monotonic() + 60
+            while True:
+                _, current, _, _ = self._pair(plan, role)
+                try:
+                    if self._healthy(current, role):
+                        break
+                except (OSError, RuntimeError):
+                    pass
+                require(time.monotonic() < deadline, "Candidate Go ingress readiness timed out")
+                time.sleep(2)
+            self.engine.set_restart_policy(new["Id"], "unless-stopped")
+        require(self.verify_candidate_ingress(plan) is True, "Candidate ingress not ready")
+
+    def _retire(self, plan, inactive_side, active_side):
+        slot = plan["old_slot"] if active_side == "old" else plan["new_slot"]
+        for role in reversed(INGRESS_ROLES):
+            require(self.observe(slot) is True and self._verify(plan, active_side) is True,
+                    "Cannot retire ingress without verified serving route")
+            old, new, _, _ = self._pair(plan, role)
+            obj = old if inactive_side == "old" else new
+            self.engine.stop(role, obj["Id"])
+            require_stopped_peer(self.engine, role, obj["Id"])
+
+    def discard_candidate_ingress(self, plan):
+        self._retire(plan, "new", "old")
+
+    def retire_previous_ingress(self, plan):
+        self._retire(plan, "old", "new")
+
+    def verify_ingress_retired(self, plan):
+        for role in INGRESS_ROLES:
+            old, _, _, _ = self._pair(plan, role)
+            require_stopped_peer(self.engine, role, old["Id"])
+        return True

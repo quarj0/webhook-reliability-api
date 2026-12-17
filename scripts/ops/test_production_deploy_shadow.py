@@ -50,12 +50,29 @@ class ShadowTests(unittest.TestCase):
             self.assertTrue(_probe(False, "/api/v2/health/", 200, "aaaaaaa", data_plane="go"))
 
     def test_runtime_checks_both_control_and_data_planes_at_origin_and_edge(self):
-        with patch("production_deploy_shadow._probe", return_value=True) as probe:
+        with (
+            patch("production_deploy_shadow._probe", return_value=True) as probe,
+            patch("production_deploy_shadow._run") as run,
+        ):
             self.assertTrue(RuntimeShadowHost().public_healthy(
                 "hookstride-prod-private-candidate-aaaaaaa",
             ))
+        for command in ("check-worker-network", "check-health"):
+            run.assert_any_call(["/usr/bin/docker", "--host", "unix:///var/run/docker.sock",
+                                 "exec", "hookstride-prod-managed-go-api-aaaaaaa",
+                                 "/hookstride-data-plane", command], 10)
         self.assertEqual(probe.call_count, 8)
         for origin in (True, False):
             probe.assert_any_call(origin, "/control/v2/me/", 401, "aaaaaaa")
             probe.assert_any_call(origin, "/api/v2/health/", 200, "aaaaaaa", data_plane="go")
             probe.assert_any_call(origin, "/api/v2/events/", 401, "aaaaaaa", data_plane="go")
+
+
+    def test_runtime_never_accepts_public_liveness_without_private_readiness(self):
+        with (
+            patch("production_deploy_shadow._run", side_effect=RuntimeError("DB unavailable")),
+            patch("production_deploy_shadow._probe", return_value=True) as probe,
+            self.assertRaises(RuntimeError),
+        ):
+            RuntimeShadowHost().public_healthy("hookstride-prod-private-candidate-aaaaaaa")
+        probe.assert_not_called()

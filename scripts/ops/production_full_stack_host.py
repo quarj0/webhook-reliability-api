@@ -61,11 +61,13 @@ BEAT_PROBE = (
 HOST_FILES = frozenset({
     "scripts/ops/production_full_stack_host.py",
     "scripts/ops/production_full_stack_docker.py",
+    "scripts/ops/production_full_stack_go.py",
     "scripts/ops/production_full_stack_preflight.py",
     "scripts/ops/production_full_stack_transaction.py",
     "scripts/ops/production_full_stack_drain.py",
     "scripts/ops/test_production_full_stack_host.py",
     "scripts/ops/test_production_full_stack_docker.py",
+    "scripts/ops/test_production_full_stack_go.py",
     "scripts/ops/test_production_full_stack_preflight.py",
     "scripts/ops/test_production_full_stack_transaction.py",
     "scripts/ops/test_production_full_stack_drain.py",
@@ -438,3 +440,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
