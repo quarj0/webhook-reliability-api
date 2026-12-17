@@ -690,6 +690,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Destination inventory and replay policies */}
                 {!showNoProjectEmptyState && activeNav === "destinations" && (
                   <DestinationsSection
+                    triggerToast={triggerToast}
                     currentPlan={currentPlan}
                     endpoints={endpoints}
                     canDestination={canDestination}
@@ -940,6 +941,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         setDeleteAccountConfirmText={setDeleteAccountConfirmText}
         userAccount={userAccount}
         projectToDelete={projectToDelete}
+        setProjectToDelete={setProjectToDelete}
         handleConfirmDeleteProject={handleConfirmDeleteProject}
         deleteConfirmSlug={deleteConfirmSlug}
         setDeleteConfirmSlug={setDeleteConfirmSlug}

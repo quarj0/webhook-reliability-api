@@ -20,7 +20,7 @@ export function DashboardOverlays({
   handleCreateProject, projectSaving, setShowCreateProjectModal, newProjectName,
   setNewProjectName, showDeleteAccountModal, handleConfirmDeleteAccount,
   setShowDeleteAccountModal, deleteAccountConfirmText, setDeleteAccountConfirmText,
-  userAccount, projectToDelete, handleConfirmDeleteProject, deleteConfirmSlug,
+  userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug,
   setDeleteConfirmSlug,
 }) {
   return (

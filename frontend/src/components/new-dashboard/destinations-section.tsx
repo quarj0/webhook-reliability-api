@@ -6,7 +6,7 @@ import { Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from
 import { StatusPill } from './ui-primitives';
 
 export function DestinationsSection({
-  currentPlan, endpoints, canDestination, setShowAddDestModal,
+  triggerToast, currentPlan, endpoints, canDestination, setShowAddDestModal,
   isSandboxEnv, replayAccess, setActiveNav,
   setTestDestId, setTestEventType, setResourceEdit, setResourceDelete,
   handleToggleEndpoint, handleSimulateRecovery, live, revealedSecrets,
