@@ -228,3 +228,13 @@ TLS sessions, the same PostgreSQL database name and the pinned Go authority
 UUID on both the Django and publisher connections. It cannot commission
 new workspaces or freeze Django intake. A recurring publisher and runtime
 host integration are still required; no new host timer is installed here.
+
+
+The existing Celery beat scheduler now queues the guarded production refresh
+every minute when the commissioned production worker role is configured.
+Expired queued tasks are discarded and a database session advisory lock
+prevents overlapping refresh sweeps, including across rollout generations.
+The task never runs the initial commissioning path. No new host timer or
+feature-enable flag is introduced. The worker must have the already-reviewed
+publisher configuration and target pin; live refresh cadence and credential
+binding remain commissioning acceptance gates.

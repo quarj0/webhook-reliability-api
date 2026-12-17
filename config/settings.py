@@ -715,6 +715,16 @@ if WEBHOOK_INGRESS_ENABLED and WEBHOOK_LOCAL_FORWARDING_ENABLED:
         "schedule": 60.0,
     }
 
+# Refresh existing production fleet ownership using the existing scheduler.
+# No feature switch: the commissioned production role is the runtime binding.
+CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.controlplane.go_fleet_tasks")
+if env_optional_text("HOOKSTRIDE_GO_FLEET_WORKER_LOGIN", "") == "hookstride_prod_go_worker":
+    CELERY_BEAT_SCHEDULE["refresh-production-go-fleet"] = {
+        "task": "apps.controlplane.go_fleet_tasks.refresh_production_go_fleet",
+        "schedule": 60.0,
+        "options": {"expires": 55},
+    }
+
 # Account erasure is enabled only after the separate erasure journal and
 # pre-access backup restore procedure have been commissioned.
 ACCOUNT_ERASURE_JOURNAL_DSN = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN", "")

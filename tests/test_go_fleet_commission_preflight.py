@@ -193,3 +193,12 @@ def test_production_refresh_checks_both_tls_sessions_and_database_pin():
             _require_production_refresh(target, TARGET, PRODUCTION_ROLES)
         with pytest.raises(GoEscrowConflict, match="roles"):
             _require_production_refresh(target, TARGET, {})
+
+
+def test_concurrent_production_refresh_does_not_scan_workspaces(preflight):
+    _, _, commission, account, cursor = preflight
+    cursor.fetchone.side_effect = [(True,), (False,)]
+    with patch(f"{MODULE}._require_production_refresh"):
+        Command().handle(production_refresh=True, expected_target_id=TARGET)
+    account.objects.filter.assert_not_called()
+    commission.assert_not_called()

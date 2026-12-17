@@ -127,6 +127,14 @@ class Command(BaseCommand):
             if options["check"]:
                 self.stdout.write("Fleet target identity, roles and database guards verified.")
                 return
+            if production_refresh:
+                # Session lock spans the entire sweep, including its independent
+                # workspace transactions. Closing target releases it on exit/crash.
+                with target.cursor() as cursor:
+                    cursor.execute("SELECT pg_try_advisory_lock(1213417296, 2)")
+                    if cursor.fetchone() != (True,):
+                        self.stdout.write("Production refresh already running.")
+                        return
             ids = Account.objects.filter(
                 is_active=True, projects__is_active=True,
             ).order_by("pk").values_list("pk", flat=True).distinct()
