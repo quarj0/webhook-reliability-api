@@ -1,8 +1,18 @@
 """Policy checks for explicit full-stack scope and unsafe change refusal."""
 import unittest
+from contextlib import nullcontext
 from unittest.mock import Mock, patch
 
-from production_full_stack_host import RuntimeFullStackHost, new_migration_files, supported_paths
+from production_full_stack_host import (
+    RuntimeFullStackHost,
+    RuntimeProductionHost,
+    current_host,
+    new_migration_files,
+    run_runtime,
+    supported_paths,
+    supported_runtime_paths,
+)
+from production_route_transaction import encode, encode_runtime
 
 
 class ScopeTests(unittest.TestCase):
@@ -79,6 +89,42 @@ class RuntimeAdapterTests(unittest.TestCase):
             self.host.ensure_stopped("go-worker", "third")
         self.host.worker.ensure_stopped.assert_not_called()
         self.host.ingress.start_candidate_ingress.assert_not_called()
+
+
+class RuntimeEntryTests(unittest.TestCase):
+    def test_route_format_selects_controller_and_unknown_route_is_refused(self):
+        slot = "hookstride-prod-private-candidate-aaaaaaa"
+        with patch("production_full_stack_host._read_route", return_value=(encode(slot), None)):
+            self.assertNotIsInstance(current_host(), RuntimeProductionHost)
+        with patch("production_full_stack_host._read_route",
+                   return_value=(encode_runtime(slot), None)):
+            self.assertIsInstance(current_host(), RuntimeProductionHost)
+        with (
+            patch("production_full_stack_host._read_route", return_value=(b"{}", None)),
+            self.assertRaises(ValueError),
+        ):
+            current_host()
+
+    def test_go_application_changes_are_eligible_but_not_authority_or_sql(self):
+        self.assertTrue(supported_runtime_paths({"dataplane/delivery.go"}))
+        self.assertTrue(supported_runtime_paths({"dataplane/main.go", "apps/webhooks/views.py"}))
+        for path in ("dataplane/schema.sql", "dataplane/authority.go", "dataplane/Dockerfile",
+                     "deploy/egress/squid.conf", "config/settings.py"):
+            self.assertFalse(supported_runtime_paths({path}))
+
+    def test_shadow_runtime_never_prepares_or_applies(self):
+        host = Mock()
+        host.lock.return_value = nullcontext()
+        host.active.return_value = {"revision": "a" * 40, "slot": "old"}
+        host.public_healthy.return_value = True
+        candidate = {"status": "verified", "revision": "b" * 40}
+        with (
+            patch("production_full_stack_host.discover_runtime_release", return_value=candidate),
+            patch("production_full_stack_host.changed_paths", return_value={"dataplane/main.go"}),
+            patch("production_full_stack_host.prepare_runtime") as prepare,
+        ):
+            self.assertEqual(run_runtime(host, None), "eligible-for-runtime-staging")
+        prepare.assert_not_called()
 
 
 if __name__ == "__main__":

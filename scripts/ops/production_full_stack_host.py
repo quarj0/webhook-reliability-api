@@ -15,13 +15,28 @@ import time
 from discover_production_candidate import discover_runtime_release, main_revision
 from production_deploy_host import ProductionHost, discover_release
 from production_deploy_orchestration import HOST_CONTROL, _revision_tree, changed_paths, run_once
-from production_deploy_private import _docker, expand_candidate_schema
-from production_deploy_shadow import HOST_HOME
+from production_deploy_private import (
+    GO_ORIGINS,
+    _docker,
+    compatible,
+    expand_candidate_schema,
+    stage_private,
+)
+from production_deploy_shadow import HOST_HOME, RuntimeShadowHost
 from production_full_stack_docker import DockerEngine, verify_peer
 from production_full_stack_drain import GO_PROJECT
-from production_full_stack_go import GoIngressLifecycle, GoRetainedInfrastructure, GoWorkerLifecycle
+from production_full_stack_go import (
+    DB_BRIDGE,
+    GoIngressLifecycle,
+    GoRetainedInfrastructure,
+    GoWorkerLifecycle,
+    ingress_profile,
+    private_bridge,
+    worker_profile,
+)
 from production_full_stack_preflight import PROJECT, build_plan
 from production_full_stack_transaction import (
+    INGRESS_ROLES,
     ROLES,
     RUNTIME_ROLES,
     Journal,
@@ -384,7 +399,7 @@ class RuntimeFullStackHost(FullStackHost):
 
     The caller must supply a commissioned dual-runtime host and a prepared
     version-2 plan. No initial ownership transfer or implicit commissioning
-    is performed. The legacy CLI is not switched to this adapter yet.
+    is performed. Only a commissioned dual-runtime route selects this adapter.
     """
 
     supports_runtime_v2 = True
@@ -463,8 +478,6 @@ class RuntimeFullStackHost(FullStackHost):
         self._bound(plan)
         if not self._fresh(plan) or self.host.active() != _old_active(plan):
             return False
-        from production_deploy_private import compatible
-
         if not compatible(_old_active(plan), _candidate_record(plan), plan["new_slot"],
                           private_network=self.private_network):
             return False
@@ -533,10 +546,200 @@ class RuntimeFullStackHost(FullStackHost):
                 and self.worker.verify_worker(plan, "old") and self._services_healthy(plan, "old"))
 
 
+class RuntimeProductionHost(ProductionHost):
+    """Use the existing lock and exact dual-runtime origin/edge observations."""
+
+    active = RuntimeShadowHost.active
+    public_healthy = RuntimeShadowHost.public_healthy
+
+    def _observe(self, slot):
+        return _retry(lambda: self.active()["slot"] == slot and self.public_healthy(slot), 65)
+
+
+def current_host(github=None):
+    host = ProductionHost(github)
+    route, _ = _read_route(host.route)
+    try:
+        identify_runtime(route)
+    except ValueError:
+        identify(route)  # Never adopt an unknown route as a legacy deployment.
+        return host
+    return RuntimeProductionHost(github)
+
+
+def _exact_go_service(engine, role):
+    ids = _docker([
+        "ps", "-q", "--no-trunc", "--filter", "label=com.docker.compose.project=" + GO_PROJECT,
+        "--filter", "label=com.docker.compose.service=" + role,
+    ]).decode().splitlines()
+    require(len(ids) == 1 and re.fullmatch(r"[a-f0-9]{64}", ids[0]),
+            "Expected exactly one running Go service")
+    obj = engine.inspect(ids[0])
+    labels = obj["Config"]["Labels"]
+    require(obj["Id"] == ids[0] and obj["State"]["Running"] is True
+            and labels.get("com.docker.compose.project") == GO_PROJECT
+            and labels.get("com.docker.compose.service") == role,
+            "Go service identity changed")
+    return obj
+
+
+def runtime_networks(engine, old_api, gateway, revision):
+    private = ingress_profile(engine, "go-api", old_api, revision)
+    endpoints = set(gateway["NetworkSettings"]["Networks"])
+    require(DB_BRIDGE in endpoints and len(endpoints) == 2,
+            "Unexpected Go gateway network membership")
+    database = (endpoints - {DB_BRIDGE}).pop()
+    require(database != private, "Gateway and private ingress bridges overlap")
+    private_bridge(engine, database)
+    return private, database
+
+
+def supported_runtime_paths(paths):
+    # Application Go code is eligible; schema, infrastructure, and ownership
+    # protocol changes must still receive dedicated compatibility review.
+    remaining = set()
+    for path in paths:
+        if path.startswith("dataplane/"):
+            if not path.endswith((".go", "/go.mod", "/go.sum")) or any(
+                word in path.lower() for word in ("authority", "handoff", "schema", "migration")
+            ):
+                return False
+        else:
+            remaining.add(path)
+    return bool(paths) and (not remaining or supported_paths(remaining, allow_expansion=True))
+
+
+def prepare_runtime(host, active, candidate, migrations):
+    """Prepare the complete stopped peer set without changing the serving route."""
+    revision = candidate["revision"]
+    base = FullStackHost(host, revision)
+    require(base.require_recovery_fence(), "Install and verify the recovery unit first")
+    require(not os.path.lexists(PENDING) and not os.path.lexists(base.route_journal)
+            and not any(HOST_HOME.glob("full-stack-" + revision + "-*.json")),
+            "Existing runtime transaction or receipt requires reconciliation")
+    require(host.active() == active and host.public_healthy(active["slot"]),
+            "Serving runtime changed before preparation")
+    go = DockerEngine(GO_PROJECT, signal_dir=_private_dir(
+        HOST_HOME / ("full-stack-go-signals-" + revision),
+    ))
+    old_go = {role: _exact_go_service(go, role)
+              for role in (*INGRESS_ROLES, "go-worker")}
+    gateway = _exact_go_service(go, "database-gateway")
+    proxy = _exact_go_service(go, "egress-proxy")
+    private, database = runtime_networks(go, old_go["go-api"], gateway, active["revision"])
+    require(ingress_profile(go, "go-destination-probe",
+                            old_go["go-destination-probe"], active["revision"]) == private,
+            "Go ingress generations do not share the commissioned bridge")
+    worker_profile(go, old_go["go-worker"], active["revision"])
+    images = candidate["images"]
+    for role in ("go", "go_egress"):
+        _docker(["pull", images[role]], 180)
+        image = go.image(images[role])
+        require(images[role] in image["RepoDigests"]
+                and image["Config"]["Labels"]["org.opencontainers.image.revision"] == revision,
+                "Runtime image differs from the verified receipt")
+    go_image = go.image(images["go"])
+    slot = "hookstride-prod-private-candidate-" + revision[:7]
+
+    def fresh():
+        return (host.active() == active and host.public_healthy(active["slot"])
+                and discover_runtime_release(host.github, active["revision"])
+                == {"status": "verified", **candidate})
+
+    require(fresh(), "Runtime receipt changed before staging")
+    before_ready = None
+    if migrations:
+        def before_ready():
+            expand_candidate_schema(active, candidate, slot, fresh=fresh,
+                                    allowed_migrations=migrations, private_network=private)
+    stage_private(active, candidate, slot, private_network=private, before_ready=before_ready)
+    require(compatible(active, candidate, slot, private_network=private),
+            "Runtime schema parity failed")
+    services, django_image = base._preflight(candidate, slot)
+    # The existing singleton clone preserves its complete environment. Refuse
+    # stale generation-specific origins rather than silently retaining a dead
+    # endpoint in a scheduler or control-plane worker.
+    for role in ROLES:
+        require(not any(entry.partition("=")[0] in GO_ORIGINS and entry.partition("=")[2]
+                        for entry in services[role]["Config"]["Env"]),
+                "Django background Go origins require generation-aware peer preparation")
+    plan = {
+        **candidate, "schema_version": 2,
+        "old_revision": active["revision"], "old_slot": active["slot"], "new_slot": slot,
+        "old": {role: services[role]["Id"] for role in ROLES},
+        "new": {}, "gateway": services[GATEWAY]["Id"],
+        "retained": {"go-database-gateway": gateway["Id"], "go-egress-proxy": proxy["Id"]},
+    }
+    plan["old"].update({role: obj["Id"] for role, obj in old_go.items()})
+    retained = GoRetainedInfrastructure(go, _docker, database)
+    require(retained.verify_retained(plan), "Retained Go infrastructure incompatible")
+    require(fresh(), "Runtime receipt changed before peer preparation")
+    for role in INGRESS_ROLES:
+        plan["new"][role] = go.create_ingress_peer(
+            role, old_go[role], images["go"], go_image["Id"], revision,
+        )
+    plan["new"]["go-worker"] = go.create_peer(
+        "go-worker", old_go["go-worker"], images["go"], go_image["Id"], revision,
+    )
+    for role in ROLES:
+        plan["new"][role] = base.engine.create_peer(
+            role, services[role], candidate["image"], django_image["Id"], revision,
+        )
+    validate(plan)
+    adapter = RuntimeFullStackHost(
+        host, plan, private_network=private, database_network=database,
+    )
+    require(adapter.validate_prepared(plan), "Runtime candidate preflight refused")
+    return adapter, plan
+
+
+def runtime_recovery_adapter(host, plan):
+    # The journal identifies both old ingress and the retained gateway even
+    # after routing moves or the previous ingress has been drained.
+    go = DockerEngine(GO_PROJECT)
+    api = go.inspect(plan["old"]["go-api"])
+    gateway = go.inspect(plan["retained"]["go-database-gateway"])
+    require(api["Id"] == plan["old"]["go-api"]
+            and gateway["Id"] == plan["retained"]["go-database-gateway"],
+            "Runtime recovery identity changed")
+    private, database = runtime_networks(go, api, gateway, plan["old_revision"])
+    return RuntimeFullStackHost(host, plan, private_network=private, database_network=database)
+
+
+def run_runtime(host, github, *, apply_changes=False, explicit=None):
+    with host.lock():
+        host.reconcile(apply=False)
+        active = host.active()
+        require(host.public_healthy(active["slot"]), "Current runtime unhealthy")
+        found = discover_runtime_release(github, active["revision"])
+        if found["status"] != "verified":
+            return found["status"]
+        candidate = {key: value for key, value in found.items() if key != "status"}
+        revision = candidate["revision"]
+        if explicit is not None:
+            require(explicit == revision, "Operator approval is not current main")
+        paths = changed_paths(github, active["revision"], revision)
+        require(supported_runtime_paths(paths), "Runtime diff requires compatibility review")
+        migrations = new_migration_files(github, active["revision"], revision, paths)
+        if not apply_changes:
+            return "eligible-for-runtime-staging"
+        adapter, plan = prepare_runtime(host, active, candidate, migrations)
+    result = apply(adapter, Journal(PENDING), plan, approved_revision=revision)
+    require(finish(host) == result, "Terminal runtime reconciliation failed")
+    return result
+
+
 def finish(host):
     journal = Journal(PENDING)
     record = journal.read()
-    adapter = FullStackHost(host, record["plan"]["revision"])
+    plan = record["plan"]
+    if plan.get("schema_version") == 2:
+        require(isinstance(host, RuntimeProductionHost), "Runtime recovery requires dual route")
+        with host.lock():
+            adapter = runtime_recovery_adapter(host, plan)
+    else:
+        require(not isinstance(host, RuntimeProductionHost), "Legacy journal cannot own dual route")
+        adapter = FullStackHost(host, plan["revision"])
     result = recover(adapter, journal)
     with host.lock():
         record = journal.read()
@@ -583,15 +786,18 @@ def main():
         if os.path.lexists(PENDING):
             require(args.apply or args.recover or args.full_stack,
                     "Read-only invocation cannot recover a pending transaction")
-            outcome = finish(ProductionHost())
+            outcome = finish(current_host())
         elif args.recover:
-            host = ProductionHost()
+            host = current_host()
             with host.lock():
                 outcome = host.reconcile(apply=True) or "current"
         else:
             github = GitHub(os.environ["HOOKSTRIDE_GITHUB_READ_TOKEN"])
-            host = ProductionHost(github)
-            if args.full_stack:
+            host = current_host(github)
+            if isinstance(host, RuntimeProductionHost):
+                outcome = run_runtime(host, github, apply_changes=bool(args.apply or args.full_stack),
+                                      explicit=args.full_stack)
+            elif args.full_stack:
                 outcome = run_full_stack(host, github, args.full_stack)
             else:
                 status, revision = run_once(host, github, discover_release, apply=args.apply)
