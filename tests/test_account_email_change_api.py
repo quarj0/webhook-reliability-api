@@ -262,7 +262,9 @@ def test_previous_identity_proofs_cannot_create_new_sessions(
     old_email, new_email = "owner@example.test", "new@example.test"
     user = User.objects.create_user(username=old_email, email=old_email)
     account = Account.objects.create(name="Email proof test", slug="email-proof-test")
-    AccountMembership.objects.create(user=user, account=account, role=AccountMembership.Role.DEVELOPER)
+    AccountMembership.objects.create(
+        user=user, account=account, role=AccountMembership.Role.DEVELOPER,
+    )
     client, _ = _authed_client(user)
     old_login = EmailChallenge.objects.create(
         email=old_email, code_digest=login_digest(f"{old_email}:12345678"),
