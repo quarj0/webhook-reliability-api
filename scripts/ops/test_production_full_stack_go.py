@@ -7,8 +7,10 @@ from production_full_stack_docker import GO_PROJECT, clone_request, ingress_name
 from production_full_stack_go import (
     DB_BRIDGE,
     EGRESS_BRIDGE,
+    PROXY_UPLINK,
     WORKER_FLAGS,
     GoIngressLifecycle,
+    GoRetainedInfrastructure,
     GoWorkerLifecycle,
 )
 from production_full_stack_transaction import INGRESS_ROLES
@@ -248,6 +250,105 @@ class GoWorkerTests(unittest.TestCase):
         self.docker.side_effect = RuntimeError("not ready")
         with self.assertRaisesRegex(RuntimeError, "not ready"):
             self.host.verify_worker(self.plan, "old")
+
+
+class RetainedInfrastructureTests(unittest.TestCase):
+    def setUp(self):
+        self.gateway, self.proxy = "3" * 64, "4" * 64
+        self.plan = {
+            "revision": NEW, "new_slot": "candidate",
+            "retained": {"go-database-gateway": self.gateway, "go-egress-proxy": self.proxy},
+            "images": {"go_egress": "ghcr.io/quarj0/hookstride-production-go-egress@sha256:"
+                       + "d" * 64},
+        }
+        self.engine = Mock(project=GO_PROJECT)
+        gateway = profile("go-api", self.gateway, OLD)
+        gateway["Config"]["Labels"]["com.docker.compose.service"] = "database-gateway"
+        gateway["Config"].update(
+            Cmd=["python", "deploy/egress/database_gateway.py"],
+            Env=["DATABASE_URL=fixture", "DATABASE_GATEWAY_BIND_HOST=10.240.246.4"],
+        )
+        gateway["NetworkSettings"]["Networks"] = {
+            DB_BRIDGE: {"IPAddress": "10.240.246.4",
+                        "IPAMConfig": {"IPv4Address": "10.240.246.4"}},
+            "database": {},
+        }
+        proxy = profile("go-api", self.proxy, OLD)
+        proxy["Config"]["Labels"]["com.docker.compose.service"] = "egress-proxy"
+        proxy["HostConfig"]["NetworkMode"] = EGRESS_BRIDGE
+        proxy["Mounts"] = []
+        proxy["NetworkSettings"]["Networks"] = {
+            EGRESS_BRIDGE: {"Aliases": ["hookstride-production-go-egress"]},
+            PROXY_UPLINK: {},
+        }
+        for obj in (gateway, proxy):
+            obj["State"]["Health"] = {"Status": "healthy"}
+        candidate = copy.deepcopy(gateway)
+        self.objects = {self.gateway: gateway, self.proxy: proxy, "candidate": candidate}
+        self.engine.inspect.side_effect = self.objects.__getitem__
+        self.engine.network.side_effect = lambda name: {
+            "Name": name, "Driver": "bridge", "Internal": name != PROXY_UPLINK,
+            "EnableIPv6": False,
+        }
+        self.image = {
+            "Id": proxy["Image"], "RepoDigests": [self.plan["images"]["go_egress"]],
+            "Config": {"Labels": {"org.opencontainers.image.revision": NEW}, "Cmd": ["squid"]},
+            "RootFS": {"Layers": ["fixture"]}, "Os": "linux", "Architecture": "amd64",
+        }
+        self.engine.image.side_effect = lambda _: copy.deepcopy(self.image)
+        self.proxy_diff = b""
+        self.signature = b"same"
+        self.duplicate = False
+
+        def docker(args, timeout):
+            if args[0] == "ps":
+                identity = self.gateway if args[-1].endswith("database-gateway") else self.proxy
+                return (identity + "\n" + (identity + "\n" if self.duplicate else "")).encode()
+            if args[0] == "diff":
+                return self.proxy_diff
+            if args[1] == "candidate":
+                return self.signature
+            return b"same"
+
+        self.docker = Mock(side_effect=docker)
+        self.host = GoRetainedInfrastructure(self.engine, self.docker, "database")
+
+    def test_retains_exact_healthy_dependencies_without_mutation(self):
+        self.assertTrue(self.host.verify_retained(self.plan))
+        self.assertTrue(all(call.args[0][0] in {"ps", "exec", "diff"}
+                            for call in self.docker.call_args_list))
+        self.engine.stop.assert_not_called()
+
+    def test_refuses_duplicate_gateway_or_changed_address(self):
+        self.duplicate = True
+        with self.assertRaisesRegex(ValueError, "identity or health"):
+            self.host.verify_retained(self.plan)
+        self.duplicate = False
+        self.objects[self.gateway]["NetworkSettings"]["Networks"][DB_BRIDGE]["IPAddress"] = (
+            "10.240.246.5"
+        )
+        with self.assertRaisesRegex(ValueError, "topology"):
+            self.host.verify_retained(self.plan)
+
+    def test_refuses_gateway_code_or_proxy_filesystem_drift(self):
+        self.signature = b"changed"
+        with self.assertRaisesRegex(ValueError, "implementation changed"):
+            self.host.verify_retained(self.plan)
+        self.signature = b"same"
+        self.proxy_diff = b"C /etc/squid/squid.conf\n"
+        with self.assertRaisesRegex(ValueError, "configuration changed"):
+            self.host.verify_retained(self.plan)
+
+    def test_refuses_changed_proxy_image_layers(self):
+        def images(identity):
+            image = copy.deepcopy(self.image)
+            if identity == self.plan["images"]["go_egress"]:
+                image["RootFS"]["Layers"] = ["different"]
+            return image
+
+        self.engine.image.side_effect = images
+        with self.assertRaisesRegex(ValueError, "Proxy runtime changed"):
+            self.host.verify_retained(self.plan)
 
 
 if __name__ == "__main__":

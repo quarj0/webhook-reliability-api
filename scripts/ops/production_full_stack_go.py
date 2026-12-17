@@ -4,6 +4,7 @@ The installed controller must supply the existing route observation callback
 and hold the same writer lease around mutations. This component does not
 commission a fleet, change database authority, or authorize public routing.
 """
+import copy
 import re
 import subprocess
 import time
@@ -313,3 +314,124 @@ class GoWorkerLifecycle:
         self.engine.set_restart_policy(identity, "unless-stopped")
         require(self.verify_worker(plan, "new" if identity == new["Id"] else "old") is True,
                 "Go worker readiness changed")
+
+
+GATEWAY_SIGNATURE = (
+    "import hashlib,psycopg; from pathlib import Path; "
+    "p=Path('deploy/egress/database_gateway.py'); "
+    "print(hashlib.sha256(p.read_bytes()).hexdigest(),psycopg.__version__,psycopg.pq.version())"
+)
+PROXY_UPLINK = GO_PROJECT + "_proxy-uplink"
+RETAINED = {"go-database-gateway": "database-gateway", "go-egress-proxy": "egress-proxy"}
+
+
+def image_runtime(image):
+    """Ignore release metadata, never filesystem or execution configuration."""
+    config = copy.deepcopy(image["Config"])
+    config.pop("Labels", None)
+    return image["RootFS"], config, image["Os"], image["Architecture"]
+
+
+class GoRetainedInfrastructure:
+    """Read-only checks of fixed-address dependencies under the writer lease."""
+
+    def __init__(self, engine, docker, database_network):
+        require(engine.project == GO_PROJECT, "Unexpected retained fleet project")
+        require(database_network not in {DB_BRIDGE, EGRESS_BRIDGE, PROXY_UPLINK},
+                "Unexpected upstream database network")
+        self.engine, self.docker = engine, docker
+        self.database_network = database_network
+
+    def _service(self, plan, role):
+        identity = plan["retained"][role]
+        service = RETAINED[role]
+        require(re.fullmatch(r"[a-f0-9]{64}", identity), "Invalid retained identity")
+        ids = self.docker([
+            "ps", "-q", "--no-trunc", "--filter",
+            "label=com.docker.compose.project=" + GO_PROJECT,
+            "--filter", "label=com.docker.compose.service=" + service,
+        ], 10).decode().splitlines()
+        obj = self.engine.inspect(identity)
+        labels, hc = obj["Config"]["Labels"], obj["HostConfig"]
+        require(ids == [identity] and obj["Id"] == identity
+                and labels.get("com.docker.compose.project") == GO_PROJECT
+                and labels.get("com.docker.compose.service") == service
+                and labels.get("traefik.enable", "false") == "false"
+                and obj["State"]["Running"] is True and not obj["State"].get("Restarting")
+                and obj["State"].get("Health", {}).get("Status") == "healthy"
+                and hc["RestartPolicy"]["Name"] == "unless-stopped"
+                and hc["Privileged"] is False and not hc.get("PortBindings")
+                and not hc.get("PidMode") and hc.get("IpcMode") != "host"
+                and not hc.get("Links") and not hc.get("VolumesFrom"),
+                "Retained infrastructure identity or health changed")
+        return obj
+
+    def _gateway(self, plan):
+        obj = self._service(plan, "go-database-gateway")
+        endpoints = obj["NetworkSettings"]["Networks"]
+        config = obj["Config"]
+        require(set(endpoints) == {DB_BRIDGE, self.database_network}
+                and obj["HostConfig"]["NetworkMode"] in endpoints
+                and endpoints[DB_BRIDGE]["IPAddress"] == "10.240.246.4"
+                and (endpoints[DB_BRIDGE].get("IPAMConfig") or {}).get("IPv4Address")
+                == "10.240.246.4"
+                and config["Cmd"] == ["python", "deploy/egress/database_gateway.py"],
+                "Retained database gateway topology changed")
+        private_bridge(self.engine, DB_BRIDGE)
+        private_bridge(self.engine, self.database_network)
+        api = self.engine.inspect(plan["new_slot"])
+        env = dict(entry.split("=", 1) for entry in config["Env"])
+        api_env = dict(entry.split("=", 1) for entry in api["Config"]["Env"])
+        require(env.get("DATABASE_URL") and env["DATABASE_URL"] == api_env.get("DATABASE_URL")
+                and env.get("DATABASE_GATEWAY_BIND_HOST") == "10.240.246.4",
+                "Retained gateway database binding changed")
+        mounts = obj["Mounts"]
+        api_mounts = api["Mounts"]
+        require(len(mounts) == len(api_mounts) == 1
+                and mounts[0]["Type"] == "bind"
+                and mounts[0]["Destination"] == "/run/hookstride-db/ca.crt"
+                and mounts[0]["RW"] is False
+                and mounts[0]["Source"] == api_mounts[0]["Source"],
+                "Retained gateway CA differs")
+        identity = obj["Id"]
+        require(self.docker(["exec", identity, "python", "-B", "-c", GATEWAY_SIGNATURE], 15)
+                == self.docker(["exec", plan["new_slot"], "python", "-B", "-c",
+                                GATEWAY_SIGNATURE], 15),
+                "Gateway implementation changed; separate infrastructure rollout required")
+        self.docker(["exec", identity, "python", "deploy/egress/database_gateway.py", "--check"],
+                    20)
+
+    def _proxy(self, plan):
+        obj = self._service(plan, "go-egress-proxy")
+        endpoints = obj["NetworkSettings"]["Networks"]
+        require(set(endpoints) == {EGRESS_BRIDGE, PROXY_UPLINK}
+                and obj["HostConfig"]["NetworkMode"] in endpoints
+                and "hookstride-production-go-egress" in
+                (endpoints[EGRESS_BRIDGE].get("Aliases") or []),
+                "Retained filtering proxy topology changed")
+        private_bridge(self.engine, EGRESS_BRIDGE)
+        uplink = self.engine.network(PROXY_UPLINK)
+        require(uplink["Name"] == PROXY_UPLINK and uplink["Driver"] == "bridge"
+                and uplink["Internal"] is False, "Unexpected proxy uplink")
+        digest = plan["images"]["go_egress"]
+        require(re.fullmatch(GO_IMAGES["go_egress"], digest), "Invalid proxy receipt")
+        candidate = self.engine.image(digest)
+        current = self.engine.image(obj["Image"])
+        require(digest in candidate["RepoDigests"]
+                and candidate["Config"]["Labels"]["org.opencontainers.image.revision"]
+                == plan["revision"] and current["Id"] == obj["Image"]
+                and image_runtime(current) == image_runtime(candidate),
+                "Proxy runtime changed; separate infrastructure rollout required")
+        # No bind or volume may replace executable or configuration paths.
+        require(all(m["Destination"] in ("/var/log/squid", "/var/spool/squid")
+                    for m in obj["Mounts"]), "Unexpected retained proxy mount")
+        identity = obj["Id"]
+        changes = self.docker(["diff", identity], 15).decode().splitlines()
+        require(all(not re.match(r"[ACD] /(?:etc|usr|bin|sbin|lib|opt)(?:/|$)", line)
+                    for line in changes), "Retained proxy executable or configuration changed")
+        self.docker(["exec", identity, "squid", "-k", "check"], 15)
+
+    def verify_retained(self, plan):
+        self._gateway(plan)
+        self._proxy(plan)
+        return True
