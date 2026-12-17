@@ -6,12 +6,19 @@ on:
     paths:
       - 'apps/**'
       - 'config/**'
+      # Go-only pushes must have a replacement deployment candidate when they
+      # supersede an in-flight Django/Go staging rollout.
+      - 'dataplane/**'
+      - 'manage.py'
+      - '.dockerignore'
       - 'tests/**'
       - 'docker-compose.api-dev.yml'
       - 'docker-compose.*staging*.yml'
       - 'deploy/go-staging/**'
       - 'deploy/staging-pilot/**'
       - 'scripts/ci/staging-images.sh'
+      - 'scripts/ci/classify-staging-deploy.py'
+      - 'scripts/ci/deploy-coolify-staging.sh'
       - 'scripts/ci/check-go-staging-compose.py'
       - 'scripts/ci/organization-postgres-acceptance.sh'
       - '.github/workflows/organization-postgres-acceptance.yml'
