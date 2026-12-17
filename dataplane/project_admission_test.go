@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -23,7 +24,7 @@ func TestProjectAdmissionSharesCapacityAcrossKeys(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	done := make(chan int, 2)
-	handler := gate.wrap(func(w http.ResponseWriter, r *http.Request) {
+	handler := gate.wrap(admissionWriteScope, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Fixture-Hold") == "1" {
 			entered <- struct{}{}
 			<-release
@@ -73,7 +74,7 @@ func TestProjectAdmissionSharesCapacityAcrossKeys(t *testing.T) {
 }
 
 func TestProjectAdmissionGlobalOverload(t *testing.T) {
-	gate := newProjectAdmission(1, 2, func(context.Context, [32]byte) (string, error) { return "", nil })
+	gate := newProjectAdmission(1, 2, func(context.Context, [32]byte, string) (string, error) { return "", nil })
 	a, _ := gate.acquire("a")
 	b, _ := gate.acquire("b")
 	if a == nil || b == nil {
@@ -117,7 +118,7 @@ func TestProjectAdmissionCoalescesLiveAuthorizationOnly(t *testing.T) {
 	defer cancel()
 	var calls atomic.Int32
 	entered,release:=make(chan struct{}),make(chan struct{})
-	a:=newProjectAdmission(4,32,func(ctx context.Context,key [32]byte)(string,error){
+	a:=newProjectAdmission(4,32,func(ctx context.Context,key [32]byte,scope string)(string,error){
 		if calls.Add(1)==1 {
 			close(entered)
 			select {
@@ -129,17 +130,17 @@ func TestProjectAdmissionCoalescesLiveAuthorizationOnly(t *testing.T) {
 	})
 	key:=[32]byte{1}
 	done:=make(chan error,1)
-	go func(){_,err:=a.resolveShared(ctx,key);done<-err}()
+	go func(){_,err:=a.resolveShared(ctx,key,admissionWriteScope);done<-err}()
 	select {case <-entered:case <-ctx.Done():t.Fatal("lookup never entered")}
 	// A cancelled peer must not trigger a second database lookup or
 	// cancel the active resolver.
 	peer,stop:=context.WithCancel(ctx)
 	stop()
-	if _,err:=a.resolveShared(peer,key);err==nil {t.Fatal("cancelled peer admitted")}
+	if _,err:=a.resolveShared(peer,key,admissionWriteScope);err==nil {t.Fatal("cancelled peer admitted")}
 	if calls.Load()!=1 {t.Fatal("overlapping lookup was not coalesced")}
 	close(release)
 	if err:=<-done;err!=nil {t.Fatal(err)}
-	if project,err:=a.resolveShared(ctx,key);err!=nil || project!="fixture" || calls.Load()!=2 {t.Fatalf("completed authorization was cached: %s %v calls=%d",project,err,calls.Load())}
+	if project,err:=a.resolveShared(ctx,key,admissionWriteScope);err!=nil || project!="fixture" || calls.Load()!=2 {t.Fatalf("completed authorization was cached: %s %v calls=%d",project,err,calls.Load())}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if len(a.resolving)!=0 {t.Fatal("lookup state leaked")}
@@ -178,7 +179,7 @@ func TestProjectAdmissionBoundedLocalWait(t *testing.T) {
 func TestProjectAdmissionReportsBusyStageWithoutChangingResponse(t *testing.T) {
 	for _, stage := range []string{"auth_per_key", "auth_global", "project_slots", "writer_queue"} {
 		t.Run(stage, func(t *testing.T) {
-			gate := newProjectAdmission(1, 1, func(context.Context, [32]byte) (string, error) {
+			gate := newProjectAdmission(1, 1, func(context.Context, [32]byte, string) (string, error) {
 				return "fixture", nil
 			})
 			const key = "whrk_busy_fixture"
@@ -216,7 +217,7 @@ func TestProjectAdmissionReportsBusyStageWithoutChangingResponse(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, "/", nil)
 			request.Header.Set("Authorization", "Bearer "+key)
 			record := httptest.NewRecorder()
-			gate.wrap(func(http.ResponseWriter, *http.Request) {
+			gate.wrap(admissionWriteScope, func(http.ResponseWriter, *http.Request) {
 				t.Fatal("request reached the API despite occupied admission")
 			})(record, request)
 			if record.Code != 503 || record.Header().Get("Retry-After") != "1" ||
@@ -292,5 +293,48 @@ func TestRuntimeAdmissionWaitBudget(t *testing.T) {
 	defer q.mu.Unlock()
 	if len(q.waiting) != 0 || q.active != 2 {
 		t.Fatal("expired wait changed active budget or leaked queue state")
+	}
+}
+
+
+func TestProjectAdmissionCoalescingIsScopeSpecific(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	gate := newProjectAdmission(4, 32, func(ctx context.Context, digest [32]byte, scope string) (string, error) {
+		if scope == admissionReplayScope {
+			return "", errAuthorization
+		}
+		close(entered)
+		select {
+		case <-release:
+			return "owned-project", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	})
+	key := [32]byte{1}
+	go func() {
+		_, err := gate.resolveShared(ctx, key, admissionWriteScope)
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("write authorization did not start")
+	}
+	// A replay request must obtain its own denial while write auth is ongoing.
+	_, err := gate.resolveShared(ctx, key, admissionReplayScope)
+	close(release)
+	if !errors.Is(err, errAuthorization) {
+		t.Fatalf("replay shared write authorization: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("authorized write failed: %v", err)
+	}
+	if _, err := gate.resolveShared(ctx, key, "unknown"); !errors.Is(err, errAuthorization) {
+		t.Fatalf("unmapped scope did not deny: %v", err)
 	}
 }

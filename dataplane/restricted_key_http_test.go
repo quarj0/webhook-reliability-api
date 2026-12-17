@@ -48,8 +48,15 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 	writer, reader, replayer, metrics := issue("events:write"), issue("events:read"),
 		issue("events:replay"), issue("metrics:read")
 	store := postgresStore{db: pool}
-	first := api{writes: newGroupedIntake(store), reads: store, publicV2API: true}.routes()
-	second := api{writes: newGroupedIntake(store), reads: store, publicV2API: true}.routes()
+	firstGate, secondGate := newRuntimeAdmission(store, false), newRuntimeAdmission(store, false)
+	rateCalls := map[string]int{}
+	rate := func(_ context.Context, project string) (bool, error) {
+		rateCalls[project]++
+		return true, nil
+	}
+	firstGate.rate, secondGate.rate = rate, rate
+	first := api{writes: newGroupedIntake(store), reads: store, admission: firstGate, publicV2API: true}.routes()
+	second := api{writes: newGroupedIntake(store), reads: store, admission: secondGate, publicV2API: true}.routes()
 	request := func(handler http.Handler, method, path, token, idem, body string, want int) []byte {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api/v2/"+path, strings.NewReader(body))
@@ -84,8 +91,24 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 	request(second, "GET", "events/", writer, "", "", 401)
 	request(first, "GET", path, reader, "", "", 200)
 	request(second, "GET", path, other.key, "", "", 404)
+	before := rateCalls[tenant.project]
 	request(first, "POST", "events/", reader, "denied", payload, 401)
 	request(second, "POST", path+"replay/", writer, "denied", "", 401)
+	request(first, "POST", "events/", replayer, "denied", payload, 401)
+	request(second, "POST", "events/bulk-replay/", metrics, "denied", "{}", 401)
+	if rateCalls[tenant.project] != before || rateCalls[other.project] != 0 {
+		t.Fatalf("denied scope consumed project admission budget: %v", rateCalls)
+	}
+	// Valid identity plus write scope still cannot target another project's row.
+	foreignPayload := fmt.Sprintf(`{"endpoint":%q,"event_type":"scope.test","payload":{}}`, other.endpoints[0])
+	request(first, "POST", "events/", writer, "foreign-destination", foreignPayload, 400)
+	if rateCalls[other.project] != 0 {
+		t.Fatal("foreign project admission budget was charged")
+	}
+	var foreignEvents int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.events WHERE project_id=$1::uuid", other.project).Scan(&foreignEvents); err != nil || foreignEvents != 0 {
+		t.Fatalf("foreign project mutated: events=%d err=%v", foreignEvents, err)
+	}
 	request(first, "GET", "stats/", reader, "", "", 401)
 	request(second, "GET", "stats/", metrics, "", "", 200)
 	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.events SET status='failed' WHERE id=$1::uuid", result.ID); err != nil {
