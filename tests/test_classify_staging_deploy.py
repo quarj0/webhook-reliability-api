@@ -31,6 +31,8 @@ def test_guard_and_both_tooling_prs_skip_deploy(paths):
 
 def test_runtime_and_mixed_changes_still_deploy():
     assert classifier.classify(b"M\0apps/webhooks/models.py\0") == "runtime"
+    assert classifier.classify(b"M\0dataplane/http.go\0") == "runtime"
+    assert classifier.classify(b"M\0dataplane/schema.sql\0") == "runtime"
     assert classifier.classify(b"M\0scripts/ci/classify-staging-deploy.py\0") == "runtime"
     assert classifier.classify(
         b"A\0scripts/staging_traefik_release.py\0D\0docker-compose.coolify.staging.yml\0"
@@ -248,3 +250,47 @@ def test_enabling_staging_deployment_validates_current_runtime(tmp_path, monkeyp
     git("checkout", "--detach", b)
     assert classifier.deployment_candidate(b, c) == "current"
     assert classifier.deployment_candidate(b, d) == "superseded"
+
+
+def test_staging_push_trigger_covers_go_and_deployment_runtime():
+    # Test the actual push-path block, not merely an occurrence elsewhere in
+    # the workflow: a missing trigger cannot be repaired by the classifier.
+    workflow = (
+        Path(__file__).parents[1] / classifier.STAGING_WORKFLOW.decode("ascii")
+    ).read_text()
+    push = workflow.split("  push:\n", 1)[1].split("  workflow_dispatch:", 1)[0]
+    for path in (
+        "dataplane/**", "apps/**", "config/**", "manage.py", ".dockerignore",
+        "scripts/ci/classify-staging-deploy.py",
+        "scripts/ci/deploy-coolify-staging.sh",
+    ):
+        assert f"      - '{path}'" in push.splitlines()
+
+
+def test_go_trigger_repair_reclassifies_tooling_only_push(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        return subprocess.run(
+            ("git", *args), check=True, capture_output=True,
+        ).stdout.strip().decode()
+
+    git("init", "-b", "backend-dev")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    workflow = Path(classifier.STAGING_WORKFLOW.decode("ascii"))
+    workflow.parent.mkdir(parents=True)
+
+    def commit(paths):
+        workflow.write_text(paths)
+        git("add", ".")
+        git("commit", "-m", "staging Go trigger fixture")
+        return git("rev-parse", "HEAD")
+
+    missing = "on:\n  push:\n    paths:\n      - 'apps/**'\n"
+    old = commit(missing)
+    repaired = commit(missing + classifier.GO_RUNTIME_TRIGGER_MARKER.decode("ascii") + "\n")
+    event = {"before": old, "after": repaired, "ref": classifier.REF, "forced": False}
+    assert classifier.classify_push(event, repaired, classifier.REF) == "runtime"
+    git("checkout", "--detach", old)
+    assert classifier.deployment_candidate(old, repaired) == "superseded"

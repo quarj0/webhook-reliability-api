@@ -107,7 +107,8 @@ def _read(project, path, params=None, *, event=False):
                 raise ValidationError("Invalid delivery history filters.")
             response.raise_for_status()
             if (
-                params and (latest_filter := params.get("latest_http_status"))
+                isinstance(params, dict)
+                and (latest_filter := params.get("latest_http_status"))
                 and response.headers.get("X-Hookstride-Latest-HTTP-Status-Filter") != latest_filter
             ):
                 # Older Go binaries ignore unknown query parameters. Never

@@ -182,3 +182,85 @@ func TestShopifyInboundUsesSignedBody(t *testing.T) {
 		t.Fatal("duplicate signature headers were accepted")
 	}
 }
+
+func TestInboundReceiptAcceptanceTimestamp(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	owner := seedTenant(t, ctx, pool, 1)
+	source := inboundSource{ID: owner.project, Project: owner.project, Provider: "custom"}
+	// Rehearse an old schema and writer in the disposable database. The
+	// original accepted event predates timestamp tracking.
+	if _, err := pool.Exec(ctx, "ALTER TABLE hookstride_data.inbound_receipts DROP COLUMN accepted_at"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DROP TABLE hookstride_data.inbound_volume_epoch"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.inbound_receipts
+		(project_id,source_id,external_id,fingerprint,routed)
+		VALUES($1,$2,'historic',$3,0)`, owner.project, source.ID, make([]byte, 32)); err != nil {
+		t.Fatal(err)
+	}
+	if err := initializeSchema(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var historic *time.Time
+	if err := pool.QueryRow(ctx, `SELECT accepted_at FROM hookstride_data.inbound_receipts
+		WHERE project_id=$1 AND source_id=$2 AND external_id='historic'`,
+		owner.project, source.ID).Scan(&historic); err != nil || historic != nil {
+		t.Fatalf("historic receipt was backfilled: %v %v", historic, err)
+	}
+	var started time.Time
+	if err := pool.QueryRow(ctx, "SELECT started_at FROM hookstride_data.inbound_volume_epoch WHERE singleton").Scan(&started); err != nil {
+		t.Fatal(err)
+	}
+	store := postgresStore{pool}
+	msg, err := parseInbound(source, []byte(`{"id":"new","type":"booking.confirmed"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.acceptInbound(ctx, source, msg)
+	if err != nil || result.Duplicate || result.Routed != 0 {
+		t.Fatalf("unrouted event was not accepted: %+v %v", result, err)
+	}
+	readTime := func() time.Time {
+		t.Helper()
+		var accepted time.Time
+		if err := pool.QueryRow(ctx, `SELECT accepted_at FROM hookstride_data.inbound_receipts
+			WHERE project_id=$1 AND source_id=$2 AND external_id=$3`,
+			owner.project, source.ID, msg.Key).Scan(&accepted); err != nil {
+			t.Fatal(err)
+		}
+		return accepted
+	}
+	accepted := readTime()
+	if accepted.Before(started) {
+		t.Fatalf("new receipt predates observation: %v < %v", accepted, started)
+	}
+	duplicate, err := store.acceptInbound(ctx, source, msg)
+	if err != nil || !duplicate.Duplicate || duplicate.ID != result.ID || !readTime().Equal(accepted) {
+		t.Fatalf("duplicate changed first acceptance: %+v %v", duplicate, err)
+	}
+	rejected, err := parseInbound(source, []byte(`{"id":"over-quota","type":"booking.confirmed"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.acceptInbound(ctx, source, rejected); err != errQuota {
+		t.Fatalf("expected quota rejection: %v", err)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM hookstride_data.inbound_receipts
+		WHERE project_id=$1 AND source_id=$2 AND accepted_at IS NOT NULL`,
+		owner.project, source.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("unexpected timestamped receipt count %d: %v", count, err)
+	}
+	if err := initializeSchema(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var restarted time.Time
+	if err := pool.QueryRow(ctx, "SELECT started_at FROM hookstride_data.inbound_volume_epoch WHERE singleton").Scan(&restarted); err != nil || !restarted.Equal(started) {
+		t.Fatalf("schema restart reset coverage epoch: %v %v", restarted, err)
+	}
+	if !readTime().Equal(accepted) {
+		t.Fatal("schema restart changed receipt acceptance")
+	}
+}

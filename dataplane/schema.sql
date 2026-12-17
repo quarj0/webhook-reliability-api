@@ -213,6 +213,29 @@ CREATE TABLE IF NOT EXISTS hookstride_data.inbound_receipts (
     PRIMARY KEY(project_id,source_id,external_id)
 );
 
+-- Older receipts have no trustworthy acceptance timestamp. Add the nullable
+-- column without a default first so an upgrade never invents historic traffic.
+-- Once the column exists, all new receipts (including old API binaries) get a
+-- server-side transaction timestamp. Duplicate acceptance never rewrites it.
+ALTER TABLE hookstride_data.inbound_receipts
+    ADD COLUMN IF NOT EXISTS accepted_at timestamptz;
+ALTER TABLE hookstride_data.inbound_receipts
+    ALTER COLUMN accepted_at SET DEFAULT transaction_timestamp();
+
+-- Scope the rolling source-volume read by project and source before time.
+CREATE INDEX IF NOT EXISTS inbound_receipts_source_accepted_idx
+    ON hookstride_data.inbound_receipts(project_id,source_id,accepted_at)
+    WHERE accepted_at IS NOT NULL;
+
+-- Persist the start of trustworthy volume observation; repeated schema
+-- initialization must not reset the coverage window. This is not a quota ledger.
+CREATE TABLE IF NOT EXISTS hookstride_data.inbound_volume_epoch (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+    started_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+INSERT INTO hookstride_data.inbound_volume_epoch(singleton) VALUES(true)
+ON CONFLICT(singleton) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS hookstride_data.project_request_windows (
     project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
     window_start timestamptz NOT NULL,

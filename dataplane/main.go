@@ -179,6 +179,7 @@ func main() {
 			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:            admission,
+			inboundVolumeReader:  postgresStore{metrics},
 			destinationHealthReader: postgresStore{metrics},
 			recoveryNoticeReader: postgresStore{metrics},
 			ready: func(ctx context.Context) error {
