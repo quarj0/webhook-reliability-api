@@ -30,6 +30,7 @@ type api struct {
 	writes               ingressStore
 	reads                ingressStore
 	metrics              deliveryMetricsStore
+	inboundVolumeReader  inboundVolumeStore
 	destinationHealthReader destinationHealthStore
 	recoveryNoticeReader recoveryNoticeStore
 	admission            *projectAdmission
@@ -66,6 +67,9 @@ func (a api) routes() http.Handler {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
+	}
+	if a.inboundVolumeReader != nil {
+		mux.HandleFunc("GET /api/v1/inbound-source-volume/{$}", bounded(make(chan struct{}, 1), a.inboundVolume))
 	}
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
 	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {
