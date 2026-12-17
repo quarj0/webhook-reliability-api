@@ -20,7 +20,8 @@ var eventListSQL string
 
 type eventListOptions struct {
 	sourceID, status, eventType, endpoint, origin, search, eventID, idempotencyKey string
-	httpStatus                                                     int
+	httpStatus, latestHTTPMin, latestHTTPMax int
+	latestHTTPFilter string
 	from, until                                                    *time.Time
 	limit, offset                                                  int64
 	export                                                         bool
@@ -56,6 +57,9 @@ func (a api) listEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	if options.offset > 0 {
 		page.Previous = eventPageLink(r.URL, options.limit, max(0, options.offset-options.limit))
+	}
+	if options.latestHTTPFilter != "" {
+		w.Header().Set("X-Hookstride-Latest-HTTP-Status-Filter", options.latestHTTPFilter)
 	}
 	writeJSON(w, http.StatusOK, page)
 }
@@ -105,6 +109,26 @@ func parseEventList(query url.Values) (eventListOptions, map[string]string) {
 		}
 		options.httpStatus = code
 	}
+	if values, exists := query["latest_http_status"]; exists {
+		if len(values) != 1 {
+			return options, map[string]string{"latest_http_status": "Provide one latest HTTP status filter."}
+		}
+		raw := values[0]
+		if raw != "" {
+			if len(raw) != 3 {
+				return options, map[string]string{"latest_http_status": "Use 100–599 or 1xx–5xx."}
+			}
+			if raw[0] >= '1' && raw[0] <= '5' && raw[1:] == "xx" {
+				options.latestHTTPMin = int(raw[0]-'0') * 100
+				options.latestHTTPMax = options.latestHTTPMin + 99
+			} else if code, err := strconv.Atoi(raw); err == nil && code >= 100 && code <= 599 {
+				options.latestHTTPMin, options.latestHTTPMax = code, code
+			} else {
+				return options, map[string]string{"latest_http_status": "Use 100–599 or 1xx–5xx."}
+			}
+			options.latestHTTPFilter = raw
+		}
+	}
 	if raw := query.Get("from_date"); raw != "" {
 		day, err := time.Parse(time.DateOnly, raw)
 		if err != nil || day.Year() < 1 {
@@ -150,6 +174,7 @@ func queryEventList(ctx context.Context, db eventDetailQuerier, digest [32]byte,
 	err := db.QueryRow(ctx, eventListSQL, digest[:], options.status, options.eventType,
 		options.endpoint, options.origin, options.search, options.eventID, options.httpStatus,
 		options.from, options.until, options.limit, options.offset, options.export, options.sourceID, options.idempotencyKey,
+		options.latestHTTPMin, options.latestHTTPMax,
 	).Scan(&page.Count, &page.Results)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return eventListPage{}, errAuthorization

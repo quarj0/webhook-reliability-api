@@ -11,6 +11,7 @@ from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.utils.urls import remove_query_param, replace_query_param
 
 from apps.controlplane.go_history_key import fleet_history_token, history_key_digest
+from apps.events.history_filters import latest_http_status_range
 from apps.webhooks.log_redaction import safe_text, safe_url, safe_value
 from apps.webhooks.models import Endpoint
 
@@ -41,6 +42,7 @@ _filters = (
     "endpoint",
     "origin",
     "http_status",
+    "latest_http_status",
     "idempotency_key",
     "q",
     "from_date",
@@ -104,6 +106,14 @@ def _read(project, path, params=None, *, event=False):
             if response.status_code == 400 and params:
                 raise ValidationError("Invalid delivery history filters.")
             response.raise_for_status()
+            if (
+                isinstance(params, dict)
+                and (latest_filter := params.get("latest_http_status"))
+                and response.headers.get("X-Hookstride-Latest-HTTP-Status-Filter") != latest_filter
+            ):
+                # Older Go binaries ignore unknown query parameters. Never
+                # return their unfiltered rows as a successful filter result.
+                raise GoHistoryUnavailable
             body = bytearray()
             for chunk in response.iter_bytes():
                 if len(body) + len(chunk) > _max_response_bytes:
@@ -135,8 +145,10 @@ def _event_summary(event, endpoint):
         summary = {key: event[key] for key in _event_fields}
     except KeyError, TypeError:
         raise GoHistoryUnavailable from None
+    code = event.get("latest_http_status")
     return {
         **summary,
+        "latest_http_status": code if type(code) is int and 100 <= code <= 599 else None,
         **(
             {"auto_replayed_at": event["auto_replayed_at"]}
             if event.get("auto_replayed_at")
@@ -155,6 +167,7 @@ def _event_summary(event, endpoint):
 
 
 def _event_filters(request):
+    latest_http_status_range(request.query_params)
     filters = {
         key: request.query_params.get(key) for key in _filters if request.query_params.get(key)
     }
@@ -297,6 +310,8 @@ def _event_detail(event, endpoint):
             attempt = {key: item[key] for key in _attempt_fields}
         except KeyError, TypeError:
             raise GoHistoryUnavailable from None
+        if type(attempt["attempt_number"]) is not int or attempt["attempt_number"] < 1:
+            raise GoHistoryUnavailable
         attempts.append(
             {
                 **attempt,
@@ -310,8 +325,11 @@ def _event_detail(event, endpoint):
                 "error": safe_text(item.get("error", "")),
             }
         )
+    latest = max(attempts, key=lambda attempt: attempt["attempt_number"], default={})
+    code = latest.get("status_code")
     return {
         **_event_summary(event, endpoint),
+        "latest_http_status": code if type(code) is int and 100 <= code <= 599 else None,
         "payload": safe_value(event.get("payload")),
         "endpoint_url": safe_url(endpoint.url) if endpoint else "",
         "attempts": attempts,
