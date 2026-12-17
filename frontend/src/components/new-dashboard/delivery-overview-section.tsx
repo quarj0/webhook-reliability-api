@@ -47,6 +47,7 @@ export interface DeliveryOverviewSectionProps {
   timeWindow: string;
   setTimeWindow: (win: string) => void;
   trafficSeries: TrafficPoint[];
+  trafficStatus?: string;
   maxTrafficVal: number;
   endpoints: OverviewEndpoint[];
   events: OverviewEvent[];
@@ -69,6 +70,7 @@ export function DeliveryOverviewSection({
   timeWindow,
   setTimeWindow,
   trafficSeries,
+  trafficStatus,
   maxTrafficVal,
   endpoints,
   events,
@@ -198,7 +200,7 @@ export function DeliveryOverviewSection({
                 Delivery Throughput & Retry Outcomes
               </h2>
               <p className="text-xs text-zinc-400 mt-0.5">
-                Stacked delivery status across active destinations
+                Stacked delivery status across active destinations{liveMetrics !== undefined ? " · Retained history" : ""}
               </p>
             </div>
             <div className="flex items-center gap-1 bg-[#09090b] p-1 rounded-lg border border-zinc-800">
@@ -206,7 +208,7 @@ export function DeliveryOverviewSection({
                 <button
                   key={win}
                   type="button"
-                  disabled={liveMetrics !== undefined && win !== "24h"}
+                  aria-pressed={timeWindow === win}
                   onClick={() => setTimeWindow(win)}
                   className={`px-2.5 py-1 rounded text-xs font-mono cursor-pointer ${
                     timeWindow === win
@@ -221,7 +223,9 @@ export function DeliveryOverviewSection({
           </div>
 
           <div className="h-48 flex items-end gap-3 pt-4 px-2">
-            {trafficSeries.map((pt) => {
+            {trafficStatus ? (
+              <p role="status" className="m-auto text-xs text-zinc-400">{trafficStatus}</p>
+            ) : trafficSeries.map((pt) => {
               const totalPt = pt.delivered + pt.retried + pt.failed;
               const delH =
                 totalPt === 0
