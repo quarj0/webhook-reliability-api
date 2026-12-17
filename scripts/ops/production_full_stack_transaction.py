@@ -189,6 +189,21 @@ def _restore(host, journal, plan):
     journal.finish(plan, "rolled-back")
 
 
+def _finish_committed_runtime(host, plan):
+    """Retire inactive ingress only AFTER the durable commit.
+
+    A crash or a failed drain here must never restore the old route: a
+    previous ingress replica might already be stopped. Recovery retries
+    this cleanup against exact IDs and leaves the committed journal in
+    place until the serving generation and retirement are both verified.
+    """
+    require(host.verify_release(plan) is True, "Committed runtime not healthy")
+    require(host.verify_retained(plan) is True, "Stable infrastructure changed")
+    host.retire_previous_ingress(plan)
+    require(host.verify_release(plan) is True, "Serving runtime changed during retirement")
+    require(host.verify_ingress_retired(plan) is True, "Previous ingress still running")
+
+
 def apply(host, journal, plan, *, approved_revision):
     """Apply only after a real adapter proves a reviewed full-stack plan.
 
@@ -239,6 +254,9 @@ def apply(host, journal, plan, *, approved_revision):
             _restore(host, journal, plan)
             raise
         journal.finish(plan, "committed")
+        if plan_roles(plan) == RUNTIME_ROLES:
+            # Deliberately outside the rollback try/except and after fsync.
+            _finish_committed_runtime(host, plan)
         return "committed"
 
 
@@ -258,6 +276,10 @@ def recover(host, journal):
         if state == "pending":
             _restore(host, journal, plan)
             return "rolled-back"
+        if state == "committed" and plan_roles(plan) == RUNTIME_ROLES:
+            _finish_committed_runtime(host, plan)
+            return state
         check = host.verify_release if state == "committed" else host.verify_restored
         require(check(plan) is True, "Terminal journal disagrees with live state")
         return state
+
