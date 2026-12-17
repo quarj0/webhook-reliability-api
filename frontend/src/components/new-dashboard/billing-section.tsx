@@ -3,6 +3,7 @@
 'use client';
 
 import { Check, CreditCard } from 'lucide-react';
+import { PLAN_TIERS, FLEX_PRESET_AMOUNTS } from './dashboard-preview-data';
 import { StatusPill } from './ui-primitives';
 
 export function BillingSection({

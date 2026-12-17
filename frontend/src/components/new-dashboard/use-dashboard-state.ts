@@ -3,7 +3,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLiveInventory, useLiveResources, liveRequest } from './live-dashboard-api';
+import { useLiveInventory, useLiveResources, liveRequest, liveEventRecord } from './live-dashboard-api';
 import { INITIAL_USER_ACCOUNT, INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS,
   INITIAL_SOURCES, INITIAL_CONNECTIONS, INITIAL_ISSUES, INITIAL_EVENTS,
   INITIAL_TEAM, INITIAL_BILLING_RECORDS,
@@ -345,6 +345,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     );
   const [
     transformEnvelopeMode,
+    setTransformEnvelopeMode,
     clearTransformEnvelope,
   ] = useScopedValue(scope, "project-transform-envelope", "envelope");
   const [transformTopicRename, setTransformTopicRename, clearTransformTopic] =
@@ -714,6 +715,5 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
     setSupportReply,
     toast,
     setToast,
-    activeProject
   };
 }

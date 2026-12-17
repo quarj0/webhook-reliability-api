@@ -6,7 +6,7 @@ import { ConnectionsSection } from './connections-section';
 import { RoutingPreview } from './routing-preview';
 
 export function RoutingSection({
-  sources, endpoints, connections, setConnections, scope,
+  live, sources, endpoints, connections, setConnections, scope,
   transformInputJson, setTransformInputJson, transformEnvelopeMode,
   setTransformEnvelopeMode, transformTopicRename, setTransformTopicRename,
   transformedOutputPreview,

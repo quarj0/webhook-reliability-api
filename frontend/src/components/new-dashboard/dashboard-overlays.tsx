@@ -7,6 +7,7 @@ import { EventInspectorDrawer } from './event-inspector-drawer';
 import { ResourceEditDialog } from './resource-edit-dialog';
 
 export function DashboardOverlays({
+  activeEnvironment, canCreateLive, canDestination,
   selectedEvent, copiedId, copyToClipboard, handleReplayEvent, setSelectedEventId, live,
   memberToRemove, setMemberToRemove, setTeamMembers, resourceEdit, scope, liveSourceBusy,
   setResourceEdit, saveResourceEdit, resourceDelete, setResourceDelete, confirmResourceDeletion,

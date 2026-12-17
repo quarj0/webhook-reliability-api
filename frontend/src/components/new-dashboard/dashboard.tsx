@@ -493,9 +493,17 @@ function EnvironmentDashboard({
   ]);
 
   const {
+    envScopedEvents,
+    selectedEvent,
     filteredEvents,
     dlqEvents,
     replayAccess,
+    autoReplayEnabledCount,
+    filteredSources,
+    totalSourcePages,
+    paginatedSources,
+    sourceProviderCounts,
+    transformedOutputPreview,
     currentTime,
   } = useDashboardDerived({
     events,
@@ -528,7 +536,14 @@ function EnvironmentDashboard({
     transformTopicRename,
   });
 
-  useBillingAccountActions({
+  const {
+    handlePurchaseFlexCredits,
+    handleSaveProfileName,
+    handleRequestEmailChange,
+    handleVerifyNewEmail,
+    handleRevokeSession,
+    handleConfirmDeleteAccount,
+  } = useBillingAccountActions({
     validFlexAmount,
     flexCreditAmount,
     currentPlanId,
@@ -583,7 +598,12 @@ function EnvironmentDashboard({
     setAccountDeletedScreen,
   });
 
-  useDeliveryActions({
+  const {
+    handleDispatchTestWebhook,
+    handleReplayEvent,
+    handleBulkReplay,
+    handleSimulateRecovery,
+  } = useDeliveryActions({
     isSandboxEnv,
     triggerToast,
     testEventType,
@@ -600,7 +620,14 @@ function EnvironmentDashboard({
     replayAccess,
   });
 
-  const { canDestination, mutateDestination } = useDestinationActions({
+  const {
+    canDestination,
+    mutateDestination,
+    handleToggleEndpoint,
+    handleUpdateEndpointAutoReplay,
+    handleRotateEndpointSecret,
+    handleCreateDestination,
+  } = useDestinationActions({
     live,
     activeProjectId,
     scope,
@@ -625,7 +652,10 @@ function EnvironmentDashboard({
     newDestAutoReplayMode,
     newDestAutoReplayMaxAttempts,
   });
-  useProjectActions({
+  const {
+    handleCreateProject,
+    handleConfirmDeleteProject,
+  } = useProjectActions({
       live,
       canCreateLive,
       projectSaving,
@@ -708,7 +738,14 @@ function EnvironmentDashboard({
     );
   };
 
-  useResourceActions({
+  const {
+    liveSourceBusy,
+    canRenameSource,
+    handleCreateSource,
+    saveResourceEdit,
+    confirmResourceDeletion,
+    handlePopulateScaleSources,
+  } = useResourceActions({
     live,
     liveResources,
     activeProjectId,
@@ -778,6 +815,40 @@ function EnvironmentDashboard({
     !(activeNav === "portal" && !isSandboxEnv);
 
   return <DashboardView dashboard={{
+    envScopedEvents,
+    selectedEvent,
+    filteredEvents,
+    dlqEvents,
+    replayAccess,
+    autoReplayEnabledCount,
+    filteredSources,
+    totalSourcePages,
+    paginatedSources,
+    sourceProviderCounts,
+    transformedOutputPreview,
+    handlePurchaseFlexCredits,
+    handleSaveProfileName,
+    handleRequestEmailChange,
+    handleVerifyNewEmail,
+    handleRevokeSession,
+    handleConfirmDeleteAccount,
+    handleDispatchTestWebhook,
+    handleReplayEvent,
+    handleBulkReplay,
+    handleSimulateRecovery,
+    canDestination,
+    handleToggleEndpoint,
+    handleUpdateEndpointAutoReplay,
+    handleRotateEndpointSecret,
+    handleCreateDestination,
+    handleCreateProject,
+    handleConfirmDeleteProject,
+    liveSourceBusy,
+    canRenameSource,
+    handleCreateSource,
+    saveResourceEdit,
+    confirmResourceDeletion,
+    handlePopulateScaleSources,
     activeEnvironment,
     setActiveEnvironment,
     activeNav,
