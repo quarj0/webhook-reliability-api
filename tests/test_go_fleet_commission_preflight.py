@@ -4,7 +4,12 @@ from uuid import UUID
 import pytest
 from django.core.management.base import CommandError
 
-from apps.controlplane.management.commands.commission_go_fleet import Command
+from apps.billing.go_escrow import GoEscrowConflict
+from apps.controlplane.management.commands.commission_go_fleet import (
+    PRODUCTION_ROLES,
+    Command,
+    _require_production_refresh,
+)
 
 TARGET = UUID("11111111-1111-1111-1111-111111111111")
 MODULE = "apps.controlplane.management.commands.commission_go_fleet"
@@ -109,7 +114,6 @@ def test_refresh_only_does_not_reserve_or_freeze_uncommissioned_workspace():
 
 
 def test_refresh_only_rejects_partial_ownership():
-    from apps.billing.go_escrow import GoEscrowConflict
     from apps.controlplane.go_fleet_commission import commission_workspace
 
     module = "apps.controlplane.go_fleet_commission"
@@ -136,3 +140,56 @@ def test_refresh_only_rejects_partial_ownership():
         )
     reserve.assert_not_called()
     publish.assert_not_called()
+
+
+def test_production_refresh_propagates_refresh_only_after_binding(preflight):
+    _, _, commission, account, _ = preflight
+    accounts = account.objects.filter.return_value.order_by.return_value
+    accounts.values_list.return_value.distinct.return_value.iterator.return_value = [TARGET]
+    commission.return_value = "refreshed"
+    with patch(f"{MODULE}._require_production_refresh") as binding:
+        Command().handle(production_refresh=True, expected_target_id=TARGET)
+    binding.assert_called_once()
+    assert commission.call_args.kwargs["refresh_only"] is True
+
+
+def test_production_refresh_refuses_before_workspace_scan(preflight):
+    _, guards, commission, account, _ = preflight
+    with (
+        patch(f"{MODULE}._require_production_refresh",
+              side_effect=GoEscrowConflict("Production control database binding does not match.")),
+        pytest.raises(CommandError, match="binding does not match"),
+    ):
+        Command().handle(production_refresh=True, expected_target_id=TARGET)
+    guards.assert_not_called()
+    account.objects.filter.assert_not_called()
+    commission.assert_not_called()
+
+
+def test_production_refresh_checks_both_tls_sessions_and_database_pin():
+    source, target = MagicMock(), MagicMock()
+    for conn in (source, target):
+        conn.pgconn.ssl_in_use = True
+        conn.info.get_parameters.return_value = {"sslmode": "verify-full"}
+        conn.info.host = "fixture-db"
+        conn.info.dbname = "fixture"
+    with patch(f"{MODULE}.connection") as django:
+        django.vendor = "postgresql"
+        django.connection = source
+        cursor = django.cursor.return_value.__enter__.return_value
+        cursor.fetchone.side_effect = [(TARGET,), None]
+        _require_production_refresh(target, TARGET, PRODUCTION_ROLES)
+        for conn in (source, target):
+            conn.pgconn.ssl_in_use = False
+            with pytest.raises(GoEscrowConflict, match="binding|TLS"):
+                _require_production_refresh(target, TARGET, PRODUCTION_ROLES)
+            conn.pgconn.ssl_in_use = True
+        source.info.dbname = "other"
+        with pytest.raises(GoEscrowConflict, match="binding"):
+            _require_production_refresh(target, TARGET, PRODUCTION_ROLES)
+        source.info.dbname = "fixture"
+        cursor.fetchone.side_effect = [(UUID("22222222-2222-2222-2222-222222222222"),)]
+        with pytest.raises(GoEscrowConflict, match="identity"):
+            _require_production_refresh(target, TARGET, PRODUCTION_ROLES)
+        with pytest.raises(GoEscrowConflict, match="roles"):
+            _require_production_refresh(target, TARGET, {})

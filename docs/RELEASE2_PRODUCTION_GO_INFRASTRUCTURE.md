@@ -210,3 +210,21 @@ peer before starting its replacement, and invokes both the native network
 check and the live worker readiness command before enabling restart. The
 same lifecycle supports rollback to the exact previous worker. This is an
 adapter component; it is not yet wired to the live runtime-v2 host entrypoint.
+
+
+### Retained dependencies and production-only refresh
+
+The rollout's retained-dependency verifier checks the exact healthy gateway
+and filtering proxy IDs, fixed gateway address, expected isolated bridges,
+matching database configuration and CA, and gateway code/client signature.
+It verifies the proxy image filesystem and runtime configuration against
+the candidate receipt, refusing changed layers or unexpected executable
+and configuration modifications instead of replacing live infrastructure.
+A genuinely changed dependency needs its own reviewed replacement strategy.
+
+The existing fleet reconciler also accepts `--production-refresh`, a
+refresh-only operation that requires the named production roles, verified
+TLS sessions, the same PostgreSQL database name and the pinned Go authority
+UUID on both the Django and publisher connections. It cannot commission
+new workspaces or freeze Django intake. A recurring publisher and runtime
+host integration are still required; no new host timer is installed here.
