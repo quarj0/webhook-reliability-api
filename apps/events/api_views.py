@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime, time, timedelta
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
@@ -21,8 +21,9 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.events import go_history
+from apps.events.history_filters import latest_http_status_range
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
-from apps.webhooks.models import Event
+from apps.webhooks.models import DeliveryAttempt, Event
 from apps.webhooks.serializers import (
     EventSerializer,
     SafeEventDetailSerializer,
@@ -38,9 +39,22 @@ class EventPagination(PageNumberPagination):
     max_page_size = 100
 
 
+def _with_latest_http_status(query):
+    # The attempt is tied to the already authorized event; never select by a
+    # caller-supplied attempt ID or by status before choosing the latest row.
+    latest = DeliveryAttempt.objects.filter(event_id=OuterRef("pk")).order_by(
+        "-attempt_number"
+    ).values("status_code")[:1]
+    return query.annotate(latest_http_status=Subquery(latest))
+
+
 def _filtered_events(request, project):
     """A single bounded filter contract shared by table, CSV and JSON export."""
-    query = Event.objects.select_related("endpoint").filter(endpoint__project=project)
+    query = _with_latest_http_status(
+        Event.objects.select_related("endpoint").filter(endpoint__project=project)
+    )
+    if bounds := latest_http_status_range(request.query_params):
+        query = query.filter(latest_http_status__range=bounds)
     state = request.query_params.get("status", "")
     if state:
         if state not in Event.Status.values:
@@ -118,7 +132,7 @@ def _filtered_events(request, project):
             if key == "to_date":
                 instant += timedelta(days=1)
             query = query.filter(**{"created_at__" + lookup: instant})
-    return query.order_by("-created_at")
+    return query.order_by("-created_at", "-id")
 
 
 class ProjectEventsView(ControlPlaneAuthenticatedView):
@@ -132,6 +146,7 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
                 "origin",
                 "source_id",
                 "http_status",
+                "latest_http_status",
                 "idempotency_key",
                 "q",
                 "from_date",
@@ -162,10 +177,10 @@ class ProjectEventDetailView(ControlPlaneAuthenticatedView):
         if go_history.uses_go_history(project):
             return Response(go_history.event_detail(project, event_id))
         event = get_object_or_404(
-            Event.objects.select_related(
+            _with_latest_http_status(Event.objects.select_related(
                 "endpoint",
                 "inbound_delivery__message__source",
-            ).prefetch_related("attempts"),
+            ).prefetch_related("attempts")),
             pk=event_id,
             endpoint__project=project,
         )

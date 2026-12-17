@@ -39,6 +39,10 @@ WITH authorized AS MATERIALIZED (
       AND ($8::int = 0 OR EXISTS (
           SELECT 1 FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id AND a.http_status = $8
       ))
+      AND ($16::int = 0 OR (
+          SELECT a.http_status FROM hookstride_data.delivery_attempts a
+          WHERE a.event_id = e.id ORDER BY a.attempt_number DESC LIMIT 1
+      ) BETWEEN $16 AND $17::int)
       AND ($9::timestamptz IS NULL OR e.created_at >= $9)
       AND ($10::timestamptz IS NULL OR e.created_at < $10)
 ), page AS (
@@ -55,6 +59,7 @@ WITH authorized AS MATERIALIZED (
             'idempotency_key', e.idempotency_key,
             'status', e.status,
             'attempt_count', COALESCE(last_attempt.attempt_number, 0),
+            'latest_http_status', last_attempt.http_status,
             'last_error', COALESCE(last_attempt.failure_type, ''),
             'next_attempt_at', CASE WHEN e.status = 'pending' AND o.available_at > e.created_at THEN o.available_at END,
             'created_at', e.created_at,
@@ -65,7 +70,7 @@ WITH authorized AS MATERIALIZED (
     FROM page e
     LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
     LEFT JOIN LATERAL (
-        SELECT a.attempt_number, a.failure_type, a.outcome, a.finished_at
+        SELECT a.attempt_number, a.failure_type, a.outcome, a.finished_at, a.http_status
         FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id
         ORDER BY a.attempt_number DESC LIMIT 1
     ) last_attempt ON true

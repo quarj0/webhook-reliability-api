@@ -42,6 +42,9 @@ func (a api) exportHistory(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
+	if options.latestHTTPFilter != "" {
+		w.Header().Set("X-Hookstride-Latest-HTTP-Status-Filter", options.latestHTTPFilter)
+	}
 	writeJSON(w, http.StatusOK, result)
 }
 

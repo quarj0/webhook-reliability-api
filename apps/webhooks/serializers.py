@@ -320,6 +320,7 @@ def event_origin(event):
 
 class SafeEventListSerializer(serializers.ModelSerializer):
     destination_name = serializers.CharField(source="endpoint.name", read_only=True)
+    latest_http_status = serializers.IntegerField(read_only=True, default=None, allow_null=True)
     origin = serializers.SerializerMethodField()
     last_error = serializers.SerializerMethodField()
     api_key_identifier = serializers.SerializerMethodField()
@@ -335,6 +336,7 @@ class SafeEventListSerializer(serializers.ModelSerializer):
             "event_type",
             "status",
             "attempt_count",
+            "latest_http_status",
             "last_error",
             "next_attempt_at",
             "created_at",

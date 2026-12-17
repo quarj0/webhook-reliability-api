@@ -163,3 +163,122 @@ func TestEventListBoundsPagination(t *testing.T) {
 		t.Fatalf("unexpected pagination bounds: %+v, %v", options, invalid)
 	}
 }
+
+func TestLatestHTTPStatusFilter(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	owner := seedTenant(t, ctx, pool, 10)
+	other := seedTenant(t, ctx, pool, 10)
+	success := seedDelivery(t, ctx, store, owner)
+	throttled := seedDelivery(t, ctx, store, owner)
+	failed := seedDelivery(t, ctx, store, owner)
+	networkError := seedDelivery(t, ctx, store, owner)
+	untouched := seedDelivery(t, ctx, store, owner)
+	foreign := seedDelivery(t, ctx, store, other)
+	// The latest attempt is identified by attempt number, not the maximum
+	// response code nor any previous match. A null latest status stays null.
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO hookstride_data.delivery_attempts
+		(event_id, attempt_number, http_status, outcome, event_age_ms, internal_pre_dispatch_us)
+		VALUES
+		($1::uuid, 1, 503, 'retry', 0, 0),
+		($1::uuid, 2, 204, 'delivered', 0, 0),
+		($2::uuid, 1, 429, 'retry', 0, 0),
+		($3::uuid, 1, 599, 'failed', 0, 0),
+		($4::uuid, 1, 200, 'retry', 0, 0),
+		($4::uuid, 2, NULL, 'retry', 0, 0),
+		($5::uuid, 1, 503, 'failed', 0, 0)`,
+		success, throttled, failed, networkError, foreign); err != nil {
+		t.Fatal(err)
+	}
+	handler := api{reads: store, publicProjectAPI: true}.routes()
+	const path = "/api/v1/events/"
+	request := func(key, query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path+query, nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		return response
+	}
+	type item struct {
+		ID   string `json:"id"`
+		Code *int   `json:"latest_http_status"`
+	}
+	read := func(query string, count int64, echo string) []item {
+		t.Helper()
+		response := request(owner.key, query)
+		var page eventListPage
+		var rows []item
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &page) != nil ||
+			json.Unmarshal(page.Results, &rows) != nil || page.Count != count ||
+			response.Header().Get("X-Hookstride-Latest-HTTP-Status-Filter") != echo {
+			t.Fatalf("filter %q returned %d: %s", query, response.Code, response.Body)
+		}
+		return rows
+	}
+	for _, tc := range []struct {
+		filter, id string
+		code       int
+	}{
+		{"2xx", success, 204}, {"429", throttled, 429}, {"5xx", failed, 599},
+	} {
+		rows := read("?latest_http_status="+tc.filter, 1, tc.filter)
+		if len(rows) != 1 || rows[0].ID != tc.id || rows[0].Code == nil || *rows[0].Code != tc.code {
+			t.Fatalf("latest filter %q returned %+v", tc.filter, rows)
+		}
+	}
+	// Historical exact matches retain their existing semantics.
+	rows := read("?http_status=503", 1, "")
+	if len(rows) != 1 || rows[0].ID != success {
+		t.Fatalf("historical filter changed: %+v", rows)
+	}
+	if rows := read("?latest_http_status=5xx&endpoint="+other.endpoints[0], 0, "5xx"); len(rows) != 0 {
+		t.Fatalf("foreign endpoint leaked: %+v", rows)
+	}
+	rows = read("", 5, "")
+	for _, row := range rows {
+		if (row.ID == networkError || row.ID == untouched) && row.Code != nil {
+			t.Fatalf("event without latest HTTP response fabricated a status: %+v", row)
+		}
+	}
+	// Both export representations use the same scoped list query. Private
+	// dashboard credentials remain distinct from public project keys.
+	token := "whdr_" + strings.Repeat("cd", 32)
+	digest := sha256.Sum256([]byte(token + "\x00" + owner.project))
+	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.dashboard_read_keys (project_id, digest)
+		VALUES ($1::uuid, $2)`, owner.project, digest[:]); err != nil {
+		t.Fatal(err)
+	}
+	exportHandler := api{reads: store}.routes()
+	for _, format := range []string{"csv", "json"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/events/export/?export_type="+format+"&latest_http_status=5xx", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Hookstride-Project", owner.project)
+		response := httptest.NewRecorder()
+		exportHandler.ServeHTTP(response, req)
+		var result eventExport
+		if response.Code != 200 || response.Header().Get("X-Hookstride-Latest-HTTP-Status-Filter") != "5xx" ||
+			json.Unmarshal(response.Body.Bytes(), &result) != nil || len(result.Results) != 1 || result.Truncated {
+			t.Fatalf("filtered export %s returned %d: %s", format, response.Code, response.Body)
+		}
+		var row item
+		if json.Unmarshal(result.Results[0], &row) != nil || row.ID != failed {
+			t.Fatalf("filtered export %s returned incorrect event: %s", format, result.Results[0])
+		}
+	}
+	for _, query := range []string{"?latest_http_status=0xx", "?latest_http_status=600",
+		"?latest_http_status=5XX", "?latest_http_status=2xx&latest_http_status=5xx"} {
+		if response := request(owner.key, query); response.Code != 400 {
+			t.Fatalf("invalid latest filter %q returned %d", query, response.Code)
+		}
+	}
+}
+
+func TestParseLatestHTTPStatus(t *testing.T) {
+	for raw, bounds := range map[string][2]int{"1xx": {100, 199}, "2xx": {200, 299}, "429": {429, 429}, "5xx": {500, 599}} {
+		options, invalid := parseEventList(url.Values{"latest_http_status": {raw}})
+		if invalid != nil || options.latestHTTPMin != bounds[0] || options.latestHTTPMax != bounds[1] || options.latestHTTPFilter != raw {
+			t.Fatalf("invalid latest status bounds for %q: %+v %v", raw, options, invalid)
+		}
+	}
+}

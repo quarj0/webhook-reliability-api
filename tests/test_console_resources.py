@@ -4,7 +4,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -186,6 +186,74 @@ class ConsoleResourcesTests(TestCase):
         self.assertEqual(stats.status_code, 200, stats.data)
         self.assertEqual(stats.data["events"]["total"], 1)
         self.assertEqual(stats.data["events"]["failed"], 1)
+
+    def test_latest_http_status_filters_the_latest_attempt_only(self):
+        # A successful retry must not appear in 5xx merely because it once failed.
+        DeliveryAttempt.objects.create(
+            event=self.event, attempt_number=2, status_code=204
+        )
+        def create_event(endpoint, *codes):
+            event = Event.objects.create(endpoint=endpoint, event_type="test", payload={})
+            for number, code in enumerate(codes, 1):
+                DeliveryAttempt.objects.create(
+                    event=event, attempt_number=number, status_code=code
+                )
+            return event
+        throttled = create_event(self.endpoint, 429)
+        failed = create_event(self.endpoint, 599)
+        transport_error = create_event(self.endpoint, 200, None)
+        unattempted = create_event(self.endpoint)
+        create_event(self.staging_endpoint, 503)
+        create_event(self.private_endpoint, 503)
+
+        for value, event, code in (
+            ("2xx", self.event, 204), ("429", throttled, 429), ("5xx", failed, 599)
+        ):
+            response = self.client.get(self.path("events/"), {"latest_http_status": value})
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data["count"], 1)
+            self.assertEqual(response.data["results"][0]["id"], str(event.pk))
+            self.assertEqual(response.data["results"][0]["latest_http_status"], code)
+            self.assertNotIn("attempts", response.data["results"][0])
+        old = self.client.get(self.path("events/"), {"http_status": "503"})
+        self.assertEqual(old.data["count"], 1)
+        self.assertEqual(old.data["results"][0]["id"], str(self.event.pk))
+        all_rows = self.client.get(self.path("events/")).data["results"]
+        by_id = {row["id"]: row["latest_http_status"] for row in all_rows}
+        self.assertIsNone(by_id[str(transport_error.pk)])
+        self.assertIsNone(by_id[str(unattempted.pk)])
+        self.assertEqual(len(by_id), 5)
+        for query in ("0xx", "600", "5XX", "2xx&latest_http_status=5xx"):
+            self.assertEqual(self.client.get(
+                self.path("events/?latest_http_status=" + query)
+            ).status_code, 400)
+        self.assertEqual(self.client.get(
+            self.path("events/", project=self.private_project.pk), {"latest_http_status": "5xx"}
+        ).status_code, 404)
+
+    @override_settings(GO_DASHBOARD_ORIGIN="http://go-fixture.example")
+    @patch("apps.events.go_history.uses_go_history", return_value=True)
+    @patch("apps.events.go_history.project_history_token", return_value="fixture-token")
+    def test_latest_http_status_go_proxy_requires_filter_acknowledgement(self, token, uses_go):
+        import httpx
+
+        def response_for(acknowledged):
+            def handler(request):
+                self.assertEqual(request.url.params["latest_http_status"], "5xx")
+                self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
+                headers = {"X-Hookstride-Data-Plane": "go"}
+                if acknowledged:
+                    headers["X-Hookstride-Latest-HTTP-Status-Filter"] = "5xx"
+                return httpx.Response(200, headers=headers, json={"count": 0, "results": []})
+            return handler
+
+        for acknowledged in (False, True):
+            with httpx.Client(transport=httpx.MockTransport(response_for(acknowledged))) as client:
+                with patch("apps.events.go_history._client", client):
+                    response = self.client.get(self.path("events/"), {"latest_http_status": "5xx"})
+            self.assertEqual(response.status_code, 200 if acknowledged else 503)
+            if acknowledged:
+                self.assertEqual(response.data["count"], 0)
 
     @patch("apps.events.api_views.deliver_event.delay")
     def test_replay_requires_developer_and_stays_in_project(self, task):
