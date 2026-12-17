@@ -23,6 +23,7 @@ SINGLETON_ROLES = ("go-worker", *ROLES)
 RUNTIME_ROLES = (*INGRESS_ROLES, *SINGLETON_ROLES)
 RETAINED_ROLES = ("go-database-gateway", "go-egress-proxy")
 RUNTIME_FIELDS = {"schema_version", "images", "retained"}
+API_IDS = {"api_ids"}
 SHA = re.compile(r"[a-f0-9]{40}")
 CONTAINER = re.compile(r"[a-f0-9]{64}")
 MAX_BYTES = 8192
@@ -49,7 +50,9 @@ def validate(plan):
         "revision", "image", "run_id", "run_attempt", "old_revision",
         "old_slot", "new_slot", "old", "new", "gateway",
     }
-    require(set(plan) in (base_fields, base_fields | RUNTIME_FIELDS),
+    require(set(plan) in (
+        base_fields, base_fields | RUNTIME_FIELDS, base_fields | RUNTIME_FIELDS | API_IDS,
+    ),
             "Invalid full-stack plan fields")
     if set(plan) != base_fields:
         require(type(plan["schema_version"]) is int and plan["schema_version"] == 2,
@@ -87,6 +90,11 @@ def validate(plan):
         require(isinstance(retained, dict) and set(retained) == set(RETAINED_ROLES),
                 "Missing stable infrastructure identities")
         ids.extend(retained.values())
+        if "api_ids" in plan:
+            api_ids = plan["api_ids"]
+            require(isinstance(api_ids, dict) and set(api_ids) == {"old", "new"},
+                    "Incomplete private Django API identities")
+            ids.extend(api_ids.values())
     require(
         all(isinstance(i, str) and CONTAINER.fullmatch(i) for i in ids)
         and len(set(ids)) == len(ids), "Ambiguous container identities",

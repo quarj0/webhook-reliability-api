@@ -15,6 +15,7 @@ from production_full_stack_transaction import (
     Journal,
     apply,
     recover,
+    validate,
 )
 
 OLD = "a" * 40
@@ -355,6 +356,21 @@ class RuntimeTransactionTests(unittest.TestCase):
         old_ids = set(self.plan["old"].values()) | set(self.plan["retained"].values())
         self.assertFalse(any(action == "stop" and identity in old_ids
                              for action, identity in self.host.actions))
+
+    def test_api_slot_ids_round_trip_and_cannot_alias_any_runtime_role(self):
+        spec = copy.deepcopy(self.plan)
+        spec["api_ids"] = {"old": "f" * 63 + "1", "new": "f" * 63 + "2"}
+        self.journal.begin(spec)
+        self.assertEqual(self.journal.read()["plan"], spec)
+        for ids in (
+            {"new": spec["api_ids"]["new"]},
+            {"old": spec["gateway"], "new": spec["api_ids"]["new"]},
+            {"old": spec["new"]["go-worker"], "new": spec["api_ids"]["new"]},
+            {"old": spec["api_ids"]["new"], "new": spec["api_ids"]["new"]},
+        ):
+            invalid = {**spec, "api_ids": ids}
+            with self.assertRaises(ValueError):
+                validate(invalid)
 
     def test_incomplete_or_wrong_runtime_image_set_refused(self):
         self.host.supports_runtime_v2 = True

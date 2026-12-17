@@ -66,8 +66,27 @@ def graceful_stop(engine, role, identity, *, timeout=120, poll=1, clock=time.mon
     leaves the service fenced and the journal pending. Recovery must observe
     the actual state rather than launch another consumer or forcibly restart.
     """
+    def inspect():
+        return _inspect(engine, identity, role)
+
+    graceful_stop_verified(engine, identity, inspect, timeout=timeout, poll=poll,
+                           clock=clock, sleep=sleep)
+
+
+def graceful_stop_verified(engine, identity, inspect, *, timeout=120, poll=1,
+                           clock=time.monotonic, sleep=time.sleep):
+    """Drain an exact ID using a caller-supplied identity/profile verifier."""
+    require(isinstance(identity, str) and CONTAINER.fullmatch(identity),
+            "Exact container ID required")
     require(1 <= timeout <= 300 and 0 < poll <= 5, "Invalid drain bound")
-    obj = _inspect(engine, identity, role)
+
+    def checked():
+        obj = inspect()
+        require(obj["Id"] == identity and obj["State"].get("Restarting") is False
+                and obj["State"].get("Dead") is False, "Unexpected drain identity or state")
+        return obj
+
+    obj = checked()
     require(_policy(obj) in ("no", "unless-stopped"), "Unexpected restart policy")
     state = obj["State"]
     if state.get("Status") == "created" and state.get("Running") is False:
@@ -75,7 +94,7 @@ def graceful_stop(engine, role, identity, *, timeout=120, poll=1, clock=time.mon
         return
     if _policy(obj) != "no":
         engine.set_restart_policy(identity, "no")
-    obj = _inspect(engine, identity, role)
+    obj = checked()
     require(_policy(obj) == "no", "Restart fence did not take effect")
     if _drained(obj):
         return
@@ -84,7 +103,7 @@ def graceful_stop(engine, role, identity, *, timeout=120, poll=1, clock=time.mon
     engine.signal_term(identity)
     deadline = clock() + timeout
     while True:
-        obj = _inspect(engine, identity, role)
+        obj = checked()
         require(_policy(obj) == "no", "Restart fence changed during drain")
         if _drained(obj):
             return
@@ -99,6 +118,11 @@ def graceful_stop(engine, role, identity, *, timeout=120, poll=1, clock=time.mon
 def require_stopped_peer(engine, role, identity):
     """Recheck exact peer identity immediately before starting its replacement."""
     obj = _inspect(engine, identity, role)
+    require_cleanly_stopped(obj)
+
+
+def require_cleanly_stopped(obj):
+    """Only an exited cleanly or never-started, restart-fenced peer is safe."""
     state = obj["State"]
     require(
         _policy(obj) == "no" and (

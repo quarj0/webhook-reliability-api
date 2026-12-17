@@ -101,6 +101,49 @@ class CloneTests(unittest.TestCase):
             clone_request(self.old, IMAGE, REV)
 
 
+class RemovalTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = DockerEngine("fixture")
+        self.obj = fixture()
+        self.obj["State"] = {
+            "Running": False, "Restarting": False, "Dead": False, "Status": "exited",
+            "ExitCode": 0, "OOMKilled": False, "Error": "",
+        }
+        self.obj["HostConfig"]["RestartPolicy"]["Name"] = "no"
+
+    def test_removal_uses_immutable_id_and_no_force_or_volume_deletion(self):
+        with (
+            patch.object(self.engine, "find_exact", return_value=self.obj),
+            patch.object(self.engine, "request") as request,
+        ):
+            self.engine.remove_stopped(OLD)
+        request.assert_called_once_with(
+            "DELETE", "/containers/" + OLD + "?force=false&v=false", expected=(204,),
+        )
+
+    def test_running_or_unfenced_container_cannot_be_removed(self):
+        with (
+            patch.object(self.engine, "find_exact", return_value=self.obj),
+            patch.object(self.engine, "request") as request,
+        ):
+            self.obj["State"].update(Running=True, Status="running")
+            with self.assertRaises(ValueError):
+                self.engine.remove_stopped(OLD)
+            self.obj["State"].update(Running=False, Status="exited")
+            self.obj["HostConfig"]["RestartPolicy"]["Name"] = "unless-stopped"
+            with self.assertRaises(ValueError):
+                self.engine.remove_stopped(OLD)
+        request.assert_not_called()
+
+    def test_idempotent_lookup_rejects_partial_or_wrong_identity(self):
+        with patch.object(self.engine, "request", return_value=[{"Id": NEW}]):
+            with self.assertRaises(ValueError):
+                self.engine.find_exact(OLD)
+        with patch.object(self.engine, "request", return_value=[]) as request:
+            self.engine.remove_stopped(OLD)
+        self.assertEqual(request.call_count, 1)
+
+
 class IngressPeerTests(unittest.TestCase):
     def setUp(self):
         self.old = fixture()

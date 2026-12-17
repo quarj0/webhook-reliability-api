@@ -1,17 +1,23 @@
 """Policy checks for explicit full-stack scope and unsafe change refusal."""
+import tempfile
 import unittest
 from contextlib import nullcontext
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from production_full_stack_host import (
     RuntimeFullStackHost,
     RuntimeProductionHost,
+    cleanup_retired_runtime,
     current_host,
     new_migration_files,
     run_runtime,
     supported_paths,
     supported_runtime_paths,
+    superseded_runtime_plan,
 )
+from production_full_stack_docker import MANAGED
+from production_full_stack_transaction import RETAINED_ROLES, RUNTIME_ROLES, Journal
 from production_route_transaction import encode, encode_runtime
 
 
@@ -104,6 +110,202 @@ class RuntimeAdapterTests(unittest.TestCase):
             self.host.ensure_stopped("go-worker", "third")
         self.host.worker.ensure_stopped.assert_not_called()
         self.host.ingress.start_candidate_ingress.assert_not_called()
+
+
+class PrivateApiRetirementTests(unittest.TestCase):
+    def setUp(self):
+        self.adapter = RuntimeFullStackHost.__new__(RuntimeFullStackHost)
+        self.adapter.private_network = "commissioned"
+        self.adapter.host = Mock()
+        self.adapter.host._observe.return_value = True
+        self.adapter.engine = Mock()
+        self.adapter.engine.term_ready.return_value = True
+        self.adapter.ingress = Mock()
+        self.adapter.ingress.verify_ingress_retired.return_value = True
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.adapter.engine.signal_dir = Path(temp.name)
+        self.plan = {
+            "old_slot": "hookstride-prod-private-candidate-aaaaaaa",
+            "new_slot": "hookstride-prod-private-candidate-bbbbbbb",
+            "old_revision": "a" * 40, "revision": "b" * 40,
+            "api_ids": {"old": "1" * 64, "new": "2" * 64},
+        }
+        self.adapter.plan = self.plan
+        self.objects = {}
+        for side, revision in (("old", "a" * 40), ("new", "b" * 40)):
+            identity = self.plan["api_ids"][side]
+            self.objects[identity] = {
+                "Id": identity, "Name": "/" + self.plan[side + "_slot"],
+                "Config": {"Labels": {"org.opencontainers.image.revision": revision}},
+                "HostConfig": {"RestartPolicy": {"Name": "unless-stopped"}},
+                "State": {
+                    "Running": True, "Restarting": False, "Dead": False, "Paused": False,
+                    "Status": "running", "ExitCode": 0, "OOMKilled": False, "Error": "",
+                },
+            }
+        self.adapter.engine.inspect.side_effect = self.objects.__getitem__
+
+        def fence(identity, policy):
+            self.objects[identity]["HostConfig"]["RestartPolicy"]["Name"] = policy
+
+        def term(identity):
+            self.objects[identity]["State"].update(Running=False, Status="exited")
+
+        self.adapter.engine.set_restart_policy.side_effect = fence
+        self.adapter.engine.signal_term.side_effect = term
+        profile = patch("production_full_stack_host._profile")
+        self.addCleanup(profile.stop)
+        profile.start()
+
+    def test_previous_api_is_drained_before_previous_go_ingress(self):
+        old, new = (self.plan["api_ids"][side] for side in ("old", "new"))
+        self.adapter.ingress.retire_previous_ingress.side_effect = (
+            lambda _: self.assertFalse(self.objects[old]["State"]["Running"])
+        )
+        self.adapter.retire_previous_ingress(self.plan)
+        self.adapter.engine.set_restart_policy.assert_called_once_with(old, "no")
+        self.adapter.engine.signal_term.assert_called_once_with(old)
+        self.assertTrue(self.objects[new]["State"]["Running"])
+        self.assertTrue(self.adapter.verify_ingress_retired(self.plan))
+        self.adapter.retire_previous_ingress(self.plan)
+        self.adapter.engine.signal_term.assert_called_once_with(old)
+
+    def test_rollback_retires_only_candidate_api(self):
+        old, new = (self.plan["api_ids"][side] for side in ("old", "new"))
+        self.adapter.discard_candidate_ingress(self.plan)
+        self.adapter.engine.signal_term.assert_called_once_with(new)
+        self.assertTrue(self.objects[old]["State"]["Running"])
+        self.adapter.host._observe.assert_called_with(self.plan["old_slot"])
+
+    def test_unhealthy_route_prevents_any_fence(self):
+        self.adapter.host._observe.return_value = False
+        with self.assertRaisesRegex(ValueError, "verified serving route"):
+            self.adapter.retire_previous_ingress(self.plan)
+        self.adapter.engine.set_restart_policy.assert_not_called()
+        self.adapter.engine.signal_term.assert_not_called()
+        self.adapter.ingress.retire_previous_ingress.assert_not_called()
+
+    def test_replaced_slot_refused_before_any_mutation(self):
+        old = self.plan["api_ids"]["old"]
+        self.objects[old]["Name"] = "/wrong-slot"
+        with self.assertRaisesRegex(ValueError, "identity changed"):
+            self.adapter.retire_previous_ingress(self.plan)
+        self.adapter.engine.set_restart_policy.assert_not_called()
+        self.adapter.engine.signal_term.assert_not_called()
+
+    def test_legacy_runtime_receipt_cannot_authorize_api_retirement(self):
+        self.plan.pop("api_ids")
+        self.adapter.retire_previous_ingress(self.plan)
+        self.adapter.engine.inspect.assert_not_called()
+        self.adapter.engine.signal_term.assert_not_called()
+        self.adapter.ingress.retire_previous_ingress.assert_called_once_with(self.plan)
+
+
+def runtime_receipt(before, after, start):
+    image = "ghcr.io/quarj0/hookstride-production-django@sha256:" + "d" * 64
+    return {
+        "schema_version": 2, "old_revision": before, "revision": after,
+        "old_slot": "hookstride-prod-private-candidate-" + before[:7],
+        "new_slot": "hookstride-prod-private-candidate-" + after[:7],
+        "image": image, "run_id": 123, "run_attempt": 1,
+        "images": {
+            "django": image,
+            "go": "ghcr.io/quarj0/hookstride-production-go@sha256:" + "e" * 64,
+            "go_egress": "ghcr.io/quarj0/hookstride-production-go-egress@sha256:" + "f" * 64,
+        },
+        "old": {role: f"{i:064x}" for i, role in enumerate(RUNTIME_ROLES, start)},
+        "new": {role: f"{i:064x}" for i, role in enumerate(RUNTIME_ROLES, start + 100)},
+        "api_ids": {"old": f"{start + 50:064x}", "new": f"{start + 150:064x}"},
+        "retained": {role: f"{i:064x}" for i, role in enumerate(RETAINED_ROLES, 1000)},
+        "gateway": "9" * 64,
+    }
+
+
+class CleanupTests(unittest.TestCase):
+    def setUp(self):
+        self.previous = runtime_receipt("a" * 40, "b" * 40, 100)
+        self.current = runtime_receipt("b" * 40, "c" * 40, 200)
+        self.active = {"revision": self.current["revision"], "slot": self.current["new_slot"]}
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.pending = self.home / "pending-full-stack-rollout.json"
+        for plan in (self.previous, self.current):
+            path = self.home / ("full-stack-" + plan["revision"] + "-committed.json")
+            journal = Journal(path)
+            journal.begin(plan)
+            journal.finish(plan, "committed")
+        self.host = Mock()
+        self.host.active.return_value = self.active
+        self.host.public_healthy.return_value = True
+        self.adapter = Mock()
+        self.adapter.verify_release.return_value = True
+        self.adapter.verify_ingress_retired.return_value = True
+        self.adapter.ingress.engine.find_exact.return_value = None
+        self.adapter.engine.find_exact.return_value = None
+        self.id = self.previous["old"]["worker"]
+        self.worker = {
+            "Id": self.id, "Name": "/hookstride-prod-managed-worker-aaaaaaa",
+            "Config": {"Labels": {
+                "org.opencontainers.image.revision": "a" * 40, MANAGED: "true",
+                "com.docker.compose.service": "worker", "com.docker.compose.project": "django",
+            }},
+            "HostConfig": {"RestartPolicy": {"Name": "no"}},
+            "State": {
+                "Running": False, "Restarting": False, "Dead": False,
+                "Status": "exited", "ExitCode": 0, "OOMKilled": False, "Error": "",
+            },
+        }
+        self.adapter.engine.project = "django"
+        self.adapter.engine.find_exact.side_effect = (
+            lambda identity: self.worker if identity == self.id else None
+        )
+        self.adapter.engine.inspect.return_value = self.worker
+
+    def cleanup(self):
+        with (
+            patch("production_full_stack_host.HOST_HOME", self.home),
+            patch("production_full_stack_host.PENDING", self.pending),
+            patch("production_full_stack_host.runtime_recovery_adapter", return_value=self.adapter),
+        ):
+            cleanup_retired_runtime(self.host, self.active)
+
+    def test_exact_chain_preserves_both_active_and_previous_generation(self):
+        self.assertEqual(superseded_runtime_plan(self.current, self.previous), self.previous)
+        self.cleanup()
+        self.adapter.engine.remove_stopped.assert_called_once_with(self.id)
+        self.adapter.ingress.engine.remove_stopped.assert_not_called()
+        self.adapter.verify_release.assert_called_once_with(self.current)
+
+    def test_mismatched_chain_cannot_authorize_removal(self):
+        previous = {**self.previous, "new_slot": self.current["new_slot"]}
+        with self.assertRaises(ValueError):
+            superseded_runtime_plan(self.current, previous)
+        previous = {**self.previous, "old": {
+            **self.previous["old"], "worker": self.current["new"]["worker"],
+        }}
+        with self.assertRaisesRegex(ValueError, "overlaps"):
+            superseded_runtime_plan(self.current, previous)
+
+    def test_cleanup_refuses_live_obsolete_peer_or_unverified_route(self):
+        self.worker["State"].update(Running=True, Status="running")
+        with self.assertRaises(ValueError):
+            self.cleanup()
+        self.worker["State"].update(Running=False, Status="exited")
+        self.adapter.verify_release.return_value = False
+        with self.assertRaisesRegex(ValueError, "not verified"):
+            self.cleanup()
+        self.adapter.engine.remove_stopped.assert_not_called()
+
+    def test_cleanup_leaves_unmanaged_commissioning_artifact_and_pending_journal(self):
+        self.worker["Config"]["Labels"].pop(MANAGED)
+        self.cleanup()
+        self.adapter.engine.remove_stopped.assert_not_called()
+        self.pending.touch()
+        with self.assertRaisesRegex(ValueError, "Pending rollout"):
+            self.cleanup()
+        self.adapter.engine.remove_stopped.assert_not_called()
 
 
 class RuntimeEntryTests(unittest.TestCase):

@@ -20,6 +20,7 @@ from production_deploy_private import generation_environment
 from production_full_stack_drain import (
     GO_PROJECT,
     graceful_stop,
+    require_cleanly_stopped,
     require_stopped_peer,
     roles_for_project,
 )
@@ -236,6 +237,28 @@ class DockerEngine:
     def inspect(self, identity):
         require(ID.fullmatch(identity) or NAME.fullmatch(identity), "Invalid container identity")
         return self.request("GET", "/containers/" + quote(identity, safe="") + "/json")
+
+    def find_exact(self, identity):
+        """Idempotent lookup by immutable full ID, never a reusable name."""
+        require(ID.fullmatch(identity), "Exact container ID required")
+        query = urlencode({"all": "1", "filters": json.dumps({"id": [identity]})})
+        result = self.request("GET", "/containers/json?" + query)
+        require(isinstance(result, list) and len(result) <= 1
+                and all(obj["Id"] == identity for obj in result),
+                "Ambiguous container lookup")
+        return self.inspect(identity) if result else None
+
+    def remove_stopped(self, identity):
+        """Never force removal, remove volumes, or remove by a reusable name."""
+        require(ID.fullmatch(identity), "Exact container ID required")
+        obj = self.find_exact(identity)
+        if obj is None:
+            return
+        require(obj["Id"] == identity and obj["State"].get("Restarting") is False
+                and obj["State"].get("Dead") is False, "Unsafe removal identity or state")
+        require_cleanly_stopped(obj)
+        self.request("DELETE", "/containers/" + identity + "?force=false&v=false",
+                     expected=(204,))
 
     def image(self, image):
         return self.request("GET", "/images/" + quote(image, safe="") + "/json")

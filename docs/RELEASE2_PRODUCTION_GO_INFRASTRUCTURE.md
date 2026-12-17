@@ -238,3 +238,35 @@ The task never runs the initial commissioning path. No new host timer or
 feature-enable flag is introduced. The worker must have the already-reviewed
 publisher configuration and target pin; live refresh cadence and credential
 binding remain commissioning acceptance gates.
+
+### Generation-specific Django connectivity and retirement
+
+Ordinary dual-runtime releases rebind only the reviewed private dashboard and
+destination-probe Go origins. Public event and inbound origins remain on the
+stable production HTTPS edge. Background processes with private Go origins
+must already be attached to the commissioned isolated bridge; the rollout
+does not attach a new network to a running service or relax worker egress.
+
+New version-2 journals bind both Django API slots by exact Docker IDs in
+addition to the Go and singleton service IDs. After the durable commit and
+verified public route, the previous Django API drains gracefully before
+previous Go ingress retirement. Rollback drains only the candidate API after
+the previous route is restored. TERM intent and restart fencing are durable;
+there is no forced termination. An older journal without API IDs cannot
+authorize Django API retirement.
+
+The same controller retains the current and immediately preceding full
+runtime generations. On subsequent apply invocations it may remove only the
+older, restart-fenced, cleanly stopped, managed containers from an exact
+chain of two committed receipts. It verifies the live route and retained
+runtime, rejects overlapping IDs and malformed receipts, and never prunes
+images, networks, volumes or unmarked commissioning containers. Missing
+historical receipts or already-removed peers do not authorize broader cleanup.
+
+The production publisher's database-role separation remains a commissioning
+gate. The existing fleet guard requires schema-owner authority, so recurring
+refresh cannot yet be treated as a verified least-privilege publisher. A
+restricted refresh contract must preserve workspace/project and allocation
+scope, trigger checks and ownership fences without granting blanket schema
+writes or bypassing row-level protections. Live production validation and
+consecutive normal-release rehearsals remain required.

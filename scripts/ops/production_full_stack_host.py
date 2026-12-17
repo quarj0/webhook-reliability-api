@@ -5,6 +5,7 @@ be installed and reviewed separately from the application image. This module
 never activates Go ownership, reverses migrations, or replaces Redis/PostgreSQL.
 """
 import argparse
+import copy
 import os
 import re
 import stat
@@ -16,14 +17,21 @@ from discover_production_candidate import discover_runtime_release, main_revisio
 from production_deploy_host import ProductionHost, discover_release
 from production_deploy_orchestration import HOST_CONTROL, _revision_tree, changed_paths, run_once
 from production_deploy_private import (
+    MANAGED_LABEL,
     _docker,
+    _profile,
     compatible,
     expand_candidate_schema,
     stage_private,
 )
 from production_deploy_shadow import HOST_HOME, RuntimeShadowHost
-from production_full_stack_docker import DockerEngine, verify_peer
-from production_full_stack_drain import GO_PROJECT
+from production_full_stack_docker import MANAGED, DockerEngine, verify_peer
+from production_full_stack_drain import (
+    GO_PROJECT,
+    graceful_stop_verified,
+    require_cleanly_stopped,
+    require_stopped_peer,
+)
 from production_full_stack_go import (
     DB_BRIDGE,
     GoIngressLifecycle,
@@ -417,7 +425,7 @@ class RuntimeFullStackHost(FullStackHost):
         validate(plan)
         require(plan.get("schema_version") == 2, "Runtime-v2 journal required")
         super().__init__(host, plan["revision"])
-        self.plan = plan
+        self.plan = copy.deepcopy(plan)
         self.private_network = private_network
         signal_dir = HOST_HOME / ("full-stack-go-signals-" + self.revision)
         go = DockerEngine(GO_PROJECT, signal_dir=_private_dir(signal_dir))
@@ -433,6 +441,58 @@ class RuntimeFullStackHost(FullStackHost):
         return discover_runtime_release(self.host.github, plan["old_revision"]) == {
             "status": "verified", **_candidate_record(plan), "images": plan["images"],
         }
+
+    def _api_identity(self, plan, side):
+        self._bound(plan)
+        require(side in ("old", "new") and "api_ids" in plan, "Unbound private API")
+        identity = plan["api_ids"][side]
+        revision = plan["old_revision"] if side == "old" else plan["revision"]
+        obj = self.engine.inspect(identity)
+        require(obj["Id"] == identity and obj["Name"] == "/" + plan[side + "_slot"]
+                and obj["Config"]["Labels"].get("org.opencontainers.image.revision") == revision
+                and obj["State"].get("Restarting") is False
+                and obj["State"].get("Dead") is False,
+                "Private Django API identity changed")
+        _profile(obj, private_network=self.private_network)
+        return obj
+
+    def _verify_api_pair(self, plan):
+        if "api_ids" in plan:
+            for side in ("old", "new"):
+                self._api_identity(plan, side)
+
+    def _pairs(self, plan):
+        super()._pairs(plan)
+        self._verify_api_pair(plan)
+
+    def _retire_api(self, plan, inactive, active):
+        # Older runtime-v2 receipts did not bind API IDs. Never stop an
+        # unbound container based on its reusable slot name alone.
+        if "api_ids" not in plan:
+            return
+        require(inactive != active and {inactive, active} == {"old", "new"},
+                "Invalid API retirement sides")
+        self._verify_api_pair(plan)
+        serving = self._api_identity(plan, active)
+        require(serving["State"]["Running"] is True
+                and self.host._observe(plan[active + "_slot"]) is True,
+                "Cannot retire Django API without verified serving route")
+        identity = plan["api_ids"][inactive]
+        marker = self.engine.signal_dir / identity
+        if (self._api_identity(plan, inactive)["State"]["Running"] is True
+                and not os.path.lexists(marker)):
+            require(_retry(lambda: self.engine.term_ready(identity), 30),
+                    "Django API graceful shutdown handler unavailable")
+        # Reobserve immediately before fencing the old API. The writer lease
+        # is held by the journal coordinator for the entire operation.
+        require(self.host._observe(plan[active + "_slot"]) is True,
+                "Serving route changed before Django API retirement")
+        graceful_stop_verified(
+            self.engine, identity, lambda: self._api_identity(plan, inactive),
+        )
+        require_cleanly_stopped(self._api_identity(plan, inactive))
+        require(self.host._observe(plan[active + "_slot"]) is True,
+                "Serving route changed after Django API retirement")
 
     def _verify_background_peer(self, plan, old, new, image_id):
         self._bound(plan)
@@ -469,14 +529,18 @@ class RuntimeFullStackHost(FullStackHost):
 
     def discard_candidate_ingress(self, plan):
         self._bound(plan)
+        self._retire_api(plan, "new", "old")
         self.ingress.discard_candidate_ingress(plan)
 
     def retire_previous_ingress(self, plan):
         self._bound(plan)
+        self._retire_api(plan, "old", "new")
         self.ingress.retire_previous_ingress(plan)
 
     def verify_ingress_retired(self, plan):
         self._bound(plan)
+        if "api_ids" in plan:
+            require_cleanly_stopped(self._api_identity(plan, "old"))
         return self.ingress.verify_ingress_retired(plan)
 
     def ensure_stopped(self, role, identity):
@@ -534,6 +598,7 @@ class RuntimeFullStackHost(FullStackHost):
 
     def verify_new_services(self, plan):
         self._bound(plan)
+        self._verify_api_pair(plan)
         return (self.verify_retained(plan) and self._services_healthy(plan, "new")
                 and self.worker.verify_worker(plan, "new"))
 
@@ -572,6 +637,7 @@ class RuntimeFullStackHost(FullStackHost):
 
     def verify_restored(self, plan):
         self._bound(plan)
+        self._verify_api_pair(plan)
         return (self.host.active() == _old_active(plan)
                 and self.host.public_healthy(plan["old_slot"])
                 and self.verify_retained(plan) and self.verify_previous_ingress(plan)
@@ -706,6 +772,8 @@ def prepare_runtime(host, active, candidate, migrations):
         "old_revision": active["revision"], "old_slot": active["slot"], "new_slot": slot,
         "old": {role: services[role]["Id"] for role in ROLES},
         "new": {}, "gateway": services[GATEWAY]["Id"],
+        "api_ids": {"old": base.engine.inspect(active["slot"])["Id"],
+                    "new": base.engine.inspect(slot)["Id"]},
         "retained": {"go-database-gateway": gateway["Id"], "go-egress-proxy": proxy["Id"]},
     }
     plan["old"].update({role: obj["Id"] for role, obj in old_go.items()})
@@ -745,11 +813,105 @@ def runtime_recovery_adapter(host, plan):
     return RuntimeFullStackHost(host, plan, private_network=private, database_network=database)
 
 
+def superseded_runtime_plan(current, previous):
+    """Only the exact committed predecessor may authorize cleanup."""
+    validate(current)
+    validate(previous)
+    if not all(plan.get("schema_version") == 2 and "api_ids" in plan
+               for plan in (current, previous)):
+        return None
+    require(previous["revision"] == current["old_revision"]
+            and previous["new_slot"] == current["old_slot"]
+            and previous["new"] == current["old"]
+            and previous["api_ids"]["new"] == current["api_ids"]["old"]
+            and previous["retained"] == current["retained"]
+            and previous["gateway"] == current["gateway"],
+            "Runtime cleanup receipts do not form an exact generation chain")
+    protected = {
+        *current["old"].values(), *current["new"].values(), *current["retained"].values(),
+        *current["api_ids"].values(), current["gateway"],
+    }
+    obsolete = {*previous["old"].values(), previous["api_ids"]["old"]}
+    require(not protected & obsolete, "Runtime cleanup overlaps a retained generation")
+    return previous
+
+
+def _obsolete_containers(adapter, previous):
+    """Inventory only clean, managed peers; never delete commissioning artifacts."""
+    old_revision = previous["old_revision"]
+    for role in RUNTIME_ROLES:
+        engine = adapter.ingress.engine if role.startswith("go-") else adapter.engine
+        identity = previous["old"][role]
+        obj = engine.find_exact(identity)
+        if obj is None:
+            continue
+        labels = obj["Config"]["Labels"]
+        if labels.get(MANAGED) != "true":
+            continue
+        require(obj["Id"] == identity
+                and obj["Name"] == "/hookstride-prod-managed-" + role + "-" + old_revision[:7]
+                and labels.get("org.opencontainers.image.revision") == old_revision,
+                "Obsolete managed service identity changed")
+        require_stopped_peer(engine, role, identity)
+        yield engine, identity
+
+    identity = previous["api_ids"]["old"]
+    obj = adapter.engine.find_exact(identity)
+    if obj is not None and obj["Config"]["Labels"].get(MANAGED_LABEL) == "true":
+        require(obj["Id"] == identity and obj["Name"] == "/" + previous["old_slot"]
+                and obj["Config"]["Labels"].get("org.opencontainers.image.revision") == old_revision
+                and obj["State"].get("Restarting") is False and obj["State"].get("Dead") is False,
+                "Obsolete managed Django API identity changed")
+        _profile(obj, private_network=adapter.private_network)
+        require_cleanly_stopped(obj)
+        yield adapter.engine, identity
+
+
+def cleanup_retired_runtime(host, active):
+    """Keep active and previous generations; remove only their exact predecessor.
+
+    Called under the shared writer lease before staging. A crash during removal
+    can be retried from the unchanged private committed receipt chain.
+    """
+    require(not os.path.lexists(PENDING), "Pending rollout prohibits cleanup")
+    current_path = HOST_HOME / ("full-stack-" + active["revision"] + "-committed.json")
+    if not os.path.lexists(current_path):
+        return
+    record = Journal(current_path).read()
+    current = record["plan"]
+    require(record["state"] == "committed" and current["revision"] == active["revision"]
+            and current["new_slot"] == active["slot"], "Current cleanup receipt mismatch")
+    if current.get("schema_version") != 2 or "api_ids" not in current:
+        return
+    previous_path = HOST_HOME / ("full-stack-" + current["old_revision"] + "-committed.json")
+    if not os.path.lexists(previous_path):
+        return
+    record = Journal(previous_path).read()
+    require(record["state"] == "committed", "Predecessor cleanup receipt is not committed")
+    previous = superseded_runtime_plan(current, record["plan"])
+    if previous is None:
+        return
+    adapter = runtime_recovery_adapter(host, current)
+    targets = list(_obsolete_containers(adapter, previous))
+    if not targets:
+        return
+    require(adapter.verify_release(current) and adapter.verify_ingress_retired(current),
+            "Serving or retained generation is not verified")
+    require(host.active() == active and host.public_healthy(active["slot"]),
+            "Serving runtime changed before obsolete generation cleanup")
+    for engine, identity in targets:
+        engine.remove_stopped(identity)
+    require(host.active() == active and host.public_healthy(active["slot"]),
+            "Serving runtime changed during obsolete generation cleanup")
+
+
 def run_runtime(host, github, *, apply_changes=False, explicit=None):
     with host.lock():
         host.reconcile(apply=False)
         active = host.active()
         require(host.public_healthy(active["slot"]), "Current runtime unhealthy")
+        if apply_changes:
+            cleanup_retired_runtime(host, active)
         found = discover_runtime_release(github, active["revision"])
         if found["status"] != "verified":
             return found["status"]
