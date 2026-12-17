@@ -10,6 +10,7 @@ from production_deploy_private import (
     _ready,
     compatible,
     expand_candidate_schema,
+    generation_environment,
     stage_private,
 )
 from production_deploy_shadow import DOMAIN, NETWORKS
@@ -39,6 +40,35 @@ class PrivateRuntimeTests(unittest.TestCase):
         self.assertIn("checks.get(\"cache\") is True", program)
         self.assertIn('get("/api/v1/events/")[0] == 401', program)
         self.assertNotIn("POST", program)
+
+    def test_runtime_readiness_uses_control_v2(self):
+        with patch("production_deploy_private._docker") as command:
+            _ready("candidate", runtime=True)
+        program = command.call_args.args[0][4]
+        self.assertIn('get("/control/v2/me/")[0] == 401', program)
+        self.assertNotIn("/api/v1/events/", program)
+
+    def test_generation_origins_are_exact_and_preserve_credentials(self):
+        values = {
+            "HOOKSTRIDE_GO_DASHBOARD_ORIGIN": "http://hookstride-prod-managed-go-api-aaaaaaa:8088",
+            "HOOKSTRIDE_GO_EVENT_API_ORIGIN": "http://hookstride-prod-managed-go-api-aaaaaaa:8088",
+            "HOOKSTRIDE_GO_INBOUND_ORIGIN": "http://hookstride-prod-managed-go-api-aaaaaaa:8088",
+            "HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN":
+                "http://hookstride-prod-managed-go-destination-probe-aaaaaaa:8088",
+            "DATABASE_URL": "private fixture",
+        }
+        result = generation_environment(values, "a" * 40, "b" * 40)
+        self.assertEqual(result["DATABASE_URL"], values["DATABASE_URL"])
+        self.assertEqual(result["HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN"],
+                         "http://hookstride-prod-managed-go-destination-probe-bbbbbbb:8088")
+        self.assertEqual(result["HOOKSTRIDE_GO_EVENT_API_ORIGIN"],
+                         "http://hookstride-prod-managed-go-api-bbbbbbb:8088")
+        for unexpected in ("", "https://example.invalid", "http://shared-go:8088"):
+            with self.assertRaisesRegex(ValueError, "commissioned generation"):
+                generation_environment(
+                    {**values, "HOOKSTRIDE_GO_EVENT_API_ORIGIN": unexpected},
+                    "a" * 40, "b" * 40,
+                )
 
     @patch("production_deploy_private._docker")
     @patch("production_deploy_private._ready")
