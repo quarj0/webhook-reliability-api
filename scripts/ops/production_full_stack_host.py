@@ -21,7 +21,14 @@ from production_full_stack_docker import DockerEngine, verify_peer
 from production_full_stack_drain import GO_PROJECT
 from production_full_stack_go import GoIngressLifecycle, GoRetainedInfrastructure, GoWorkerLifecycle
 from production_full_stack_preflight import PROJECT, build_plan
-from production_full_stack_transaction import ROLES, RUNTIME_ROLES, Journal, apply, recover, validate
+from production_full_stack_transaction import (
+    ROLES,
+    RUNTIME_ROLES,
+    Journal,
+    apply,
+    recover,
+    validate,
+)
 from production_route_transaction import (
     _atomic_route,
     _dirsync,
