@@ -2,7 +2,7 @@
 // @ts-nocheck
 "use client";
 
-import { useState, useEffect, useMemo, useCallback, useRef, useSyncExternalStore } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 
 import { hookstrideApi } from "./preview-client";
 import { useDestinationActions } from "./use-destination-actions";
@@ -22,6 +22,7 @@ import {
 import { LiveStateContext } from "./use-preview-state";
 import { DashboardView } from "./dashboard-view";
 import { buildDashboardNavigation } from "./dashboard-navigation";
+import { useDashboardLocation } from "./use-dashboard-location";
 
 
 
@@ -29,14 +30,9 @@ export default function App({
   initialEnvironment = "Testing",
   authenticated = false,
 } = {}) {
-  const ready = useSyncExternalStore(
-    () => () => {},
-    () => true,
-    () => false,
-  );
-  const [activeEnvironment, setActiveEnvironment] =
-    useState(initialEnvironment);
-  const [activeNav, setActiveNav] = useState("overview");
+  const {
+    ready, activeEnvironment, setActiveEnvironment, activeNav, setActiveNav,
+  } = useDashboardLocation(initialEnvironment);
   if (!ready)
     return (
       <div

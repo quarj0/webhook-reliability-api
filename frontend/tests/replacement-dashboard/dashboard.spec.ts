@@ -234,10 +234,8 @@ test('project deletion in Production cannot erase Testing projects, and both per
   await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Production Only',exact:true})).toBeVisible();
   await page.reload();
-  await navigate(page,'Projects');
-  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Production Only',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toHaveCount(0);
   await page.getByTitle('Delete Production Only').click();
   const confirmation=page.locator('form').filter({hasText:'production-only'});
   await confirmation.locator('input').fill('production-only');
@@ -807,3 +805,30 @@ for (const width of [320, 1366]) {
     await assertResponsiveGeometry(page);
   });
 }
+
+
+test('refresh restores the dashboard section and mode without a soft-switch reload', async ({ page }) => {
+  await page.setViewportSize({width:390,height:720});
+  await page.goto('/dashboard?keep=yes#keep');
+  await page.evaluate(() => { document.body.dataset.navigationProbe = 'unchanged'; });
+  await navigate(page, 'Workspace & Team', true);
+  const heading = page.getByRole('heading',{name:'Workspace Settings & Collaborators',exact:true});
+  await expect(heading).toBeVisible();
+  // The active mode button in the toolbar opens the mobile navigation drawer.
+  await page.getByRole('button',{name:'Open navigation menu for Testing',exact:true}).click();
+  await page.locator('aside:visible').getByRole('button',{name:'Production',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Open navigation menu for Production',exact:true})).toBeVisible();
+  await expect(page.locator('body')).toHaveAttribute('data-navigation-probe','unchanged');
+  const location = new URL(page.url());
+  expect(location.searchParams.get('mode')).toBe('production');
+  expect(location.searchParams.get('section')).toBe('workspace');
+  expect(location.searchParams.get('keep')).toBe('yes');
+  expect(location.hash).toBe('#keep');
+  await page.reload();
+  await expect(heading).toBeVisible();
+  await expect(page.getByRole('button',{name:'Open navigation menu for Production',exact:true})).toBeVisible();
+
+  await page.goto('/dashboard?mode=unknown&section=__proto__');
+  await expect(page.getByRole('button',{name:'Open navigation menu for Testing',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Delivery Overview & Telemetry',exact:true})).toBeVisible();
+});
