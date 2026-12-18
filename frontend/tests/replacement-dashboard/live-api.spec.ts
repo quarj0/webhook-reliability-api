@@ -21,6 +21,32 @@ function fixtureCookie() {
   return Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString('base64url');
 }
 
+test('signed-in Testing signs out the real browser session from the toolbar', async ({ page, context }) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[],projects:[],capabilities:{}}}));
+  const requests: string[] = [];
+  let fail = true;
+  await page.route('**/api/auth/logout', route => {
+    requests.push(route.request().method());
+    return fail
+      ? route.fulfill({status:503,json:{detail:'Unavailable'}})
+      : route.fulfill({json:{success:true,revocation_unconfirmed:false},
+          headers:{'Set-Cookie':'hookstride_web_session=; Path=/; Max-Age=0; HttpOnly'}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  const signOut=page.locator('.hs-dashboard-toolbar').getByRole('button',{name:'Sign out'});
+  await signOut.click();
+  await expect(page.getByText('Sign-out could not be completed. Please retry.')).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(signOut).toBeEnabled();
+  fail=false;
+  await signOut.click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect(requests).toEqual(['POST','POST']);
+  expect((await context.cookies()).find(cookie=>cookie.name==='hookstride_web_session')).toBeUndefined();
+});
+
 test('signed-in dashboard uses real inventory without writing Production data to browser preview storage', async ({ page, context }) => {
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   let deleted = false;
@@ -73,6 +99,30 @@ test('signed-in dashboard uses real inventory without writing Production data to
   await expect(page.getByRole('button',{name:'Send Verification',exact:true})).toBeDisabled();
   await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Fixture User');
   await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
+});
+
+test('authenticated reload keeps Production or Testing without leaking sandbox data into live views', async ({ page, context }) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  await page.setViewportSize({width:1366,height:768});
+  await page.route('**/api/dashboard/live**', route => {
+    if (new URL(route.request().url()).searchParams.has('section')) return route.fulfill({json:{}});
+    return route.fulfill({json:{
+      user:{id:12,email:'fixture@example.invalid'},
+      memberships:[{account_id:workspaceId,account_name:'Live Workspace',role:'owner'}],
+      projects:[{id:projectId,account_id:workspaceId,account_name:'Live Workspace',name:'Live Reload Project',slug:'live-reload-project',environment:'production',role:'owner',is_active:true}],
+    }});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/^Projects/}).click();
+  await expect(page.getByRole('heading',{name:'Live Reload Project',exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Live Reload Project',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toHaveCount(0);
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Live Reload Project',exact:true})).toHaveCount(0);
 });
 
 test('live standard key lifecycle uses backend responses and never stores the secret', async ({page,context}) => {
