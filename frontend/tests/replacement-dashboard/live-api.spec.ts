@@ -42,6 +42,7 @@ test('signed-in dashboard uses real inventory without writing Production data to
       projects:deleted?[]:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}],
     }});
   });
+  await page.route('**/api/dashboard/account?*', route => route.fulfill({status:503,json:{detail:'Account unavailable.'}}));
   await page.goto('/dashboard');
   await expect(page.locator('aside').getByRole('button',{name:'Production',exact:true})).toBeVisible();
   await page.locator('nav').getByRole('button',{name:/^Projects/}).click();
@@ -332,6 +333,117 @@ test('Production uses the original dashboard layout with live reads and no mock 
  expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('hookstride.dashboard.preview.v2:Production:')))).toEqual([]);
 });
 
+
+test('account route rejects anonymous reads and cross-origin writes', async ({ request }) => {
+  const read = await request.get('/api/dashboard/account');
+  expect(read.status()).toBe(401);
+  expect(read.headers()['cache-control']).toContain('no-store');
+  for (const method of ['PATCH', 'POST']) {
+    const response = await request.fetch('/api/dashboard/account', {
+      method, headers: { origin: 'https://unrelated.example' }, data: {},
+    });
+    expect(response.status()).toBe(403);
+    expect(response.headers()['cache-control']).toContain('no-store');
+  }
+});
+
+test('authenticated account controls use scoped backend data in both environments', async ({ page, context }) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const current = '55555555-5555-5555-5555-555555555555';
+  const other = '66666666-6666-6666-6666-666666666666';
+  const extra = '77777777-7777-7777-7777-777777777777';
+  let user = { id:12, email:'fixture@example.invalid', first_name:'Fixture', last_name:'User' };
+  let revoked = false;
+  let failRevoke = true;
+  let failDeletion = true;
+  const writes: unknown[] = [];
+  await page.route('**/api/dashboard/live**', route => {
+    if (new URL(route.request().url()).searchParams.has('section'))
+      return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user, memberships:[], projects:[], capabilities:{create:false,deletion:false}}});
+  });
+  const session = (id: string, isCurrent: boolean) => ({
+    id, current:isCurrent, device:isCurrent?'Current browser':id === other?'Other browser':null,
+    ip:null, metadata_source:null, last_active:null,
+    created_at:'2026-12-16T00:00:00Z', expires_at:'2026-12-18T00:00:00Z',
+  });
+  await page.route('**/api/dashboard/account**', route => {
+    const req = route.request();
+    if (req.method() === 'PATCH') {
+      const body = req.postDataJSON();
+      writes.push(body);
+      user = {...user, first_name:'Updated', last_name:'Name'};
+      return route.fulfill({json:{user}});
+    }
+    if (req.method() === 'POST') {
+      writes.push(req.postDataJSON());
+      if (failRevoke) return route.fulfill({ status:503, json:{detail:'Retry session revocation.'} });
+      revoked = true;
+      return route.fulfill({status:204,body:''});
+    }
+    const second = new URL(req.url()).searchParams.get('page') === '2';
+    return route.fulfill({json:{user, capabilities:{profile:true,deletion:true}, session_page: {
+      sessions:second?[session(extra,false)]:[session(current,true), ...(revoked?[]:[session(other,false)])],
+      has_more:!second, next_page:second?null:2,
+    }}});
+  });
+  await page.route('**/api/account/deletion', route => {
+    expect(route.request().method()).toBe('DELETE');
+    writes.push(route.request().postDataJSON());
+    return failDeletion
+      ? route.fulfill({status:403,json:{detail:'Sign in again before deleting your account.'}})
+      : route.fulfill({status:202,json:{detail:''}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/^Account Settings/}).click();
+  await expect(page.getByRole('heading',{name:'Active Login Sessions (2+)'})).toBeVisible();
+  await expect(page.getByText('Current browser')).toBeVisible();
+  await expect(page.getByText('Other browser')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Revoke Session'})).toHaveCount(1);
+  await page.getByRole('button',{name:'Load more'}).click();
+  await expect(page.getByRole('heading',{name:'Active Login Sessions (3)'})).toBeVisible();
+  await expect(page.getByText('Unknown device')).toBeVisible();
+
+  const name = page.getByLabel('Full Name',{exact:true});
+  await name.fill('Updated Name');
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  await expect(name).toHaveValue('Updated Name');
+  await expect(page.getByText('Profile Updated')).toBeVisible();
+  const otherRow = page.locator('div.flex.flex-wrap.items-center.justify-between').filter({hasText:'Other browser'});
+  await otherRow.getByRole('button',{name:'Revoke Session'}).click();
+  await expect(page.getByText('Retry session revocation.')).toBeVisible();
+  await expect(page.getByText('Other browser')).toBeVisible();
+  failRevoke = false;
+  await otherRow.getByRole('button',{name:'Revoke Session'}).click();
+  await expect(page.getByText('Other browser')).toHaveCount(0);
+  await expect(page.getByText('Current browser')).toBeVisible();
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(name).toHaveValue('Updated Name');
+  await expect(page.getByText('Current browser')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Send Verification',exact:true})).toBeDisabled();
+  await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
+  const accountStorage = await page.evaluate(() => Object.values(localStorage).join(' '));
+  expect(accountStorage).not.toContain('Updated Name');
+  expect(accountStorage).not.toContain('fixture@example.invalid');
+  expect(accountStorage).not.toContain(other);
+
+  await page.getByRole('button',{name:'Delete Account',exact:true}).click();
+  const confirmation = page.getByPlaceholder(user.email);
+  await confirmation.fill(' '+user.email);
+  await expect(page.getByRole('button',{name:'Permanently Delete Account'})).toBeDisabled();
+  await confirmation.fill(user.email);
+  await page.getByRole('button',{name:'Permanently Delete Account'}).click();
+  await expect(page.getByText('Sign in again before deleting your account.')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Delete Account Permanently'})).toBeVisible();
+  failDeletion = false;
+  await page.getByRole('button',{name:'Permanently Delete Account'}).click();
+  await expect(page).toHaveURL(/\/account\/deletion\/complete$/);
+  expect(writes).toEqual([
+    {full_name:'Updated Name'}, {session_id:other}, {session_id:other},
+    {confirmation_email:user.email}, {confirmation_email:user.email},
+  ]);
+});
+
 test('delivery throughput uses all four exact ranges with real stacked outcomes', async ({page,context})=>{
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   const windows = {'1h':[600,6],'24h':[14400,6],'7d':[86400,7],'30d':[432000,6]} as const;
@@ -353,6 +465,7 @@ test('delivery throughput uses all four exact ranges with real stacked outcomes'
     if(section)return route.fulfill({json:{usage:{allowance:{effective_plan:'team'}},metrics:null}});
     return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
+  await page.route('**/api/dashboard/account?*', route => route.fulfill({status:503,json:{detail:'Account unavailable.'}}));
   await page.goto('/dashboard');
   const card=page.getByRole('heading',{name:'Delivery Throughput & Retry Outcomes'}).locator('../..').locator('..');
   for(const [range,expected] of [['24h',6],['1h',6],['7d',7],['30d',6]] as const){

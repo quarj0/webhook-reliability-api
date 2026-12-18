@@ -5,6 +5,7 @@
 import { ShieldAlert, X } from 'lucide-react';
 import { EventInspectorDrawer } from './event-inspector-drawer';
 import { ResourceEditDialog } from './resource-edit-dialog';
+import { PREVIEW_PROVIDER_GROUPS, previewVerification } from './preview-providers';
 
 export function DashboardOverlays({
   activeEnvironment, canCreateLive, canDestination,
@@ -18,7 +19,7 @@ export function DashboardOverlays({
   setNewDestAutoReplayEnabled, newDestAutoReplayMode, setNewDestAutoReplayMode,
   newDestAutoReplayMaxAttempts, setNewDestAutoReplayMaxAttempts, showCreateProjectModal,
   handleCreateProject, projectSaving, setShowCreateProjectModal, newProjectName,
-  setNewProjectName, showDeleteAccountModal, handleConfirmDeleteAccount,
+  setNewProjectName, showDeleteAccountModal, handleConfirmDeleteAccount, accountBusy, authenticated,
   setShowDeleteAccountModal, deleteAccountConfirmText, setDeleteAccountConfirmText,
   userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug,
   setDeleteConfirmSlug,
@@ -128,7 +129,7 @@ export function DashboardOverlays({
           </div>
         </div>
       )}
-      {showAddSourceModal && (
+      {showAddSourceModal && activeEnvironment === 'Testing' && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateSource}
@@ -152,26 +153,20 @@ export function DashboardOverlays({
                   Provider / Verification Scheme
                 </label>
                 <select
+                  aria-label="Provider / Verification Scheme"
                   value={newSourceProvider}
                   onChange={(e) => setNewSourceProvider(e.target.value)}
                   className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
                 >
-                  <option value="Stripe">
-                    Stripe (Stripe-Signature HMAC-SHA256)
-                  </option>
-                  <option value="Paystack">
-                    Paystack (x-paystack-signature HMAC-SHA512)
-                  </option>
-                  <option value="GitHub">GitHub (X-Hub-Signature-256)</option>
-                  <option value="Shopify">
-                    Shopify (X-Shopify-Hmac-Sha256)
-                  </option>
-                  <option value="Resend">
-                    Resend (svix-signature HMAC-SHA256)
-                  </option>
-                  <option value="Custom HMAC">
-                    Custom HMAC (X-HookStride-Signature)
-                  </option>
+                  {PREVIEW_PROVIDER_GROUPS.map(({ label, providers }) => (
+                    <optgroup key={label} label={label}>
+                      {providers.map((provider) => (
+                        <option key={provider} value={provider}>
+                          {provider} ({previewVerification(provider)})
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
                 </select>
               </div>
               <div>
@@ -181,6 +176,7 @@ export function DashboardOverlays({
                 <input
                   type="text"
                   required
+                  aria-label="Source Display Name"
                   value={newSourceName}
                   onChange={(e) => setNewSourceName(e.target.value)}
                   placeholder="e.g. Stripe EU Subscriptions"
@@ -509,6 +505,7 @@ export function DashboardOverlays({
               </div>
               <button
                 type="button"
+                disabled={accountBusy === "delete"}
                 onClick={() => {
                   setShowDeleteAccountModal(false);
                   setDeleteAccountConfirmText("");
@@ -543,6 +540,7 @@ export function DashboardOverlays({
                 <input
                   type="text"
                   required
+                  disabled={accountBusy === "delete"}
                   value={deleteAccountConfirmText}
                   onChange={(e) => setDeleteAccountConfirmText(e.target.value)}
                   placeholder={userAccount.email}
@@ -564,7 +562,7 @@ export function DashboardOverlays({
               </button>
               <button
                 type="submit"
-                disabled={deleteAccountConfirmText.trim() !== userAccount.email}
+                disabled={accountBusy === "delete" || (authenticated ? !userAccount.email || deleteAccountConfirmText !== userAccount.email : deleteAccountConfirmText.trim() !== userAccount.email)}
                 className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
               >
                 Permanently Delete Account
