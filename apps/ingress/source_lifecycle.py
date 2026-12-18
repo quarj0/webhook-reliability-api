@@ -1,5 +1,6 @@
 """Scope-safe desired source state and data-plane acknowledgement."""
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
@@ -7,14 +8,18 @@ from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_datetime
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import AuthenticationFailed, ValidationError
 from rest_framework.response import Response
 
-from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
+from apps.billing.ingress_capacity import require_ingress_slot
+from apps.controlplane.access import require_role
+from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.models import AccountMembership, ControlToken
 from apps.events import go_history
 from apps.ingress.control_api import _project, shopify_setup_available
 from apps.ingress.models import IncomingSource
+from apps.webhooks.models import Account, Project
 
 
 class SourceStateInput(serializers.Serializer):
@@ -78,6 +83,51 @@ def _validate_resume(project, source):
         raise ValidationError({"is_active": "Configure an active Shopify destination first."})
 
 
+def _locked_source(project, source_id):
+    # Match intake/capacity lock ordering, even on plans with no source cap.
+    get_object_or_404(
+        Account.objects.select_for_update(no_key=True), pk=project.account_id, is_active=True,
+    )
+    current = get_object_or_404(
+        Project.objects.select_for_update(no_key=True),
+        pk=project.pk, account_id=project.account_id, is_active=True,
+        environment=project.environment,
+    )
+    source = get_object_or_404(
+        IncomingSource.objects.select_for_update(), pk=source_id, project=current,
+    )
+    return current, source
+
+
+def _authorize_locked(request, project):
+    # Account, project and source are already locked. Serialize user and token
+    # changes in the same order as session revocation; lock membership too.
+    user = get_user_model().objects.select_for_update(no_key=True).filter(
+        pk=request.user.pk, is_active=True,
+    ).first()
+    if user is None:
+        raise AuthenticationFailed("Invalid or expired control-plane token.")
+    token = ControlToken.objects.select_for_update(no_key=True).filter(
+        pk=getattr(request.auth, "pk", None), user=user,
+    ).first()
+    if token is None:
+        raise AuthenticationFailed("Invalid or expired control-plane token.")
+    member = get_object_or_404(
+        AccountMembership.objects.select_for_update(no_key=True),
+        account_id=project.account_id, user=user, is_active=True,
+    )
+    require_role(member, AccountMembership.Role.DEVELOPER)
+    # Re-authenticate only after all row locks have been acquired. This checks
+    # current expiry, revocation, account identity, and the normal MFA policy.
+    _reauthenticate(request, token.pk)
+
+
+def _reauthenticate(request, token_id):
+    result = ControlPlaneTokenAuthentication().authenticate(request)
+    if result is None or result[1].pk != token_id:
+        raise AuthenticationFailed("Invalid or expired control-plane token.")
+
+
 class IncomingSourceLifecycleView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id, source_id):
@@ -92,14 +142,14 @@ class IncomingSourceLifecycleView(ControlPlaneAuthenticatedView):
         form.is_valid(raise_exception=True)
         desired = form.validated_data["is_active"]
         with transaction.atomic():
-            lock_ingress_capacity(project)
-            source = get_object_or_404(
-                IncomingSource.objects.select_for_update(), pk=source_id, project=project,
-            )
+            project, source = _locked_source(project, source_id)
+            _authorize_locked(request, project)
             if source.is_active != desired:
                 if desired:
                     _validate_resume(project, source)
                     require_ingress_slot(project, "source")
+                # Managed-resume readiness may involve a network probe.
+                _reauthenticate(request, request.auth.pk)
                 source.is_active = desired
                 source.save(update_fields=["is_active", "updated_at"])
         snapshot = _snapshot(project, source)
@@ -123,10 +173,8 @@ class IncomingSourceLifecycleView(ControlPlaneAuthenticatedView):
             )
         revision = source.updated_at
         with transaction.atomic():
-            lock_ingress_capacity(project)
-            source = get_object_or_404(
-                IncomingSource.objects.select_for_update(), pk=source_id, project=project,
-            )
+            project, source = _locked_source(project, source_id)
+            _authorize_locked(request, project)
             if source.is_active or source.updated_at != revision:
                 return Response({"detail": "Source state changed. Try again."}, status=409)
             # History and outstanding reference credentials are never cascaded.
@@ -139,6 +187,7 @@ class IncomingSourceLifecycleView(ControlPlaneAuthenticatedView):
                     {"detail": "This source has retained history or reference configuration."},
                     status=409,
                 )
+            _reauthenticate(request, request.auth.pk)
             try:
                 with transaction.atomic():
                     source.delete()

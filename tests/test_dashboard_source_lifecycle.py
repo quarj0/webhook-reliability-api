@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 from apps.controlplane.go_inbound_sync import seal_managed_source_projection
 from apps.controlplane.models import AccountMembership, ControlToken
 from apps.ingress.models import EventRoute, IncomingSource
+from apps.ingress.source_lifecycle import _locked_source
 from apps.webhooks.models import Account, Endpoint, Project
 
 
@@ -30,7 +31,7 @@ class SourceLifecycleTests(TestCase):
         self.other = Project.objects.create(account=other, name="Other", slug="other")
         self.source = self.create_source(self.project)
         self.client = APIClient()
-        _, token = ControlToken.issue(
+        self.token, token = ControlToken.issue(
             user=user, name="Dashboard session", expires_at=timezone.now() + timedelta(hours=1),
         )
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
@@ -107,3 +108,72 @@ class SourceLifecycleTests(TestCase):
             self.client.patch(self.path(self.source), {"is_active": "false"},
                               format="json").status_code, 400,
         )
+
+    def test_patch_rechecks_role_after_waiting_for_mutation_locks(self):
+        def lock_and_downgrade(project, source_id):
+            result = _locked_source(project, source_id)
+            AccountMembership.objects.filter(pk=self.member.pk).update(
+                role=AccountMembership.Role.VIEWER,
+            )
+            return result
+
+        with patch("apps.ingress.source_lifecycle._locked_source", side_effect=lock_and_downgrade):
+            response = self.client.patch(
+                self.path(self.source), {"is_active": False}, format="json",
+            )
+        self.assertEqual(response.status_code, 403)
+        self.source.refresh_from_db()
+        self.assertTrue(self.source.is_active)
+
+    def test_patch_rechecks_token_expiry_after_waiting_for_mutation_locks(self):
+        def lock_and_expire(project, source_id):
+            result = _locked_source(project, source_id)
+            ControlToken.objects.filter(pk=self.token.pk).update(
+                expires_at=timezone.now() - timedelta(seconds=1),
+            )
+            return result
+
+        with patch("apps.ingress.source_lifecycle._locked_source", side_effect=lock_and_expire):
+            response = self.client.patch(
+                self.path(self.source), {"is_active": False}, format="json",
+            )
+        self.assertEqual(response.status_code, 401)
+        self.source.refresh_from_db()
+        self.assertTrue(self.source.is_active)
+
+    def test_delete_rechecks_scope_and_revocation_after_observation(self):
+        self.source.is_active = False
+        self.source.save(update_fields=["is_active", "updated_at"])
+        for revoked_field in ("membership", "token", "project", "workspace", "user"):
+            with self.subTest(revoked_field=revoked_field):
+                def observe_and_revoke(project, _source, revoked_field=revoked_field):
+                    if revoked_field == "membership":
+                        AccountMembership.objects.filter(pk=self.member.pk).update(is_active=False)
+                    elif revoked_field == "token":
+                        ControlToken.objects.filter(pk=self.token.pk).update(
+                            is_active=False, revoked_at=timezone.now(),
+                        )
+                    elif revoked_field == "project":
+                        Project.objects.filter(pk=project.pk).update(is_active=False)
+                    elif revoked_field == "workspace":
+                        Account.objects.filter(pk=project.account_id).update(is_active=False)
+                    else:
+                        get_user_model().objects.filter(pk=self.member.user_id).update(
+                            is_active=False,
+                        )
+                    return "paused", None
+
+                with patch(
+                    "apps.ingress.source_lifecycle._observe", side_effect=observe_and_revoke,
+                ):
+                    response = self.client.delete(self.path(self.source))
+                expected = 401 if revoked_field in ("token", "user") else 404
+                self.assertEqual(response.status_code, expected)
+                self.assertTrue(IncomingSource.objects.filter(pk=self.source.pk).exists())
+                AccountMembership.objects.filter(pk=self.member.pk).update(is_active=True)
+                ControlToken.objects.filter(pk=self.token.pk).update(
+                    is_active=True, revoked_at=None,
+                )
+                Project.objects.filter(pk=self.project.pk).update(is_active=True)
+                Account.objects.filter(pk=self.project.account_id).update(is_active=True)
+                get_user_model().objects.filter(pk=self.member.user_id).update(is_active=True)
