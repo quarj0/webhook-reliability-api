@@ -38,7 +38,7 @@ export function SourcesSection({
                   </button>
                   <button
                     type="button"
-                    disabled={live}
+                    disabled={live || !isSandboxEnv}
                     onClick={() => setShowAddSourceModal(true)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
                   >
