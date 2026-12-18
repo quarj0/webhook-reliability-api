@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { INITIAL_ENDPOINTS, INITIAL_PROJECTS } from "../../src/components/new-dashboard/dashboard-preview-data";
 
 const screens = [
   ['Overview', 'Delivery Overview & Telemetry'],
@@ -634,5 +635,80 @@ for (const width of [320, 1366]) {
     expect(Math.min(role.y,send.y) - input.y - input.height).toBeGreaterThanOrEqual(10);
     const stacked=send.y>=role.y+role.height;
     expect(stacked ? send.y-role.y-role.height : send.x-role.x-role.width).toBeGreaterThanOrEqual(10);
+  });
+}
+
+for (const width of [320, 1366]) {
+  test(`Delivery Inspector filters stay compact with 120 destinations at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.addInitScript(({ storageKey, destinations }) => {
+      localStorage.setItem('hookstride.dashboard.preview.v2:Testing:destinations',
+        JSON.stringify({ [storageKey]: destinations }));
+    }, {
+      storageKey: 'Testing:' + INITIAL_PROJECTS[0].id,
+      destinations: Array.from({ length: 120 }, (_, index) => ({
+        ...INITIAL_ENDPOINTS[0],
+        id: index === 0 ? INITIAL_ENDPOINTS[0].id : 'receiver-' + index,
+        name: 'Receiver ' + String(index + 1).padStart(3, '0'),
+      })),
+    });
+    await page.goto('/dashboard');
+    await expect(page.getByRole('heading', { name: 'Delivery Overview & Telemetry', exact: true })).toBeVisible();
+    await navigate(page, 'Delivery Inspector', width < 1024);
+
+    const destination = page.getByRole('button', { name: 'Destination', exact: true });
+    await destination.press('Space');
+    const list = page.getByRole('listbox', { name: 'Destination' });
+    await expect(list.getByRole('option')).toHaveCount(121);
+    await expect(list.getByRole('option', { name: 'Destination: All' })).toBeFocused();
+    const geometry = await list.evaluate(el => ({
+      height: el.clientHeight,
+      fullHeight: el.scrollHeight,
+      right: el.getBoundingClientRect().right,
+      viewport: document.documentElement.clientWidth,
+    }));
+    expect(geometry.height).toBeLessThanOrEqual(154);
+    expect(geometry.fullHeight).toBeGreaterThan(geometry.height);
+    expect(geometry.right).toBeLessThanOrEqual(geometry.viewport);
+    await list.hover();
+    await page.mouse.wheel(0, 300);
+    await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await page.keyboard.press('End');
+    const last = list.getByRole('option', { name: 'Receiver 120' });
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport();
+    await page.keyboard.press('Enter');
+    await expect(destination).toHaveText('Receiver 120');
+    await expect(destination).toBeFocused();
+    await expect(list).toHaveCount(0);
+    await destination.click();
+    await expect(last).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(list).toHaveCount(0);
+
+    for (const label of ['Delivery status', 'HTTP status', 'Source', 'Search scope']) {
+      const trigger = page.getByRole('button', { name: label, exact: true });
+      await trigger.click();
+      const filter = page.getByRole('listbox', { name: label, exact: true });
+      await expect(filter).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(filter).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    }
+
+    const quick = page.getByText('Quick:', { exact: true });
+    const scope = page.getByRole('button', { name: 'Search scope', exact: true });
+    const status = page.getByRole('button', { name: 'Delivery status', exact: true });
+    if (width >= 1024) {
+      expect(Math.abs((await quick.boundingBox())!.x - (await scope.boundingBox())!.x)).toBeLessThan(2);
+      expect(Math.abs((await quick.boundingBox())!.y - (await status.boundingBox())!.y)).toBeLessThan(20);
+    }
+    const query = page.getByPlaceholder(/^Query event IDs/);
+    await expect(page.getByRole('button', { name: 'NGN', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'USD', exact: true }).click();
+    await expect(query).toHaveValue('USD');
+    await page.getByRole('button', { name: '200', exact: true }).click();
+    await expect(query).toHaveValue('200');
+    await assertResponsiveGeometry(page);
   });
 }
