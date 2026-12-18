@@ -3,6 +3,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { destinationObservationDisplay } from "@/lib/destination-observability";
 import { ApiKeysSection } from "./api-keys-section";
 import { LiveDestinations } from "./live-destinations";
 import { LiveIngress } from "./live-ingress";
@@ -617,15 +618,8 @@ export function useLiveResources(enabled, projectId) {
         name: ep.name,
         url: ep.url,
         status: ep.is_active ? "Active" : "Paused",
-        successRate: "—",
-        avgLatency: "—",
-        rateLimit: "—",
-        concurrency: "—",
-        circuitState: "—",
-        queueDepth: "—",
-        oldestPending: "—",
+        ...destinationObservationDisplay(ep.observation, ep.id),
         secret: "",
-        events24h: "—",
         lastDelivery: "—",
         subscribedTypes: [],
         autoReplayAvailable: ep.auto_replay_available === true,
