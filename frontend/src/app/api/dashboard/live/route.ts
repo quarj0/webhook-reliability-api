@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
+import { validateThroughput, isThroughputWindow } from "@/lib/delivery-throughput";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -49,6 +50,22 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const section = query.get("section");
   const projectId = query.get("project");
+  if (section === "throughput") {
+    const window = query.get("window");
+    if (!projectId || !uuid.test(projectId) || !isThroughputWindow(window) || query.size !== 3 ||
+      ["section", "project", "window"].some(k => query.getAll(k).length !== 1)) return failure(400);
+    const inventory = await read(token, "/control/v2/projects/?environment=production");
+    if (inventory.status !== 200) return failure(inventory.status);
+    const projects = productionProjects(inventory.data);
+    if (!projects) return failure(502);
+    if (!projects.some(p => p.id === projectId)) return failure(404);
+    const result = await read(token, "/control/v2/projects/" + projectId + "/delivery-throughput/?window=" + window);
+    if (result.status === 403 && record(result.data) && result.data.code === "PLAN_FEATURE_REQUIRED")
+      return reply({ detail: "This time range is unavailable on your current plan." }, 403);
+    if (result.status !== 200) return failure(result.status);
+    const snapshot = validateThroughput(result.data, projectId, window);
+    return snapshot ? reply(snapshot) : failure(502);
+  }
   if (section === "reference-routing") {
     const page=query.get("page")??"1";
     if(!projectId||!uuid.test(projectId)||!/^[1-9]\d{0,3}$/.test(page)||[...query.keys()].some(k=>!["section","project","page"].includes(k)||query.getAll(k).length!==1))return failure(400);

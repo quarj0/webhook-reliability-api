@@ -14,6 +14,7 @@ import { useDeliveryActions } from "./use-delivery-actions";
 import { useResourceActions } from "./use-resource-actions";
 import { liveRequest } from "./live-dashboard-api";
 import { buildTrafficSeries } from "./delivery-telemetry";
+import { useLiveThroughput } from "./use-live-throughput";
 import {
   FLEX_UNIT_CREDITS,
   FLEX_UNIT_PRICE,
@@ -785,21 +786,12 @@ function EnvironmentDashboard({
     activeEnvironment,
   });
 
+  const liveThroughput = useLiveThroughput(live && activeNav === "overview", activeProjectId, timeWindow);
   const trafficSeries = useMemo(
-    () =>
-      live
-        ? (liveResources.overview?.metrics?.trend?.buckets || []).map((b) => ({
-            label: new Date(b.start).toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            }),
-            delivered: b.delivered,
-            retried: 0,
-            failed: b.failed,
-          }))
-        : buildTrafficSeries(events, timeWindow, currentTime),
-    [timeWindow, events, live, liveResources.overview, currentTime],
+    () => live ? liveThroughput.series : buildTrafficSeries(events, timeWindow, currentTime),
+    [timeWindow, events, live, liveThroughput.series, currentTime],
   );
+  const trafficStatus = live ? liveThroughput.message : "";
 
   const maxTrafficVal = Math.max(
     ...trafficSeries.map((d) => d.delivered + d.retried + d.failed),
@@ -878,6 +870,7 @@ function EnvironmentDashboard({
     handleExportLogs,
     navSections,
     trafficSeries,
+    trafficStatus,
     maxTrafficVal,
     showNoProjectEmptyState,
     liveInventory,

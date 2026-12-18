@@ -86,6 +86,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     handleExportLogs,
     navSections,
     trafficSeries,
+    trafficStatus,
     maxTrafficVal,
     showNoProjectEmptyState,
     liveInventory,
@@ -564,6 +565,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     timeWindow={timeWindow}
                     setTimeWindow={setTimeWindow}
                     trafficSeries={trafficSeries}
+                    trafficStatus={trafficStatus}
                     maxTrafficVal={maxTrafficVal}
                     endpoints={endpoints}
                     events={envScopedEvents}
