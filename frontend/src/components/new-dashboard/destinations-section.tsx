@@ -88,9 +88,8 @@ export function DestinationsSection({
                                 <StatusPill status={ep.circuitState} />
                                 <StatusPill
                                   status={
-                                    autoPolicy.enabled
-                                      ? "Auto-Replay ON"
-                                      : "Manual Only"
+                                    live ? (autoPolicy.status ?? "Auto-Replay Unavailable")
+                                      : autoPolicy.enabled ? "Auto-Replay ON" : "Manual Only"
                                   }
                                 />
                               </div>
@@ -302,13 +301,18 @@ export function DestinationsSection({
                                     : "Auto-Replay: Off (Opt-in)"}
                               </button>
                               <span className="text-zinc-400">
-                                {autoPolicy.enabled
-                                  ? "Automatically drains DLQ with zero duplicate credit charges"
-                                  : "Strict idempotency mode — failed events wait for manual replay"}
+                                {live
+                                  ? !autoPolicy.policyKnown ? "Recovery policy unavailable"
+                                    : autoPolicy.effective ? `Eligible HTTP 5xx failures • ${autoPolicy.windowHours}h recovery window`
+                                    : autoPolicy.status === "Manual Only" ? "Automatic replay is not active"
+                                    : autoPolicy.status
+                                  : autoPolicy.enabled
+                                    ? "Automatically drains DLQ with zero duplicate credit charges"
+                                    : "Strict idempotency mode — failed events wait for manual replay"}
                               </span>
                             </div>
 
-                            {autoPolicy.enabled && (
+                            {(autoPolicy.enabled || (live && autoPolicy.policyKnown && autoPolicy.mode)) && (
                               <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
                                 <select
                                   disabled={live}
@@ -324,15 +328,16 @@ export function DestinationsSection({
                                   }}
                                   className="bg-[#111113] border border-zinc-800 rounded px-2 py-1 text-zinc-200 cursor-pointer"
                                 >
-                                  {live && (
-                                    <option value="">Trigger: —</option>
+                                  {live ? (
+                                    <option value={autoPolicy.mode}>
+                                      {autoPolicy.mode === "on-recovery" ? "Trigger: Successful Delivery" : "Trigger: —"}
+                                    </option>
+                                  ) : (
+                                    <>
+                                      <option value="on-recovery">Trigger: When Endpoint Recovers</option>
+                                      <option value="scheduled">Trigger: Scheduled Backoff Sweeps</option>
+                                    </>
                                   )}
-                                  <option value="on-recovery">
-                                    Trigger: When Endpoint Recovers
-                                  </option>
-                                  <option value="scheduled">
-                                    Trigger: Scheduled Backoff Sweeps
-                                  </option>
                                 </select>
 
                                 <select
@@ -345,10 +350,19 @@ export function DestinationsSection({
                                   }
                                   className="bg-[#111113] border border-zinc-800 rounded px-2 py-1 text-zinc-300 cursor-pointer"
                                 >
-                                  {live && <option value="">Cap: —</option>}
-                                  <option value={3}>Cap: 3 replays</option>
-                                  <option value={5}>Cap: 5 replays</option>
-                                  <option value={10}>Cap: 10 replays</option>
+                                  {live ? (
+                                    <option value={autoPolicy.maxAttempts}>
+                                      {typeof autoPolicy.maxAttempts === "number"
+                                        ? `Cap: ${autoPolicy.maxAttempts} replay${autoPolicy.maxAttempts === 1 ? "" : "s"}`
+                                        : "Cap: —"}
+                                    </option>
+                                  ) : (
+                                    <>
+                                      <option value={3}>Cap: 3 replays</option>
+                                      <option value={5}>Cap: 5 replays</option>
+                                      <option value={10}>Cap: 10 replays</option>
+                                    </>
+                                  )}
                                 </select>
                               </div>
                             )}

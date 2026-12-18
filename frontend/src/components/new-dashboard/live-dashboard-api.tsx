@@ -4,6 +4,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { ApiKeysSection } from "./api-keys-section";
+import { dashboardRecoveryDisplay, parseDashboardRecoverySettings } from "@/lib/project-recovery";
 import { LiveDestinations } from "./live-destinations";
 import { LiveIngress } from "./live-ingress";
 import { LiveInspector } from "./live-inspector";
@@ -594,9 +595,10 @@ export function useLiveResources(enabled, projectId) {
       get("sources"),
       get("logs"),
       get("overview"),
+      get("recovery-settings").catch(() => null),
     ]).then((results) => {
       if (controller.signal.aborted) return;
-      const [d, ingress, logs, overview] = results.map((x) =>
+      const [d, ingress, logs, overview, recovery] = results.map((x) =>
         x.status === "fulfilled" ? x.value : null,
       );
       const sources = (
@@ -612,6 +614,8 @@ export function useLiveResources(enabled, projectId) {
         accepted24h: "—",
         routing: src.routing,
       }));
+      const recoveryPolicy = recovery?.project === projectId
+        ? parseDashboardRecoverySettings(recovery.policy) : null;
       const rows = (Array.isArray(d?.results) ? d.results : []).map((ep) => ({
         id: ep.id,
         name: ep.name,
@@ -629,12 +633,8 @@ export function useLiveResources(enabled, projectId) {
         lastDelivery: "—",
         subscribedTypes: [],
         autoReplayAvailable: ep.auto_replay_available === true,
-        autoReplay: {
-          enabled: ep.auto_replay_enabled === true,
-          mode: "",
-          maxAttempts: "",
-          windowHours: null,
-        },
+        autoReplay: dashboardRecoveryDisplay(recoveryPolicy, ep.id, ep.is_active === true,
+          ep.auto_replay_available === true, ep.auto_replay_enabled === true),
       }));
       const connections = (
         Array.isArray(ingress?.routes) ? ingress.routes : []

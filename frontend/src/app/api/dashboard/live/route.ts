@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
+import { parseDashboardRecoverySettings } from "@/lib/project-recovery";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
@@ -89,7 +90,7 @@ export async function GET(request: NextRequest) {
   const page = query.get("page");
   if ((page !== null && (!["destinations", "sources", "routing"].includes(section ?? "") || !/^[1-9]\d{0,3}$/.test(page) || query.getAll("page").length !== 1)) ||
       !projectId || !uuid.test(projectId) || !section ||
-      !["overview", "billing", "logs", "destinations", "security", "sources", "routing"].includes(section) ||
+      !["overview", "billing", "logs", "destinations", "security", "sources", "routing", "recovery-settings"].includes(section) ||
       query.getAll("section").length !== 1 || query.getAll("project").length !== 1 || query.size !== (page === null ? 2 : 3))
     return failure(400);
   // Reject arbitrary or cross-environment IDs before accessing the selected resource.
@@ -99,6 +100,12 @@ export async function GET(request: NextRequest) {
   if (!projects) return failure(502);
   if (!projects.some(p => p.id === projectId)) return failure(404);
   const root = "/control/v2/projects/" + projectId + "/";
+  if (section === "recovery-settings") {
+    const result = await read(token, root + "recovery-settings/");
+    if (result.status !== 200) return failure(result.status);
+    const policy = parseDashboardRecoverySettings(result.data);
+    return policy ? reply({project: projectId, policy}) : failure(502);
+  }
   if (section === "overview") {
     const [usage, response] = await Promise.all([
       read(token, root + "usage/"),
