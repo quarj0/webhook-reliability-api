@@ -5,6 +5,7 @@
 import { ShieldAlert, X } from 'lucide-react';
 import { EventInspectorDrawer } from './event-inspector-drawer';
 import { ResourceEditDialog } from './resource-edit-dialog';
+import { TeamRemovalDialog } from './workspace-team-section';
 import { PREVIEW_PROVIDER_GROUPS, previewVerification } from './preview-providers';
 
 export function DashboardOverlays({
@@ -36,51 +37,17 @@ export function DashboardOverlays({
         live={live}
       />
 
-      {/* ===================================================================== */}
-      {/* MODAL: REGISTER INBOUND SOURCE                                        */}
-      {/* ===================================================================== */}
-      {memberToRemove && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Remove team member"
-            className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
-          >
-            <h3 className="text-sm font-semibold text-zinc-100">
-              {memberToRemove.status === "Pending Invite"
-                ? "Cancel invitation?"
-                : "Remove team member?"}
-            </h3>
-            <p className="text-xs text-zinc-400 break-all">
-              {memberToRemove.email} will be removed from this environment's
-              local team.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                className="px-3 py-2 rounded-lg border border-zinc-700 text-xs"
-                onClick={() => setMemberToRemove(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs"
-                onClick={() => {
-                  setTeamMembers((prev) =>
-                    prev.filter(
-                      (m) => m.id !== memberToRemove.id || m.role === "Owner",
-                    ),
-                  );
-                  setMemberToRemove(null);
-                }}
-              >
-                Confirm Removal
-              </button>
-            </div>
-          </div>
-        </div>
+      {!live && memberToRemove && (
+        <TeamRemovalDialog
+          member={memberToRemove}
+          onCancel={() => setMemberToRemove(null)}
+          onConfirm={() => {
+            setTeamMembers((prev) =>
+              prev.filter((m) => m.id !== memberToRemove.id || m.role === "Owner"),
+            );
+            setMemberToRemove(null);
+          }}
+        />
       )}
       {resourceEdit && (
         <ResourceEditDialog

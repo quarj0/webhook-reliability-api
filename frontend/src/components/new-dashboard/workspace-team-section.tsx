@@ -2,6 +2,7 @@
 // @ts-nocheck
 'use client';
 
+import { useState } from 'react';
 import { StatusPill } from './ui-primitives';
 import { useLiveWorkspaceTeam } from './use-live-workspace-team';
 
@@ -19,6 +20,33 @@ export function WorkspaceTeamSection({
     name: row.email,
     projectAccess: '—',
   })) : teamMembers;
+  const [removal, setRemoval] = useState(null);
+  const currentRemoval = live && removal?.workspaceId === activeWorkspaceTeamId ? removal : null;
+  const canRemove = (row) => row.status === 'Pending Invite'
+    ? roster.canCancelInvitation(row.id)
+    : roster.canManageMember(row.id);
+  const beginRemoval = (row) => {
+    if (!live) {
+      setMemberToRemove(row);
+    } else if (canRemove(row) && !roster.saving) {
+      setRemoval({ workspaceId: activeWorkspaceTeamId, row });
+    }
+  };
+  async function confirmRemoval() {
+    if (!currentRemoval || !canRemove(currentRemoval.row) || roster.saving) return;
+    const { row } = currentRemoval;
+    const invitation = row.status === 'Pending Invite';
+    try {
+      const confirmed = invitation
+        ? await roster.cancelInvitation(row.id)
+        : await roster.removeMember(row.id);
+      if (confirmed) triggerToast(invitation ? 'Invitation canceled' : 'Member removed', 'The workspace change was confirmed.');
+    } catch (error) {
+      triggerToast(invitation ? 'Cancellation not confirmed' : 'Removal not confirmed', error.message);
+    } finally {
+      setRemoval(null);
+    }
+  }
   const liveInviteRole = live && roster.team?.role !== 'owner' && inviteRole === 'Admin' ? 'Viewer' : inviteRole;
   return (
     <div className="space-y-6">
@@ -135,7 +163,6 @@ export function WorkspaceTeamSection({
               </div>
 
               <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
-                <fieldset disabled={live} className="contents">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
@@ -154,7 +181,35 @@ export function WorkspaceTeamSection({
                           {!live && <div className="font-medium text-zinc-100">{m.name}</div>}
                           <div className="text-zinc-500 font-mono text-[11px]">{m.email}</div>
                         </td>
-                        <td className="py-3 px-4 font-mono text-indigo-300">{m.role === 'Owner' ? m.role : <select aria-label={'Role for '+m.email} value={m.role} className="rounded-lg border border-zinc-800 bg-[#09090b] p-1.5 text-xs" onChange={e=>{const role=e.target.value;setTeamMembers(prev=>prev.map(member=>member.id===m.id&&member.role!=='Owner'?{...member,role}:member));}}><option>Admin</option><option>Developer</option>{m.role === 'Contributor' && <option>Contributor</option>}<option>Viewer</option></select>}</td>
+                        <td className="py-3 px-4 font-mono text-indigo-300">
+                          {m.role === 'Owner' ? m.role : (
+                            <select
+                              aria-label={'Role for ' + m.email}
+                              value={m.role}
+                              disabled={live && (m.status !== 'Active' || !roster.canManageMember(m.id) || roster.saving)}
+                              className="rounded-lg border border-zinc-800 bg-[#09090b] p-1.5 text-xs"
+                              onChange={async (event) => {
+                                const role = event.target.value;
+                                if (!live) {
+                                  setTeamMembers(prev => prev.map(member => member.id === m.id && member.role !== 'Owner' ? { ...member, role } : member));
+                                  return;
+                                }
+                                if (m.status !== 'Active') return;
+                                try {
+                                  if (await roster.changeMemberRole(m.id, role))
+                                    triggerToast('Role updated', 'The member’s workspace role was updated.');
+                                } catch (error) {
+                                  triggerToast('Role change not confirmed', error.message);
+                                }
+                              }}
+                            >
+                              <option disabled={live && roster.team?.role !== 'owner'}>Admin</option>
+                              <option>Developer</option>
+                              {m.role === 'Contributor' && <option disabled={live}>Contributor</option>}
+                              <option>Viewer</option>
+                            </select>
+                          )}
+                        </td>
                         <td className="py-3 px-4 text-zinc-400">{m.projectAccess}</td>
                         <td className="py-3 px-4 font-mono">
                           {live ? '—' : m.mfaEnabled ? (
@@ -164,14 +219,48 @@ export function WorkspaceTeamSection({
                           )}
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <div className="flex flex-wrap justify-end items-center gap-2"><StatusPill status={m.status} />{m.role !== 'Owner' && <button type="button" aria-label={'Remove member '+m.email} className="px-2 py-1 rounded-lg border border-zinc-800 text-rose-300" onClick={()=>setMemberToRemove(m)}>{m.status==='Pending Invite'?'Cancel invite':'Remove'}</button>}</div>
+                          <div className="flex flex-wrap justify-end items-center gap-2"><StatusPill status={m.status} />{m.role !== 'Owner' && <button type="button" aria-label={'Remove member '+m.email} className="px-2 py-1 rounded-lg border border-zinc-800 text-rose-300" disabled={live && (!canRemove(m) || roster.saving)} onClick={()=>beginRemoval(m)}>{m.status==='Pending Invite'?'Cancel invite':'Remove'}</button>}</div>
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-                </fieldset>
               </div>
+              {currentRemoval && (canRemove(currentRemoval.row) || roster.saving) && (
+                <TeamRemovalDialog
+                  member={currentRemoval.row}
+                  live
+                  saving={roster.saving}
+                  onCancel={() => setRemoval(null)}
+                  onConfirm={confirmRemoval}
+                />
+              )}
             </div>
+  );
+}
+
+export function TeamRemovalDialog({ member, live = false, saving = false, onCancel, onConfirm }) {
+  const invitation = member.status === 'Pending Invite';
+  return (
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+      <div role="dialog" aria-modal="true" aria-label="Remove team member"
+        className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4">
+        <h3 className="text-sm font-semibold text-zinc-100">{invitation ? 'Cancel invitation?' : 'Remove team member?'}</h3>
+        <p className="text-xs text-zinc-400 break-all">
+          {live ? invitation
+            ? `The pending invitation for ${member.email} will be canceled.`
+            : `${member.email} will lose access to this workspace.`
+            : `${member.email} will be removed from this environment's local team.`}
+        </p>
+        <div className="flex justify-end gap-2">
+          <button type="button" disabled={saving} onClick={onCancel}
+            className="px-3 py-2 rounded-lg border border-zinc-700 text-xs">Cancel</button>
+          <button type="button" disabled={saving} onClick={onConfirm}
+            className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs">
+            {saving ? 'Working…' : 'Confirm Removal'}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
