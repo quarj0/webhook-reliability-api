@@ -12,6 +12,7 @@ from apps.destinations.auto_replay import (
     configured_auto_replay,
     validate_auto_replay_configuration,
 )
+from apps.destinations.recovery_settings import snapshot
 from apps.webhooks.models import Account, Endpoint, Project
 
 
@@ -41,9 +42,11 @@ class AutoReplayPlanPolicyTests(SimpleTestCase):
             ("team", AUTO_REPLAY_ON_RECOVERY, "3"),
             ("team", AUTO_REPLAY_ON_RECOVERY, 0),
         ):
-            with self.subTest(plan=plan, trigger=trigger, cap=cap):
-                with self.assertRaises(ValidationError):
-                    validate_auto_replay_configuration(plan, trigger, cap)
+            with (
+                self.subTest(plan=plan, trigger=trigger, cap=cap),
+                self.assertRaises(ValidationError),
+            ):
+                validate_auto_replay_configuration(plan, trigger, cap)
         for plan, trigger, cap in (
             ("flex", AUTO_REPLAY_ON_RECOVERY, 3),
             ("team", AUTO_REPLAY_ON_RECOVERY, 5),
@@ -53,7 +56,7 @@ class AutoReplayPlanPolicyTests(SimpleTestCase):
                 config = validate_auto_replay_configuration(plan, trigger, cap)
                 self.assertEqual(config.max_replays_per_event, cap)
                 self.assertEqual(config.trigger, trigger)
-                self.assertEqual(config.window_hours, 24)
+                self.assertEqual(config.window_hours, 48)
 
     def test_downgrades_and_opt_out_do_not_expand_saved_authority(self):
         endpoint = Endpoint(
@@ -81,6 +84,15 @@ class AutoReplayPolicyPersistenceTests(TestCase):
         self.assertEqual(self.endpoint.auto_replay_trigger, AUTO_REPLAY_ON_RECOVERY)
         self.assertEqual(self.endpoint.auto_replay_max_replays, 1)
         self.assertTrue(self.endpoint.auto_replay_enabled)
+
+    def test_recovery_snapshot_matches_production_window_without_extending_testing(self):
+        project = self.endpoint.project
+        self.assertEqual(snapshot(project)["window_hours"], 48)
+        # The current execution schema permits persisted production projects
+        # only. Exercise the reporting boundary without admitting test work.
+        project.environment = Project.Environment.TESTING
+        self.assertEqual(snapshot(project)["window_hours"], 24)
+        self.assertFalse(snapshot(project)["available"])
 
     def test_database_rejects_invalid_caps_and_triggers(self):
         for change in (

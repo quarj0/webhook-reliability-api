@@ -15,10 +15,11 @@ automatic recovery consume additional event credits. A manual replay is a new
 admission with its own event ID and normal quota charge. Do not add an auto-replay
 quota deduction to the billing continuity workstream.
 
-Retain the existing 24-hour recovery window measured from the first qualifying
+Use a 48-hour production recovery window measured from the first qualifying
 terminal receiver HTTP 5xx failure. A repeat failure must not reset that window.
 The caps count automatic replays, not ordinary delivery attempts. Authentication,
 configuration and other non-qualifying failures must not enroll in recovery.
+Testing retention remains 24 hours; Go live recovery is production-only.
 
 ## Safe implementation order
 
@@ -26,12 +27,15 @@ configuration and other non-qualifying failures must not enroll in recovery.
    saved policy choices against the current plan, persist the destination policy
    shape with additive migration and bounded constraints. Existing rows retain
    the single-replay, successful-delivery behavior. No public mutation API or
-   runtime expansion is enabled by this foundation.
+   configurable cap or sweep expansion is enabled by this foundation. The approved
+   48-hour production window and durable count reservation can ship before the
+   expanded cap and sweep authority.
 2. **Go execution:** Add a durable automatic replay count (one unit reserved
    atomically at each requeue, not at worker completion), preserve the existing
-   replay marker and backfill previously replayed events with a count of one.
+   replay marker and treat previously replayed events as having consumed at least
+   one replay (including mixed-version writers) without rewriting retained payloads.
    Persist original failure time and latest qualifying failure time separately.
-   Enforce the cap and non-renewable 24-hour deadline at selection and dispatch.
+   Enforce the cap and non-renewable 48-hour deadline at selection and dispatch.
    Retain one automatic replay in flight per destination, original idempotency,
    scope and manual-replay exclusion. Fail closed on stale or downgraded policy.
 3. **Scheduled sweeps:** Extend the existing Go scheduler, not the ordinary retry

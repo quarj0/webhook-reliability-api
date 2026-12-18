@@ -13,9 +13,15 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 	for _, scenario := range []struct {
 		name string
 		status int
+		failureAgeHours int
+		legacyMarker, expireBeforeDispatch bool
 		enabled, manual, changed, replayFails, reseal, changedInFlight, legacyWriter, preActivation bool
 	}{
 		{name: "recover", status: 503, enabled: true},
+		{name: "recover after 24 hours", status: 503, enabled: true, failureAgeHours: 36},
+		{name: "expired after 48 hours", status: 503, enabled: true, failureAgeHours: 49},
+		{name: "expires between reservation and dispatch", status: 503, enabled: true, expireBeforeDispatch: true},
+		{name: "legacy replay marker prevents repeat", status: 503, enabled: true, legacyMarker: true},
 		{name: "pre-activation backlog stays failed", status: 503, enabled: true, preActivation: true},
 		{name: "unchanged configuration resealed in flight", status: 503, enabled: true, reseal: true},
 		{name: "policy changes during successful request", status: 503, enabled: true, changedInFlight: true},
@@ -122,6 +128,31 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if scenario.failureAgeHours > 0 {
+				// Move the activation, original acceptance and qualifying failure back
+				// together; do not simulate an event enrolled before policy activation.
+				_, err := pool.Exec(ctx, `UPDATE hookstride_data.destination_delivery
+					SET auto_replay_activated_at=clock_timestamp()-make_interval(hours => $3)-interval '2 minutes'
+					WHERE project_id=$1::uuid AND destination_id=$2::uuid`, tenant.project, dest, scenario.failureAgeHours)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = pool.Exec(ctx, `UPDATE hookstride_data.events
+					SET created_at=clock_timestamp()-make_interval(hours => $2)-interval '1 minute',
+					    recovery_failed_at=clock_timestamp()-make_interval(hours => $2),
+					    recovery_due_at=clock_timestamp()
+					WHERE id=$1::uuid`, source, scenario.failureAgeHours)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario.legacyMarker {
+				// A pre-upgrade worker did not write a counter.
+				if _, err := pool.Exec(ctx, `UPDATE hookstride_data.events
+					SET recovery_replayed_at=clock_timestamp() WHERE id=$1::uuid`, source); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if scenario.changed {
 				policy = changedPolicy
 				if _, err := pool.Exec(ctx, `UPDATE hookstride_data.destination_delivery
@@ -141,20 +172,38 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 			}
 			seedDelivery(t, ctx, store, tenant)
 			runClaim(t, ctx, w, true)
-			verify := scenario.enabled && !scenario.manual && !scenario.changed && !scenario.changedInFlight && !scenario.legacyWriter && !scenario.preActivation && scenario.status == 503
+			verify := scenario.enabled && !scenario.manual && !scenario.changed && !scenario.changedInFlight && !scenario.legacyWriter && !scenario.preActivation && !scenario.legacyMarker && scenario.failureAgeHours < 48 && scenario.status == 503
 			if verify {
 				waitForStatus(t, ctx, pool, source, "pending")
 				if _, _, err := store.accept(ctx, digest, manual); err != errNotReplayable {
 					t.Fatalf("overlapping manual replay accepted: %v", err)
 				}
+				if scenario.expireBeforeDispatch {
+					if _, err := pool.Exec(ctx, `UPDATE hookstride_data.events
+						SET recovery_failed_at=clock_timestamp()-interval '49 hours'
+						WHERE id=$1::uuid`, source); err != nil {
+						t.Fatal(err)
+					}
+				}
 				makeDue(t, ctx, pool, source)
 				runClaim(t, ctx, w, true)
-				if scenario.replayFails {
+				if scenario.expireBeforeDispatch {
+					var state, failureType string
+					var httpStatus *int
+					err := pool.QueryRow(ctx, `SELECT e.status,a.failure_type,a.http_status
+						FROM hookstride_data.events e JOIN hookstride_data.delivery_attempts a ON a.event_id=e.id
+						WHERE e.id=$1::uuid AND a.attempt_number=$2`, source, attempts+1).Scan(&state, &failureType, &httpStatus)
+					if err != nil || state != "failed" || failureType != "auto_replay_expired" || httpStatus != nil {
+						t.Fatalf("expired replay state=%s failure=%s http=%v err=%v", state, failureType, httpStatus, err)
+					}
+				} else if scenario.replayFails {
 					checkAttempt(t, ctx, pool, source, attempts+1, 503, "failed", "failed")
 				} else {
 					checkAttempt(t, ctx, pool, source, attempts+1, 204, "delivered", "delivered")
 				}
-				attempts++
+				if !scenario.expireBeforeDispatch {
+					attempts++
+				}
 			}
 			seedDelivery(t, ctx, store, tenant)
 			runClaim(t, ctx, w, true)
@@ -162,17 +211,21 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 			if got := int(sourceCalls.Load()); got != attempts {
 				t.Fatalf("original ID dispatched %d times, want %d", got, attempts)
 			}
-			var usage, alerts int
+			var usage, alerts, replayCount int
 			var audited bool
 			err := pool.QueryRow(ctx, `
-				SELECT u.accepted, e.recovery_replayed_at IS NOT NULL,
+				SELECT u.accepted, e.recovery_replayed_at IS NOT NULL, e.recovery_replay_count,
 				 (SELECT count(*) FROM hookstride_data.recovery_notices n WHERE n.event_id=e.id)
 				FROM hookstride_data.events e JOIN hookstride_data.monthly_usage u ON u.project_id=e.project_id
-				WHERE e.id=$1::uuid`, source).Scan(&usage, &audited, &alerts)
+				WHERE e.id=$1::uuid`, source).Scan(&usage, &audited, &replayCount, &alerts)
 			wantUsage := 3
 			if scenario.manual { wantUsage++ }
-			if err != nil || usage != wantUsage || audited != verify || alerts != 1 {
-				t.Fatalf("usage=%d replay=%v alerts=%d error=%v", usage, audited, alerts, err)
+			wantCount := 0
+			if verify {
+				wantCount = 1
+			}
+			if err != nil || usage != wantUsage || audited != (verify || scenario.legacyMarker) || replayCount != wantCount || alerts != 1 {
+				t.Fatalf("usage=%d replay=%v count=%d alerts=%d error=%v", usage, audited, replayCount, alerts, err)
 			}
 		})
 	}
