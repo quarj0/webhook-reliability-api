@@ -24,6 +24,8 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
+from apps.billing.reference_capacity import get_or_create_binding
+from apps.events.delivery_plane import require_django_delivery
 from apps.webhooks.intake_transaction import bounded_intake_transaction
 from apps.webhooks.models import Endpoint, Event
 from apps.webhooks.tasks import deliver_event
@@ -201,7 +203,7 @@ class BindingListCreateView(IngressEnabledMixin, ListCreateAPIView):
         serializer.is_valid(raise_exception=True)
         attrs = serializer.validated_data
         with transaction.atomic():
-            binding, created = ReferenceBinding.objects.get_or_create(
+            binding, created = get_or_create_binding(
                 source=attrs["source"],
                 reference=attrs["reference"],
                 defaults={"endpoint": attrs["endpoint"]},
@@ -311,6 +313,9 @@ class MessageRedispatchView(IngressEnabledMixin, APIView):
                 source__project=request.auth.project,
             )
             source = message.source
+            require_django_delivery(source.project_id)
+            if source.uses_go:
+                raise Http404
             if not source.is_active:
                 return Response({"detail": "Source is disabled."}, status=409)
             candidates = resolve_destinations(
@@ -372,6 +377,8 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
             project__is_active=True,
             project__account__is_active=True,
         )
+        if source.uses_go:
+            raise Http404
         if (request.content_type or "").split(";", 1)[
             0
         ].strip().lower() != "application/json":
@@ -399,6 +406,7 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
             raise ValidationError({"payload": str(exc)}) from exc
 
         with bounded_intake_transaction():
+            require_django_delivery(source.project_id)
             # Unique (source, provider event id) guarantees that duplicates
             # cannot create another fan-out, even with concurrent requests.
             # Payload-free tombstones prevent duplicate fan-out after old

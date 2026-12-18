@@ -9,13 +9,20 @@ from django.db.models.deletion import ProtectedError
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
+from apps.billing.destination_capacity import destination_capacity
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
+from apps.destinations.capabilities import (
+    atomic_destination_contract_available,
+    go_destination_payload_available,
+)
+from apps.destinations.reachability import require_reachable_destination
+from apps.events.go_history import uses_go_history
 from apps.ingress.models import EndpointDeliveryContract
 from apps.ingress.serializers import EndpointDeliveryContractSerializer
 from apps.webhooks.models import Endpoint, generate_signing_secret
@@ -30,6 +37,31 @@ class DestinationPagination(PageNumberPagination):
     page_size = 50
 
 
+class DestinationProvisionSerializer(EndpointCreateSerializer):
+    delivery_contract = EndpointDeliveryContractSerializer(required=False, write_only=True)
+
+    class Meta(EndpointCreateSerializer.Meta):
+        fields = [*EndpointCreateSerializer.Meta.fields, "delivery_contract"]
+
+    def validate_delivery_contract(self, value):
+        # An explicitly supplied contract must not silently discard a credential.
+        if value.get("auth_mode", "signed") == "signed" and value.get("credential"):
+            raise serializers.ValidationError("Signed-only delivery does not use a receiver token.")
+        if value.get("payload_format", "envelope") != "mapped" and value.get("field_map"):
+            raise serializers.ValidationError("Field mapping requires mapped delivery.")
+        return value
+
+    @transaction.atomic
+    def create(self, validated_data):
+        contract_data = validated_data.pop("delivery_contract", None)
+        endpoint = super().create(validated_data)
+        if contract_data is not None:
+            EndpointDeliveryContractSerializer().create({
+                **contract_data, "endpoint": endpoint,
+            })
+        return endpoint
+
+
 class DestinationListView(ControlPlaneAuthenticatedView):
     @extend_schema(responses=EndpointSerializer(many=True))
     def get(self, request, project_id):
@@ -37,26 +69,49 @@ class DestinationListView(ControlPlaneAuthenticatedView):
         queryset = Endpoint.objects.filter(project=project).order_by("-created_at")
         paginator = DestinationPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
-        return paginator.get_paginated_response(
+        response = paginator.get_paginated_response(
             EndpointSerializer(page, many=True).data
         )
+        response["Cache-Control"] = "private, no-store"
+        capacity = destination_capacity(project)
+        if capacity is not None:
+            response["X-Hookstride-Active-Destination-Count"] = str(capacity[0])
+            response["X-Hookstride-Active-Destination-Limit"] = str(capacity[1])
+        return response
 
     @extend_schema(
-        request=EndpointCreateSerializer, responses={201: EndpointCreateSerializer}
+        request=DestinationProvisionSerializer, responses={201: EndpointCreateSerializer}
     )
     def post(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
-        serializer = EndpointCreateSerializer(data=request.data)
+        serializer = DestinationProvisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        endpoint = serializer.save(project=project)
-        # Signing secrets are never returned by list or detail GET.
-        return Response(
-            {
+        if "delivery_contract" in serializer.validated_data and not (
+            atomic_destination_contract_available(project)
+        ):
+            raise serializers.ValidationError({
+                "delivery_contract": (
+                    "Atomic delivery configuration is unavailable for this project."
+                ),
+            })
+        require_reachable_destination(project, serializer.validated_data["url"])
+        # Keep the endpoint, contract and response materialization in one transaction.
+        with transaction.atomic():
+            endpoint = serializer.save(project=project)
+            payload = {
                 "destination": EndpointSerializer(endpoint).data,
                 "signing_secret": endpoint.signing_secret,
-            },
+            }
+            if "delivery_contract" in serializer.validated_data:
+                payload["delivery_contract"] = EndpointDeliveryContractSerializer(
+                    EndpointDeliveryContract.objects.get(endpoint=endpoint),
+                ).data
+        # Signing secrets are never returned by list or detail GET.
+        return Response(
+            payload,
             status=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "private, no-store"},
         )
 
 
@@ -74,6 +129,9 @@ class DestinationDetailView(ControlPlaneAuthenticatedView):
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
         serializer = EndpointSerializer(endpoint, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        new_url = serializer.validated_data.get("url")
+        if new_url is not None and new_url != endpoint.url:
+            require_reachable_destination(project, new_url)
         serializer.save()
         return Response(serializer.data)
 
@@ -123,6 +181,8 @@ class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
         if not settings.WEBHOOK_INGRESS_ENABLED:
             raise Http404
         project, _ = get_project_membership(request.user, project_id)
+        if uses_go_history(project) and not go_destination_payload_available(project):
+            raise Http404
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
         contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
         if contract:
@@ -144,6 +204,8 @@ class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
             raise Http404
         project, member = get_project_membership(request.user, project_id)
         require_role(member, AccountMembership.Role.DEVELOPER)
+        if uses_go_history(project) and not go_destination_payload_available(project):
+            raise Http404
         endpoint = get_object_or_404(
             Endpoint.objects.select_for_update(),
             pk=destination_id,

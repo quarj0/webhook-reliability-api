@@ -17,7 +17,7 @@ from apps.controlplane.models import (
     ControlToken,
     ProjectSubscription,
 )
-from apps.webhooks.models import Account, APIKey, Project
+from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
 
 User = get_user_model()
 
@@ -111,6 +111,45 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(projects.status_code, 200)
         self.assertEqual(projects.data[0]["role"], "owner")
         self.assertEqual(projects.data[0]["subscription"]["plan_code"], "free")
+
+    def test_inspector_search_matches_correlation_and_destination_without_crossing_tenants(self):
+        _, auth = self.authorize_owner()
+        project = Project.objects.get()
+        endpoint = Endpoint.objects.create(
+            project=project, name="Receiver", url="https://receiver.example.test/",
+        )
+        event = Event.objects.create(
+            endpoint=endpoint, event_type="payment.test", payload={}, idempotency_key="run-123",
+        )
+        foreign = Project.objects.create(
+            account=Account.objects.create(name="Foreign", slug="foreign-inspector"),
+            name="Foreign", slug="foreign",
+        )
+        other_endpoint = Endpoint.objects.create(
+            project=foreign, name="Other", url="https://other.example.test/",
+        )
+        Event.objects.create(
+            endpoint=other_endpoint, event_type="payment.test", payload={},
+            idempotency_key="run-123",
+        )
+        root = f"/control/v2/projects/{project.pk}/events/"
+        for params in (
+            {"q": str(event.pk)}, {"q": str(endpoint.pk)},
+            {"q": "run-123"}, {"idempotency_key": "run-123"},
+        ):
+            result = self.client.get(root, params, **auth)
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual([str(row["id"]) for row in result.data["results"]], [str(event.pk)])
+        self.assertEqual(
+            self.client.get(root, {"idempotency_key": "RUN-123"}, **auth).data["count"], 0,
+        )
+        self.assertEqual(
+            self.client.get(root, {"idempotency_key": "x" * 256}, **auth).status_code, 400,
+        )
+        self.assertEqual(
+            self.client.get(root + "export/", {"q": "run-123"}, **auth).status_code, 200,
+        )
+
 
     def test_login_and_logout_rotate_dashboard_access(self):
         user, auth = self.authorize_owner()

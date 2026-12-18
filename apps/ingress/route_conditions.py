@@ -4,29 +4,44 @@ import json
 import math
 import re
 
-from django.db.models import Q
-from django.utils import timezone
+from django.conf import settings
 
-from apps.controlplane.models import ProjectSubscription
+from apps.billing.plan_policy import FEATURE_PLANS
+from apps.billing.workspace_entitlements import effective_resource_plan, plan_feature_available
+from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
+from apps.events.go_history import uses_go_history
 
 _PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
 _MISSING = object()
 _FORBIDDEN = {"__proto__", "constructor", "prototype"}
 
 
-def advanced_route_available(source):
-    """Use existing paid workspace truth without changing billing."""
-    if not source.is_active or source.routing != source.Routing.RULES:
+def legacy_advanced_route_plan_available(account_id):
+    return effective_resource_plan(account_id) in FEATURE_PLANS["advanced_routing"]
+
+
+def advanced_route_available(source, *, fleet_preparation=False):
+    if not source.is_active:
         return False
-    return ProjectSubscription.objects.filter(
-        project__account_id=source.project.account_id,
-        provider__in=(ProjectSubscription.Provider.DIRECT, ProjectSubscription.Provider.MANUAL),
-        status=ProjectSubscription.Status.ACTIVE,
-        plan_code__in=("team", "flex"),
-    ).filter(
-        Q(plan_code="flex") | Q(current_period_end__isnull=True)
-        | Q(current_period_end__gt=timezone.now())
-    ).exists()
+    if source.uses_go:
+        return (
+            settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED
+            and plan_feature_available(source.project.account_id, "advanced_routing")
+            and (
+                source.provider == "shopify"
+                or (source.go_managed and source.provider == "custom")
+            )
+            and not source.reference_path
+            and source.routing == "rules"
+            and (fleet_preparation or uses_go_history(source.project))
+        )
+    if source.routing != "rules":
+        return False
+    try:
+        require_django_delivery(source.project_id)
+    except DjangoDeliveryDisabled:
+        return False
+    return legacy_advanced_route_plan_available(source.project.account_id)
 
 
 def validate_conditions(value):

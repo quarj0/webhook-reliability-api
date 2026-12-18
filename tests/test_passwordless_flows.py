@@ -32,6 +32,7 @@ from apps.controlplane.passwordless import (
     verified_user,
 )
 from apps.webhooks.models import Account, Project
+from tests.project_fixtures import grant_test_team
 
 
 @override_settings(
@@ -126,6 +127,7 @@ class PasswordlessTestCase(TestCase):
         account = Account.objects.get()
         from apps.controlplane.passwordless import send_invitation
 
+        grant_test_team(account, account.projects.get())
         invitation = send_invitation(
             account=account,
             email="dev@example.com",

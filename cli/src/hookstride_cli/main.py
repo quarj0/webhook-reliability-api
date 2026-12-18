@@ -489,7 +489,7 @@ def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline"
 @auth_app.command("status")
 def auth_status(ctx: typer.Context) -> None:
     """Verify your Control API token without printing it."""
-    data = _request(_session(ctx), "/control/v1/me/")
+    data = _request(_session(ctx), "/control/v2/me/")
     if _session(ctx).json_output:
         # Authentication status never needs to dump membership/user PII.
         _print(ctx, {"authenticated": True, "email": data.get("user", {}).get("email")})
@@ -521,7 +521,7 @@ def _ordered_projects(data: Any) -> list[dict[str, Any]]:
 def _resolve_project_choice(session: Session, value: str) -> str:
     """Accept a full UUID or a current, 1-based position from the project list."""
     if value.isascii() and value.isdecimal():
-        items = _ordered_projects(_request(session, "/control/v1/projects/"))
+        items = _ordered_projects(_request(session, "/control/v2/projects/"))
         number = int(value)
         if number < 1 or number > len(items):
             raise CLIError(
@@ -535,7 +535,7 @@ def _resolve_project_choice(session: Session, value: str) -> str:
 @projects_app.command("list")
 def projects_list(ctx: typer.Context) -> None:
     """List projects accessible to the signed-in account."""
-    data = _request(_session(ctx), "/control/v1/projects/")
+    data = _request(_session(ctx), "/control/v2/projects/")
     items = _ordered_projects(data)
     _print_or_table(
         ctx,
@@ -563,7 +563,7 @@ def projects_use(
     """Choose a default project for this environment (only saves its UUID)."""
     session = _session(ctx)
     project_id = _resolve_project_choice(session, project_id)
-    data = _request(session, f"/control/v1/projects/{project_id}/")
+    data = _request(session, f"/control/v2/projects/{project_id}/")
     _save_project(session.environment, project_id)
     if session.json_output:
         _print(ctx, {"selected_project": project_id, "name": data.get("name")})
@@ -580,7 +580,7 @@ def destinations_list(ctx: typer.Context, page: int = typer.Option(1, min=1)) ->
     project = _project(ctx)
     data = _request(
         _session(ctx),
-        f"/control/v1/projects/{project}/destinations/",
+        f"/control/v2/projects/{project}/destinations/",
         params={"page": page},
     )
     items = _entries(data, "destinations")
@@ -661,7 +661,7 @@ def projects_create(
         if not slug.strip():
             raise CLIError("Project slug cannot be blank.")
         payload["slug"] = slug.strip()
-    data = _request(_session(ctx), "/control/v1/projects/", method="POST", json_body=payload)
+    data = _request(_session(ctx), "/control/v2/projects/", method="POST", json_body=payload)
     _result(ctx, "Project created", data)
 
 
@@ -684,7 +684,7 @@ def projects_update(
         raise CLIError("Specify --name and/or --slug.")
     project_id = _uuid(project_id)
     data = _request(
-        _session(ctx), f"/control/v1/projects/{project_id}/",
+        _session(ctx), f"/control/v2/projects/{project_id}/",
         method="PATCH", json_body=changes,
     )
     _result(ctx, "Project updated", data)
@@ -699,7 +699,7 @@ def destinations_create(
     """Create a destination and display its signing secret exactly once."""
     project = _project(ctx)
     data = _request(
-        _session(ctx), f"/control/v1/projects/{project}/destinations/",
+        _session(ctx), f"/control/v2/projects/{project}/destinations/",
         method="POST", json_body={"name": _name(name, "Destination name"), "url": _webhook_url(url)},
     )
     if not isinstance(data, dict) or not isinstance(data.get("destination"), dict):
@@ -738,7 +738,7 @@ def destinations_update(
     project = _project(ctx)
     data = _request(
         _session(ctx),
-        f"/control/v1/projects/{project}/destinations/{destination_id}/",
+        f"/control/v2/projects/{project}/destinations/{destination_id}/",
         method="PATCH", json_body=changes,
     )
     _result(ctx, "Destination updated", data)
@@ -748,7 +748,7 @@ def destinations_update(
 def keys_list(ctx: typer.Context) -> None:
     """List API key metadata; the server never returns the raw secret."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v1/projects/{project}/api-keys/")
+    data = _request(_session(ctx), f"/control/v2/projects/{project}/api-keys/")
     items = _entries(data, "API keys")
     _print_or_table(
         ctx,
@@ -792,7 +792,7 @@ def events_list(
     if search:
         params["q"] = search
     data = _request(
-        _session(ctx), f"/control/v1/projects/{project}/events/", params=params
+        _session(ctx), f"/control/v2/projects/{project}/events/", params=params
     )
     items = _entries(data, "events")
     _print_or_table(
@@ -831,7 +831,7 @@ def events_export(
         params["origin"] = origin
     if event_type:
         params["event_type"] = event_type
-    data = _request(_session(ctx), f"/control/v1/projects/{project}/events/export/", params=params)
+    data = _request(_session(ctx), f"/control/v2/projects/{project}/events/export/", params=params)
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
         raise CLIError("The API did not return a JSON event export.")
     if data.get("truncated"):
@@ -844,7 +844,7 @@ def events_show(ctx: typer.Context, event_id: str = typer.Argument(...)) -> None
     """Inspect an event and its delivery attempts (redacted by the API)."""
     project = _project(ctx)
     data = _request(
-        _session(ctx), f"/control/v1/projects/{project}/events/{_uuid(event_id)}/"
+        _session(ctx), f"/control/v2/projects/{project}/events/{_uuid(event_id)}/"
     )
     if _session(ctx).json_output:
         _print(ctx, data)
@@ -932,7 +932,7 @@ def events_send(
     token = _delivery_key(session)
     data = _request(
         session,
-        "/api/v1/events/",
+        "/api/v2/events/",
         method="POST",
         json_body={"endpoint": destination_id, "event_type": event_type, "payload": payload},
         auth_token=token,
@@ -946,7 +946,7 @@ def events_send(
         deadline = time.monotonic() + timeout
         previous = None
         while True:
-            data = _request(session, f"/api/v1/events/{event_id}/", auth_token=token)
+            data = _request(session, f"/api/v2/events/{event_id}/", auth_token=token)
             if not isinstance(data, dict):
                 raise CLIError("Unexpected event status response.")
             status = data.get("status")
@@ -980,7 +980,7 @@ def events_send(
 def billing_status(ctx: typer.Context) -> None:
     """Show the selected project's plan and Flex credit balance."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v1/projects/{project}/billing/")
+    data = _request(_session(ctx), f"/control/v2/projects/{project}/billing/")
     if _session(ctx).json_output:
         _print(ctx, data)
         return
@@ -1002,7 +1002,7 @@ def billing_status(ctx: typer.Context) -> None:
 def billing_history(ctx: typer.Context) -> None:
     """View project payment history and payment statuses."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v1/projects/{project}/billing/")
+    data = _request(_session(ctx), f"/control/v2/projects/{project}/billing/")
     records = data.get("records", [])
     _print_or_table(
         ctx,
@@ -1027,7 +1027,7 @@ def billing_history(ctx: typer.Context) -> None:
 def incoming_sources(ctx: typer.Context) -> None:
     """List incoming sources where the feature is available."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v1/projects/{project}/incoming/sources/")
+    data = _request(_session(ctx), f"/control/v2/projects/{project}/incoming/sources/")
     items = data.get("sources", [])
     _print_or_table(
         ctx,
@@ -1051,7 +1051,7 @@ def incoming_sources(ctx: typer.Context) -> None:
 def incoming_routes(ctx: typer.Context) -> None:
     """List incoming event-routing rules for the selected project."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v1/projects/{project}/incoming/routes/")
+    data = _request(_session(ctx), f"/control/v2/projects/{project}/incoming/routes/")
     routes = data.get("routes", [])
     _print_or_table(
         ctx,
@@ -1075,7 +1075,7 @@ def incoming_routes(ctx: typer.Context) -> None:
 def incoming_bindings(ctx: typer.Context) -> None:
     """List existing reference-to-destination bindings."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v1/projects/{project}/incoming/bindings/")
+    data = _request(_session(ctx), f"/control/v2/projects/{project}/incoming/bindings/")
     bindings = data.get("bindings", [])
     _print_or_table(
         ctx,
@@ -1099,7 +1099,7 @@ def incoming_registration_keys(ctx: typer.Context) -> None:
     """List masked incoming registration keys (never raw credentials)."""
     project = _project(ctx)
     data = _request(
-        _session(ctx), f"/control/v1/projects/{project}/incoming/registration-keys/"
+        _session(ctx), f"/control/v2/projects/{project}/incoming/registration-keys/"
     )
     keys = data.get("keys", [])
     _print_or_table(
@@ -1124,7 +1124,7 @@ def incoming_registration_keys(ctx: typer.Context) -> None:
 def delivery_stats(ctx: typer.Context) -> None:
     """Show delivery success/failure totals for the selected project."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v1/projects/{project}/delivery-stats/")
+    data = _request(_session(ctx), f"/control/v2/projects/{project}/delivery-stats/")
     if _session(ctx).json_output:
         _print(ctx, data)
         return
@@ -1160,7 +1160,7 @@ def delivery_metrics(
     session = _session(ctx)
     project = _project(ctx)
     data = _request(
-        session, f"/control/v1/projects/{project}/delivery-metrics/",
+        session, f"/control/v2/projects/{project}/delivery-metrics/",
         params={"days": days},
     )
     if session.json_output:
@@ -1214,7 +1214,7 @@ def _action_body(ctx: typer.Context, action: str, path: Path) -> dict[str, Any]:
 @actions_app.command("list")
 def actions_list(ctx: typer.Context) -> None:
     """List actions currently permitted for the selected project and user role."""
-    data = _request(_session(ctx), "/control/v1/support/project-actions/",
+    data = _request(_session(ctx), "/control/v2/support/project-actions/",
                     params={"project_id": _project(ctx)})
     actions = data.get("available_actions")
     if not isinstance(actions, list):
@@ -1225,7 +1225,7 @@ def actions_list(ctx: typer.Context) -> None:
 @actions_app.command("context")
 def actions_context(ctx: typer.Context) -> None:
     """Inspect authorized IDs, current settings, usage and masked metadata for action inputs."""
-    data = _request(_session(ctx), "/control/v1/support/project-actions/",
+    data = _request(_session(ctx), "/control/v2/support/project-actions/",
                     params={"project_id": _project(ctx)})
     _print(ctx, data)
 
@@ -1233,7 +1233,7 @@ def actions_context(ctx: typer.Context) -> None:
 @actions_app.command("workspaces")
 def actions_workspaces(ctx: typer.Context) -> None:
     """List workspaces where the user may create a project, including the first."""
-    data = _request(_session(ctx), "/control/v1/support/workspaces/")
+    data = _request(_session(ctx), "/control/v2/support/workspaces/")
     _print_or_table(ctx, data, "Project creation workspaces", ["ID", "Name", "Role"],
                     [[w.get("id"), w.get("name"), w.get("role")] for w in data.get("workspaces", [])])
 
@@ -1243,7 +1243,7 @@ def actions_preview(ctx: typer.Context, action: str = typer.Argument(...),
                     input_file: Path = typer.Option(..., "--input-file")) -> None:
     """Read a typed JSON payload and preview an action without performing it."""
     body = _action_body(ctx, action, input_file)
-    data = _request(_session(ctx), "/control/v1/support/project-actions/preview/",
+    data = _request(_session(ctx), "/control/v2/support/project-actions/preview/",
                     method="POST", json_body=body)
     _print_or_table(ctx, data, "Review action · no change performed", ["Field", "Value"],
                     [[key, json.dumps(value, ensure_ascii=False)] for key, value in data.get("preview", {}).items()])
@@ -1256,7 +1256,7 @@ def actions_apply(ctx: typer.Context, action: str = typer.Argument(...),
     """Preview, then explicitly confirm one permitted action using a one-use approval."""
     session = _session(ctx)
     body = _action_body(ctx, action, input_file)
-    reviewed = _request(session, "/control/v1/support/project-actions/preview/",
+    reviewed = _request(session, "/control/v2/support/project-actions/preview/",
                         method="POST", json_body=body)
     if not isinstance(reviewed.get("approval_id"), str) or not isinstance(reviewed.get("preview"), dict):
         raise CLIError("Could not retrieve a valid action preview. Try again.")
@@ -1269,7 +1269,7 @@ def actions_apply(ctx: typer.Context, action: str = typer.Argument(...),
     if not confirm and not typer.confirm("Apply this action?", default=False):
         session.console.print("Cancelled. No action performed.")
         return
-    result = _request(session, "/control/v1/support/project-actions/confirm/",
+    result = _request(session, "/control/v2/support/project-actions/confirm/",
                       method="POST", json_body={**body, "approval_id": reviewed["approval_id"]})
     if result.get("success") is not True:
         raise CLIError("The action was not confirmed as completed.")
@@ -1334,7 +1334,7 @@ def listen(
         if not source:
             if not sys.stdin.isatty():
                 raise CLIError("Choose an incoming source explicitly with --source UUID.")
-            data = _request(session, f"/control/v1/projects/{project}/incoming/sources/")
+            data = _request(session, f"/control/v2/projects/{project}/incoming/sources/")
             sources = data.get("sources", [])
             _table(ctx, "Select an incoming source", ["ID", "Name", "Provider"], [
                 [item["id"], item["name"], item["provider"]]

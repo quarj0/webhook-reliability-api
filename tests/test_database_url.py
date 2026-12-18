@@ -74,6 +74,7 @@ class DatabaseUrlTests(SimpleTestCase):
             {
                 "HOOKSTRIDE_DB_NETWORK_EXTERNAL:-false",
                 "HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt",
+                "HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED:-1",
                 "WEBHOOK_MAX_ATTEMPTS:-6",
                 "WEBHOOK_DATABASE_IDLE_MODE:-0",
                 "WEBHOOK_RECOVERY_POLL_SECONDS:-5",
@@ -99,6 +100,7 @@ class DatabaseUrlTests(SimpleTestCase):
                 "WEBHOOK_LOCAL_FORWARDING_ENABLED:-0",
                 "WEBHOOK_INGRESS_ENCRYPTION_KEY:-",
                 "TRUSTED_PROXY_CIDRS:-",
+                "HOOKSTRIDE_LOGIN_METADATA_SECRET:-",
                 "WEBHOOK_SIGNING_KEYS:-",
                 "WEBHOOK_SIGNING_ACTIVE_KEY_ID:-k1",
                 "WEBHOOK_SIGNING_WRITE_MODE:-encrypted",

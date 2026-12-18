@@ -1,18 +1,47 @@
 """Owner-only, project-isolated payment and subscription Control API."""
 
+import os
 import secrets
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from apps.billing.purchase_terms import snapshot_purchase_terms
+from apps.alerts.channels import available_channels
+from apps.alerts.credits import PLAN_CODE, credit_offer, credit_snapshot
+from apps.alerts.entitlements import paid_alert_plan
+from apps.alerts.models import NotificationCreditPack
+from apps.billing.go_escrow_balances import outstanding_flex_credits
+from apps.billing.plan_policy import FEATURE_PLANS, active_project_limits
+from apps.billing.purchase_terms import (
+    FLEX_MAX_BUNDLES_PER_CHECKOUT,
+    flex_bundle_limit,
+    flex_purchase_terms,
+)
+from apps.billing.renewal import (
+    cancel_renewal,
+    cancel_workspace_team_renewal,
+    checkout_integration_identity,
+    note_unissued_checkout,
+    pending_renewal,
+    renewal_available,
+    reserve_checkout,
+    workspace_team_change,
+)
 from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
+from apps.billing.workspace_entitlements import (
+    flex_credits,
+    lock_workspace,
+    require_plan_feature,
+    workspace_plan_features,
+)
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
@@ -20,11 +49,52 @@ from apps.controlplane.models import (
     BillingRefund,
     ProjectSubscription,
 )
+from apps.destinations.auto_replay import AUTO_REPLAY_PLANS
+from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
+from apps.ingress.route_conditions import legacy_advanced_route_plan_available
+from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project
+from config.billing_catalog import staging_catalog_preview
+
+
+def _resource_limits_catalog():
+    """Use the enforcement modules themselves; absent branches report unknown."""
+    from importlib import import_module
+
+    plans = ("free", "team", "flex")
+    catalog = {plan: {"active_projects": limit} for plan, limit in active_project_limits().items()}
+    readers = (
+        ("active_api_keys", "resource_limits", "_api_key_limits", ()),
+        ("active_destinations", "destination_capacity", "_limits", ()),
+        ("active_sources", "ingress_capacity", "_limits", ("source",)),
+        ("active_routes", "ingress_capacity", "_limits", ("route",)),
+        ("reference_bindings", "reference_capacity", "_limits", ("reference_binding",)),
+        ("registration_keys", "reference_capacity", "_limits", ("registration_key",)),
+    )
+    for name, module, reader, args in readers:
+        full_name = f"apps.billing.{module}"
+        try:
+            limits = getattr(import_module(full_name), reader)(*args)
+        except ModuleNotFoundError as exc:
+            if exc.name != full_name:
+                raise
+            limits = {}
+        for plan in plans:
+            catalog[plan][name] = limits.get(plan)
+    return catalog
 
 
 class CheckoutSerializer(serializers.Serializer):
     plan_code = serializers.CharField(max_length=80)
+    auto_renew = serializers.BooleanField(default=False)
+    expected_plan_amount_minor = serializers.IntegerField(min_value=0, required=False)
+    expected_plan_currency = serializers.CharField(min_length=3, max_length=3, required=False)
+    flex_bundles = serializers.IntegerField(
+        min_value=1, max_value=FLEX_MAX_BUNDLES_PER_CHECKOUT, required=False,
+    )
+    expected_flex_credits = serializers.IntegerField(min_value=1, required=False)
+    expected_quantity = serializers.IntegerField(min_value=1, required=False)
+    expected_amount_minor = serializers.IntegerField(min_value=100, required=False)
 
 
 class VerifySerializer(serializers.Serializer):
@@ -43,6 +113,35 @@ def _owner(user, project_id):
     )
 
 
+def _workspace_plan_access(project, notification_credits):
+    features = workspace_plan_features(project.account_id)
+    if features is None:
+        return None
+    channels = available_channels(project)
+    try:
+        require_django_delivery(project.pk)
+        django_delivery = True
+    except DjangoDeliveryDisabled:
+        # The current Go pilot does not synchronize paid workspaces.
+        django_delivery = False
+    ingress = django_delivery and settings.WEBHOOK_INGRESS_ENABLED
+    available = {
+        "advanced_routing": ingress and legacy_advanced_route_plan_available(project.account_id),
+        "payload_transformations": ingress,
+        "slack_alerts": "slack" in channels,
+        "paid_notification_credits": notification_credits["offer"] is not None,
+        "custom_webhook_alerts": "webhook" in channels,
+        # Circuit recovery and Go bulk replay still need the paid Go rollout.
+        "bulk_replay": django_delivery,
+        "advanced_recovery": False,
+        "advanced_analytics": django_delivery,
+    }
+    features["available"] = {
+        name: included and available[name] for name, included in features["included"].items()
+    }
+    return features
+
+
 class BillingOverviewView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
@@ -52,12 +151,19 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
         # New checkouts are confirmed through their return flow or webhook.
         records = BillingRecord.objects.filter(
             subscription=subscription,
-        ).order_by(
-            "-created_at"
-        )[:50]
+        ).select_related("usdcheckoutquote").order_by("-created_at")[:50]
         refunds = BillingRefund.objects.filter(
             billing_record__subscription=subscription,
         ).select_related("billing_record").order_by("-updated_at")[:50]
+        notification_credits = credit_snapshot(project.account_id)
+        plans = _plan_catalog()
+        preview = staging_catalog_preview(
+            allowed_hosts=settings.ALLOWED_HOSTS,
+            frontend_origin=settings.HOOKSTRIDE_FRONTEND_ORIGIN,
+            paystack_key=settings.PAYSTACK_SECRET_KEY,
+            override=bool(os.getenv("BILLING_PLANS_JSON", "").strip()),
+            revised=settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG,
+        )
         return Response(
             {
                 "refunds": [
@@ -74,24 +180,52 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     }
                     for refund in refunds
                 ],
+                "workspace_allowance": usage_snapshot(project),
+                "workspace_plan_features": _workspace_plan_access(project, notification_credits),
+                "workspace_team_change": workspace_team_change(project.account_id),
+                "notification_credits": notification_credits,
                 "subscription": {
                     "plan_code": subscription.plan_code,
                     "provider": subscription.provider,
                     "status": subscription.status,
                     "current_period_end": subscription.current_period_end,
-                    "flex_credits": int(
-                        (subscription.metadata or {}).get("flex_credits", 0)
+                    "auto_renew_available": renewal_available(),
+                    "auto_renew": bool((subscription.metadata or {}).get("renewal_token")),
+                    "renewal_pending": pending_renewal(subscription),
+                    "renewal_consent_pending": bool(
+                        (subscription.metadata or {}).get("renewal_reference")
+                    ),
+                    "flex_credits": max(
+                        0, flex_credits(subscription) - outstanding_flex_credits(subscription.pk),
                     ),
                 },
-                "plans": _plan_catalog(),
+                "plans": plans,
+                **({"staging_catalog_preview": preview} if preview is not None else {}),
+                "flex_max_bundles_per_checkout": flex_bundle_limit(plans.get("flex")),
+                "resource_limits": _resource_limits_catalog(),
+                "plan_feature_catalog": {
+                    plan: {
+                        **{
+                            feature: plan in included
+                            for feature, included in FEATURE_PLANS.items()
+                        },
+                        "automatic_replay": plan in AUTO_REPLAY_PLANS,
+                    }
+                    for plan in ("free", "flex", "team")
+                },
+                "plan_quote_verification": True,
                 "records": [
                     {
                         "reference": record.external_id,
                         "plan_code": record.plan_code,
                         "amount_minor": record.amount_minor,
                         "currency": record.currency,
-                        "status": record.status,
+                        "status": record.customer_status,
                         "created_at": record.created_at,
+                        **({
+                            "list_amount_minor": record.usdcheckoutquote.list_amount_minor,
+                            "list_currency": "USD",
+                        } if hasattr(record, "usdcheckoutquote") else {}),
                     }
                     for record in records
                 ],
@@ -100,15 +234,55 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
 
 
 class BillingCheckoutView(ControlPlaneAuthenticatedView):
+    require_flex_bundles = False
+
     @extend_schema(request=CheckoutSerializer, responses={201: dict})
     def post(self, request, project_id):
         project = _owner(request.user, project_id)
         serializer = CheckoutSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        code = serializer.validated_data["plan_code"]
+        quote = serializer.validated_data
+        code = quote["plan_code"]
+        bundles = quote.get("flex_bundles")
+        expected_credits = quote.get("expected_flex_credits")
+        if self.require_flex_bundles:
+            required = {"expected_plan_amount_minor", "expected_plan_currency"}
+            if (
+                code != "flex" or bundles is None or expected_credits is None
+                or not required <= quote.keys()
+            ):
+                raise ValidationError({
+                    "detail": "Flex bundle checkout requires the complete displayed quote.",
+                })
+        elif bundles is not None or expected_credits is not None:
+            raise ValidationError({"detail": "Use the Flex bundle checkout for bundle quantities."})
+        if code == PLAN_CODE:
+            if "expected_plan_amount_minor" in quote or "expected_plan_currency" in quote:
+                raise ValidationError({"detail": "Unexpected subscription quote."})
+            return self._notification_checkout(request, project, serializer.validated_data)
+        if (
+            "expected_quantity" in serializer.validated_data
+            or "expected_amount_minor" in serializer.validated_data
+        ):
+            raise ValidationError({"detail": "Unexpected notification pack quote."})
         plan = _plan_catalog().get(code)
         if not plan:
             raise ValidationError({"plan_code": "Unknown plan."})
+        if self.require_flex_bundles:
+            plan = flex_purchase_terms(plan, bundles)
+            if not plan or expected_credits != plan["credits_per_purchase"]:
+                return Response(
+                    {"detail": "Flex quote changed. Refresh billing before purchasing."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+        if (
+            ("expected_plan_amount_minor" in quote or "expected_plan_currency" in quote)
+            and (quote.get("expected_plan_amount_minor") != plan["amount_minor"]
+                 or quote.get("expected_plan_currency") != plan["currency"])
+        ):
+            return Response({
+                "detail": "Plan quote changed. Refresh billing before purchasing.",
+            }, status=409)
         subscription = project.subscription
         if subscription.provider not in (
             ProjectSubscription.Provider.DIRECT,
@@ -121,8 +295,6 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             and int((subscription.metadata or {}).get("flex_credits", 0)) > 0
         ):
             raise PermissionDenied("Use Flex credits before switching plans.")
-        from django.utils import timezone
-
         if (
             subscription.status == ProjectSubscription.Status.ACTIVE
             and subscription.current_period_end
@@ -144,16 +316,10 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         reference = "whr_" + secrets.token_hex(16)
-        record = BillingRecord.objects.create(
-            subscription=subscription,
-            provider=BillingRecord.Provider.DIRECT,
-            external_id=reference,
-            plan_code=code,
-            amount_minor=plan["amount_minor"],
-            currency=plan["currency"],
-            purchase_terms=snapshot_purchase_terms(plan),
-            status=BillingRecord.Status.PENDING,
-            occurred_at=timezone.now(),
+        identity = checkout_integration_identity()
+        reserve_checkout(
+            project, request.user, reference=reference, plan_code=code, plan=plan,
+            auto_renew=serializer.validated_data["auto_renew"],
         )
         try:
             reply = _paystack(
@@ -179,9 +345,10 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
                 )
             ):
                 raise ValueError("Invalid Paystack checkout URL.")
-        except KeyError, ValueError, TypeError:
-            record.status = BillingRecord.Status.FAILED
-            record.save(update_fields=["status"])
+        except (KeyError, ValueError, TypeError):
+            note_unissued_checkout(reference, identity)
+            # The checkout request may have reached Paystack. Reconcile its
+            # existing reference; never manufacture a provider failure.
             return Response(
                 {"detail": "Payment provider is unavailable. Try again later."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -190,6 +357,98 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             {"authorization_url": url, "reference": reference},
             status=status.HTTP_201_CREATED,
         )
+
+
+    def _notification_checkout(self, request, project, data):
+        if not paid_alert_plan(project.account_id):
+            raise PermissionDenied({"detail": "Notification credits require a paid workspace."})
+        offer = credit_offer()
+        origin = settings.HOOKSTRIDE_FRONTEND_ORIGIN.rstrip("/")
+        if data["auto_renew"]:
+            raise ValidationError({"detail": "Notification packs are one-time purchases."})
+        if not offer or urlsplit(origin).scheme != "https" or not urlsplit(origin).hostname:
+            return Response({"detail": "Notification credit checkout unavailable."}, status=503)
+        if (
+            data.get("expected_quantity") != offer["quantity"]
+            or data.get("expected_amount_minor") != offer["amount_minor"]
+        ):
+            return Response({
+                "detail": "Notification pack quote changed. Refresh billing before checkout.",
+            }, status=409)
+        reference = "whr_alert_" + secrets.token_hex(16)
+        identity = checkout_integration_identity()
+        with transaction.atomic():
+            lock_workspace(project.account_id)
+            require_plan_feature(project, "paid_notification_credits")
+            if not paid_alert_plan(project.account_id):
+                raise PermissionDenied({"detail": "Notification credits require a paid workspace."})
+            subscription = ProjectSubscription.objects.select_for_update().get(project=project)
+            if settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:
+                return Response(
+                    {"detail": "New purchases are temporarily unavailable."}, status=503,
+                )
+            record = BillingRecord.objects.create(
+                subscription=subscription, provider=BillingRecord.Provider.DIRECT,
+                external_id=reference, plan_code=PLAN_CODE,
+                amount_minor=offer["amount_minor"], currency=offer["currency"],
+                status=BillingRecord.Status.UNVERIFIED, occurred_at=timezone.now(),
+            )
+            NotificationCreditPack.objects.create(
+                record=record, quantity=offer["quantity"],
+                provider_key_fingerprint=identity,
+            )
+        try:
+            reply = _paystack("/transaction/initialize", payload={
+                "email": request.user.email, "amount": str(record.amount_minor),
+                "currency": record.currency, "reference": reference,
+                "callback_url": f"{origin}/dashboard/projects/{project.pk}/billing",
+            })
+            url = reply["authorization_url"]
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.hostname or not (
+                parsed.hostname == "paystack.com" or parsed.hostname.endswith(".paystack.com")
+            ) or parsed.username or parsed.password:
+                raise ValueError("Invalid payment destination.")
+        except (KeyError, ValueError, TypeError):
+            # The request may have reached Paystack. Never manufacture a failed
+            # or pending provider status; the existing reconciliation sweep verifies it.
+            note_unissued_checkout(reference, identity)
+            return Response({
+                "detail": "Checkout not confirmed. Check billing history before retrying.",
+            }, status=503)
+        with transaction.atomic():
+            current = BillingRecord.objects.select_for_update().get(pk=record.pk)
+            if current.status not in (
+                BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING,
+            ) or current.provider_status == "success":
+                return Response({
+                    "detail": "Checkout no longer pending. Refresh billing.",
+                }, status=409)
+            NotificationCreditPack.objects.filter(record=current).update(checkout_issued=True)
+        return Response({"authorization_url": url, "reference": reference}, status=201)
+
+
+class FlexBillingCheckoutView(BillingCheckoutView):
+    """Distinct path so older API replicas cannot fall back to a single bundle."""
+
+    require_flex_bundles = True
+
+
+class BillingRenewalView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=None, responses={200: dict})
+    def delete(self, request, project_id):
+        project = _owner(request.user, project_id)
+        cancel_renewal(project)
+        return Response({
+            "auto_renew": False, "renewal_pending": pending_renewal(project.subscription),
+        })
+
+
+class WorkspaceTeamRenewalView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=None, responses={200: dict})
+    def delete(self, request, project_id):
+        project = _owner(request.user, project_id)
+        return Response(cancel_workspace_team_renewal(project.account_id))
 
 
 class BillingVerifyView(ControlPlaneAuthenticatedView):
@@ -211,15 +470,13 @@ class BillingVerifyView(ControlPlaneAuthenticatedView):
             )
         if record.status == BillingRecord.Status.SUCCEEDED:
             return Response({"status": "already"})
-        if record.status in (
-            BillingRecord.Status.FAILED,
-            BillingRecord.Status.ABANDONED,
-            BillingRecord.Status.REFUNDED,
-        ):
+        if record.status in (BillingRecord.Status.REFUNDED, BillingRecord.Status.ABANDONED):
             return Response({"status": record.status})
+        if record.provider_status in ("failed", "abandoned"):
+            return Response({"status": record.provider_status})
         lock = f"hookstride:billing:verify:{record.pk}"
         if not cache.add(lock, 1, timeout=15):
-            return Response({"status": "pending"})
+            return Response({"status": "unverified"})
         try:
             result = _reconcile_verified_payment(reference)
         except ValueError:

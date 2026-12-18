@@ -139,6 +139,10 @@ python3 synthetic.py --api-origin "$STAGING_API_ORIGIN" \
   --destination "$TEST_DESTINATION_UUID"
 ```
 
+Both synthetic and bounded load CLI probes require the Go v2 runtime by default.
+They do not submit to legacy Django intake. The `--require-go` option is retained
+for existing operator commands.
+
 Then run with `--execute --confirm-test-project`. This consumes one staging
 test event allowance. The receiver validates raw-body HMAC, timestamp,
 event-type and event-ID headers, and writes only the random probe ID plus event

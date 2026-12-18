@@ -136,6 +136,31 @@ def columns(connection):
     ).fetchall()
 
 
+# pg_dump can expand a varchar-array-to-text-array cast into per-element casts.
+# Recognize only the two observed built-in alert checks and their exact members.
+# Do not normalize arbitrary expressions, identifiers, types, operators or flags.
+_ALERT_KIND_CHECKS = {
+    ("alerts_projectalertchannel", "alert_channel_kind_valid"): (
+        "email", "webhook", "slack", "discord", "teams", "pagerduty",
+    ),
+    ("alerts_recoveryalertoutbox", "alert_recovery_kind_valid"): (
+        "circuit_opened", "delivery_recovered",
+    ),
+}
+
+
+def canonical_constraint(table, name, definition):
+    values = _ALERT_KIND_CHECKS.get((table, name))
+    if values is not None:
+        literals = ", ".join(f"'{value}'::character varying" for value in values)
+        expanded = ", ".join(f"('{value}'::character varying)::text" for value in values)
+        array_cast = f"CHECK (((kind)::text = ANY ((ARRAY[{literals}])::text[])))"
+        element_cast = f"CHECK (((kind)::text = ANY (ARRAY[{expanded}])))"
+        if definition == element_cast:
+            definition = array_cast
+    return table, name, definition
+
+
 def integrity_definitions(connection):
     # PostgreSQL 18 represents NOT NULL as catalog constraints, unlike 17.
     # Column nullability is already compared in columns(). Reject unvalidated
@@ -164,7 +189,7 @@ def integrity_definitions(connection):
         "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' "
         "AND c.relkind IN ('v','m') ORDER BY 1"
     ).fetchall()
-    return constraints, indexes, views
+    return [canonical_constraint(*row) for row in constraints], indexes, views
 
 
 def signing_keys(connection):

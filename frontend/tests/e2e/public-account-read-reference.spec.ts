@@ -21,7 +21,7 @@ test("production reference documents read-only account destination and delivery 
     const description = card.locator(".endpoint-overview p");
     await expect(description).toBeVisible();
     await expect(description).toContainText(
-      `Control-token alternative: GET /control/v1/projects/{project_id}/${path} (workspace member`,
+      `Control-token alternative: GET /control/v2/projects/{project_id}/${path} (workspace member`,
     );
   }
 });

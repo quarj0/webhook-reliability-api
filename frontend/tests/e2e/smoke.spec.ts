@@ -252,7 +252,7 @@ test("native documentation pages are available without a session", async ({
   ).toBeVisible();
   await expect(
     page.locator(
-      '#reference [data-endpoint-card][data-search*="/control/v1/auth/email/start/"]',
+      '#reference [data-endpoint-card][data-search*="/control/v2/auth/email/start/"]',
     ),
   ).toHaveCount(1);
   await expect(page.locator("#guide-receive-django-view")).toContainText(
@@ -355,7 +355,7 @@ test("full API reference includes both credential families", async ({
     page.getByText("/api/v1/events/", { exact: true }).first(),
   ).toBeVisible();
   await expect(
-    page.getByText("/control/v1/auth/email/start/", { exact: true }),
+    page.getByText("/control/v2/auth/email/start/", { exact: true }),
   ).toBeVisible();
 });
 
