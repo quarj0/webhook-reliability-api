@@ -551,3 +551,46 @@ test('tablet toolbar separates the project and Test badge while shortcuts stay u
   await expect(page.getByRole('heading', { name: 'Personal Account, Email & Deletion', exact: true })).toBeVisible();
   await assertResponsiveGeometry(page);
 });
+
+test('Testing catalog includes every planned native provider without live requests', async ({page}) => {
+  const providers = [
+    'Stripe', 'Paystack', 'PayPal', 'Paddle', 'Flutterwave', 'Adyen',
+    'Shopify', 'WooCommerce', 'BigCommerce', 'Medusa',
+    'GitHub', 'GitLab', 'Linear', 'Vercel', 'Sentry', 'GitBucket',
+    'Twilio', 'Slack', 'Resend', 'Postmark',
+    'HubSpot', 'Salesforce', 'Intercom', 'Clerk', 'Auth0', 'Custom HMAC',
+  ];
+  const groups = ['Payments', 'E-commerce', 'DevOps', 'Messaging', 'CRM', 'Auth', 'Custom'];
+  const requests: string[] = [];
+  await page.route('**/api/**', async route => { requests.push(route.request().url()); await route.abort(); });
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/dashboard');
+  await navigate(page, 'Inbound Sources');
+  await page.getByRole('button',{name:'New Source', exact:true}).click();
+  const sourceProvider = page.getByLabel('Provider / Verification Scheme');
+  expect(await sourceProvider.locator('option').evaluateAll(options =>
+    options.map(option => (option as HTMLOptionElement).value))).toEqual(providers);
+  expect(await sourceProvider.locator('optgroup').evaluateAll(options =>
+    options.map(option => (option as HTMLOptGroupElement).label))).toEqual(groups);
+  await sourceProvider.selectOption('Flutterwave');
+  await page.getByLabel('Source Display Name').fill('Flutterwave sandbox source');
+  await page.getByRole('button',{name:'Provision Source URL'}).click();
+  await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
+  await expect(page.getByText('Simulated verification',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Add 104 Sample Sources'}).click();
+  for (const provider of providers) {
+    await expect(page.getByRole('button',{name:new RegExp('^' + provider + ' \\([0-9]+\\)$')})).toHaveCount(1);
+  }
+  await page.getByRole('button',{name:'Remove Sample Sources'}).click();
+  await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
+
+  await navigate(page, 'Test Webhook Studio');
+  const studioProvider = page.getByLabel('Originating Source');
+  expect(await studioProvider.locator('option').evaluateAll(options =>
+    options.map(option => (option as HTMLOptionElement).value))).toEqual([...providers, 'Internal']);
+  await studioProvider.selectOption('Auth0');
+  await expect(studioProvider).toHaveValue('Auth0');
+  await page.getByRole('button',{name:'Dispatch Signed Test Event'}).click();
+  await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toBeVisible();
+  expect(requests).toEqual([]);
+});

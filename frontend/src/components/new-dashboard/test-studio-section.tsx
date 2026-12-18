@@ -3,11 +3,12 @@
 'use client';
 
 import { Send } from 'lucide-react';
+import { PREVIEW_PROVIDER_GROUPS } from './preview-providers';
 export function TestStudioSection({
   handleDispatchTestWebhook, endpoints, testDestId, setTestDestId,
   canDestination, setShowAddDestModal, testSource, setTestSource, testEventType,
   setTestEventType, testSimulateStatus, setTestSimulateStatus, testPayloadJson,
-  setTestPayloadJson,
+  setTestPayloadJson, isSandboxEnv,
 }) {
   return (
           <form
@@ -49,14 +50,25 @@ export function TestStudioSection({
               <div>
                 <label className="text-zinc-400 block mb-1">Originating Source</label>
                 <select
+                  aria-label="Originating Source"
                   value={testSource}
                   onChange={(e) => setTestSource(e.target.value)}
                   className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
                 >
-                  <option value="Stripe">Stripe</option>
-                  <option value="Paystack">Paystack</option>
-                  <option value="GitHub">GitHub</option>
-                  <option value="Resend">Resend</option>
+                  {isSandboxEnv ? PREVIEW_PROVIDER_GROUPS.map(({ label, providers }) => (
+                    <optgroup key={label} label={label}>
+                      {providers.map((provider) => (
+                        <option key={provider} value={provider}>{provider}</option>
+                      ))}
+                    </optgroup>
+                  )) : (
+                    <>
+                      <option value="Stripe">Stripe</option>
+                      <option value="Paystack">Paystack</option>
+                      <option value="GitHub">GitHub</option>
+                      <option value="Resend">Resend</option>
+                    </>
+                  )}
                   <option value="Internal">Internal Outbound API</option>
                 </select>
               </div>
@@ -99,7 +111,7 @@ export function TestStudioSection({
                   JSON Event Payload
                 </span>
                 <span className="font-mono text-[11px] text-emerald-400">
-                  Auto-signed with HMAC-SHA256
+                  {isSandboxEnv ? 'Simulated signature' : 'Auto-signed with HMAC-SHA256'}
                 </span>
               </div>
               <textarea

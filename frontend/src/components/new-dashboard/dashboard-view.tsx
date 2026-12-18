@@ -633,6 +633,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
                 {!showNoProjectEmptyState && activeNav === "test-studio" && (
                   <TestStudioSection
+                    isSandboxEnv={isSandboxEnv}
                     handleDispatchTestWebhook={handleDispatchTestWebhook}
                     endpoints={endpoints}
                     testDestId={testDestId}

@@ -3,6 +3,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { PREVIEW_PROVIDERS, previewVerification } from './preview-providers';
 
 export function useResourceActions({
   live, liveResources, activeProjectId, activeScopeRef, scope, liveRequest,
@@ -13,16 +14,8 @@ export function useResourceActions({
 }) {
   const handleCreateSource = (e) => {
     e.preventDefault();
-    if (live) return;
-    if (!newSourceName.trim()) return;
-    const verifications = {
-      Stripe: "Stripe-Signature (Raw HMAC-SHA256)",
-      Paystack: "x-paystack-signature (HMAC-SHA512)",
-      GitHub: "X-Hub-Signature-256",
-      Shopify: "X-Shopify-Hmac-Sha256",
-      Resend: "svix-signature (HMAC-SHA256)",
-      "Custom HMAC": "X-HookStride-Signature (HMAC-SHA256)",
-    };
+    if (live || !isSandboxEnv) return;
+    if (!newSourceName.trim() || !PREVIEW_PROVIDERS.includes(newSourceProvider)) return;
     const slug = newSourceName
       .trim()
       .toLowerCase()
@@ -33,7 +26,7 @@ export function useResourceActions({
       name: newSourceName.trim(),
       provider: newSourceProvider,
       ingestUrl: `https://in.hookstride.example/src/${id}`,
-      verification: verifications[newSourceProvider] || "HMAC-SHA256",
+      verification: previewVerification(newSourceProvider),
       deduplication: true,
       accepted24h: 0,
       connectedDestinations: 0,
@@ -203,14 +196,7 @@ export function useResourceActions({
       );
       return;
     }
-    const providers = [
-      { provider: "Stripe", ver: "Stripe-Signature (Raw HMAC-SHA256)" },
-      { provider: "Shopify", ver: "X-Shopify-Hmac-Sha256" },
-      { provider: "GitHub", ver: "X-Hub-Signature-256" },
-      { provider: "Paystack", ver: "x-paystack-signature (HMAC-SHA512)" },
-      { provider: "Resend", ver: "svix-signature (HMAC-SHA256)" },
-      { provider: "Custom HMAC", ver: "X-HookStride-Signature (HMAC-SHA256)" },
-    ];
+    const providers = PREVIEW_PROVIDERS;
     const tenants = [
       "EU Merchant",
       "NG Checkout",
@@ -222,16 +208,16 @@ export function useResourceActions({
       "Partner Portal",
     ];
     const generated = Array.from({ length: 104 }, (_, idx) => {
-      const p = providers[idx % providers.length];
+      const provider = providers[idx % providers.length];
       const t = tenants[idx % tenants.length];
       const num = String(idx + 5).padStart(3, "0");
       const id = `src_demo_${crypto.randomUUID()}`;
       return {
         id,
-        name: `${p.provider} — ${t} #${num}`,
-        provider: p.provider,
+        name: `${provider} — ${t} #${num}`,
+        provider,
         ingestUrl: `https://in.hookstride.example/src/${id}`,
-        verification: p.ver,
+        verification: previewVerification(provider),
         deduplication: true,
         accepted24h: Math.floor(400 + Math.random() * 28000),
         connectedDestinations: 0,
