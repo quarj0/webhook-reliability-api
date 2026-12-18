@@ -2,7 +2,8 @@
 // @ts-nocheck
 "use client";
 
-import { CheckCircle2, FolderKanban, LogOut, Menu, Plus, Search, Send, UserCog, X } from "lucide-react";
+import { CheckCircle2, FolderKanban, LogOut, Menu, Plus, Search, Send, X } from "lucide-react";
+import { LogoutButton } from "../logout-button";
 import { INITIAL_USER_ACCOUNT } from "./dashboard-preview-data";
 import { pageTitles } from "./dashboard-navigation";
 import { DashboardSidebar } from "./dashboard-sidebar";
@@ -437,16 +438,11 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
               <span className="hs-toolbar-send-label">Send Test Event</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveNav("account")}
-              className="hs-toolbar-control rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 cursor-pointer"
-              aria-label="Account Settings"
-              title="Account Settings"
-            >
-              <UserCog className="w-4 h-4 text-indigo-400" aria-hidden="true" />
-              <span className="hs-toolbar-wide-label hs-toolbar-account">{userAccount.email}</span>
-            </button>
+            <LogoutButton
+              authenticated={authenticated}
+              iconOnly
+              className="hs-toolbar-control rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-zinc-300 cursor-pointer disabled:opacity-60"
+            />
           </div>
         </header>
 

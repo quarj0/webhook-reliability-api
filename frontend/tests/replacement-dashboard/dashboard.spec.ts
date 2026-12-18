@@ -591,9 +591,28 @@ test('tablet toolbar separates the project and Test badge while shortcuts stay u
   await expect(page.getByRole('heading', { name: 'Delivery Inspector', exact: true })).toBeVisible();
   await toolbar.getByRole('button', { name: 'Send Test Event' }).press('Enter');
   await expect(page.getByRole('heading', { name: 'Interactive Test Webhook Studio', exact: true })).toBeVisible();
-  await toolbar.getByRole('button', { name: 'Account Settings' }).press('Enter');
+  await navigate(page, 'Account Settings', true);
   await expect(page.getByRole('heading', { name: 'Personal Account, Email & Deletion', exact: true })).toBeVisible();
   await assertResponsiveGeometry(page);
+});
+
+test('the sign-out icon replaces the email and exits preview without a logout request', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const signOuts: string[] = [];
+  await page.route('**/api/auth/logout', route => {
+    signOuts.push(route.request().method());
+    return route.abort();
+  });
+  await page.goto('/dashboard');
+  const toolbar = page.locator('.hs-dashboard-toolbar');
+  await expect(toolbar).not.toContainText('@');
+  await expect(toolbar.getByRole('button', { name: 'Account Settings' })).toHaveCount(0);
+  const signOut = toolbar.getByRole('button', { name: 'Sign out' });
+  await expect(signOut).toHaveText('');
+  await assertResponsiveGeometry(page);
+  await signOut.press('Enter');
+  await expect(page).toHaveURL(/\/login$/);
+  expect(signOuts).toEqual([]);
 });
 
 test('Testing catalog includes every planned native provider without live requests', async ({page}) => {

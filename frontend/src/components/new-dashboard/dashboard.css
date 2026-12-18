@@ -87,13 +87,12 @@
 }
 .hs-toolbar-actions { justify-content: flex-end; }
 .hs-toolbar-heading { flex: 1 1 auto; min-width: 0; }
-.hs-toolbar-project, .hs-toolbar-account {
+.hs-toolbar-project {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .hs-toolbar-project { display: block; font-size: .6875rem; line-height: 1rem; }
-.hs-toolbar-account { max-width: 7.5rem; }
 .hs-toolbar-control {
   display: inline-flex;
   align-items: center;
