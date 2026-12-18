@@ -68,3 +68,19 @@ Testing retention remains 24 hours; Go live recovery is production-only.
 - Verify CI, CodeQL, review and dev delivery with real failure/recovery sequences
   before production promotion. Do not report configurable policies as available
   while only the Django foundation is in place.
+
+## Commissioned worker authority gate
+
+The deployed fleet bootstrap grants only `UPDATE(status)` on events,
+no outbox INSERT, no destination configuration UPDATE and no attempt-history
+SELECT. The current application-managed replay transaction uses all of these
+restricted operations. Passing tests with the disposable database owner does
+not prove compatibility with that worker login. Do not relax those grants
+or the existing commissioning guard. Before enabling configurable caps or
+sweeps (or promoting this change to the real fleet), implement a bounded
+recovery reservation operation that independently derives the canonical
+project and destination from a valid lease, verifies session login and pinned
+authority epoch, verifies the persisted receiver result and current policy,
+and atomically writes only recovery state and the original event's outbox.
+Test it under the actual restricted login, including revoked authority,
+foreign scopes, duplicate reservations and an expired lease.
