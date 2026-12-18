@@ -2,11 +2,11 @@ name: Independent reliability monitor checks
 
 on:
   push:
-    branches: ['**']
+    branches: ["**"]
     paths:
-      - 'ops/reliability/cloudflare/**'
-      - 'ops/operator/**'
-      - '.github/workflows/reliability-monitor-ci.yml'
+      - "ops/reliability/cloudflare/**"
+      - "ops/operator/**"
+      - ".github/workflows/reliability-monitor-ci.yml"
 
 permissions:
   contents: read
@@ -24,14 +24,14 @@ jobs:
       run:
         working-directory: ops/reliability/cloudflare
     env:
-      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: "24"
           cache: npm
           cache-dependency-path: ops/reliability/cloudflare/package-lock.json
       - name: Configure temporary Wrangler paths
@@ -49,6 +49,16 @@ jobs:
         run: npx wrangler deploy --config wrangler.capacity.jsonc --dry-run --outdir="${RUNNER_TEMP}/hookstride-capacity-bundle"
       - name: Bundle the isolated alert canary without publishing
         run: npx wrangler deploy --config wrangler.canary.jsonc --dry-run --outdir="${RUNNER_TEMP}/hookstride-canary-bundle"
+      - name: Setup pnpm for operator web build
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.7
+      - name: Build operator dashboard static export
+        working-directory: ops/operator/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm build
       - name: Check and bundle the operator dashboard without publishing
         run: |
           node --test ../../operator/worker.test.mjs
