@@ -3,6 +3,7 @@
 'use client';
 
 import { ShieldAlert, X } from 'lucide-react';
+import { CompactSelect } from './compact-select';
 import { EventInspectorDrawer } from './event-inspector-drawer';
 import { ResourceEditDialog } from './resource-edit-dialog';
 import { PREVIEW_PROVIDER_GROUPS, previewVerification } from './preview-providers';
@@ -133,6 +134,9 @@ export function DashboardOverlays({
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateSource}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create Inbound Webhook Source"
             className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -152,22 +156,15 @@ export function DashboardOverlays({
                 <label className="text-zinc-400 block mb-1">
                   Provider / Verification Scheme
                 </label>
-                <select
-                  aria-label="Provider / Verification Scheme"
+                <CompactSelect
+                  label="Provider / Verification Scheme"
                   value={newSourceProvider}
-                  onChange={(e) => setNewSourceProvider(e.target.value)}
-                  className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
-                >
-                  {PREVIEW_PROVIDER_GROUPS.map(({ label, providers }) => (
-                    <optgroup key={label} label={label}>
-                      {providers.map((provider) => (
-                        <option key={provider} value={provider}>
-                          {provider} ({previewVerification(provider)})
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
+                  onChange={setNewSourceProvider}
+                  groups={PREVIEW_PROVIDER_GROUPS.map(({ label, providers }) => ({
+                    label,
+                    options: providers.map(provider => ({ value: provider, label: `${provider} (${previewVerification(provider)})` })),
+                  }))}
+                />
               </div>
               <div>
                 <label className="text-zinc-400 block mb-1">

@@ -199,8 +199,10 @@ test('connection create edit and delete update scoped routing inventory', async 
   await navigate(page,'Inbound Sources');
   await page.getByRole('button',{name:'Add Connection'}).click();
   const dialog=page.getByRole('dialog',{name:'Create Connection'});
-  await dialog.getByLabel('Source',{exact:true}).selectOption('src_github_deploy');
-  await dialog.getByLabel('Destination',{exact:true}).selectOption('ep_02');
+  await dialog.getByRole('button',{name:'Source',exact:true}).click();
+  await dialog.getByRole('option',{name:'GitHub Release Events',exact:true}).click();
+  await dialog.getByRole('button',{name:'Destination',exact:true}).click();
+  await dialog.getByRole('option',{name:'Ledger & Payout Worker',exact:true}).click();
   await dialog.getByLabel('Event Filter').fill('push');
   await dialog.getByRole('button',{name:'Save Connection'}).click();
   const row=page.getByRole('row').filter({hasText:'GitHub Release Events'}).filter({hasText:'Ledger & Payout Worker'});
@@ -295,7 +297,8 @@ test('automatic recovery processes failed test delivery only after endpoint reco
   await page.setViewportSize({width:1366,height:768});
   await page.goto('/dashboard');
   await navigate(page,'Test Webhook Studio');
-  await page.getByLabel('Target Destination').selectOption('ep_01');
+  await page.getByRole('button',{name:'Target Destination',exact:true}).click();
+  await page.getByRole('option',{name:INITIAL_ENDPOINTS.find(endpoint => endpoint.id === 'ep_01')!.name,exact:true}).click();
   await page.getByLabel('Event Type',{exact:true}).fill('acceptance.recovery');
   await page.getByLabel('Simulated Receiver Response').selectOption('503');
   await page.getByRole('button',{name:'Dispatch Signed Test Event'}).click();
@@ -611,12 +614,13 @@ test('Testing catalog includes every planned native provider without live reques
   await page.goto('/dashboard');
   await navigate(page, 'Inbound Sources');
   await page.getByRole('button',{name:'New Source', exact:true}).click();
-  const sourceProvider = page.getByLabel('Provider / Verification Scheme');
-  expect(await sourceProvider.locator('option').evaluateAll(options =>
-    options.map(option => (option as HTMLOptionElement).value))).toEqual(providers);
-  expect(await sourceProvider.locator('optgroup').evaluateAll(options =>
-    options.map(option => (option as HTMLOptGroupElement).label))).toEqual(groups);
-  await sourceProvider.selectOption('Flutterwave');
+  await page.getByRole('button',{name:'Provider / Verification Scheme'}).click();
+  const sourceProviders = page.getByRole('listbox',{name:'Provider / Verification Scheme'});
+  expect(await sourceProviders.getByRole('option').evaluateAll(options =>
+    options.map(option => (option as HTMLButtonElement).value))).toEqual(providers);
+  expect(await sourceProviders.getByRole('group').evaluateAll(items =>
+    items.map(item => item.getAttribute('aria-label')))).toEqual(groups);
+  await sourceProviders.getByRole('option',{name:/^Flutterwave /}).click();
   await page.getByLabel('Source Display Name').fill('Flutterwave sandbox source');
   await page.getByRole('button',{name:'Provision Source URL'}).click();
   await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
@@ -629,15 +633,87 @@ test('Testing catalog includes every planned native provider without live reques
   await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
 
   await navigate(page, 'Test Webhook Studio');
-  const studioProvider = page.getByLabel('Originating Source');
-  expect(await studioProvider.locator('option').evaluateAll(options =>
-    options.map(option => (option as HTMLOptionElement).value))).toEqual([...providers, 'Internal']);
-  await studioProvider.selectOption('Auth0');
-  await expect(studioProvider).toHaveValue('Auth0');
+  const studioProvider = page.getByRole('button',{name:'Originating Source'});
+  await studioProvider.click();
+  const studioProviders = page.getByRole('listbox',{name:'Originating Source'});
+  expect(await studioProviders.getByRole('option').evaluateAll(options =>
+    options.map(option => (option as HTMLButtonElement).value))).toEqual([...providers, 'Internal']);
+  await studioProviders.getByRole('option',{name:'Auth0',exact:true}).click();
+  await expect(studioProvider).toHaveText('Auth0');
   await page.getByRole('button',{name:'Dispatch Signed Test Event'}).click();
   await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toBeVisible();
   expect(requests).toEqual([]);
 });
+
+for (const viewport of [{width:1366,height:647},{width:390,height:680},{width:320,height:480}]) {
+  test(`long selectors scroll inside the screen or dialog at ${viewport.width}×${viewport.height}`, async ({page}) => {
+    await page.setViewportSize(viewport);
+    await page.goto('/dashboard');
+    const compactMenu = async (label: string) => {
+      const list = page.getByRole('listbox',{name:label,exact:true});
+      await expect(list).toBeVisible();
+      const metrics = await list.evaluate(menu => {
+        const rect = menu.getBoundingClientRect();
+        const dialog = menu.closest('[role="dialog"]')?.getBoundingClientRect();
+        return {
+          height:rect.height, scrollHeight:menu.scrollHeight,
+          fits:rect.left>=0 && rect.right<=innerWidth && rect.top>=Math.max(0,dialog?.top??0) && rect.bottom<=Math.min(innerHeight,dialog?.bottom??innerHeight),
+        };
+      });
+      expect(metrics.fits).toBe(true);
+      expect(metrics.height).toBeLessThanOrEqual(192);
+      expect(metrics.height).toBeGreaterThan(40);
+      expect(metrics.scrollHeight).toBeGreaterThan(metrics.height);
+      return list;
+    };
+    await navigate(page,'Test Webhook Studio',viewport.width<1024);
+    const studio=page.getByRole('button',{name:'Originating Source',exact:true});
+    await studio.press('ArrowDown');
+    await compactMenu('Originating Source');
+    await page.keyboard.press('End');
+    await expect(page.getByRole('option',{name:'Internal Outbound API'})).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(studio).toHaveText('Internal Outbound API');
+
+    await navigate(page,'Inbound Sources',viewport.width<1024);
+    await page.getByRole('button',{name:'New Source',exact:true}).click();
+    const provider=page.getByRole('button',{name:'Provider / Verification Scheme'});
+    await provider.click();
+    await compactMenu('Provider / Verification Scheme');
+    await page.keyboard.press('Escape');
+    await expect(provider).toBeFocused();
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    await provider.press('ArrowDown');
+    await page.keyboard.type('clerk');
+    await expect(page.getByRole('option',{name:/^Clerk /})).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(provider).toHaveText(/^Clerk /);
+    await provider.press('ArrowDown');
+    await page.keyboard.press('Tab');
+    await expect(page.getByLabel('Source Display Name')).toBeFocused();
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();
+
+    await page.getByRole('button',{name:'Add 104 Sample Sources'}).click();
+    await page.getByRole('button',{name:'Add Connection'}).click();
+    const dialog=page.getByRole('dialog',{name:'Create Connection'});
+    const source=dialog.getByRole('button',{name:'Source',exact:true});
+    await source.click();
+    const list=await compactMenu('Source');
+    expect(await list.getByRole('option').count()).toBeGreaterThanOrEqual(100);
+    const dialogScroll=await dialog.evaluate(element => element.scrollTop);
+    await list.hover();
+    await page.mouse.wheel(0,450);
+    await expect.poll(() => list.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    expect(await dialog.evaluate(element => element.scrollTop)).toEqual(dialogScroll);
+    const last=list.getByRole('option').last();
+    const lastName=await last.innerText();
+    await page.keyboard.press('End');
+    await expect(last).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(source).toHaveText(lastName);
+  });
+}
 
 for (const width of [320, 1366]) {
   test(`workspace invitation controls have visible spacing at ${width}px`, async ({page}) => {
