@@ -9,10 +9,12 @@ import { INITIAL_USER_ACCOUNT, INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDP
   INITIAL_TEAM, INITIAL_BILLING_RECORDS,
 } from './dashboard-preview-data';
 import { usePersistentState, useScopedList, useScopedValue } from './use-preview-state';
+import { useLiveAccount, sessionDisplay } from './use-live-account';
 
 export function useDashboardState({ activeEnvironment, authenticated, live, activeNav }) {
   const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
   const liveInventory = useLiveInventory(authenticated);
+  const liveAccount = useLiveAccount(authenticated && activeNav === 'account');
   const [projectSaving, setProjectSaving] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [probingRoute, setProbingRoute] = useState(false);
@@ -45,7 +47,11 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   const userAccount = authenticated
     ? {
         ...liveInventory.account,
-        activeSessions: [],
+        ...(liveAccount.user ? {
+          id: liveAccount.user.id, email: liveAccount.user.email,
+          fullName: [liveAccount.user.first_name, liveAccount.user.last_name].filter(Boolean).join(' ') || liveAccount.user.email,
+        } : {}),
+        activeSessions: (liveAccount.sessions ?? []).map(sessionDisplay),
         pendingEmail: "",
         authProvider: "—",
         createdAt: "—",
@@ -525,6 +531,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
 
   return {
     liveInventory,
+    liveAccount,
     projectSaving,
     setProjectSaving,
     mobileNavOpen,

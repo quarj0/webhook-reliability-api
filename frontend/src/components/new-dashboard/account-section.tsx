@@ -10,8 +10,11 @@ export function AccountSection({
   userAccount, handleRequestEmailChange, newEmailInput, setNewEmailInput,
   previewEmailChallenge, handleVerifyNewEmail, setUserAccount, setPreviewEmailChallenge,
   setEmailVerifyCode, emailVerifyCode, handleRevokeSession,
-  setDeleteAccountConfirmText, setShowDeleteAccountModal,
+  setDeleteAccountConfirmText, setShowDeleteAccountModal, accountBusy, liveAccount,
 }) {
+  const profileDisabled = authenticated && (!liveAccount.capabilities.profile || liveAccount.loading || !!accountBusy);
+  const deletionDisabled = authenticated && (!liveAccount.capabilities.deletion || !liveAccount.user?.email || liveAccount.loading || !!accountBusy);
+  const sessionCount = authenticated ? (liveAccount.sessions === null ? '—' : userAccount.activeSessions.length + (liveAccount.nextPage ? '+' : '')) : userAccount.activeSessions.length;
   return (
     <div className="space-y-6">
               {/* Top Row: Personal Identity & Change Email */}
@@ -39,13 +42,13 @@ export function AccountSection({
                         required
                         aria-label="Full Name"
                         value={profileNameInput}
-                        disabled={authenticated}
+                        disabled={profileDisabled}
                         onChange={(e) => setProfileNameInput(e.target.value)}
                         className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100 focus:outline-none focus:border-indigo-500/60"
                       />
                       <button
                         type="submit"
-                        disabled={authenticated}
+                        disabled={profileDisabled}
                         className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer disabled:opacity-50"
                       >
                         Save
@@ -167,15 +170,18 @@ export function AccountSection({
                     <ShieldCheck className="w-4 h-4 text-emerald-400" />
                     <div>
                       <h3 className="text-sm font-semibold text-zinc-100">
-                        Active Login Sessions ({authenticated?'—':userAccount.activeSessions.length})
+                        Active Login Sessions ({sessionCount})
                       </h3>
                       <p className="text-xs text-zinc-400 mt-0.5">
-                        Devices and CLI sessions currently authenticated with your account
+                        {authenticated ? 'Active browser login sessions for your account' : 'Devices and CLI sessions currently authenticated with your account'}
                       </p>
                     </div>
                   </div>
                 </div>
                 <div className="divide-y divide-zinc-800/70 text-xs">
+                  {authenticated && liveAccount.loading && <p role="status" className="p-4 text-zinc-400">Loading account sessions…</p>}
+                  {authenticated && !liveAccount.loading && liveAccount.sessions === null && <p role="status" className="p-4 text-zinc-400">{liveAccount.error || "Login sessions unavailable."} <button type="button" className="underline" onClick={liveAccount.refresh}>Retry</button></p>}
+                  {authenticated && !liveAccount.loading && liveAccount.sessions?.length === 0 && <p className="p-4 text-zinc-400">No active login sessions.</p>}
                   {userAccount.activeSessions.map((sess) => (
                     <div
                       key={sess.id}
@@ -193,6 +199,7 @@ export function AccountSection({
                       {!sess.current && (
                         <button
                           type="button"
+                          disabled={authenticated && (!!accountBusy || liveAccount.loading)}
                           onClick={() => handleRevokeSession(sess.id)}
                           className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 cursor-pointer"
                         >
@@ -201,6 +208,7 @@ export function AccountSection({
                       )}
                     </div>
                   ))}
+                  {authenticated && liveAccount.nextPage && <div className="p-4"><button type="button" disabled={liveAccount.loading || !!accountBusy} onClick={liveAccount.loadMore} className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-200 disabled:opacity-50">Load more</button></div>}
                 </div>
               </div>
 
@@ -219,7 +227,7 @@ export function AccountSection({
                 </div>
                 <button
                   type="button"
-                  disabled={authenticated}
+                  disabled={deletionDisabled}
                   onClick={() => {
                     setDeleteAccountConfirmText('');
                     setShowDeleteAccountModal(true);

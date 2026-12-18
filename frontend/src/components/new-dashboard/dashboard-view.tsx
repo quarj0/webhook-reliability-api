@@ -44,6 +44,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     handleVerifyNewEmail,
     handleRevokeSession,
     handleConfirmDeleteAccount,
+    accountBusy,
+    liveAccount,
     handleDispatchTestWebhook,
     handleReplayEvent,
     handleBulkReplay,
@@ -466,7 +468,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         {/* MAIN VIEWPORT                                                       */}
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
-          {live &&
+          {live && activeNav !== 'account' &&
             (liveInventory.status !== "ready" ? (
               <div
                 role="status"
@@ -487,7 +489,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
               </div>
             ) : null)}
-          {(!live || liveInventory.status === "ready") && (
+          {(!live || activeNav === 'account' || liveInventory.status === "ready") && (
             <>
               {storageError && (
                 <p
@@ -551,6 +553,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     "logs",
                     "dlq",
                     "portal",
+                    "account",
                   ].includes(activeNav)
                 }
               >
@@ -863,6 +866,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {activeNav === "account" && (
                   <AccountSection
                     handleSaveProfileName={handleSaveProfileName}
+                    accountBusy={accountBusy}
+                    liveAccount={liveAccount}
                     authenticated={authenticated}
                     profileNameInput={profileNameInput}
                     setProfileNameInput={setProfileNameInput}
@@ -937,6 +942,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         setNewProjectName={setNewProjectName}
         showDeleteAccountModal={showDeleteAccountModal}
         handleConfirmDeleteAccount={handleConfirmDeleteAccount}
+        accountBusy={accountBusy}
+        authenticated={authenticated}
         setShowDeleteAccountModal={setShowDeleteAccountModal}
         deleteAccountConfirmText={deleteAccountConfirmText}
         setDeleteAccountConfirmText={setDeleteAccountConfirmText}
