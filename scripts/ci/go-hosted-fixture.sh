@@ -14,7 +14,8 @@ case "$mode" in
        ( "$GITHUB_REF" == refs/heads/perf/delivery-latency && "$GITHUB_EVENT_NAME" == push ) ]] ;;
   go-ci-reliability|go-ci-open-loop)
     [[ "$GITHUB_REF" == refs/heads/backend-dev ||
-       "$GITHUB_REF" == refs/heads/release/backend-dev-reconciliation ]]
+       "$GITHUB_REF" == refs/heads/release/backend-dev-reconciliation ||
+       "$GITHUB_REF" == refs/heads/integration/auto-replay-* ]]
     [[ "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == workflow_dispatch ]] ;;
   *) exit 2 ;;
 esac
@@ -97,6 +98,12 @@ case "$mode" in
         -test.count=1 -test.run '^TestSyntheticSoakCommandSmoke$' -test.timeout=60s -test.v
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
         "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run 'Test(EventListScopesFiltersAndPaginatesDeliveryHistory|SingleSubmissionReturnsRetainedEventAndKeepsCompactReceipt|LegacyAcceptanceReceiptPreventsNewDelivery|WorkspaceIntakeGrant|DeadLetters|BulkReplay|DestinationCircuit|InboundConditions|InboundConcurrentDelivery|InboundTransform|MultiTenantReconciliationAfterProcessKill|DeliveryClaimAuthorityFencesLegacyWorkerBeforeV2|DeliveryLeaseRecoveryAfterUnrecordedSuccess|DeliveryWorkerPollsExpiredLeaseWithoutWakeup|DeliveryProxyOutageLeavesRetryBudgetIntact|DeliveryWakeupAfterCommit|ProjectAdmission|SharedProjectRate|ProjectTokenBucket|FairWriter|DestinationPermit|DeliveryTransportColdWarm|DeliveryHTTPTrace|DestinationAdaptivePermit|DeliveryExtendedOutage|DestinationRecoveryHealth|RecoveryNotice)' -test.timeout=3m -test.v
+      # Do not let database-backed Auto-Replay tests silently skip in the
+      # race-only invocation. Require a positive PostgreSQL test receipt.
+      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run '^TestAutoReplayAfterReceiverRecovery$' \
+        -test.timeout=3m -test.v | tee "$base/auto-replay.log"
+      grep -F -- '--- PASS: TestAutoReplayAfterReceiverRecovery' "$base/auto-replay.log"
       # Open-loop capacity runs on a separate disposable fixture in Go reliability CI.
       if [[ "$GITHUB_REF" == refs/heads/feature/go-extended-outage-recovery ]]; then
         docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \

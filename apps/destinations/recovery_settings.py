@@ -5,12 +5,16 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.billing.plan_policy import (
+    AUTO_REPLAY_WINDOW_HOURS,
+    TESTING_AUTO_REPLAY_WINDOW_HOURS,
+)
 from apps.billing.workspace_entitlements import effective_resource_plan, lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.destinations.auto_replay import AUTO_REPLAY_PLANS, eligible_for_auto_replay
-from apps.webhooks.models import Endpoint
+from apps.webhooks.models import Endpoint, Project
 
 
 class RecoveryPreference(serializers.Serializer):
@@ -25,7 +29,11 @@ def snapshot(project):
         "included": included,
         "available": available,
         "default_enabled": included,
-        "window_hours": 24,
+        "window_hours": (
+            AUTO_REPLAY_WINDOW_HOURS
+            if project.environment == Project.Environment.PRODUCTION
+            else TESTING_AUTO_REPLAY_WINDOW_HOURS
+        ),
         "max_replays_per_event": 1,
         "trigger": "successful_delivery",
         "eligible_failure": "receiver_http_5xx",
