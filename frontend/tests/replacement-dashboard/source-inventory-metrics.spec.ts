@@ -55,7 +55,7 @@ test('live inbound source rows use measured volume and authoritative destination
   });
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/^Inbound Sources/}).click();
-  const rows=page.locator('main tbody tr');
+  const rows=page.getByRole('table').filter({has:page.getByRole('columnheader',{name:'Source & Provider',exact:true})}).locator('tbody tr');
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('Measured intake');
   await expect(rows.nth(0)).toContainText('4 destinations');
