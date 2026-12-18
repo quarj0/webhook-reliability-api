@@ -1,3 +1,4 @@
+import { sourceMetric } from "@/lib/source-inventory-metrics";
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
@@ -388,7 +389,9 @@ function sourceMetadata(source: Row, path: unknown) {
     ? origin + "/ingest/v2/" + source.id + "/" : null;
   return {id:source.id,name:source.name,provider:source.provider,routing:source.routing,is_active:source.is_active,
     advanced_conditions:source.advanced_conditions === true,reference_path:source.reference_path,created_at:source.created_at,
-    runtime:source.runtime,ingest_url:ingestUrl};
+    runtime:source.runtime,ingest_url:ingestUrl,
+    accepted_24h:sourceMetric(source.accepted_24h),
+    connected_destinations:sourceMetric(source.connected_destinations)};
 }
 function validRoute(v: unknown): v is Row {
   return record(v) && [v.id,v.source,v.endpoint].every(id=>typeof id === "string" && uuid.test(id)) &&

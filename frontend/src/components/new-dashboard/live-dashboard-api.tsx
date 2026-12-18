@@ -7,6 +7,7 @@ import { ApiKeysSection } from "./api-keys-section";
 import { LiveDestinations } from "./live-destinations";
 import { LiveIngress } from "./live-ingress";
 import { LiveInspector } from "./live-inspector";
+import { displaySourceMetric } from "@/lib/source-inventory-metrics";
 
 const root = "/api/dashboard/live";
 const blankAccount = Object.freeze({ fullName: "Account", email: "", id: "" });
@@ -609,7 +610,8 @@ export function useLiveResources(enabled, projectId) {
         status: src.is_active ? "Active" : "Paused",
         verification: "—",
         deduplication: null,
-        accepted24h: "—",
+        accepted24h: displaySourceMetric(src.accepted_24h),
+        connectedDestinations: displaySourceMetric(src.connected_destinations),
         routing: src.routing,
       }));
       const rows = (Array.isArray(d?.results) ? d.results : []).map((ep) => ({
