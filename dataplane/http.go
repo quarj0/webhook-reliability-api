@@ -31,6 +31,7 @@ type api struct {
 	reads                ingressStore
 	metrics              deliveryMetricsStore
 	destinationHealthReader destinationHealthStore
+	throughputReader throughputReader
 	recoveryNoticeReader recoveryNoticeStore
 	admission            *projectAdmission
 	ready                func(context.Context) error
@@ -106,6 +107,7 @@ func (a api) routes() http.Handler {
 	projectRoute("GET", "/api/v1/events/{id}/{$}", "events:read", bounded(reads, a.lookup))
 	projectRoute("GET", "/api/v1/stats/{$}", "metrics:read", bounded(make(chan struct{}, 1), a.eventStats))
 	projectRoute("GET", "/api/v1/delivery-metrics/{$}", "metrics:read", bounded(make(chan struct{}, 2), a.deliveryMetrics))
+	mux.HandleFunc("GET /api/v1/delivery-throughput/{$}", bounded(make(chan struct{}, 2), a.deliveryThroughput))
 	mux.HandleFunc("GET /api/v1/destinations/{id}/health/{$}", bounded(make(chan struct{}, 2), a.destinationHealth))
 	mux.HandleFunc("GET /api/v1/recovery-notices/{$}", bounded(make(chan struct{}, 2), a.recoveryNoticeHistory))
 	if a.publicProjectAPI {
