@@ -111,8 +111,11 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     setDeleteAccountConfirmText,
     setAccountDeletedScreen,
     accountDeletedScreen,
+    workspaceDisplayName,
+    canRenameWorkspace,
+    workspaceSaving,
+    handleSaveWorkspace,
     workspace,
-    setWorkspace,
     workspaceNameInput,
     setWorkspaceNameInput,
     projects,
@@ -321,6 +324,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     >
       {/* MODULAR LEFT SIDEBAR */}
       <DashboardSidebar
+        workspaceDisplayName={workspaceDisplayName}
         currentPlan={currentPlan}
         effectiveQuotaLimit={effectiveQuotaLimit}
         accountUsage={accountUsage}
@@ -554,6 +558,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     "dlq",
                     "portal",
                     "account",
+                    "workspace",
                   ].includes(activeNav)
                 }
               >
@@ -812,7 +817,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     workspaceNameInput={workspaceNameInput}
                     setWorkspaceNameInput={setWorkspaceNameInput}
                     triggerToast={triggerToast}
-                    setWorkspace={setWorkspace}
+                    onSaveWorkspace={handleSaveWorkspace}
+                    canRenameWorkspace={canRenameWorkspace}
+                    workspaceSaving={workspaceSaving}
                     live={live}
                     workspace={workspace}
                     inviteEmail={inviteEmail}

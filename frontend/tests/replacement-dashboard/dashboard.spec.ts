@@ -398,8 +398,12 @@ test('workspace and account profile changes persist independently in both enviro
   await page.setViewportSize({width:1366,height:768});
   await page.goto('/dashboard');
   await navigate(page,'Workspace & Team');
+  const workspaceTitle=page.getByTestId('sidebar-workspace-name');
+  const originalName=await workspaceTitle.innerText();
   await page.getByLabel('Workspace Name',{exact:true}).fill('Testing organization');
+  await expect(workspaceTitle).toHaveText(originalName);
   await page.getByRole('button',{name:'Save',exact:true}).click();
+  await expect(workspaceTitle).toHaveText('Testing organization');
   await navigate(page,'Account Settings');
   await page.getByLabel('Full Name',{exact:true}).fill('Testing profile');
   await page.getByRole('button',{name:'Save',exact:true}).click();
@@ -416,12 +420,32 @@ test('workspace and account profile changes persist independently in both enviro
   await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Preview account');
   await navigate(page,'Workspace & Team');
   await expect(page.getByLabel('Workspace Name',{exact:true})).toHaveValue('Workspace');
+  await expect(workspaceTitle).toHaveText('Workspace');
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByLabel('Workspace Name',{exact:true})).toHaveValue('Testing organization');
   await page.reload();
+  await expect(workspaceTitle).toHaveText('Testing organization');
   await navigate(page,'Account Settings');
   await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Testing profile');
   await expect(page.getByText('testing-profile@example.invalid',{exact:true}).first()).toBeVisible();
+});
+
+test('mobile navigation shows the saved workspace name without hiding the close button', async ({page}) => {
+  await page.setViewportSize({width:320,height:700});
+  await page.goto('/dashboard');
+  await navigate(page,'Workspace & Team',true);
+  const name='Subscription Operations and Reliability Engineering Workspace';
+  await page.getByLabel('Workspace Name',{exact:true}).fill(name);
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  await page.getByRole('button',{name:'Open navigation menu',exact:true}).click();
+  const title=page.locator('aside:visible').getByTestId('sidebar-workspace-name');
+  const close=page.getByRole('button',{name:'Close navigation menu',exact:true});
+  await expect(title).toHaveText(name);
+  await expect(title).toHaveAttribute('title',name);
+  await expect(close).toBeVisible();
+  const titleBox=(await title.boundingBox())!;
+  const closeBox=(await close.boundingBox())!;
+  expect(titleBox.x+titleBox.width).toBeLessThanOrEqual(closeBox.x+1);
 });
 
 test('quota usage is shared across projects but not environments', async ({page}) => {
