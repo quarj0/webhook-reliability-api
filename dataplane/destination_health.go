@@ -89,20 +89,24 @@ func (s postgresStore) destinationHealth(ctx context.Context,digest [32]byte,id 
 	result.QueuedCountCapped=count>destinationHealthCountLimit
 	// Circuit state is an observation, never a synthetic health probe.
 	// Pausing is a separate configuration field and takes UI precedence.
-	result.CircuitState="not_observed"
-	if result.ConsecutiveFailures!=nil {
+	result.CircuitState=observedCircuitState(result.ConsecutiveFailures,result.CircuitOpenUntil,result.ProbeUntil,result.ObservedAt)
+	return result,nil
+}
+
+func observedCircuitState(failures *int,openUntil,probeUntil *time.Time,now time.Time) string {
+	if failures!=nil {
 		switch {
-		case result.ProbeUntil!=nil && result.ProbeUntil.After(result.ObservedAt):
-			result.CircuitState="probe_in_progress"
-		case result.CircuitOpenUntil!=nil && result.CircuitOpenUntil.After(result.ObservedAt):
-			result.CircuitState="open"
-		case result.CircuitOpenUntil!=nil:
-			result.CircuitState="half_open_ready"
-		case *result.ConsecutiveFailures>0:
-			result.CircuitState="degraded"
+		case probeUntil!=nil && probeUntil.After(now):
+			return "probe_in_progress"
+		case openUntil!=nil && openUntil.After(now):
+			return "open"
+		case openUntil!=nil:
+			return "half_open_ready"
+		case *failures>0:
+			return "degraded"
 		default:
-			result.CircuitState="closed"
+			return "closed"
 		}
 	}
-	return result,nil
+	return "not_observed"
 }

@@ -31,6 +31,7 @@ type api struct {
 	reads                ingressStore
 	metrics              deliveryMetricsStore
 	destinationHealthReader destinationHealthStore
+	destinationObservabilityReader destinationObservabilityStore
 	throughputReader throughputReader
 	recoveryNoticeReader recoveryNoticeStore
 	admission            *projectAdmission
@@ -108,6 +109,7 @@ func (a api) routes() http.Handler {
 	projectRoute("GET", "/api/v1/stats/{$}", "metrics:read", bounded(make(chan struct{}, 1), a.eventStats))
 	projectRoute("GET", "/api/v1/delivery-metrics/{$}", "metrics:read", bounded(make(chan struct{}, 2), a.deliveryMetrics))
 	mux.HandleFunc("GET /api/v1/delivery-throughput/{$}", bounded(make(chan struct{}, 2), a.deliveryThroughput))
+	mux.HandleFunc("GET /api/v1/destinations/observability/{$}", bounded(make(chan struct{}, 2), a.destinationObservability))
 	mux.HandleFunc("GET /api/v1/destinations/{id}/health/{$}", bounded(make(chan struct{}, 2), a.destinationHealth))
 	mux.HandleFunc("GET /api/v1/recovery-notices/{$}", bounded(make(chan struct{}, 2), a.recoveryNoticeHistory))
 	if a.publicProjectAPI {

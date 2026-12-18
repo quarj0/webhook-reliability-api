@@ -38,6 +38,7 @@ from apps.destinations.api_views import (
     DestinationRotateSecretView,
 )
 from apps.destinations.go_test import GoDestinationTestView
+from apps.destinations.observability import DestinationObservabilityView
 from apps.destinations.payload_preview import DeliveryPayloadPreviewView
 from apps.destinations.reachability import DestinationProbeView
 from apps.destinations.recovery_health import DestinationRecoveryHealthView
@@ -484,6 +485,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/reachability/",
         DestinationProbeView.as_view(),
         name="control-destination-reachability",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/observability/",
+        DestinationObservabilityView.as_view(),
+        name="control-destination-observability",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/",

@@ -180,6 +180,7 @@ func main() {
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:            admission,
 			destinationHealthReader: postgresStore{metrics},
+			destinationObservabilityReader: postgresStore{metrics},
 			throughputReader: postgresStore{metrics},
 			recoveryNoticeReader: postgresStore{metrics},
 			ready: func(ctx context.Context) error {
