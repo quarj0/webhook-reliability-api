@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS hookstride_data.inbound_source_configs (
     expires_at timestamptz NOT NULL
 );
 
+-- Publisher observation used by the dashboard's source lifecycle contract.
+ALTER TABLE hookstride_data.inbound_source_configs
+    ADD COLUMN IF NOT EXISTS control_revision timestamptz;
+
 CREATE INDEX IF NOT EXISTS inbound_source_configs_project_idx
     ON hookstride_data.inbound_source_configs(project_id);
 

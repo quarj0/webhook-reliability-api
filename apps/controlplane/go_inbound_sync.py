@@ -31,16 +31,24 @@ def inbound_config_key(encoded):
 
 
 def seal_managed_sources(project_id, key, *, fleet=False):
+    return seal_managed_source_projection(project_id, key, fleet=fleet)[0]
+
+
+def seal_managed_source_projection(project_id, key, *, fleet=False):
+    """Return sealed live configurations and exact source revisions, including pauses."""
     cipher = AESGCM(key)
     sealed = []
-    sources = IncomingSource.objects.filter(
+    managed = list(IncomingSource.objects.filter(
         Q(provider=IncomingSource.Provider.SHOPIFY) |
         Q(provider=IncomingSource.Provider.CUSTOM, go_managed=True),
         project_id=project_id,
-        is_active=True,
-        routing=IncomingSource.Routing.RULES,
-        reference_path="",
-    ).order_by("id")
+    ).order_by("id"))
+    revisions = {source.id: source.updated_at for source in managed if not source.is_active}
+    sources = [
+        source for source in managed
+        if source.is_active and source.routing == IncomingSource.Routing.RULES
+        and not source.reference_path
+    ]
     routes = EventRoute.objects.filter(
         source__in=sources,
         is_active=True,
@@ -105,26 +113,50 @@ def seal_managed_sources(project_id, key, *, fleet=False):
             }
         ).encode()
         sealed.append((source.id, nonce + cipher.encrypt(nonce, payload, aad)))
-    return tuple(sealed)
+        revisions[source.id] = source.updated_at
+    return tuple(sealed), revisions
 
 
-def sync_inbound_sources(cursor, project_id, configs):
+def sync_inbound_sources(cursor, project_id, configs, *, revisions=None):
+    revisions = revisions or {}
     if configs:
         cursor.executemany(
             """INSERT INTO hookstride_data.inbound_source_configs
-                   (id, project_id, config, expires_at)
-               VALUES (%s, %s, %s, statement_timestamp() + interval '5 minutes')
+                   (id, project_id, config, expires_at, control_revision)
+               VALUES (%s, %s, %s, statement_timestamp() + interval '5 minutes', %s)
                ON CONFLICT (id) DO UPDATE
-               SET config = EXCLUDED.config, expires_at = EXCLUDED.expires_at
+               SET config = EXCLUDED.config, expires_at = EXCLUDED.expires_at,
+                   control_revision = EXCLUDED.control_revision
                WHERE inbound_source_configs.project_id = EXCLUDED.project_id""",
-            [(source_id, project_id, payload) for source_id, payload in configs],
+            [
+                (source_id, project_id, payload, revisions.get(source_id))
+                for source_id, payload in configs
+            ],
         )
         if cursor.rowcount != len(configs):
             # A source can never be reassigned across project boundaries.
             return False
+    live = {source_id for source_id, _ in configs}
+    paused = [(source_id, project_id, revision) for source_id, revision in revisions.items()
+              if source_id not in live]
+    if paused:
+        # Expired, empty records are tombstones, not usable ingress configuration.
+        # The same row lock used by acceptInbound fences in-flight stale snapshots.
+        cursor.executemany(
+            """INSERT INTO hookstride_data.inbound_source_configs
+                   (id, project_id, config, expires_at, control_revision)
+               VALUES (%s, %s, ''::bytea, statement_timestamp(), %s)
+               ON CONFLICT (id) DO UPDATE
+               SET config = EXCLUDED.config, expires_at = EXCLUDED.expires_at,
+                   control_revision = EXCLUDED.control_revision
+               WHERE inbound_source_configs.project_id = EXCLUDED.project_id""",
+            paused,
+        )
+        if cursor.rowcount != len(paused):
+            return False
     cursor.execute(
         """DELETE FROM hookstride_data.inbound_source_configs
            WHERE project_id = %s AND NOT (id = ANY(%s::uuid[]))""",
-        (project_id, [source_id for source_id, _ in configs]),
+        (project_id, list(live | revisions.keys())),
     )
     return True
