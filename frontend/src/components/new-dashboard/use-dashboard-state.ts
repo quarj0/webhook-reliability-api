@@ -169,7 +169,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
   );
   const sources = useMemo(
     () =>
-      rawSources.map((src) => ({
+      live ? rawSources : rawSources.map((src) => ({
         ...src,
         connectedDestinations: new Set(
           connections
@@ -177,7 +177,7 @@ export function useDashboardState({ activeEnvironment, authenticated, live, acti
             .map((c) => c.destinationId),
         ).size,
       })),
-    [rawSources, connections],
+    [live, rawSources, connections],
   );
   const [issues, setIssues, clearIssues] = useScopedList(
     scope,
