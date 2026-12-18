@@ -142,6 +142,7 @@ test('live standard key lifecycle uses backend responses and never stores the se
 });
 
 test('live destination controls persist only accepted backend changes and display one-time secrets', async ({page,context})=>{
+  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3213'});
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   const destinationId='55555555-5555-5555-5555-555555555555';
   const secret='fixture-signing-secret-not-real';
@@ -189,7 +190,11 @@ test('live destination controls persist only accepted backend changes and displa
   await dialog.getByLabel('HTTPS Receiver URL').fill('https://receiver.example.invalid/webhook');
   await dialog.getByRole('button',{name:'Create Destination',exact:true}).click();
   await expect(page.getByTestId('one-time-destination-secret')).toHaveText(secret);
+  const copy=page.getByRole('button',{name:'Copy Signing Secret',exact:true});
+  await copy.click();
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(secret);
   await page.getByTitle('Toggle Secret Visibility').click();
+  await expect(copy).toBeDisabled();
   await expect(page.getByRole('heading',{name:'Live Receiver',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Pause',exact:true}).click();
   await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeEnabled();
@@ -203,6 +208,8 @@ test('live destination controls persist only accepted backend changes and displa
   await expect(page.getByRole('heading',{name:'Renamed Receiver',exact:true})).toBeVisible();
   await page.getByTitle('Rotate Signing Secret').click();
   await expect(page.getByTestId('one-time-destination-secret')).toHaveText(rotated);
+  await copy.click();
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(rotated);
   await page.getByTitle('Toggle Secret Visibility').click();
   await page.getByRole('button',{name:'Delete destination Renamed Receiver'}).click();
   await dialog.getByRole('button',{name:'Confirm Deletion'}).click();
