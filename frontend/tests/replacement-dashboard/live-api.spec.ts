@@ -75,6 +75,30 @@ test('signed-in dashboard uses real inventory without writing Production data to
   await expect(page.getByTestId('preview-email-code')).toHaveCount(0);
 });
 
+test('authenticated reload keeps Production or Testing without leaking sandbox data into live views', async ({ page, context }) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  await page.setViewportSize({width:1366,height:768});
+  await page.route('**/api/dashboard/live**', route => {
+    if (new URL(route.request().url()).searchParams.has('section')) return route.fulfill({json:{}});
+    return route.fulfill({json:{
+      user:{id:12,email:'fixture@example.invalid'},
+      memberships:[{account_id:workspaceId,account_name:'Live Workspace',role:'owner'}],
+      projects:[{id:projectId,account_id:workspaceId,account_name:'Live Workspace',name:'Live Reload Project',slug:'live-reload-project',environment:'production',role:'owner',is_active:true}],
+    }});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/^Projects/}).click();
+  await expect(page.getByRole('heading',{name:'Live Reload Project',exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Live Reload Project',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toHaveCount(0);
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Live Reload Project',exact:true})).toHaveCount(0);
+});
+
 test('live standard key lifecycle uses backend responses and never stores the secret', async ({page,context}) => {
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   const keyId='33333333-3333-3333-3333-333333333333';
