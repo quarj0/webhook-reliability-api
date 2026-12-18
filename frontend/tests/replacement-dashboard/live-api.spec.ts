@@ -444,3 +444,45 @@ test('authenticated account controls use scoped backend data in both environment
     {confirmation_email:user.email}, {confirmation_email:user.email},
   ]);
 });
+
+test('workspace owners save the live name before the sidebar updates',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  let name='Fixture Workspace';
+  let role='owner';
+  let fail=true;
+  const writes: unknown[]=[];
+  await page.route('**/api/dashboard/live**',route=>{
+    if(new URL(route.request().url()).searchParams.has('section'))return route.fulfill({status:503,json:{}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:workspaceId,account_name:name,role}],projects:[]}});
+  });
+  await page.route('**/api/workspaces/'+workspaceId,route=>{
+    expect(route.request().method()).toBe('PATCH');
+    const input=route.request().postDataJSON();
+    writes.push(input);
+    if(fail)return route.fulfill({status:403,json:{detail:'Permission denied.'}});
+    name=input.name;
+    return route.fulfill({json:{id:workspaceId,name,role}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/^Workspace & Team/}).click();
+  const label=page.getByTestId('sidebar-workspace-name');
+  const input=page.getByLabel('Workspace Name',{exact:true});
+  const save=page.getByRole('button',{name:'Save',exact:true});
+  await expect(label).toHaveText(name);
+  await input.fill('Updated Organization');
+  await expect(label).toHaveText(name);
+  await save.click();
+  await expect(page.getByText('Workspace update failed',{exact:true})).toBeVisible();
+  await expect(label).toHaveText(name);
+  fail=false;
+  await save.click();
+  await expect(label).toHaveText('Updated Organization');
+  await expect(page.getByRole('button',{name:'Send Workspace Invite'})).toBeDisabled();
+  role='viewer';
+  await page.reload();
+  await page.locator('nav').getByRole('button',{name:/^Workspace & Team/}).click();
+  await expect(label).toHaveText('Updated Organization');
+  await expect(input).toBeDisabled();
+  await expect(save).toBeDisabled();
+  expect(writes).toEqual([{name:'Updated Organization'},{name:'Updated Organization'}]);
+});

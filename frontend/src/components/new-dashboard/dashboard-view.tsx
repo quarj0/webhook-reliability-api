@@ -112,8 +112,10 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     setAccountDeletedScreen,
     accountDeletedScreen,
     workspaceDisplayName,
+    canRenameWorkspace,
+    workspaceSaving,
+    handleSaveWorkspace,
     workspace,
-    setWorkspace,
     workspaceNameInput,
     setWorkspaceNameInput,
     projects,
@@ -556,6 +558,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     "dlq",
                     "portal",
                     "account",
+                    "workspace",
                   ].includes(activeNav)
                 }
               >
@@ -814,7 +817,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     workspaceNameInput={workspaceNameInput}
                     setWorkspaceNameInput={setWorkspaceNameInput}
                     triggerToast={triggerToast}
-                    setWorkspace={setWorkspace}
+                    onSaveWorkspace={handleSaveWorkspace}
+                    canRenameWorkspace={canRenameWorkspace}
+                    workspaceSaving={workspaceSaving}
                     live={live}
                     workspace={workspace}
                     inviteEmail={inviteEmail}

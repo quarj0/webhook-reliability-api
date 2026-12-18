@@ -113,7 +113,18 @@ export function useLiveInventory(enabled) {
       });
     return () => controller.abort();
   }, [enabled, version]);
-  return { ...state, refresh };
+  const applyWorkspaceName = useCallback((id, name) => {
+    setState((previous) => ({
+      ...previous,
+      memberships: previous.memberships.map((membership) =>
+        membership.account_id === id ? { ...membership, account_name: name } : membership,
+      ),
+      projects: previous.projects.map((project) =>
+        project.accountId === id ? { ...project, accountName: name } : project,
+      ),
+    }));
+  }, []);
+  return { ...state, refresh, applyWorkspaceName };
 }
 
 function Notice({ children }) {

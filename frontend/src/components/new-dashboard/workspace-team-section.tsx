@@ -5,7 +5,8 @@
 import { StatusPill } from './ui-primitives';
 
 export function WorkspaceTeamSection({
-  workspaceNameInput, setWorkspaceNameInput, triggerToast, setWorkspace,
+  workspaceNameInput, setWorkspaceNameInput, triggerToast, onSaveWorkspace,
+  canRenameWorkspace, workspaceSaving,
   live, workspace, inviteEmail, setInviteEmail, userAccount, teamMembers,
   setTeamMembers, inviteRole, setInviteRole, setMemberToRemove,
 }) {
@@ -22,18 +23,18 @@ export function WorkspaceTeamSection({
                           type="text"
                           aria-label="Workspace Name"
                           value={workspaceNameInput}
+                          disabled={!canRenameWorkspace || workspaceSaving}
+                          maxLength={120}
                           onChange={(e) => setWorkspaceNameInput(e.target.value)}
                           className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
                         />
                         <button
-                          onClick={() => {
-                            if (!workspaceNameInput.trim()) { triggerToast('Name required', 'Enter a workspace name.'); return; }
-                            setWorkspace((w) => ({ ...w, name: workspaceNameInput.trim() }));
-                            triggerToast('Workspace Updated', 'Organization display name saved.');
-                          }}
+                          type="button"
+                          disabled={!canRenameWorkspace || workspaceSaving}
+                          onClick={onSaveWorkspace}
                           className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
                         >
-                          Save
+                          {workspaceSaving ? "Saving…" : "Save"}
                         </button>
                       </div>
                     </div>
@@ -62,7 +63,7 @@ export function WorkspaceTeamSection({
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      if (!inviteEmail.trim()) return;
+                      if (live || !inviteEmail.trim()) return;
                       if (userAccount.email.toLowerCase() === inviteEmail.trim().toLowerCase() || teamMembers.some(m => m.email.toLowerCase() === inviteEmail.trim().toLowerCase())) { triggerToast('Already invited', 'This email already belongs to the workspace.'); return; }
                       setTeamMembers((prev) => [
                         ...prev,
@@ -81,6 +82,7 @@ export function WorkspaceTeamSection({
                     }}
                     className="space-y-3 text-xs"
                   >
+                    <fieldset disabled={live} className="contents">
                     <input
                       type="email"
                       value={inviteEmail}
@@ -105,11 +107,13 @@ export function WorkspaceTeamSection({
                         Send Workspace Invite
                       </button>
                     </div>
+                    </fieldset>
                   </form>
                 </div>
               </div>
 
               <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
+                <fieldset disabled={live} className="contents">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
@@ -144,6 +148,7 @@ export function WorkspaceTeamSection({
                     ))}
                   </tbody>
                 </table>
+                </fieldset>
               </div>
             </div>
   );

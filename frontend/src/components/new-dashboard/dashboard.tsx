@@ -2,7 +2,7 @@
 // @ts-nocheck
 "use client";
 
-import { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, useSyncExternalStore } from "react";
 
 import { hookstrideApi } from "./preview-client";
 import { useDestinationActions } from "./use-destination-actions";
@@ -277,6 +277,10 @@ function EnvironmentDashboard({
       : null);
   const workspaceDisplayName =
     (live ? liveMembership?.account_name : workspace.name)?.trim() || "Workspace";
+  const canRenameWorkspace = !live ||
+    (liveInventory.status === "ready" && liveMembership?.role === "owner");
+  const [workspaceSaving, setWorkspaceSaving] = useState(false);
+  const workspaceWrite = useRef(false);
   const canCreateLive =
     liveInventory.status === "ready" &&
     liveInventory.capabilities?.create === true &&
@@ -376,6 +380,39 @@ function EnvironmentDashboard({
     setTimeout(() => {
       setToast((prev) => (prev?.title === title ? null : prev));
     }, 4000);
+  };
+
+  const handleSaveWorkspace = async () => {
+    const name = workspaceNameInput.trim();
+    if (!name || name.length > 120) {
+      triggerToast("Invalid workspace name", "Enter a name of 1–120 characters.");
+      return;
+    }
+    if (!canRenameWorkspace || workspaceWrite.current) return;
+    if (live) {
+      const accountId = liveMembership.account_id;
+      workspaceWrite.current = true;
+      setWorkspaceSaving(true);
+      try {
+        const saved = await liveRequest("/api/workspaces/" + encodeURIComponent(accountId), {
+          method: "PATCH",
+          body: JSON.stringify({ name }),
+        });
+        if (saved?.id !== accountId || typeof saved.name !== "string" || !saved.name.trim())
+          throw new Error("The workspace service did not confirm the saved name.");
+        liveInventory.applyWorkspaceName(accountId, saved.name);
+      } catch (error) {
+        triggerToast("Workspace update failed", error.message);
+        return;
+      } finally {
+        workspaceWrite.current = false;
+        setWorkspaceSaving(false);
+      }
+    } else {
+      setWorkspace((previous) => ({ ...previous, name }));
+      setWorkspaceNameInput(name);
+    }
+    triggerToast("Workspace Updated", "Organization display name saved.");
   };
 
   const copyToClipboard = async (text, id) => {
@@ -906,6 +943,9 @@ function EnvironmentDashboard({
     setAccountDeletedScreen,
     accountDeletedScreen,
     workspaceDisplayName,
+    canRenameWorkspace,
+    workspaceSaving,
+    handleSaveWorkspace,
     workspace,
     setWorkspace,
     workspaceNameInput,
