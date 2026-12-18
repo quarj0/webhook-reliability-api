@@ -109,7 +109,7 @@ export function ProjectsSection({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                         <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
                           <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                            Data Plane Provisioning
+                            Project Setup
                           </span>
                           <span className="font-mono text-emerald-400 mt-0.5 block">
                             {live ? 'Not reported' : proj.engineProvisioned ? `Synced (${proj.syncedAt})` : 'Pending'}
