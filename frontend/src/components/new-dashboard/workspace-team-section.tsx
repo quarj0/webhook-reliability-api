@@ -51,7 +51,7 @@ export function WorkspaceTeamSection({
 
                     <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="text-zinc-400">Delivery Data Plane</span>
+                        <span className="text-zinc-400">Webhook Delivery</span>
                         <span className="font-mono text-emerald-400">
                           {live?'—':workspace.dataPlaneStatus}
                         </span>
@@ -101,34 +101,34 @@ export function WorkspaceTeamSection({
                       setInviteEmail('');
                       triggerToast('Invitation created', `Saved a local invitation for ${inviteEmail}; no email was sent.`);
                     }}
-                    className="space-y-3 text-xs"
+                    className="text-xs"
                   >
-                    <fieldset disabled={live && (!roster.team?.canInvite || roster.saving)} className="contents">
-                    <input
-                      type="email"
-                      maxLength={150}
-                      value={inviteEmail}
-                      onChange={(e) => setInviteEmail(e.target.value)}
-                      placeholder="colleague@company.com"
-                      className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
-                    />
-                    <div className="flex gap-2">
-                      <select
-                        value={liveInviteRole}
-                        onChange={(e) => setInviteRole(e.target.value)}
-                        className="bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-200"
-                      >
-                        <option value="Admin" disabled={live && roster.team?.role !== 'owner'}>Role: Admin</option>
-                        <option value="Developer">Role: Developer</option>
-                        <option value="Viewer">Role: Viewer</option>
-                      </select>
-                      <button
-                        type="submit"
-                        className="flex-1 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
-                      >
-                        Send Workspace Invite
-                      </button>
-                    </div>
+                    <fieldset disabled={live && (!roster.team?.canInvite || roster.saving)} className="grid min-w-0 gap-3">
+                      <input
+                        type="email"
+                        maxLength={150}
+                        value={inviteEmail}
+                        onChange={(e) => setInviteEmail(e.target.value)}
+                        placeholder="colleague@company.com"
+                        className="min-h-11 w-full min-w-0 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
+                      />
+                      <div className="flex flex-wrap items-center gap-3">
+                        <select
+                          value={liveInviteRole}
+                          onChange={(e) => setInviteRole(e.target.value)}
+                          className="min-h-11 max-w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-200"
+                        >
+                          <option value="Admin" disabled={live && roster.team?.role !== 'owner'}>Role: Admin</option>
+                          <option value="Developer">Role: Developer</option>
+                          <option value="Viewer">Role: Viewer</option>
+                        </select>
+                        <button
+                          type="submit"
+                          className="min-h-11 min-w-[10rem] flex-1 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer"
+                        >
+                          Send Workspace Invite
+                        </button>
+                      </div>
                     </fieldset>
                   </form>
                 </div>

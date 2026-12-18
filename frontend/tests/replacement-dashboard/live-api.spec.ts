@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
+import { parseWorkspaceTeam } from '../../src/lib/workspace-team';
 
 test('live adapter rejects unauthenticated inventory and project reads', async ({ request }) => {
   for (const path of ['/api/dashboard/live', '/api/dashboard/live?section=overview&project=11111111-1111-1111-1111-111111111111']) {
@@ -485,6 +486,20 @@ test('workspace owners save the live name before the sidebar updates',async({pag
   await expect(input).toBeDisabled();
   await expect(save).toBeDisabled();
   expect(writes).toEqual([{name:'Updated Organization'},{name:'Updated Organization'}]);
+});
+
+test('roster accepts older APIs but invites require explicit backend eligibility',()=>{
+  const roster={
+    account:{id:workspaceId,name:'Fixture Workspace'},
+    role:'admin',
+    members:[{id:projectId,email:'member@example.invalid',role:'viewer'}],
+    invitations:[],
+  };
+  expect(parseWorkspaceTeam(roster,workspaceId)).toMatchObject({id:workspaceId,canInvite:false,members:roster.members});
+  expect(parseWorkspaceTeam({...roster,can_invite:false},workspaceId)?.canInvite).toBe(false);
+  expect(parseWorkspaceTeam({...roster,can_invite:'true'},workspaceId)?.canInvite).toBe(false);
+  expect(parseWorkspaceTeam({...roster,can_invite:true},workspaceId)?.canInvite).toBe(true);
+  expect(parseWorkspaceTeam(roster,projectId)).toBeNull();
 });
 
 test('workspace team read requires authentication',async({request})=>{

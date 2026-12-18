@@ -31,10 +31,9 @@ function readRows(value: unknown, invites: boolean): TeamRow[] | null {
 
 export function parseWorkspaceTeam(value: unknown, id: string): WorkspaceTeam | null {
   if (!record(value) || !record(value.account) || value.account.id !== id ||
-      (value.role !== 'owner' && value.role !== 'admin') ||
-      typeof value.can_invite !== 'boolean') return null;
+      (value.role !== 'owner' && value.role !== 'admin')) return null;
   const members = readRows(value.members, false);
   const invitations = readRows(value.invitations, true);
   if (!members || !invitations) return null;
-  return { id, role: value.role, canInvite: value.can_invite, members, invitations };
+  return { id, role: value.role, canInvite: value.can_invite === true, members, invitations };
 }
