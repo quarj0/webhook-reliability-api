@@ -1,0 +1,235 @@
+/* eslint-disable @typescript-eslint/ban-ts-comment */
+// @ts-nocheck
+'use client';
+
+import { Mail, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
+import { StatusPill } from './ui-primitives';
+
+export function AccountSection({
+  handleSaveProfileName, authenticated, profileNameInput, setProfileNameInput,
+  userAccount, handleRequestEmailChange, newEmailInput, setNewEmailInput,
+  previewEmailChallenge, handleVerifyNewEmail, setUserAccount, setPreviewEmailChallenge,
+  setEmailVerifyCode, emailVerifyCode, handleRevokeSession,
+  setDeleteAccountConfirmText, setShowDeleteAccountModal,
+}) {
+  return (
+    <div className="space-y-6">
+              {/* Top Row: Personal Identity & Change Email */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Personal Profile Card */}
+                <form
+                  onSubmit={handleSaveProfileName}
+                  className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-sm font-semibold text-zinc-100">Personal Profile</h2>
+                      <p className="text-zinc-400 mt-0.5">
+                        Manage your personal identity and sign-in credentials
+                      </p>
+                    </div>
+                    <StatusPill status={authenticated ? "Account" : "Preview"} />
+                  </div>
+
+                  <div>
+                    <label className="text-zinc-400 block mb-1">Full Name</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        aria-label="Full Name"
+                        value={profileNameInput}
+                        disabled={authenticated}
+                        onChange={(e) => setProfileNameInput(e.target.value)}
+                        className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100 focus:outline-none focus:border-indigo-500/60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={authenticated}
+                        className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-zinc-400">Account ID</span>
+                      <span className="font-mono text-zinc-200">{userAccount.id}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-zinc-400">Authentication Method</span>
+                      <span className="font-mono text-indigo-300">{userAccount.authProvider}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-zinc-400">Member Since</span>
+                      <span className="font-mono text-zinc-300">{userAccount.createdAt}</span>
+                    </div>
+                  </div>
+                </form>
+
+                {/* Change Primary Email Card */}
+                <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4 text-xs">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-sm font-semibold text-zinc-100">
+                        Primary Email Address
+                      </h2>
+                      <p className="text-zinc-400 mt-0.5">
+                        Used for magic-link authentication, billing receipts, and security alerts
+                      </p>
+                    </div>
+                    <Mail className="w-4 h-4 text-indigo-400 shrink-0" />
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-mono uppercase text-zinc-500 block">
+                        {authenticated ? 'Account email' : 'Preview email'}
+                      </span>
+                      <span className="font-mono text-zinc-100 mt-0.5 block">
+                        {userAccount.email}
+                      </span>
+                    </div>
+                    <StatusPill status={authenticated ? "Account" : "Preview"} />
+                  </div>
+
+                  {authenticated && <p className="text-xs text-zinc-400">Email changes require your authenticated account service.</p>}
+                  {authenticated || !previewEmailChallenge || !userAccount.pendingEmail ? (
+                    <form onSubmit={handleRequestEmailChange} className="space-y-2.5">
+                      <label className="text-zinc-400 block">New Email Address</label>
+                      <div className="flex gap-2">
+                        <input
+                          type="email"
+                          required
+                          value={newEmailInput}
+                          disabled={authenticated}
+                          onChange={(e) => setNewEmailInput(e.target.value)}
+                          placeholder="new-address@yourdomain.com"
+                          className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:outline-none focus:border-indigo-500/60"
+                        />
+                        <button
+                          type="submit"
+                          disabled={authenticated}
+                          className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium shrink-0 cursor-pointer disabled:opacity-50"
+                        >
+                          Send Verification
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <form
+                      onSubmit={handleVerifyNewEmail}
+                      className="p-3.5 rounded-lg bg-amber-500/8 border border-amber-500/30 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-amber-200 font-medium">
+                          Confirm change to <span className="font-mono">{userAccount.pendingEmail}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => { setUserAccount(prev => ({...prev,pendingEmail:''})); setPreviewEmailChallenge(null); setEmailVerifyCode(''); }}
+                          className="text-[11px] font-mono text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      <div className="flex gap-2">
+                        <input aria-label="Verification code"
+                          type="text"
+                          required
+                          maxLength={6}
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          value={emailVerifyCode}
+                          onChange={(e) => setEmailVerifyCode(e.target.value)}
+                          placeholder="6-digit verification code"
+                          className="flex-1 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:outline-none focus:border-indigo-500/60"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium shrink-0 cursor-pointer"
+                        >
+                          Verify & Switch
+                        </button>
+                      </div>
+                      {previewEmailChallenge && <p className="text-xs text-zinc-400">Local preview code: <code data-testid="preview-email-code" className="font-mono text-zinc-200">{previewEmailChallenge.code}</code> (no email sent)</p>}
+                    </form>
+                  )}
+                </div>
+              </div>
+
+              {/* Active Sessions Card */}
+              <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
+                <div className="p-4 border-b border-zinc-800/90 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    <div>
+                      <h3 className="text-sm font-semibold text-zinc-100">
+                        Active Login Sessions ({authenticated?'—':userAccount.activeSessions.length})
+                      </h3>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Devices and CLI sessions currently authenticated with your account
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div className="divide-y divide-zinc-800/70 text-xs">
+                  {userAccount.activeSessions.map((sess) => (
+                    <div
+                      key={sess.id}
+                      className="p-4 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-zinc-100">{sess.device}</span>
+                          {sess.current && <StatusPill status="Active" />}
+                        </div>
+                        <p className="font-mono text-[11px] text-zinc-500 mt-0.5">
+                          IP: {sess.ip} • {sess.lastActive}
+                        </p>
+                      </div>
+                      {!sess.current && (
+                        <button
+                          type="button"
+                          onClick={() => handleRevokeSession(sess.id)}
+                          className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 cursor-pointer"
+                        >
+                          Revoke Session
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Danger Zone: Delete Account */}
+              <div className="p-5 rounded-xl bg-[#111113] border border-rose-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1 text-xs">
+                  <div className="flex items-center gap-2 text-rose-400">
+                    <ShieldAlert className="w-4 h-4" />
+                    <h3 className="text-sm font-semibold text-zinc-100">
+                      Danger Zone — Delete Personal Account
+                    </h3>
+                  </div>
+                  <p className="text-zinc-400 leading-relaxed max-w-2xl">
+                    Permanently delete your HookStride user account, revoke all active browser and CLI sessions, and remove access to owned workspaces. This action is irreversible.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={authenticated}
+                  onClick={() => {
+                    setDeleteAccountConfirmText('');
+                    setShowDeleteAccountModal(true);
+                  }}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-medium text-white cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete Account
+                </button>
+              </div>
+            </div>
+  );
+}

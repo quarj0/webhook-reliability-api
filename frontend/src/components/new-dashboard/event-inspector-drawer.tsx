@@ -1,0 +1,209 @@
+"use client";
+
+import { useEffect } from "react";
+import { RotateCcw, X } from "lucide-react";
+import { StatusPill } from "./ui-primitives";
+
+export interface InspectorAttempt {
+  attempt: number;
+  timestamp: string;
+  status: number;
+  durationMs: number;
+  note: string;
+}
+
+export interface InspectorEvent {
+  id: string;
+  status: string;
+  eventType: string;
+  destinationName: string;
+  idempotencyKey: string;
+  headers: Record<string, unknown>;
+  payload: unknown;
+  payloadIsRaw?: boolean;
+  timing?: { dnsMs: number; tcpMs: number; tlsMs: number; receiverMs: number };
+  attempts?: InspectorAttempt[];
+}
+
+export interface EventInspectorDrawerProps {
+  selectedEvent: InspectorEvent | null;
+  copiedId: string | null;
+  onCopy: (text: string, id: string) => void;
+  onReplay: (id: string) => void;
+  onClose: () => void;
+  live?: boolean;
+}
+
+export function EventInspectorDrawer({
+  selectedEvent,
+  copiedId,
+  onCopy,
+  onReplay,
+  onClose,
+  live = false,
+}: EventInspectorDrawerProps) {
+  useEffect(() => {
+    if (!selectedEvent) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedEvent, onClose]);
+
+  if (!selectedEvent) return null;
+
+  const timing = selectedEvent.timing || {
+    dnsMs: 0,
+    tcpMs: 0,
+    tlsMs: 0,
+    receiverMs: 0,
+  };
+  const attempts = selectedEvent.attempts || [];
+  const payloadText = selectedEvent.payloadIsRaw
+    ? String(selectedEvent.payload ?? "")
+    : JSON.stringify(selectedEvent.payload, null, 2);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex justify-end"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl bg-[#0e0e11] border-l border-zinc-800 h-full flex flex-col justify-between overflow-hidden shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <StatusPill status={selectedEvent.status} />
+              <span className="font-mono text-xs text-zinc-200">
+                {selectedEvent.id}
+              </span>
+            </div>
+            <p className="text-xs text-zinc-400 mt-1">
+              {selectedEvent.eventType} → {selectedEvent.destinationName}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={live}
+              onClick={() => onReplay(selectedEvent.id)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Replay Event
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
+              <span className="text-[10px] font-mono uppercase text-zinc-500 block">
+                HMAC Auth
+              </span>
+              <span className="font-mono text-emerald-400 mt-0.5 block">
+                {live ? "—" : "Verified"}
+              </span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
+              <span className="text-[10px] font-mono uppercase text-zinc-500 block">
+                DNS / TCP / TLS
+              </span>
+              <span className="font-mono text-zinc-200 mt-0.5 block">
+                {timing.dnsMs}/{timing.tcpMs}/{timing.tlsMs}ms
+              </span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
+              <span className="text-[10px] font-mono uppercase text-zinc-500 block">
+                Receiver Time
+              </span>
+              <span className="font-mono text-zinc-200 mt-0.5 block">
+                {timing.receiverMs}ms
+              </span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-[#141418] border border-zinc-800">
+              <span className="text-[10px] font-mono uppercase text-zinc-500 block">
+                Idempotency
+              </span>
+              <span className="font-mono text-zinc-300 truncate block mt-0.5">
+                {selectedEvent.idempotencyKey}
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="font-mono text-[11px] uppercase text-zinc-400">
+              Delivery Attempt History
+            </h4>
+            <div className="space-y-2">
+              {attempts.map((att) => (
+                <div
+                  key={att.attempt}
+                  className="p-3 rounded-lg bg-[#141418] border border-zinc-800 flex items-start justify-between gap-3"
+                >
+                  <div>
+                    <span className="font-mono font-semibold text-zinc-200">
+                      Attempt #{att.attempt} • HTTP {att.status}
+                    </span>
+                    <p className="text-zinc-400 mt-0.5">{att.note}</p>
+                  </div>
+                  <span className="font-mono text-[11px] text-zinc-500 shrink-0">
+                    {att.timestamp} ({att.durationMs}ms)
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h4 className="font-mono text-[11px] uppercase text-zinc-400">
+                Outbound HTTP Headers
+              </h4>
+              <button
+                type="button"
+                onClick={() =>
+                  onCopy(JSON.stringify(selectedEvent.headers, null, 2), "hdr")
+                }
+                className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 cursor-pointer"
+              >
+                {copiedId === "hdr" ? "Copied" : "Copy JSON"}
+              </button>
+            </div>
+            <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-zinc-300 overflow-x-auto">
+              {JSON.stringify(selectedEvent.headers, null, 2)}
+            </pre>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h4 className="font-mono text-[11px] uppercase text-zinc-400">
+                Event JSON Payload
+              </h4>
+              <button
+                type="button"
+                onClick={() => onCopy(payloadText, "pay")}
+                className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 cursor-pointer"
+              >
+                {copiedId === "pay" ? "Copied" : "Copy Payload"}
+              </button>
+            </div>
+            <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto">
+              {payloadText}
+            </pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

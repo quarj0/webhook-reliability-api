@@ -1,0 +1,115 @@
+/* eslint-disable @typescript-eslint/ban-ts-comment */
+// @ts-nocheck
+'use client';
+
+import { RotateCcw } from 'lucide-react';
+import { StatusPill } from './ui-primitives';
+export function DeadLetterQueueSection({
+  dlqEvents, autoReplayEnabledCount, endpoints, setActiveNav, handleBulkReplay,
+  replayAccess, isSandboxEnv, setSelectedEventId, live, handleReplayEvent, liveResources,
+}) {
+  return (
+          <div className="space-y-4">
+            {/* Auto-Replay Policy Summary Bar */}
+            <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    Dead Letter Queue & Outage Recovery ({dlqEvents.length})
+                  </h2>
+                  <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono text-[10px]">
+                    Auto-Replay Active on {autoReplayEnabledCount}/{endpoints.length} Destinations
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400">
+                  Destinations with <strong>Auto-Replay</strong> enabled drain their DLQ automatically once healthy (zero duplicate credit charges). Opt-out endpoints remain parked here until you trigger manual replay.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveNav('destinations')}
+                  className="px-3 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-200 cursor-pointer"
+                >
+                  Configure Policies
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBulkReplay}
+                  disabled={dlqEvents.length === 0 || !replayAccess.bulk || !isSandboxEnv}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Bulk Replay All ({dlqEvents.length})
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
+                    <th className="py-2.5 px-4">State</th>
+                    <th className="py-2.5 px-4">Event ID & Type</th>
+                    <th className="py-2.5 px-4">Destination & Policy</th>
+                    <th className="py-2.5 px-4">Failure Reason</th>
+                    <th className="py-2.5 px-4 text-right">Recovery</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70 text-xs">
+                  {dlqEvents.map((ev) => {
+                    const ep = endpoints.find((d) => d.id === ev.destinationId);
+                    const isAuto = replayAccess.automatic && !!ep?.autoReplay?.enabled;
+                    return (
+                      <tr
+                        key={ev.id}
+                        onClick={() => setSelectedEventId(ev.id)}
+                        className="hover:bg-zinc-900/50 cursor-pointer"
+                      >
+                        <td className="py-3 px-4">
+                          <StatusPill status={ev.status} />
+                        </td>
+                        <td className="py-3 px-4 font-mono">
+                          <div className="text-zinc-100">{ev.id}</div>
+                          <div className="text-indigo-300 text-[11px]">{ev.eventType}</div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="text-zinc-200 font-medium">{ev.destinationName}</div>
+                          <div className="mt-1">
+                            <StatusPill
+                              status={isAuto ? 'Auto-Replay ON' : 'Manual Only'}
+                            />
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-zinc-400">
+                          {ev.attempts[ev.attempts.length - 1]?.note}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            disabled={live}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleReplayEvent(ev.id);
+                            }}
+                            className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-200 cursor-pointer"
+                          >
+                            Replay Now
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {dlqEvents.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-12 text-center text-zinc-500">
+                        {live ? (liveResources.loading ? 'Loading delivery history…' : liveResources.eventCount === null ? 'Delivery history unavailable.' : 'No failed or retrying events in the loaded history.') : 'Dead Letter Queue is empty — all accepted events have been delivered.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+  );
+}

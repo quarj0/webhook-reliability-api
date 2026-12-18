@@ -1,0 +1,719 @@
+/* eslint-disable @typescript-eslint/ban-ts-comment */
+// @ts-nocheck
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLiveInventory, useLiveResources, liveRequest, liveEventRecord } from './live-dashboard-api';
+import { INITIAL_USER_ACCOUNT, INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS,
+  INITIAL_SOURCES, INITIAL_CONNECTIONS, INITIAL_ISSUES, INITIAL_EVENTS,
+  INITIAL_TEAM, INITIAL_BILLING_RECORDS,
+} from './dashboard-preview-data';
+import { usePersistentState, useScopedList, useScopedValue } from './use-preview-state';
+
+export function useDashboardState({ activeEnvironment, authenticated, live, activeNav }) {
+  const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
+  const liveInventory = useLiveInventory(authenticated);
+  const [projectSaving, setProjectSaving] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [probingRoute, setProbingRoute] = useState(false);
+  const [storageError, setStorageError] = useState(false);
+  useEffect(() => {
+    const notify = () => setStorageError(true);
+    window.addEventListener("hookstride-preview-storage-error", notify);
+    return () =>
+      window.removeEventListener("hookstride-preview-storage-error", notify);
+  }, []);
+
+  const isSandboxEnv = activeEnvironment === "Testing";
+
+  // User Account Management State
+  const [previewUserAccount, setUserAccount] = usePersistentState(
+    activeEnvironment,
+    "account",
+    isSandboxEnv
+      ? INITIAL_USER_ACCOUNT
+      : {
+          id: "preview_account",
+          fullName: "Preview account",
+          email: "preview@example.invalid",
+          pendingEmail: "",
+          authProvider: "Not connected",
+          createdAt: "—",
+          activeSessions: [],
+        },
+  );
+  const userAccount = authenticated
+    ? {
+        ...liveInventory.account,
+        activeSessions: [],
+        pendingEmail: "",
+        authProvider: "—",
+        createdAt: "—",
+      }
+    : previewUserAccount;
+  const [profileNameInput, setProfileNameInput] = useState(
+    userAccount.fullName,
+  );
+  const [newEmailInput, setNewEmailInput] = useState("");
+  const [emailVerifyCode, setEmailVerifyCode] = useState("");
+  const [previewEmailChallenge, setPreviewEmailChallenge] = useState(null);
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
+  const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState("");
+  const [previewAccountDeleted, setAccountDeletedScreen] = usePersistentState(
+    activeEnvironment,
+    "account-deleted",
+    false,
+  );
+  const accountDeletedScreen = !authenticated && previewAccountDeleted;
+
+  // Workspace & Project State
+  const [workspace, setWorkspace] = usePersistentState(
+    activeEnvironment,
+    "workspace",
+    isSandboxEnv
+      ? INITIAL_WORKSPACE
+      : {
+          id: "preview_workspace",
+          name: "Workspace",
+          slug: "workspace",
+          dataPlaneStatus: "Not connected",
+          tenantIsolation: "Preview",
+        },
+  );
+  const [workspaceNameInput, setWorkspaceNameInput] = useState(workspace.name);
+  const [previewProjects, setProjects] = usePersistentState(
+    activeEnvironment,
+    "projects",
+    isSandboxEnv
+      ? INITIAL_PROJECTS.map((p) => ({ ...p, environment: "Testing" }))
+      : [],
+  );
+  const projects = live ? liveInventory.projects : previewProjects;
+  const [previewAccountUsage, setAccountUsage] = usePersistentState(
+    activeEnvironment,
+    "account-usage",
+    projects.reduce((sum, p) => sum + (p.eventsThisPeriod || 0), 0),
+  );
+  const [storedProjectId, setActiveProjectId] = usePersistentState(
+    activeEnvironment,
+    "selected-project",
+    isSandboxEnv ? INITIAL_PROJECTS[0].id : "",
+  );
+  const activeProjectId = projects.some((p) => p.id === storedProjectId)
+    ? storedProjectId
+    : projects[0]?.id || "";
+  const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [projectToDelete, setProjectToDelete] = useState(null);
+  const [deleteConfirmSlug, setDeleteConfirmSlug] = useState("");
+
+  // Per-project, per-environment resources; no shared event or destination arrays.
+  const scope = activeEnvironment + ":" + activeProjectId;
+  const liveResources = useLiveResources(live, activeProjectId);
+  const [previewSources, setSources, clearSources, sourceRecords] =
+    useScopedList(
+      scope,
+      "sources",
+      isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_SOURCES } : {},
+    );
+  const [previewEndpoints, setEndpoints, clearEndpoints, destinationRecords] =
+    useScopedList(
+      scope,
+      "destinations",
+      isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_ENDPOINTS } : {},
+    );
+  const [previewConnections, setConnections, clearConnections] = useScopedList(
+    scope,
+    "connections",
+    isSandboxEnv
+      ? {
+          [INITIAL_SCOPE]: INITIAL_CONNECTIONS.map((c) => ({
+            ...c,
+            sourceId: INITIAL_SOURCES.find((src) => src.name === c.sourceName)
+              ?.id,
+            destinationId: INITIAL_ENDPOINTS.find(
+              (ep) => ep.name === c.destinationName,
+            )?.id,
+          })),
+        }
+      : {},
+  );
+  const rawSources = live ? liveResources.sources : previewSources;
+  const connections = live ? liveResources.connections : previewConnections;
+  const [liveSecrets, setLiveSecrets] = useState({});
+  const activeScopeRef = useRef(scope);
+  useEffect(() => {
+    activeScopeRef.current = scope;
+  }, [scope]);
+  const endpoints = useMemo(
+    () =>
+      live
+        ? liveResources.destinations.map((ep) => ({
+            ...ep,
+            secret: liveSecrets[activeProjectId]?.[ep.id] || "",
+          }))
+        : previewEndpoints,
+    [
+      live,
+      liveResources.destinations,
+      liveSecrets,
+      previewEndpoints,
+      activeProjectId,
+    ],
+  );
+  const sources = useMemo(
+    () =>
+      rawSources.map((src) => ({
+        ...src,
+        connectedDestinations: new Set(
+          connections
+            .filter((c) => c.sourceId === src.id)
+            .map((c) => c.destinationId),
+        ).size,
+      })),
+    [rawSources, connections],
+  );
+  const [issues, setIssues, clearIssues] = useScopedList(
+    scope,
+    "issues",
+    isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_ISSUES } : {},
+  );
+  const [alertChannels, setAlertChannels, clearAlertChannels] = useScopedList(
+    scope,
+    "alert-channels",
+    isSandboxEnv
+      ? {
+          [INITIAL_SCOPE]: [
+            {
+              id: "alert_email",
+              type: "email",
+              target: INITIAL_USER_ACCOUNT.email,
+              enabled: true,
+              failure: true,
+              recovery: true,
+            },
+            {
+              id: "alert_slack",
+              type: "slack",
+              target: "#webhook-alerts",
+              enabled: true,
+              failure: true,
+              recovery: true,
+            },
+            {
+              id: "alert_webhook",
+              type: "webhook",
+              target: "https://ops.example.invalid/incidents",
+              enabled: true,
+              failure: true,
+              recovery: true,
+            },
+          ],
+        }
+      : {},
+  );
+  const [supportTickets, setSupportTickets] = usePersistentState(
+    activeEnvironment,
+    "support-tickets",
+    [],
+  );
+  const [previewEvents, setEvents, clearEvents] = useScopedList(
+    scope,
+    "events",
+    isSandboxEnv ? { [INITIAL_SCOPE]: INITIAL_EVENTS } : {},
+  );
+
+  const events = live ? liveResources.events : previewEvents;
+  const [selectedEventId, setSelectedEventId] = useState(null);
+  const [liveEventDetail, setLiveEventDetail] = useState(null);
+  useEffect(() => {
+    if (!live || !activeProjectId || !selectedEventId) return;
+    const controller = new AbortController();
+    liveRequest(
+      "/api/dashboard/live?" +
+        new URLSearchParams({
+          section: "event-detail",
+          project: activeProjectId,
+          event: selectedEventId,
+        }),
+      { signal: controller.signal },
+    )
+      .then((data) => {
+        if (!controller.signal.aborted && data?.event?.id === selectedEventId)
+          setLiveEventDetail({
+            project: activeProjectId,
+            id: selectedEventId,
+            record: liveEventRecord(data.event, data),
+          });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLiveEventDetail(null);
+      });
+    return () => controller.abort();
+  }, [live, activeProjectId, selectedEventId]);
+
+  // Inbound Sources High-Scale Filtering, View Mode & Pagination
+  const [sourceQuery, setSourceQuery] = useState("");
+  const [sourceProviderFilter, setSourceProviderFilter] = useState("All");
+  const [sourceStatusFilter, setSourceStatusFilter] = useState("All");
+  const [sourceSortBy, setSourceSortBy] = useState("volume");
+  const [sourceViewMode, setSourceViewMode] = useState("table");
+  const [sourcePage, setSourcePage] = useState(1);
+  const [showAddSourceModal, setShowAddSourceModal] = useState(false);
+  const [resourceEdit, setResourceEdit] = useState(null);
+  const [resourceDelete, setResourceDelete] = useState(null);
+  const [newSourceName, setNewSourceName] = useState("");
+  const [newSourceProvider, setNewSourceProvider] = useState("Stripe");
+  const SOURCES_PER_PAGE = 12;
+
+  // Delivery Inspector State
+  const [logQuery, setLogQuery] = useState("");
+  const [logSearchScope, setLogSearchScope] = useState("all");
+  const [logStatusFilter, setLogStatusFilter] = useState("All");
+  const [logHttpClassFilter, setLogHttpClassFilter] = useState("All");
+  const [logSourceFilter, setLogSourceFilter] = useState("All");
+  const [logDestinationFilter, setLogDestinationFilter] = useState("All");
+
+  // Overview Telemetry Window & Stream
+  const [timeWindow, setTimeWindow] = useState("24h");
+  const [liveStreamActive, setLiveStreamActive, clearStreamActive] =
+    useScopedValue(scope, "project-stream-active", true);
+
+  // Interactive Test Webhook Studio State
+  const [savedTestDestId, setTestDestId, clearTestDestination] = useScopedValue(
+    scope,
+    "project-studio-destination",
+    "",
+  );
+  const testDestId = endpoints.some(
+    (ep) => ep.id === savedTestDestId && ep.status !== "Paused",
+  )
+    ? savedTestDestId
+    : endpoints.find((ep) => ep.status !== "Paused")?.id || "";
+  const [testSource, setTestSource, clearTestSource] = useScopedValue(
+    scope,
+    "project-studio-source",
+    "Stripe",
+  );
+  const [testEventType, setTestEventType, clearTestEventType] = useScopedValue(
+    scope,
+    "project-studio-event-type",
+    "payment_intent.succeeded",
+  );
+  const [testSimulateStatus, setTestSimulateStatus, clearTestStatus] =
+    useScopedValue(scope, "project-studio-status", "200");
+  const [testPayloadJson, setTestPayloadJson, clearTestPayload] =
+    useScopedValue(
+      scope,
+      "project-studio-payload",
+      live
+        ? "{}"
+        : JSON.stringify(
+            {
+              id: "pi_3Q9xM9eZvKYlo2C1",
+              object: "payment_intent",
+              amount: 4900,
+              currency: "usd",
+              customer: "cus_R92mK01x",
+              metadata: { order_id: "ord_992817" },
+            },
+            null,
+            2,
+          ),
+    );
+
+  // Interactive Transformation Studio State
+  const [transformInputJson, setTransformInputJson, clearTransformInput] =
+    useScopedValue(
+      scope,
+      "project-transform-input",
+      live
+        ? "{}"
+        : JSON.stringify(
+            {
+              event: "invoice.paid",
+              data: {
+                customer: "cus_R92mK01x",
+                amount_paid: 1699,
+                currency: "usd",
+                status: "paid",
+              },
+            },
+            null,
+            2,
+          ),
+    );
+  const [
+    transformEnvelopeMode,
+    setTransformEnvelopeMode,
+    clearTransformEnvelope,
+  ] = useScopedValue(scope, "project-transform-envelope", "envelope");
+  const [transformTopicRename, setTransformTopicRename, clearTransformTopic] =
+    useScopedValue(
+      scope,
+      "project-transform-topic",
+      live ? "" : "billing.invoice.settled",
+    );
+
+  // Interactive Customer Portal Simulator State
+  const [
+    portalSubscribedEvents,
+    setPortalSubscribedEvents,
+    clearPortalSubscriptions,
+  ] = useScopedValue(
+    scope,
+    "project-portal-subscriptions",
+    live
+      ? {}
+      : {
+          "payment.completed": true,
+          "payment.failed": true,
+          "refund.processed": true,
+          "order.created": false,
+          "subscription.cancelled": false,
+        },
+  );
+  const [portalMerchantUrl, setPortalMerchantUrl, clearPortalUrl] =
+    useScopedValue(
+      scope,
+      "project-portal-url",
+      live ? "" : "https://merchant-app.example.com/webhooks",
+    );
+  const [portalTestReceipt, setPortalTestReceipt, clearPortalTestReceipt] =
+    useScopedValue(scope, "project-portal-test-receipt", null);
+
+  // Destination Creation (with Optional Auto-Replay defaults) & Secret Reveal
+  const [revealedSecrets, setRevealedSecrets] = useState({});
+  const [copiedId, setCopiedId] = useState(null);
+  const [showAddDestModal, setShowAddDestModal] = useState(false);
+  const [supportPrompt, setSupportPrompt] = useState("");
+  const [supportReply, setSupportReply] = useState(
+    "Ask any question about delivery retries, auto-replay policies, HMAC verification, or paste an Event ID for troubleshooting.",
+  );
+  /* eslint-disable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    if (live && activeNav !== "destinations") {
+      setLiveSecrets({});
+      setRevealedSecrets({});
+    }
+  }, [live, activeNav]);
+  // The selected project is external to these local draft controls; reset them when it changes.
+  useEffect(() => {
+    setSelectedEventId(null);
+    setRevealedSecrets({});
+    setLiveSecrets({});
+    setLiveEventDetail(null);
+    setSourcePage(1);
+    setSourceProviderFilter("All");
+    setLogDestinationFilter("All");
+    setCopiedId(null);
+    setLogQuery("");
+    setLogStatusFilter("All");
+    setLogHttpClassFilter("All");
+    setLogSourceFilter("All");
+    setSourceQuery("");
+    setSourceStatusFilter("All");
+    setShowAddSourceModal(false);
+    setShowAddDestModal(false);
+    setResourceEdit(null);
+    setResourceDelete(null);
+    setSupportPrompt("");
+    setSupportReply(
+      "Ask any question about delivery retries, auto-replay policies, HMAC verification, or paste an Event ID for troubleshooting.",
+    );
+  }, [scope]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+  const [newDestName, setNewDestName] = useState("");
+  const [newDestUrl, setNewDestUrl] = useState("");
+  const [newDestAutoReplayEnabled, setNewDestAutoReplayEnabled] =
+    useState(!live);
+  const [newDestAutoReplayMode, setNewDestAutoReplayMode] =
+    useState("on-recovery");
+  const [newDestAutoReplayMaxAttempts, setNewDestAutoReplayMaxAttempts] =
+    useState(5);
+
+  // Team, Security, Billing & Flex Credits State
+  const [teamMembers, setTeamMembers] = usePersistentState(
+    activeEnvironment,
+    "team",
+    isSandboxEnv ? INITIAL_TEAM : [],
+  );
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("Developer");
+  const [memberToRemove, setMemberToRemove] = useState(null);
+  const [apiKeys, setApiKeys, clearApiKeys, keyRecords] = useScopedList(
+    scope,
+    "api-keys",
+    isSandboxEnv
+      ? {
+          [INITIAL_SCOPE]: [
+            {
+              id: "key_01",
+              name: "Primary Backend Worker",
+              prefix: "hs_test_9a4f1c...",
+              last4: "8e2b",
+              scopes: ["webhooks:write", "webhooks:read", "replay:execute"],
+              createdAt: "2026-11-02",
+              expiresAt: "2027-05-02",
+              status: "active",
+            },
+          ],
+        }
+      : {},
+  );
+  const projectInventory = useMemo(
+    () =>
+      live
+        ? projects
+        : projects.map((p) => {
+            const key = activeEnvironment + ":" + p.id;
+            return {
+              ...p,
+              destinationsCount: (destinationRecords[key] || []).length,
+              sourcesCount: (sourceRecords[key] || []).length,
+              activeKeysCount: (keyRecords[key] || []).filter(
+                (k) =>
+                  k.status === "active" &&
+                  (!k.expiresAt ||
+                    k.expiresAt >= new Date().toISOString().slice(0, 10)),
+              ).length,
+            };
+          }),
+    [
+      live,
+      projects,
+      activeEnvironment,
+      destinationRecords,
+      sourceRecords,
+      keyRecords,
+    ],
+  );
+  const [mfaEnabled, setMfaEnabled] = usePersistentState(
+    activeEnvironment,
+    "mfa",
+    true,
+  );
+  const [ssrfProtection, setSsrfProtection] = usePersistentState(
+    activeEnvironment,
+    "ssrf",
+    true,
+  );
+  const [payloadRedaction, setPayloadRedaction] = usePersistentState(
+    activeEnvironment,
+    "redaction",
+    true,
+  );
+  const [previewPlanId, setCurrentPlanId] = usePersistentState(
+    activeEnvironment,
+    "plan",
+    isSandboxEnv ? "team" : "free",
+  );
+  const [flexCreditsChoice, setFlexCreditsChoice] = useState(50000);
+  const [previewFlexBalance, setFlexPurchasedBalance] = usePersistentState(
+    activeEnvironment,
+    "flex-balance",
+    isSandboxEnv ? 50000 : 0,
+  );
+  const [billingRecords, setBillingRecords] = usePersistentState(
+    activeEnvironment,
+    "billing",
+    isSandboxEnv ? INITIAL_BILLING_RECORDS : [],
+  );
+  // Toast Feedback Banner
+  const [toast, setToast] = useState(null);
+
+
+  return {
+    liveInventory,
+    projectSaving,
+    setProjectSaving,
+    mobileNavOpen,
+    setMobileNavOpen,
+    probingRoute,
+    setProbingRoute,
+    storageError,
+    isSandboxEnv,
+    setUserAccount,
+    userAccount,
+    profileNameInput,
+    setProfileNameInput,
+    newEmailInput,
+    setNewEmailInput,
+    emailVerifyCode,
+    setEmailVerifyCode,
+    previewEmailChallenge,
+    setPreviewEmailChallenge,
+    showDeleteAccountModal,
+    setShowDeleteAccountModal,
+    deleteAccountConfirmText,
+    setDeleteAccountConfirmText,
+    setAccountDeletedScreen,
+    accountDeletedScreen,
+    workspace,
+    setWorkspace,
+    workspaceNameInput,
+    setWorkspaceNameInput,
+    setProjects,
+    projects,
+    previewAccountUsage,
+    setAccountUsage,
+    setActiveProjectId,
+    activeProjectId,
+    showCreateProjectModal,
+    setShowCreateProjectModal,
+    newProjectName,
+    setNewProjectName,
+    projectToDelete,
+    setProjectToDelete,
+    deleteConfirmSlug,
+    setDeleteConfirmSlug,
+    scope,
+    liveResources,
+    setSources,
+    clearSources,
+    setEndpoints,
+    clearEndpoints,
+    setConnections,
+    clearConnections,
+    connections,
+    setLiveSecrets,
+    activeScopeRef,
+    endpoints,
+    sources,
+    issues,
+    setIssues,
+    clearIssues,
+    alertChannels,
+    setAlertChannels,
+    clearAlertChannels,
+    supportTickets,
+    setSupportTickets,
+    setEvents,
+    clearEvents,
+    events,
+    selectedEventId,
+    setSelectedEventId,
+    liveEventDetail,
+    sourceQuery,
+    setSourceQuery,
+    sourceProviderFilter,
+    setSourceProviderFilter,
+    sourceStatusFilter,
+    setSourceStatusFilter,
+    sourceSortBy,
+    setSourceSortBy,
+    sourceViewMode,
+    setSourceViewMode,
+    sourcePage,
+    setSourcePage,
+    showAddSourceModal,
+    setShowAddSourceModal,
+    resourceEdit,
+    setResourceEdit,
+    resourceDelete,
+    setResourceDelete,
+    newSourceName,
+    setNewSourceName,
+    newSourceProvider,
+    setNewSourceProvider,
+    SOURCES_PER_PAGE,
+    logQuery,
+    setLogQuery,
+    logSearchScope,
+    setLogSearchScope,
+    logStatusFilter,
+    setLogStatusFilter,
+    logHttpClassFilter,
+    setLogHttpClassFilter,
+    logSourceFilter,
+    setLogSourceFilter,
+    logDestinationFilter,
+    setLogDestinationFilter,
+    timeWindow,
+    setTimeWindow,
+    liveStreamActive,
+    setLiveStreamActive,
+    clearStreamActive,
+    setTestDestId,
+    clearTestDestination,
+    testDestId,
+    testSource,
+    setTestSource,
+    clearTestSource,
+    testEventType,
+    setTestEventType,
+    clearTestEventType,
+    testSimulateStatus,
+    setTestSimulateStatus,
+    clearTestStatus,
+    testPayloadJson,
+    setTestPayloadJson,
+    clearTestPayload,
+    transformInputJson,
+    setTransformInputJson,
+    clearTransformInput,
+    transformEnvelopeMode,
+    setTransformEnvelopeMode,
+    clearTransformEnvelope,
+    transformTopicRename,
+    setTransformTopicRename,
+    clearTransformTopic,
+    portalSubscribedEvents,
+    setPortalSubscribedEvents,
+    clearPortalSubscriptions,
+    portalMerchantUrl,
+    setPortalMerchantUrl,
+    clearPortalUrl,
+    portalTestReceipt,
+    setPortalTestReceipt,
+    clearPortalTestReceipt,
+    revealedSecrets,
+    setRevealedSecrets,
+    copiedId,
+    setCopiedId,
+    showAddDestModal,
+    setShowAddDestModal,
+    newDestName,
+    setNewDestName,
+    newDestUrl,
+    setNewDestUrl,
+    newDestAutoReplayEnabled,
+    setNewDestAutoReplayEnabled,
+    newDestAutoReplayMode,
+    setNewDestAutoReplayMode,
+    newDestAutoReplayMaxAttempts,
+    setNewDestAutoReplayMaxAttempts,
+    teamMembers,
+    setTeamMembers,
+    inviteEmail,
+    setInviteEmail,
+    inviteRole,
+    setInviteRole,
+    memberToRemove,
+    setMemberToRemove,
+    apiKeys,
+    setApiKeys,
+    clearApiKeys,
+    projectInventory,
+    mfaEnabled,
+    setMfaEnabled,
+    ssrfProtection,
+    setSsrfProtection,
+    payloadRedaction,
+    setPayloadRedaction,
+    previewPlanId,
+    setCurrentPlanId,
+    flexCreditsChoice,
+    setFlexCreditsChoice,
+    previewFlexBalance,
+    setFlexPurchasedBalance,
+    billingRecords,
+    setBillingRecords,
+    supportPrompt,
+    setSupportPrompt,
+    supportReply,
+    setSupportReply,
+    toast,
+    setToast,
+  };
+}

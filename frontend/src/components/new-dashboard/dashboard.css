@@ -1,21 +1,126 @@
 /* Scoped to the replacement dashboard; leave public site styles unchanged. */
-.hs-dashboard { color-scheme: dark; --spacing: 0.25rem; isolation: isolate; }
-.hs-dashboard main { min-width: 0; }
-.hs-dashboard :is(input, select, textarea, button) { max-width: 100%; }
-.hs-dashboard :is(input, select, textarea) { color-scheme: dark; }
-.hs-dashboard :is(button, a, input, select, textarea):focus-visible { outline: 2px solid #818cf8; outline-offset: 2px; }
+.hs-dashboard {
+  color-scheme: dark;
+  --spacing: 0.25rem;
+  isolation: isolate;
+}
+
+.hs-dashboard main {
+  min-width: 0;
+}
+
+.hs-dashboard :is(input, select, textarea, button) {
+  max-width: 100%;
+}
+
+.hs-dashboard :is(input, select, textarea) {
+  color-scheme: dark;
+}
+
+.hs-dashboard :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
+}
+
 .hs-dashboard main [class~="grid"]:has(> [class*="rounded-xl"][class*="border"]),
-.hs-dashboard main [class~="grid"]:has(> [class*="rounded-2xl"][class*="border"]) { gap: 1.25rem; }
-.hs-dashboard main :is([class~="space-y-4"], [class~="space-y-6"]):has(> [class*="rounded-xl"][class*="border"]) { display: flex; flex-direction: column; gap: 1.25rem; }
-.hs-dashboard main :is([class~="space-y-4"], [class~="space-y-6"]):has(> [class*="rounded-xl"][class*="border"]) > * { margin-block: 0; min-width: 0; }
-.hs-dashboard main [class~="grid"] > * { min-width: 0; }
-.hs-dashboard main pre { overflow-x: auto; }
+.hs-dashboard main [class~="grid"]:has(> [class*="rounded-2xl"][class*="border"]) {
+  gap: 1.25rem;
+}
+
+.hs-dashboard main :is([class~="space-y-4"], [class~="space-y-6"]):has(> [class*="rounded-xl"][class*="border"]) {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.hs-dashboard main :is([class~="space-y-4"], [class~="space-y-6"]):has(> [class*="rounded-xl"][class*="border"])>* {
+  margin-block: 0;
+  min-width: 0;
+}
+
+.hs-dashboard main [class~="grid"]>* {
+  min-width: 0;
+}
+
+.hs-dashboard main pre {
+  overflow-x: auto;
+}
+
 @media (max-width: 639px) {
-  .hs-dashboard main [class~="grid"]:has(> [class*="rounded-xl"][class*="border"]) { gap: 1rem; }
-  .hs-dashboard main :is([class~="space-y-4"], [class~="space-y-6"]):has(> [class*="rounded-xl"][class*="border"]) { gap: 1rem; }
+  .hs-dashboard main [class~="grid"]:has(> [class*="rounded-xl"][class*="border"]) {
+    gap: 1rem;
+  }
+
+  .hs-dashboard main :is([class~="space-y-4"], [class~="space-y-6"]):has(> [class*="rounded-xl"][class*="border"]) {
+    gap: 1rem;
+  }
 }
 
 /* Keep long endpoint URLs, editor fields and action groups inside their cards. */
-.hs-dashboard main :is(p, h2, h3, code) { overflow-wrap: anywhere; }
-.hs-dashboard [role='dialog'] { max-height: 90dvh; overflow-y: auto; }
-.hs-dashboard main [class~='flex'] > :is(input, select, textarea) { min-width: 0; }
+.hs-dashboard main :is(p, h2, h3, code) {
+  overflow-wrap: anywhere;
+}
+
+.hs-dashboard [role='dialog'] {
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+
+.hs-dashboard main [class~='flex']> :is(input, select, textarea) {
+  min-width: 0;
+}
+
+/* Toolbar: keep context shrinkable and action targets independently sized. */
+.hs-dashboard-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: .75rem;
+  padding: .5rem clamp(.75rem, 2vw, 1.5rem);
+  min-height: 3.5rem;
+}
+.hs-toolbar-context, .hs-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-width: 0;
+}
+.hs-toolbar-actions { justify-content: flex-end; }
+.hs-toolbar-heading { flex: 1 1 auto; min-width: 0; }
+.hs-toolbar-project, .hs-toolbar-account {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hs-toolbar-project { display: block; font-size: .6875rem; line-height: 1rem; }
+.hs-toolbar-account { max-width: 7.5rem; }
+.hs-toolbar-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  gap: .375rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding-inline: .625rem;
+  white-space: nowrap;
+}
+.hs-toolbar-control > svg { flex: 0 0 auto; }
+.hs-toolbar-wide-label, .hs-toolbar-send-label { display: none; }
+.hs-dashboard-toast { max-width: min(24rem, calc(100% - 2.5rem)); overflow-wrap: anywhere; }
+
+@media (min-width: 640px) {
+  .hs-toolbar-send-label { display: inline; }
+}
+@media (min-width: 1024px) {
+  /* The desktop sidebar exposes the navigation and environment controls. */
+  .hs-toolbar-context > :is(.hs-toolbar-menu, .hs-toolbar-mode) { display: none; }
+}
+@media (min-width: 1280px) {
+  .hs-toolbar-wide-label { display: inline-block; }
+}
+@media (max-width: 479px) {
+  .hs-dashboard-toolbar { grid-template-columns: minmax(0, 1fr); row-gap: .375rem; }
+  .hs-toolbar-actions { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .hs-toolbar-send-label { display: inline; }
+}

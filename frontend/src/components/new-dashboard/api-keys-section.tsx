@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, type FormEvent, type Dispatch, type SetStateAction } from 'react';
 import { Key, Plus, Copy, Check, RefreshCw, Ban, ShieldAlert, X, ChevronDown, Search } from 'lucide-react';
+import { useCurrentTime } from './use-current-time';
 
 const AVAILABLE_SCOPES = [
   { id: 'webhooks:write', desc: 'Ingest and send webhook events' },
@@ -67,6 +68,7 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
   environment: 'Production' | 'Testing'; projectId: string;
   apiKeys: ApiKeyRecord[]; setApiKeys: Dispatch<SetStateAction<ApiKeyRecord[]>>; live?: LiveKeyOptions;
 }) {
+  const now = useCurrentTime();
   const [revealedSecret, setRevealedSecret] = useState<Secret | null>(null);
   const [copied, setCopied] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -156,7 +158,7 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
     <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-x-auto">
       <table className="w-full text-left border-collapse"><thead><tr className="bg-[#0c0c0e] border-b border-zinc-800 text-[11px] font-mono uppercase text-zinc-500">{['Name & Token','Scopes','Expiration','Status','Actions'].map(h => <th className="px-4 py-3 whitespace-nowrap" key={h}>{h}</th>)}</tr></thead>
       <tbody className="divide-y divide-zinc-800/70 text-xs">{apiKeys.map(k => {
-        const expired = k.expiresAt !== null && (live ? Date.parse(k.expiresAt) <= Date.now() : k.expiresAt < dateNow());
+        const expired = k.expiresAt !== null && (live ? Date.parse(k.expiresAt) <= now : k.expiresAt < dateNow());
         const status = k.status === 'revoked' ? 'Revoked' : expired ? 'Expired' : 'Active';
         return <tr key={k.id}><td className="px-4 py-3"><div className="flex items-center gap-2 font-medium text-zinc-100"><Key className="w-3.5 h-3.5 text-zinc-500"/>{k.name}</div><div className="font-mono text-zinc-500 text-[11px] mt-1">{live ? k.maskedKey : <>{k.prefix}••••{k.last4}</>}</div></td><td className="px-4 py-3"><div className="flex flex-wrap gap-1.5">{live && k.standard === true && <span>Standard project permissions</span>}{live && k.standard === undefined && <span>Not reported</span>}{k.scopes.map(scope => <span key={scope} className="bg-indigo-500/10 text-indigo-300 px-2 py-1 rounded font-mono text-[11px]">{scope}</span>)}</div></td><td className="px-4 py-3 text-zinc-400 whitespace-nowrap">{live && k.expiryKnown === false ? 'Not reported' : k.expiresAt || 'No expiration'}</td><td className="px-4 py-3"><span className={status === 'Active' ? 'text-emerald-300' : 'text-rose-300'}>{status}</span></td><td className="px-4 py-3">{status === 'Active' ? <div className="flex gap-2"><button type="button" className={secondary} disabled={busy || (live ? !live.canManage || k.standard !== true : false)} onClick={() => {setError('');setConfirmation({action:'rotate',key:k});}}><RefreshCw className="w-3.5 h-3.5"/>Rotate</button><button type="button" className={secondary+' text-rose-300'} disabled={busy || (live ? !live.canManage : false)} onClick={() => {setError('');setConfirmation({action:'revoke',key:k});}}><Ban className="w-3.5 h-3.5"/>Revoke</button></div> : <span className="text-zinc-500">Deactivated</span>}</td></tr>;
       })}{!apiKeys.length && <tr><td colSpan={5} className="py-10 text-center text-zinc-500">No API keys in this environment yet.</td></tr>}</tbody></table>

@@ -107,12 +107,14 @@ trigger a Coolify production deployment until every gate passes.
 
 ### Login session metadata
 
-The matching Django API and each deployed Cloudflare Worker use a dedicated
-`HOOKSTRIDE_LOGIN_METADATA_SECRET` runtime secret (32+ random characters).
-Dev and production must have different keys; do not reuse session encryption
-or OAuth keys. The Worker sends a fresh token-bound HMAC after successful
-email/Google/MFA login or authenticator session replacement. Only Cloudflare's
-edge-observed IP is relayed, never arbitrary forwarding headers. An absent key
-or transport failure does not block login. Apply the backend migration and
-verify the actual edge path before enabling the live relay. Device labels are
-user-agent hints, not authenticated identities.
+The matching Django API and Cloudflare Worker use a dedicated
+`HOOKSTRIDE_LOGIN_METADATA_SECRET` runtime secret (at least 32 random characters).
+Dev and production use different keys. Do not reuse session encryption or OAuth
+keys. Provision both sides before deploying the relay. It sends a fresh,
+token-bound HMAC after verified email/Google/MFA sign-in or authenticator
+session replacement. Only the trusted Cloudflare edge path can attest an
+observed client IP; forwarding headers and Worker subrequests are not trusted.
+An absent runtime key or a relay failure does not block otherwise valid login.
+Device labels are user-agent hints, never identity or authentication factors.
+Verify a real edge login and the session list before treating metadata as
+available; older sessions cannot be reconstructed.
