@@ -111,6 +111,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     setDeleteAccountConfirmText,
     setAccountDeletedScreen,
     accountDeletedScreen,
+    workspaceDisplayName,
     workspace,
     setWorkspace,
     workspaceNameInput,
@@ -321,6 +322,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     >
       {/* MODULAR LEFT SIDEBAR */}
       <DashboardSidebar
+        workspaceDisplayName={workspaceDisplayName}
         currentPlan={currentPlan}
         effectiveQuotaLimit={effectiveQuotaLimit}
         accountUsage={accountUsage}

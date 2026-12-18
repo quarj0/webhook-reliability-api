@@ -47,6 +47,7 @@ test('signed-in dashboard uses real inventory without writing Production data to
   await expect(page.locator('aside').getByRole('button',{name:'Production',exact:true})).toBeVisible();
   await page.locator('nav').getByRole('button',{name:/^Projects/}).click();
   await expect(page.getByRole('heading',{name:'Backend Project',exact:true})).toBeVisible();
+  await expect(page.getByTestId('sidebar-workspace-name')).toHaveText('Fixture Workspace');
   const stored = await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('hookstride.dashboard.preview.v2:Production:')));
   expect(stored).toEqual([]);
   await page.getByTitle('Delete Backend Project').click();

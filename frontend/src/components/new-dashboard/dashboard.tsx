@@ -275,6 +275,8 @@ function EnvironmentDashboard({
     (liveInventory.memberships.length === 1
       ? liveInventory.memberships[0]
       : null);
+  const workspaceDisplayName =
+    (live ? liveMembership?.account_name : workspace.name)?.trim() || "Workspace";
   const canCreateLive =
     liveInventory.status === "ready" &&
     liveInventory.capabilities?.create === true &&
@@ -903,6 +905,7 @@ function EnvironmentDashboard({
     setDeleteAccountConfirmText,
     setAccountDeletedScreen,
     accountDeletedScreen,
+    workspaceDisplayName,
     workspace,
     setWorkspace,
     workspaceNameInput,
