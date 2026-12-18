@@ -618,3 +618,21 @@ test('Testing catalog includes every planned native provider without live reques
   await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toBeVisible();
   expect(requests).toEqual([]);
 });
+
+for (const width of [320, 1366]) {
+  test(`workspace invitation controls have visible spacing at ${width}px`, async ({page}) => {
+    await page.setViewportSize({width,height:780});
+    await page.goto('/dashboard');
+    await navigate(page,'Projects',width<1024);
+    await expect(page.getByText('Project Setup',{exact:true}).first()).toBeVisible();
+    await navigate(page,'Workspace & Team',width<1024);
+    await expect(page.getByText('Webhook Delivery',{exact:true})).toBeVisible();
+    const form=page.locator('form').filter({has:page.getByRole('button',{name:'Send Workspace Invite'})});
+    const input=(await form.getByRole('textbox').boundingBox())!;
+    const role=(await form.getByRole('combobox').boundingBox())!;
+    const send=(await form.getByRole('button',{name:'Send Workspace Invite'}).boundingBox())!;
+    expect(Math.min(role.y,send.y) - input.y - input.height).toBeGreaterThanOrEqual(10);
+    const stacked=send.y>=role.y+role.height;
+    expect(stacked ? send.y-role.y-role.height : send.x-role.x-role.width).toBeGreaterThanOrEqual(10);
+  });
+}

@@ -5,6 +5,7 @@ import { readIngressCapacity } from "@/lib/ingress-capacity";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
+import { parseWorkspaceTeam } from "@/lib/workspace-team";
 
 const uuid = "[a-f0-9-]{36}";
 const allowed = [
@@ -137,6 +138,19 @@ export async function GET(
   const reply = (data: unknown, status: number) => NextResponse.json(data, {
     status, headers: { "Cache-Control": "private, no-store" },
   });
+  if (parts.length === 3 && parts[0] === "workspaces" && validId(parts[1]) && parts[2] === "team") {
+    const token = await sessionToken();
+    if (!token) return reply({ detail: "Not authenticated." }, 401);
+    const id = parts[1].toLowerCase();
+    const result = await boundedBackendRead(
+      signal => djangoFetch("/control/v2/workspaces/" + id + "/team/", { signal }, token),
+      response => response.json(), 5000,
+    );
+    if (!result?.ok) return reply({ detail: "Workspace team unavailable." },
+      result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
+    const team = parseWorkspaceTeam(result.data, id);
+    return team ? reply(team, 200) : reply({ detail: "Workspace team unavailable." }, 503);
+  }
   if (parts.length === 4 && parts[0] === "projects" && validId(parts[1]) &&
       parts[2] === "billing" && parts[3] === "usd-quote") {
     const token = await sessionToken();

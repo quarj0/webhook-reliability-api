@@ -112,6 +112,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     setAccountDeletedScreen,
     accountDeletedScreen,
     workspaceDisplayName,
+    activeWorkspaceTeamId,
     canRenameWorkspace,
     workspaceSaving,
     handleSaveWorkspace,
@@ -817,6 +818,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     workspaceNameInput={workspaceNameInput}
                     setWorkspaceNameInput={setWorkspaceNameInput}
                     triggerToast={triggerToast}
+                    activeWorkspaceTeamId={activeWorkspaceTeamId}
                     onSaveWorkspace={handleSaveWorkspace}
                     canRenameWorkspace={canRenameWorkspace}
                     workspaceSaving={workspaceSaving}
