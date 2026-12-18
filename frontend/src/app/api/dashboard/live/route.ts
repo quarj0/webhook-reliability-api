@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
+import { validateDestinationObservations } from "@/lib/destination-observability";
 
 const headers = { "Cache-Control": "private, no-store" };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -146,13 +147,27 @@ export async function GET(request: NextRequest) {
         !(payload.previous === null || typeof payload.previous === "string")) return failure(502);
     const canManage = projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role)));
     const first = payload.results[0];
-    const [create, edit, remove, rotate] = await Promise.all([
+    const ids = payload.results.map(destination => destination.id);
+    // Destination inventory pages contain at most 50 rows. Do not accept
+    // arbitrary caller-chosen IDs for the observability fan-out.
+    const observationRequest = ids.length > 0 && ids.length <= 50 && new Set(ids).size === ids.length
+      ? read(token, root + "destinations/observability/?" +
+        new URLSearchParams(ids.map(id => ["destination", id])))
+      : Promise.resolve(null);
+    const [create, edit, remove, rotate, observed] = await Promise.all([
       canManage && supportsMethod(token, root + "destinations/", "POST"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/", "PATCH"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/", "DELETE"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/rotate-secret/", "POST"),
+      observationRequest,
     ]);
-    return reply({ results: payload.results.map(destinationMetadata), count: payload.count,
+    if (observed?.status === 401) return failure(401);
+    const observations = observed?.status === 200
+      ? validateDestinationObservations(observed.data, projectId, ids)
+      : null;
+    return reply({ results: payload.results.map(destination => ({
+      ...destinationMetadata(destination), observation: observations?.get(destination.id) ?? null,
+    })), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
       capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate} });
   }

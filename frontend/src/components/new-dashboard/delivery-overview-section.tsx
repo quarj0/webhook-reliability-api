@@ -5,6 +5,7 @@ import { ArrowDownRight, ArrowUpRight, Check, Copy, Plus } from "lucide-react";
 import { summarizeDeliveries } from "./delivery-telemetry";
 import { StatusPill } from "./ui-primitives";
 import { useCurrentTime } from "./use-current-time";
+import { formatSuccessLatency } from "@/lib/destination-observability";
 
 export interface TrafficPoint {
   label: string;
@@ -434,7 +435,7 @@ export function DeliveryOverviewSection({
                     </div>
                   </td>
                   <td className="py-3 px-4 font-mono text-zinc-300">
-                    {ep.successRate}% • {ep.avgLatency}ms
+                    {formatSuccessLatency(ep.successRate, ep.avgLatency)}
                   </td>
                   <td className="py-3 px-4 font-mono text-[11px] text-zinc-400">
                     <div className="flex items-center gap-2">
