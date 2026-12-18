@@ -486,3 +486,68 @@ test('workspace owners save the live name before the sidebar updates',async({pag
   await expect(save).toBeDisabled();
   expect(writes).toEqual([{name:'Updated Organization'},{name:'Updated Organization'}]);
 });
+
+test('workspace team read requires authentication',async({request})=>{
+  const response=await request.get('/api/control/workspaces/'+workspaceId+'/team');
+  expect(response.status()).toBe(401);
+  expect(response.headers()['cache-control']).toContain('no-store');
+});
+
+test('the existing workspace team table and invite form use the live roster',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  let role='admin';
+  let inviteAllowed=true;
+  let inviteFails=true;
+  let invitation=false;
+  let reads=0;
+  const writes: unknown[]=[];
+  const id='33333333-3333-4333-8333-333333333333';
+  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},
+    memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role}],projects:[],capabilities:{}}}));
+  await page.route('**/api/control/workspaces/'+workspaceId+'/team',route=>{
+    const request=route.request();
+    if(request.method()==='POST'){
+      writes.push(request.postDataJSON());
+      if(inviteFails)return route.fulfill({status:429,json:{detail:'Invitation limit reached.'}});
+      invitation=true;
+      return route.fulfill({status:201,json:{id,sent:true}});
+    }
+    reads++;
+    return route.fulfill({json:{id:workspaceId,role,canInvite:inviteAllowed,
+      members:[{id,email:'owner@example.invalid',role:'owner'}],
+      invitations:invitation?[{id,email:'member@example.invalid',role:'viewer'}]:[]}});
+  });
+  await page.goto('/dashboard');
+  const openTeam=()=>page.locator('nav').getByRole('button',{name:/^Workspace & Team/}).click();
+  await openTeam();
+  await expect(page.getByRole('row',{name:/owner@example.invalid/})).toBeVisible();
+  const field=page.getByPlaceholder('colleague@company.com');
+  const send=page.getByRole('button',{name:'Send Workspace Invite'});
+  await expect(page.getByRole('option',{name:'Role: Admin'})).toBeDisabled();
+  await page.locator('form').getByRole('combobox').selectOption('Viewer');
+  await field.fill('member@example.invalid');
+  await send.click();
+  await expect(page.getByText('Invitation not confirmed',{exact:true})).toBeVisible();
+  await expect(page.getByRole('row',{name:/member@example.invalid/})).toHaveCount(0);
+  inviteFails=false;
+  await send.click();
+  const row=page.getByRole('row',{name:/member@example.invalid.*Pending Invite/});
+  await expect(row).toBeVisible();
+  await expect(row.getByRole('button',{name:/Remove member/})).toBeDisabled();
+  await expect(field).toHaveValue('');
+  expect(writes).toEqual([{email:'member@example.invalid',role:'viewer'},{email:'member@example.invalid',role:'viewer'}]);
+  inviteAllowed=false;
+  await page.reload();
+  await openTeam();
+  await expect(row).toBeVisible();
+  await expect(send).toBeDisabled();
+  // A viewer never requests an admin-only roster.
+  role='viewer';
+  const before=reads;
+  await page.reload();
+  await openTeam();
+  await expect(page.getByText('Workspace team unavailable.',{exact:true})).toBeVisible();
+  await expect(send).toBeDisabled();
+  expect(reads).toBe(before);
+  expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('hookstride.dashboard.preview.v2:Production:')))).toEqual([]);
+});

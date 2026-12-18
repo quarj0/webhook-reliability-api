@@ -943,6 +943,7 @@ function EnvironmentDashboard({
     setAccountDeletedScreen,
     accountDeletedScreen,
     workspaceDisplayName,
+    activeWorkspaceTeamId: liveInventory.status === "ready" && ["owner", "admin"].includes(liveMembership?.role) ? liveMembership.account_id : null,
     canRenameWorkspace,
     workspaceSaving,
     handleSaveWorkspace,
