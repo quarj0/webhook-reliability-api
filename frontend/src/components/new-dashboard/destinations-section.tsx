@@ -2,7 +2,7 @@
 // @ts-nocheck
 'use client';
 
-import { Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
 
 export function DestinationsSection({
@@ -11,7 +11,7 @@ export function DestinationsSection({
   setTestDestId, setTestEventType, setResourceEdit, setResourceDelete,
   handleToggleEndpoint, handleSimulateRecovery, live, revealedSecrets,
   setLiveSecrets, activeProjectId, setRevealedSecrets,
-  handleRotateEndpointSecret, handleUpdateEndpointAutoReplay,
+  handleRotateEndpointSecret, handleUpdateEndpointAutoReplay, copyToClipboard, copiedId,
 }) {
   return (
                 <div className="space-y-4">
@@ -66,6 +66,8 @@ export function DestinationsSection({
                   <div className="space-y-3">
                     {endpoints.map((ep) => {
                       const isRevealed = !!revealedSecrets[ep.id];
+                      const copyId = "destination-secret:" + ep.id;
+                      const hasSecret = typeof ep.secret === "string" && ep.secret.length > 0;
                       const autoPolicy = ((live || replayAccess.automatic) &&
                         ep.autoReplay) || {
                         enabled: false,
@@ -218,6 +220,18 @@ export function DestinationsSection({
                                 </span>
                               </div>
                               <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={!hasSecret}
+                                  onClick={() => {
+                                    if (hasSecret) void copyToClipboard(ep.secret, copyId);
+                                  }}
+                                  className="inline-flex min-h-7 min-w-7 items-center justify-center rounded text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+                                  title={hasSecret ? "Copy Signing Secret" : "Signing secret unavailable to copy"}
+                                  aria-label="Copy Signing Secret"
+                                >
+                                  {copiedId === copyId && hasSecret ? <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                                </button>
                                 <button
                                   disabled={live && !ep.secret}
                                   onClick={() => {

@@ -140,6 +140,25 @@ test('testing resources remain isolated by project and environment', async ({ pa
   expect(requests).toEqual([]);
 });
 
+test('project IDs and masked preview signing secrets can be copied without revealing or rotating',async({page,context})=>{
+  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3213'});
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/dashboard');
+  await navigate(page,'Projects',true);
+  const projectId=await page.getByText('proj_checkout_prod',{exact:true}).textContent();
+  await page.getByRole('button',{name:'Copy project ID for Checkout Core',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(projectId);
+  await navigate(page,'Destinations',true);
+  const password=page.getByText('HMAC Signing Secret',{exact:true}).first().locator('../..');
+  await expect(password.getByTitle('Toggle Secret Visibility')).toBeVisible();
+  await expect(password.getByTitle('Rotate Signing Secret')).toBeVisible();
+  const mask=password.getByText(/^whsec_•+$/);
+  await expect(mask).toBeVisible();
+  await password.getByRole('button',{name:'Copy Signing Secret',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe('whsec_8f9a2b3c4d5e6f7a8b9c0d1e2f3a4b5c');
+  await expect(mask).toBeVisible();
+});
+
 test('scoped API keys are created, revealed once, rotated and revoked; production starts empty', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
   await page.goto('/dashboard');

@@ -700,6 +700,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Destination inventory and replay policies */}
                 {!showNoProjectEmptyState && activeNav === "destinations" && (
                   <DestinationsSection
+                    copyToClipboard={copyToClipboard}
+                    copiedId={copiedId}
                     triggerToast={triggerToast}
                     currentPlan={currentPlan}
                     endpoints={endpoints}
@@ -798,6 +800,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Project inventory and selection */}
                 {activeNav === "projects" && (
                   <ProjectsSection
+                    copyToClipboard={copyToClipboard}
+                    copiedId={copiedId}
                     currentPlan={currentPlan}
                     projects={projects}
                     live={live}
