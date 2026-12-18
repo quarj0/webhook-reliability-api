@@ -217,6 +217,48 @@ test('connection create edit and delete update scoped routing inventory', async 
   await expect(row).toHaveCount(0);
 });
 
+test('Polling Stream previews the automatic group without registering an HTTP destination', async ({ page }) => {
+  await page.setViewportSize({width:390,height:680});
+  const writes: string[] = [];
+  await page.route('**/api/**', async route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().url());
+    await route.abort();
+  });
+  await page.goto('/dashboard');
+  await navigate(page,'Destinations',true);
+  const open = page.getByRole('button',{name:'Register Destination',exact:true});
+  const dialog = page.getByRole('dialog',{name:'Register Outbound Destination'});
+  const push = dialog.getByRole('radio',{name:'HTTP Push',exact:true});
+  const pull = dialog.getByRole('radio',{name:'Polling Stream',exact:true});
+  const create = dialog.getByRole('button',{name:'Create Destination',exact:true});
+  const receiver = dialog.getByLabel('HTTPS Receiver URL');
+  await open.click();
+  await expect(push).toBeChecked();
+  await dialog.getByLabel('Destination Name').fill('Warehouse Receiver');
+  await receiver.fill('https://receiver.example.invalid/orders');
+  await pull.check();
+  await expect(pull).toBeChecked();
+  await expect(dialog.getByRole('status')).toContainText('default consumer group');
+  await expect(receiver).toHaveCount(0);
+  await expect(create).toBeDisabled();
+  // Submission must be guarded in the handler as well as in the button.
+  await dialog.evaluate((form: HTMLFormElement) => form.requestSubmit());
+  await expect(dialog).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Warehouse Receiver',exact:true})).toHaveCount(0);
+  await push.check();
+  await expect(receiver).toHaveValue('https://receiver.example.invalid/orders');
+  await create.click();
+  await expect(page.getByRole('heading',{name:'Warehouse Receiver',exact:true})).toBeVisible();
+
+  await open.click();
+  await pull.check();
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await open.click();
+  await expect(push).toBeChecked();
+  expect(writes).toEqual([]);
+});
+
+
 test('project deletion in Production cannot erase Testing projects, and both persist after reload', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
   await page.goto('/dashboard');
