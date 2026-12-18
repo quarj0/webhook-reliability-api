@@ -1,6 +1,7 @@
 "use client";
 
-import { Download, RotateCcw, Search } from "lucide-react";
+import { Check, ChevronDown, Download, RotateCcw, Search } from "lucide-react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { HighlightText, StatusPill } from "./ui-primitives";
 
 export interface LogEndpointOption {
@@ -46,6 +47,155 @@ export interface SearchableLogsSectionProps {
   live?: boolean;
 }
 
+type FilterOption = readonly [value: string, label: string];
+
+function InspectorFilter({
+  label,
+  value,
+  onChange,
+  options,
+  className,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: readonly FilterOption[];
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const openingIndex = useRef(0);
+  const typeahead = useRef({ value: "", time: 0 });
+  const id = useId();
+  const selectedIndex = options.findIndex(([option]) => option === value);
+
+  function show(index = Math.max(0, selectedIndex)) {
+    openingIndex.current = index;
+    setOpen(true);
+  }
+
+  function close() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    list.current?.querySelectorAll("button")[openingIndex.current]?.focus();
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", dismissOutside);
+    return () => document.removeEventListener("pointerdown", dismissOutside);
+  }, [open]);
+
+  function handleListKey(event: KeyboardEvent<HTMLDivElement>) {
+    const buttons = Array.from(list.current?.querySelectorAll("button") ?? []);
+    const index = buttons.findIndex((button) => button === document.activeElement);
+    let next: number;
+    switch (event.key) {
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        return;
+      case "ArrowDown":
+        next = Math.min(buttons.length - 1, index + 1);
+        break;
+      case "ArrowUp":
+        next = Math.max(0, index - 1);
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = buttons.length - 1;
+        break;
+      default: {
+        if (event.key.length !== 1 || event.key === " " || event.ctrlKey || event.metaKey || event.altKey) return;
+        const time = Date.now();
+        const key = event.key.toLocaleLowerCase();
+        const previous = typeahead.current;
+        const prefix = time - previous.time < 600 ? previous.value + key : key;
+        typeahead.current = { value: prefix, time };
+        const start = prefix.length === 1 ? index + 1 : Math.max(0, index);
+        next = options.findIndex((_, offset) =>
+          options[(start + offset) % options.length][1].toLocaleLowerCase().startsWith(prefix),
+        );
+        if (next < 0) return;
+        next = (start + next) % options.length;
+      }
+    }
+    event.preventDefault();
+    buttons[next]?.focus();
+  }
+
+  return (
+    <div
+      ref={root}
+      className={`relative max-w-full min-w-0 ${className ?? ""}`}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => open ? close() : show()}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            show(selectedIndex >= 0 ? selectedIndex : event.key === "ArrowUp" ? options.length - 1 : 0);
+          } else if (open && event.key === "Escape") {
+            event.stopPropagation();
+            close();
+          }
+        }}
+        className="flex w-full items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5 text-left text-xs text-zinc-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-400"
+      >
+        <span className="truncate" title={options[selectedIndex]?.[1]}>{options[selectedIndex]?.[1] ?? label}</span>
+        <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
+      </button>
+      {open && (
+        <div
+          ref={list}
+          id={id}
+          role="listbox"
+          aria-label={label}
+          onKeyDown={handleListKey}
+          className="absolute z-20 mt-0.5 max-h-[9.625rem] w-full overflow-y-auto overscroll-contain rounded-lg border border-zinc-700 bg-[#18181b] p-1 shadow-lg"
+        >
+          {options.map(([option, name]) => (
+            <button
+              key={option}
+              type="button"
+              role="option"
+              aria-selected={option === value}
+              tabIndex={-1}
+              onClick={() => {
+                onChange(option);
+                close();
+              }}
+              className="flex w-full cursor-pointer items-center justify-between gap-1 rounded px-1.5 py-1 text-left text-xs text-zinc-200 hover:bg-zinc-700 focus:bg-zinc-700 focus:outline-none aria-selected:text-indigo-200"
+            >
+              <span className="min-w-0 break-words">{name}</span>
+              {option === value && <Check aria-hidden="true" className="size-3 shrink-0" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SearchableLogsSection({
   logQuery,
   setLogQuery,
@@ -70,15 +220,15 @@ export function SearchableLogsSection({
 }: SearchableLogsSectionProps) {
   return (
     <div className="space-y-4">
-      <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3">
-        <div className="flex flex-col md:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-2.5" />
+      <div className="@container rounded-xl border border-zinc-800/90 bg-[#111113] p-4">
+        <div className="grid items-start gap-x-2.5 gap-y-3 @min-[590px]:grid-cols-[minmax(0,1fr)_13.25rem_auto]">
+          <div className="relative min-w-0">
+            <Search className="absolute left-3.5 top-2.5 size-4 text-zinc-500" />
             <input
               type="text"
               value={logQuery}
               onChange={(e) => setLogQuery(e.target.value)}
-              placeholder="Query event IDs (evt_...), payload JSON values (cus_R92mK01x, NGN), headers, or receiver errors..."
+              placeholder="Query event IDs (evt_...), payload JSON values (cus_R92mK01x, USD), headers, or receiver errors..."
               className="w-full bg-[#09090b] border border-zinc-800 rounded-lg pl-10 pr-20 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-indigo-500/70 font-mono"
             />
             {logQuery && (
@@ -91,82 +241,80 @@ export function SearchableLogsSection({
             )}
           </div>
 
-          <select
+          <InspectorFilter
+            label="Search scope"
             value={logSearchScope}
-            onChange={(e) => setLogSearchScope(e.target.value)}
-            className="bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500/70 cursor-pointer"
-          >
-            <option value="all">Scope: All Log Fields</option>
-            <option value="id_type">Scope: Event ID & Type</option>
-            <option value="payload">Scope: JSON Payload</option>
-            <option value="headers">Scope: Request Headers</option>
-            <option value="response">Scope: Receiver Response</option>
-          </select>
+            onChange={setLogSearchScope}
+            options={[
+              ["all", "Scope: All Log Fields"],
+              ["id_type", "Scope: Event ID & Type"],
+              ["payload", "Scope: JSON Payload"],
+              ["headers", "Scope: Request Headers"],
+              ["response", "Scope: Receiver Response"],
+            ]}
+            className="[&>button]:py-2"
+          />
 
           <button
             disabled={live}
             onClick={onExportLogs}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs font-medium text-zinc-200 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-xs font-medium text-zinc-200 cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5 text-zinc-400" />
             Export JSON
           </button>
-        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <select
+          <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[590px]:col-span-3 @min-[970px]:col-span-1">
+            <InspectorFilter
+              label="Delivery status"
               value={logStatusFilter}
-              onChange={(e) => setLogStatusFilter(e.target.value)}
-              className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
-            >
-              <option value="All">Status: All</option>
-              <option value="Delivered">Delivered</option>
-              <option value="Retrying">Retrying</option>
-              <option value="Failed / DLQ">Failed / DLQ</option>
-            </select>
-
-            <select
+              onChange={setLogStatusFilter}
+              options={[
+                ["All", "Status: All"],
+                ["Delivered", "Delivered"],
+                ["Retrying", "Retrying"],
+                ["Failed / DLQ", "Failed / DLQ"],
+              ]}
+              className="w-[7.5rem]"
+            />
+            <InspectorFilter
+              label="HTTP status"
               value={logHttpClassFilter}
-              onChange={(e) => setLogHttpClassFilter(e.target.value)}
-              className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
-            >
-              <option value="All">HTTP: All Codes</option>
-              <option value="2xx">2xx Success</option>
-              <option value="429">429 Throttled</option>
-              <option value="5xx">5xx Receiver Error</option>
-            </select>
-
-            <select
+              onChange={setLogHttpClassFilter}
+              options={[
+                ["All", "HTTP: All Codes"],
+                ["2xx", "2xx Success"],
+                ["429", "429 Throttled"],
+                ["5xx", "5xx Receiver Error"],
+              ]}
+              className="w-[9.875rem]"
+            />
+            <InspectorFilter
+              label="Source"
               value={logSourceFilter}
-              onChange={(e) => setLogSourceFilter(e.target.value)}
-              className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
-            >
-              <option value="All">Source: All</option>
-              <option value="Stripe">Stripe</option>
-              <option value="Paystack">Paystack</option>
-              <option value="Resend">Resend</option>
-              <option value="GitHub">GitHub</option>
-              <option value="Internal">Internal</option>
-            </select>
-
-            <select
+              onChange={setLogSourceFilter}
+              options={[
+                ["All", "Source: All"],
+                ["Stripe", "Stripe"],
+                ["Paystack", "Paystack"],
+                ["Resend", "Resend"],
+                ["GitHub", "GitHub"],
+                ["Internal", "Internal"],
+              ]}
+              className="w-[6.75rem]"
+            />
+            <InspectorFilter
+              label="Destination"
               value={logDestinationFilter}
-              onChange={(e) => setLogDestinationFilter(e.target.value)}
-              className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
-            >
-              <option value="All">Destination: All</option>
-              {endpoints.map((ep) => (
-                <option key={ep.id} value={ep.id}>
-                  {ep.name}
-                </option>
-              ))}
-            </select>
+              onChange={setLogDestinationFilter}
+              options={[["All", "Destination: All"], ...endpoints.map((ep) => [ep.id, ep.name] as const)]}
+              className="w-[14.25rem] @min-[970px]:w-auto @min-[970px]:max-w-[14.25rem] @min-[970px]:flex-[1_1_9rem]"
+            />
           </div>
 
-          <div className="flex items-center gap-1.5 text-[11px]">
-            <span className="text-zinc-500 font-mono">Quick:</span>
-            {["invoice.paid", "429", "503", "NGN"].map((chip) => (
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 self-center text-[11px] @min-[590px]:col-span-2 @min-[590px]:col-start-2 @min-[970px]:row-start-2">
+            <span className="font-mono text-zinc-500">Quick:</span>
+            {["invoice.paid", "200", "429", "503", "USD"].map((chip) => (
               <button
                 key={chip}
                 onClick={() => setLogQuery(chip)}
