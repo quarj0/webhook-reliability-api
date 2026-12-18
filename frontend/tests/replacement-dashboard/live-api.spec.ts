@@ -35,10 +35,12 @@ test('signed-in Testing signs out the real browser session from the toolbar', as
   });
   await page.goto('/dashboard');
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page).toHaveURL(url => url.pathname === '/dashboard' && url.searchParams.get('mode') === 'testing');
+  const dashboardUrl = page.url();
   const signOut=page.locator('.hs-dashboard-toolbar').getByRole('button',{name:'Sign out'});
   await signOut.click();
   await expect(page.getByText('Sign-out could not be completed. Please retry.')).toBeVisible();
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page).toHaveURL(dashboardUrl);
   await expect(signOut).toBeEnabled();
   fail=false;
   await signOut.click();
