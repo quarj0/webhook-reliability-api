@@ -124,3 +124,11 @@
   .hs-toolbar-actions { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
   .hs-toolbar-send-label { display: inline; }
 }
+
+.hs-dashboard .hs-compact-option:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  .hs-dashboard .hs-compact-option { min-height: 2.25rem; }
+}
