@@ -181,6 +181,7 @@ func main() {
 			admission:            admission,
 			inboundVolumeReader:  postgresStore{metrics},
 			destinationHealthReader: postgresStore{metrics},
+			sourceStateReader: postgresStore{metrics},
 			recoveryNoticeReader: postgresStore{metrics},
 			ready: func(ctx context.Context) error {
 				if err := writer.Ping(ctx); err != nil {
