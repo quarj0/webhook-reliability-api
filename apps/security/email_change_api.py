@@ -1,7 +1,7 @@
 """Start and confirm an account email change from a fresh dashboard session."""
 
-import secrets
 import logging
+import secrets
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -18,9 +18,9 @@ from apps.controlplane.account_erasure import digest
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountEmailChange, ControlToken
 from apps.controlplane.serializers import USERNAME_MAX_LENGTH
+from apps.security.login_sessions_api import _active_sessions
 from apps.security.mfa import has_mfa
 from apps.security.passwordless import _mail
-from apps.security.login_sessions_api import _active_sessions
 
 User = get_user_model()
 logger = logging.getLogger(__name__)

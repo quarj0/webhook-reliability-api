@@ -1,8 +1,8 @@
 from datetime import timedelta
 
 import pytest
-from django.core.cache import cache
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -152,7 +152,10 @@ def test_email_change_preserves_management_token_and_logs_out_django_session(
         raise ValidationError("SMTP unavailable")
 
     sent = []
-    monkeypatch.setattr("apps.security.email_change_api._mail", lambda to, subj, body: sent.append((to, subj, body)))
+    monkeypatch.setattr(
+        "apps.security.email_change_api._mail",
+        lambda to, subj, body: sent.append((to, subj, body)),
+    )
     user = User.objects.create_user(username="owner@example.com", email="owner@example.com")
     client, _ = _authed_client(user)
     _, other_dashboard = _authed_client(user)
@@ -161,13 +164,19 @@ def test_email_change_preserves_management_token_and_logs_out_django_session(
     old_hash = user.get_session_auth_hash()
 
     with django_capture_on_commit_callbacks(execute=True):
-        start = client.post("/control/v2/account/email-change/", {"email": "updated@example.com"}, format="json")
+        start = client.post(
+            "/control/v2/account/email-change/",
+            {"email": "updated@example.com"},
+            format="json",
+        )
     assert start.status_code == 202
     code = next(word for word in sent[0][2].split() if word.isdigit() and len(word) == 6)
     monkeypatch.setattr("apps.security.email_change_api._mail", fail_mail)
 
     with django_capture_on_commit_callbacks(execute=True):
-        confirm = client.post("/control/v2/account/email-change/confirm/", {"code": code}, format="json")
+        confirm = client.post(
+            "/control/v2/account/email-change/confirm/", {"code": code}, format="json"
+        )
     assert confirm.status_code == 200
 
     other_dashboard.refresh_from_db()

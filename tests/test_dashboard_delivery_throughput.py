@@ -13,17 +13,25 @@ from apps.webhooks.models import Account, Endpoint, Event, Project
 @override_settings(HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=False)
 class DashboardDeliveryThroughputTests(TestCase):
     def setUp(self):
-        user = get_user_model().objects.create_user(username="throughput@example.test", email="throughput@example.test")
+        user = get_user_model().objects.create_user(
+            username="throughput@example.test", email="throughput@example.test",
+        )
         account = Account.objects.create(name="Traffic", slug="traffic")
-        AccountMembership.objects.create(account=account, user=user, role=AccountMembership.Role.VIEWER)
+        AccountMembership.objects.create(
+            account=account, user=user, role=AccountMembership.Role.VIEWER,
+        )
         self.project = Project.objects.create(account=account, name="Traffic", slug="traffic")
         other = Account.objects.create(name="Other", slug="traffic-other")
         self.other = Project.objects.create(account=other, name="Other", slug="other")
-        self.endpoint = Endpoint.objects.create(project=self.project, name="Active", url="https://example.com")
+        self.endpoint = Endpoint.objects.create(
+            project=self.project, name="Active", url="https://example.com",
+        )
         paused = Endpoint.objects.create(
             project=self.project, name="Paused", url="https://example.com", is_active=False,
         )
-        foreign = Endpoint.objects.create(project=self.other, name="Other", url="https://example.com")
+        foreign = Endpoint.objects.create(
+            project=self.other, name="Other", url="https://example.com",
+        )
         self.now = timezone.now()
         for endpoint, state, attempts, age in [
             (self.endpoint, Event.Status.DELIVERED, 2, 10),
@@ -62,7 +70,9 @@ class DashboardDeliveryThroughputTests(TestCase):
                 buckets = response.data["buckets"]
                 self.assertEqual(len(buckets), size)
                 self.assertEqual(
-                    tuple(sum(b[key] for b in buckets) for key in ("delivered", "retried", "failed")),
+                    tuple(
+                        sum(b[key] for b in buckets) for key in ("delivered", "retried", "failed")
+                    ),
                     counts,
                 )
         self.assertEqual(self.client.get(self.path(self.other)).status_code, 404)
@@ -80,4 +90,5 @@ class DashboardDeliveryThroughputTests(TestCase):
 
     @override_settings(HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=True)
     def test_long_window_keeps_existing_plan_gate(self):
-        self.assertEqual(self.client.get(self.path(self.project), {"window": "30d"}).status_code, 403)
+        response = self.client.get(self.path(self.project), {"window": "30d"})
+        self.assertEqual(response.status_code, 403)

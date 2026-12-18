@@ -102,7 +102,7 @@ class ProjectDeliveryThroughputView(ControlPlaneAuthenticatedView):
         parameters=[
             OpenApiParameter(
                 "window", str, enum=list(WINDOWS),
-                description="Rolling retained delivery cohort on active destinations (default 24h).",
+                description="Retained delivery cohort on active destinations (default 24h).",
             ),
         ],
         responses=OpenApiTypes.OBJECT,
