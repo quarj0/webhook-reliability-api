@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { recordLoginMetadata } from "@/lib/login-metadata";
 import { googleSignInEnabled } from "@/lib/google-signin-policy";
 import { supportTicketDestination } from "@/lib/support-ticket";
 import {
@@ -151,6 +152,7 @@ export async function GET(request: NextRequest) {
     if (!verified.token || !verified.expires_at) {
       return fail("Invalid response from Google sign-in. Try again.");
     }
+    await recordLoginMetadata(request, verified.token);
     const result = NextResponse.redirect(new URL(destination, request.url), {
       headers: { "Cache-Control": "no-store" },
     });
