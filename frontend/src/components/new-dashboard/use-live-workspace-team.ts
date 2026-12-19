@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { WorkspaceTeam } from '@/lib/workspace-team';
 import { liveRequest } from './live-dashboard-api';
 
@@ -12,12 +12,16 @@ export function useLiveWorkspaceTeam(workspaceId: string | null) {
   const [version, setVersion] = useState(0);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const pending = useRef(false);
+  const mounted = useRef(false);
   const scope = useRef(workspaceId);
-  scope.current = workspaceId;
+  useLayoutEffect(() => {
+    mounted.current = true;
+    scope.current = workspaceId;
+    return () => { mounted.current = false; };
+  }, [workspaceId]);
   useEffect(() => {
     if (!workspaceId) return;
     const controller = new AbortController();
-    setSnapshot(null);
     liveRequest('/api/control/workspaces/' + encodeURIComponent(workspaceId) + '/team', {
       signal: controller.signal,
     }).then((data: WorkspaceTeam) => {
@@ -31,30 +35,77 @@ export function useLiveWorkspaceTeam(workspaceId: string | null) {
   const current = workspaceId && snapshot?.id === workspaceId ? snapshot : null;
   const team = current?.team ?? null;
 
-  async function sendInvitation(email: string, rawRole: string) {
-    if (!workspaceId || !team?.canInvite || pending.current) return false;
-    const role = rawRole.toLowerCase();
-    if (!['admin', 'developer', 'viewer'].includes(role) ||
-        (role === 'admin' && team.role !== 'owner')) return false;
+  const root = workspaceId ? '/api/control/workspaces/' + encodeURIComponent(workspaceId) : '';
+  const member = (id: string) => team?.members.find((row) => row.id === id);
+  function canManageMember(id: string) {
+    const target = member(id);
+    return !!target && target.role !== 'owner' &&
+      (team?.role === 'owner' || target.role !== 'admin');
+  }
+  function canCancelInvitation(id: string) {
+    return team?.invitations.some((row) => row.id === id) === true;
+  }
+
+  async function write(path: string, body: object, confirmed: (value: unknown) => boolean) {
+    if (!root || pending.current || scope.current !== workspaceId) return false;
     pending.current = true;
     setPendingId(workspaceId);
     try {
-      const result = await liveRequest('/api/control/workspaces/' + encodeURIComponent(workspaceId) + '/team', {
+      const result = await liveRequest(root + path, {
         method: 'POST',
-        body: JSON.stringify({ email, role }),
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(12000),
       });
-      if (!result || result.sent !== true || typeof result.id !== 'string' || !validInviteId.test(result.id))
-        throw new Error('The server did not confirm the invitation.');
-      return scope.current === workspaceId;
+      if (!confirmed(result)) throw new Error('The server did not confirm the change. Refresh the roster before retrying.');
+      return mounted.current && scope.current === workspaceId;
+    } catch (error) {
+      if (!mounted.current || scope.current !== workspaceId) return false;
+      throw error;
     } finally {
       pending.current = false;
-      setPendingId(null);
-      // A timed-out write can still land; reconcile before accepting another submission.
-      if (scope.current === workspaceId) {
+      if (mounted.current) setPendingId(null);
+      // A timed-out write can still land; reconcile this roster before another submission.
+      if (mounted.current && scope.current === workspaceId) {
         setSnapshot(null);
         setVersion((n) => n + 1);
       }
     }
   }
-  return { team, loading: !!workspaceId && !current, saving: !!pendingId, sendInvitation };
+
+  function sendInvitation(email: string, rawRole: string) {
+    const role = rawRole.toLowerCase();
+    if (!team?.canInvite || !['admin', 'developer', 'viewer'].includes(role) ||
+        (role === 'admin' && team.role !== 'owner')) return false;
+    return write('/team', { email, role }, (value) => {
+      const result = value as { sent?: unknown; id?: unknown } | null;
+      return result?.sent === true && typeof result.id === 'string' && validInviteId.test(result.id);
+    });
+  }
+
+  function changeMemberRole(id: string, rawRole: string) {
+    const role = rawRole.toLowerCase();
+    if (!canManageMember(id) || !['admin', 'developer', 'viewer'].includes(role) ||
+        (role === 'admin' && team?.role !== 'owner') || member(id)?.role === role) return false;
+    return write('/members/' + encodeURIComponent(id), { action: 'role', role }, isUpdated);
+  }
+
+  function removeMember(id: string) {
+    if (!canManageMember(id)) return false;
+    return write('/members/' + encodeURIComponent(id), { action: 'remove' }, isUpdated);
+  }
+
+  function cancelInvitation(id: string) {
+    if (!canCancelInvitation(id)) return false;
+    return write('/invitations/' + encodeURIComponent(id) + '/revoke', {},
+      (value) => (value as { revoked?: unknown } | null)?.revoked === true);
+  }
+
+  return {
+    team, loading: !!workspaceId && !current, saving: !!pendingId, sendInvitation,
+    canManageMember, canCancelInvitation, changeMemberRole, removeMember, cancelInvitation,
+  };
+}
+
+function isUpdated(value: unknown) {
+  return (value as { updated?: unknown } | null)?.updated === true;
 }

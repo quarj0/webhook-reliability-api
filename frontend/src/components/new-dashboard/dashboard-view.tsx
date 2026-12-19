@@ -815,6 +815,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Workspace profile and team management */}
                 {activeNav === "workspace" && (
                   <WorkspaceTeamSection
+                    key={live ? (activeWorkspaceTeamId ?? "live") : activeEnvironment}
                     workspaceNameInput={workspaceNameInput}
                     setWorkspaceNameInput={setWorkspaceNameInput}
                     triggerToast={triggerToast}

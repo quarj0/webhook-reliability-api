@@ -607,7 +607,7 @@ test('the existing workspace team table and invite form use the live roster',asy
   await send.click();
   const row=page.getByRole('row',{name:/member@example.invalid.*Pending Invite/});
   await expect(row).toBeVisible();
-  await expect(row.getByRole('button',{name:/Remove member/})).toBeDisabled();
+  await expect(row.getByRole('button',{name:/Remove member/})).toBeEnabled();
   await expect(field).toHaveValue('');
   expect(writes).toEqual([{email:'member@example.invalid',role:'viewer'},{email:'member@example.invalid',role:'viewer'}]);
   inviteAllowed=false;
@@ -624,4 +624,98 @@ test('the existing workspace team table and invite form use the live roster',asy
   await expect(send).toBeDisabled();
   expect(reads).toBe(before);
   expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('hookstride.dashboard.preview.v2:Production:')))).toEqual([]);
+});
+
+test('Workspace & Team uses scoped writes for role change, removal, and invitation cancellation', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const ownerId='33333333-3333-4333-8333-333333333333';
+  const adminId='44444444-4444-4444-8444-444444444444';
+  const memberId='55555555-5555-4555-8555-555555555555';
+  const inviteId='66666666-6666-4666-8666-666666666666';
+  const root='/api/control/workspaces/'+workspaceId;
+  let actor='admin';
+  let memberRole='developer';
+  let invitation=true;
+  let member=true;
+  let reject=true;
+  const writes: unknown[]=[];
+  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},
+    memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:actor}],projects:[],capabilities:{}}}));
+  await page.route('**/api/control/workspaces/**', route => {
+    const req=route.request();
+    const path=new URL(req.url()).pathname;
+    if (path===root+'/team' && req.method()==='GET') return route.fulfill({json:{
+      id:workspaceId,role:actor,canInvite:false,members:[
+        {id:ownerId,email:'owner@example.invalid',role:'owner'},
+        {id:adminId,email:'admin@example.invalid',role:'admin'},
+        ...(member?[{id:memberId,email:'member@example.invalid',role:memberRole}]:[]),
+      ],invitations:invitation?[{id:inviteId,email:'pending@example.invalid',role:'developer'}]:[],
+    }});
+    const body=req.postDataJSON();
+    writes.push({path,method:req.method(),body});
+    if (path===root+'/members/'+memberId) {
+      if (body.action==='role') {
+        if (reject) return route.fulfill({status:403,json:{detail:'Role change denied.'}});
+        memberRole=body.role;
+      } else if (body.action==='remove') member=false;
+      return route.fulfill({json:{updated:true}});
+    }
+    if (path===root+'/invitations/'+inviteId+'/revoke') {
+      invitation=false;
+      return route.fulfill({json:{revoked:true}});
+    }
+    return route.fulfill({status:404,json:{detail:'Unexpected workspace request.'}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/^Workspace & Team/}).click();
+  const role=page.getByRole('combobox',{name:'Role for member@example.invalid'});
+  const dialog=page.getByRole('dialog',{name:'Remove team member'});
+  await expect(role).toHaveValue('Developer');
+  await expect(role.getByRole('option',{name:'Admin',exact:true})).toBeDisabled();
+  await expect(page.getByRole('combobox',{name:'Role for admin@example.invalid'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Remove member admin@example.invalid'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Remove member owner@example.invalid'})).toHaveCount(0);
+  await expect(page.getByRole('combobox',{name:'Role for pending@example.invalid'})).toBeDisabled();
+  await role.selectOption('Viewer');
+  await expect(page.getByText('Role change not confirmed',{exact:true})).toBeVisible();
+  await expect(role).toHaveValue('Developer');
+  reject=false;
+  await role.selectOption('Viewer');
+  await expect(role).toHaveValue('Viewer');
+  await expect(role).toBeEnabled();
+  await page.getByRole('button',{name:'Remove member pending@example.invalid'}).click();
+  await expect(dialog.getByRole('heading',{name:'Cancel invitation?'})).toBeVisible();
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  expect(writes).toHaveLength(2);
+  await page.getByRole('button',{name:'Remove member pending@example.invalid'}).click();
+  await dialog.getByRole('button',{name:'Confirm Removal'}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('row',{name:/pending@example.invalid/})).toHaveCount(0);
+  await page.getByRole('button',{name:'Remove member member@example.invalid'}).click();
+  await dialog.getByRole('button',{name:'Confirm Removal'}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('row',{name:/member@example.invalid/})).toHaveCount(0);
+  expect(writes).toEqual([
+    {path:root+'/members/'+memberId,method:'POST',body:{action:'role',role:'viewer'}},
+    {path:root+'/members/'+memberId,method:'POST',body:{action:'role',role:'viewer'}},
+    {path:root+'/invitations/'+inviteId+'/revoke',method:'POST',body:{}},
+    {path:root+'/members/'+memberId,method:'POST',body:{action:'remove'}},
+  ]);
+  actor='owner';
+  await page.reload();
+  await page.locator('nav').getByRole('button',{name:/^Workspace & Team/}).click();
+  await expect(page.getByRole('combobox',{name:'Role for admin@example.invalid'})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'Remove member admin@example.invalid'})).toBeEnabled();
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page.getByRole('row',{name:/admin@example.invalid/})).toHaveCount(0);
+  expect(writes).toHaveLength(4);
+});
+
+test('workspace member mutations require origin and sign-in at the relay', async ({request}) => {
+  for (const suffix of ['/members/'+projectId, '/invitations/'+projectId+'/revoke']) {
+    const path='/api/control/workspaces/'+workspaceId+suffix;
+    const data=suffix.startsWith('/members')?{action:'remove'}:{};
+    expect((await request.post(path,{headers:{origin:'https://other.example.invalid'},data})).status()).toBe(403);
+    expect((await request.post(path,{headers:{origin:'https://127.0.0.1:3213'},data})).status()).toBe(401);
+  }
 });
