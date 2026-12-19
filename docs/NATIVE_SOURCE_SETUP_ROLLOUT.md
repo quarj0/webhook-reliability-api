@@ -30,3 +30,23 @@ sample from the provider itself, match the received event to Delivery Inspector
 and the chosen receiver, and verify no duplicate delivery on retry. Confirm
 Testing and an uncommissioned project remain ineligible. Do not use real
 customer events or credentials for the rollout check.
+
+## Catalog fixture audit
+
+All 100 catalog entries were exercised on a disposable Go test database using
+the repository's signed or authenticated fixtures plus local fixtures for
+missing and documented callback shapes. Each entry reached an HTTPS test
+receiver with a verified Hookstride delivery signature and a single delivery
+after the same callback was retried. The audit fixed provider event-type
+extraction, the Dropbox Sign multipart callback and acknowledgement, and
+atomic intake for GoCardless, HubSpot, and Okta event batches.
+
+This evidence covers the receiver pipeline, not live onboarding or provider
+sandboxes. The fixture harness uses local source configurations and a fixed
+verification time for recorded tests. Several vendor fixtures are synthetic
+rather than captured provider callbacks. Batch requests authenticate the whole
+request using the existing provider verifier, accept at most 100 items, and
+commit receipts, outbox work, and quota atomically. Per-vendor setup protocols,
+including verification challenges or additional media formats, still need
+sandbox coverage before a provider is promoted. The managed setup rollout
+allowlist remains Checkout.com and Sumsub.
