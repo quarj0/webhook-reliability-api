@@ -223,3 +223,42 @@ test("refund decisions only forward exact same-origin UUID paths", async t => {
   assert.equal((await worker.fetch(req(exact + "execute/"), {})).status, 405);
   assert.equal(upstream.mock.callCount(), 1);
 });
+
+test("workspace actions forward the precise workspace slug route", async t => {
+  const exact = "/internal/operator/workspaces/scoped-flex/actions/";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.hookstride.com" + exact);
+    assert.equal(options.method, "POST");
+    return Response.json({ ok: true });
+  });
+  const req = target => new Request(origin + target, {
+    method: "POST", body: "{}", headers: {
+      "Cf-Access-Jwt-Assertion": "test-assertion", Origin: origin,
+      "Content-Type": "application/json",
+    },
+  });
+  assert.equal((await worker.fetch(req(exact), {})).status, 200);
+  assert.equal((await worker.fetch(req(exact + "other/"), {})).status, 405);
+  assert.equal(upstream.mock.callCount(), 1);
+});
+
+test("the provider report API is strictly read-only and the publication route is exact", async t => {
+  const root = "/internal/operator/incidents/";
+  const listing = root + "provider/123/";
+  const publish = root + "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/publish/";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.hookstride.com" + (options.method === "POST" ? publish : listing));
+    return Response.json({ ok: true });
+  });
+  const post = target => new Request(origin + target, {
+    method: "POST", body: "{}", headers: {
+      "Cf-Access-Jwt-Assertion": "test-assertion", Origin: origin,
+      "Content-Type": "application/json",
+    },
+  });
+  assert.equal((await worker.fetch(authenticated(listing), {})).status, 200);
+  assert.equal((await worker.fetch(post(listing), {})).status, 405);
+  assert.equal((await worker.fetch(post(publish), {})).status, 200);
+  assert.equal((await worker.fetch(post(publish + "retry/"), {})).status, 405);
+  assert.equal(upstream.mock.callCount(), 2);
+});

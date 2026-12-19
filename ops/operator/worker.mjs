@@ -8,10 +8,11 @@ const DAYS = new Set(["1", "7", "30"]);
 const STATIC = new Map([["/", "/desk.html"], ["/overview", "/index.html"], ["/app.mjs", "/app.mjs"], ["/desk.mjs", "/desk.mjs"], ["/styles.css", "/styles.css"]]);
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const DESK = new RegExp("^/api/(?:tickets(?:/" + UUID + ")?|customers(?:/" + UUID + ")?|projects/" + UUID + "(?:/events/" + UUID + ")?|audit|support-reports|announcements)$");
+const SLUG = "[A-Za-z0-9_-]{1,80}";
 const TICKET_WRITE = new RegExp("^/api/tickets/" + UUID + "$");
 // Explicit allowlist for the new dashboard's same-origin API paths.
-const REDESIGN_DESK = new RegExp("^/internal/operator/(?:support(?:/" + UUID + "(?:/reply)?)?|audit|workspaces|billing(?:/refunds/" + UUID + ")?|delivery|incidents(?:/" + UUID + ")?|maintenance(?:/" + UUID + ")?)/$");
-const REDESIGN_WRITE = new RegExp("^/internal/operator/(?:support/" + UUID + "(?:/reply)?|billing/refunds/" + UUID + "|incidents(?:/" + UUID + ")?|maintenance(?:/" + UUID + ")?)/$");
+const REDESIGN_DESK = new RegExp("^/internal/operator/(?:support(?:/" + UUID + "(?:/reply)?)?|audit|workspaces(?:/" + SLUG + "/actions)?|billing(?:/refunds/" + UUID + ")?|delivery|incidents(?:/" + UUID + "(?:/publish)?|/provider(?:/[1-9][0-9]{0,19})?)?|maintenance(?:/" + UUID + "(?:/publish)?)?)/$");
+const REDESIGN_WRITE = new RegExp("^/internal/operator/(?:support/" + UUID + "(?:/reply)?|workspaces/" + SLUG + "/actions|billing/refunds/" + UUID + "|incidents(?:/" + UUID + "(?:/publish)?)?|maintenance(?:/" + UUID + "(?:/publish)?)?)/$");
 const REDESIGN_REPLY = new RegExp("^/internal/operator/support/" + UUID + "/reply/$");
 
 

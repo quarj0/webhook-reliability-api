@@ -1259,3 +1259,232 @@ def test_ops_go_delivery_is_project_scoped_and_never_exposes_raw_failure(
     assert "fixture-private" not in str(row)
     records["results"][0]["endpoint"] = str(wrong.pk)
     assert client.get(path, headers=headers).status_code == 503
+
+
+@pytest.mark.django_db
+def test_ops_workspace_filters_and_balances_hide_partial_go_usage(
+    client, settings, access_assertion,
+):
+    from apps.billing.models import WorkspaceGoAllocation
+    from apps.webhooks.models import UsageMonthly
+    from apps.webhooks.usage import current_period_start
+
+    staff = get_user_model().objects.create_user(
+        username="workspace-ops", email=EMAIL, is_staff=True,
+    )
+    ws = Account.objects.create(slug="billing-workspace", name="Example workspace")
+    project = Project.objects.create(account=ws, slug="paid", name="Paid project")
+    staff.first_name = "River"
+    staff.last_name = "Person"
+    staff.save(update_fields=["first_name", "last_name"])
+    AccountMembership.objects.create(account=ws, user=staff, role=AccountMembership.Role.OWNER)
+    subscription = ProjectSubscription.objects.create(
+        project=project, provider="direct", plan_code="flex", metadata={"flex_credits": 120},
+    )
+    period = current_period_start()
+    UsageMonthly.objects.create(
+        project=project, period_start=period, events_ingested=20, go_events_ingested=10,
+    )
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    path = "/internal/operator/workspaces/"
+
+    def load(query):
+        response = client.get(path + query, headers=headers)
+        assert response.status_code == 200, response.content
+        return response.json()["workspaces"]
+
+    assert load("?plan=free") == []
+    assert load("?status=suspended") == []
+    row = load("?q=river+person&plan=flex&status=active")[0]
+    assert row["accepted"] == 30 and row["acceptedWindow"] == "calendar_month"
+    assert row["flexCredits"] == 120 and row["flexCreditScope"] == "unreserved"
+    WorkspaceGoAllocation.objects.create(
+        workspace=ws, source="flex", subscription=subscription, month=period,
+        epoch=1, units=100, project_ids=[str(project.pk)],
+        expires_at=timezone.now() + timedelta(days=1),
+    )
+    row = load("?q=billing-work")[0]
+    assert row["accepted"] is None
+    assert row["flexCredits"] == 20
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
+    WorkspaceGoAllocation.objects.all().delete()
+    assert load("?q=billing-work")[0]["accepted"] is None
+
+
+@pytest.mark.django_db
+def test_ops_flex_grant_updates_authoritative_metering_once(client, settings, access_assertion):
+    from django.contrib.admin.models import LogEntry
+
+    from apps.webhooks.usage import consume_event_quota
+
+    operator = get_user_model().objects.create_user(
+        username="credit-ops", email=EMAIL, is_staff=True,
+    )
+    workspace = Account.objects.create(slug="scoped-flex", name="Flex workspace")
+    other = Account.objects.create(slug="other-flex", name="Other workspace")
+    project = Project.objects.create(account=workspace, slug="paid", name="Paid project")
+    subscription = ProjectSubscription.objects.create(
+        project=project, provider="direct", plan_code="flex", metadata={"flex_credits": 0},
+    )
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    body = {
+        "workspaceId": str(workspace.pk), "requestId": str(uuid.uuid4()),
+        "action": "grant_flex_credits", "amount": 20, "reason": "Support adjustment.",
+    }
+
+    def post(data, slug=workspace.slug):
+        return client.post(
+            f"/internal/operator/workspaces/{slug}/actions/", data,
+            headers=headers, content_type="application/json",
+        )
+
+    assert post(body).status_code == 403
+    operator.is_superuser = True
+    operator.save(update_fields=["is_superuser"])
+    assert post({**body, "workspaceId": str(other.pk)}).status_code == 404
+    assert post({**body, "amount": 500001}).status_code == 400
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
+    assert post(body).status_code == 409
+    settings.GO_DASHBOARD_PROJECT_ID = ""
+    response = post(body)
+    assert response.status_code == 200, response.content
+    assert response.json()["balanceAfterGrant"] == 20
+    consume_event_quota(project, quantity=3)
+    assert post(body).json() == response.json()
+    assert post({**body, "amount": 10}).status_code == 409
+    subscription.refresh_from_db()
+    assert subscription.metadata["flex_credits"] == 17
+    assert LogEntry.objects.filter(change_message="ops:workspace.credits_granted").count() == 1
+
+
+@pytest.mark.django_db
+def test_redesigned_support_tracks_turns_without_guessing_offline(
+    client, access_assertion, monkeypatch,
+):
+    from apps.controlplane.models import ControlToken
+
+    monkeypatch.setattr("apps.support.human.enqueue_notifications", lambda: None)
+    monkeypatch.setattr("apps.operator_dashboard.desk.enqueue_notifications", lambda: None)
+    customer = get_user_model().objects.create_user(
+        username="support-turn-customer", email="customer@example.test",
+    )
+    get_user_model().objects.create_user(username="support-turn-ops", email=EMAIL, is_staff=True)
+    _, token = ControlToken.issue(
+        user=customer, name="test", expires_at=timezone.now() + timedelta(hours=1),
+    )
+    ticket = SupportTicket.objects.create(
+        user=customer, in_app=True, email=customer.email, subject="Support turn",
+        description="A customer is asking for next steps.", category="technical",
+    )
+    ops = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    auth = {"Authorization": "Bearer " + token}
+    root = "/internal/operator/support/"
+    detail = f"{root}{ticket.pk}/"
+
+    def read():
+        return client.get(detail, headers=ops).json()
+
+    def reply(version, text, *, private=False, fallback=True):
+        return client.post(
+            detail + "reply/",
+            {"version": version, "body": text, "isNote": private, "emailIfOffline": fallback},
+            headers=ops, content_type="application/json",
+        )
+
+    initial = read()
+    assert initial["userOnline"] is None and initial["offlineEmailAvailable"] is False
+    assert reply(initial["version"], "Private note", private=True).status_code == 400
+    assert read()["status"] == "awaiting_human"
+
+    respond = reply(initial["version"], "Please confirm your setup.")
+    assert respond.status_code == 200, respond.content
+    assert respond.json()["emailOutcome"] == "offline_detection_unavailable"
+    assert not ticket.notifications.exists()
+    assert read()["status"] == "waiting_on_user"
+    waiting = client.get(root + "?status=waiting_on_user", headers=ops).json()["threads"]
+    assert [row["id"] for row in waiting] == [str(ticket.pk)]
+    assert client.get(root + "?status=open", headers=ops).json()["threads"] == []
+
+    note = reply(respond.json()["version"], "Internal note", private=True, fallback=False)
+    assert note.status_code == 200
+    assert read()["status"] == "waiting_on_user"
+    customer_path = f"/control/v1/support/human/{ticket.pk}/"
+    update = client.post(
+        customer_path, {"version": note.json()["version"], "message": "Setup confirmed."},
+        headers=auth, content_type="application/json",
+    )
+    assert update.status_code == 201, update.content
+    assert read()["status"] == "open"
+    assert client.get(root + "?status=waiting_on_user", headers=ops).json()["threads"] == []
+
+    ticket.email_required = True
+    ticket.save(update_fields=["email_required", "updated_at"])
+    designated_email = reply(read()["version"], "Next steps by email.", fallback=False)
+    assert designated_email.status_code == 200
+    assert designated_email.json()["emailOutcome"] == "queued"
+    assert ticket.notifications.get(kind="reply").recipient == customer.email
+
+
+@pytest.mark.django_db
+def test_ops_free_quota_override_is_month_scoped_and_enforced(
+    client, settings, access_assertion, monkeypatch,
+):
+    from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota, current_period_start
+
+    get_user_model().objects.create_user(
+        username="quota-ops", email=EMAIL, is_staff=True, is_superuser=True,
+    )
+    workspace = Account.objects.create(slug="scoped-free", name="Free workspace")
+    project = Project.objects.create(account=workspace, slug="free", name="Free project")
+    settings.CONTROL_DEFAULT_EVENT_QUOTA = 2
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    body = {
+        "workspaceId": str(workspace.pk), "requestId": str(uuid.uuid4()),
+        "action": "override_monthly_quota", "amount": 4, "expectedQuota": 2,
+        "month": current_period_start().isoformat(), "reason": "Temporary launch window.",
+    }
+    path = "/internal/operator/workspaces/scoped-free/actions/"
+
+    def post(data):
+        return client.post(path, data, headers=headers, content_type="application/json")
+
+    assert post({**body, "expectedQuota": 3}).status_code == 409
+    updated = post(body)
+    assert updated.status_code == 200, updated.content
+    assert updated.json()["quota"] == 4
+    consume_event_quota(project, quantity=4)
+    with pytest.raises(EventQuotaExceeded):
+        consume_event_quota(project, quantity=1)
+    assert post(body).json() == updated.json()
+    assert post({**body, "amount": 5}).status_code == 409
+    report = client.get(
+        "/internal/operator/workspaces/?q=scoped-free", headers=headers,
+    ).json()["workspaces"][0]
+    assert report["quota"] == 4
+    later = (current_period_start() + timedelta(days=32)).replace(day=1)
+    monkeypatch.setattr(timezone, "localdate", lambda *args, **kw: later)
+    report = client.get(
+        "/internal/operator/workspaces/?q=scoped-free", headers=headers,
+    ).json()["workspaces"][0]
+    assert report["quota"] == 2
+
+
+@pytest.mark.django_db
+def test_ops_audit_search_filters_before_pagination_without_matching_hidden_suffix(
+    client, access_assertion,
+):
+    from apps.operator_dashboard.desk import audit
+
+    operator = get_user_model().objects.create_user(
+        username="audit-ops", email=EMAIL, is_staff=True,
+    )
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    account = Account.objects.create(slug="audited-ws", name="Audited")
+    audit(operator, account, "workspace.quota_override:hidden-suffix")
+    audit(operator, account, "billing.refund.reviewed")
+    path = "/internal/operator/audit/"
+    rows = client.get(path + "?category=workspace&q=quota", headers=headers).json()["entries"]
+    assert [row["action"] for row in rows] == ["workspace.quota_override"]
+    assert client.get(path + "?q=hidden-suffix", headers=headers).json()["entries"] == []
+    assert len(client.get(path + "?q=operator", headers=headers).json()["entries"]) == 2
+    assert client.get(path + "?category=unknown", headers=headers).status_code == 400

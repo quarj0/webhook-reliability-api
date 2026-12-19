@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from django.conf import settings
-from django.db.models import Min, Q
+from django.db.models import Max, Min, Q
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
@@ -78,10 +78,19 @@ def workspace_entitlement(project, *, subscriptions=None):
         return WorkspaceEntitlement("free", 0, flex_suspended=True)
 
     # Historic operator-provisioned projects can carry a custom lower limit.
-    limit = Project.objects.filter(
+    bounds = Project.objects.filter(
         account_id=project.account_id, is_active=True,
         environment=Project.Environment.PRODUCTION,
-    ).aggregate(limit=Min("monthly_event_quota"))["limit"]
+    ).aggregate(
+        limit=Min("monthly_event_quota"),
+        override=Max(
+            "account__ops_free_quota",
+            filter=Q(account__ops_free_quota_month=timezone.localdate().replace(day=1)),
+        ),
+    )
+    if bounds["override"] is not None:
+        return WorkspaceEntitlement("free", bounds["override"])
+    limit = bounds["limit"]
     if limit is None or limit > settings.CONTROL_DEFAULT_EVENT_QUOTA:
         limit = settings.CONTROL_DEFAULT_EVENT_QUOTA
     return WorkspaceEntitlement("free", limit)

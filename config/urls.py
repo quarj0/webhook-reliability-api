@@ -8,18 +8,24 @@ from apps.operator_dashboard import desk as operator_desk
 from apps.operator_dashboard.commercial import CommercialPolicyView
 from apps.operator_dashboard.communications import AnnouncementsView
 from apps.operator_dashboard.redesign_billing import OpsRefundReviewView
+from apps.operator_dashboard.redesign_external_status import (
+    OpsExternalStatusReportsView,
+    OpsExternalStatusReportView,
+)
 from apps.operator_dashboard.redesign_operations import (
     OpsIncidentsView,
     OpsIncidentView,
     OpsMaintenanceDetailView,
     OpsMaintenanceView,
 )
+from apps.operator_dashboard.redesign_publication import OpsPublicStatusView
 from apps.operator_dashboard.redesign_read import OpsBillingView, OpsDeliveryView, OpsWorkspacesView
 from apps.operator_dashboard.redesign_support import (
     OpsSupportReplyView,
     OpsSupportThreadView,
     OpsSupportView,
 )
+from apps.operator_dashboard.redesign_workspace_actions import OpsWorkspaceActionView
 from apps.operator_dashboard.support_reports import SupportReportView
 from apps.operator_dashboard.views import overview as operator_overview
 
@@ -30,7 +36,20 @@ from .legacy_webhook_urls import legacy_webhook_urlpatterns
 from .public_pages import contact, home, how_it_works, privacy, support, terms
 
 urlpatterns = [
+    path(
+        "internal/operator/incidents/<uuid:record_id>/publish/",
+        OpsPublicStatusView.as_view(), {"kind": "incident"},
+    ),
+    path(
+        "internal/operator/maintenance/<uuid:record_id>/publish/",
+        OpsPublicStatusView.as_view(), {"kind": "maintenance"},
+    ),
     path("internal/operator/overview/", operator_overview, name="operator-overview"),
+    path("internal/operator/incidents/provider/", OpsExternalStatusReportsView.as_view()),
+    path(
+        "internal/operator/incidents/provider/<str:report_id>/",
+        OpsExternalStatusReportView.as_view(),
+    ),
     path("internal/operator/incidents/", OpsIncidentsView.as_view()),
     path("internal/operator/incidents/<uuid:incident_id>/", OpsIncidentView.as_view()),
     path("internal/operator/maintenance/", OpsMaintenanceView.as_view()),
@@ -39,6 +58,9 @@ urlpatterns = [
         OpsMaintenanceDetailView.as_view(),
     ),
     path("internal/operator/workspaces/", OpsWorkspacesView.as_view()),
+    path(
+        "internal/operator/workspaces/<slug:slug>/actions/", OpsWorkspaceActionView.as_view(),
+    ),
     path("internal/operator/billing/", OpsBillingView.as_view()),
     path("internal/operator/billing/refunds/<uuid:refund_id>/", OpsRefundReviewView.as_view()),
     path("internal/operator/delivery/", OpsDeliveryView.as_view()),

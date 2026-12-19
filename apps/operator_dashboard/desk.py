@@ -6,8 +6,8 @@ from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.db.models import Q
-from django.db.models.functions import Lower
+from django.db.models import Case, CharField, F, Q, Value, When
+from django.db.models.functions import Cast, Concat, Lower, StrIndex, Substr
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication
@@ -238,6 +238,7 @@ class TicketView(StaffOpsView):
                 return Response({"detail": "Another active ticket handles this chat."}, status=409)
             changes = []
             previous_status = ticket.status
+            reply_email_outcome = None
             if "email_required" in data and data["email_required"] != ticket.email_required:
                 if not ticket.in_app or not note or not data["reply"]:
                     raise serializers.ValidationError(
@@ -296,6 +297,9 @@ class TicketView(StaffOpsView):
                 terminal = ticket.status in (
                     SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED,
                 )
+                if terminal and ticket.waiting_on_customer:
+                    ticket.waiting_on_customer = False
+                    changes.append("waiting_on_customer")
                 if terminal and previous_status not in (
                     SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED,
                 ):
@@ -312,15 +316,30 @@ class TicketView(StaffOpsView):
                 SupportTicketNote.objects.create(ticket=ticket, author=request.user,
                                                  content=note, is_public=data["reply"])
                 if data["reply"]:
-                    new_notification(ticket, "reply", ticket.email,
-                        "Hookstride support reply " + ticket.reference,
-                                     reply_notification_body(ticket, note))
+                    if ticket.status not in (
+                        SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED,
+                    ) and not ticket.waiting_on_customer:
+                        ticket.waiting_on_customer = True
+                        changes.append("waiting_on_customer")
+                    fallback = data.get("emailIfOffline")
+                    if fallback is None or not ticket.in_app or ticket.email_required:
+                        new_notification(ticket, "reply", ticket.email,
+                            "Hookstride support reply " + ticket.reference,
+                                         reply_notification_body(ticket, note))
+                        reply_email_outcome = "queued"
+                    elif fallback:
+                        reply_email_outcome = "offline_detection_unavailable"
+                    else:
+                        reply_email_outcome = "not_requested"
             if changes or note:
                 ticket.save(update_fields=[*changes, "updated_at"])
                 audit(request.user, ticket, "ticket.update:" + ",".join(changes + (
                     ["reply" if data["reply"] else "note"] if note else [])))
                 transaction.on_commit(enqueue_notifications)
-            return Response(ticket_row(ticket, request.user))
+            result = ticket_row(ticket, request.user)
+            if "emailIfOffline" in data:
+                result["emailOutcome"] = reply_email_outcome
+            return Response(result)
 
 
 def workspace_row(account):
@@ -432,23 +451,57 @@ class EventView(StaffOpsView):
                                       for a in attempts]})
 
 
+AUDIT_CATEGORIES = {
+    "ticket": "support", "recovery": "support", "delivery": "delivery",
+    "workspace": "workspace", "billing": "billing", "incident": "incident",
+    "maintenance": "maintenance",
+}
+
+
 class AuditView(StaffOpsView):
     def get(self, request):
+        queryset = LogEntry.objects.filter(change_message__startswith="ops:")
+        selected = choice(request, "category", set(AUDIT_CATEGORIES.values()) | {"all"})
+        if selected and selected != "all":
+            category_filter = Q()
+            for prefix, category in AUDIT_CATEGORIES.items():
+                if category == selected:
+                    category_filter |= Q(change_message__startswith=f"ops:{prefix}.")
+            queryset = queryset.filter(category_filter)
+        search = request.query_params.get("q", "").strip()
+        if len(search) > 120:
+            raise serializers.ValidationError({"q": "Search is too long."})
+        if search:
+            queryset = (
+                queryset.alias(_audit_suffix=Substr("change_message", 5))
+                .alias(_audit_mod=StrIndex("_audit_suffix", Value(":")))
+                .alias(
+                    _audit_action=Case(
+                        When(
+                            _audit_mod__gt=0,
+                            then=Substr("_audit_suffix", 1, F("_audit_mod") - 1),
+                        ),
+                        default=F("_audit_suffix"),
+                    ),
+                    _audit_actor=Concat(Value("Operator #"), Cast("user_id", CharField())),
+                )
+                .filter(
+                    Q(_audit_action__icontains=search)
+                    | Q(object_id__icontains=search) | Q(_audit_actor__icontains=search),
+                )
+            )
         rows, next_page = page(
-            LogEntry.objects.filter(change_message__startswith="ops:")
-            .order_by("-action_time", "-pk")
-            .values("id", "action_time", "user_id", "object_id", "change_message"),
+            queryset.order_by("-action_time", "-pk").values(
+                "id", "action_time", "user_id", "object_id", "change_message",
+            ),
             request,
         )
-        categories = {"ticket": "support", "recovery": "support", "delivery": "delivery",
-                      "workspace": "workspace", "billing": "billing", "incident": "incident",
-                      "maintenance": "maintenance"}
         for row in rows:
             action = row["change_message"].removeprefix("ops:").split(":", 1)[0]
             row.update({
                 "id": str(row["id"]), "timestamp": row["action_time"],
                 "actor": f"Operator #{row['user_id']}",
                 "action": action, "target": row["object_id"], "reason": "",
-                "category": categories.get(action.split(".", 1)[0]),
+                "category": AUDIT_CATEGORIES.get(action.split(".", 1)[0]),
             })
         return Response({"entries": rows, "next_page": next_page})

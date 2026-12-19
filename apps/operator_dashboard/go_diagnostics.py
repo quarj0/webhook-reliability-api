@@ -1,6 +1,7 @@
 """Read-only bridge to the separately deployed Go history integration."""
 
 from importlib import import_module
+from math import isfinite
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -99,3 +100,44 @@ def detail(reader, project, event_id):
             "reason": classify_delivery_attempt(code, attempt.get("error")),
         })
     return {**summary, "attempts": attempts, "data_source": "go"}
+
+
+def queue_snapshot(reader, project):
+    """Project queue gauges from the existing scoped Go metrics authority."""
+    # The gauge captures all current work, independently of the cohort window.
+    # Request the smallest cohort so this read does not gather fleet history.
+    snapshot = reader.delivery_metrics(project, "1")
+    if not isinstance(snapshot, dict) or snapshot.get("project") != str(project.pk):
+        raise HistoryUnavailable
+    queue = snapshot.get("queue")
+    window = snapshot.get("window")
+    if not isinstance(queue, dict) or not isinstance(window, dict):
+        raise HistoryUnavailable
+    try:
+        result = {
+            name: integer(queue[field])
+            for name, field in (
+                ("due", "due_pending"), ("scheduled", "scheduled_pending"),
+                ("delivering", "delivering"), ("expired", "expired_leases"),
+            )
+        }
+        as_of = timestamp(window["end"])
+        oldest = queue["oldest_due_wait_seconds"]
+    except KeyError:
+        raise HistoryUnavailable from None
+    if (
+        as_of is None or None in result.values() or result["expired"] > result["delivering"]
+        or (oldest is None) != (result["due"] == 0)
+        or (oldest is not None and (
+            type(oldest) not in (float, int) or oldest < 0 or oldest > 2**53 - 1
+            or not isfinite(oldest)
+        ))
+    ):
+        raise HistoryUnavailable
+    return {
+        "projectId": str(project.pk),
+        "data_source": "go",
+        "scope": "project",
+        "as_of": as_of,
+        "queue": {**result, "oldest_due_seconds": int(oldest) if oldest is not None else None},
+    }

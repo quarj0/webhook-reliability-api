@@ -72,3 +72,71 @@ class OpsRefundReview(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["refund", "version"], name="ops_refund_review_version")
         ]
+
+
+class OpsFlexGrant(models.Model):
+    """A workspace-scoped, idempotent operator credit grant receipt."""
+
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    subscription_id = models.UUIDField()
+    request_id = models.UUIDField()
+    units = models.PositiveIntegerField()
+    balance_after = models.PositiveIntegerField()
+    reason = models.CharField(max_length=500)
+    actor_id = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "request_id"], name="ops_flex_grant_workspace_request",
+            ),
+        ]
+
+
+class OpsFreeQuotaOverride(models.Model):
+    """A historical receipt for a time-bounded authoritative Free quota override."""
+
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    month = models.DateField()
+    old_quota = models.PositiveBigIntegerField()
+    new_quota = models.PositiveBigIntegerField()
+    reason = models.CharField(max_length=500)
+    actor_id = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "request_id"], name="ops_quota_override_workspace_request",
+            ),
+        ]
+
+
+class OpsStatusPublication(models.Model):
+    """A durable attempt fence for public writes without provider idempotency."""
+
+    class State(models.TextChoices):
+        PENDING = "pending", "Dispatch pending or interrupted"
+        CONFIRMED = "confirmed", "Provider confirmed"
+        UNCERTAIN = "uncertain", "Verify with provider before retry"
+
+    kind = models.CharField(max_length=12)
+    record_id = models.UUIDField()
+    version = models.PositiveIntegerField()
+    actor_id = models.PositiveBigIntegerField()
+    request_digest = models.CharField(max_length=64)
+    page_id = models.CharField(max_length=20)
+    resource_id = models.CharField(max_length=20)
+    report_id = models.CharField(max_length=20, blank=True)
+    state = models.CharField(max_length=12, choices=State.choices, default=State.PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+    confirmed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["kind", "record_id", "version"], name="ops_publication_revision_unique",
+            )
+        ]

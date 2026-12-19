@@ -18,33 +18,36 @@ app actually connects them.
 | --- | --- |
 | Overview and system health | Existing `GET /api/overview?days=1\|7\|30` and `GET /api/health`. Preserve existing aggregate definitions and backup health semantics. |
 | Support inbox | `GET /internal/operator/support/` returns paginated `threads`; filters include priority, status, and assignment. `GET /internal/operator/support/{id}/` returns a private thread and opaque timeline IDs. `POST` to the detail returns a new version after claim, priority change, resolution or explicit reopen with private reason. It accepts `version, action` and the applicable `priority` or `reason`. |
-| Replies and private notes | `POST /internal/operator/support/{id}/reply/`: `{version,body,isNote}`. Reuses the locked ticket version, assigned-staff guard, audit record and existing notification outbox. A private note never emails the customer; resolved/closed tickets require a reopen first. The response returns the new version. |
-| Workspaces | `GET /internal/operator/workspaces/` uses bounded rows and exact slug/name search. Shows current entitlement, project and destination summaries. Credentials and receiver URLs are omitted. |
+| Replies and private notes | `POST /internal/operator/support/{id}/reply/`: `{version,body,isNote,emailIfOffline?}`. Reuses the locked ticket version, assigned-staff guard, audit record and existing notification outbox. A private note never emails the customer; resolved/closed tickets require a reopen first. The response returns the new version and an explicit email outcome when requested. |
+| Workspaces | `GET /internal/operator/workspaces/` supports pagination, search, plan and active/suspended filters. Accepted totals are shown only for complete calendar-month ledger coverage; Flex shows unreserved credits. Credentials and receiver URLs are omitted. |
+| Workspace actions | Supervisor-only `POST /internal/operator/workspaces/{slug}/actions/` supports `grant_flex_credits` on one unambiguously active Flex subscription or `override_monthly_quota` on the current Free calendar month. Both require a workspace ID matching the slug, a request UUID, integer amount and reason. Quota overrides also require the displayed quota and month. Existing usage is never reset. The actions reject Go-authoritative, ambiguous and externally billed workspaces. |
 | Billing | `GET /internal/operator/billing/` lists bounded flagged GHS refunds and expiring Team passes. Supervisor-only `POST /internal/operator/billing/refunds/{id}/` accepts `{status,note,version,providerUpdatedAt}` and records an internal approve/review/dismiss decision. It never requests a refund or changes payment, entitlement, or reconciliation state. |
-| Delivery | `GET /internal/operator/delivery/` returns bounded, redacted recent Django failure metadata and explicit coverage. `?project={id}` reads a single Go-authoritative Production project when applicable via its existing scoped history bridge (last seven UTC calendar days); otherwise it filters Django to the selected project. This is not a fleet-wide feed or polling metrics. |
-| Incident log | `GET/POST /internal/operator/incidents/`, `POST /internal/operator/incidents/{id}/`. Supervisor-only writes with a caller UUID for idempotent creation and an exact version for updates. Returns private operator timeline and `publishedToStatusPage: false`. |
-| Maintenance | `GET/POST /internal/operator/maintenance/`, `POST /internal/operator/maintenance/{id}/` to idempotently record completion. Supervisor-only writes. Validate the window and never publish a public notice. |
-| Audit | The existing `GET /internal/operator/audit/` keeps legacy fields and adds the redesigned timestamp, actor, category, action, target and reason fields. Audit projections do not include raw note or message text. |
+| Delivery | `GET /internal/operator/delivery/` returns bounded, redacted recent Django failure metadata and explicit coverage. `?project={id}` reads a single Go-authoritative Production project when applicable via its existing scoped history bridge (last seven UTC calendar days); otherwise it filters Django to the selected project. `?view=queue&project={id}` reads one Go-authoritative queue. Neither is a fleet-wide feed or polling metrics. |
+| Incident log | `GET/POST /internal/operator/incidents/`, `POST /internal/operator/incidents/{id}/`. Supervisor-only writes with a caller UUID for idempotent creation and an exact version for updates. Private record writes do not publish; `publishedToStatusPage` only reflects a confirmed provider receipt. |
+| Maintenance | `GET/POST /internal/operator/maintenance/`, `POST /internal/operator/maintenance/{id}/` to idempotently record completion. Supervisor-only writes. Validates and records the window privately. |
+| Public status | Separate `GET/POST /internal/operator/{incidents\|maintenance}/{id}/publish/` returns publication state or submits explicitly approved public copy as a supervisor. Read-only provider list/detail is separately scoped. Publication is disabled by default; an uncertain receipt blocks blind retries. See [status publication contract](OPS_PUBLIC_STATUS_PUBLICATION.md). |
+| Audit | The existing `GET /internal/operator/audit/` keeps legacy fields and adds the redesigned timestamp, actor, category, action, target and reason fields. Supports category/search before pagination. Audit projections do not include raw note or message text. |
 
 ## Still needed for live parity
 
-- Connect the new UI to the responses above. It must tolerate explicit null
-  for unavailable presence, unread counts, account-wide accepted usage,
-  Flex balances, and unverified traffic/risk rather than render sample
-  values as real. The existing ticket state does not reliably distinguish
-  waiting for a customer from work in progress. Presence and offline delivery
-  behavior are not inferred from a missing heartbeat or a UI checkbox.
-- Establish a fleet-wide, bounded Go diagnostics/usage read contract and a
-  real polling runtime before exposing fleet-wide metrics. The default
-  failed-delivery list remains Django-only; selected-project Go reads do not
-  guess a terminal timestamp or HTTP status from the history summary.
-- Define and review workspace suspension, quota/credit override, destination
-  pause/resume contracts separately. They must use the
-  authoritative runtime/ledgers with explicit authorization, approval and
-  idempotency rather than changing a presentation row or triggering payments
-  from an Ops badge.
-- Integrate incident/maintenance publication with the authoritative status
-  provider separately. Private recording never implies public publication.
-- Perform signed-in staging acceptance with disposable operator, supervisor
-  and non-staff accounts after both the backend and dashboard are available.
-  Do not use production customer records or perform production mutations.
+- Connect the new UI to the responses. It must distinguish missing or incomplete
+  telemetry from zero; a public support reply sets waiting-on-user and a customer
+  reply clears it. The API cannot infer live presence or send a presence-based
+  email when presence is unknown; explicit email-only tickets keep their normal
+  routing.
+- Establish a fleet-wide Go diagnostics and usage contract and commission the
+  polling runtime. Project-scoped Go reads do not imply fleet coverage. Failed
+  delivery history must not guess a terminal timestamp or HTTP status.
+- Implement the same operator hold intent in Django and Go admission, dispatch,
+  and configuration publishing; keep suspend/resume and destination safety
+  controls unavailable until both authoritative planes confirm a non-destructive
+  hold. Existing disabling can make pending work fail permanently; it is not a
+  substitute. Credit/quota changes need equivalent authority checks and allocation
+  propagation for Go workspaces; the Django-only actions refuse rather than claim
+  that a ledger edit changed live Go capacity.
+- Configure and verify Better Stack with a disposable status page and explicit
+  approval before exercising publication externally. An uncertain provider outcome
+  requires reconciliation, never an automatic repeat.
+- Perform signed-in staging acceptance with disposable operator, supervisor and
+  non-staff accounts once both the backend and redesign are available. Do not use
+  production customer records or perform production mutations.

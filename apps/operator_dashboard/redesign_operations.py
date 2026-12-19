@@ -1,7 +1,7 @@
-"""Private incidents and maintenance. No provider publication or customer messaging."""
+"""Private incident and maintenance records; public publication is separate."""
 
 from django.db import transaction
-from django.db.models import Prefetch
+from django.db.models import Max, Prefetch
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from apps.support.api import redact_stored_text, safe_text
 
 from .desk import StaffOpsView, audit, page
-from .models import OpsIncident, OpsIncidentUpdate, OpsMaintenance
+from .models import OpsIncident, OpsIncidentUpdate, OpsMaintenance, OpsStatusPublication
 
 
 class ExactInput(serializers.Serializer):
@@ -64,7 +64,15 @@ def _input(serializer, request):
     return result.validated_data
 
 
-def _incident(item, updates):
+def _public_versions(kind, ids):
+    return dict(
+        OpsStatusPublication.objects.filter(
+            kind=kind, record_id__in=ids, state=OpsStatusPublication.State.CONFIRMED,
+        ).values("record_id").annotate(version=Max("version")).values_list("record_id", "version")
+    )
+
+
+def _incident(item, updates, public_version=None):
     ordered = list(updates)
     return {
         "id": str(item.pk),
@@ -73,7 +81,8 @@ def _incident(item, updates):
         "status": item.status,
         "source": "ops_console",
         "component": redact_stored_text(item.component),
-        "publishedToStatusPage": False,
+        "publishedToStatusPage": public_version is not None,
+        "publicVersion": public_version,
         "startedAt": item.started_at,
         "version": item.version,
         "updates": [
@@ -90,7 +99,7 @@ def _incident(item, updates):
     }
 
 
-def _maintenance(item):
+def _maintenance(item, public_version=None):
     state = "scheduled"
     if item.completed_at:
         state = "completed"
@@ -104,7 +113,8 @@ def _maintenance(item):
         "windowEnd": item.window_end,
         "message": redact_stored_text(item.message),
         "status": state,
-        "publishedToStatusPage": False,
+        "publishedToStatusPage": public_version is not None,
+        "publicVersion": public_version,
     }
 
 
@@ -120,9 +130,12 @@ class OpsIncidentsView(StaffOpsView):
             ),
             request,
         )
+        public = _public_versions("incident", [item.pk for item in records])
         return Response(
             {
-                "incidents": [_incident(item, item.recent_updates) for item in records],
+                "incidents": [
+                    _incident(item, item.recent_updates, public.get(item.pk)) for item in records
+                ],
                 "next_page": next_page,
             }
         )
@@ -153,7 +166,10 @@ class OpsIncidentsView(StaffOpsView):
                     or first.actor_id != request.user.pk
                 ):
                     return Response({"detail": "Incident identifier already used."}, status=409)
-        return Response(_incident(item, _updates().filter(incident=item)[:21]))
+        return Response(_incident(
+            item, _updates().filter(incident=item)[:21],
+            _public_versions("incident", [item.pk]).get(item.pk),
+        ))
 
 
 class OpsIncidentView(StaffOpsView):
@@ -178,15 +194,20 @@ class OpsIncidentView(StaffOpsView):
                 message=safe_text(data["message"]),
             )
             audit(request.user, item, "incident.updated")
-        return Response(_incident(item, _updates().filter(incident=item)[:21]))
+        return Response(_incident(
+            item, _updates().filter(incident=item)[:21],
+            _public_versions("incident", [item.pk]).get(item.pk),
+        ))
 
 
 class OpsMaintenanceView(StaffOpsView):
     def get(self, request):
         records, next_page = page(OpsMaintenance.objects.order_by("-window_start", "-pk"), request)
-        return Response(
-            {"maintenance": [_maintenance(item) for item in records], "next_page": next_page}
-        )
+        public = _public_versions("maintenance", [item.pk for item in records])
+        return Response({
+            "maintenance": [_maintenance(item, public.get(item.pk)) for item in records],
+            "next_page": next_page,
+        })
 
     def post(self, request):
         _supervisor(request)
@@ -201,7 +222,7 @@ class OpsMaintenanceView(StaffOpsView):
                 audit(request.user, item, "maintenance.scheduled")
             elif any(getattr(item, name) != value for name, value in data.items()):
                 return Response({"detail": "Maintenance identifier already used."}, status=409)
-        return Response(_maintenance(item))
+        return Response(_maintenance(item, _public_versions("maintenance", [item.pk]).get(item.pk)))
 
 
 class OpsMaintenanceDetailView(StaffOpsView):
@@ -216,4 +237,4 @@ class OpsMaintenanceDetailView(StaffOpsView):
                 item.completed_at = timezone.now()
                 item.save(update_fields=["completed_at"])
                 audit(request.user, item, "maintenance.completed")
-        return Response(_maintenance(item))
+        return Response(_maintenance(item, _public_versions("maintenance", [item.pk]).get(item.pk)))

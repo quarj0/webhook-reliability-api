@@ -10,12 +10,13 @@ from apps.support.models import SupportTicket
 
 from .desk import StaffOpsView, TicketView, audit, choice, page
 
+ACTIVE_STATUS = Q(status__in=(SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS))
+AWAITING_HUMAN = Q(status=SupportTicket.Status.OPEN, assigned_to__isnull=True, in_app=True)
+WAITING_ON_USER = ACTIVE_STATUS & Q(waiting_on_customer=True)
 SINGLE_STATUS = {
-    "awaiting_human": Q(status=SupportTicket.Status.OPEN, assigned_to__isnull=True, in_app=True),
-    "open": Q(status=SupportTicket.Status.IN_PROGRESS)
-    | (Q(status=SupportTicket.Status.OPEN) & ~Q(assigned_to__isnull=True, in_app=True)),
-    # The current model has no reliable waiting-on-customer status.
-    "waiting_on_user": Q(pk__in=[]),
+    "awaiting_human": AWAITING_HUMAN & ~WAITING_ON_USER,
+    "open": ACTIVE_STATUS & ~AWAITING_HUMAN & ~WAITING_ON_USER,
+    "waiting_on_user": WAITING_ON_USER,
     "resolved": Q(status__in=(SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED)),
 }
 
@@ -52,6 +53,8 @@ def _thread(ticket, *, detail=False):
         and ticket.in_app
     ):
         status = "awaiting_human"
+    if status != "resolved" and ticket.waiting_on_customer:
+        status = "waiting_on_user"
     return {
         "id": str(ticket.pk),
         "reference": ticket.reference,
@@ -71,6 +74,7 @@ def _thread(ticket, *, detail=False):
         "quotaPct": None,
         "flexRemaining": None,
         "userOnline": None,
+        "offlineEmailAvailable": False,
         "unread": None,
         "recentContext": [],
         "userName": _display_name(ticket.user) if detail else None,
@@ -202,7 +206,12 @@ class OpsSupportThreadView(TicketView):
 
 def _versioned(response):
     if response.status_code == 200:
-        response.data = {"id": response.data["id"], "version": response.data["updated_at"]}
+        response.data = {
+            "id": response.data["id"],
+            "version": response.data["updated_at"],
+            **({"emailOutcome": response.data["emailOutcome"]}
+                if "emailOutcome" in response.data else {}),
+        }
     return response
 
 
@@ -210,10 +219,14 @@ class OpsReplyInput(serializers.Serializer):
     version = serializers.DateTimeField()
     body = serializers.CharField(max_length=4000)
     isNote = serializers.BooleanField()
+    emailIfOffline = serializers.BooleanField(required=False)
 
     def validate(self, attrs):
-        if set(self.initial_data) != {"version", "body", "isNote"}:
-            raise ValidationError("Provide version, body and isNote only.")
+        fields = {"version", "body", "isNote"}
+        if set(self.initial_data) not in (fields, fields | {"emailIfOffline"}):
+            raise ValidationError("Provide version, body, isNote and optional emailIfOffline.")
+        if attrs["isNote"] and attrs.get("emailIfOffline"):
+            raise ValidationError("Private notes cannot notify customers.")
         return attrs
 
 
@@ -239,4 +252,6 @@ class OpsSupportReplyView(TicketView):
             "note": value["body"],
             "reply": not value["isNote"],
         }
+        if "emailIfOffline" in value:
+            update["emailIfOffline"] = value["emailIfOffline"]
         return _versioned(self.apply_update(request, ticket_id, update))
