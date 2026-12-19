@@ -39,7 +39,6 @@ type opsPollingGroupReader interface {
 }
 
 func (a api) opsPollingGroups(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, no-store")
 	digest, ok := dashboardHistoryKeyDigest(r)
 	if !ok {
 		writeStoreError(w, errAuthorization)

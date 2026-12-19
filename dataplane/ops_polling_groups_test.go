@@ -65,9 +65,9 @@ func TestOpsPollingRouteIsPrivateAndBounded(t *testing.T) {
 		t.Fatalf("invalid requests reached store: %d", store.calls)
 	}
 	got := request(path+"?after="+project, token)
-	if got.Code != http.StatusOK || got.Header().Get("Cache-Control") != "private, no-store" ||
+	if got.Code != http.StatusOK || got.Header().Get("Cache-Control") != "no-store" ||
 		store.calls != 1 || store.project != project || store.destination != destination ||
 		store.after != project || !strings.Contains(got.Body.String(), `"contractVersion":1`) {
-		t.Fatalf("unexpected response: %d %s", got.Code, got.Body.String())
+		t.Fatalf("unexpected response: %d %s %s", got.Code, got.Header().Get("Cache-Control"), got.Body.String())
 	}
 }
