@@ -46,3 +46,27 @@ does not override independently disabled destinations.
 - Validate the exact deployment and both runtime authority paths with a
   disposable staging workspace and receiver. Until then the Ops UI must
   not claim that either suspension or safety pause has been applied.
+
+## Disposable Go projection rehearsal
+
+`dataplane/ops_delivery_hold_projection_draft.sql` defines a versioned,
+project-scoped hold intent and an exact-epoch worker observation. The
+publisher is bound to the project's configured publisher login and the
+database's workspace-to-project mapping. A worker must authenticate as the
+project's commissioned delivery login and use its pinned epoch. Neither
+function is executable by PUBLIC, and callers need no table grants.
+
+The first command must hold, and a release requires the current version.
+Repeating the exact latest publication returns its existing version; stale or
+changed commands fail. A new authority epoch must reaffirm the existing
+state before changing it and does not inherit the old observation. Only one
+worker observation is recorded. This is neither a replica barrier nor proof
+that any delivery has stopped; the SQL does not touch the queue.
+
+The projection is not installed by the application and neither caller is
+wired to it. Rehearse only in an empty disposable database:
+`psql -X -v ON_ERROR_STOP=1 -f dataplane/ops_delivery_hold_projection_rehearsal.sql`.
+Before enabling: bind receipt delivery to the trusted configuration publisher,
+enforce holds at claims and final dispatch authorization, add destination-level
+scope, and verify admission suspension and all-worker rollout. The current
+operator API still refuses Go hold actions.
