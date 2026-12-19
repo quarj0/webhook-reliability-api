@@ -5,10 +5,10 @@
 import { Check, Copy, Plus, Search, Trash2 } from 'lucide-react';
 import { ConnectionsSection } from './connections-section';
 import { SourceCatalogDialog } from './source-catalog-dialog';
-import { previewVerification } from './preview-providers';
 import { HighlightText, StatusPill } from './ui-primitives';
 
 export function SourcesSection({
+  sourceCatalog, previewProviders,
   handlePopulateScaleSources, isSandboxEnv, sources, live, setShowAddSourceModal,
   sourceProviderCounts, setSourceProviderFilter, setSourcePage, sourceProviderFilter,
   sourceQuery, setSourceQuery, sourceStatusFilter, setSourceStatusFilter,
@@ -30,7 +30,7 @@ export function SourcesSection({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {!isSandboxEnv && <SourceCatalogDialog />}
+                  {!isSandboxEnv && <SourceCatalogDialog groups={sourceCatalog.groups} usingFallback={sourceCatalog.usingFallback} />}
                   <button
                     type="button"
                     onClick={handlePopulateScaleSources}
@@ -197,7 +197,7 @@ export function SourcesSection({
                             </div>
                           </td>
                           <td className="py-2.5 px-4 text-[11px] text-zinc-400">
-                            {isSandboxEnv ? previewVerification(src.provider) : src.verification}
+                            {isSandboxEnv ? previewProviders.verification(src.provider, src.verification) : src.verification}
                           </td>
                           <td className="py-2.5 px-4 font-mono text-zinc-200">
                             {src.accepted24h.toLocaleString()}
@@ -242,7 +242,7 @@ export function SourcesSection({
                             {src.provider}
                           </span>
                         </div>
-                        <p className="text-[11px] text-zinc-400 mt-1">{isSandboxEnv ? previewVerification(src.provider) : src.verification}</p>
+                        <p className="text-[11px] text-zinc-400 mt-1">{isSandboxEnv ? previewProviders.verification(src.provider, src.verification) : src.verification}</p>
                       </div>
                       <StatusPill status={src.status} />
                     </div>

@@ -1,4 +1,6 @@
-// Testing and read-only dashboard metadata from new-native-sources@877a97e2c.
+import type { PublicSource } from '@/lib/public-source-catalog';
+
+// Offline fallback for Testing and read-only dashboard metadata from new-native-sources@877a97e2c.
 // This snapshot does not enable source creation or verification.
 // Values are [backend slug, dashboard name, verification method].
 export const NATIVE_SOURCE_GROUPS = [
@@ -111,3 +113,31 @@ export const NATIVE_SOURCE_GROUPS = [
 export const LIVE_SETUP_SOURCE_SLUGS: ReadonlySet<string> = new Set([
   'custom', 'github', 'paystack', 'shopify', 'stripe',
 ]);
+
+export type SourceGroups = readonly {
+  label: string;
+  providers: readonly (readonly [slug: string, name: string, method: string])[];
+}[];
+
+const groupLabels = new Map([
+  ['payments', 'Payments'], ['commerce', 'E-commerce'], ['developer', 'Developer & cloud'],
+  ['messaging', 'Messaging'], ['identity', 'Identity & auth'], ['productivity', 'Productivity'],
+  ['platform', 'Platform & custom'], ['custom', 'Platform & custom'],
+]);
+
+// Existing Testing records use the display name as their provider value.
+const legacyNames = new Map<string, string>(NATIVE_SOURCE_GROUPS.flatMap(({ providers }) =>
+  providers.map(([slug, name]) => [slug, name] as const),
+));
+
+export function groupPublicSources(sources: PublicSource[]): SourceGroups {
+  const groups = new Map<string, [string, string, string][]>();
+  for (const { slug, display_name, category, scheme, signature_header } of sources) {
+    const label = groupLabels.get(category) ?? category.replace(/[_-]/g, ' ').replace(/^./, char => char.toUpperCase());
+    const schemeLabel = scheme.replace(/[_-]/g, ' ').replace(/^./, char => char.toUpperCase());
+    const providers = groups.get(label) ?? [];
+    providers.push([slug, legacyNames.get(slug) ?? display_name, [signature_header, schemeLabel].filter(Boolean).join(' · ')]);
+    groups.set(label, providers);
+  }
+  return [...groups].map(([label, providers]) => ({ label, providers }));
+}

@@ -2,9 +2,9 @@
 
 import { useId, useRef, useState } from 'react';
 import { BookOpen, X } from 'lucide-react';
-import { LIVE_SETUP_SOURCE_SLUGS, NATIVE_SOURCE_GROUPS } from './native-source-catalog';
+import { LIVE_SETUP_SOURCE_SLUGS, type SourceGroups } from './native-source-catalog';
 
-export function SourceCatalogDialog() {
+export function SourceCatalogDialog({ groups, usingFallback }: { groups: SourceGroups; usingFallback: boolean }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const trigger = useRef<HTMLButtonElement>(null);
@@ -12,7 +12,7 @@ export function SourceCatalogDialog() {
   const titleId = useId();
   const inputId = useId();
   const needle = query.trim().toLocaleLowerCase();
-  const visible = NATIVE_SOURCE_GROUPS.map(({label, providers}) => ({
+  const visible = groups.map(({label, providers}) => ({
     label,
     providers: providers.filter(row => row.some(value => value.toLocaleLowerCase().includes(needle))),
   })).filter(group => group.providers.length);
@@ -35,7 +35,8 @@ export function SourceCatalogDialog() {
               <h2 id={titleId} className="text-sm font-semibold">Incoming Source Catalog</h2>
               <button type="button" aria-label="Close source catalog" onClick={close} className="p-2 text-zinc-400 hover:text-zinc-100"><X className="size-4" /></button>
             </div>
-            <p className="text-xs text-zinc-400">Browse verification methods. Only existing source types can be set up in Production, and availability depends on the project.</p>
+            <p className="text-xs text-zinc-400">Browse verification methods. This catalog does not confirm which sources can be set up in your project.</p>
+            {usingFallback && <p className="text-xs text-zinc-400">Showing the bundled catalog while the live catalog is unavailable.</p>}
             <label htmlFor={inputId} className="sr-only">Search source catalog</label>
             <input id={inputId} autoFocus type="search" value={query} onChange={e => setQuery(e.target.value)}
               placeholder="Search providers or methods…"
