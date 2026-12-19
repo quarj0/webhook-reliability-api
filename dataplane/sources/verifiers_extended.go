@@ -282,9 +282,10 @@ func verifyMercadoPagoManifest(spec ProviderSpec, secret string, headers http.He
 		}
 		k = strings.TrimSpace(k)
 		v = strings.TrimSpace(v)
-		if k == "ts" {
+		switch k {
+		case "ts":
 			rawTS = v
-		} else if k == "v1" {
+		case "v1":
 			sig = strings.ToLower(v)
 		}
 	}
