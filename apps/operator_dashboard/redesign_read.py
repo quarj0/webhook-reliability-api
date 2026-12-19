@@ -35,6 +35,7 @@ from apps.webhooks.usage import current_period_start
 
 from . import go_diagnostics
 from .desk import StaffOpsView, choice, page
+from .queue_inventory import queue_inventory
 from .redesign_billing import flagged_refunds, review_projection, with_latest_review
 
 
@@ -255,7 +256,9 @@ class OpsBillingView(StaffOpsView):
 
 class OpsDeliveryView(StaffOpsView):
     def get(self, request):
-        view = choice(request, "view", {"polling", "queue"})
+        view = choice(request, "view", {"polling", "queue", "queue_inventory"})
+        if view == "queue_inventory":
+            return Response(queue_inventory(request))
         project = None
         if project_id := request.query_params.get("project"):
             try:

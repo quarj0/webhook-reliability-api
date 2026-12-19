@@ -31,3 +31,19 @@ item, using complete project/destination/item joins. A retention gap must
 be reported separately from retained backlog; arithmetic over positions
 alone must not be treated as a count of existing events. Do not return
 polling credentials, payloads, signatures or receiver URLs.
+
+## Production queue inventory
+
+`GET /internal/operator/delivery/?view=queue_inventory&after=<uuid>` lists
+up to 25 Production projects in UUID order. The cursor is optional and is
+the last returned project ID when another page exists. A project remains
+visible even if inactive so operators can see its retained backlog.
+
+The page reports current Django queue gauges only for projects that have
+not moved to Go. A Go-owned project (including the configured legacy pilot)
+has `queue: null`, never a false zero: use the separate project-scoped Go
+queue route for an individually authorized sample. Ownership and Django
+counts are observed in a single query. No upstream Go requests, snapshot
+credentials, whole-fleet sums or response caching are involved. Page results
+are observations at their own timestamps, not a consistent fleet snapshot
+across requests.
