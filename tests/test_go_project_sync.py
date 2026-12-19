@@ -1386,3 +1386,10 @@ def test_native_source_setup_requires_project_authority_and_capable_edge(
     route.is_active = False
     route.save(update_fields=["is_active"])
     assert not seal_managed_sources(project.pk, b"k" * 32, fleet=True)
+
+def test_native_source_rollout_does_not_expand_legacy_create_serializer():
+    from apps.ingress.serializers import IncomingSourceCreateSerializer
+
+    legacy = IncomingSourceCreateSerializer().fields["provider"].choices
+    managed = control_api.SourceInput().fields["provider"].choices
+    assert set(managed) - set(legacy) == {"checkout", "sumsub"}
