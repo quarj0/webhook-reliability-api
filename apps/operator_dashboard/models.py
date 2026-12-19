@@ -7,3 +7,156 @@ class CommercialPolicy(models.Model):
     revision = models.PositiveBigIntegerField(default=1)
     configuration = models.JSONField()
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class OpsIncident(models.Model):
+    """An operator-recorded incident; not a public status-page publication."""
+
+    class Severity(models.TextChoices):
+        MINOR = "minor", "Minor"
+        MAJOR = "major", "Major"
+        CRITICAL = "critical", "Critical"
+
+    class Status(models.TextChoices):
+        INVESTIGATING = "investigating", "Investigating"
+        IDENTIFIED = "identified", "Identified"
+        MONITORING = "monitoring", "Monitoring"
+        RESOLVED = "resolved", "Resolved"
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    title = models.CharField(max_length=160)
+    component = models.CharField(max_length=120)
+    severity = models.CharField(max_length=12, choices=Severity.choices)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.INVESTIGATING)
+    started_at = models.DateTimeField(auto_now_add=True)
+    version = models.PositiveIntegerField(default=1)
+
+
+class OpsIncidentUpdate(models.Model):
+    incident = models.ForeignKey(OpsIncident, on_delete=models.CASCADE, related_name="updates")
+    status = models.CharField(max_length=16, choices=OpsIncident.Status.choices)
+    message = models.CharField(max_length=2000)
+    actor_id = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class OpsMaintenance(models.Model):
+    id = models.UUIDField(primary_key=True, editable=False)
+    title = models.CharField(max_length=160)
+    component = models.CharField(max_length=120)
+    window_start = models.DateTimeField()
+    window_end = models.DateTimeField()
+    message = models.CharField(max_length=2000)
+    completed_at = models.DateTimeField(null=True)
+
+
+class OpsRefundReview(models.Model):
+    """A private review decision, never a monetary or entitlement action."""
+
+    class Decision(models.TextChoices):
+        APPROVED = "approved", "Approved for reconciliation"
+        REVIEWED = "reviewed", "Reviewed"
+        DISMISSED = "dismissed", "Dismissed from Ops review"
+
+    refund = models.ForeignKey(
+        "controlplane.BillingRefund", on_delete=models.CASCADE, related_name="ops_reviews",
+    )
+    version = models.PositiveIntegerField()
+    provider_updated_at = models.DateTimeField()
+    decision = models.CharField(max_length=12, choices=Decision.choices)
+    note = models.CharField(max_length=500)
+    actor_id = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["refund", "version"], name="ops_refund_review_version")
+        ]
+
+
+class OpsFlexGrant(models.Model):
+    """A workspace-scoped, idempotent operator credit grant receipt."""
+
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    subscription_id = models.UUIDField()
+    request_id = models.UUIDField()
+    units = models.PositiveIntegerField()
+    balance_after = models.PositiveIntegerField()
+    reason = models.CharField(max_length=500)
+    actor_id = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "request_id"], name="ops_flex_grant_workspace_request",
+            ),
+        ]
+
+
+class OpsFreeQuotaOverride(models.Model):
+    """A historical receipt for a time-bounded authoritative Free quota override."""
+
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    month = models.DateField()
+    old_quota = models.PositiveBigIntegerField()
+    new_quota = models.PositiveBigIntegerField()
+    reason = models.CharField(max_length=500)
+    actor_id = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "request_id"], name="ops_quota_override_workspace_request",
+            ),
+        ]
+
+
+class OpsStatusPublication(models.Model):
+    """A durable attempt fence for public writes without provider idempotency."""
+
+    class State(models.TextChoices):
+        PENDING = "pending", "Dispatch pending or interrupted"
+        CONFIRMED = "confirmed", "Provider confirmed"
+        UNCERTAIN = "uncertain", "Verify with provider before retry"
+
+    kind = models.CharField(max_length=12)
+    record_id = models.UUIDField()
+    version = models.PositiveIntegerField()
+    actor_id = models.PositiveBigIntegerField()
+    request_digest = models.CharField(max_length=64)
+    page_id = models.CharField(max_length=20)
+    resource_id = models.CharField(max_length=20)
+    report_id = models.CharField(max_length=20, blank=True)
+    state = models.CharField(max_length=12, choices=State.choices, default=State.PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+    confirmed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["kind", "record_id", "version"], name="ops_publication_revision_unique",
+            )
+        ]
+
+
+class OpsRuntimeHoldChange(models.Model):
+    """Versioned record of a Django-only, backlog-preserving runtime action."""
+
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    destination_id = models.UUIDField(null=True)
+    hold_version = models.PositiveBigIntegerField()
+    action = models.CharField(max_length=24)
+    reason = models.CharField(max_length=500)
+    actor_id = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "request_id"], name="ops_runtime_hold_workspace_request",
+            ),
+        ]

@@ -1,0 +1,93 @@
+# Ops delivery hold foundation
+
+This additive Django worker change stops new delivery claims and recovery
+wakeups for a workspace or destination with a scoped runtime-hold row. It
+does not change account or destination activation, project ownership, event
+rows, retry schedules, quota, or alert state. Removing the row makes the
+original work eligible for ordinary recovery again, subject to existing
+lease, retry, and publication cooldowns.
+
+The guarded Ops endpoints can write holds only when a verified Django-only
+deployment explicitly enables them. A claim that already acquired a lease
+can still send or record a result. This is not a cross-runtime barrier and
+Go-authoritative workspaces are refused.
+
+For a coordinated Django-only rollout, apply the migration and upgrade all
+claim and recovery workers before enabling the API. Workspace suspension
+separately disables workspace access while retaining the held backlog. A
+destination hold preserves acceptance and prevents new claims; removing it
+does not override independently disabled destinations.
+
+## Before exposing Ops suspend/restore or safety pause/resume
+
+- Use a versioned, audited, idempotent control-plane operation with exact
+  workspace, project, destination and environment scope. Bind the requested
+  scope to server records and the pinned Go authority, not customer input.
+- Coordinate with Django admission/cutover and the existing Go publisher,
+  using the currently configured role and deployment epoch. Do not reuse
+  Django `is_active` as a queue hold: its worker handles disabled rows as
+  terminal failures. Do not clear a Go authority epoch or toggle a Go
+  project's `active` flag to hold delivery: that flag also controls whether
+  credentials can admit traffic and can be overwritten by the publisher.
+- For a Go-authoritative workspace, preserve the draft claim/permit authority
+  guards while adding scope-specific eligibility to Go's transactional
+  claims, final dispatch permits, and fleet wakeups. Project/destination
+  holds need their own state, separate from provisioning and metering. Use
+  Get/compare-version/apply against the pinned target with a durable receipt;
+  do not grant the HTTP app broader fleet DB permissions.
+- Define in-flight semantics explicitly. To report a fully stopped state
+  instead of merely a requested hold, confirm both runtimes acknowledge
+  the fence and no already-issued dispatch can start. An HTTP request
+  already sent cannot be recalled. Cover the concurrent hold-claim,
+  projected-generation mismatch, worker restart and lost-ack cases.
+- Stage the additive Django migration and upgrade all claim/recovery
+  workers before ever creating hold rows. A mixed-version worker can still
+  ignore the fence; rollback must drain or otherwise preserve the hold.
+- Validate the exact deployment and both runtime authority paths with a
+  disposable staging workspace and receiver. Until then the Ops UI must
+  not claim that either suspension or safety pause has been applied.
+
+## Disposable Go projection rehearsal
+
+`dataplane/ops_delivery_hold_projection_draft.sql` defines a versioned,
+project-scoped hold intent and an exact-epoch worker observation. The
+publisher is bound to the project's configured publisher login and the
+database's workspace-to-project mapping. A worker must authenticate as the
+project's commissioned delivery login and use its pinned epoch. Neither
+function is executable by PUBLIC, and callers need no table grants.
+
+The first command must hold, and a release requires the current version.
+Repeating the exact latest publication returns its existing version; stale or
+changed commands fail. A new authority epoch must reaffirm the existing
+state before changing it and does not inherit the old observation. Only one
+worker observation is recorded. An observation is not evidence that every
+replica has stopped or drained.
+
+The same disposable SQL installs two acquisition guards. A committed hold
+prevents fresh outbox leases and new destination permits, including for a
+lease acquired just before the hold. An older projection epoch also blocks
+acquisitions until reaffirmed. Results, lease clearing, and deletion still use
+the original authority rules. Work with a permit committed before the hold is
+already authorized and can still start or finish HTTP; there is no claim that
+all traffic has stopped. The guards use the existing project authority row to
+serialize a concurrent publication and acquisition; they refuse commissioned
+acquisitions under a stale transaction snapshot mode.
+
+Nothing is installed by application startup and neither caller is wired.
+Rehearse only in an empty disposable database:
+`psql -X -v ON_ERROR_STOP=1 -f dataplane/ops_delivery_hold_projection_rehearsal.sql`.
+Before enabling: bind receipts to the trusted publisher, require and attest
+the final-permit path on every authorized worker (older/configured workers can
+bypass permit acquisition), and prove destination-level scope, fleet-wide
+suspension, and rollout/rollback. The current operator API still refuses Go
+hold actions. The guards are not a replacement for the existing epoch/login
+commissioning rules.
+
+For a disposable, pinned worker, `HOOKSTRIDE_GO_REQUIRE_OPS_HOLD_WORKER=1`
+makes startup fail unless the worker uses a final dispatch permit and both
+database guards are present and enabled. The worker keeps its existing
+login/epoch checks and requires no additional table access. The unset or
+`0` value preserves current deployments. This only verifies the starting
+process: it does not prove older workers have drained, does not auto-enable
+anything, and does not permit a rollback that removes guards while an
+active worker is relying on them.

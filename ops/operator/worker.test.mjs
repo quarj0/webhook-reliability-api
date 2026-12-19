@@ -176,3 +176,108 @@ test("desk preserves retryable cache outages without replaying writes or exposin
   assert.equal((await worker.fetch(authenticated("/api/tickets"),{})).status,200);
   assert.equal(upstream.mock.callCount(),5);
 });
+
+test("new desk forwards only authorized support and audit paths", async t => {
+  const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const root = "/internal/operator/support/";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.ok(url === "https://api.hookstride.com" + root + "?page=2" ||
+      url === "https://api.hookstride.com" + root + id + "/reply/");
+    assert.equal(options.headers["X-Hookstride-Operator-Assertion"], "test-assertion");
+    assert.equal(options.headers.Cookie, undefined);
+    return Response.json({ ok: true });
+  });
+  assert.equal((await worker.fetch(new Request(origin + root), {})).status, 403);
+  const read = await worker.fetch(authenticated(root + "?page=2"), {});
+  assert.equal(read.status, 200);
+  assert.match(read.headers.get("cache-control"), /no-store/);
+  const reply = (target, headers = {}) => new Request(origin + target, {
+    method: "POST", body: "{}", headers: {
+      "Cf-Access-Jwt-Assertion": "test-assertion", Origin: origin,
+      "Content-Type": "application/json", ...headers,
+    },
+  });
+  assert.equal((await worker.fetch(reply(root + id + "/reply/"), {})).status, 200);
+  assert.equal((await worker.fetch(reply(root + id + "/reply/", {Origin:"https://invalid.example"}), {})).status, 403);
+  assert.equal((await worker.fetch(reply("/internal/operator/audit/"), {})).status, 405);
+  assert.equal((await worker.fetch(reply("/internal/operator/commercial-settings/"), {})).status, 405);
+  assert.equal(upstream.mock.callCount(), 2);
+});
+
+test("refund decisions only forward exact same-origin UUID paths", async t => {
+  const exact = "/internal/operator/billing/refunds/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.hookstride.com" + exact);
+    assert.equal(options.method, "POST");
+    assert.equal(options.headers["X-Hookstride-Operator-Assertion"], "test-assertion");
+    return Response.json({ executesRefund: false });
+  });
+  const req = (target, source = origin) => new Request(origin + target, {
+    method: "POST", body: "{}", headers: {
+      "Cf-Access-Jwt-Assertion": "test-assertion", Origin: source,
+      "Content-Type": "application/json",
+    },
+  });
+  assert.equal((await worker.fetch(req(exact), {})).status, 200);
+  assert.equal((await worker.fetch(req(exact, "https://invalid.example"), {})).status, 403);
+  assert.equal((await worker.fetch(req(exact + "execute/"), {})).status, 405);
+  assert.equal(upstream.mock.callCount(), 1);
+});
+
+test("workspace actions forward the precise workspace slug route", async t => {
+  const exact = "/internal/operator/workspaces/scoped-flex/actions/";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.hookstride.com" + exact);
+    assert.equal(options.method, "POST");
+    return Response.json({ ok: true });
+  });
+  const req = target => new Request(origin + target, {
+    method: "POST", body: "{}", headers: {
+      "Cf-Access-Jwt-Assertion": "test-assertion", Origin: origin,
+      "Content-Type": "application/json",
+    },
+  });
+  assert.equal((await worker.fetch(req(exact), {})).status, 200);
+  assert.equal((await worker.fetch(req(exact + "other/"), {})).status, 405);
+  assert.equal(upstream.mock.callCount(), 1);
+});
+
+test("the provider report API is strictly read-only and the publication route is exact", async t => {
+  const root = "/internal/operator/incidents/";
+  const listing = root + "provider/123/";
+  const publish = root + "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/publish/";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.hookstride.com" + (options.method === "POST" ? publish : listing));
+    return Response.json({ ok: true });
+  });
+  const post = target => new Request(origin + target, {
+    method: "POST", body: "{}", headers: {
+      "Cf-Access-Jwt-Assertion": "test-assertion", Origin: origin,
+      "Content-Type": "application/json",
+    },
+  });
+  assert.equal((await worker.fetch(authenticated(listing), {})).status, 200);
+  assert.equal((await worker.fetch(post(listing), {})).status, 405);
+  assert.equal((await worker.fetch(post(publish), {})).status, 200);
+  assert.equal((await worker.fetch(post(publish + "retry/"), {})).status, 405);
+  assert.equal(upstream.mock.callCount(), 2);
+});
+
+test("destination hold forwarding is limited to the exact pause route", async t => {
+  const base = "/internal/operator/delivery/destinations/";
+  const exact = base + "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/pause/";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.hookstride.com" + exact);
+    assert.equal(options.method, "POST");
+    return Response.json({ runtime: "django", inFlightMayComplete: true });
+  });
+  const req = target => new Request(origin + target, {
+    method: "POST", body: "{}", headers: {
+      "Cf-Access-Jwt-Assertion": "test-assertion", Origin: origin,
+      "Content-Type": "application/json",
+    },
+  });
+  assert.equal((await worker.fetch(req(exact), {})).status, 200);
+  assert.equal((await worker.fetch(req(base + "not-an-id/pause/"), {})).status, 405);
+  assert.equal(upstream.mock.callCount(), 1);
+});
