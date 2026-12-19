@@ -4,6 +4,8 @@
 
 import { Mail, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
+import { LiveEmailChange } from './live-email-change';
+import { LiveAccountMfa } from './live-account-mfa';
 
 export function AccountSection({
   handleSaveProfileName, authenticated, profileNameInput, setProfileNameInput,
@@ -98,8 +100,10 @@ export function AccountSection({
                     <StatusPill status={authenticated ? "Account" : "Preview"} />
                   </div>
 
-                  {authenticated && <p className="text-xs text-zinc-400">Email changes require your authenticated account service.</p>}
-                  {authenticated || !previewEmailChallenge || !userAccount.pendingEmail ? (
+                  {authenticated ? (
+                    <LiveEmailChange enabled={liveAccount.capabilities.emailChange === true && !liveAccount.loading && !!liveAccount.user?.email && !accountBusy}
+                      currentEmail={userAccount.email} onChanged={liveAccount.refresh} />
+                  ) : (!previewEmailChallenge || !userAccount.pendingEmail ? (
                     <form onSubmit={handleRequestEmailChange} className="space-y-2.5">
                       <label className="text-zinc-400 block">New Email Address</label>
                       <div className="flex gap-2">
@@ -159,9 +163,16 @@ export function AccountSection({
                       </div>
                       {previewEmailChallenge && <p className="text-xs text-zinc-400">Local preview code: <code data-testid="preview-email-code" className="font-mono text-zinc-200">{previewEmailChallenge.code}</code> (no email sent)</p>}
                     </form>
-                  )}
+                  ))}
                 </div>
               </div>
+
+              {authenticated && (
+                <section className="rounded-xl border border-zinc-800/90 bg-[#111113] p-5 space-y-3 text-xs">
+                  <h2 className="text-sm font-semibold text-zinc-100">Authentication &amp; MFA</h2>
+                  <LiveAccountMfa onSessionChanged={liveAccount.refresh} />
+                </section>
+              )}
 
               {/* Active Sessions Card */}
               <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">

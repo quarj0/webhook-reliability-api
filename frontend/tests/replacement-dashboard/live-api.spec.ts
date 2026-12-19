@@ -136,6 +136,7 @@ test('live standard key lifecycle uses backend responses and never stores the se
   const writes: unknown[]=[];
   let keys: Record<string,unknown>[]=[];
   let failCreate=true;
+  await page.route('**/api/account/authenticator', route => route.fulfill({json:{enabled:true,can_disable:false}}));
   await page.route('**/api/dashboard/live**',async route=>{
     const req=route.request();
     const url=new URL(req.url());
@@ -162,8 +163,12 @@ test('live standard key lifecycle uses backend responses and never stores the se
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
   await expect(page.getByRole('heading',{name:'Authentication & MFA'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Delivery Network Hardening'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'—',exact:true})).toHaveCount(3);
-  await expect(page.getByRole('button',{name:'—',exact:true}).first()).toBeDisabled();
+  await expect(page.getByText('TOTP Authenticator App: Enabled')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
+  const hardeningControls = page.getByRole('button',{name:'—',exact:true});
+  await expect(hardeningControls).toHaveCount(2);
+  await expect(hardeningControls.nth(0)).toBeDisabled();
+  await expect(hardeningControls.nth(1)).toBeDisabled();
   await page.getByRole('button',{name:'Create API Key',exact:true}).click();
   await page.getByLabel('Key Name').fill('Fixture key');
   await expect(page.getByRole('dialog',{name:'Create Scoped API Key'})).toBeVisible();
@@ -624,4 +629,128 @@ test('the existing workspace team table and invite form use the live roster',asy
   await expect(send).toBeDisabled();
   expect(reads).toBe(before);
   expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('hookstride.dashboard.preview.v2:Production:')))).toEqual([]);
+});
+
+test('signed-in account confirms email with backend and refreshes the account', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  let user = {id: 12, email:'old-fixture@example.invalid', first_name:'Fixture',last_name:'User'};
+  const newEmail = 'updated-fixture@example.invalid';
+  let reauth = true;
+  let wrong = true;
+  const writes: unknown[] = [];
+  await page.route('**/api/dashboard/live**', route => route.fulfill({json:{user,memberships:[],projects:[],capabilities:{create:false,deletion:false}}}));
+  await page.route('**/api/dashboard/account**', route => route.fulfill({json:{
+    user,capabilities:{profile:true,deletion:true,emailChange:true},session_page:{sessions:[],has_more:false,next_page:null},
+  }}));
+  await page.route('**/api/account/authenticator', route => route.fulfill({json:{enabled:false,can_disable:false}}));
+  await page.route('**/api/account/email-change', route => {
+    writes.push(route.request().postDataJSON());
+    return reauth
+      ? route.fulfill({status:403,json:{detail:'Sign in again in this browser before changing your email.'}})
+      : route.fulfill({status:202,json:{pending_email:newEmail,expires_at:new Date(Date.now()+600_000).toISOString()}});
+  });
+  await page.route('**/api/account/email-change/confirm', route => {
+    writes.push(route.request().postDataJSON());
+    if (wrong) return route.fulfill({status:400,json:{code:['Invalid verification code.']}});
+    user = {...user,email:newEmail};
+    return route.fulfill({json:{email:newEmail}});
+  });
+  await page.goto('/dashboard?mode=production&section=account');
+  await expect(page.getByText(user.email,{exact:true}).first()).toBeVisible();
+  await page.getByLabel('New Email Address').fill(newEmail);
+  await page.getByRole('button',{name:'Send Verification'}).click();
+  await expect(page.getByText(/Sign in again in this browser/)).toBeVisible();
+  reauth = false;
+  await page.getByRole('button',{name:'Send Verification'}).click();
+  await expect(page.getByText(/Enter the six-digit code sent to/)).toBeVisible();
+  await page.getByLabel('Verification code').fill('123456');
+  await page.getByRole('button',{name:'Verify & Switch'}).click();
+  await expect(page.getByText('Invalid verification code.')).toBeVisible();
+  await expect(page.getByText('old-fixture@example.invalid',{exact:true}).first()).toBeVisible();
+  wrong = false;
+  await page.getByLabel('Verification code').fill('654321');
+  await page.getByRole('button',{name:'Verify & Switch'}).click();
+  await expect(page.getByText(/Your primary email changed/)).toBeVisible();
+  await expect(page.getByText(newEmail,{exact:true}).first()).toBeVisible();
+  expect(writes).toEqual([{email:newEmail},{email:newEmail},{code:'123456'},{code:'654321'}]);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(newEmail);
+});
+
+test('signed-in MFA honors backend policy and only displays new recovery codes once', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const user = {id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'};
+  let enabled = true;
+  let canDisable = false;
+  let firstStatus = true;
+  const codes = ['test-recovery-code-one','test-recovery-code-two'];
+  const writes: unknown[] = [];
+  await page.route('**/api/dashboard/live**', route => route.fulfill({json:{user,memberships:[],projects:[],capabilities:{create:false,deletion:false}}}));
+  await page.route('**/api/dashboard/account**', route => route.fulfill({json:{
+    user,capabilities:{profile:true,deletion:true,emailChange:true},session_page:{sessions:[],has_more:false,next_page:null},
+  }}));
+  await page.route('**/api/account/authenticator', route => {
+    if (firstStatus) {
+      firstStatus = false;
+      return route.fulfill({status:503,json:{detail:'Authenticator settings are unavailable.'}});
+    }
+    return route.fulfill({json:{enabled,can_disable:canDisable}});
+  });
+  await page.route('**/api/account/authenticator/recovery-codes', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({json:{recovery_codes:codes}});
+  });
+  await page.route('**/api/auth/mfa/settings', route => {
+    const payload = route.request().postDataJSON();
+    writes.push(payload);
+    if (payload.action === 'disable') enabled = false;
+    return route.fulfill({json:{success:true}});
+  });
+  await page.route('**/api/auth/mfa/status', route => route.fulfill({json:{pending:true,enrollment_required:true}}));
+  await page.route('**/api/auth/mfa/enroll', route => route.fulfill({json:{
+    uri:'otpauth://totp/Fixture?secret=JBSWY3DPEHPK3PXP',secret:'JBSWY3DPEHPK3PXP',
+  }}));
+  await page.route('**/api/auth/mfa/complete', route => {
+    enabled = true;
+    return route.fulfill({json:{success:true,recovery_codes:['fixture-enrollment-recovery']}});
+  });
+  await page.goto('/dashboard?mode=production&section=account');
+  await expect(page.getByText('Authenticator settings are unavailable.')).toBeVisible();
+  await page.getByText('Authenticator settings are unavailable.').getByRole('button',{name:'Retry'}).click();
+  await expect(page.getByText('TOTP Authenticator App:')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
+  canDisable = true;
+  await page.reload();
+  await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toBeVisible();
+  await page.getByRole('button',{name:'Rotate recovery codes'}).click();
+  await page.getByLabel('Current authenticator or recovery code').fill('123456');
+  await page.getByRole('button',{name:'Confirm rotation'}).click();
+  const recovery = page.getByRole('dialog',{name:'Save your new recovery codes'});
+  await expect(recovery).toContainText(codes[0]);
+  await recovery.getByRole('button',{name:'Done'}).click();
+  await expect(recovery).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.stringify(localStorage) + JSON.stringify(sessionStorage))).not.toContain(codes[0]);
+  await page.getByRole('button',{name:'Turn off two-step verification'}).click();
+  await page.getByLabel('Current authenticator or recovery code').fill('654321');
+  await page.getByRole('button',{name:'Confirm turn off'}).click();
+  await expect(page.getByRole('button',{name:'Turn on two-step verification'})).toBeVisible();
+  await page.getByRole('button',{name:'Turn on two-step verification'}).click();
+  await expect(page).toHaveURL(/\/mfa\?settings=1/);
+  await page.getByLabel('Verification or recovery code').fill('123456');
+  await page.getByRole('button',{name:'Verify and continue'}).click();
+  const enrollment = page.getByRole('dialog',{name:'Save your recovery codes'});
+  await expect(enrollment).toContainText('fixture-enrollment-recovery');
+  await enrollment.getByRole('button',{name:'Done'}).click();
+  await expect(page).toHaveURL(/\/dashboard\?section=account/);
+  expect(writes).toEqual([{code:'123456'},{action:'disable',code:'654321'},{action:'enable'}]);
+});
+
+test('authenticator routes reject anonymous access and cross-origin rotation', async ({request}) => {
+  const read = await request.get('/api/account/authenticator');
+  expect(read.status()).toBe(401);
+  expect(read.headers()['cache-control']).toContain('no-store');
+  const write = await request.post('/api/account/authenticator/recovery-codes', {
+    headers:{origin:'https://unrelated.example'},data:{code:'123456'},
+  });
+  expect(write.status()).toBe(403);
+  expect(write.headers()['cache-control']).toContain('no-store');
 });
