@@ -243,8 +243,8 @@ def _native_setup(project, origin):
     """Only a commissioned Production project and a capable v2 edge may onboard."""
     if (
         not origin
-        or project.environment != Project.Environment.PRODUCTION
-        or not project.django_admission_epoch
+        or getattr(project, "environment", None) != Project.Environment.PRODUCTION
+        or not getattr(project, "django_admission_epoch", None)
     ):
         return "", ()
     base = urlsplit(origin)._replace(path="").geturl()
