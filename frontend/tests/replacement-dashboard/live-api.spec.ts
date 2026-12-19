@@ -136,6 +136,7 @@ test('live standard key lifecycle uses backend responses and never stores the se
   const writes: unknown[]=[];
   let keys: Record<string,unknown>[]=[];
   let failCreate=true;
+  await page.route('**/api/account/authenticator', route => route.fulfill({json:{enabled:true,can_disable:false}}));
   await page.route('**/api/dashboard/live**',async route=>{
     const req=route.request();
     const url=new URL(req.url());
@@ -162,8 +163,12 @@ test('live standard key lifecycle uses backend responses and never stores the se
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
   await expect(page.getByRole('heading',{name:'Authentication & MFA'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Delivery Network Hardening'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'—',exact:true})).toHaveCount(3);
-  await expect(page.getByRole('button',{name:'—',exact:true}).first()).toBeDisabled();
+  await expect(page.getByText('TOTP Authenticator App: Enabled')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
+  const hardeningControls = page.getByRole('button',{name:'—',exact:true});
+  await expect(hardeningControls).toHaveCount(2);
+  await expect(hardeningControls.nth(0)).toBeDisabled();
+  await expect(hardeningControls.nth(1)).toBeDisabled();
   await page.getByRole('button',{name:'Create API Key',exact:true}).click();
   await page.getByLabel('Key Name').fill('Fixture key');
   await expect(page.getByRole('dialog',{name:'Create Scoped API Key'})).toBeVisible();
