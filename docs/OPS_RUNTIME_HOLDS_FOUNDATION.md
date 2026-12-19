@@ -91,3 +91,20 @@ login/epoch checks and requires no additional table access. The unset or
 process: it does not prove older workers have drained, does not auto-enable
 anything, and does not permit a rollback that removes guards while an
 active worker is relying on them.
+
+## Ops destination intent
+
+The existing destination pause endpoint can persist a Go pause request only
+when `HOOKSTRIDE_OPS_GO_HOLD_REQUESTS_ENABLED` is explicitly on. It checks
+supervisor authorization and exact locked workspace/project/destination,
+then binds the request to the current open Go allocation, its target ID and
+epoch, and the Django handoff marker. A reused ID cannot change actor, scope
+or reason; a second request for the same destination is rejected.
+
+The response is HTTP 202 with `status: pending`, `applied: false`, and no
+hold version. No account, destination, or queue state changes. Resume and
+workspace suspension are not offered on this path. Keep the flag off until
+a trusted publisher can correlate this request with an exact destination
+fence, confirm the result, and handle expiry or lost acknowledgements. The
+currently rehearsed project-level fence cannot stand in for a per-destination
+action.

@@ -160,3 +160,29 @@ class OpsRuntimeHoldChange(models.Model):
                 fields=["workspace", "request_id"], name="ops_runtime_hold_workspace_request",
             ),
         ]
+
+
+class OpsGoDestinationHoldRequest(models.Model):
+    """Durable intent; a database row alone is never proof of an applied hold."""
+
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    project = models.ForeignKey("webhooks.Project", on_delete=models.CASCADE)
+    destination = models.ForeignKey("webhooks.Endpoint", on_delete=models.CASCADE)
+    allocation = models.ForeignKey("billing.WorkspaceGoAllocation", on_delete=models.CASCADE)
+    target_id = models.UUIDField()
+    handoff_epoch = models.UUIDField()
+    allocation_epoch = models.PositiveBigIntegerField()
+    request_id = models.UUIDField()
+    actor_id = models.PositiveBigIntegerField()
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "request_id"], name="ops_go_hold_workspace_request",
+            ),
+            models.UniqueConstraint(
+                fields=["destination"], name="ops_go_hold_one_pending_destination",
+            ),
+        ]

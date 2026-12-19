@@ -11,7 +11,8 @@ from apps.support.api import safe_text
 from apps.webhooks.models import Account, DjangoDeliveryHold, Endpoint, Project
 
 from .desk import StaffOpsView, audit
-from .models import OpsRuntimeHoldChange
+from .go_hold_requests import queue_destination_hold
+from .models import OpsGoDestinationHoldRequest, OpsRuntimeHoldChange
 from .redesign_operations import _input, _supervisor
 
 
@@ -136,7 +137,11 @@ def change_workspace_hold(request, slug):
 class OpsDestinationHoldView(StaffOpsView):
     def post(self, request, destination_id):
         _supervisor(request)
-        _check_available()
+        if (
+            not settings.HOOKSTRIDE_OPS_DJANGO_HOLDS_ENABLED
+            and not settings.HOOKSTRIDE_OPS_GO_HOLD_REQUESTS_ENABLED
+        ):
+            raise RuntimeHoldUnavailable
         data = _input(DestinationHoldInput, request)
         reason = safe_text(data["reason"])
         with transaction.atomic():
@@ -151,6 +156,15 @@ class OpsDestinationHoldView(StaffOpsView):
                 Endpoint.objects.select_for_update(of=("self",)),
                 pk=destination_id, project=project,
             )
+            if project.django_admission_epoch and settings.HOOKSTRIDE_OPS_GO_HOLD_REQUESTS_ENABLED:
+                return queue_destination_hold(
+                    workspace, project, target, data, request.user, reason,
+                )
+            _check_available()
+            if OpsGoDestinationHoldRequest.objects.filter(
+                workspace=workspace, request_id=data["requestId"],
+            ).exists():
+                raise HoldConflict("This request ID is already recorded for Go.")
             if previous := _previous(workspace, data, request.user, reason, target.pk):
                 return _receipt(previous)
             _check_runtime(workspace)
