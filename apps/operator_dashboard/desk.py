@@ -218,7 +218,12 @@ class TicketView(StaffOpsView):
     def post(self, request, ticket_id):
         form = TicketUpdate(data=request.data)
         form.is_valid(raise_exception=True)
-        data = form.validated_data
+        return self.apply_update(request, ticket_id, form.validated_data)
+
+    def authorize_update(self, request, ticket, data):
+        pass
+
+    def apply_update(self, request, ticket_id, data):
         note = safe_text(data["note"]) if data.get("note") else ""
         if data["reply"] and not note:
             raise serializers.ValidationError("A customer reply requires a message.")
@@ -228,6 +233,7 @@ class TicketView(StaffOpsView):
                 raise NotFound("Ticket not found.")
             if ticket.updated_at != data["version"]:
                 return Response({"detail": "Ticket changed. Reload before saving."}, status=409)
+            self.authorize_update(request, ticket, data)
             if conflicting_handover(ticket, data.get("status")):
                 return Response({"detail": "Another active ticket handles this chat."}, status=409)
             changes = []
@@ -428,8 +434,21 @@ class EventView(StaffOpsView):
 
 class AuditView(StaffOpsView):
     def get(self, request):
-        rows, next_page = page(LogEntry.objects.filter(change_message__startswith="ops:")
-                               .order_by("-action_time", "-pk").values(
-                                   "action_time", "user_id", "object_id", "change_message"),
-                                   request)
+        rows, next_page = page(
+            LogEntry.objects.filter(change_message__startswith="ops:")
+            .order_by("-action_time", "-pk")
+            .values("id", "action_time", "user_id", "object_id", "change_message"),
+            request,
+        )
+        categories = {"ticket": "support", "recovery": "support", "delivery": "delivery",
+                      "workspace": "workspace", "billing": "billing", "incident": "incident",
+                      "maintenance": "maintenance"}
+        for row in rows:
+            action = row["change_message"].removeprefix("ops:").split(":", 1)[0]
+            row.update({
+                "id": str(row["id"]), "timestamp": row["action_time"],
+                "actor": f"Operator #{row['user_id']}",
+                "action": action, "target": row["object_id"], "reason": "",
+                "category": categories.get(action.split(".", 1)[0]),
+            })
         return Response({"entries": rows, "next_page": next_page})

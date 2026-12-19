@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -987,3 +988,170 @@ def test_ops_desk_rate_limit_outage_fails_closed(client, access_assertion, monke
                            content_type="application/json").status_code == 200
         ticket.refresh_from_db()
         assert ticket.assigned_to_id == staff.pk
+
+
+@pytest.mark.django_db
+def test_redesigned_support_preserves_access_version_and_private_notes(client, access_assertion):
+    operator = get_user_model().objects.create_user(
+        username="new-ops-review", email=EMAIL, is_staff=True,
+    )
+    other = get_user_model().objects.create_user(username="other-owner", is_staff=True)
+    ticket = SupportTicket.objects.create(
+        email="customer@example.test", subject="Example support thread",
+        description="Please investigate.", category="technical", in_app=True,
+    )
+    root = "/internal/operator/support/"
+    detail = f"{root}{ticket.pk}/"
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    assert client.get(root).status_code == 403
+    listing = client.get(root + "?status=awaiting_human", headers=headers)
+    assert listing.status_code == 200
+    assert "no-store" in listing.headers["Cache-Control"]
+    thread = listing.json()["threads"][0]
+    assert thread["id"] == str(ticket.pk)
+    assert thread["userEmail"] is None
+    assert thread["userOnline"] is None
+    assert thread["quotaPct"] is None
+    initial = client.get(detail, headers=headers).json()
+    assert initial["userEmail"] == ticket.email
+    assert initial["messages"][0]["sender"] == "user"
+
+    def post(path, data):
+        return client.post(path, data, headers=headers, content_type="application/json")
+
+    first = post(detail + "reply/", {
+        "version": initial["version"], "body": "A private operator note", "isNote": True,
+    })
+    assert first.status_code == 200, first.content
+    assert ticket.notes.count() == 1
+    assert ticket.notifications.count() == 0
+    stale = post(detail + "reply/", {
+        "version": initial["version"], "body": "A duplicate reply", "isNote": False,
+    })
+    assert stale.status_code == 409
+    reply = post(detail + "reply/", {
+        "version": first.json()["version"], "body": "We are investigating.", "isNote": False,
+    })
+    assert reply.status_code == 200, reply.content
+    ticket.refresh_from_db()
+    assert ticket.assigned_to_id == operator.pk
+    assert ticket.notes.filter(is_public=True).count() == 1
+    assert ticket.notifications.filter(kind="reply").count() == 1
+
+    resolved = post(detail, {"version": reply.json()["version"], "action": "resolve"})
+    assert resolved.status_code == 200, resolved.content
+    attempted = post(detail + "reply/", {
+        "version": resolved.json()["version"], "body": "Not allowed yet", "isNote": False,
+    })
+    assert attempted.status_code == 403
+    invalid_reopen = post(detail, {"version": resolved.json()["version"], "action": "reopen"})
+    assert invalid_reopen.status_code == 400
+    reopened = post(detail, {
+        "version": resolved.json()["version"], "action": "reopen", "reason": "Validate the fix.",
+    })
+    assert reopened.status_code == 200, reopened.content
+    assert ticket.notes.get(content="Validate the fix.").is_public is False
+
+    ticket.assigned_to = other
+    ticket.save(update_fields=["assigned_to", "updated_at"])
+    version = client.get(detail, headers=headers).json()["version"]
+    assert post(detail + "reply/", {
+        "version": version, "body": "An unassigned reply", "isNote": False,
+    }).status_code == 403
+
+    entries = client.get("/internal/operator/audit/", headers=headers).json()["entries"]
+    event = next(entry for entry in entries if entry["category"] == "support")
+    assert event["timestamp"] == event["action_time"]
+    assert event["target"] == str(ticket.pk)
+    assert event["reason"] == ""
+    assert all("private operator note" not in entry["change_message"] for entry in entries)
+
+
+@pytest.mark.django_db
+def test_redesigned_read_models_do_not_fabricate_unavailable_data(client, access_assertion):
+    get_user_model().objects.create_user(username="ops-read", email=EMAIL, is_staff=True)
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    account = Account.objects.create(name="Example workspace", slug="example-workspace")
+    project = Project.objects.create(
+        account=account, name="Example project", slug="example-project",
+    )
+    target = Endpoint.objects.create(project=project, name="Receiver", url="https://private.test/hook")
+    failure = Event.objects.create(
+        endpoint=target, event_type="test.failed", status=Event.Status.FAILED,
+        payload={"not_for_ops": "fixture-private-payload"}, last_error="fixture-private-error",
+    )
+    root = "/internal/operator/"
+    for path in ("workspaces/", "billing/", "delivery/"):
+        assert client.get(root + path).status_code == 403
+    workspace = client.get(root + "workspaces/?q=example-workspace", headers=headers)
+    assert workspace.status_code == 200, workspace.content
+    result = workspace.json()["workspaces"][0]
+    assert result["id"] == str(account.pk)
+    assert result["plan"] == "free"
+    assert result["accepted"] is None
+    assert result["flexCredits"] is None
+    assert "private.test" not in workspace.content.decode()
+    delivery = client.get(root + "delivery/", headers=headers)
+    assert delivery.status_code == 200, delivery.content
+    assert delivery.json()["failedDeliveries"][0]["eventId"] == str(failure.pk)
+    assert delivery.json()["coverage"]["go"] is False
+    assert "fixture-private-" not in delivery.content.decode()
+    billing = client.get(root + "billing/", headers=headers)
+    assert billing.status_code == 200, billing.content
+    assert billing.json()["refunds"] == []
+    assert client.post(root + "billing/", {}, headers=headers).status_code == 405
+
+
+@pytest.mark.django_db
+def test_redesigned_incident_and_maintenance_are_audited_private_actions(client, access_assertion):
+    staff = get_user_model().objects.create_user(
+        username="ops-timeline", email=EMAIL, is_staff=True,
+    )
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    root = "/internal/operator/"
+    incident_id = uuid.uuid4()
+    maintenance_id = uuid.uuid4()
+    incident = {
+        "id": str(incident_id), "title": "Example incident", "component": "Delivery pipeline",
+        "severity": "major", "message": "A private operator update.",
+    }
+    maintenance = {
+        "id": str(maintenance_id), "title": "Example maintenance", "component": "Database",
+        "windowStart": "2027-01-02T02:00:00Z", "windowEnd": "2027-01-02T03:00:00Z",
+        "message": "A private maintenance plan.",
+    }
+
+    def submit(path, body):
+        return client.post(root + path, body, headers=headers, content_type="application/json")
+
+    assert client.get(root + "incidents/").status_code == 403
+    assert submit("incidents/", incident).status_code == 403
+    assert submit("maintenance/", maintenance).status_code == 403
+    staff.is_superuser = True
+    staff.save(update_fields=["is_superuser"])
+    opened = submit("incidents/", incident)
+    assert opened.status_code == 200, opened.content
+    assert opened.json()["publishedToStatusPage"] is False
+    replay = submit("incidents/", incident)
+    assert replay.status_code == 200
+    assert len(replay.json()["updates"]) == 1
+    assert submit("incidents/", {**incident, "title": "Conflicting incident"}).status_code == 409
+    update = {"version": opened.json()["version"], "status": "resolved", "message": "Recovered."}
+    assert submit(f"incidents/{incident_id}/", update).json()["status"] == "resolved"
+    assert submit(f"incidents/{incident_id}/", update).status_code == 409
+    feed = client.get(root + "incidents/", headers=headers)
+    assert feed.json()["incidents"][0]["status"] == "resolved"
+    assert feed.json()["incidents"][0]["publishedToStatusPage"] is False
+    invalid = submit("maintenance/", {**maintenance, "windowEnd": maintenance["windowStart"]})
+    assert invalid.status_code == 400
+    planned = submit("maintenance/", maintenance)
+    assert planned.status_code == 200, planned.content
+    assert planned.json()["publishedToStatusPage"] is False
+    assert submit("maintenance/", maintenance).status_code == 200
+    close = {"status": "completed"}
+    assert submit(f"maintenance/{maintenance_id}/", close).json()["status"] == "completed"
+    assert submit(f"maintenance/{maintenance_id}/", close).json()["status"] == "completed"
+    audit = client.get(root + "audit/", headers=headers).json()["entries"]
+    assert sum(item["action"] == "incident.created" for item in audit) == 1
+    assert sum(item["action"] == "maintenance.completed" for item in audit) == 1
+    assert all("private operator update" not in row["change_message"] for row in audit)

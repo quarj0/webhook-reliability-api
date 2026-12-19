@@ -176,3 +176,30 @@ test("desk preserves retryable cache outages without replaying writes or exposin
   assert.equal((await worker.fetch(authenticated("/api/tickets"),{})).status,200);
   assert.equal(upstream.mock.callCount(),5);
 });
+
+test("new desk forwards only authorized support and audit paths", async t => {
+  const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const root = "/internal/operator/support/";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.ok(url === "https://api.hookstride.com" + root + "?page=2" ||
+      url === "https://api.hookstride.com" + root + id + "/reply/");
+    assert.equal(options.headers["X-Hookstride-Operator-Assertion"], "test-assertion");
+    assert.equal(options.headers.Cookie, undefined);
+    return Response.json({ ok: true });
+  });
+  assert.equal((await worker.fetch(new Request(origin + root), {})).status, 403);
+  const read = await worker.fetch(authenticated(root + "?page=2"), {});
+  assert.equal(read.status, 200);
+  assert.match(read.headers.get("cache-control"), /no-store/);
+  const reply = (target, headers = {}) => new Request(origin + target, {
+    method: "POST", body: "{}", headers: {
+      "Cf-Access-Jwt-Assertion": "test-assertion", Origin: origin,
+      "Content-Type": "application/json", ...headers,
+    },
+  });
+  assert.equal((await worker.fetch(reply(root + id + "/reply/"), {})).status, 200);
+  assert.equal((await worker.fetch(reply(root + id + "/reply/", {Origin:"https://invalid.example"}), {})).status, 403);
+  assert.equal((await worker.fetch(reply("/internal/operator/audit/"), {})).status, 405);
+  assert.equal((await worker.fetch(reply("/internal/operator/commercial-settings/"), {})).status, 405);
+  assert.equal(upstream.mock.callCount(), 2);
+});

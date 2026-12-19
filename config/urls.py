@@ -7,6 +7,18 @@ from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspa
 from apps.operator_dashboard import desk as operator_desk
 from apps.operator_dashboard.commercial import CommercialPolicyView
 from apps.operator_dashboard.communications import AnnouncementsView
+from apps.operator_dashboard.redesign_operations import (
+    OpsIncidentsView,
+    OpsIncidentView,
+    OpsMaintenanceDetailView,
+    OpsMaintenanceView,
+)
+from apps.operator_dashboard.redesign_read import OpsBillingView, OpsDeliveryView, OpsWorkspacesView
+from apps.operator_dashboard.redesign_support import (
+    OpsSupportReplyView,
+    OpsSupportThreadView,
+    OpsSupportView,
+)
 from apps.operator_dashboard.support_reports import SupportReportView
 from apps.operator_dashboard.views import overview as operator_overview
 
@@ -18,6 +30,19 @@ from .public_pages import contact, home, how_it_works, privacy, support, terms
 
 urlpatterns = [
     path("internal/operator/overview/", operator_overview, name="operator-overview"),
+    path("internal/operator/incidents/", OpsIncidentsView.as_view()),
+    path("internal/operator/incidents/<uuid:incident_id>/", OpsIncidentView.as_view()),
+    path("internal/operator/maintenance/", OpsMaintenanceView.as_view()),
+    path(
+        "internal/operator/maintenance/<uuid:maintenance_id>/",
+        OpsMaintenanceDetailView.as_view(),
+    ),
+    path("internal/operator/workspaces/", OpsWorkspacesView.as_view()),
+    path("internal/operator/billing/", OpsBillingView.as_view()),
+    path("internal/operator/delivery/", OpsDeliveryView.as_view()),
+    path("internal/operator/support/", OpsSupportView.as_view()),
+    path("internal/operator/support/<uuid:ticket_id>/", OpsSupportThreadView.as_view()),
+    path("internal/operator/support/<uuid:ticket_id>/reply/", OpsSupportReplyView.as_view()),
     path("internal/operator/tickets/", operator_desk.TicketsView.as_view()),
     path("internal/operator/tickets/<uuid:ticket_id>/", operator_desk.TicketView.as_view()),
     path("internal/operator/customers/", operator_desk.CustomersView.as_view()),
