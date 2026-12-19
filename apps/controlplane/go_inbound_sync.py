@@ -10,12 +10,14 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Q
 
 from apps.ingress.models import EventRoute, IncomingSource
+from apps.ingress.native_setup import NATIVE_SETUP_PROVIDERS
 from apps.ingress.route_conditions import (
     advanced_route_available,
     condition_signature,
     validate_conditions,
 )
 from apps.ingress.verification import valid_event_pattern
+from apps.webhooks.models import Project
 
 logger = logging.getLogger(__name__)
 
@@ -33,9 +35,17 @@ def inbound_config_key(encoded):
 def seal_managed_sources(project_id, key, *, fleet=False):
     cipher = AESGCM(key)
     sealed = []
+    managed = Q(provider=IncomingSource.Provider.SHOPIFY) | Q(
+        provider=IncomingSource.Provider.CUSTOM, go_managed=True,
+    )
+    if fleet:
+        managed |= Q(
+            provider__in=NATIVE_SETUP_PROVIDERS, go_managed=True,
+            project__environment=Project.Environment.PRODUCTION,
+            project__django_admission_epoch__isnull=False,
+        )
     sources = IncomingSource.objects.filter(
-        Q(provider=IncomingSource.Provider.SHOPIFY) |
-        Q(provider=IncomingSource.Provider.CUSTOM, go_managed=True),
+        managed,
         project_id=project_id,
         is_active=True,
         routing=IncomingSource.Routing.RULES,
@@ -82,7 +92,7 @@ def seal_managed_sources(project_id, key, *, fleet=False):
         by_source.setdefault(source, set()).add(canonical)
     for source in sources:
         destinations = by_source.get(source.id)
-        if not destinations and source.provider == IncomingSource.Provider.SHOPIFY:
+        if not destinations and source.provider != IncomingSource.Provider.CUSTOM:
             continue
         try:
             secret = source.get_signing_secret()

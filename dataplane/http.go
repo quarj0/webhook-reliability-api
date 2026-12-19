@@ -47,6 +47,9 @@ func (a api) routes() http.Handler {
 			publicReceive := func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
 				w.Header().Set("X-Hookstride-Managed-Ingress", "1")
+				if a.managedSources.commissioned && a.publicV2API {
+					w.Header().Set("X-Hookstride-Native-Setup", managedNativeSetupHeader())
+				}
 				receive(w, r)
 			}
 			mux.HandleFunc("POST /go/ingest/v1/{source}/{$}", publicReceive)
