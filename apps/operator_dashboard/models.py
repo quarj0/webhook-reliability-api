@@ -165,6 +165,12 @@ class OpsRuntimeHoldChange(models.Model):
 class OpsGoDestinationHoldRequest(models.Model):
     """Durable intent; a database row alone is never proof of an applied hold."""
 
+    class Action(models.TextChoices):
+        PAUSE = "pause_destination", "Pause destination"
+        RESUME = "resume_destination", "Resume destination"
+
+    action = models.CharField(max_length=20, choices=Action.choices, default=Action.PAUSE)
+    expected_hold_version = models.PositiveBigIntegerField(default=0)
     workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
     project = models.ForeignKey("webhooks.Project", on_delete=models.CASCADE)
     destination = models.ForeignKey("webhooks.Endpoint", on_delete=models.CASCADE)
@@ -192,10 +198,28 @@ class OpsGoDestinationHoldRequest(models.Model):
                 ),
                 name="ops_go_hold_complete_fence_receipt",
             ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(action="pause_destination")
+                    | models.Q(action="resume_destination", expected_hold_version__gt=0)
+                ),
+                name="ops_go_hold_expected_action_version",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(fence_version__isnull=True)
+                    | models.Q(fence_version=models.F("expected_hold_version") + 1)
+                ),
+                name="ops_go_hold_next_confirmed_version",
+            ),
+            models.UniqueConstraint(
+                fields=["destination", "fence_version"], name="ops_go_hold_unique_version",
+            ),
             models.UniqueConstraint(
                 fields=["workspace", "request_id"], name="ops_go_hold_workspace_request",
             ),
             models.UniqueConstraint(
-                fields=["destination"], name="ops_go_hold_one_pending_destination",
+                fields=["destination"], condition=models.Q(fence_confirmed_at__isnull=True),
+                name="ops_go_hold_one_pending_destination",
             ),
         ]

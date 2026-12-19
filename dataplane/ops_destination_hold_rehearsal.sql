@@ -16,6 +16,9 @@ GRANT USAGE ON SCHEMA hookstride_data
 GRANT EXECUTE ON FUNCTION hookstride_data.destination_ops_pause_publish(
   uuid, uuid, uuid, uuid, bigint, uuid, bigint, uuid, bigint, uuid, timestamptz
 ) TO ops_dest_fixture_publisher, ops_dest_fixture_other;
+GRANT EXECUTE ON FUNCTION hookstride_data.destination_ops_resume_publish(
+  uuid, uuid, uuid, uuid, bigint, uuid, bigint, uuid, bigint, uuid, timestamptz
+) TO ops_dest_fixture_publisher;
 GRANT EXECUTE ON FUNCTION hookstride_data.destination_ops_pause_allows_candidate(uuid,uuid)
   TO ops_dest_fixture_worker;
 GRANT SELECT ON hookstride_data.delivery_outbox TO ops_dest_fixture_worker;
@@ -72,7 +75,7 @@ DECLARE
     a constant uuid := '00000000-0000-0000-0000-000000000004';
     h constant uuid := '00000000-0000-0000-0000-000000000005';
     d constant uuid := '00000000-0000-0000-0000-000000000006';
-    r constant uuid := gen_random_uuid();
+    r constant uuid := '00000000-0000-0000-0000-000000000008';
     expires constant timestamptz := now() + interval '10 minutes';
     recorded record;
     repeated record;
@@ -134,6 +137,79 @@ BEGIN
     ) OR EXISTS (SELECT FROM hookstride_data.destination_permits
         WHERE destination_id = '00000000-0000-0000-0000-000000000006') THEN
         RAISE EXCEPTION 'Held backlog changed or gained a permit';
+    END IF;
+END $$;
+
+-- A currently pinned successor cannot release a predecessor's hold.
+SAVEPOINT before_authority_rotation;
+UPDATE hookstride_data.projects SET delivery_authority_epoch = 5;
+SET SESSION AUTHORIZATION ops_dest_fixture_publisher;
+DO $$
+BEGIN
+    BEGIN
+        PERFORM hookstride_data.destination_ops_resume_publish(
+            '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002',
+            '00000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000006',
+            5, '00000000-0000-0000-0000-000000000004', 7, '00000000-0000-0000-0000-000000000005',
+            1, gen_random_uuid(), now() + interval '10 minutes');
+        RAISE EXCEPTION 'Successor authority released unreviewed older hold';
+    EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL;
+    END;
+END $$;
+RESET SESSION AUTHORIZATION;
+ROLLBACK TO SAVEPOINT before_authority_rotation;
+
+-- The ordinary destination config is separate from the Ops fence.
+UPDATE hookstride_data.destinations SET active = false
+WHERE id = '00000000-0000-0000-0000-000000000006';
+SET SESSION AUTHORIZATION ops_dest_fixture_publisher;
+DO $$
+DECLARE
+    t constant uuid := '00000000-0000-0000-0000-000000000001';
+    w constant uuid := '00000000-0000-0000-0000-000000000002';
+    p constant uuid := '00000000-0000-0000-0000-000000000003';
+    a constant uuid := '00000000-0000-0000-0000-000000000004';
+    h constant uuid := '00000000-0000-0000-0000-000000000005';
+    d constant uuid := '00000000-0000-0000-0000-000000000006';
+    r constant uuid := '00000000-0000-0000-0000-000000000008';
+    expires constant timestamptz := now() + interval '10 minutes';
+    released record;
+    retried record;
+BEGIN
+    BEGIN
+        PERFORM hookstride_data.destination_ops_resume_publish(t,w,p,d,4,a,7,h,0,gen_random_uuid(),expires);
+        RAISE EXCEPTION 'Stale hold version released the destination';
+    EXCEPTION WHEN serialization_failure THEN NULL;
+    END;
+    BEGIN
+        PERFORM hookstride_data.destination_ops_resume_publish(t,w,p,d,4,a,7,h,1,r,expires);
+        RAISE EXCEPTION 'The pause request ID was reused for a resume';
+    EXCEPTION WHEN invalid_parameter_value THEN NULL;
+    END;
+    SELECT * INTO STRICT released FROM hookstride_data.destination_ops_resume_publish(
+        t,w,p,d,4,a,7,h,1,'00000000-0000-0000-0000-000000000009',expires);
+    SELECT * INTO STRICT retried FROM hookstride_data.destination_ops_resume_publish(
+        t,w,p,d,4,a,7,h,1,'00000000-0000-0000-0000-000000000009',expires);
+    IF released.hold_version <> 2 OR released IS DISTINCT FROM retried THEN
+        RAISE EXCEPTION 'Lost release response changed the receipt';
+    END IF;
+    IF (SELECT hold_version FROM hookstride_data.destination_ops_pause_publish(
+            t,w,p,d,4,a,7,h,0,r,expires)) <> 1 THEN
+        RAISE EXCEPTION 'A delayed retry lost the historical pause receipt';
+    END IF;
+END $$;
+RESET SESSION AUTHORIZATION;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM hookstride_data.ops_destination_hold_projection
+        WHERE version = 2 AND NOT held)
+    OR EXISTS (SELECT FROM hookstride_data.destinations
+        WHERE id = '00000000-0000-0000-0000-000000000006' AND active)
+    OR NOT EXISTS (SELECT FROM ops_dest_before b JOIN hookstride_data.delivery_outbox o USING (event_id)
+        WHERE b.scope_destination = '00000000-0000-0000-0000-000000000006' AND b = o)
+    OR (SELECT count(*) FROM hookstride_data.ops_destination_hold_receipts) <> 2 THEN
+        RAISE EXCEPTION 'Release or late retry rewrote state outside the hold';
     END IF;
 END $$;
 ROLLBACK;

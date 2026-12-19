@@ -41,7 +41,7 @@ def _create_pause():
 
 
 def _publish(target, intent, *, epoch=4, target_id=None):
-    return publisher.publish_destination_pause(
+    return publisher.publish_destination_hold(
         target, workspace_id=intent.workspace_id, request_id=intent.request_id,
         target_id=target_id or intent.target_id, delivery_epoch=epoch,
     )
@@ -104,7 +104,7 @@ def test_publisher_command_default_off(monkeypatch):
     monkeypatch.delenv("HOOKSTRIDE_OPS_GO_HOLD_PUBLISHER_ENABLED", raising=False)
     monkeypatch.delenv("HOOKSTRIDE_OPS_GO_HOLD_PUBLISHER_DSN", raising=False)
     with pytest.raises(CommandError, match="not configured"):
-        call_command("publish_ops_go_destination_pause", "--workspace", str(_uid(2)),
+        call_command("publish_ops_go_destination_hold", "--workspace", str(_uid(2)),
                      "--request", str(uuid4()), "--target", str(_uid(1)), "--delivery-epoch", "4")
 
 
@@ -148,5 +148,27 @@ def test_publisher_lost_ack_and_expiry_on_disposable_go_database(monkeypatch):
         intent.refresh_from_db()
         assert intent.fence_confirmed_at is not None
         assert _publish(target, intent) == 1
+
+        Endpoint.objects.filter(pk=intent.destination_id).update(is_active=False)
+        release = OpsGoDestinationHoldRequest.objects.create(
+            workspace_id=intent.workspace_id, project_id=intent.project_id,
+            destination_id=intent.destination_id, allocation_id=intent.allocation_id,
+            target_id=intent.target_id, handoff_epoch=intent.handoff_epoch,
+            allocation_epoch=intent.allocation_epoch, request_id=uuid4(), actor_id=12,
+            reason="Remove the Ops hold.", action="resume_destination", expected_hold_version=1,
+        )
+        monkeypatch.setattr(publisher, "_commit_on_target", lose_ack)
+        with pytest.raises(psycopg.OperationalError):
+            _publish(target, release)
+        release.refresh_from_db()
+        assert release.fence_confirmed_at is None
+        monkeypatch.setattr(publisher, "_commit_on_target", commit)
+        assert _publish(target, release) == 2
+        assert _publish(target, intent) == 1  # Delayed retry never reapplies the old pause.
+        assert _publish(target, release) == 2
+        release.refresh_from_db()
+        assert _receipt(release).data["status"] == "fence_released"
+        release.destination.refresh_from_db()
+        assert not release.destination.is_active
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             target.execute("SELECT * FROM hookstride_data.ops_destination_hold_projection")
