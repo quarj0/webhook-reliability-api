@@ -108,3 +108,26 @@ a trusted publisher can correlate this request with an exact destination
 fence, confirm the result, and handle expiry or lost acknowledgements. The
 currently rehearsed project-level fence cannot stand in for a per-destination
 action.
+
+## Disposable destination fence and receipt
+
+`dataplane/ops_destination_hold_draft.sql` is an independent destination
+pause. The configured publisher must match the fleet target, Production
+workspace, project, destination, delivery epoch, handoff, and current
+unsealed allocation. The publisher serializes against acquisitions on the
+existing project authority lock. The fence excludes only the requested
+destination from fresh leases and final permits; it preserves both the
+backlog and the ability to finish work whose permit already committed.
+The same request and bound generation return the original receipt after a
+lost acknowledgement; an expired new request cannot publish. An accepted
+pause survives expiry and authority rotation. The draft has no resume
+operation; it does not change a destination's independent active state.
+
+The read-only candidate predicate must be integrated into the commissioned
+worker's claim query before rollout: the trigger alone prevents a claim
+but can leave that destination first in the queue. Do not enable the Ops
+request flag from this rehearsal. It proves database fencing, not
+fleet-wide use of final permits, trusted Django acknowledgement, or an
+absence of in-flight requests. The HTTP response remains pending. Run
+`psql -X -v ON_ERROR_STOP=1 -f dataplane/ops_destination_hold_rehearsal.sql`
+against an empty disposable database.
