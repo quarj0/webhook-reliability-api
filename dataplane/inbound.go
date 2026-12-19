@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -20,7 +23,7 @@ type inboundMessage struct {
 	Fingerprint  [32]byte
 	Body         []byte
 	Destinations []string
-	Transformed map[string][]byte
+	Transformed  map[string][]byte
 }
 type inboundResult struct {
 	ID        string `json:"id"`
@@ -47,9 +50,13 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if media != "application/json" {
-		writeError(w, 415, "JSON content type required")
+	media, _, mediaErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	provider := strings.ToLower(src.Provider)
+	formProvider := provider == "twilio" || provider == "braintree"
+	if mediaErr != nil ||
+		(formProvider && media != "application/x-www-form-urlencoded") ||
+		(!formProvider && media != "application/json") {
+		writeError(w, http.StatusUnsupportedMediaType, "unsupported content type")
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPayload))
@@ -62,7 +69,7 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !inboundSignature(src.Provider, src.Secret, r.Header, body, time.Now()) {
+	if !inboundSignature(src.Provider, src.Secret, enrichSourceHeaders(r), body, time.Now()) {
 		writeError(w, 401, "webhook signature rejected")
 		return
 	}
@@ -73,7 +80,7 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 	}
-	msg, err := parseInbound(src, body)
+	msg, err := parseInboundContent(src, body, media)
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return
@@ -86,10 +93,44 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, result)
 }
 func parseInbound(src inboundSource, body []byte) (inboundMessage, error) {
+	return parseInboundContent(src, body, "application/json")
+}
+
+func parseInboundContent(src inboundSource, body []byte, media string) (inboundMessage, error) {
 	msg := inboundMessage{Fingerprint: sha256.Sum256(body), Body: body}
 	var data map[string]json.RawMessage
-	if !utf8.Valid(body) || json.Unmarshal(body, &data) != nil || data == nil {
-		return msg, errors.New("expected a JSON object")
+	switch media {
+	case "application/json":
+		if !utf8.Valid(body) || json.Unmarshal(body, &data) != nil || data == nil {
+			return msg, errors.New("expected a JSON object")
+		}
+	case "application/x-www-form-urlencoded":
+		var err error
+		data, err = parseFormData(body)
+		if err != nil {
+			return msg, errors.New("invalid form-encoded payload")
+		}
+		switch strings.ToLower(src.Provider) {
+		case "twilio":
+			msg.Type = "twilio.event"
+			msg.Body, err = json.Marshal(data)
+			if err != nil || len(msg.Body) > maxPayload {
+				return msg, errors.New("invalid form-encoded payload")
+			}
+		case "braintree":
+			msg.Type, data, err = parseBraintreePayload(data)
+			if err != nil {
+				return msg, errors.New("invalid Braintree payload")
+			}
+			msg.Body, err = json.Marshal(data)
+			if err != nil {
+				return msg, errors.New("invalid Braintree payload")
+			}
+		default:
+			return msg, errors.New("form-encoded payload is not supported for this provider")
+		}
+	default:
+		return msg, errors.New("unsupported content type")
 	}
 	str := func(v json.RawMessage) string { var text string; _ = json.Unmarshal(v, &text); return text }
 	msg.Key = hex.EncodeToString(msg.Fingerprint[:])
@@ -101,6 +142,11 @@ func parseInbound(src inboundSource, body []byte) (inboundMessage, error) {
 		msg.Type = "shopify.event"
 	case "paystack":
 		msg.Type = str(data["event"])
+	case "twilio":
+		// Twilio status callbacks can reuse MessageSid across distinct events;
+		// retain the raw-body fingerprint as the idempotency key.
+	case "braintree":
+		// The verified notification kind was extracted from bt_payload above.
 	default:
 		msg.Type = str(data["type"])
 		if msg.Type == "" {
@@ -154,6 +200,73 @@ func parseInbound(src inboundSource, body []byte) (inboundMessage, error) {
 		}
 	}
 	return msg, nil
+}
+
+func parseFormData(body []byte) (map[string]json.RawMessage, error) {
+	values, err := url.ParseQuery(string(body))
+	if err != nil {
+		return nil, err
+	}
+	data := make(map[string]json.RawMessage, len(values))
+	for key, items := range values {
+		if key == "" || !utf8.ValidString(key) || len(items) == 0 {
+			return nil, errors.New("invalid form field")
+		}
+		for _, item := range items {
+			if !utf8.ValidString(item) {
+				return nil, errors.New("invalid form value")
+			}
+		}
+		var raw []byte
+		if len(items) == 1 {
+			raw, err = json.Marshal(items[0])
+		} else {
+			raw, err = json.Marshal(items)
+		}
+		if err != nil {
+			return nil, err
+		}
+		data[key] = raw
+	}
+	return data, nil
+}
+
+func parseBraintreePayload(form map[string]json.RawMessage) (string, map[string]json.RawMessage, error) {
+	var signature, encodedPayload string
+	if json.Unmarshal(form["bt_signature"], &signature) != nil ||
+		json.Unmarshal(form["bt_payload"], &encodedPayload) != nil ||
+		signature == "" || encodedPayload == "" {
+		return "", nil, errors.New("missing Braintree signature or payload")
+	}
+
+	payload, err := base64.StdEncoding.Strict().DecodeString(encodedPayload)
+	if err != nil {
+		return "", nil, err
+	}
+	var notification struct {
+		XMLName xml.Name `xml:"notification"`
+		Kinds   []string `xml:"kind"`
+	}
+	if err := xml.Unmarshal(payload, &notification); err != nil ||
+		notification.XMLName.Local != "notification" || len(notification.Kinds) != 1 {
+		return "", nil, errors.New("invalid Braintree notification")
+	}
+	kind := strings.TrimSpace(notification.Kinds[0])
+	if kind == "" {
+		return "", nil, errors.New("missing Braintree notification kind")
+	}
+	kindJSON, err := json.Marshal(kind)
+	if err != nil {
+		return "", nil, err
+	}
+	payloadJSON, err := json.Marshal(string(payload))
+	if err != nil {
+		return "", nil, err
+	}
+	return kind, map[string]json.RawMessage{
+		"kind":    kindJSON,
+		"payload": payloadJSON,
+	}, nil
 }
 
 func signedStringAt(data map[string]json.RawMessage, path ...string) string {

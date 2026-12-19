@@ -1,0 +1,718 @@
+package sources
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"net/http"
+	"net/url"
+	"strconv"
+	"testing"
+	"time"
+)
+
+func hmacSHA1Hex(secret string, data []byte) string {
+	m := hmac.New(sha1.New, []byte(secret))
+	m.Write(data)
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func TestCatalogPaymentsAndDev(t *testing.T) {
+	reg := DefaultRegistry()
+	now := time.Unix(1766100000, 0)
+	ts := strconv.FormatInt(now.Unix(), 10)
+	body := []byte(`{"id":"evt_2","type":"order.created"}`)
+	secret := "wave2_test_secret"
+
+	// Lemon Squeezy, Coinbase Commerce, Sentry (raw-body HMAC-SHA256 hex)
+	for _, tc := range [][2]string{
+		{"lemon_squeezy", "X-Signature"},
+		{"coinbase_commerce", "X-CC-Webhook-Signature"},
+		{"sentry", "Sentry-Hook-Signature"},
+	} {
+		h := http.Header{}
+		h.Set(tc[1], hmacHex(HashSHA256, secret, body))
+		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+			t.Fatalf("%s valid failed: %v", tc[0], err)
+		}
+		if err := reg.Verify(tc[0], secret, h, []byte(`{"tampered":true}`), now); !errors.Is(err, ErrInvalidSignature) {
+			t.Fatalf("%s tampered expected ErrInvalidSignature, got %v", tc[0], err)
+		}
+	}
+
+	// Bitbucket Cloud (sha256=<hex>)
+	h := http.Header{}
+	h.Set("X-Hub-Signature", "sha256="+hmacHex(HashSHA256, secret, body))
+	if err := reg.Verify("bitbucket", secret, h, body, now); err != nil {
+		t.Fatalf("bitbucket valid failed: %v", err)
+	}
+
+	// Vercel (HMAC-SHA1 hex)
+	h = http.Header{}
+	h.Set("X-Vercel-Signature", hmacSHA1Hex(secret, body))
+	if err := reg.Verify("vercel", secret, h, body, now); err != nil {
+		t.Fatalf("vercel valid failed: %v", err)
+	}
+
+	// Intercom (sha1=<hex>)
+	h = http.Header{}
+	h.Set("X-Hub-Signature", "sha1="+hmacSHA1Hex(secret, body))
+	if err := reg.Verify("intercom", secret, h, body, now); err != nil {
+		t.Fatalf("intercom valid failed: %v", err)
+	}
+
+	// PagerDuty v3 (comma-separated v1=<hex> with rotation)
+	pdSig := hmacHex(HashSHA256, secret, body)
+	h = http.Header{}
+	h.Set("X-PagerDuty-Signature", "v0=ignored, v1=0000dead, v1="+pdSig)
+	if err := reg.Verify("pagerduty", secret, h, body, now); err != nil {
+		t.Fatalf("pagerduty rotation valid failed: %v", err)
+	}
+	h.Set("X-PagerDuty-Signature", "v0=ignored")
+	if err := reg.Verify("pagerduty", secret, h, body, now); !errors.Is(err, ErrMissingSignature) {
+		t.Fatalf("pagerduty missing v1 expected ErrMissingSignature, got %v", err)
+	}
+
+	// Resend, Clerk (Svix-Id / Svix-Timestamp / Svix-Signature)
+	rawKey := []byte("abcdef0123456789abcdef0123456789")
+	whsec := "whsec_" + base64.StdEncoding.EncodeToString(rawKey)
+	msgID := "msg_wave2_test"
+	swSig := hmacB64(rawKey, append([]byte(msgID+"."+ts+"."), body...))
+	for _, slug := range []string{"resend", "clerk"} {
+		h = http.Header{}
+		h.Set("Svix-Id", msgID)
+		h.Set("Svix-Timestamp", ts)
+		h.Set("Svix-Signature", "v1,oldsig v1,"+swSig)
+		if err := reg.Verify(slug, whsec, h, body, now); err != nil {
+			t.Fatalf("%s valid failed: %v", slug, err)
+		}
+	}
+}
+
+func TestCatalogSaaSAndCloud(t *testing.T) {
+	reg := DefaultRegistry()
+	now := time.Unix(1766100000, 0)
+	ts := strconv.FormatInt(now.Unix(), 10)
+	body := []byte(`{"id":"evt_3","type":"deploy_ended"}`)
+	secret := "wave3_test_secret"
+
+	// Calendly (t=,v1= with 180s skew)
+	h := http.Header{}
+	csig := hmacHex(HashSHA256, secret, append([]byte(ts+"."), body...))
+	h.Set("Calendly-Webhook-Signature", fmt.Sprintf("t=%s,v1=%s", ts, csig))
+	if err := reg.Verify("calendly", secret, h, body, now); err != nil {
+		t.Fatalf("calendly valid failed: %v", err)
+	}
+	if err := reg.Verify("calendly", secret, h, body, now.Add(181*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+		t.Fatalf("calendly skew expected ErrTimestampOutOfSkew, got %v", err)
+	}
+
+	// Mux (t=,v1= with 300s skew)
+	h = http.Header{}
+	h.Set("Mux-Signature", fmt.Sprintf("t=%s,v1=%s", ts, csig))
+	if err := reg.Verify("mux", secret, h, body, now); err != nil {
+		t.Fatalf("mux valid failed: %v", err)
+	}
+
+	// Typeform (sha256=<base64>)
+	h = http.Header{}
+	h.Set("Typeform-Signature", "sha256="+hmacB64([]byte(secret), body))
+	if err := reg.Verify("typeform", secret, h, body, now); err != nil {
+		t.Fatalf("typeform valid failed: %v", err)
+	}
+
+	// WooCommerce & DocuSign (raw base64 HMAC-SHA256)
+	for _, tc := range [][2]string{
+		{"woocommerce", "X-WC-Webhook-Signature"},
+		{"docusign", "X-Docusign-Signature-1"},
+	} {
+		h = http.Header{}
+		h.Set(tc[1], hmacB64([]byte(secret), body))
+		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+			t.Fatalf("%s valid failed: %v", tc[0], err)
+		}
+	}
+
+	// Webflow (X-Webflow-Timestamp + ":" + body)
+	h = http.Header{}
+	h.Set("X-Webflow-Timestamp", ts)
+	h.Set("X-Webflow-Signature", hmacHex(HashSHA256, secret, append([]byte(ts+":"), body...)))
+	if err := reg.Verify("webflow", secret, h, body, now); err != nil {
+		t.Fatalf("webflow valid failed: %v", err)
+	}
+
+	// Zoom (v0:{ts}:{body})
+	h = http.Header{}
+	h.Set("X-Zm-Request-Timestamp", ts)
+	h.Set("X-Zm-Signature", "v0="+hmacHex(HashSHA256, secret, append([]byte("v0:"+ts+":"), body...)))
+	if err := reg.Verify("zoom", secret, h, body, now); err != nil {
+		t.Fatalf("zoom valid failed: %v", err)
+	}
+
+	// Asana (raw hex HMAC-SHA256)
+	h = http.Header{}
+	h.Set("X-Hook-Signature", hmacHex(HashSHA256, secret, body))
+	if err := reg.Verify("asana", secret, h, body, now); err != nil {
+		t.Fatalf("asana valid failed: %v", err)
+	}
+
+	// CircleCI (v1=<hex> list)
+	h = http.Header{}
+	h.Set("Circleci-Signature", "v1="+hmacHex(HashSHA256, secret, body))
+	if err := reg.Verify("circleci", secret, h, body, now); err != nil {
+		t.Fatalf("circleci valid failed: %v", err)
+	}
+
+	// Render & Dodo Payments (Standard Webhooks)
+	rawKey := []byte("0123456789abcdef0123456789abcdef")
+	whsec := "whsec_" + base64.StdEncoding.EncodeToString(rawKey)
+	msgID := "evt_wave3_sw"
+	swSig := hmacB64(rawKey, append([]byte(msgID+"."+ts+"."), body...))
+	for _, slug := range []string{"render", "dodo_payments"} {
+		h = http.Header{}
+		h.Set("Webhook-Id", msgID)
+		h.Set("Webhook-Timestamp", ts)
+		h.Set("Webhook-Signature", "v1,"+swSig)
+		if err := reg.Verify(slug, whsec, h, body, now); err != nil {
+			t.Fatalf("%s valid failed: %v", slug, err)
+		}
+	}
+}
+
+func hmacB64URL(key, payload []byte) string {
+	m := hmac.New(sha256.New, key)
+	_, _ = m.Write(payload)
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+func TestCatalogIdentityAndData(t *testing.T) {
+	reg := DefaultRegistry()
+	now := time.Unix(1766100000, 0)
+	ts := strconv.FormatInt(now.Unix(), 10)
+	tsMs := strconv.FormatInt(now.UnixMilli(), 10)
+	body := []byte(`{"id":"evt_4","type":"record.updated"}`)
+	secret := "wave4_test_secret"
+
+	// WorkOS (t=<ms>, v1=<hex>)
+	h := http.Header{}
+	wsSig := hmacHex(HashSHA256, secret, append([]byte(tsMs+"."), body...))
+	h.Set("WorkOS-Signature", fmt.Sprintf("t=%s, v1=%s", tsMs, wsSig))
+	if err := reg.Verify("workos", secret, h, body, now); err != nil {
+		t.Fatalf("workos valid failed: %v", err)
+	}
+	if err := reg.Verify("workos", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+		t.Fatalf("workos skew expected ErrTimestampOutOfSkew, got %v", err)
+	}
+
+	// Sanity (t=<ms>,v1=<base64url>)
+	h = http.Header{}
+	snSig := hmacB64URL([]byte(secret), append([]byte(tsMs+"."), body...))
+	h.Set("Sanity-Webhook-Signature", fmt.Sprintf("t=%s,v1=%s", tsMs, snSig))
+	if err := reg.Verify("sanity", secret, h, body, now); err != nil {
+		t.Fatalf("sanity valid failed: %v", err)
+	}
+	if err := reg.Verify("sanity", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+		t.Fatalf("sanity skew expected ErrTimestampOutOfSkew, got %v", err)
+	}
+
+	// Cal.com, ClickUp, Alchemy (raw hex HMAC-SHA256 over body)
+	for _, tc := range [][2]string{
+		{"cal_com", "X-Cal-Signature-256"},
+		{"clickup", "X-Signature"},
+		{"alchemy", "X-Alchemy-Signature"},
+	} {
+		h = http.Header{}
+		h.Set(tc[1], hmacHex(HashSHA256, secret, body))
+		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+			t.Fatalf("%s valid failed: %v", tc[0], err)
+		}
+	}
+
+	// Notion (sha256=<hex> over raw body)
+	h = http.Header{}
+	h.Set("X-Notion-Signature", "sha256="+hmacHex(HashSHA256, secret, body))
+	if err := reg.Verify("notion", secret, h, body, now); err != nil {
+		t.Fatalf("notion valid failed: %v", err)
+	}
+
+	// Airtable (hmac-sha256=<hex> keyed with base64-decoded macSecretBase64)
+	rawAirtableKey := []byte("airtable_raw_32byte_mac_key_0001")
+	b64AirtableKey := base64.StdEncoding.EncodeToString(rawAirtableKey)
+	mac := hmac.New(sha256.New, rawAirtableKey)
+	_, _ = mac.Write(body)
+	h = http.Header{}
+	h.Set("X-Airtable-Content-MAC", fmt.Sprintf("hmac-sha256=%x", mac.Sum(nil)))
+	if err := reg.Verify("airtable", b64AirtableKey, h, body, now); err != nil {
+		t.Fatalf("airtable valid failed: %v", err)
+	}
+
+	// Customer.io (v0:{ts}:{body}, raw hex in X-CIO-Signature)
+	h = http.Header{}
+	h.Set("X-CIO-Timestamp", ts)
+	h.Set("X-CIO-Signature", hmacHex(HashSHA256, secret, append([]byte("v0:"+ts+":"), body...)))
+	if err := reg.Verify("customer_io", secret, h, body, now); err != nil {
+		t.Fatalf("customer_io valid failed: %v", err)
+	}
+
+	// Replicate, Polar, Loops (Standard Webhooks)
+	rawKey := []byte("0123456789abcdef0123456789abcdef")
+	whsec := "whsec_" + base64.StdEncoding.EncodeToString(rawKey)
+	msgID := "evt_wave4_sw"
+	swSig := hmacB64(rawKey, append([]byte(msgID+"."+ts+"."), body...))
+	for _, slug := range []string{"replicate", "polar", "loops"} {
+		h = http.Header{}
+		h.Set("Webhook-Id", msgID)
+		h.Set("Webhook-Timestamp", ts)
+		h.Set("Webhook-Signature", "v1,"+swSig)
+		if err := reg.Verify(slug, whsec, h, body, now); err != nil {
+			t.Fatalf("%s valid failed: %v", slug, err)
+		}
+	}
+}
+
+func TestCatalogEnterprise(t *testing.T) {
+	reg := DefaultRegistry()
+	now := time.Unix(1766100000, 0).UTC()
+	ts := strconv.FormatInt(now.Unix(), 10)
+	tsRFC := now.Format(time.RFC3339)
+	body := []byte(`{"id":"evt_5","event_type":"PAYMENT.CAPTURE.COMPLETED"}`)
+	secret := "wave5_test_secret"
+
+	// PayPal (offline RSA-SHA256 over id|time|webhookID|crc32(body))
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa keygen failed: %v", err)
+	}
+	pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatalf("marshal pubkey failed: %v", err)
+	}
+	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
+	txID := "tx_paypal_123"
+	webhookID := "WH-99887766"
+	msg := fmt.Sprintf("%s|%s|%s|%d", txID, tsRFC, webhookID, crc32.ChecksumIEEE(body))
+	digest := sha256.Sum256([]byte(msg))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, priv, crypto.SHA256, digest[:])
+	if err != nil {
+		t.Fatalf("rsa sign failed: %v", err)
+	}
+	h := http.Header{}
+	h.Set("PAYPAL-TRANSMISSION-ID", txID)
+	h.Set("PAYPAL-TRANSMISSION-TIME", tsRFC)
+	h.Set("PAYPAL-AUTH-ALGO", "SHA256withRSA")
+	h.Set("PAYPAL-TRANSMISSION-SIG", base64.StdEncoding.EncodeToString(sig))
+	paypalSecret := webhookID + "\n" + string(pubPEM)
+	if err := reg.Verify("paypal", paypalSecret, h, body, now); err != nil {
+		t.Fatalf("paypal valid failed: %v", err)
+	}
+	if err := reg.Verify("paypal", paypalSecret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+		t.Fatalf("paypal skew expected ErrTimestampOutOfSkew, got %v", err)
+	}
+
+	// Square (base64 HMAC-SHA256 over notificationURL + raw body)
+	notifURL := "https://ingest.hookstride.example/hooks/square"
+	h = http.Header{}
+	h.Set(NotificationURLHeader, notifURL)
+	h.Set("X-Square-HmacSha256-Signature", hmacB64([]byte(secret), append([]byte(notifURL), body...)))
+	if err := reg.Verify("square", secret, h, body, now); err != nil {
+		t.Fatalf("square valid failed: %v", err)
+	}
+
+	// Zendesk (base64 HMAC-SHA256 over RFC3339 timestamp + raw body, no separator)
+	h = http.Header{}
+	h.Set("X-Zendesk-Webhook-Signature-Timestamp", tsRFC)
+	h.Set("X-Zendesk-Webhook-Signature", hmacB64([]byte(secret), append([]byte(tsRFC), body...)))
+	if err := reg.Verify("zendesk", secret, h, body, now); err != nil {
+		t.Fatalf("zendesk valid failed: %v", err)
+	}
+	if err := reg.Verify("zendesk", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+		t.Fatalf("zendesk skew expected ErrTimestampOutOfSkew, got %v", err)
+	}
+
+	// Shared-secret headers: Auth0 & Cloudflare
+	for _, tc := range [][2]string{
+		{"auth0", "Authorization"},
+		{"cloudflare", "cf-webhook-auth"},
+	} {
+		h = http.Header{}
+		h.Set(tc[1], secret)
+		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+			t.Fatalf("%s valid failed: %v", tc[0], err)
+		}
+	}
+
+	// Jira (sha256=<hex>)
+	h = http.Header{}
+	h.Set("X-Hub-Signature", "sha256="+hmacHex(HashSHA256, secret, body))
+	if err := reg.Verify("jira", secret, h, body, now); err != nil {
+		t.Fatalf("jira valid failed: %v", err)
+	}
+
+	// LaunchDarkly, Gitea, Dropbox (raw hex HMAC-SHA256)
+	for _, tc := range [][2]string{
+		{"launchdarkly", "X-LD-Signature"},
+		{"gitea", "X-Gitea-Signature"},
+		{"dropbox", "X-Dropbox-Signature"},
+	} {
+		h = http.Header{}
+		h.Set(tc[1], hmacHex(HashSHA256, secret, body))
+		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+			t.Fatalf("%s valid failed: %v", tc[0], err)
+		}
+	}
+
+	// Buildkite (timestamp=<unix>,signature=<hex>)
+	h = http.Header{}
+	bkSig := hmacHex(HashSHA256, secret, append([]byte(ts+"."), body...))
+	h.Set("X-Buildkite-Signature", fmt.Sprintf("timestamp=%s,signature=%s", ts, bkSig))
+	if err := reg.Verify("buildkite", secret, h, body, now); err != nil {
+		t.Fatalf("buildkite valid failed: %v", err)
+	}
+}
+
+func hmacSHA1B64(key, payload []byte) string {
+	m := hmac.New(sha1.New, key)
+	_, _ = m.Write(payload)
+	return base64.StdEncoding.EncodeToString(m.Sum(nil))
+}
+
+func TestCatalogAIAndSupport(t *testing.T) {
+	reg := DefaultRegistry()
+	now := time.Unix(1766100000, 0)
+	ts := strconv.FormatInt(now.Unix(), 10)
+	tsMs := strconv.FormatInt(now.UnixMilli(), 10)
+	body := []byte(`{"id":"evt_6","type":"response.completed"}`)
+	secret := "wave6_test_secret"
+
+	// OpenAI (Standard Webhooks)
+	rawKey := []byte("0123456789abcdef0123456789abcdef")
+	whsec := "whsec_" + base64.StdEncoding.EncodeToString(rawKey)
+	msgID := "msg_openai_w6"
+	swSig := hmacB64(rawKey, append([]byte(msgID+"."+ts+"."), body...))
+	h := http.Header{}
+	h.Set("Webhook-Id", msgID)
+	h.Set("Webhook-Timestamp", ts)
+	h.Set("Webhook-Signature", "v1,"+swSig)
+	if err := reg.Verify("openai", whsec, h, body, now); err != nil {
+		t.Fatalf("openai valid failed: %v", err)
+	}
+
+	// ElevenLabs (t=<unix>,v0=<hex>)
+	h = http.Header{}
+	elSig := hmacHex(HashSHA256, secret, append([]byte(ts+"."), body...))
+	h.Set("ElevenLabs-Signature", fmt.Sprintf("t=%s,v0=%s", ts, elSig))
+	if err := reg.Verify("elevenlabs", secret, h, body, now); err != nil {
+		t.Fatalf("elevenlabs valid failed: %v", err)
+	}
+
+	// Tailscale (t=<unix>,v1=<hex>)
+	h = http.Header{}
+	tsSig := hmacHex(HashSHA256, secret, append([]byte(ts+"."), body...))
+	h.Set("Tailscale-Webhook-Signature", fmt.Sprintf("t=%s,v1=%s", ts, tsSig))
+	if err := reg.Verify("tailscale", secret, h, body, now); err != nil {
+		t.Fatalf("tailscale valid failed: %v", err)
+	}
+	if err := reg.Verify("tailscale", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+		t.Fatalf("tailscale skew expected ErrTimestampOutOfSkew, got %v", err)
+	}
+
+	// Attio & Plain (raw hex HMAC-SHA256)
+	for _, tc := range [][2]string{
+		{"attio", "Attio-Signature"},
+		{"plain", "Plain-Request-Signature"},
+	} {
+		h = http.Header{}
+		h.Set(tc[1], hmacHex(HashSHA256, secret, body))
+		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+			t.Fatalf("%s valid failed: %v", tc[0], err)
+		}
+	}
+
+	// Front (base64 HMAC-SHA256 over {ts_ms}:{raw_body})
+	h = http.Header{}
+	h.Set("X-Front-Request-Timestamp", tsMs)
+	h.Set("X-Front-Signature", hmacB64([]byte(secret), append([]byte(tsMs+":"), body...)))
+	if err := reg.Verify("front", secret, h, body, now); err != nil {
+		t.Fatalf("front valid failed: %v", err)
+	}
+	if err := reg.Verify("front", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+		t.Fatalf("front skew expected ErrTimestampOutOfSkew, got %v", err)
+	}
+
+	// Help Scout (base64 HMAC-SHA1 over raw body)
+	h = http.Header{}
+	h.Set("X-HelpScout-Signature", hmacSHA1B64([]byte(secret), body))
+	if err := reg.Verify("helpscout", secret, h, body, now); err != nil {
+		t.Fatalf("helpscout valid failed: %v", err)
+	}
+
+	// Chargebee (Authorization shared secret / Basic auth header)
+	h = http.Header{}
+	h.Set("Authorization", "Basic dXNlcjpwYXNz")
+	if err := reg.Verify("chargebee", "Basic dXNlcjpwYXNz", h, body, now); err != nil {
+		t.Fatalf("chargebee valid failed: %v", err)
+	}
+}
+
+func TestCatalogMessagingAndPay(t *testing.T) {
+	reg := DefaultRegistry()
+	now := time.Unix(1766100000, 0).UTC()
+	ts := strconv.FormatInt(now.Unix(), 10)
+	tsMs := strconv.FormatInt(now.UnixMilli(), 10)
+	body := []byte(`{"id":"evt_7","type":"message.delivered"}`)
+	secret := "wave7_test_secret"
+
+	// WhatsApp, Meta Graph, Mollie (sha256=<hex> over raw body)
+	sha256Hex := "sha256=" + hmacHex(HashSHA256, secret, body)
+	for _, tc := range [][2]string{
+		{"whatsapp", "X-Hub-Signature-256"},
+		{"meta_graph", "X-Hub-Signature-256"},
+		{"mollie", "X-Mollie-Signature"},
+	} {
+		h := http.Header{}
+		h.Set(tc[1], sha256Hex)
+		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+			t.Fatalf("%s valid failed: %v", tc[0], err)
+		}
+	}
+
+	// Heroku (base64 HMAC-SHA256 over raw body)
+	h := http.Header{}
+	h.Set("Heroku-Webhook-Hmac-SHA256", hmacB64([]byte(secret), body))
+	if err := reg.Verify("heroku", secret, h, body, now); err != nil {
+		t.Fatalf("heroku valid failed: %v", err)
+	}
+
+	// Mailchimp (t=<unix>,v1=<hex>)
+	h = http.Header{}
+	mcSig := hmacHex(HashSHA256, secret, append([]byte(ts+"."), body...))
+	h.Set("X-Mailchimp-Signature", fmt.Sprintf("t=%s,v1=%s", ts, mcSig))
+	if err := reg.Verify("mailchimp", secret, h, body, now); err != nil {
+		t.Fatalf("mailchimp valid failed: %v", err)
+	}
+
+	// Klaviyo (hex HMAC-SHA256 over raw_body + Klaviyo-Timestamp)
+	h = http.Header{}
+	h.Set("Klaviyo-Timestamp", ts)
+	h.Set("Klaviyo-Signature", hmacHex(HashSHA256, secret, append(append([]byte{}, body...), ts...)))
+	if err := reg.Verify("klaviyo", secret, h, body, now); err != nil {
+		t.Fatalf("klaviyo valid failed: %v", err)
+	}
+	if err := reg.Verify("klaviyo", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+		t.Fatalf("klaviyo skew expected ErrTimestampOutOfSkew, got %v", err)
+	}
+
+	// Twilio SendGrid (ECDSA P-256 ASN.1 DER base64 over SHA256(ts + body))
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("ecdsa keygen failed: %v", err)
+	}
+	pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatalf("ecdsa marshal failed: %v", err)
+	}
+	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
+	sum := sha256.Sum256(append([]byte(ts), body...))
+	ecSig, err := ecdsa.SignASN1(rand.Reader, priv, sum[:])
+	if err != nil {
+		t.Fatalf("ecdsa sign failed: %v", err)
+	}
+	h = http.Header{}
+	h.Set("X-Twilio-Email-Event-Webhook-Timestamp", ts)
+	h.Set("X-Twilio-Email-Event-Webhook-Signature", base64.StdEncoding.EncodeToString(ecSig))
+	if err := reg.Verify("sendgrid", string(pubPEM), h, body, now); err != nil {
+		t.Fatalf("sendgrid valid failed: %v", err)
+	}
+	if err := reg.Verify("sendgrid", base64.StdEncoding.EncodeToString(pubDER), h, body, now); err != nil {
+		t.Fatalf("sendgrid base64 pubkey valid failed: %v", err)
+	}
+
+	// Mercado Pago (manifest HMAC-SHA256 hex)
+	reqID := "req-mp-9988"
+	dataID := "123456789"
+	manifest := fmt.Sprintf("id:%s;request-id:%s;ts:%s;", dataID, reqID, tsMs)
+	mpSig := hmacHex(HashSHA256, secret, []byte(manifest))
+	h = http.Header{}
+	h.Set(DataIDHeader, dataID)
+	h.Set("X-Request-Id", reqID)
+	h.Set("x-signature", fmt.Sprintf("ts=%s,v1=%s", tsMs, mpSig))
+	if err := reg.Verify("mercadopago", secret, h, body, now); err != nil {
+		t.Fatalf("mercadopago valid failed: %v", err)
+	}
+	if err := reg.Verify("mercadopago", secret, h, body, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+		t.Fatalf("mercadopago skew expected ErrTimestampOutOfSkew, got %v", err)
+	}
+}
+
+func TestCatalogEmailAndCRM(t *testing.T) {
+	reg := DefaultRegistry()
+	now := time.Unix(1766100000, 0).UTC()
+	ts := strconv.FormatInt(now.Unix(), 10)
+	tsMs := strconv.FormatInt(now.UnixMilli(), 10)
+	secret := "wave8_test_secret"
+
+	// Mailgun (JSON signature.{timestamp,token,signature})
+	token := "e0b5477167110d68991efc6b9f89f0a11066af27834600e123"
+	mgSig := hmacHex(HashSHA256, secret, []byte(ts+token))
+	mgBody := []byte(fmt.Sprintf(`{"signature":{"timestamp":"%s","token":"%s","signature":"%s"},"event-data":{"event":"delivered"}}`, ts, token, mgSig))
+	if err := reg.Verify("mailgun", secret, http.Header{}, mgBody, now); err != nil {
+		t.Fatalf("mailgun valid failed: %v", err)
+	}
+	if err := reg.Verify("mailgun", secret, http.Header{}, mgBody, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+		t.Fatalf("mailgun skew expected ErrTimestampOutOfSkew, got %v", err)
+	}
+
+	// HubSpot v3 (base64 HMAC-SHA256 over method + uri + body + ts_ms)
+	hsURI := "https://ingest.hookstride.example/hooks/hubspot"
+	hsBody := []byte(`[{"subscriptionType":"contact.creation"}]`)
+	h := http.Header{}
+	h.Set(NotificationURLHeader, hsURI)
+	h.Set(HTTPMethodHeader, http.MethodPost)
+	h.Set("X-HubSpot-Request-Timestamp", tsMs)
+	h.Set("X-HubSpot-Signature-v3", hmacB64([]byte(secret), []byte("POST"+hsURI+string(hsBody)+tsMs)))
+	if err := reg.Verify("hubspot", secret, h, hsBody, now); err != nil {
+		t.Fatalf("hubspot valid failed: %v", err)
+	}
+	if err := reg.Verify("hubspot", secret, h, hsBody, now.Add(301*time.Second)); !errors.Is(err, ErrTimestampOutOfSkew) {
+		t.Fatalf("hubspot skew expected ErrTimestampOutOfSkew, got %v", err)
+	}
+
+	// Twilio (base64 HMAC-SHA1 over url + sorted form params)
+	twURL := "https://ingest.hookstride.example/hooks/twilio"
+	twBody := []byte("To=%2B18005551212&CallSid=CA123&From=%2B12349013030")
+	twSigned := twURL + "CallSidCA123" + "From+12349013030" + "To+18005551212"
+	h = http.Header{}
+	h.Set(NotificationURLHeader, twURL)
+	h.Set("Content-Type", "application/x-www-form-urlencoded")
+	h.Set("X-Twilio-Signature", hmacSHA1B64([]byte(secret), []byte(twSigned)))
+	if err := reg.Verify("twilio", secret, h, twBody, now); err != nil {
+		t.Fatalf("twilio valid failed: %v", err)
+	}
+
+	// Adyen (hmacsignature header, hex-decoded HMAC key)
+	adyenHexKey := "6D5BADA576A73109D879220DCB793FFD67DEF7AA18C74CCC0AB66FD87AC8AEEA"
+	adyenKeyBytes, _ := hex.DecodeString(adyenHexKey)
+	adyenBody := []byte(`{"type":"balancePlatform.accountHolder.created"}`)
+	mac := hmac.New(sha256.New, adyenKeyBytes)
+	_, _ = mac.Write(adyenBody)
+	h = http.Header{}
+	h.Set("hmacsignature", base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+	if err := reg.Verify("adyen", adyenHexKey, h, adyenBody, now); err != nil {
+		t.Fatalf("adyen valid failed: %v", err)
+	}
+
+	// Grafana Alerting (raw hex HMAC-SHA256)
+	gfBody := []byte(`{"status":"firing"}`)
+	h = http.Header{}
+	h.Set("X-Grafana-Alerting-Signature", hmacHex(HashSHA256, secret, gfBody))
+	if err := reg.Verify("grafana", secret, h, gfBody, now); err != nil {
+		t.Fatalf("grafana valid failed: %v", err)
+	}
+
+	// Postmark & Okta (Authorization shared secret / Basic auth)
+	for _, slug := range []string{"postmark", "okta"} {
+		h = http.Header{}
+		h.Set("Authorization", "Basic dXNlcjpwYXNz")
+		if err := reg.Verify(slug, "Basic dXNlcjpwYXNz", h, gfBody, now); err != nil {
+			t.Fatalf("%s valid failed: %v", slug, err)
+		}
+	}
+}
+
+func TestCatalogFinalMainstream(t *testing.T) {
+	reg := DefaultRegistry()
+	now := time.Unix(1766100000, 0).UTC()
+	ts := strconv.FormatInt(now.Unix(), 10)
+	body := []byte(`{"id":"evt_9","type":"deploy.succeeded"}`)
+	secret := "wave9_test_secret"
+
+	// BigCommerce & Supabase (Standard Webhooks)
+	rawKey := []byte("0123456789abcdef0123456789abcdef")
+	whsec := "whsec_" + base64.StdEncoding.EncodeToString(rawKey)
+	msgID := "msg_wave9_sw"
+	swSig := hmacB64(rawKey, append([]byte(msgID+"."+ts+"."), body...))
+	for _, slug := range []string{"bigcommerce", "supabase"} {
+		h := http.Header{}
+		h.Set("Webhook-Id", msgID)
+		h.Set("Webhook-Timestamp", ts)
+		h.Set("Webhook-Signature", "v1,"+swSig)
+		if err := reg.Verify(slug, whsec, h, body, now); err != nil {
+			t.Fatalf("%s valid failed: %v", slug, err)
+		}
+	}
+
+	// Netlify (HS256 JWS with iss=netlify and sha256(body))
+	hdrB64 := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	sum := sha256.Sum256(body)
+	claims := fmt.Sprintf(`{"iss":"netlify","sha256":"%s"}`, hex.EncodeToString(sum[:]))
+	payB64 := base64.RawURLEncoding.EncodeToString([]byte(claims))
+	signingInput := hdrB64 + "." + payB64
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(signingInput))
+	jws := signingInput + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	h := http.Header{}
+	h.Set("X-Webhook-Signature", jws)
+	if err := reg.Verify("netlify", secret, h, body, now); err != nil {
+		t.Fatalf("netlify valid failed: %v", err)
+	}
+
+	// Trello (base64 HMAC-SHA1 over rawBody + callbackURL)
+	cbURL := "https://ingest.hookstride.example/hooks/trello"
+	h = http.Header{}
+	h.Set(NotificationURLHeader, cbURL)
+	h.Set("X-Trello-Webhook", hmacSHA1B64([]byte(secret), append(append([]byte{}, body...), cbURL...)))
+	if err := reg.Verify("trello", secret, h, body, now); err != nil {
+		t.Fatalf("trello valid failed: %v", err)
+	}
+
+	// MongoDB Atlas (base64 HMAC-SHA1 over raw body)
+	h = http.Header{}
+	h.Set("X-MMS-Signature", hmacSHA1B64([]byte(secret), body))
+	if err := reg.Verify("mongodb_atlas", secret, h, body, now); err != nil {
+		t.Fatalf("mongodb_atlas valid failed: %v", err)
+	}
+
+	// Figma (JSON body passcode)
+	fgBody := []byte(fmt.Sprintf(`{"event_type":"FILE_UPDATE","passcode":"%s"}`, secret))
+	if err := reg.Verify("figma", secret, http.Header{}, fgBody, now); err != nil {
+		t.Fatalf("figma valid failed: %v", err)
+	}
+
+	// Braintree (form-encoded bt_signature & bt_payload)
+	btPayload := base64.StdEncoding.EncodeToString([]byte(`<notification><kind>subscription_charged_successfully</kind></notification>`))
+	keyHash := sha1.Sum([]byte(secret))
+	btMac := hmac.New(sha1.New, keyHash[:])
+	_, _ = btMac.Write([]byte(btPayload))
+	btSig := "pub_key_123|" + hex.EncodeToString(btMac.Sum(nil))
+	btBody := []byte(url.Values{"bt_signature": {btSig}, "bt_payload": {btPayload}}.Encode())
+	if err := reg.Verify("braintree", secret, http.Header{}, btBody, now); err != nil {
+		t.Fatalf("braintree valid failed: %v", err)
+	}
+
+	// Shared-secret header providers
+	for _, tc := range [][2]string{
+		{"digitalocean", "Authorization"},
+		{"datadog", "X-Webhook-Secret"},
+		{"contentful", "X-Contentful-Webhook-Secret"},
+		{"salesforce", "Authorization"},
+		{"freshdesk", "X-Freshdesk-Webhook-Secret"},
+	} {
+		h = http.Header{}
+		h.Set(tc[1], secret)
+		if err := reg.Verify(tc[0], secret, h, body, now); err != nil {
+			t.Fatalf("%s valid failed: %v", tc[0], err)
+		}
+	}
+}

@@ -1,0 +1,63 @@
+package sources
+
+// IdentityProviders returns 4 verified native identity and authentication webhook sources.
+func IdentityProviders() []ProviderSpec {
+	return []ProviderSpec{
+		{
+			Slug:            "auth0",
+			DisplayName:     "Auth0 Log Streams",
+			Category: CategoryIdentity,
+			DocsURL:         "https://auth0.com/docs/customize/log-streams/custom-log-streams",
+			Scheme:          SchemeSharedSecretHdr,
+			SignatureHeader: "Authorization",
+			Verified:        true,
+		},
+		{
+			Slug:                "clerk",
+			DisplayName:         "Clerk",
+			Category: CategoryIdentity,
+			DocsURL:             "https://clerk.com/docs/webhooks/sync-data",
+			Scheme:              SchemeStandardWebhooks,
+			Hash:                HashSHA256,
+			Encoding:            EncodingBase64,
+			SignatureHeader:     "Svix-Signature",
+			TimestampHeader:     "Svix-Timestamp",
+			IDHeader:            "Svix-Id",
+			TimestampTolerance:  300,
+			RequireTimestamp:    true,
+			SecretPrefixToStrip: "whsec_",
+			Base64DecodeSecret:  true,
+			EventTypeJSONPath:   "type",
+			Verified:            true,
+		},
+		{
+			Slug:            "okta",
+			DisplayName:     "Okta Event Hooks",
+			Category: CategoryIdentity,
+			DocsURL:         "https://developer.okta.com/docs/concepts/event-hooks/",
+			Scheme:          SchemeSharedSecretHdr,
+			SignatureHeader: "Authorization",
+			Verified:        true,
+		},
+		{
+			Slug:                 "workos",
+			DisplayName:          "WorkOS",
+			Category: CategoryIdentity,
+			DocsURL:              "https://workos.com/docs/events/data-syncing/webhooks",
+			Scheme:               SchemeKVTimestampHMAC,
+			Hash:                 HashSHA256,
+			Encoding:             EncodingHex,
+			SignatureHeader:      "WorkOS-Signature",
+			KVSeparator:          ",",
+			KVTimestampKey:       "t",
+			KVSignatureKey:       "v1",
+			TimestampSeparator:   ".",
+			TimestampTolerance:   300,
+			TimestampInMillis:    true,
+			RequireTimestamp:     true,
+			AcceptMultipleKVKeys: true,
+			EventTypeJSONPath:    "event",
+			Verified:             true,
+		},
+	}
+}
