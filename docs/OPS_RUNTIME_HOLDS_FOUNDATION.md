@@ -60,13 +60,25 @@ The first command must hold, and a release requires the current version.
 Repeating the exact latest publication returns its existing version; stale or
 changed commands fail. A new authority epoch must reaffirm the existing
 state before changing it and does not inherit the old observation. Only one
-worker observation is recorded. This is neither a replica barrier nor proof
-that any delivery has stopped; the SQL does not touch the queue.
+worker observation is recorded. An observation is not evidence that every
+replica has stopped or drained.
 
-The projection is not installed by the application and neither caller is
-wired to it. Rehearse only in an empty disposable database:
+The same disposable SQL installs two acquisition guards. A committed hold
+prevents fresh outbox leases and new destination permits, including for a
+lease acquired just before the hold. An older projection epoch also blocks
+acquisitions until reaffirmed. Results, lease clearing, and deletion still use
+the original authority rules. Work with a permit committed before the hold is
+already authorized and can still start or finish HTTP; there is no claim that
+all traffic has stopped. The guards use the existing project authority row to
+serialize a concurrent publication and acquisition; they refuse commissioned
+acquisitions under a stale transaction snapshot mode.
+
+Nothing is installed by application startup and neither caller is wired.
+Rehearse only in an empty disposable database:
 `psql -X -v ON_ERROR_STOP=1 -f dataplane/ops_delivery_hold_projection_rehearsal.sql`.
-Before enabling: bind receipt delivery to the trusted configuration publisher,
-enforce holds at claims and final dispatch authorization, add destination-level
-scope, and verify admission suspension and all-worker rollout. The current
-operator API still refuses Go hold actions.
+Before enabling: bind receipts to the trusted publisher, require and attest
+the final-permit path on every authorized worker (older/configured workers can
+bypass permit acquisition), and prove destination-level scope, fleet-wide
+suspension, and rollout/rollback. The current operator API still refuses Go
+hold actions. The guards are not a replacement for the existing epoch/login
+commissioning rules.

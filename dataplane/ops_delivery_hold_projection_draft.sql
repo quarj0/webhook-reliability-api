@@ -108,4 +108,56 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.project_ops_hold_observe(uuid, uuid, bigint) FROM PUBLIC;
+-- The held projection is serialized against both fresh claims and final
+-- dispatch permits. The normal authority trigger runs first. Clear/delete
+-- paths must remain available for results that were already authorized.
+CREATE FUNCTION hookstride_data.guard_ops_hold_delivery_acquisition()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+    target_project uuid;
+    target_epoch bigint;
+    held boolean;
+    hold_epoch bigint;
+BEGIN
+    IF TG_TABLE_NAME = 'delivery_outbox' THEN
+        IF NEW.lease_token IS NULL OR NEW.lease_token IS NOT DISTINCT FROM OLD.lease_token THEN
+            RETURN NEW;
+        END IF;
+        target_project := OLD.scope_project;
+    ELSE
+        IF TG_OP = 'UPDATE' AND NEW.lease_token IS NOT DISTINCT FROM OLD.lease_token THEN
+            RETURN NEW;
+        END IF;
+        target_project := NEW.project_id;
+    END IF;
+
+    -- Take the project lock before reading the separate projection row.
+    -- A waiting READ COMMITTED statement takes a fresh snapshot for the
+    -- second query after the publisher commits. Reject stale snapshot modes.
+    SELECT delivery_authority_epoch INTO STRICT target_epoch
+    FROM hookstride_data.projects WHERE id = target_project FOR SHARE;
+    IF target_epoch = 0 THEN
+        RETURN NEW;
+    END IF;
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE invalid_transaction_state USING MESSAGE = 'Ops dispatch fence requires READ COMMITTED';
+    END IF;
+    SELECT h.held, h.delivery_epoch INTO held, hold_epoch
+    FROM hookstride_data.ops_delivery_hold_projection h WHERE h.project_id = target_project;
+    IF FOUND AND (held OR hold_epoch <> target_epoch) THEN
+        -- Keep existing outbox lease, retry and attempt state untouched.
+        -- A worker that already acquired a permit can finish normally.
+        RAISE object_not_in_prerequisite_state USING MESSAGE = 'Ops hold prevents delivery acquisition';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION hookstride_data.guard_ops_hold_delivery_acquisition() FROM PUBLIC;
+
+CREATE TRIGGER ops_hold_outbox_acquisition
+BEFORE UPDATE OF lease_token ON hookstride_data.delivery_outbox
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_ops_hold_delivery_acquisition();
+CREATE TRIGGER ops_hold_permit_acquisition
+BEFORE INSERT OR UPDATE OF lease_token ON hookstride_data.destination_permits
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_ops_hold_delivery_acquisition();
 COMMIT;

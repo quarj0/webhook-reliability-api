@@ -30,7 +30,13 @@ VALUES ('00000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-0000000
 INSERT INTO hookstride_data.delivery_outbox (event_id, scope_project, scope_destination)
 VALUES ('00000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001',
     '00000000-0000-0000-0000-000000000003');
+-- Simulate a lease obtained before the hold, with no final permit yet.
+UPDATE hookstride_data.delivery_outbox
+SET lease_token = '00000000-0000-0000-0000-000000000005';
 CREATE TEMP TABLE before_queue AS SELECT * FROM hookstride_data.delivery_outbox;
+GRANT SELECT ON hookstride_data.delivery_outbox TO ops_hold_test_worker;
+GRANT UPDATE (lease_token) ON hookstride_data.delivery_outbox TO ops_hold_test_worker;
+GRANT INSERT ON hookstride_data.destination_permits TO ops_hold_test_worker;
 
 SET SESSION AUTHORIZATION ops_hold_test_publisher;
 DO $$
@@ -98,6 +104,22 @@ BEGIN
     END IF;
 END
 $$;
+DO $$
+BEGIN
+    BEGIN
+        UPDATE hookstride_data.delivery_outbox SET lease_token = gen_random_uuid();
+        RAISE EXCEPTION 'Claim issued after the hold';
+    EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO hookstride_data.destination_permits (project_id,destination_id,lease_token,expires_at)
+        VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000003',
+            '00000000-0000-0000-0000-000000000005', now() + interval '10 seconds');
+        RAISE EXCEPTION 'A pre-hold lease received a post-hold permit';
+    EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL;
+    END;
+END
+$$;
 RESET SESSION AUTHORIZATION;
 
 DO $$
@@ -137,6 +159,22 @@ BEGIN
     IF EXISTS (TABLE before_queue EXCEPT TABLE hookstride_data.delivery_outbox)
        OR EXISTS (TABLE hookstride_data.delivery_outbox EXCEPT TABLE before_queue) THEN
         RAISE EXCEPTION 'Hold projection changed queued events';
+    END IF;
+END
+$$;
+
+SET SESSION AUTHORIZATION ops_hold_test_worker;
+SET hookstride.delivery_epoch = '5';
+UPDATE hookstride_data.delivery_outbox SET lease_token = gen_random_uuid();
+INSERT INTO hookstride_data.destination_permits (project_id,destination_id,lease_token,expires_at)
+SELECT scope_project,scope_destination,lease_token,now() + interval '10 seconds'
+FROM hookstride_data.delivery_outbox;
+RESET SESSION AUTHORIZATION;
+
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM hookstride_data.destination_permits) <> 1 THEN
+        RAISE EXCEPTION 'New permit did not succeed after release';
     END IF;
 END
 $$;
