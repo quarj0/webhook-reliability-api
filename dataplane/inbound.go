@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"sort"
@@ -35,6 +37,10 @@ type inboundAcceptor interface {
 	acceptInbound(context.Context, inboundSource, inboundMessage) (inboundResult, error)
 }
 
+type inboundBatchAcceptor interface {
+	acceptInboundBatch(context.Context, inboundSource, []inboundMessage) ([]inboundResult, error)
+}
+
 func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 	id := strings.ToLower(r.PathValue("source"))
 	src, ok := a.sources[id]
@@ -50,12 +56,13 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	media, _, mediaErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	media, mediaParams, mediaErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	provider := strings.ToLower(src.Provider)
 	formProvider := provider == "twilio" || provider == "braintree"
+	dropboxForm := provider == "dropbox_sign" && media == "multipart/form-data"
 	if mediaErr != nil ||
 		(formProvider && media != "application/x-www-form-urlencoded") ||
-		(!formProvider && media != "application/json") {
+		(!formProvider && !dropboxForm && media != "application/json") {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported content type")
 		return
 	}
@@ -68,6 +75,14 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "invalid request body")
 		}
 		return
+	}
+	if dropboxForm {
+		body, err = dropboxCallbackJSON(body, mediaParams["boundary"])
+		if err != nil {
+			writeError(w, 400, "invalid Dropbox Sign callback")
+			return
+		}
+		media = "application/json"
 	}
 	if src.Provider == "sumsub" && src.activation != "" {
 		switch strings.ToUpper(strings.TrimSpace(r.Header.Get("X-Payload-Digest-Alg"))) {
@@ -88,6 +103,25 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 	}
+	if isInboundBatchProvider(src.Provider) {
+		messages, err := parseInboundBatch(src, body)
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		store, ok := a.inbound.(inboundBatchAcceptor)
+		if !ok {
+			writeError(w, 503, "batched inbound intake is unavailable")
+			return
+		}
+		results, err := store.acceptInboundBatch(r.Context(), src, messages)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"events": results})
+		return
+	}
 	msg, err := parseInboundContent(src, body, media)
 	if err != nil {
 		writeError(w, 400, err.Error())
@@ -98,8 +132,41 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
+	if dropboxForm {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "Hello API Event Received")
+		return
+	}
 	writeJSON(w, 200, result)
 }
+
+func dropboxCallbackJSON(body []byte, boundary string) ([]byte, error) {
+	invalid := errors.New("invalid Dropbox Sign callback")
+	if boundary == "" || len(boundary) > 70 {
+		return nil, invalid
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), boundary)
+	part, err := reader.NextPart()
+	if err != nil {
+		return nil, invalid
+	}
+	defer part.Close()
+	if part.FormName() != "json" || part.FileName() != "" {
+		return nil, invalid
+	}
+	payload, err := io.ReadAll(part)
+	if err != nil || !json.Valid(payload) {
+		return nil, invalid
+	}
+	// Support exactly the vendor's single JSON form field.
+	if _, err := reader.NextPart(); !errors.Is(err, io.EOF) {
+		return nil, invalid
+	}
+	return payload, nil
+}
+
 func parseInbound(src inboundSource, body []byte) (inboundMessage, error) {
 	return parseInboundContent(src, body, "application/json")
 }
@@ -156,7 +223,10 @@ func parseInboundContent(src inboundSource, body []byte, media string) (inboundM
 	case "braintree":
 		// The verified notification kind was extracted from bt_payload above.
 	default:
-		msg.Type = str(data["type"])
+		msg.Type = providerEventType(src.Provider, data)
+		if msg.Type == "" {
+			msg.Type = str(data["type"])
+		}
 		if msg.Type == "" {
 			msg.Type = str(data["event_type"])
 		}
@@ -168,6 +238,10 @@ func parseInboundContent(src inboundSource, body []byte, media string) (inboundM
 			msg.Key = v
 		}
 	}
+	return routeInboundMessage(src, msg, data)
+}
+
+func routeInboundMessage(src inboundSource, msg inboundMessage, data map[string]json.RawMessage) (inboundMessage, error) {
 	if len(msg.Type) == 0 || len(msg.Type) > 160 || strings.ContainsFunc(msg.Type, func(r rune) bool { return r < 32 || r > 126 }) {
 		return msg, errors.New("invalid event type")
 	}
@@ -176,7 +250,7 @@ func parseInboundContent(src inboundSource, body []byte, media string) (inboundM
 		ref = signedStringAt(data, "data", "object", "metadata", "reference")
 	}
 	if ref == "" {
-		ref = str(data["reference"])
+		ref = signedStringAt(data, "reference")
 	}
 	destinations := map[string]bool{}
 	for _, route := range src.Routes {
@@ -275,6 +349,30 @@ func parseBraintreePayload(form map[string]json.RawMessage) (string, map[string]
 		"kind":    kindJSON,
 		"payload": payloadJSON,
 	}, nil
+}
+
+// These provider formats have a single event in the authenticated request
+// body. Do not infer batch, challenge, or multipart behavior from metadata.
+func providerEventType(provider string, data map[string]json.RawMessage) string {
+	switch provider {
+	case "razorpay":
+		return signedStringAt(data, "event")
+	case "monnify":
+		return signedStringAt(data, "eventType")
+	case "telnyx":
+		return signedStringAt(data, "data", "event_type")
+	case "grafana":
+		return signedStringAt(data, "status")
+	case "cloudinary":
+		return signedStringAt(data, "notification_type")
+	case "mailgun":
+		return signedStringAt(data, "event-data", "event")
+	case "postmark":
+		return signedStringAt(data, "RecordType")
+	case "dropbox_sign":
+		return signedStringAt(data, "event", "event_type")
+	}
+	return ""
 }
 
 func signedStringAt(data map[string]json.RawMessage, path ...string) string {
