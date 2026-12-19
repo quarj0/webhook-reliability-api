@@ -42,7 +42,14 @@ const (
 	SchemeNetlifyJWS          Scheme = "netlify_jws"
 	SchemeHMACBodyURL         Scheme = "hmac_body_url"
 	SchemeFigmaPasscode       Scheme = "figma_passcode"
-	SchemeBraintreeForm       Scheme = "braintree_form"
+	SchemeBraintreeForm        Scheme = "braintree_form"
+	SchemeRecurlySignature     Scheme = "recurly_signature"
+	SchemeTelnyxEd25519        Scheme = "telnyx_ed25519"
+	SchemePersonaSignature     Scheme = "persona_signature"
+	SchemeSumsubDigest         Scheme = "sumsub_digest"
+	SchemeCloudinarySignature  Scheme = "cloudinary_signature"
+	SchemeJWTHS256             Scheme = "jwt_hs256"
+	SchemeDropboxSignEventHash Scheme = "dropbox_sign_event_hash"
 )
 
 // Internal ingress-injected context headers used by URL-, method-, or query-bound schemes.

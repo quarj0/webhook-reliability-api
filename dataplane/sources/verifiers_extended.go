@@ -3,6 +3,7 @@ package sources
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rsa"
 	"crypto/sha1"
@@ -21,6 +22,7 @@ import (
 	"time"
 )
 
+// --- From verifiers_wave5.go ---
 // verifyHMACConcatTS verifies HMAC({timestamp}{raw_body}) with no separator.
 // Supports both RFC 3339 timestamps (Zendesk) and Unix integer seconds.
 func verifyHMACConcatTS(spec ProviderSpec, secret string, headers http.Header, body []byte, now time.Time) error {
@@ -164,6 +166,7 @@ func parseRSAPublicKeyPEM(data []byte) (*rsa.PublicKey, error) {
 	return pub, nil
 }
 
+// --- From verifiers_wave7.go ---
 // verifyHMACBodySuffixTS verifies HMAC({raw_body}{timestamp}) with no separator (e.g. Klaviyo).
 func verifyHMACBodySuffixTS(spec ProviderSpec, secret string, headers http.Header, body []byte, now time.Time) error {
 	supplied := strings.TrimSpace(headers.Get(spec.SignatureHeader))
@@ -329,6 +332,7 @@ func verifyMercadoPagoManifest(spec ProviderSpec, secret string, headers http.He
 	return nil
 }
 
+// --- From verifiers_wave8.go ---
 type mailgunPayload struct {
 	Signature struct {
 		Timestamp string `json:"timestamp"`
@@ -478,6 +482,7 @@ func verifyAdyenHeader(spec ProviderSpec, secret string, headers http.Header, bo
 	return nil
 }
 
+// --- From verifiers_wave9.go ---
 type netlifyJWSClaims struct {
 	Iss    string `json:"iss"`
 	SHA256 string `json:"sha256"`
@@ -604,4 +609,261 @@ func verifyBraintreeForm(privateKey string, body []byte) error {
 		}
 	}
 	return ErrInvalidSignature
+}
+
+// verifyRecurlySignature verifies Recurly JSON webhooks.
+// Header format: "recurly-signature: <unix_ts>,<hex_sig1>[,<hex_sig2>]"
+// Signed message: "<unix_ts>.<raw_body>", HMAC-SHA256 hex.
+func verifyRecurlySignature(spec ProviderSpec, secret string, headers http.Header, body []byte, now time.Time) error {
+	headerVal := strings.TrimSpace(headers.Get(spec.SignatureHeader))
+	if headerVal == "" {
+		return ErrMissingSignature
+	}
+	parts := strings.Split(headerVal, ",")
+	if len(parts) < 2 {
+		return ErrInvalidSignature
+	}
+	rawTS := strings.TrimSpace(parts[0])
+	ts, err := parseUnixTimestamp(rawTS)
+	if err != nil {
+		return err
+	}
+	inMillis := len(rawTS) >= 13
+	if err := checkSkewUnit(ts, spec.TimestampTolerance, now, inMillis); err != nil {
+		return err
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(rawTS + "."))
+	_, _ = mac.Write(body)
+	expected := hex.EncodeToString(mac.Sum(nil))
+	for _, s := range parts[1:] {
+		cand := strings.ToLower(strings.TrimSpace(s))
+		if cand == "" {
+			continue
+		}
+		if constantTimeEqualString(expected, cand) {
+			return nil
+		}
+	}
+	return ErrInvalidSignature
+}
+
+// verifyTelnyxEd25519 verifies Telnyx Ed25519 webhook signatures.
+// Headers: telnyx-signature-ed25519 (base64) + telnyx-timestamp (Unix seconds).
+// Signed message: "<timestamp>|<raw_body>".
+// Secret is the base64-encoded 32-byte raw Ed25519 public key from Mission Control.
+func verifyTelnyxEd25519(spec ProviderSpec, pubKeyB64 string, headers http.Header, body []byte, now time.Time) error {
+	sigB64 := strings.TrimSpace(headers.Get(spec.SignatureHeader))
+	rawTS := strings.TrimSpace(headers.Get(spec.TimestampHeader))
+	if sigB64 == "" || rawTS == "" {
+		return ErrMissingSignature
+	}
+	ts, err := parseUnixTimestamp(rawTS)
+	if err != nil {
+		return err
+	}
+	if err := checkSkew(ts, spec.TimestampTolerance, now); err != nil {
+		return err
+	}
+	pub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubKeyB64))
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return ErrMissingSecret
+	}
+	sig, err := base64.StdEncoding.DecodeString(sigB64)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return ErrInvalidSignature
+	}
+	msg := make([]byte, 0, len(rawTS)+1+len(body))
+	msg = append(msg, rawTS...)
+	msg = append(msg, '|')
+	msg = append(msg, body...)
+	if !ed25519.Verify(ed25519.PublicKey(pub), msg, sig) {
+		return ErrInvalidSignature
+	}
+	return nil
+}
+
+// verifyPersonaSignature verifies Persona webhooks with space-separated rotation pairs.
+// Header format: "Persona-Signature: t=<ts>,v1=<hex>[ t=<ts>,v1=<hex>]"
+// Signed message: "<ts>.<raw_body>", HMAC-SHA256 hex.
+func verifyPersonaSignature(spec ProviderSpec, secret string, headers http.Header, body []byte, now time.Time) error {
+	headerVal := strings.TrimSpace(headers.Get(spec.SignatureHeader))
+	if headerVal == "" {
+		return ErrMissingSignature
+	}
+	sawPair := false
+	var lastSkewErr error
+	for _, pair := range strings.Fields(headerVal) {
+		var rawTS, sigHex string
+		for _, part := range strings.Split(pair, ",") {
+			k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+			if !ok {
+				continue
+			}
+			switch strings.TrimSpace(k) {
+			case "t":
+				rawTS = strings.TrimSpace(v)
+			case "v1":
+				sigHex = strings.ToLower(strings.TrimSpace(v))
+			}
+		}
+		if rawTS == "" || sigHex == "" {
+			continue
+		}
+		sawPair = true
+		ts, err := parseUnixTimestamp(rawTS)
+		if err != nil {
+			continue
+		}
+		if err := checkSkew(ts, spec.TimestampTolerance, now); err != nil {
+			lastSkewErr = err
+			continue
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, _ = mac.Write([]byte(rawTS + "."))
+		_, _ = mac.Write(body)
+		expected := hex.EncodeToString(mac.Sum(nil))
+		if constantTimeEqualString(expected, sigHex) {
+			return nil
+		}
+	}
+	if !sawPair {
+		return ErrMissingSignature
+	}
+	if lastSkewErr != nil {
+		return lastSkewErr
+	}
+	return ErrInvalidSignature
+}
+
+// verifySumsubDigest verifies Sumsub webhooks using X-Payload-Digest and X-Payload-Digest-Alg.
+// Supported algorithms: HMAC_SHA256_HEX (default), HMAC_SHA512_HEX, HMAC_SHA1_HEX.
+func verifySumsubDigest(spec ProviderSpec, secret string, headers http.Header, body []byte) error {
+	supplied := strings.ToLower(strings.TrimSpace(headers.Get(spec.SignatureHeader)))
+	if supplied == "" {
+		return ErrMissingSignature
+	}
+	alg := HashSHA256
+	switch strings.ToUpper(strings.TrimSpace(headers.Get("X-Payload-Digest-Alg"))) {
+	case "", "HMAC_SHA256_HEX":
+		alg = HashSHA256
+	case "HMAC_SHA512_HEX":
+		alg = HashSHA512
+	case "HMAC_SHA1_HEX":
+		alg = HashSHA1
+	default:
+		return ErrInvalidSignature
+	}
+	mac, err := newHMAC(alg, []byte(secret))
+	if err != nil {
+		return err
+	}
+	_, _ = mac.Write(body)
+	expected := hex.EncodeToString(mac.Sum(nil))
+	if !constantTimeEqualString(expected, supplied) {
+		return ErrInvalidSignature
+	}
+	return nil
+}
+
+// verifyCloudinarySignature verifies Cloudinary notification webhooks.
+// Headers: X-Cld-Signature (hex SHA-1) + X-Cld-Timestamp (Unix seconds).
+// Digest: SHA-1("<raw_body><timestamp><api_secret>").
+func verifyCloudinarySignature(spec ProviderSpec, secret string, headers http.Header, body []byte, now time.Time) error {
+	sigHex := strings.ToLower(strings.TrimSpace(headers.Get(spec.SignatureHeader)))
+	rawTS := strings.TrimSpace(headers.Get(spec.TimestampHeader))
+	if sigHex == "" || rawTS == "" {
+		return ErrMissingSignature
+	}
+	ts, err := parseUnixTimestamp(rawTS)
+	if err != nil {
+		return err
+	}
+	if err := checkSkew(ts, spec.TimestampTolerance, now); err != nil {
+		return err
+	}
+	h := sha1.New()
+	_, _ = h.Write(body)
+	_, _ = h.Write([]byte(rawTS))
+	_, _ = h.Write([]byte(secret))
+	expected := hex.EncodeToString(h.Sum(nil))
+	if !constantTimeEqualString(expected, sigHex) {
+		return ErrInvalidSignature
+	}
+	return nil
+}
+
+// verifyJWTHS256 verifies a compact HS256 JWT supplied in the configured header (e.g. monday.com Authorization).
+// Strips an optional "Bearer " prefix, validates alg=="HS256", verifies signature, and checks exp if present.
+func verifyJWTHS256(spec ProviderSpec, secret string, headers http.Header, now time.Time) error {
+	token := strings.TrimSpace(headers.Get(spec.SignatureHeader))
+	if token == "" {
+		return ErrMissingSignature
+	}
+	if len(token) > 7 && strings.EqualFold(token[:7], "Bearer ") {
+		token = strings.TrimSpace(token[7:])
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return ErrInvalidSignature
+	}
+	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return ErrInvalidSignature
+	}
+	var hdr struct {
+		Alg string `json:"alg"`
+	}
+	if err := json.Unmarshal(headerBytes, &hdr); err != nil || hdr.Alg != "HS256" {
+		return ErrInvalidSignature
+	}
+	sigBytes, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return ErrInvalidSignature
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(parts[0] + "." + parts[1]))
+	if !hmac.Equal(mac.Sum(nil), sigBytes) {
+		return ErrInvalidSignature
+	}
+	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ErrInvalidSignature
+	}
+	var claims struct {
+		Exp int64 `json:"exp"`
+	}
+	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
+		return ErrInvalidSignature
+	}
+	if claims.Exp > 0 && now.Unix() > claims.Exp {
+		return ErrTimestampOutOfSkew
+	}
+	return nil
+}
+
+// verifyDropboxSignEventHash verifies Dropbox Sign (HelloSign) callback payloads.
+// Expected event.event_hash = hex(HMAC-SHA256(api_key, event.event_time + event.event_type)).
+func verifyDropboxSignEventHash(secret string, body []byte) error {
+	var envelope struct {
+		Event struct {
+			EventTime string `json:"event_time"`
+			EventType string `json:"event_type"`
+			EventHash string `json:"event_hash"`
+		} `json:"event"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return ErrInvalidSignature
+	}
+	hashHex := strings.ToLower(strings.TrimSpace(envelope.Event.EventHash))
+	if hashHex == "" || envelope.Event.EventTime == "" || envelope.Event.EventType == "" {
+		return ErrMissingSignature
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(envelope.Event.EventTime + envelope.Event.EventType))
+	expected := hex.EncodeToString(mac.Sum(nil))
+	if !constantTimeEqualString(expected, hashHex) {
+		return ErrInvalidSignature
+	}
+	return nil
 }

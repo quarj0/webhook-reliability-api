@@ -3,12 +3,14 @@ package sources
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
@@ -79,6 +81,10 @@ func TestCatalogPaymentsAndDev(t *testing.T) {
 	h.Set("X-PagerDuty-Signature", "v0=ignored, v1=0000dead, v1="+pdSig)
 	if err := reg.Verify("pagerduty", secret, h, body, now); err != nil {
 		t.Fatalf("pagerduty rotation valid failed: %v", err)
+	}
+	h.Set("X-PagerDuty-Signature", "v0=ignored v1=0000dead v1="+pdSig)
+	if err := reg.Verify("pagerduty", secret, h, body, now); err != nil {
+		t.Fatalf("pagerduty space-delimited signatures failed: %v", err)
 	}
 	h.Set("X-PagerDuty-Signature", "v0=ignored")
 	if err := reg.Verify("pagerduty", secret, h, body, now); !errors.Is(err, ErrMissingSignature) {
@@ -715,4 +721,138 @@ func TestCatalogFinalMainstream(t *testing.T) {
 			t.Fatalf("%s valid failed: %v", tc[0], err)
 		}
 	}
+}
+
+func TestCatalogGlobalAndAfrica(t *testing.T) {
+	reg := DefaultRegistry()
+	now := time.Unix(1766150000, 0)
+	tsStr := strconv.FormatInt(now.Unix(), 10)
+	body := []byte(`{"id":"evt_1","type":"test.event"}`)
+
+	t.Run("checkout", func(t *testing.T) {
+		secret := "cko_secret"
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(body)
+		h := http.Header{}
+		h.Set("Cko-Signature", hex.EncodeToString(mac.Sum(nil)))
+		if err := reg.Verify("checkout", secret, h, body, now); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if err := reg.Verify("checkout", "wrong", h, body, now); err == nil {
+			t.Fatal("expected rejection for wrong secret")
+		}
+	})
+
+	t.Run("gocardless", func(t *testing.T) {
+		secret := "gc_secret"
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(body)
+		h := http.Header{}
+		h.Set("Webhook-Signature", hex.EncodeToString(mac.Sum(nil)))
+		if err := reg.Verify("gocardless", secret, h, body, now); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("monnify", func(t *testing.T) {
+		secret := "mnf_secret"
+		mac := hmac.New(sha512.New, []byte(secret))
+		mac.Write(body)
+		h := http.Header{}
+		h.Set("monnify-signature", hex.EncodeToString(mac.Sum(nil)))
+		if err := reg.Verify("monnify", secret, h, body, now); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("recurly", func(t *testing.T) {
+		secret := "rec_secret"
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(tsStr + "."))
+		mac.Write(body)
+		h := http.Header{}
+		h.Set("recurly-signature", tsStr+",deadbeef,"+hex.EncodeToString(mac.Sum(nil)))
+		if err := reg.Verify("recurly", secret, h, body, now); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("telnyx", func(t *testing.T) {
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatalf("keygen: %v", err)
+		}
+		msg := append([]byte(tsStr+"|"), body...)
+		sig := ed25519.Sign(priv, msg)
+		h := http.Header{}
+		h.Set("telnyx-signature-ed25519", base64.StdEncoding.EncodeToString(sig))
+		h.Set("telnyx-timestamp", tsStr)
+		if err := reg.Verify("telnyx", base64.StdEncoding.EncodeToString(pub), h, body, now); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("persona", func(t *testing.T) {
+		secret := "persona_secret"
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(tsStr + "."))
+		mac.Write(body)
+		sig := hex.EncodeToString(mac.Sum(nil))
+		h := http.Header{}
+		h.Set("Persona-Signature", "t="+tsStr+",v1=bad000 t="+tsStr+",v1="+sig)
+		if err := reg.Verify("persona", secret, h, body, now); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("sumsub", func(t *testing.T) {
+		secret := "sumsub_secret"
+		mac := hmac.New(sha512.New, []byte(secret))
+		mac.Write(body)
+		h := http.Header{}
+		h.Set("X-Payload-Digest", hex.EncodeToString(mac.Sum(nil)))
+		h.Set("X-Payload-Digest-Alg", "HMAC_SHA512_HEX")
+		if err := reg.Verify("sumsub", secret, h, body, now); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("cloudinary", func(t *testing.T) {
+		secret := "cld_secret"
+		s := sha1.New()
+		s.Write(body)
+		s.Write([]byte(tsStr))
+		s.Write([]byte(secret))
+		h := http.Header{}
+		h.Set("X-Cld-Signature", hex.EncodeToString(s.Sum(nil)))
+		h.Set("X-Cld-Timestamp", tsStr)
+		if err := reg.Verify("cloudinary", secret, h, body, now); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("monday", func(t *testing.T) {
+		secret := "monday_secret"
+		hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+		pay := base64.RawURLEncoding.EncodeToString([]byte(`{"exp":` + strconv.FormatInt(now.Unix()+60, 10) + `}`))
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(hdr + "." + pay))
+		sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+		h := http.Header{}
+		h.Set("Authorization", hdr+"."+pay+"."+sig)
+		if err := reg.Verify("monday", secret, h, body, now); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("dropbox_sign", func(t *testing.T) {
+		secret := "hs_api_key"
+		et, ev := "1766150000", "signature_request_all_signed"
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(et + ev))
+		payload := []byte(`{"event":{"event_time":"` + et + `","event_type":"` + ev + `","event_hash":"` + hex.EncodeToString(mac.Sum(nil)) + `"}}`)
+		if err := reg.Verify("dropbox_sign", secret, http.Header{}, payload, now); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
 }

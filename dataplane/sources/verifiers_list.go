@@ -18,6 +18,17 @@ func verifyVersionedListHMAC(spec ProviderSpec, secret string, headers http.Head
 	if listSep == "" {
 		listSep = ","
 	}
+	var entries []string
+	switch listSep {
+	case ",":
+		for part := range strings.SplitSeq(headerVal, ",") {
+			entries = append(entries, strings.Fields(part)...)
+		}
+	case " ":
+		entries = strings.Fields(headerVal)
+	default:
+		entries = strings.Split(headerVal, listSep)
+	}
 	sigKey := spec.KVSignatureKey
 	if sigKey == "" {
 		sigKey = "v1"
@@ -34,7 +45,7 @@ func verifyVersionedListHMAC(spec ProviderSpec, secret string, headers http.Head
 	}
 
 	foundAny := false
-	for _, entry := range strings.Split(headerVal, listSep) {
+	for _, entry := range entries {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue

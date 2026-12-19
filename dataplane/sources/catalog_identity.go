@@ -1,6 +1,6 @@
 package sources
 
-// IdentityProviders returns 4 verified native identity and authentication webhook sources.
+// IdentityProviders returns 6 verified native identity and authentication webhook sources.
 func IdentityProviders() []ProviderSpec {
 	return []ProviderSpec{
 		{
@@ -58,6 +58,31 @@ func IdentityProviders() []ProviderSpec {
 			AcceptMultipleKVKeys: true,
 			EventTypeJSONPath:    "event",
 			Verified:             true,
+		},
+		{
+			Slug:               "persona",
+			DisplayName:        "Persona",
+			Category:           CategoryIdentity,
+			DocsURL:            "https://docs.withpersona.com/webhooks-best-practices",
+			Scheme:             SchemePersonaSignature,
+			Hash:               HashSHA256,
+			Encoding:           EncodingHex,
+			SignatureHeader:    "Persona-Signature",
+			TimestampTolerance: 300,
+			RequireTimestamp:   true,
+			Verified:           true,
+		},
+		{
+			Slug:              "sumsub",
+			DisplayName:       "Sumsub",
+			Category:          CategoryIdentity,
+			DocsURL:           "https://docs.sumsub.com/docs/webhook-manager",
+			Scheme:            SchemeSumsubDigest,
+			Hash:              HashSHA256,
+			Encoding:          EncodingHex,
+			SignatureHeader:   "X-Payload-Digest",
+			EventTypeJSONPath: "type",
+			Verified:          true,
 		},
 	}
 }

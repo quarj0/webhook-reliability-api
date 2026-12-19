@@ -1,6 +1,6 @@
 package sources
 
-// MessagingProviders returns 21 verified native messaging, email, voice, and support webhook sources.
+// MessagingProviders returns 22 verified native messaging, email, voice, and support webhook sources.
 func MessagingProviders() []ProviderSpec {
 	return []ProviderSpec{
 		{
@@ -295,6 +295,20 @@ func MessagingProviders() []ProviderSpec {
 			TimestampTolerance: 300,
 			RequireTimestamp:   true,
 			EventTypeJSONPath:  "event",
+			Verified:           true,
+		},
+		{
+			Slug:               "telnyx",
+			DisplayName:        "Telnyx",
+			Category:           CategoryMessaging,
+			DocsURL:            "https://developers.telnyx.com/docs/messaging/messages/receiving-webhooks",
+			Scheme:             SchemeTelnyxEd25519,
+			Encoding:           EncodingBase64,
+			SignatureHeader:    "telnyx-signature-ed25519",
+			TimestampHeader:    "telnyx-timestamp",
+			TimestampTolerance: 300,
+			RequireTimestamp:   true,
+			EventTypeJSONPath:  "data.event_type",
 			Verified:           true,
 		},
 	}

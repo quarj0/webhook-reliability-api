@@ -1,6 +1,6 @@
 package sources
 
-// PaymentsProviders returns 16 verified native payment and billing webhook sources.
+// PaymentsProviders returns 20 verified native payment and billing webhook sources.
 func PaymentsProviders() []ProviderSpec {
 	return []ProviderSpec{
 		{
@@ -224,6 +224,55 @@ func PaymentsProviders() []ProviderSpec {
 			AcceptMultipleKVKeys: true,
 			EventTypeJSONPath:    "type",
 			Verified:             true,
+		},
+		{
+			Slug:              "checkout",
+			DisplayName:       "Checkout.com",
+			Category:          CategoryPayments,
+			DocsURL:           "https://www.checkout.com/docs/developer-resources/event-notifications/receive-webhooks",
+			Scheme:            SchemeHMACBody,
+			Hash:              HashSHA256,
+			Encoding:          EncodingHex,
+			SignatureHeader:   "Cko-Signature",
+			EventTypeJSONPath: "type",
+			Verified:          true,
+		},
+		{
+			Slug:            "gocardless",
+			DisplayName:     "GoCardless",
+			Category:        CategoryPayments,
+			DocsURL:         "https://developer.gocardless.com/api-reference/#webhooks",
+			Scheme:          SchemeHMACBody,
+			Hash:            HashSHA256,
+			Encoding:        EncodingHex,
+			SignatureHeader: "Webhook-Signature",
+			Verified:        true,
+		},
+		{
+			Slug:              "monnify",
+			DisplayName:       "Monnify",
+			Category:          CategoryPayments,
+			DocsURL:           "https://developers.monnify.com/docs/webhooks/event-types",
+			Scheme:            SchemeHMACBody,
+			Hash:              HashSHA512,
+			Encoding:          EncodingHex,
+			SignatureHeader:   "monnify-signature",
+			EventTypeJSONPath: "eventType",
+			Verified:          true,
+		},
+		{
+			Slug:               "recurly",
+			DisplayName:        "Recurly",
+			Category:           CategoryPayments,
+			DocsURL:            "https://docs.recurly.com/recurly-subscriptions/docs/overview-webhooks",
+			Scheme:             SchemeRecurlySignature,
+			Hash:               HashSHA256,
+			Encoding:           EncodingHex,
+			SignatureHeader:    "recurly-signature",
+			TimestampTolerance: 300,
+			RequireTimestamp:   true,
+			EventTypeJSONPath:  "event_type",
+			Verified:           true,
 		},
 	}
 }

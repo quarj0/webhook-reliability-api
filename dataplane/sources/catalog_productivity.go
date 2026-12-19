@@ -1,6 +1,6 @@
 package sources
 
-// ProductivityProviders returns 17 verified native CRM, collaboration, CMS, and productivity webhook sources.
+// ProductivityProviders returns 19 verified native CRM, collaboration, CMS, and productivity webhook sources.
 func ProductivityProviders() []ProviderSpec {
 	return []ProviderSpec{
 		{
@@ -215,6 +215,29 @@ func ProductivityProviders() []ProviderSpec {
 			RequireTimestamp:   true,
 			EventTypeJSONPath:  "triggerType",
 			Verified:           true,
+		},
+		{
+			Slug:              "dropbox_sign",
+			DisplayName:       "Dropbox Sign",
+			Category:          CategoryProductivity,
+			DocsURL:           "https://developers.hellosign.com/docs/guides/events-and-callbacks/walkthrough",
+			Scheme:            SchemeDropboxSignEventHash,
+			Hash:              HashSHA256,
+			Encoding:          EncodingHex,
+			SignatureHeader:   "body.event.event_hash",
+			EventTypeJSONPath: "event.event_type",
+			Verified:          true,
+		},
+		{
+			Slug:            "monday",
+			DisplayName:     "monday.com",
+			Category:        CategoryProductivity,
+			DocsURL:         "https://developer.monday.com/apps/docs/integration-authorization",
+			Scheme:          SchemeJWTHS256,
+			Hash:            HashSHA256,
+			Encoding:        EncodingBase64URL,
+			SignatureHeader: "Authorization",
+			Verified:        true,
 		},
 	}
 }

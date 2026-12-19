@@ -1,6 +1,6 @@
 package sources
 
-// PlatformProviders returns 7 verified native AI, media, Web3, custom, and standard webhook webhook sources.
+// PlatformProviders returns 8 verified native AI, media, Web3, custom, and standard webhook sources.
 func PlatformProviders() []ProviderSpec {
 	return []ProviderSpec{
 		{
@@ -120,6 +120,21 @@ func PlatformProviders() []ProviderSpec {
 			SecretPrefixToStrip: "whsec_",
 			Base64DecodeSecret:  true,
 			Verified:            true,
+		},
+		{
+			Slug:               "cloudinary",
+			DisplayName:        "Cloudinary",
+			Category:           CategoryPlatform,
+			DocsURL:            "https://cloudinary.com/documentation/notification_signatures",
+			Scheme:             SchemeCloudinarySignature,
+			Hash:               HashSHA1,
+			Encoding:           EncodingHex,
+			SignatureHeader:    "X-Cld-Signature",
+			TimestampHeader:    "X-Cld-Timestamp",
+			TimestampTolerance: 7200,
+			RequireTimestamp:   true,
+			EventTypeJSONPath:  "notification_type",
+			Verified:           true,
 		},
 	}
 }

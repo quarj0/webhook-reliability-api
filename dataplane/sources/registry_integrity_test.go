@@ -4,8 +4,8 @@ import "testing"
 
 func TestRegistryIntegrity(t *testing.T) {
 	all := Providers()
-	if len(all) != 90 {
-		t.Fatalf("expected 90 providers, got %d", len(all))
+	if len(all) != 100 {
+		t.Fatalf("expected 100 providers, got %d", len(all))
 	}
 
 	seen := make(map[string]bool, len(all))

@@ -127,6 +127,20 @@ func (r *Registry) Verify(slug, secret string, headers http.Header, body []byte,
 		return verifyFigmaPasscode(secret, body)
 	case SchemeBraintreeForm:
 		return verifyBraintreeForm(secret, body)
+	case SchemeRecurlySignature:
+		return verifyRecurlySignature(spec, secret, headers, body, now)
+	case SchemeTelnyxEd25519:
+		return verifyTelnyxEd25519(spec, secret, headers, body, now)
+	case SchemePersonaSignature:
+		return verifyPersonaSignature(spec, secret, headers, body, now)
+	case SchemeSumsubDigest:
+		return verifySumsubDigest(spec, secret, headers, body)
+	case SchemeCloudinarySignature:
+		return verifyCloudinarySignature(spec, secret, headers, body, now)
+	case SchemeJWTHS256:
+		return verifyJWTHS256(spec, secret, headers, now)
+	case SchemeDropboxSignEventHash:
+		return verifyDropboxSignEventHash(secret, body)
 	default:
 		return ErrUnsupportedScheme
 	}
