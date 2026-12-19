@@ -3,6 +3,7 @@
 from uuid import UUID
 
 from django.conf import settings
+from django.db import connection
 from django.db.models import Case, Count, JSONField, Min, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce, JSONObject
 from django.utils import timezone
@@ -94,9 +95,13 @@ def queue_inventory(request):
             queue = row["queue_snapshot"] or {
                 "due": 0, "scheduled": 0, "delivering": 0, "expired": 0,
             }
-            oldest = queue.pop("oldest_due_at", None)
+            oldest_text = queue.pop("oldest_due_at", None)
+            oldest = parse_datetime(oldest_text) if oldest_text else None
+            # PostgreSQL JSON includes an offset; SQLite returns database-local text.
+            if oldest is not None and timezone.is_naive(oldest) and timezone.is_aware(observed):
+                oldest = timezone.make_aware(oldest, connection.timezone)
             queue["oldest_due_seconds"] = (
-                max(0, int((observed - parse_datetime(oldest)).total_seconds())) if oldest else None
+                max(0, int((observed - oldest).total_seconds())) if oldest is not None else None
             )
         result.append({
             "projectId": str(row["pk"]),

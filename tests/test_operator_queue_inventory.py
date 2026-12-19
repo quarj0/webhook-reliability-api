@@ -54,8 +54,9 @@ def test_queue_inventory_pages_by_project_and_separates_authorities(
                 event_type="test.event", next_attempt_at=next_attempt, delivery_lease_until=lease,
             )
     # Seed historical Django rows before the authority handoff, as production does.
-    with connection.cursor() as db:
-        db.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    if connection.vendor == "postgresql":
+        with connection.cursor() as db:
+            db.execute("SET CONSTRAINTS ALL IMMEDIATE")
     Project.objects.filter(pk=projects[1].pk).update(django_admission_epoch=uuid4())
     response = client.get(URL, headers=headers)
     assert response.status_code == 200, response.content
