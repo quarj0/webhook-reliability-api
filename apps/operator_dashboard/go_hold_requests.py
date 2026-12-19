@@ -1,6 +1,6 @@
 """Queue only. No Go import, publisher credentials or endpoint mutation."""
 
-from datetime import UTC
+from datetime import UTC, timedelta
 
 from django.conf import settings
 from django.utils import timezone
@@ -11,20 +11,28 @@ from apps.billing.models import WorkspaceGoAllocation
 from .desk import audit
 from .models import OpsGoDestinationHoldRequest, OpsRuntimeHoldChange
 
+REQUEST_LIFETIME = timedelta(minutes=10)
+
 
 def _receipt(intent):
+    confirmed = intent.fence_confirmed_at is not None
+    status = "fence_confirmed" if confirmed else (
+        "unconfirmed" if timezone.now() >= intent.created_at + REQUEST_LIFETIME else "pending"
+    )
     return Response({
         "id": str(intent.request_id),
         "workspaceId": str(intent.workspace_id),
         "projectId": str(intent.project_id),
         "destinationId": str(intent.destination_id),
         "action": "pause_destination",
-        "status": "pending",
-        "holdVersion": None,
+        "status": status,
+        "holdVersion": intent.fence_version,
+        "fenceConfirmedAt": intent.fence_confirmed_at,
+        "inFlightMayComplete": True,
         "applied": False,
         "runtime": "go",
         "recordedAt": intent.created_at,
-    }, status=202)
+    }, status=200 if confirmed else 202)
 
 
 def queue_destination_hold(workspace, project, target, data, actor, reason):

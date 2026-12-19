@@ -104,11 +104,9 @@ or reason; a second request for the same destination is rejected.
 
 The response is HTTP 202 with `status: pending`, `applied: false`, and no
 hold version. No account, destination, or queue state changes. Resume and
-workspace suspension are not offered on this path. Keep the flag off until
-a trusted publisher can correlate this request with an exact destination
-fence, confirm the result, and handle expiry or lost acknowledgements. The
-currently rehearsed project-level fence cannot stand in for a per-destination
-action.
+workspace suspension are not offered on this path. Keep the flag off until the dedicated publisher and commissioned fleet have
+passed rollout and rollback verification. A project-level fence cannot
+stand in for a per-destination action.
 
 ## Disposable destination fence and receipt
 
@@ -129,7 +127,35 @@ selecting a candidate so an older paused event does not starve its siblings.
 The trigger remains authoritative if a pause commits after selection. Verify
 all fleet workers use this mode before rollout. Do not enable the Ops request
 flag from this rehearsal. It proves database fencing, not
-fleet-wide use of final permits, trusted Django acknowledgement, or an
-absence of in-flight requests. The HTTP response remains pending. Run
+fleet-wide use of final permits or an absence of in-flight requests. The
+HTTP response remains pending until a trusted publisher records a matching
+database receipt. Run
 `psql -X -v ON_ERROR_STOP=1 -f dataplane/ops_destination_hold_rehearsal.sql`
 against an empty disposable database.
+
+## Explicit publisher integration
+
+A dedicated operator-controlled process can execute
+`publish_ops_go_destination_pause` for one recorded workspace/request,
+with the exact configured target UUID and attested worker delivery epoch.
+It reads the dedicated publisher DSN from its environment and is disabled
+unless `HOOKSTRIDE_OPS_GO_HOLD_PUBLISHER_ENABLED=1`. Do not configure the
+publisher credential for the HTTP application or invoke the command
+periodically as part of this foundation deployment. Grant only the
+destination-pause function to the already-pinned restricted publisher.
+
+The command revalidates the Django scope before contacting Go and again
+after the Go transaction commits. It persists the fence version, delivery
+epoch and confirmed time together. An interrupted attempt is reconciled
+using the identical request. It must never create a fresh request to force
+a retry. Go refuses new writes after the fixed request deadline but can
+return the original receipt if the authority and the exact binding still
+match. A lost acknowledgement during an authority change still requires
+reconciliation; an unconfirmed response is not proof that no hold exists.
+
+An exact API retry returns the historical database receipt as
+`fence_confirmed` with `applied: false` and `inFlightMayComplete: true`.
+It does not infer fleet health, current worker attestation or HTTP drain.
+No resume or workspace blocking is enabled on this Go path. Keep both
+enable flags off outside disposable rehearsals until rollout and recovery
+have been independently verified.

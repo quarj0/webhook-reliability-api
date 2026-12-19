@@ -176,9 +176,22 @@ class OpsGoDestinationHoldRequest(models.Model):
     actor_id = models.PositiveBigIntegerField()
     reason = models.CharField(max_length=500)
     created_at = models.DateTimeField(auto_now_add=True)
+    fence_confirmed_at = models.DateTimeField(null=True)
+    fence_version = models.PositiveBigIntegerField(null=True)
+    confirmed_delivery_epoch = models.PositiveBigIntegerField(null=True)
 
     class Meta:
         constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(fence_confirmed_at__isnull=True, fence_version__isnull=True,
+                             confirmed_delivery_epoch__isnull=True)
+                    | models.Q(fence_confirmed_at__isnull=False, fence_version__isnull=False,
+                               fence_version__gt=0, confirmed_delivery_epoch__isnull=False,
+                               confirmed_delivery_epoch__gt=0)
+                ),
+                name="ops_go_hold_complete_fence_receipt",
+            ),
             models.UniqueConstraint(
                 fields=["workspace", "request_id"], name="ops_go_hold_workspace_request",
             ),
