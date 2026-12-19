@@ -18,11 +18,15 @@ export function DeadLetterQueueSection({
                     Dead Letter Queue & Outage Recovery ({dlqEvents.length})
                   </h2>
                   <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono text-[10px]">
-                    Auto-Replay Active on {autoReplayEnabledCount}/{endpoints.length} Destinations
+                    {live ? "Confirmed Auto-Replay Active on" : "Auto-Replay Active on"} {autoReplayEnabledCount}/{endpoints.length} Destinations
                   </span>
                 </div>
                 <p className="text-xs text-zinc-400">
-                  Destinations with <strong>Auto-Replay</strong> enabled drain their DLQ automatically once healthy (zero duplicate credit charges). Opt-out endpoints remain parked here until you trigger manual replay.
+                  {live ? (
+                    <>Only eligible terminal receiver HTTP 5xx failures can be recovered automatically after a subsequent successful delivery, within the configured cap and recovery window. Ordinary retries are separate.</>
+                  ) : (
+                    <>Destinations with <strong>Auto-Replay</strong> enabled drain their DLQ automatically once healthy (zero duplicate credit charges). Opt-out endpoints remain parked here until you trigger manual replay.</>
+                  )}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -77,7 +81,7 @@ export function DeadLetterQueueSection({
                           <div className="text-zinc-200 font-medium">{ev.destinationName}</div>
                           <div className="mt-1">
                             <StatusPill
-                              status={isAuto ? 'Auto-Replay ON' : 'Manual Only'}
+                              status={live ? (ep?.autoReplay?.status ?? 'Auto-Replay Unavailable') : isAuto ? 'Auto-Replay ON' : 'Manual Only'}
                             />
                           </div>
                         </td>

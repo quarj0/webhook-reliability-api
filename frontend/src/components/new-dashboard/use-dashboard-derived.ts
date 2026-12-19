@@ -129,9 +129,11 @@ export function useDashboardDerived({
   );
 
   const replayAccess = replayEntitlements(currentPlanId);
-  const autoReplayEnabledCount = replayAccess.automatic
-    ? endpoints.filter((ep) => ep.autoReplay?.enabled).length
-    : 0;
+  const autoReplayEnabledCount = live
+    ? endpoints.filter((ep) => ep.autoReplay?.effective === true).length
+    : replayAccess.automatic
+      ? endpoints.filter((ep) => ep.autoReplay?.enabled).length
+      : 0;
   // The preview has no network receiver. Recovery is simulated only after an
   // explicit recovery action or a scheduled sweep against an active endpoint.
   useEffect(() => {
