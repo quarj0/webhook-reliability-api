@@ -35,6 +35,7 @@ from apps.webhooks.usage import current_period_start
 
 from . import go_diagnostics
 from .desk import StaffOpsView, choice, page
+from .fleet_queue import fleet_queue_page
 from .go_allowance import workspace_go_allowance
 from .queue_inventory import queue_inventory
 from .redesign_billing import flagged_refunds, review_projection, with_latest_review
@@ -260,7 +261,9 @@ class OpsBillingView(StaffOpsView):
 
 class OpsDeliveryView(StaffOpsView):
     def get(self, request):
-        view = choice(request, "view", {"polling", "queue", "queue_inventory"})
+        view = choice(request, "view", {"polling", "queue", "queue_inventory", "go_fleet_queue"})
+        if view == "go_fleet_queue":
+            return Response(fleet_queue_page(request))
         if view == "queue_inventory":
             return Response(queue_inventory(request))
         project = None

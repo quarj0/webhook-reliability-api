@@ -47,3 +47,34 @@ counts are observed in a single query. No upstream Go requests, snapshot
 credentials, whole-fleet sums or response caching are involved. Page results
 are observations at their own timestamps, not a consistent fleet snapshot
 across requests.
+
+## Active commissioned Go queue pages
+
+`GET /internal/operator/delivery/?view=go_fleet_queue&after=<uuid>`
+uses a separate function-only role on a pinned Go database. It returns
+one page of up to 20 active, unexpired, commissioned Production projects,
+including internal canaries. Its queue scope is retained Go outbox work,
+not cross-plane delivery totals, and it does not collect payloads,
+credentials, receiver information, or data outside the confirmed scope.
+The page may be empty. No configured or reachable private reader returns
+503 rather than an empty successful fleet. If a project has over 1,000
+queued rows, per-state counts and oldest age are null with a lower bound
+of 1,001; the function does not count beyond that threshold. Pages are
+point-in-time views with separate timestamps.
+
+The optional `ops_fleet_queue_draft.sql` is not installed at startup.
+Use the paired `ops_fleet_queue_rehearsal.sql` in a disposable database
+before configuring an isolated reader. The supported role is
+`hookstride_ops_fleet_reader`: a separate nonmember login with USAGE on
+the schema and EXECUTE on only `ops_fleet_queue_page_v1(uuid, uuid)`.
+Do not grant it base table, schema CREATE, publisher, or commission
+permissions. PUBLIC cannot execute the function. The function verifies its
+caller and pinned database identity and refuses roles with base table or
+column access to the Go schema. The control plane uses a dedicated
+`HOOKSTRIDE_OPS_GO_FLEET_READ_DSN` and canonical
+`HOOKSTRIDE_OPS_GO_FLEET_EXPECTED_TARGET_ID` with a read-only transaction
+and short statement timeout. It never falls back to the sync login.
+
+These Go pages are separate from Django queue inventory. They do not
+justify combining pages into a cross-runtime or fleet-wide snapshot;
+historical and inactive project coverage is intentionally not inferred.
