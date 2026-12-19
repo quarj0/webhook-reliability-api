@@ -105,6 +105,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		commissioned: epoch != "",
 		limitDestination: limitDestination,
 		adaptiveDestination: adaptiveDestination,
+		opsDestinationFence: opsHoldRequired,
 		extendedRecovery: extendedRecovery,
 		terminalNotices: true,
 		observeHTTP: configuredDeliveryHTTPObserver(),

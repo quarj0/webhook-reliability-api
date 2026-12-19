@@ -84,8 +84,9 @@ hold actions. The guards are not a replacement for the existing epoch/login
 commissioning rules.
 
 For a disposable, pinned worker, `HOOKSTRIDE_GO_REQUIRE_OPS_HOLD_WORKER=1`
-makes startup fail unless the worker uses a final dispatch permit and both
-database guards are present and enabled. The worker keeps its existing
+makes startup fail unless the worker uses a final dispatch permit, the
+project and destination guards are present and enabled, and the worker
+has permission to use the destination candidate filter. The worker keeps its existing
 login/epoch checks and requires no additional table access. The unset or
 `0` value preserves current deployments. This only verifies the starting
 process: it does not prove older workers have drained, does not auto-enable
@@ -123,10 +124,11 @@ lost acknowledgement; an expired new request cannot publish. An accepted
 pause survives expiry and authority rotation. The draft has no resume
 operation; it does not change a destination's independent active state.
 
-The read-only candidate predicate must be integrated into the commissioned
-worker's claim query before rollout: the trigger alone prevents a claim
-but can leave that destination first in the queue. Do not enable the Ops
-request flag from this rehearsal. It proves database fencing, not
+The opt-in commissioned Go worker uses the read-only predicate before
+selecting a candidate so an older paused event does not starve its siblings.
+The trigger remains authoritative if a pause commits after selection. Verify
+all fleet workers use this mode before rollout. Do not enable the Ops request
+flag from this rehearsal. It proves database fencing, not
 fleet-wide use of final permits, trusted Django acknowledgement, or an
 absence of in-flight requests. The HTTP response remains pending. Run
 `psql -X -v ON_ERROR_STOP=1 -f dataplane/ops_destination_hold_rehearsal.sql`
