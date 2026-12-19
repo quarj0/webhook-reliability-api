@@ -40,6 +40,7 @@ def workspace_go_allowance(request):
         .values(
             "id", "epoch", "source", "units", "target_id", "expires_at",
             "consumed", "observed_consumed", "usage_observed_at", "refund_seal_requested_at",
+            "target_observed_units", "target_units_observed_at",
         )
         .first()
     )
@@ -64,6 +65,10 @@ def workspace_go_allowance(request):
             "lastObservedConsumed": allocation["observed_consumed"],
             "usageObservedAt": allocation["usage_observed_at"],
             "finalConsumed": allocation["consumed"],
+            "lastConfirmedPublication": {
+                "units": allocation["target_observed_units"],
+                "observedAt": allocation["target_units_observed_at"],
+            } if allocation["target_observed_units"] is not None else None,
         }
 
     return {
@@ -76,8 +81,7 @@ def workspace_go_allowance(request):
         ).exists(),
         "source": "control_plane_reservation",
         "allocation": evidence,
-        # Usage evidence does not confirm that the target installed all reserved
-        # units. Never derive live availability or a balance from these fields.
+        # Even confirmed historical capacity is not a live balance.
         "liveAvailableUnits": None,
         "liveQuotaConfirmed": False,
     }

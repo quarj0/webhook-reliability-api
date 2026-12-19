@@ -59,6 +59,14 @@ def test_go_allowance_distinguishes_reservation_and_observed_consumption(
     assert result["allocation"]["lastObservedConsumed"] == 42
     assert result["allocation"]["finalConsumed"] is None
     assert result["allocation"]["state"] == "reserved"
+    assert result["allocation"]["lastConfirmedPublication"] is None
+
+    WorkspaceGoAllocation.objects.filter(pk=allocation.pk).update(
+        target_observed_units=450, target_units_observed_at=now - timedelta(seconds=60),
+    )
+    observed = client.get(url, headers=headers).json()["allocation"]
+    assert observed["sourceReservedUnits"] == 500
+    assert observed["lastConfirmedPublication"]["units"] == 450
 
     WorkspaceGoAllocation.objects.filter(pk=allocation.pk).update(
         consumed=50, observed_consumed=None,

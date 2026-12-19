@@ -20,3 +20,12 @@ guards. It must persist target-confirmed capacity separately from source
 reservation and resolve uncertain publication without making credits
 available twice. The read requires no publisher permissions; the existing
 Ops mutations still refuse Go-owned workspaces.
+
+The existing pinned Go reconciliation now records `lastConfirmedPublication`
+only after it verifies both the target grant identity and matching usage
+counters. The latest confirmed target units and their own timestamp are
+independent of the source reservation. A failed or lagging top-up does not
+overwrite them; settlement preserves them as historical evidence and does
+not change that timestamp. Older observations cannot overwrite newer
+evidence. Existing rows are not backfilled. This introduces no extra target
+queries, target privileges, allowance changes or live balance claims.
