@@ -35,12 +35,16 @@ from apps.webhooks.usage import current_period_start
 
 from . import go_diagnostics
 from .desk import StaffOpsView, choice, page
+from .go_allowance import workspace_go_allowance
 from .queue_inventory import queue_inventory
 from .redesign_billing import flagged_refunds, review_projection, with_latest_review
 
 
 class OpsWorkspacesView(StaffOpsView):
     def get(self, request):
+        view = choice(request, "view", {"go_allowance"})
+        if view == "go_allowance":
+            return Response(workspace_go_allowance(request))
         search = request.query_params.get("q", "").strip()
         if len(search) > 120:
             raise serializers.ValidationError({"q": "Search is too long."})
