@@ -1,28 +1,21 @@
-// Testing-only catalog. Entries do not advertise a native production adapter.
-// Keep provider display values stable for saved preview sources and events.
-export const PREVIEW_PROVIDER_GROUPS = [
-  { label: 'Payments', providers: ['Stripe', 'Paystack', 'PayPal', 'Paddle', 'Flutterwave', 'Adyen'] },
-  { label: 'E-commerce', providers: ['Shopify', 'WooCommerce', 'BigCommerce', 'Medusa'] },
-  { label: 'DevOps', providers: ['GitHub', 'GitLab', 'Linear', 'Vercel', 'Sentry', 'GitBucket'] },
-  { label: 'Messaging', providers: ['Twilio', 'Slack', 'Resend', 'Postmark'] },
-  { label: 'CRM', providers: ['HubSpot', 'Salesforce', 'Intercom'] },
-  { label: 'Auth', providers: ['Clerk', 'Auth0'] },
-  { label: 'Custom', providers: ['Custom HMAC'] },
-] as const;
+import { NATIVE_SOURCE_GROUPS } from './native-source-catalog';
 
-export const PREVIEW_PROVIDERS: readonly string[] = PREVIEW_PROVIDER_GROUPS.flatMap<string>(({ providers }) => [...providers]);
+// Keep provider values stable for saved Testing sources and events.
+const DEMO_ONLY_PROVIDERS = ['Medusa', 'GitBucket'] as const;
 
-const PREVIEW_SIGNATURE_LABELS: Record<string, string> = {
-  Stripe: 'Stripe-Signature (Raw HMAC-SHA256)',
-  Paystack: 'x-paystack-signature (HMAC-SHA512)',
-  GitHub: 'X-Hub-Signature-256',
-  Shopify: 'X-Shopify-Hmac-Sha256',
-  Resend: 'svix-signature (HMAC-SHA256)',
-  'Custom HMAC': 'X-HookStride-Signature (HMAC-SHA256)',
-};
+export const PREVIEW_PROVIDER_GROUPS: readonly {label: string; providers: readonly string[]}[] = [
+  ...NATIVE_SOURCE_GROUPS.map(({ label, providers }) => ({
+    label,
+    providers: providers.map(([, name]) => name),
+  })),
+  { label: 'Additional simulations', providers: DEMO_ONLY_PROVIDERS },
+];
+export const PREVIEW_PROVIDERS = PREVIEW_PROVIDER_GROUPS.flatMap(({ providers }) => [...providers]);
+
+const verificationByName = new Map<string, string>(
+  NATIVE_SOURCE_GROUPS.flatMap(({ providers }) => providers.map(([, name, verification]) => [name, verification] as const)),
+);
 
 export function previewVerification(provider: string): string {
-  return Object.hasOwn(PREVIEW_SIGNATURE_LABELS, provider)
-    ? PREVIEW_SIGNATURE_LABELS[provider]
-    : 'Simulated verification';
+  return verificationByName.get(provider) ?? 'Simulated verification';
 }

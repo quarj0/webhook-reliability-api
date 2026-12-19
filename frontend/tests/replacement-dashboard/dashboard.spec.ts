@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { NATIVE_SOURCE_GROUPS } from "../../src/components/new-dashboard/native-source-catalog";
 import { INITIAL_ENDPOINTS, INITIAL_PROJECTS } from "../../src/components/new-dashboard/dashboard-preview-data";
 
 const screens = [
@@ -616,15 +617,11 @@ test('the sign-out icon replaces the email and exits preview without a logout re
   expect(signOuts).toEqual([]);
 });
 
-test('Testing catalog includes every planned native provider without live requests', async ({page}) => {
-  const providers = [
-    'Stripe', 'Paystack', 'PayPal', 'Paddle', 'Flutterwave', 'Adyen',
-    'Shopify', 'WooCommerce', 'BigCommerce', 'Medusa',
-    'GitHub', 'GitLab', 'Linear', 'Vercel', 'Sentry', 'GitBucket',
-    'Twilio', 'Slack', 'Resend', 'Postmark',
-    'HubSpot', 'Salesforce', 'Intercom', 'Clerk', 'Auth0', 'Custom HMAC',
-  ];
-  const groups = ['Payments', 'E-commerce', 'DevOps', 'Messaging', 'CRM', 'Auth', 'Custom'];
+test('Testing includes the 90-source catalog without live requests', async ({page}) => {
+  const native = NATIVE_SOURCE_GROUPS.flatMap(group => group.providers.map(([slug,name]) => ({slug,name})));
+  expect(new Set(native.map(({slug}) => slug)).size).toBe(90);
+  const providers = [...native.map(({name}) => name), 'Medusa', 'GitBucket'];
+  const groups = [...NATIVE_SOURCE_GROUPS.map(group => group.label), 'Additional simulations'];
   const requests: string[] = [];
   await page.route('**/api/**', async route => { requests.push(route.request().url()); await route.abort(); });
   await page.setViewportSize({width:1366,height:768});
@@ -637,15 +634,18 @@ test('Testing catalog includes every planned native provider without live reques
     options.map(option => (option as HTMLButtonElement).value))).toEqual(providers);
   expect(await sourceProviders.getByRole('group').evaluateAll(items =>
     items.map(item => item.getAttribute('aria-label')))).toEqual(groups);
+  await expect(sourceProviders.getByRole('option',{name:/^Flutterwave .*Verif-Hash/})).toHaveCount(1);
+  await expect(sourceProviders.getByRole('option',{name:/^Razorpay .*HMAC-SHA256/})).toHaveCount(1);
   await sourceProviders.getByRole('option',{name:/^Flutterwave /}).click();
+  await expect(page.getByText('Simulated in Testing. Verification methods are shown for reference.')).toBeVisible();
   await page.getByLabel('Source Display Name').fill('Flutterwave sandbox source');
   await page.getByRole('button',{name:'Provision Source URL'}).click();
   await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
-  await expect(page.getByText('Simulated verification',{exact:true})).toBeVisible();
+  await expect(page.getByRole('row').filter({hasText:'Flutterwave sandbox source'})).toContainText('Verif-Hash');
   await page.getByRole('button',{name:'Add 104 Sample Sources'}).click();
-  for (const provider of providers) {
-    await expect(page.getByRole('button',{name:new RegExp('^' + provider + ' \\([0-9]+\\)$')})).toHaveCount(1);
-  }
+  const providerFilterLabels = await page.getByRole('button').evaluateAll(buttons => buttons.map(button => button.textContent?.trim() ?? ''));
+  const providerFilters = new Set(providerFilterLabels.map(label => label.replace(/ \([0-9]+\)$/, '')));
+  expect(providers.filter(provider => !providerFilters.has(provider))).toEqual([]);
   await page.getByRole('button',{name:'Remove Sample Sources'}).click();
   await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
 
@@ -660,6 +660,34 @@ test('Testing catalog includes every planned native provider without live reques
   await page.getByRole('button',{name:'Dispatch Signed Test Event'}).click();
   await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toBeVisible();
   expect(requests).toEqual([]);
+});
+
+test('Production preview offers a searchable read-only source catalog', async ({page}) => {
+  await page.setViewportSize({width:390,height:680});
+  const writes:string[] = [];
+  await page.route('**/api/**', route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto('/dashboard?mode=production&section=projects');
+  await page.getByRole('button',{name:'New Project',exact:true}).click();
+  await page.getByPlaceholder('e.g. Checkout Core EU').fill('Catalog Preview');
+  await page.getByRole('button',{name:'Provision Project'}).click();
+  await navigate(page,'Inbound Sources',true);
+  const catalogButton = page.getByRole('button',{name:'Source Catalog'});
+  await catalogButton.click();
+  const catalog = page.getByRole('dialog',{name:'Incoming Source Catalog'});
+  await expect(catalog.getByRole('listitem')).toHaveCount(90);
+  await catalog.getByRole('searchbox').fill('Razorpay');
+  await expect(catalog.getByRole('listitem')).toHaveCount(1);
+  await expect(catalog.getByRole('listitem')).toContainText('Not available');
+  await catalog.getByRole('searchbox').fill('Shopify');
+  await expect(catalog.getByRole('listitem')).toHaveCount(1);
+  await expect(catalog.getByRole('listitem')).toContainText('Project-dependent');
+  await page.keyboard.press('Escape');
+  await expect(catalogButton).toBeFocused();
+  await expect(page.getByRole('button',{name:'New Source',exact:true})).toBeDisabled();
+  expect(writes).toEqual([]);
 });
 
 for (const viewport of [{width:1366,height:647},{width:390,height:680},{width:320,height:480}]) {

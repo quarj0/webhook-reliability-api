@@ -4,6 +4,8 @@
 
 import { Check, Copy, Plus, Search, Trash2 } from 'lucide-react';
 import { ConnectionsSection } from './connections-section';
+import { SourceCatalogDialog } from './source-catalog-dialog';
+import { previewVerification } from './preview-providers';
 import { HighlightText, StatusPill } from './ui-primitives';
 
 export function SourcesSection({
@@ -24,10 +26,11 @@ export function SourcesSection({
                     Inbound Webhook Sources ({sources.length})
                   </h2>
                   <p className="text-xs text-zinc-400 mt-0.5">
-                    Dedicated ingestion URLs with raw payload signature verification and deduplication
+                    {isSandboxEnv ? 'Simulated sources. Signature methods are shown for reference.' : 'Dedicated ingestion URLs with raw payload signature verification and deduplication'}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isSandboxEnv && <SourceCatalogDialog />}
                   <button
                     type="button"
                     onClick={handlePopulateScaleSources}
@@ -194,7 +197,7 @@ export function SourcesSection({
                             </div>
                           </td>
                           <td className="py-2.5 px-4 text-[11px] text-zinc-400">
-                            {src.verification}
+                            {isSandboxEnv ? previewVerification(src.provider) : src.verification}
                           </td>
                           <td className="py-2.5 px-4 font-mono text-zinc-200">
                             {src.accepted24h.toLocaleString()}
@@ -239,7 +242,7 @@ export function SourcesSection({
                             {src.provider}
                           </span>
                         </div>
-                        <p className="text-[11px] text-zinc-400 mt-1">{src.verification}</p>
+                        <p className="text-[11px] text-zinc-400 mt-1">{isSandboxEnv ? previewVerification(src.provider) : src.verification}</p>
                       </div>
                       <StatusPill status={src.status} />
                     </div>

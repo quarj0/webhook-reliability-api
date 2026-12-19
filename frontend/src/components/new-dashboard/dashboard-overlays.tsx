@@ -165,6 +165,7 @@ export function DashboardOverlays({
                     options: providers.map(provider => ({ value: provider, label: `${provider} (${previewVerification(provider)})` })),
                   }))}
                 />
+                <p className="mt-1.5 text-zinc-400">Simulated in Testing. Verification methods are shown for reference.</p>
               </div>
               <div>
                 <label className="text-zinc-400 block mb-1">
