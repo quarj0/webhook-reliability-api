@@ -69,6 +69,14 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if src.Provider == "sumsub" && src.activation != "" {
+		switch strings.ToUpper(strings.TrimSpace(r.Header.Get("X-Payload-Digest-Alg"))) {
+		case "HMAC_SHA256_HEX", "HMAC_SHA512_HEX":
+		default:
+			writeError(w, 401, "webhook signature rejected")
+			return
+		}
+	}
 	if !inboundSignature(src.Provider, src.Secret, enrichSourceHeaders(r), body, time.Now()) {
 		writeError(w, 401, "webhook signature rejected")
 		return
