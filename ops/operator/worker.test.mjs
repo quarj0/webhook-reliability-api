@@ -203,3 +203,23 @@ test("new desk forwards only authorized support and audit paths", async t => {
   assert.equal((await worker.fetch(reply("/internal/operator/commercial-settings/"), {})).status, 405);
   assert.equal(upstream.mock.callCount(), 2);
 });
+
+test("refund decisions only forward exact same-origin UUID paths", async t => {
+  const exact = "/internal/operator/billing/refunds/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.hookstride.com" + exact);
+    assert.equal(options.method, "POST");
+    assert.equal(options.headers["X-Hookstride-Operator-Assertion"], "test-assertion");
+    return Response.json({ executesRefund: false });
+  });
+  const req = (target, source = origin) => new Request(origin + target, {
+    method: "POST", body: "{}", headers: {
+      "Cf-Access-Jwt-Assertion": "test-assertion", Origin: source,
+      "Content-Type": "application/json",
+    },
+  });
+  assert.equal((await worker.fetch(req(exact), {})).status, 200);
+  assert.equal((await worker.fetch(req(exact, "https://invalid.example"), {})).status, 403);
+  assert.equal((await worker.fetch(req(exact + "execute/"), {})).status, 405);
+  assert.equal(upstream.mock.callCount(), 1);
+});

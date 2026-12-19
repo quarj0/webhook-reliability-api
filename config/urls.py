@@ -7,6 +7,7 @@ from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspa
 from apps.operator_dashboard import desk as operator_desk
 from apps.operator_dashboard.commercial import CommercialPolicyView
 from apps.operator_dashboard.communications import AnnouncementsView
+from apps.operator_dashboard.redesign_billing import OpsRefundReviewView
 from apps.operator_dashboard.redesign_operations import (
     OpsIncidentsView,
     OpsIncidentView,
@@ -39,6 +40,7 @@ urlpatterns = [
     ),
     path("internal/operator/workspaces/", OpsWorkspacesView.as_view()),
     path("internal/operator/billing/", OpsBillingView.as_view()),
+    path("internal/operator/billing/refunds/<uuid:refund_id>/", OpsRefundReviewView.as_view()),
     path("internal/operator/delivery/", OpsDeliveryView.as_view()),
     path("internal/operator/support/", OpsSupportView.as_view()),
     path("internal/operator/support/<uuid:ticket_id>/", OpsSupportThreadView.as_view()),

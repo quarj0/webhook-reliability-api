@@ -1155,3 +1155,107 @@ def test_redesigned_incident_and_maintenance_are_audited_private_actions(client,
     assert sum(item["action"] == "incident.created" for item in audit) == 1
     assert sum(item["action"] == "maintenance.completed" for item in audit) == 1
     assert all("private operator update" not in row["change_message"] for row in audit)
+
+
+@pytest.mark.django_db
+def test_ops_refund_review_is_scoped_idempotent_and_does_not_execute(
+    client, settings, access_assertion,
+):
+    from django.contrib.admin.models import LogEntry
+
+    staff = get_user_model().objects.create_user(username="refund-ops", email=EMAIL, is_staff=True)
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    account = Account.objects.create(slug="refund-workspace", name="Refund workspace")
+    project = Project.objects.create(account=account, slug="refund-project", name="Refund project")
+    subscription = ProjectSubscription.objects.create(
+        project=project, provider="direct", plan_code="flex", metadata={"flex_credits": 420},
+    )
+    charge = BillingRecord.objects.create(
+        subscription=subscription, provider="direct", external_id="fixture-charge",
+        amount_minor=1000, currency="GHS", status="succeeded", occurred_at=timezone.now(),
+    )
+    refund = BillingRefund.objects.create(
+        billing_record=charge, provider_refund_id="fixture-refund",
+        amount_minor=100, currency="GHS", status="needs-attention", requires_review=True,
+    )
+    root = "/internal/operator/billing/"
+    path = root + f"refunds/{refund.pk}/"
+    row = client.get(root, headers=headers).json()["refunds"][0]
+    body = {
+        "version": row["version"], "providerUpdatedAt": row["providerUpdatedAt"],
+        "status": "approved", "note": "Reviewed settlement evidence.",
+    }
+
+    def publish(data):
+        return client.post(path, data, headers=headers, content_type="application/json")
+
+    assert publish(body).status_code == 403
+    staff.is_superuser = True
+    staff.save(update_fields=["is_superuser"])
+    settings.HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS = {account.pk}
+    assert publish(body).status_code == 404
+    settings.HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS = frozenset()
+    assert publish({**body, "amount": 500}).status_code == 400
+    accepted = publish(body)
+    assert accepted.status_code == 200, accepted.content
+    assert accepted.json()["executesRefund"] is False
+    assert publish(body).json() == accepted.json()
+    assert publish({**body, "status": "dismissed"}).status_code == 409
+    assert LogEntry.objects.filter(change_message="ops:billing.refund.approved").count() == 1
+    refund.refresh_from_db()
+    subscription.refresh_from_db()
+    assert refund.status == "needs-attention"
+    assert not refund.entitlement_adjusted
+    assert refund.requires_review
+    assert subscription.metadata["flex_credits"] == 420
+    assert client.get(root, headers=headers).json()["refunds"][0]["status"] == "approved"
+    refund.status = "processed"
+    refund.save(update_fields=["status", "updated_at"])
+    assert publish(body).status_code == 409
+    assert client.get(root, headers=headers).json()["refunds"][0]["status"] == "flagged"
+
+
+@pytest.mark.django_db
+def test_ops_go_delivery_is_project_scoped_and_never_exposes_raw_failure(
+    client, settings, monkeypatch, access_assertion,
+):
+    from apps.events import go_history
+
+    get_user_model().objects.create_user(username="go-ops", email=EMAIL, is_staff=True)
+    account = Account.objects.create(slug="go-workspace", name="Go workspace")
+    project = Project.objects.create(account=account, slug="go-project", name="Go project")
+    other = Project.objects.create(account=account, slug="other-project", name="Another project")
+    target = Endpoint.objects.create(project=project, name="Receiver", url="https://private.test")
+    wrong = Endpoint.objects.create(project=other, name="Other", url="https://private-other.test")
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
+    records = {
+        "next": "opaque", "results": [{
+            "id": str(uuid.uuid4()), "endpoint": str(target.pk), "status": "failed",
+            "attempt_count": 2, "created_at": timezone.now().isoformat(),
+            "event_type": "order.paid",
+            "last_error": "timeout https://fixture-private-receiver.test",
+        }],
+    }
+
+    def read(request, scoped, size):
+        assert scoped.pk == project.pk
+        assert request.query_params["status"] == "failed"
+        assert len(request.query_params["from_date"]) == 10
+        assert size == 20
+        return records
+
+    monkeypatch.setattr(go_history, "event_page", read)
+    path = f"/internal/operator/delivery/?project={project.pk}"
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    assert client.get(path).status_code == 403
+    result = client.get(path, headers=headers)
+    assert result.status_code == 200, result.content
+    result = result.json()
+    assert result["coverage"] == {"go": True, "polling": False, "django_days": 0, "go_days": 7}
+    assert result["next_page"] == 2
+    row = result["failedDeliveries"][0]
+    assert row["destination"] == "Receiver"
+    assert row["failedAt"] is None and row["statusCode"] is None
+    assert "fixture-private" not in str(row)
+    records["results"][0]["endpoint"] = str(wrong.pk)
+    assert client.get(path, headers=headers).status_code == 503

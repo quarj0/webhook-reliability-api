@@ -48,3 +48,27 @@ class OpsMaintenance(models.Model):
     window_end = models.DateTimeField()
     message = models.CharField(max_length=2000)
     completed_at = models.DateTimeField(null=True)
+
+
+class OpsRefundReview(models.Model):
+    """A private review decision, never a monetary or entitlement action."""
+
+    class Decision(models.TextChoices):
+        APPROVED = "approved", "Approved for reconciliation"
+        REVIEWED = "reviewed", "Reviewed"
+        DISMISSED = "dismissed", "Dismissed from Ops review"
+
+    refund = models.ForeignKey(
+        "controlplane.BillingRefund", on_delete=models.CASCADE, related_name="ops_reviews",
+    )
+    version = models.PositiveIntegerField()
+    provider_updated_at = models.DateTimeField()
+    decision = models.CharField(max_length=12, choices=Decision.choices)
+    note = models.CharField(max_length=500)
+    actor_id = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["refund", "version"], name="ops_refund_review_version")
+        ]

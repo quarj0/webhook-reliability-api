@@ -1,20 +1,25 @@
 """Bounded Ops projections of existing records; never expose provider secrets."""
 
-from datetime import timedelta
+from datetime import UTC, timedelta
+from types import SimpleNamespace
+from uuid import UUID
 
 from django.conf import settings
 from django.db.models import F, OuterRef, Q, Subquery
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.response import Response
 
 from apps.billing.workspace_entitlements import workspace_entitlement
-from apps.controlplane.models import AccountMembership, BillingRefund, ProjectSubscription
+from apps.controlplane.models import AccountMembership, ProjectSubscription
 from apps.support.api import redact_stored_text
 from apps.support.diagnostics import classify_delivery_attempt
 from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 
+from . import go_diagnostics
 from .desk import StaffOpsView, page
+from .redesign_billing import flagged_refunds, review_projection, with_latest_review
 
 
 class OpsWorkspacesView(StaffOpsView):
@@ -95,16 +100,16 @@ class OpsBillingView(StaffOpsView):
         if excluded is None:
             return Response({"detail": "Billing report is unavailable."}, status=503)
         now = timezone.now()
-        refunds = BillingRefund.objects.filter(
-            requires_review=True,
-            currency="GHS",
-        ).exclude(billing_record__subscription__project__account_id__in=excluded)
         refunds = (
-            refunds.order_by("-updated_at", "-pk")
+            with_latest_review(flagged_refunds()).order_by("-updated_at", "-pk")
             .annotate(
                 workspace_name=F("billing_record__subscription__project__account__name"),
             )
-            .values("id", "amount_minor", "currency", "status", "updated_at", "workspace_name")
+            .values(
+                "id", "amount_minor", "currency", "status", "updated_at", "workspace_name",
+                "review_version", "review_provider_updated_at", "review_status",
+                "review_note", "review_updated_at",
+            )
         )
         rows, next_page = page(refunds, request)
         expiring = list(
@@ -131,9 +136,8 @@ class OpsBillingView(StaffOpsView):
                         "amount": row["amount_minor"],
                         "currency": row["currency"],
                         "reason": "Provider refund needs reconciliation.",
-                        "status": "flagged",
                         "providerStatus": row["status"],
-                        "updatedAt": row["updated_at"],
+                        **review_projection(row),
                     }
                     for row in rows
                 ],
@@ -155,6 +159,18 @@ class OpsBillingView(StaffOpsView):
 
 class OpsDeliveryView(StaffOpsView):
     def get(self, request):
+        project = None
+        if project_id := request.query_params.get("project"):
+            try:
+                project_id = UUID(project_id)
+            except ValueError:
+                raise serializers.ValidationError({"project": "Invalid project ID."}) from None
+            project = get_object_or_404(
+                Project.objects.select_related("account"),
+                pk=project_id, environment=Project.Environment.PRODUCTION,
+            )
+            if reader := go_diagnostics.reader_for(project):
+                return self._go(request, project, reader)
         latest = DeliveryAttempt.objects.filter(event_id=OuterRef("pk")).order_by("-attempt_number")
         events = Event.objects.filter(
             status=Event.Status.FAILED,
@@ -163,6 +179,8 @@ class OpsDeliveryView(StaffOpsView):
             endpoint__project__django_admission_epoch__isnull=True,
         )
         pilot = settings.GO_DASHBOARD_PROJECT_ID
+        if project:
+            events = events.filter(endpoint__project=project)
         if pilot:
             events = events.exclude(endpoint__project_id=pilot)
         events = (
@@ -211,3 +229,67 @@ class OpsDeliveryView(StaffOpsView):
                 "pollingStreams": [],
             }
         )
+
+
+    def _go(self, request, project, reader):
+        lower = (timezone.now().astimezone(UTC) - timedelta(days=6)).replace(
+            hour=0, minute=0, second=0, microsecond=0,
+        )
+        raw_page = request.query_params.get("page", "1")
+        if not raw_page.isascii() or not raw_page.isdecimal() or len(raw_page) > 4:
+            raise serializers.ValidationError({"page": "Invalid page."})
+        page_number = int(raw_page)
+        if not 1 <= page_number <= 1000:
+            raise serializers.ValidationError({"page": "Invalid page."})
+        upstream = SimpleNamespace(
+            query_params={
+                "status": "failed", "from_date": lower.date().isoformat(), "page": raw_page,
+            },
+            build_absolute_uri=lambda: "https://ops.hookstride.com/internal/operator/delivery/",
+        )
+        records = reader.event_page(upstream, project, 20)
+        if not isinstance(records, dict):
+            raise go_diagnostics.HistoryUnavailable
+        events = records.get("results")
+        if not isinstance(events, list) or len(events) > 20:
+            raise go_diagnostics.HistoryUnavailable
+        rows = []
+        endpoint_ids = []
+        for event in events:
+            data = go_diagnostics.event_summary(event)
+            if (
+                data["status"] != "failed" or data["created_at"] is None
+                or data["created_at"] < lower or data["attempt_count"] is None
+            ):
+                raise go_diagnostics.HistoryUnavailable
+            try:
+                endpoint_id = UUID(event["endpoint"])
+            except (KeyError, ValueError, AttributeError, TypeError):
+                raise go_diagnostics.HistoryUnavailable from None
+            endpoint_ids.append(endpoint_id)
+            rows.append((data, event, endpoint_id))
+        endpoints = Endpoint.objects.filter(project=project).in_bulk(endpoint_ids)
+        if len(endpoints) != len(set(endpoint_ids)):
+            raise go_diagnostics.HistoryUnavailable
+        return Response({
+            "failedDeliveries": [
+                {
+                    "eventId": data["id"],
+                    "ws": redact_stored_text(project.account.name),
+                    "slug": project.account.slug,
+                    "destination": redact_stored_text(endpoints[endpoint_id].name),
+                    "transport": endpoints[endpoint_id].transport,
+                    "eventType": redact_stored_text(event.get("event_type", "")),
+                    "statusCode": None,
+                    "attempts": data["attempt_count"],
+                    "lastError": classify_delivery_attempt(None, event.get("last_error")),
+                    "failedAt": None,
+                    "state": "failed",
+                }
+                for data, event, endpoint_id in rows
+            ],
+            "next_page": page_number + 1 if records.get("next") and page_number < 1000 else None,
+            "data_source": "go",
+            "coverage": {"go": True, "polling": False, "django_days": 0, "go_days": 7},
+            "pollingStreams": [],
+        })
