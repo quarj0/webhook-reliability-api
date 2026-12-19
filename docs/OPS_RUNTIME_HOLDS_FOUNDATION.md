@@ -82,3 +82,12 @@ bypass permit acquisition), and prove destination-level scope, fleet-wide
 suspension, and rollout/rollback. The current operator API still refuses Go
 hold actions. The guards are not a replacement for the existing epoch/login
 commissioning rules.
+
+For a disposable, pinned worker, `HOOKSTRIDE_GO_REQUIRE_OPS_HOLD_WORKER=1`
+makes startup fail unless the worker uses a final dispatch permit and both
+database guards are present and enabled. The worker keeps its existing
+login/epoch checks and requires no additional table access. The unset or
+`0` value preserves current deployments. This only verifies the starting
+process: it does not prove older workers have drained, does not auto-enable
+anything, and does not permit a rollback that removes guards while an
+active worker is relying on them.
