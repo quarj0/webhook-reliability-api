@@ -8,7 +8,7 @@ from django.db.models import Count, Q
 from rest_framework.exceptions import APIException
 
 from apps.events.delivery_plane import require_django_delivery
-from apps.webhooks.models import Account, Event, Project
+from apps.webhooks.models import Account, DjangoDeliveryHold, Event, Project
 
 
 class DjangoAdmissionFrozen(APIException):
@@ -102,6 +102,10 @@ def freeze_django_admission(*, workspace_id, project_id, epoch: UUID):
     )
     if project is None:
         raise AdmissionFreezeConflict("The project is not active in this workspace.")
+    if DjangoDeliveryHold.objects.filter(
+        Q(workspace_id=workspace_id) | Q(endpoint__project_id=project_id),
+    ).exists():
+        raise AdmissionFreezeConflict("Remove the Ops delivery hold before handing off authority.")
     if project.django_admission_epoch is not None:
         if project.django_admission_epoch != epoch:
             raise AdmissionFreezeConflict("The project already has an admission freeze.")
@@ -136,6 +140,10 @@ def _locked_workspace_scope(workspace_id, project_ids, epoch):
             account_id=workspace_id,
         ).order_by("pk").only("is_active", "django_admission_epoch")
     )
+    if DjangoDeliveryHold.objects.filter(
+        Q(workspace_id=workspace_id) | Q(endpoint__project__account_id=workspace_id),
+    ).exists():
+        raise AdmissionFreezeConflict("Remove the Ops delivery hold before handing off authority.")
     if {project.pk for project in projects if project.is_active} != scope:
         raise AdmissionFreezeConflict("Active project scope changed before the handoff.")
     for project in projects:

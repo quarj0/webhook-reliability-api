@@ -1488,3 +1488,80 @@ def test_ops_audit_search_filters_before_pagination_without_matching_hidden_suff
     assert client.get(path + "?q=hidden-suffix", headers=headers).json()["entries"] == []
     assert len(client.get(path + "?q=operator", headers=headers).json()["entries"]) == 2
     assert client.get(path + "?category=unknown", headers=headers).status_code == 400
+
+
+@pytest.mark.django_db
+def test_ops_runtime_holds_are_scoped_audited_and_do_not_mutate_backlog(
+    client, settings, access_assertion,
+):
+    from django.contrib.admin.models import LogEntry
+    from django.db import transaction
+
+    from apps.events.django_admission import AdmissionFreezeConflict, freeze_django_admission
+    from apps.webhooks.models import DjangoDeliveryHold
+
+    operator = get_user_model().objects.create_user(
+        username="hold-ops", email=EMAIL, is_staff=True,
+    )
+    account = Account.objects.create(slug="hold-ws", name="Held workspace")
+    other = Account.objects.create(slug="peer-ws", name="Peer workspace")
+    project = Project.objects.create(account=account, slug="held", name="Held project")
+    endpoint = Endpoint.objects.create(project=project, name="Held", url="https://fixture.test/")
+    event = Event.objects.create(endpoint=endpoint, event_type="example.event", payload={"a": 1})
+    workspace_path = "/internal/operator/workspaces/hold-ws/actions/"
+    destination_path = f"/internal/operator/delivery/destinations/{endpoint.pk}/pause/"
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    common = {"workspaceId": str(account.pk), "reason": "Verify receiver ownership."}
+    pause = {
+        **common, "requestId": str(uuid.uuid4()), "projectId": str(project.pk),
+        "action": "pause_destination",
+    }
+    suspend = {**common, "requestId": str(uuid.uuid4()), "action": "suspend_workspace"}
+
+    def post(path, body):
+        return client.post(path, body, headers=headers, content_type="application/json")
+
+    settings.HOOKSTRIDE_OPS_DJANGO_HOLDS_ENABLED = True
+    assert post(destination_path, pause).status_code == 403
+    operator.is_superuser = True
+    operator.save(update_fields=["is_superuser"])
+    settings.HOOKSTRIDE_OPS_DJANGO_HOLDS_ENABLED = False
+    assert post(destination_path, pause).status_code == 503
+    settings.HOOKSTRIDE_OPS_DJANGO_HOLDS_ENABLED = True
+    assert post(destination_path, {**pause, "workspaceId": str(other.pk)}).status_code == 404
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.pk)
+    assert post(destination_path, pause).status_code == 409
+    settings.GO_DASHBOARD_PROJECT_ID = ""
+    held = post(destination_path, pause)
+    assert held.status_code == 200, held.content
+    assert held.json()["inFlightMayComplete"] is True
+    assert post(destination_path, pause).json() == held.json()
+    assert DjangoDeliveryHold.objects.filter(endpoint=endpoint).count() == 1
+    if transaction.get_connection().vendor == "postgresql":
+        with pytest.raises(AdmissionFreezeConflict, match="Ops delivery hold"):
+            freeze_django_admission(
+                project_id=project.pk, workspace_id=account.pk, epoch=uuid.uuid4(),
+            )
+    suspended = post(workspace_path, suspend)
+    assert suspended.status_code == 200, suspended.content
+    account.refresh_from_db()
+    assert not account.is_active
+    assert post(workspace_path, {
+        **suspend, "requestId": str(uuid.uuid4()), "action": "restore_workspace",
+        "holdVersion": suspended.json()["holdVersion"],
+    }).status_code == 200
+    account.refresh_from_db()
+    assert account.is_active
+    assert DjangoDeliveryHold.objects.filter(endpoint=endpoint).exists()
+    resume = {
+        **pause, "requestId": str(uuid.uuid4()), "action": "resume_destination",
+        "holdVersion": held.json()["holdVersion"],
+    }
+    stale = post(destination_path, {**resume, "holdVersion": resume["holdVersion"] + 50})
+    assert stale.status_code == 409
+    assert post(destination_path, resume).status_code == 200
+    assert not DjangoDeliveryHold.objects.exists()
+    event.refresh_from_db()
+    endpoint.refresh_from_db()
+    assert event.status == Event.Status.PENDING and event.attempt_count == 0 and endpoint.is_active
+    assert LogEntry.objects.filter(change_message="ops:delivery.destination.paused").count() == 1

@@ -140,3 +140,23 @@ class OpsStatusPublication(models.Model):
                 fields=["kind", "record_id", "version"], name="ops_publication_revision_unique",
             )
         ]
+
+
+class OpsRuntimeHoldChange(models.Model):
+    """Versioned record of a Django-only, backlog-preserving runtime action."""
+
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    destination_id = models.UUIDField(null=True)
+    hold_version = models.PositiveBigIntegerField()
+    action = models.CharField(max_length=24)
+    reason = models.CharField(max_length=500)
+    actor_id = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "request_id"], name="ops_runtime_hold_workspace_request",
+            ),
+        ]

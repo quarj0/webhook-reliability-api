@@ -262,3 +262,22 @@ test("the provider report API is strictly read-only and the publication route is
   assert.equal((await worker.fetch(post(publish + "retry/"), {})).status, 405);
   assert.equal(upstream.mock.callCount(), 2);
 });
+
+test("destination hold forwarding is limited to the exact pause route", async t => {
+  const base = "/internal/operator/delivery/destinations/";
+  const exact = base + "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/pause/";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.hookstride.com" + exact);
+    assert.equal(options.method, "POST");
+    return Response.json({ runtime: "django", inFlightMayComplete: true });
+  });
+  const req = target => new Request(origin + target, {
+    method: "POST", body: "{}", headers: {
+      "Cf-Access-Jwt-Assertion": "test-assertion", Origin: origin,
+      "Content-Type": "application/json",
+    },
+  });
+  assert.equal((await worker.fetch(req(exact), {})).status, 200);
+  assert.equal((await worker.fetch(req(base + "not-an-id/pause/"), {})).status, 405);
+  assert.equal(upstream.mock.callCount(), 1);
+});

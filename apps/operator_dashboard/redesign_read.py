@@ -22,7 +22,15 @@ from apps.billing.workspace_entitlements import (
 from apps.controlplane.models import AccountMembership, ProjectSubscription
 from apps.support.api import redact_stored_text
 from apps.support.diagnostics import classify_delivery_attempt
-from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
+from apps.webhooks.models import (
+    Account,
+    DeliveryAttempt,
+    DjangoDeliveryHold,
+    Endpoint,
+    Event,
+    Project,
+    UsageMonthly,
+)
 from apps.webhooks.usage import current_period_start
 
 from . import go_diagnostics
@@ -44,6 +52,9 @@ class OpsWorkspacesView(StaffOpsView):
             provider=ProjectSubscription.Provider.DIRECT, plan_code="flex",
         )
         rows = Account.objects.annotate(
+            ops_hold_version=Subquery(
+                DjangoDeliveryHold.objects.filter(workspace_id=OuterRef("pk")).values("pk")[:1],
+            ),
             has_team=Exists(paid.filter(plan_code="team")),
             has_flex=Exists(paid.filter(plan_code="flex")) | Exists(paused_flex),
             has_project=Exists(Project.objects.filter(
@@ -84,6 +95,9 @@ class OpsWorkspacesView(StaffOpsView):
                     project__account=account,
                     project__environment=Project.Environment.PRODUCTION,
                 )
+                .annotate(ops_hold_version=Subquery(
+                    DjangoDeliveryHold.objects.filter(endpoint_id=OuterRef("pk")).values("pk")[:1],
+                ))
                 .only("id", "name", "transport", "is_active")
                 .order_by("pk")[:31]
             )
@@ -127,6 +141,7 @@ class OpsWorkspacesView(StaffOpsView):
                     "flexCreditScope": "unreserved" if credit_balance is not None else None,
                     "dest": "30+" if len(destinations) > 30 else str(len(destinations)),
                     "status": "active" if account.is_active else "suspended",
+                    "opsHoldVersion": account.ops_hold_version,
                     "projects": [redact_stored_text(project.name) for project in projects[:30]],
                     "projects_truncated": len(projects) > 30,
                     "destinations_truncated": len(destinations) > 30,
@@ -135,7 +150,11 @@ class OpsWorkspacesView(StaffOpsView):
                             "id": str(endpoint.pk),
                             "label": redact_stored_text(endpoint.name),
                             "transport": endpoint.transport,
-                            "status": "active" if endpoint.is_active else "paused",
+                            "status": (
+                                "active" if endpoint.is_active and endpoint.ops_hold_version is None
+                                else "paused"
+                            ),
+                            "opsHoldVersion": endpoint.ops_hold_version,
                         }
                         for endpoint in destinations[:30]
                     ],
@@ -236,7 +255,7 @@ class OpsBillingView(StaffOpsView):
 
 class OpsDeliveryView(StaffOpsView):
     def get(self, request):
-        view = choice(request, "view", {"queue"})
+        view = choice(request, "view", {"polling", "queue"})
         project = None
         if project_id := request.query_params.get("project"):
             try:
@@ -248,10 +267,17 @@ class OpsDeliveryView(StaffOpsView):
                 pk=project_id, environment=Project.Environment.PRODUCTION,
             )
             if reader := go_diagnostics.reader_for(project):
+                if view == "polling":
+                    return Response(go_diagnostics.polling_groups(
+                        reader, project, request.query_params.get("destination", ""),
+                        request.query_params.get("after", ""),
+                    ))
                 if view == "queue":
                     return Response(go_diagnostics.queue_snapshot(reader, project))
                 return self._go(request, project, reader)
         if view == "queue":
+            raise serializers.ValidationError({"project": "Choose a Go-authoritative project."})
+        if view == "polling":
             raise serializers.ValidationError({"project": "Choose a Go-authoritative project."})
         latest = DeliveryAttempt.objects.filter(event_id=OuterRef("pk")).order_by("-attempt_number")
         events = Event.objects.filter(

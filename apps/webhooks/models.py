@@ -468,3 +468,28 @@ class AcceptanceReceipt(models.Model):
                 name="wh_acceptance_receipt_scope",
             ),
         ]
+
+
+class DjangoDeliveryHold(models.Model):
+    """An additive dispatch fence; never use an inactive flag to hold backlog."""
+
+    workspace = models.OneToOneField(
+        Account, on_delete=models.CASCADE, null=True, blank=True,
+        related_name="django_delivery_hold",
+    )
+    endpoint = models.OneToOneField(
+        Endpoint, on_delete=models.CASCADE, null=True, blank=True,
+        related_name="django_delivery_hold",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(workspace__isnull=False, endpoint__isnull=True)
+                    | models.Q(workspace__isnull=True, endpoint__isnull=False)
+                ),
+                name="wh_django_hold_exact_scope",
+            ),
+        ]

@@ -21,6 +21,7 @@ type ingressStore interface {
 }
 
 type api struct {
+	opsPollingReader     opsPollingGroupReader
 	sources              map[string]inboundSource
 	managedSources       *managedInboundSources
 	publicManagedIngress bool
@@ -66,6 +67,11 @@ func (a api) routes() http.Handler {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
+	}
+	// Staff proxy only: do not register public v2 or /go aliases.
+	if a.opsPollingReader != nil && !a.publicManagedIngress {
+		mux.HandleFunc("GET /api/v1/ops/polling/destinations/{destination}/groups/{$}",
+			bounded(make(chan struct{}, 1), a.opsPollingGroups))
 	}
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
 	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {

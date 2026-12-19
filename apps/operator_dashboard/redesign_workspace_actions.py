@@ -76,6 +76,10 @@ class OpsWorkspaceActionView(StaffOpsView):
     def post(self, request, slug):
         _supervisor(request)
         requested = request.data.get("action") if isinstance(request.data, dict) else None
+        if requested in ("suspend_workspace", "restore_workspace"):
+            from .redesign_runtime_holds import change_workspace_hold
+
+            return change_workspace_hold(request, slug)
         if requested == "override_monthly_quota":
             return self._override_quota(request, slug)
         data = _input(WorkspaceAction, request)

@@ -20,6 +20,7 @@ from apps.operator_dashboard.redesign_operations import (
 )
 from apps.operator_dashboard.redesign_publication import OpsPublicStatusView
 from apps.operator_dashboard.redesign_read import OpsBillingView, OpsDeliveryView, OpsWorkspacesView
+from apps.operator_dashboard.redesign_runtime_holds import OpsDestinationHoldView
 from apps.operator_dashboard.redesign_support import (
     OpsSupportReplyView,
     OpsSupportThreadView,
@@ -63,6 +64,10 @@ urlpatterns = [
     ),
     path("internal/operator/billing/", OpsBillingView.as_view()),
     path("internal/operator/billing/refunds/<uuid:refund_id>/", OpsRefundReviewView.as_view()),
+    path(
+        "internal/operator/delivery/destinations/<uuid:destination_id>/pause/",
+        OpsDestinationHoldView.as_view(),
+    ),
     path("internal/operator/delivery/", OpsDeliveryView.as_view()),
     path("internal/operator/support/", OpsSupportView.as_view()),
     path("internal/operator/support/<uuid:ticket_id>/", OpsSupportThreadView.as_view()),

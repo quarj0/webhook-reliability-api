@@ -11,8 +11,8 @@ const DESK = new RegExp("^/api/(?:tickets(?:/" + UUID + ")?|customers(?:/" + UUI
 const SLUG = "[A-Za-z0-9_-]{1,80}";
 const TICKET_WRITE = new RegExp("^/api/tickets/" + UUID + "$");
 // Explicit allowlist for the new dashboard's same-origin API paths.
-const REDESIGN_DESK = new RegExp("^/internal/operator/(?:support(?:/" + UUID + "(?:/reply)?)?|audit|workspaces(?:/" + SLUG + "/actions)?|billing(?:/refunds/" + UUID + ")?|delivery|incidents(?:/" + UUID + "(?:/publish)?|/provider(?:/[1-9][0-9]{0,19})?)?|maintenance(?:/" + UUID + "(?:/publish)?)?)/$");
-const REDESIGN_WRITE = new RegExp("^/internal/operator/(?:support/" + UUID + "(?:/reply)?|workspaces/" + SLUG + "/actions|billing/refunds/" + UUID + "|incidents(?:/" + UUID + "(?:/publish)?)?|maintenance(?:/" + UUID + "(?:/publish)?)?)/$");
+const REDESIGN_DESK = new RegExp("^/internal/operator/(?:support(?:/" + UUID + "(?:/reply)?)?|audit|workspaces(?:/" + SLUG + "/actions)?|billing(?:/refunds/" + UUID + ")?|delivery(?:/destinations/" + UUID + "/pause)?|incidents(?:/" + UUID + "(?:/publish)?|/provider(?:/[1-9][0-9]{0,19})?)?|maintenance(?:/" + UUID + "(?:/publish)?)?)/$");
+const REDESIGN_WRITE = new RegExp("^/internal/operator/(?:support/" + UUID + "(?:/reply)?|workspaces/" + SLUG + "/actions|billing/refunds/" + UUID + "|delivery/destinations/" + UUID + "/pause|incidents(?:/" + UUID + "(?:/publish)?)?|maintenance(?:/" + UUID + "(?:/publish)?)?)/$");
 const REDESIGN_REPLY = new RegExp("^/internal/operator/support/" + UUID + "/reply/$");
 
 

@@ -6,8 +6,9 @@ from types import SimpleNamespace
 from uuid import UUID
 
 from django.utils.dateparse import parse_datetime
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, ValidationError
 
+from apps.support.api import redact_stored_text
 from apps.support.diagnostics import classify_delivery_attempt
 
 
@@ -140,4 +141,78 @@ def queue_snapshot(reader, project):
         "scope": "project",
         "as_of": as_of,
         "queue": {**result, "oldest_due_seconds": int(oldest) if oldest is not None else None},
+    }
+
+
+def _uuid(value):
+    return str(UUID(value))
+
+
+def polling_groups(reader, project, destination, after=""):
+    try:
+        destination = _uuid(destination)
+        after = _uuid(after) if after else ""
+    except (ValueError, TypeError, AttributeError):
+        raise ValidationError("Invalid polling destination or cursor.") from None
+    value = reader._read(
+        project, f"ops/polling/destinations/{destination}/groups/",
+        {"after": after} if after else None, event=True,
+    )
+    if (
+        not isinstance(value, dict) or type(value.get("contractVersion")) is not int
+        or value["contractVersion"] != 1 or value.get("project") != str(project.pk)
+        or value.get("destination") != destination
+    ):
+        raise HistoryUnavailable
+    as_of = timestamp(value.get("asOf"))
+    groups = value.get("groups")
+    if as_of is None or not isinstance(groups, list) or len(groups) > 20:
+        raise HistoryUnavailable
+    projected = []
+    previous = after
+    try:
+        for group in groups:
+            group_id = _uuid(group["id"])
+            floor = group["floor"]
+            name = group["group"]
+            health = group["health"]
+            backlog = integer(group["backlog"], 1000)
+            lower_bound = group["backlogLowerBound"]
+            oldest = integer(group["oldestSec"])
+            if (
+                group_id <= previous or not isinstance(name, str) or not 1 <= len(name) <= 120
+                or not isinstance(floor, str) or not floor.isascii() or not floor.isdecimal()
+                or not 0 < len(floor) <= 19 or not 0 < int(floor) < 2**63
+                or health not in (None, "Gap risk")
+                or (backlog is None and lower_bound != 1001)
+                or (backlog is not None and lower_bound is not None)
+                or (oldest is None) != (backlog == 0)
+            ):
+                raise HistoryUnavailable
+            projected.append({
+                "id": group_id,
+                "group": redact_stored_text(name),
+                "backlog": backlog,
+                "backlogLowerBound": lower_bound,
+                "oldestSec": oldest,
+                "floor": floor,
+                "health": health,
+            })
+            previous = group_id
+        cursor = value["next"]
+        if cursor is not None and (len(groups) != 20 or cursor != previous):
+            raise HistoryUnavailable
+    except (KeyError, TypeError, AttributeError, ValueError):
+        raise HistoryUnavailable from None
+    return {
+        "contractVersion": 1,
+        "scope": "destination",
+        "projectId": str(project.pk),
+        "destinationId": destination,
+        "data_source": "go",
+        "as_of": as_of,
+        "pollingStreams": [
+            {"ws": redact_stored_text(project.account.name), **group} for group in projected
+        ],
+        "next": cursor,
     }
