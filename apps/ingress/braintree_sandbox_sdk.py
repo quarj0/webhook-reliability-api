@@ -35,20 +35,30 @@ def _reject():
     return BraintreeSandboxRejected("Braintree sandbox callback could not be verified.")
 
 
-def verify_sandbox_notification(raw_body: bytes, credentials: SandboxCredentials):
-    """Authenticate with Braintree's SDK and return only safe normalized metadata."""
-    # Opt-in dependency: the application must not import or invoke it at startup.
+def sandbox_gateway(credentials: SandboxCredentials):
+    """Build an isolated, fixed-sandbox SDK gateway with bounded credentials."""
     import braintree
-    from braintree.exceptions.invalid_signature_error import InvalidSignatureError
 
-    if not isinstance(raw_body, bytes) or not 0 < len(raw_body) <= MAX_FORM_BYTES:
-        raise _reject()
     for value in (credentials.merchant_id, credentials.public_key, credentials.private_key):
         if not isinstance(value, str) or not value or len(value) > 255 or not value.isascii():
             raise _reject()
         if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
             raise _reject()
 
+    return braintree.BraintreeGateway(braintree.Configuration(
+        braintree.Environment.Sandbox,
+        merchant_id=credentials.merchant_id,
+        public_key=credentials.public_key,
+        private_key=credentials.private_key,
+    ))
+
+
+def verify_sandbox_notification(raw_body: bytes, credentials: SandboxCredentials):
+    """Authenticate with Braintree's SDK and return only safe normalized metadata."""
+    from braintree.exceptions.invalid_signature_error import InvalidSignatureError
+
+    if not isinstance(raw_body, bytes) or not 0 < len(raw_body) <= MAX_FORM_BYTES:
+        raise _reject()
     try:
         form = parse_qsl(
             raw_body.decode("ascii"), keep_blank_values=True, strict_parsing=True,
@@ -66,12 +76,7 @@ def verify_sandbox_notification(raw_body: bytes, credentials: SandboxCredentials
         xml = decoded.decode("utf-8")
         if not xml or "\x00" in xml or "<!DOCTYPE" in xml or "<!ENTITY" in xml:
             raise _reject()
-        config = braintree.Configuration(
-            braintree.Environment.Sandbox,
-            merchant_id=credentials.merchant_id, public_key=credentials.public_key,
-            private_key=credentials.private_key,
-        )
-        result = braintree.BraintreeGateway(config).webhook_notification.parse(signature, payload)
+        result = sandbox_gateway(credentials).webhook_notification.parse(signature, payload)
         if not isinstance(result.kind, str) or not _EVENT_KIND.fullmatch(result.kind):
             raise _reject()
         if not isinstance(result.timestamp, datetime):
