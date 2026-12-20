@@ -19,6 +19,23 @@ SCOPE_DESCRIPTIONS = {
     "usage:read": "Read project and usage information.",
 }
 
+# Presentation metadata only. Scope identifiers and authorization semantics are unchanged.
+SCOPE_LABELS = {
+    "events:write": ("Send webhook events", "Events & delivery"),
+    "events:read": ("Read events and delivery history", "Events & delivery"),
+    "events:replay": ("Replay failed or historical events", "Events & delivery"),
+    "destinations:read": ("View destinations", "Destinations"),
+    "destinations:write": ("Create and update destinations", "Destinations"),
+    "sources:read": ("View inbound sources", "Inbound sources"),
+    "sources:write": ("Create and update inbound sources", "Inbound sources"),
+    "routes:read": ("View routing rules", "Routing"),
+    "routes:write": ("Manage routing rules and bindings", "Routing"),
+    "metrics:read": ("View delivery and intake metrics", "Observability"),
+    "alerts:read": ("View alerts", "Alerts"),
+    "alerts:write": ("Manage alerts", "Alerts"),
+    "usage:read": ("View project and quota usage", "Project & quota"),
+}
+
 # No wildcard, write-to-read implication, implicit HEAD mutation or generic
 # path-prefix match. Sensitive secret rotation and registration-key issuance
 # require a separately reviewed permission design; they are not mapped.
@@ -87,10 +104,20 @@ def scope_catalog():
     return {
         "version": SCOPE_CATALOG_VERSION,
         "scoped_issuance_available": False,
+        "full_project_access": {
+            "label": "Full project access",
+            "description": (
+                "Standard project key access within the issuing project, subject to "
+                "existing endpoint authorization and plan limits. Does not grant "
+                "account, workspace, or operator administration."
+            ),
+        },
         "scopes": [
             {
                 "id": scope,
                 "description": description,
+                "title": SCOPE_LABELS[scope][0],
+                "group": SCOPE_LABELS[scope][1],
                 "django_route_mapped": scope in django_supported,
                 "available": False,
             }

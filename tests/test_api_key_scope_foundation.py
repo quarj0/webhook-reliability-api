@@ -32,7 +32,7 @@ class ScopePolicyTests(SimpleTestCase):
                 require_django_key_scope(["events:read"], route_name=route, method=method)
 
     def test_invalid_grants_fail_closed(self):
-        for scopes in ([], ["unknown"], ["events:read", "events:read"], "events:read"):
+        for scopes in ([], ["unknown"], ["*"], ["full_project_access"], ["events:read", "events:read"], "events:read"):
             with self.subTest(scopes=scopes), self.assertRaises(PermissionDenied):
                 require_django_key_scope(scopes, route_name="event-detail", method="GET")
         require_django_key_scope(None, route_name="unmapped", method="GET")
@@ -42,6 +42,11 @@ class ScopePolicyTests(SimpleTestCase):
         self.assertFalse(catalog["scoped_issuance_available"])
         self.assertTrue(catalog["scopes"])
         self.assertFalse(any(scope["available"] for scope in catalog["scopes"]))
+        self.assertEqual(catalog["full_project_access"]["label"], "Full project access")
+        self.assertEqual(len(catalog["scopes"]), 13)
+        self.assertEqual(len({scope["title"] for scope in catalog["scopes"]}), 13)
+        self.assertTrue(all(scope["group"] and scope["title"] for scope in catalog["scopes"]))
+        self.assertNotIn("*", {scope["id"] for scope in catalog["scopes"]})
 
 
 class ScopeContractTests(TestCase):
@@ -65,7 +70,7 @@ class ScopeContractTests(TestCase):
         response = self.client.get(self.root + "scopes/")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertFalse(response.data["scoped_issuance_available"])
-        for scopes in ([], ["invalid"], ["events:read"], None):
+        for scopes in ([], ["invalid"], ["*"], ["full_project_access"], ["events:read"], None):
             with self.subTest(scopes=scopes):
                 result = self.client.post(
                     self.root, {"name": "Restricted", "scopes": scopes}, format="json",
