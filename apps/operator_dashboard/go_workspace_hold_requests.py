@@ -16,8 +16,16 @@ from .models import OpsGoDestinationHoldRequest, OpsGoWorkspaceHoldRequest, OpsR
 def queue_go_workspace_hold(workspace, projects, data, actor, reason):
     from .redesign_runtime_holds import HoldConflict
 
+    previous = OpsGoWorkspaceHoldRequest.objects.filter(workspace=workspace).first()
     if data["action"] != "suspend_workspace":
-        raise HoldConflict("No cross-runtime workspace hold has been confirmed for restore.")
+        raise HoldConflict("Go workspace restore requires a separate reconciliation path.")
+    if previous and previous.coordinated_at is not None:
+        if (
+            previous.request_id != data["requestId"] or previous.actor_id != actor.pk
+            or previous.reason != reason
+        ):
+            raise HoldConflict("This workspace already has a coordinated suspension.")
+        return _workspace_hold_receipt(previous)
     now = timezone.now().astimezone(UTC)
     # No implicit mixed-runtime partial suspension. Validate all active
     # projects against the same pinned allocation and commissioning epoch.
@@ -49,7 +57,7 @@ def queue_go_workspace_hold(workspace, projects, data, actor, reason):
         raise HoldConflict("This request ID is already in use.")
 
     handoff = next(iter(handoffs))
-    intent = OpsGoWorkspaceHoldRequest.objects.filter(workspace=workspace).first()
+    intent = previous
     if intent is not None:
         if (
             intent.request_id != data["requestId"] or intent.reason != reason
@@ -66,14 +74,25 @@ def queue_go_workspace_hold(workspace, projects, data, actor, reason):
         )
         audit(actor, workspace, "workspace.suspension_requested")
 
+    return _workspace_hold_receipt(intent)
+
+
+def _workspace_hold_receipt(intent):
+    coordinated = intent.coordinated_at is not None
+    status = "fences_confirmed" if coordinated else (
+        "unconfirmed" if timezone.now() >= intent.created_at + REQUEST_LIFETIME else "pending"
+    )
     return Response({
         "id": str(intent.request_id),
-        "workspaceId": str(workspace.pk),
+        "workspaceId": str(intent.workspace_id),
         "action": "suspend_workspace",
-        "status": "unconfirmed" if now >= intent.created_at + REQUEST_LIFETIME else "pending",
-        "holdVersion": None,
+        "status": status,
+        "holdVersion": intent.go_hold_version,
+        "goFencedAt": intent.go_fenced_at,
+        "coordinatedAt": intent.coordinated_at,
+        # A pair of durable fences is not an attestation of every Go worker.
         "applied": False,
         "runtime": "cross_runtime",
         "inFlightMayComplete": True,
         "recordedAt": intent.created_at,
-    }, status=202)
+    }, status=200 if coordinated else 202)

@@ -199,3 +199,22 @@ receipt, and a second request cannot replace it. No Go call, Django hold,
 workspace activation change, or restore occurs. The flag stays off by
 default; a trusted coordinator must bridge both databases before the
 dashboard can report suspension or restore.
+
+### Disposable cross-runtime suspend coordinator
+
+`coordinate_ops_go_workspace_suspension` confirms the Go database fence,
+then records the Django dispatch hold and account suspension in one Django
+transaction. It checks the complete scope, enabled Django admission guards,
+and a drained legacy backlog before and after the Go transaction. The Go
+credential is private to the operator process. If Django cannot confirm
+after Go commits, keep the Go fence and retry the exact request; never
+issue a replacement request or assume that timing out removed the fence.
+An exact retry reports historical confirmation of both database fences,
+not an attestation that every Go worker stopped. Work whose permit had
+already committed may still finish.
+
+The coordinator requires `HOOKSTRIDE_OPS_GO_WORKSPACE_PUBLISHER_ENABLED=1`
+and a separate `HOOKSTRIDE_OPS_GO_WORKSPACE_PUBLISHER_DSN`. Keep both the
+command and the request flag off for all non-disposable runs. Coordinated
+restore, expiry/authority reconciliation and hosted worker attestation are
+not ready. This is not customer checkout or a credit adjustment.

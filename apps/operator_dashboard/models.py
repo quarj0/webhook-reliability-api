@@ -238,8 +238,25 @@ class OpsGoWorkspaceHoldRequest(models.Model):
     actor_id = models.PositiveBigIntegerField()
     reason = models.CharField(max_length=500)
     created_at = models.DateTimeField(auto_now_add=True)
+    go_fenced_at = models.DateTimeField(null=True)
+    go_hold_version = models.PositiveBigIntegerField(null=True)
+    delivery_epoch = models.PositiveBigIntegerField(null=True)
+    django_hold_id = models.PositiveBigIntegerField(null=True)
+    coordinated_at = models.DateTimeField(null=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["workspace"], name="ops_go_workspace_one_intent"),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(go_fenced_at__isnull=True, go_hold_version__isnull=True,
+                             delivery_epoch__isnull=True, django_hold_id__isnull=True,
+                             coordinated_at__isnull=True)
+                    | models.Q(go_fenced_at__isnull=False, go_hold_version__isnull=False,
+                               delivery_epoch__isnull=False, django_hold_id__isnull=False,
+                               coordinated_at__isnull=False, go_hold_version__gt=0,
+                               delivery_epoch__gt=0, django_hold_id__gt=0)
+                ),
+                name="ops_go_workspace_complete_receipt",
+            ),
         ]
