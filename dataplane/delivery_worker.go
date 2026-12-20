@@ -29,6 +29,7 @@ type deliveryWorker struct {
 	limitDestination bool
 	adaptiveDestination bool
 	commissioned bool
+	commissionedReplay bool
 	extendedRecovery bool
 	terminalNotices bool
 	observe       func(deliveryObservation)
@@ -129,6 +130,7 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	result.destinationPermit = w.limitDestination && allowed
 	result.adaptivePermit = w.adaptiveDestination && allowed
 	result.terminalNotice = w.terminalNotices
+	result.commissionedReplay = w.commissionedReplay
 	cancelRequest()
 	if err != nil {
 		slog.Error("delivery request preparation failed", "event_id", job.id)
