@@ -140,6 +140,9 @@ INSTALLED_APPS = [
     "apps.operator_dashboard",
 ]
 
+# A dedicated frontend attestation key; never reuse the cookie encryption key.
+HOOKSTRIDE_LOGIN_METADATA_SECRET = os.getenv("HOOKSTRIDE_LOGIN_METADATA_SECRET", "")
+
 # Exact trusted reverse-proxy peers and upstream proxy ranges only. Empty
 # means forwarded headers never select the client address. See the edge runbook.
 TRUSTED_PROXY_CIDRS = [
@@ -332,9 +335,18 @@ REST_FRAMEWORK = {
         ),
         "mfa_rotation": "5/hour",
         "account_erasure": "20/hour",
+        "account_email_change": "10/hour",
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
+
+_legacy_ingress_provider_choices = [
+    ("custom", "Custom HMAC SHA-256"),
+    ("paystack", "Paystack HMAC SHA-512"),
+    ("github", "GitHub HMAC SHA-256"),
+    ("stripe", "Stripe signed timestamp"),
+    ("shopify", "Shopify HMAC SHA-256"),
+]
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "Hookstride API",
@@ -346,12 +358,11 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         # Explicit enum names avoid collisions between unrelated "provider" fields.
         # Keep these labels aligned with the corresponding model TextChoices.
-        "IncomingSourceProviderEnum": [
-            ("custom", "Custom HMAC SHA-256"),
-            ("paystack", "Paystack HMAC SHA-512"),
-            ("github", "GitHub HMAC SHA-256"),
-            ("stripe", "Stripe signed timestamp"),
-            ("shopify", "Shopify HMAC SHA-256"),
+        "IncomingSourceProviderEnum": _legacy_ingress_provider_choices,
+        "ManagedIncomingSourceProviderEnum": [
+            *_legacy_ingress_provider_choices,
+            ("checkout", "Checkout.com"),
+            ("sumsub", "Sumsub"),
         ],
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
@@ -491,16 +502,6 @@ PAYSTACK_RENEWAL_ENCRYPTION_KEY = os.getenv("PAYSTACK_RENEWAL_ENCRYPTION_KEY", "
 HOOKSTRIDE_RENEWAL_SANDBOX = os.getenv("HOOKSTRIDE_RENEWAL_SANDBOX", "0") == "1"
 
 
-RAPIDAPI_ENABLED = env_optional_bool("RAPIDAPI_ENABLED", False)
-RAPIDAPI_PROXY_SECRET = os.getenv("RAPIDAPI_PROXY_SECRET", "")
-RAPIDAPI_PLAN_EVENT_QUOTAS = {
-    "BASIC": env_optional_int("RAPIDAPI_BASIC_EVENT_QUOTA", 1000),
-    "PRO": env_optional_int("RAPIDAPI_PRO_EVENT_QUOTA", 10000),
-    "ULTRA": env_optional_int("RAPIDAPI_ULTRA_EVENT_QUOTA", 100000),
-    "MEGA": env_optional_int("RAPIDAPI_MEGA_EVENT_QUOTA", 1000000),
-    "CUSTOM": env_optional_int("RAPIDAPI_CUSTOM_EVENT_QUOTA", None),
-}
-
 if WEBHOOK_MAX_ATTEMPTS < 1:
     raise ImproperlyConfigured("WEBHOOK_MAX_ATTEMPTS must be at least 1.")
 if WEBHOOK_REQUEST_TIMEOUT_SECONDS <= 0:
@@ -528,10 +529,6 @@ if CELERY_WORKER_PREFETCH_MULTIPLIER < 1:
     raise ImproperlyConfigured("CELERY_WORKER_PREFETCH_MULTIPLIER must be at least 1.")
 if CONTROL_TOKEN_TTL_HOURS < 1:
     raise ImproperlyConfigured("CONTROL_TOKEN_TTL_HOURS must be at least 1.")
-if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
-    raise ImproperlyConfigured(
-        "RAPIDAPI_PROXY_SECRET must be at least 32 characters when RapidAPI ingress is enabled."
-    )
 if CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS < 0:
     raise ImproperlyConfigured(
         "CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS cannot be negative."
@@ -629,6 +626,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.controlplane.tasks.expire_direct_billing_periods",
         "schedule": 24 * 60 * 60,
     },
+    "prune-login-metadata": {
+        "task": "apps.security.tasks.prune_login_metadata",
+        "schedule": 900.0,
+    },
     "prune-support-conversations": {
         "task": "apps.support.tasks.prune_support_conversations",
         "schedule": 86400.0,
@@ -713,6 +714,16 @@ if WEBHOOK_INGRESS_ENABLED and WEBHOOK_LOCAL_FORWARDING_ENABLED:
     CELERY_BEAT_SCHEDULE["prune-local-forwarding-sessions"] = {
         "task": "apps.ingress.tasks.prune_local_forwarding_sessions",
         "schedule": 60.0,
+    }
+
+# Refresh existing production fleet ownership using the existing scheduler.
+# No feature switch: the commissioned production role is the runtime binding.
+CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.controlplane.go_fleet_tasks")
+if env_optional_text("HOOKSTRIDE_GO_FLEET_WORKER_LOGIN", "") == "hookstride_prod_go_worker":
+    CELERY_BEAT_SCHEDULE["refresh-production-go-fleet"] = {
+        "task": "apps.controlplane.go_fleet_tasks.refresh_production_go_fleet",
+        "schedule": 60.0,
+        "options": {"expires": 55},
     }
 
 # Account erasure is enabled only after the separate erasure journal and

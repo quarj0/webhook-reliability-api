@@ -116,9 +116,10 @@ func (s postgresStore) authorizeMetrics(ctx context.Context, digest [32]byte) (s
 	var project string
 	err := s.db.QueryRow(ctx, `
 		SELECT p.id::text
-		FROM hookstride_data.history_keys k
+		FROM hookstride_data.scoped_history_keys k
 		JOIN hookstride_data.projects p ON p.id = k.project_id
 		WHERE k.digest=$1 AND p.active AND k.revoked_at IS NULL
+		  AND hookstride_data.key_scope_allowed(k.scopes, 'metrics:read')
 		  AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
 		  AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())`,
 		digest[:],
@@ -130,6 +131,19 @@ func (s postgresStore) authorizeMetrics(ctx context.Context, digest [32]byte) (s
 }
 
 func (s postgresStore) projectDeliveryMetrics(ctx context.Context, project string, days int) (deliveryMetricsSnapshot, error) {
+	return s.readDeliveryMetrics(ctx, days, deliveryMetricsQuery, project, days)
+}
+
+// The restricted runtime must pass the credential into the aggregate query
+// itself; it never loads a caller-selected project through the owner query.
+func (s postgresStore) deliveryMetrics(ctx context.Context, digest [32]byte, days int) (deliveryMetricsSnapshot, error) {
+	if days != 1 && days != 7 && days != 30 {
+		return deliveryMetricsSnapshot{}, errors.New("invalid metrics window")
+	}
+	return s.readDeliveryMetrics(ctx, days, `SELECT * FROM hookstride_data.api_delivery_metrics($1,$2)`, digest[:], days)
+}
+
+func (s postgresStore) readDeliveryMetrics(ctx context.Context, days int, query string, args ...any) (deliveryMetricsSnapshot, error) {
 	snapshot := deliveryMetricsSnapshot{
 		Window: deliveryMetricsWindow{Days: days, Timezone: "UTC"},
 	}
@@ -139,7 +153,7 @@ func (s postgresStore) projectDeliveryMetrics(ctx context.Context, project strin
 	var oldestPending, oldestDue, oldestExpired *time.Time
 
 	// One read-only statement gives queue and cohort counts the same MVCC snapshot.
-	err := s.db.QueryRow(ctx, deliveryMetricsQuery, project, days).Scan(
+	err := s.db.QueryRow(ctx, query, args...).Scan(
 		&snapshot.Project, &snapshot.Window.Start, &snapshot.Window.End,
 		&events.Total, &events.Delivered, &events.Failed, &events.Pending, &events.RecoveredAfterRetry,
 		&attempts.Total, &attempts.Succeeded, &attempts.WithReceiverResponse, &attempts.WithDueWait,
@@ -147,6 +161,9 @@ func (s postgresStore) projectDeliveryMetrics(ctx context.Context, project strin
 		&queue.Pending, &queue.DuePending, &queue.Delivering, &queue.ExpiredLeases,
 		&oldestPending, &oldestDue, &oldestExpired, &snapshot.Trend.Buckets,
 	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return deliveryMetricsSnapshot{}, errAuthorization
+	}
 	if err != nil {
 		return deliveryMetricsSnapshot{}, err
 	}

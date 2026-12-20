@@ -17,6 +17,13 @@ ARTIFACT_STEP = "Upload exact tested production candidate digest"
 R2_STEP = "Publish exact tested production candidate receipt to R2"
 REQUIRED_STEPS = {BUILD_STEP, ARTIFACT_STEP}
 RECEIPT_HASH_MARKER = b"Hookstride production R2 receipt SHA256: "
+GO_BUILD_STEP = "Build and rehearse exact production Go images"
+GO_R2_STEP = "Publish exact tested production Go image receipt to R2"
+GO_HASH_MARKER = b"Hookstride production Go R2 receipt SHA256: "
+GO_IMAGES = {
+    "go": r"ghcr\.io/quarj0/hookstride-production-go@sha256:[0-9a-f]{64}",
+    "go_egress": r"ghcr\.io/quarj0/hookstride-production-go-egress@sha256:[0-9a-f]{64}",
+}
 MAX_ARCHIVE_BYTES = 16384
 MAX_RECEIPT_BYTES = 2048
 
@@ -144,6 +151,10 @@ def select_receipt_transport(*, main_revision, run, jobs):
 
 def r2_job_id(*, main_revision, run, jobs):
     job = _validate_run(main_revision, run, jobs, {BUILD_STEP, R2_STEP})
+    return _exact_r2_job_id(job, run)
+
+
+def _exact_r2_job_id(job, run):
     job_id = job.get("id")
     if (
         type(job_id) is not int or job_id < 1
@@ -167,15 +178,57 @@ def r2_job_id(*, main_revision, run, jobs):
 def admit_r2_candidate(*, main_revision, run, jobs, data, log):
     """Require bounded R2 bytes and a checksum from the trusted exact job."""
     r2_job_id(main_revision=main_revision, run=run, jobs=jobs)
+    receipt = _verified_r2_payload(data, log, RECEIPT_HASH_MARKER)
+    return _validate_receipt(receipt, main_revision, run)
+
+
+def _verified_r2_payload(data, log, marker):
     if not isinstance(data, bytes) or not 1 <= len(data) <= MAX_RECEIPT_BYTES:
         raise ValueError("Empty or oversized R2 receipt.")
     if not isinstance(log, bytes) or not 1 <= len(log) <= 16 * 1024 * 1024:
         raise ValueError("Empty or oversized Docker job log.")
     prefix = rb"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z )?"
     hashes = re.findall(
-        rb"(?m)^" + prefix + RECEIPT_HASH_MARKER + rb"([0-9a-f]{64})\r?$", log,
+        rb"(?m)^" + prefix + marker + rb"([0-9a-f]{64})\r?$", log,
     )
     if hashes != [hashlib.sha256(data).hexdigest().encode("ascii")]:
         raise ValueError("R2 receipt does not match GitHub's Docker job checksum.")
-    receipt = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
-    return _validate_receipt(receipt, main_revision, run)
+    return json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
+
+
+def validate_go_receipt(receipt, main_revision, run):
+    if not _matches(
+        receipt,
+        schema_version=1,
+        kind="go-runtime-image-set",
+        repository=REPOSITORY,
+        branch="main",
+        revision=main_revision,
+        run_id=run["id"],
+        run_attempt=run["run_attempt"],
+    ):
+        raise ValueError("Go receipt does not match the authorized main CI attempt.")
+    if set(receipt) != {
+        "schema_version", "kind", "repository", "branch", "revision",
+        "run_id", "run_attempt", "images",
+    }:
+        raise ValueError("Unexpected Go receipt fields.")
+    images = receipt.get("images")
+    if not isinstance(images, dict) or set(images) != set(GO_IMAGES):
+        raise ValueError("Incomplete or unexpected Go image set.")
+    for role, pattern in GO_IMAGES.items():
+        if not isinstance(images[role], str) or not re.fullmatch(pattern, images[role]):
+            raise ValueError("Go receipt contains an unapproved image reference.")
+    return dict(images)
+
+
+def go_r2_job_id(*, main_revision, run, jobs):
+    job = _validate_run(main_revision, run, jobs, {BUILD_STEP, GO_BUILD_STEP, GO_R2_STEP})
+    return _exact_r2_job_id(job, run)
+
+
+def admit_go_r2_candidate(*, main_revision, run, jobs, data, log):
+    """Verify separate Go image evidence; never treat it as rollout approval."""
+    go_r2_job_id(main_revision=main_revision, run=run, jobs=jobs)
+    receipt = _verified_r2_payload(data, log, GO_HASH_MARKER)
+    return validate_go_receipt(receipt, main_revision, run)

@@ -152,11 +152,57 @@ def _active_scope(workspace_id):
     ).order_by("pk").values_list("pk", flat=True)[:201])
 
 
+def _require_owned_workspace_scope(cursor, workspace_id, scope, epoch, worker_login,
+                                   publisher_login):
+    """Require complete, exact target scope before any recurring grant/config write.
+
+    A project UUID or a live worker login alone does not establish ownership.
+    Include active bindings omitted from the supplied Django scope, and reject
+    missing, foreign, or stale bindings before spending or publishing credits.
+    Caller holds the workspace target lock.
+    """
+    cursor.execute(
+        """SELECT p.id, b.workspace_id, p.delivery_authority_handoff_epoch,
+                  p.delivery_authority_epoch,
+                  p.delivery_authority_login = to_regrole(%s)::oid,
+                  p.delivery_publisher_login = to_regrole(%s)::oid,
+                  EXISTS (
+                      SELECT FROM hookstride_data.workspace_intake_grants g
+                      JOIN hookstride_data.workspace_intake_grant_projects gp
+                        ON gp.allocation_id = g.allocation_id
+                      WHERE g.allocation_id = p.delivery_authority_allocation_id
+                        AND g.allocation_epoch = p.delivery_authority_grant_epoch
+                        AND g.workspace_id = b.workspace_id AND gp.project_id = p.id
+                  )
+           FROM hookstride_data.projects p
+           JOIN hookstride_data.workspace_intake_projects b ON b.project_id = p.id
+           WHERE p.active AND (p.id = ANY(%s) OR b.workspace_id = %s)
+           ORDER BY p.id FOR UPDATE OF p, b""",
+        (worker_login, publisher_login, scope, workspace_id),
+    )
+    rows = cursor.fetchall()
+    if (
+        {row[0] for row in rows} != set(scope)
+        or len(rows) != len(scope)
+        or any(row[1:] != (workspace_id, epoch, 1, True, True, True) for row in rows)
+    ):
+        raise GoEscrowConflict("Go workspace scope or delivery publisher authority changed.")
+
+
+def _require_frozen_django_scope(workspace_id, scope, epoch):
+    projects = _locked_workspace_scope(workspace_id, scope, epoch)
+    if any(project.django_admission_epoch != epoch for project in projects):
+        raise GoEscrowConflict("Django admission is not fenced for this handoff.")
+
+
 def commission_workspace(
     target, *, workspace_id, expected_target_id, worker_login, legacy_login, publisher_login,
-    delivery_key, inbound_key,
+    delivery_key, inbound_key, refresh_only=False,
 ):
     """Retry the existing prepare, freeze, drain, receipt and activation steps.
+
+    A refresh-only caller can renew already transferred workspaces, but never
+    reserve initial authority, freeze Django admission or transfer a new one.
 
     This is an explicit operator path. The target must already have the
     reviewed authority SQL and distinct, attested restricted roles installed.
@@ -176,16 +222,26 @@ def commission_workspace(
         _lock_target_workspace(cursor, workspace_id)
         _require_guards(cursor, worker_login)
         cursor.execute(
-            """SELECT id, active, delivery_authority_handoff_epoch
-               FROM hookstride_data.projects WHERE id = ANY(%s) ORDER BY id FOR UPDATE""",
-            (scope,),
+            """SELECT p.id, p.active, p.delivery_authority_handoff_epoch
+               FROM hookstride_data.projects p
+               LEFT JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
+               WHERE p.id = ANY(%s) OR (b.workspace_id=%s AND p.active)
+               ORDER BY p.id FOR UPDATE OF p""",
+            (scope, workspace_id),
         )
         rows = cursor.fetchall()
-    owned = [row for row in rows if row[1]]
+        owned = [row for row in rows if row[1]]
+        if owned:
+            if (len(owned) != len(scope) or len({row[2] for row in owned}) != 1
+                    or not owned[0][2]):
+                raise GoEscrowConflict("Existing Go ownership requires explicit reconciliation.")
+            epoch = owned[0][2]
+            _require_owned_workspace_scope(
+                cursor, workspace_id, scope, epoch, worker_login, publisher_login,
+            )
+            with transaction.atomic(durable=True):
+                _require_frozen_django_scope(workspace_id, scope, epoch)
     if owned:
-        if len(owned) != len(scope) or len({row[2] for row in owned}) != 1 or not owned[0][2]:
-            raise GoEscrowConflict("Existing Go ownership requires explicit reconciliation.")
-        epoch = owned[0][2]
         now = timezone.now().astimezone(UTC)
         allocation = WorkspaceGoAllocation.objects.filter(
             workspace_id=workspace_id, month=now.date().replace(day=1),
@@ -202,6 +258,12 @@ def commission_workspace(
         _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                  delivery_key, inbound_key, initial=False)
         return "refreshed"
+
+    if refresh_only:
+        # This must be decided before any allocation, authority preparation
+        # or admission fence. The active Go rows above are required evidence
+        # for the refresh path, not merely the Django project registry.
+        return "uncommissioned"
 
     # Validate configurations before reserving balances or freezing a workspace.
     with transaction.atomic(durable=True):
@@ -260,10 +322,12 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
         _require_guards(cursor, worker_login)
+        if not initial:
+            _require_owned_workspace_scope(
+                cursor, workspace_id, scope, epoch, worker_login, publisher_login,
+            )
         with transaction.atomic(durable=True):
-            projects = _locked_workspace_scope(workspace_id, scope, epoch)
-            if any(project.django_admission_epoch != epoch for project in projects):
-                raise GoEscrowConflict("Django admission is not fenced for this handoff.")
+            _require_frozen_django_scope(workspace_id, scope, epoch)
             if initial and not _workspace_drain_counts(workspace_id).drained:
                 raise GoEscrowConflict("Django delivery is not drained.")
             allocation = _read_allocation(workspace_id, allocation.pk)
@@ -325,10 +389,13 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                     sync_history_key(cursor, project_id, history_key_digest(token, project_id))
                 else:
                     sync_history_key(cursor, project_id, None)
-                sync_api_keys(cursor, project_id, config.keys)
+                sync_api_keys(cursor, project_id, config.keys, key_scopes=config.key_scopes)
                 sync_destinations(cursor, project_id, config.destinations)
                 sync_destination_delivery(
                     cursor, project_id, config.delivery, config.delivery_replay_policies,
                 )
-                if not sync_inbound_sources(cursor, project_id, config.inbound):
+                if not sync_inbound_sources(
+                    cursor, project_id, config.inbound, proof_key=inbound_key,
+                ):
                     raise GoEscrowConflict("An inbound source belongs to another project.")
+

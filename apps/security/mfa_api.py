@@ -63,8 +63,8 @@ def challenge_payload(user):
     }
 
 
-def _issue_deferred_session(user):
-    token, raw = _issue_control_token(user, dashboard_without_mfa=True)
+def _issue_deferred_session(user, *, request=None):
+    token, raw = _issue_control_token(user, dashboard_without_mfa=True, request=request)
     return _auth_payload(user, token, raw)
 
 
@@ -153,7 +153,7 @@ class MFACompleteView(APIView):
                 user=user, is_active=True, mfa_verified_at__isnull=True,
             ).update(is_active=False, revoked_at=timezone.now())
         # The second factor has been verified; issue a privileged, MFA-bound token.
-        token, raw = _issue_control_token(user, mfa_verified=True)
+        token, raw = _issue_control_token(user, mfa_verified=True, request=request)
         cache.delete(key)
         cache.delete(attempts_key)
         response = _auth_payload(user, token, raw)
@@ -181,7 +181,7 @@ class MFAEnrollmentDeferView(APIView):
         ):
             raise ValidationError("Authenticator setup cannot be skipped for this account.")
         _store_preference(user)
-        response = _issue_deferred_session(user)
+        response = _issue_deferred_session(user, request=request)
         cache.delete_many([key, attempts_key, key + ":enrollments"])
         return Response(response)
 
@@ -223,4 +223,4 @@ class MFASettingsDisableView(ControlPlaneAuthenticatedView):
         ControlToken.objects.filter(user=user, is_active=True).update(
             is_active=False, revoked_at=timezone.now(),
         )
-        return Response(_issue_deferred_session(user))
+        return Response(_issue_deferred_session(user, request=request))

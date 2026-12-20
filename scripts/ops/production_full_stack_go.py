@@ -1,0 +1,437 @@
+"""Go ingress and delivery worker lifecycle for the shared, journaled production rollout.
+
+The installed controller must supply the existing route observation callback
+and hold the same writer lease around mutations. This component does not
+commission a fleet, change database authority, or authorize public routing.
+"""
+import copy
+import re
+import subprocess
+import time
+
+from production_candidate_admission import GO_IMAGES
+from production_full_stack_docker import ingress_name, verify_ingress_peer, verify_peer
+from production_full_stack_drain import GO_PROJECT, require_stopped_peer
+from production_full_stack_transaction import INGRESS_ROLES
+
+DB_BRIDGE = GO_PROJECT + "_go-db"
+EGRESS_BRIDGE = GO_PROJECT + "_go-egress"
+COMMANDS = {"go-api": ["serve-production-ingress"], "go-destination-probe": ["serve-probes"]}
+CHECKS = {"go-api": "check-health", "go-destination-probe": "check-probe-health"}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def private_bridge(engine, name):
+    network = engine.network(name)
+    require(network["Name"] == name and network["Driver"] == "bridge"
+            and network["Internal"] is True and network.get("EnableIPv6") is False,
+            "Go ingress requires an isolated IPv4 bridge")
+    return network
+
+
+def ingress_profile(engine, role, obj, revision):
+    """Check live or staged ingress without dumping environment or secrets."""
+    require(role in COMMANDS and re.fullmatch(r"[a-f0-9]{40}", revision),
+            "Unexpected Go ingress role or revision")
+    labels = obj["Config"]["Labels"]
+    config = obj["Config"]
+    hc = obj["HostConfig"]
+    require(re.fullmatch(r"[a-f0-9]{64}", obj["Id"])
+            and obj["Name"] == "/" + ingress_name(role, revision)
+            and labels.get("org.opencontainers.image.revision") == revision
+            and labels.get("com.docker.compose.project") == GO_PROJECT
+            and labels.get("com.docker.compose.service") == role
+            and labels.get("traefik.enable", "false") == "false"
+            and config["Cmd"] == COMMANDS[role]
+            and config["Entrypoint"] == ["/hookstride-data-plane"]
+            and config["User"] == "65532:65532"
+            and hc["Privileged"] is False and hc["ReadonlyRootfs"] is True
+            and hc.get("PortBindings") in (None, {})
+            and not hc.get("CapAdd") and "ALL" in (hc.get("CapDrop") or [])
+            and any(value in ("no-new-privileges", "no-new-privileges:true")
+                    for value in (hc.get("SecurityOpt") or []))
+            and not hc.get("PidMode") and hc.get("IpcMode") != "host"
+            and not hc.get("Links") and not hc.get("VolumesFrom"),
+            "Go ingress security profile changed")
+    endpoints = obj["NetworkSettings"]["Networks"]
+    edge = DB_BRIDGE if role == "go-api" else EGRESS_BRIDGE
+    remaining = set(endpoints) - {edge}
+    require(edge in endpoints and len(remaining) == 1
+            and hc["NetworkMode"] in endpoints, "Unexpected Go ingress network")
+    shared = remaining.pop()
+    require(shared not in (DB_BRIDGE, EGRESS_BRIDGE),
+            "Private ingress bridge overlaps delivery or database network")
+    for name, endpoint in endpoints.items():
+        private_bridge(engine, name)
+        require(not endpoint.get("IPAMConfig") and not endpoint.get("Links")
+                and not endpoint.get("DriverOpts")
+                and set(endpoint.get("Aliases") or []) == {ingress_name(role, revision)},
+                "Go ingress must use dynamic, generation-specific network aliases")
+    if role == "go-destination-probe":
+        values = {}
+        for entry in config["Env"]:
+            key, sep, value = entry.partition("=")
+            require(sep and key not in values, "Invalid Go probe environment")
+            values[key] = value
+        require(values.get("HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY")
+                == "http://hookstride-production-go-egress:3128",
+                "Go destination probe filtering proxy changed")
+    if role == "go-api":
+        mounts = obj["Mounts"]
+        require(len(mounts) == 1 and mounts[0]["Type"] == "bind"
+                and mounts[0]["Destination"] == "/run/hookstride-db/ca.crt"
+                and mounts[0]["RW"] is False, "Go ingress database CA mount changed")
+    else:
+        require(not obj["Mounts"], "Destination probe must not mount host data")
+    return shared
+
+
+class GoIngressLifecycle:
+    """Exact-ID lifecycle and private readiness checks for generation pairs."""
+
+    def __init__(self, engine, docker, observe):
+        require(engine.project == GO_PROJECT, "Go ingress requires the production Go project")
+        self.engine, self.docker, self.observe = engine, docker, observe
+
+    def _pair(self, plan, role):
+        require(role in INGRESS_ROLES, "Unknown ingress role")
+        revision = plan["revision"]
+        digest = plan["images"]["go"]
+        require(re.fullmatch(GO_IMAGES["go"], digest), "Invalid Go image receipt")
+        image = self.engine.image(digest)
+        require(digest in image["RepoDigests"]
+                and image["Config"]["Labels"]["org.opencontainers.image.revision"] == revision,
+                "Go image identity differs from verified receipt")
+        old, new = (self.engine.inspect(plan[side][role]) for side in ("old", "new"))
+        require(old["Id"] == plan["old"][role] and new["Id"] == plan["new"][role],
+                "Ingress container identity changed")
+        shared = ingress_profile(self.engine, role, old, plan["old_revision"])
+        require(ingress_profile(self.engine, role, new, revision) == shared,
+                "Candidate ingress bridge changed")
+        verify_ingress_peer(old, new, image["Id"], revision, role)
+        require(
+            all(item["Id"] in {old["Id"], new["Id"]} for item in self.engine.containers(role)),
+            "Unexpected third ingress generation",
+        )
+        return old, new, image["Id"], shared
+
+    def _healthy(self, obj, role):
+        if not obj["State"]["Running"] or obj["State"].get("Restarting"):
+            return False
+        identity = obj["Id"]
+        if not self.engine.term_ready(identity):
+            return False
+        self.docker(["exec", identity, "/hookstride-data-plane", "check-worker-network"], 10)
+        self.docker(["exec", identity, "/hookstride-data-plane", CHECKS[role]], 10)
+        return True
+
+    def _verify(self, plan, side):
+        bridges = set()
+        for role in INGRESS_ROLES:
+            old, new, _, shared = self._pair(plan, role)
+            bridges.add(shared)
+            obj = old if side == "old" else new
+            if not self._healthy(obj, role):
+                return False
+        return len(bridges) == 1
+
+    def verify_previous_ingress(self, plan):
+        return self._verify(plan, "old")
+
+    def verify_candidate_ingress(self, plan):
+        return self._verify(plan, "new")
+
+    def start_candidate_ingress(self, plan):
+        require(self.verify_previous_ingress(plan) is True, "Serving ingress not ready")
+        for role in INGRESS_ROLES:
+            old, new, image_id, _ = self._pair(plan, role)
+            self.engine.start_ingress_peer(
+                role, new["Id"], old["Id"], image_id, plan["revision"],
+            )
+            deadline = time.monotonic() + 60
+            while True:
+                _, current, _, _ = self._pair(plan, role)
+                try:
+                    if self._healthy(current, role):
+                        break
+                except (OSError, RuntimeError):
+                    pass
+                require(time.monotonic() < deadline, "Candidate Go ingress readiness timed out")
+                time.sleep(2)
+            self.engine.set_restart_policy(new["Id"], "unless-stopped")
+        require(self.verify_candidate_ingress(plan) is True, "Candidate ingress not ready")
+
+    def _retire(self, plan, inactive_side, active_side):
+        slot = plan["old_slot"] if active_side == "old" else plan["new_slot"]
+        for role in reversed(INGRESS_ROLES):
+            require(self.observe(slot) is True and self._verify(plan, active_side) is True,
+                    "Cannot retire ingress without verified serving route")
+            old, new, _, _ = self._pair(plan, role)
+            obj = old if inactive_side == "old" else new
+            self.engine.stop(role, obj["Id"])
+            require_stopped_peer(self.engine, role, obj["Id"])
+
+    def discard_candidate_ingress(self, plan):
+        self._retire(plan, "new", "old")
+
+    def retire_previous_ingress(self, plan):
+        self._retire(plan, "old", "new")
+
+    def verify_ingress_retired(self, plan):
+        for role in INGRESS_ROLES:
+            old, _, _, _ = self._pair(plan, role)
+            require_stopped_peer(self.engine, role, old["Id"])
+        return True
+
+
+WORKER = "go-worker"
+WORKER_FLAGS = {
+    "HOOKSTRIDE_GO_REQUIRE_DELIVERY_AUTHORITY": "1",
+    "HOOKSTRIDE_GO_DELIVERY_AUTHORITY_EPOCH": "1",
+    "HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER": "1",
+    "HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY": "http://hookstride-production-go-egress:3128",
+}
+
+
+def worker_profile(engine, obj, revision):
+    """Refuse a worker outside the commissioned, isolated delivery profile."""
+    config, hc = obj["Config"], obj["HostConfig"]
+    labels = config["Labels"]
+    require(re.fullmatch(r"[a-f0-9]{64}", obj["Id"])
+            and labels.get("org.opencontainers.image.revision") == revision
+            and labels.get("com.docker.compose.project") == GO_PROJECT
+            and labels.get("com.docker.compose.service") == WORKER
+            and labels.get("traefik.enable", "false") == "false"
+            and config["Cmd"] == ["deliver-production-fleet"]
+            and config["Entrypoint"] == ["/hookstride-data-plane"]
+            and config["User"] == "65532:65532"
+            and config.get("Healthcheck", {}).get("Test") ==
+            ["CMD", "/hookstride-data-plane", "check-fleet-worker"]
+            and hc["Privileged"] is False and hc["ReadonlyRootfs"] is True
+            and not hc.get("PortBindings") and not hc.get("CapAdd")
+            and "ALL" in (hc.get("CapDrop") or [])
+            and any(value in ("no-new-privileges", "no-new-privileges:true")
+                    for value in (hc.get("SecurityOpt") or []))
+            and not hc.get("PidMode") and hc.get("IpcMode") != "host"
+            and not hc.get("Links") and not hc.get("VolumesFrom"),
+            "Go worker security profile changed")
+    endpoints = obj["NetworkSettings"]["Networks"]
+    require(set(endpoints) == {DB_BRIDGE, EGRESS_BRIDGE}
+            and hc["NetworkMode"] in endpoints, "Unexpected Go worker network")
+    for name, endpoint in endpoints.items():
+        private_bridge(engine, name)
+        require(not endpoint.get("IPAMConfig") and not endpoint.get("Links")
+                and not endpoint.get("DriverOpts"), "Unexpected Go worker endpoint")
+    mounts = obj["Mounts"]
+    require(len(mounts) == 1 and mounts[0]["Type"] == "bind"
+            and mounts[0]["Destination"] == "/run/hookstride-db/ca.crt"
+            and mounts[0]["RW"] is False, "Go worker database CA mount changed")
+    env = {}
+    for entry in config["Env"]:
+        key, sep, value = entry.partition("=")
+        require(sep and key not in env, "Invalid Go worker environment")
+        env[key] = value
+    require(all(env.get(key) == value for key, value in WORKER_FLAGS.items())
+            and re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}",
+                             env.get("HOOKSTRIDE_GO_FLEET_TARGET_ID", ""))
+            and env["HOOKSTRIDE_GO_FLEET_TARGET_ID"] != "00000000-0000-0000-0000-000000000000"
+            and not any(env.get(key) for key in (
+                "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", "HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS",
+                "HOOKSTRIDE_GO_INBOUND_CONFIG_FILE")),
+            "Go worker fleet binding changed")
+
+
+class GoWorkerLifecycle:
+    """Singleton adapter for the existing runtime journal, not a commissioning CLI."""
+
+    def __init__(self, engine, docker):
+        require(engine.project == GO_PROJECT, "Go worker requires the production Go project")
+        self.engine, self.docker = engine, docker
+
+    def _pair(self, plan):
+        revision, digest = plan["revision"], plan["images"]["go"]
+        require(re.fullmatch(GO_IMAGES["go"], digest), "Invalid Go image receipt")
+        image = self.engine.image(digest)
+        require(digest in image["RepoDigests"]
+                and image["Config"]["Labels"]["org.opencontainers.image.revision"] == revision,
+                "Go worker image differs from verified receipt")
+        old, new = (self.engine.inspect(plan[side][WORKER]) for side in ("old", "new"))
+        require(old["Id"] == plan["old"][WORKER] and new["Id"] == plan["new"][WORKER]
+                and new["Name"] == "/hookstride-prod-managed-go-worker-" + revision[:7],
+                "Go worker identity changed")
+        worker_profile(self.engine, old, plan["old_revision"])
+        worker_profile(self.engine, new, revision)
+        verify_peer(old, new, image["Id"], revision)
+        running = self.engine.containers(WORKER)
+        require(len(running) <= 1 and all(item["Id"] in {old["Id"], new["Id"]} for item in running),
+                "Unexpected concurrent Go worker")
+        return old, new
+
+    def _healthy(self, identity):
+        obj = self.engine.inspect(identity)
+        if (not obj["State"]["Running"] or obj["State"].get("Restarting")
+                or [item["Id"] for item in self.engine.containers(WORKER)] != [identity]
+                or not self.engine.term_ready(identity)):
+            return False
+        self.docker(["exec", identity, "/hookstride-data-plane", "check-worker-network"], 10)
+        self.docker(["exec", identity, "/hookstride-data-plane", "check-fleet-worker"], 10)
+        return True
+
+    def verify_worker(self, plan, side):
+        require(side in ("old", "new"), "Invalid Go worker generation")
+        old, new = self._pair(plan)
+        active, inactive = (old, new) if side == "old" else (new, old)
+        require_stopped_peer(self.engine, WORKER, inactive["Id"])
+        return self._healthy(active["Id"])
+
+    def ensure_stopped(self, plan, identity):
+        old, new = self._pair(plan)
+        require(identity in (old["Id"], new["Id"]), "Unknown Go worker identity")
+        self.engine.stop(WORKER, identity)
+        require_stopped_peer(self.engine, WORKER, identity)
+
+    def ensure_running(self, plan, identity, peer):
+        old, new = self._pair(plan)
+        require((identity, peer) in ((old["Id"], new["Id"]), (new["Id"], old["Id"])),
+                "Unknown Go worker generation")
+        require_stopped_peer(self.engine, WORKER, peer)
+        self.engine.start(WORKER, identity, peer)
+        deadline = time.monotonic() + 75
+        while True:
+            self._pair(plan)
+            require_stopped_peer(self.engine, WORKER, peer)
+            try:
+                if self._healthy(identity):
+                    break
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                pass
+            require(time.monotonic() < deadline, "Go worker readiness timed out")
+            time.sleep(2)
+        self.engine.set_restart_policy(identity, "unless-stopped")
+        require(self.verify_worker(plan, "new" if identity == new["Id"] else "old") is True,
+                "Go worker readiness changed")
+
+
+GATEWAY_SIGNATURE = (
+    "import hashlib,psycopg; from pathlib import Path; "
+    "p=Path('deploy/egress/database_gateway.py'); "
+    "print(hashlib.sha256(p.read_bytes()).hexdigest(),psycopg.__version__,psycopg.pq.version())"
+)
+PROXY_UPLINK = GO_PROJECT + "_proxy-uplink"
+RETAINED = {"go-database-gateway": "database-gateway", "go-egress-proxy": "egress-proxy"}
+
+
+def image_runtime(image):
+    """Ignore release metadata, never filesystem or execution configuration."""
+    config = copy.deepcopy(image["Config"])
+    config.pop("Labels", None)
+    return image["RootFS"], config, image["Os"], image["Architecture"]
+
+
+class GoRetainedInfrastructure:
+    """Read-only checks of fixed-address dependencies under the writer lease."""
+
+    def __init__(self, engine, docker, database_network):
+        require(engine.project == GO_PROJECT, "Unexpected retained fleet project")
+        require(database_network not in {DB_BRIDGE, EGRESS_BRIDGE, PROXY_UPLINK},
+                "Unexpected upstream database network")
+        self.engine, self.docker = engine, docker
+        self.database_network = database_network
+
+    def _service(self, plan, role):
+        identity = plan["retained"][role]
+        service = RETAINED[role]
+        require(re.fullmatch(r"[a-f0-9]{64}", identity), "Invalid retained identity")
+        ids = self.docker([
+            "ps", "-q", "--no-trunc", "--filter",
+            "label=com.docker.compose.project=" + GO_PROJECT,
+            "--filter", "label=com.docker.compose.service=" + service,
+        ], 10).decode().splitlines()
+        obj = self.engine.inspect(identity)
+        labels, hc = obj["Config"]["Labels"], obj["HostConfig"]
+        require(ids == [identity] and obj["Id"] == identity
+                and labels.get("com.docker.compose.project") == GO_PROJECT
+                and labels.get("com.docker.compose.service") == service
+                and labels.get("traefik.enable", "false") == "false"
+                and obj["State"]["Running"] is True and not obj["State"].get("Restarting")
+                and obj["State"].get("Health", {}).get("Status") == "healthy"
+                and hc["RestartPolicy"]["Name"] == "unless-stopped"
+                and hc["Privileged"] is False and not hc.get("PortBindings")
+                and not hc.get("PidMode") and hc.get("IpcMode") != "host"
+                and not hc.get("Links") and not hc.get("VolumesFrom"),
+                "Retained infrastructure identity or health changed")
+        return obj
+
+    def _gateway(self, plan):
+        obj = self._service(plan, "go-database-gateway")
+        endpoints = obj["NetworkSettings"]["Networks"]
+        config = obj["Config"]
+        require(set(endpoints) == {DB_BRIDGE, self.database_network}
+                and obj["HostConfig"]["NetworkMode"] in endpoints
+                and endpoints[DB_BRIDGE]["IPAddress"] == "10.240.246.4"
+                and (endpoints[DB_BRIDGE].get("IPAMConfig") or {}).get("IPv4Address")
+                == "10.240.246.4"
+                and config["Cmd"] == ["python", "deploy/egress/database_gateway.py"],
+                "Retained database gateway topology changed")
+        private_bridge(self.engine, DB_BRIDGE)
+        private_bridge(self.engine, self.database_network)
+        api = self.engine.inspect(plan["new_slot"])
+        env = dict(entry.split("=", 1) for entry in config["Env"])
+        api_env = dict(entry.split("=", 1) for entry in api["Config"]["Env"])
+        require(env.get("DATABASE_URL") and env["DATABASE_URL"] == api_env.get("DATABASE_URL")
+                and env.get("DATABASE_GATEWAY_BIND_HOST") == "10.240.246.4",
+                "Retained gateway database binding changed")
+        mounts = obj["Mounts"]
+        api_mounts = api["Mounts"]
+        require(len(mounts) == len(api_mounts) == 1
+                and mounts[0]["Type"] == "bind"
+                and mounts[0]["Destination"] == "/run/hookstride-db/ca.crt"
+                and mounts[0]["RW"] is False
+                and mounts[0]["Source"] == api_mounts[0]["Source"],
+                "Retained gateway CA differs")
+        identity = obj["Id"]
+        require(self.docker(["exec", identity, "python", "-B", "-c", GATEWAY_SIGNATURE], 15)
+                == self.docker(["exec", plan["new_slot"], "python", "-B", "-c",
+                                GATEWAY_SIGNATURE], 15),
+                "Gateway implementation changed; separate infrastructure rollout required")
+        self.docker(["exec", identity, "python", "deploy/egress/database_gateway.py", "--check"],
+                    20)
+
+    def _proxy(self, plan):
+        obj = self._service(plan, "go-egress-proxy")
+        endpoints = obj["NetworkSettings"]["Networks"]
+        require(set(endpoints) == {EGRESS_BRIDGE, PROXY_UPLINK}
+                and obj["HostConfig"]["NetworkMode"] in endpoints
+                and "hookstride-production-go-egress" in
+                (endpoints[EGRESS_BRIDGE].get("Aliases") or []),
+                "Retained filtering proxy topology changed")
+        private_bridge(self.engine, EGRESS_BRIDGE)
+        uplink = self.engine.network(PROXY_UPLINK)
+        require(uplink["Name"] == PROXY_UPLINK and uplink["Driver"] == "bridge"
+                and uplink["Internal"] is False, "Unexpected proxy uplink")
+        digest = plan["images"]["go_egress"]
+        require(re.fullmatch(GO_IMAGES["go_egress"], digest), "Invalid proxy receipt")
+        candidate = self.engine.image(digest)
+        current = self.engine.image(obj["Image"])
+        require(digest in candidate["RepoDigests"]
+                and candidate["Config"]["Labels"]["org.opencontainers.image.revision"]
+                == plan["revision"] and current["Id"] == obj["Image"]
+                and image_runtime(current) == image_runtime(candidate),
+                "Proxy runtime changed; separate infrastructure rollout required")
+        # No bind or volume may replace executable or configuration paths.
+        require(all(m["Destination"] in ("/var/log/squid", "/var/spool/squid")
+                    for m in obj["Mounts"]), "Unexpected retained proxy mount")
+        identity = obj["Id"]
+        changes = self.docker(["diff", identity], 15).decode().splitlines()
+        require(all(not re.match(r"[ACD] /(?:etc|usr|bin|sbin|lib|opt)(?:/|$)", line)
+                    for line in changes), "Retained proxy executable or configuration changed")
+        self.docker(["exec", identity, "squid", "-k", "check"], 15)
+
+    def verify_retained(self, plan):
+        self._gateway(plan)
+        self._proxy(plan)
+        return True

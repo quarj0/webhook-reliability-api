@@ -177,6 +177,22 @@ func TestDestinationProbeHonorsFilteringProxyDenial(t *testing.T) {
 	}
 }
 
+
+func TestDelegatedProbeHealthRequiresConfiguredAuthorizationAndNeverDelivers(t *testing.T) {
+	outbound := &http.Client{Transport: probeTransport(func(r *http.Request) (*http.Response, error) {
+		t.Fatal("health check attempted outbound delivery")
+		return nil, nil
+	})}
+	for _, token := range []string{"", "invalid", "whprobe_" + strings.Repeat("a", 64)} {
+		server := httptest.NewServer(destinationProbeRoutes("", "", token, outbound))
+		err := checkDelegatedProbeRoute(server.Client(), server.URL)
+		server.Close()
+		if (err == nil) != validDestinationProbeServiceToken(token) {
+			t.Fatalf("incorrect readiness for configured service token: %v", err)
+		}
+	}
+}
+
 func TestDestinationProbeTransportCannotDialDestinationDirectly(t *testing.T) {
 	if _, err := destinationProbeClient(nil); !errors.Is(err, errProxyUnavailable) {
 		t.Fatalf("missing proxy must fail closed: %v", err)
@@ -201,3 +217,4 @@ func TestDestinationProbeTransportCannotDialDestinationDirectly(t *testing.T) {
 		}
 	}
 }
+

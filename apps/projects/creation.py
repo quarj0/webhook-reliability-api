@@ -10,7 +10,14 @@ from apps.webhooks.models import Account, Project
 
 
 @transaction.atomic
-def create_project(*, account_id, name, slug):
+def create_project(*, account_id, name, slug, environment=Project.Environment.PRODUCTION):
+    # Never silently create a Production project for a Testing request.
+    # Testing admission requires independent Go authority and accounting.
+    if environment != Project.Environment.PRODUCTION:
+        raise PermissionDenied({
+            "detail": "This execution environment is not yet available.",
+            "code": "PROJECT_ENVIRONMENT_UNAVAILABLE",
+        })
     lock_workspace(account_id)
     if not Account.objects.filter(pk=account_id, is_active=True).exists():
         raise PermissionDenied("This workspace is no longer active.")
@@ -32,6 +39,7 @@ def create_project(*, account_id, name, slug):
         account_id=account_id,
         name=name,
         slug=slug,
+        environment=environment,
         monthly_event_quota=None if paid else settings.CONTROL_DEFAULT_EVENT_QUOTA,
     )
     ProjectSubscription.objects.create(

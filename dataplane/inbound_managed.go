@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -18,6 +20,34 @@ type managedInboundSources struct {
 	project      string
 	cipher       cipher.AEAD
 	commissioned bool
+	commitKey []byte
+}
+
+// Keep the rollout set narrower than the public verifier registry.
+var managedNativeSetupProviders = []string{"checkout", "sumsub"}
+
+func managedNativeSetupHeader() string {
+	return strings.Join(managedNativeSetupProviders, ",")
+}
+
+func validManagedProvider(source inboundSource, commissioned bool) bool {
+	switch source.Provider {
+	case "custom":
+		return true
+	case "shopify":
+		return len(source.Routes) > 0
+	default:
+		if !commissioned || len(source.Routes) == 0 {
+			return false
+		}
+		for _, provider := range managedNativeSetupProviders {
+			if source.Provider == provider {
+				_, registered := defaultSourceReg.Get(provider)
+				return registered
+			}
+		}
+		return false
+	}
 }
 
 func configureManagedInbound(db *pgxpool.Pool, project, encodedKey string) (*managedInboundSources, error) {
@@ -63,7 +93,7 @@ func newManagedInbound(db *pgxpool.Pool, project, encodedKey string, commissione
 	if err != nil {
 		return nil, err
 	}
-	return &managedInboundSources{db: db, project: project, cipher: aead, commissioned: commissioned}, nil
+	return &managedInboundSources{db: db, project: project, cipher: aead, commissioned: commissioned, commitKey: key}, nil
 }
 
 func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSource, bool, error) {
@@ -72,7 +102,9 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	project := s.project
 	var activation string
 	var err error
-	if s.commissioned {
+	if s.commissioned && (postgresStore{s.db}).productionAPI() {
+		err = s.db.QueryRow(ctx, `SELECT project,activation,config FROM hookstride_data.api_inbound_source($1::text::uuid)`, id).Scan(&project, &activation, &snapshot)
+	} else if s.commissioned {
 		err = s.db.QueryRow(ctx, `
 			SELECT c.project_id::text, a.activation_id::text, c.config
 			FROM hookstride_data.inbound_source_configs c
@@ -105,7 +137,7 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
 		source.ID != id || source.Project != project || len(source.Secret) < 16 ||
-		(source.Provider != "custom" && (source.Provider != "shopify" || len(source.Routes) == 0)) {
+		!validManagedProvider(source, s.commissioned) {
 		return inboundSource{}, false, invalid
 	}
 	for _, route := range source.Routes {
@@ -118,5 +150,11 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	}
 	source.snapshot = snapshot
 	source.activation = activation
+	if (postgresStore{s.db}).productionAPI() {
+		mac := hmac.New(sha256.New, s.commitKey)
+		mac.Write([]byte("hookstride:go-inbound-commit:v1:" + project + ":" + id + ":"))
+		mac.Write(snapshot)
+		source.commitProof = mac.Sum(nil)
+	}
 	return source, true, nil
 }

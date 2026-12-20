@@ -10,6 +10,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const (
+	admissionWriteScope = "events:write"
+	admissionReplayScope = "events:replay"
+)
+
 type projectAdmission struct {
 	mu sync.Mutex
 	active map[string]int
@@ -17,21 +22,23 @@ type projectAdmission struct {
 	perProject, capacity int
 	auth chan struct{}
 	authActive map[[32]byte]int
-	resolving map[[32]byte]*projectResolution
+	resolving map[projectResolutionKey]*projectResolution
 	authPerKey int
 	authQueue *fairWriter
 	authWait time.Duration
 	writerWait time.Duration
-	resolve func(context.Context, [32]byte) (string, error)
+	resolve func(context.Context, [32]byte, string) (string, error)
 	fair *fairWriter
 	localQueue *fairWriter
 	localWait time.Duration
 	rate func(context.Context, string) (bool, error)
+	credentialRate func(context.Context, [32]byte, string, string) (bool, error)
+	sourceRate func(context.Context, inboundSource) (bool, error)
 	rateRetryAfter string
 	observeBusy func(string) // Optional internal fixture instrumentation; never exposed over HTTP.
 }
 
-func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte) (string, error)) *projectAdmission {
+func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte, string) (string, error)) *projectAdmission {
 	return &projectAdmission{
 		active: make(map[string]int), perProject: perProject, capacity: capacity,
 		auth: make(chan struct{}, 8), authActive: make(map[[32]byte]int), authPerKey: 2, writerWait: 100*time.Millisecond, resolve: resolve,
@@ -78,7 +85,7 @@ func (a *projectAdmission) reject(w http.ResponseWriter, status int, stage strin
 	admissionRejected(w, status)
 }
 
-func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
+func (a *projectAdmission) wrap(scope string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		digest, ok := keyDigest(r)
 		if !ok {
@@ -91,14 +98,21 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
-		project, err := a.resolveShared(ctx, digest)
+		project, err := a.resolveShared(ctx, digest, scope)
 		cancel()
 		authRelease()
 		if err != nil {
 			writeStoreError(w, err)
 			return
 		}
-		release := a.enter(w, r, project)
+		var release func()
+		if a.credentialRate != nil {
+			release = a.enterWithRate(w, r, project, func(ctx context.Context) (bool, error) {
+				return a.credentialRate(ctx, digest, scope, project)
+			})
+		} else {
+			release = a.enter(w, r, project)
+		}
 		if release == nil {
 			return
 		}
@@ -107,14 +121,25 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (s postgresStore) resolveAdmissionProject(ctx context.Context, digest [32]byte) (string, error) {
+func (s postgresStore) resolveAdmissionProject(ctx context.Context, digest [32]byte, scope string) (string, error) {
+	if scope != admissionWriteScope && scope != admissionReplayScope {
+		return "", errAuthorization
+	}
 	var project string
+	if s.productionAPI() {
+		err := s.db.QueryRow(ctx, `SELECT auth.project FROM (SELECT hookstride_data.api_admission_project($1,$2) AS project) auth WHERE auth.project IS NOT NULL`, digest[:], scope).Scan(&project)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", errAuthorization
+		}
+		return project, err
+	}
 	err := s.db.QueryRow(ctx, `
 		SELECT p.id::text FROM hookstride_data.api_keys k
 		JOIN hookstride_data.projects p ON p.id=k.project_id
 		WHERE k.digest=$1 AND p.active AND k.revoked_at IS NULL
+		  AND hookstride_data.key_scope_allowed(k.scopes, $2::text)
 		  AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
-		  AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())`, digest[:]).Scan(&project)
+		  AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())`, digest[:], scope).Scan(&project)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", errAuthorization
 	}
@@ -122,6 +147,23 @@ func (s postgresStore) resolveAdmissionProject(ctx context.Context, digest [32]b
 }
 
 func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project string) func() {
+	var rate func(context.Context) (bool, error)
+	if a.rate != nil {
+		rate = func(ctx context.Context) (bool, error) { return a.rate(ctx, project) }
+	}
+	return a.enterWithRate(w, r, project, rate)
+}
+
+func (a *projectAdmission) enterSource(w http.ResponseWriter, r *http.Request, source inboundSource) func() {
+	if a.sourceRate == nil {
+		return a.enter(w, r, source.Project)
+	}
+	return a.enterWithRate(w, r, source.Project, func(ctx context.Context) (bool, error) {
+		return a.sourceRate(ctx, source)
+	})
+}
+
+func (a *projectAdmission) enterWithRate(w http.ResponseWriter, r *http.Request, project string, rate func(context.Context) (bool, error)) func() {
 	var local func()
 	status := http.StatusServiceUnavailable
 	if a.localQueue != nil {
@@ -150,9 +192,9 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		}
 		local()
 	})
-	if a.rate != nil {
+	if rate != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
-		allowed, err := a.rate(ctx, project)
+		allowed, err := rate(ctx)
 		cancel()
 		if err != nil {
 			release()
@@ -207,6 +249,13 @@ func (a *projectAdmission) acquireAuthWithReason(digest [32]byte) (func(), strin
 	}), ""
 }
 
+// Coalescing is operation-specific. A successful write authorization must never
+// satisfy a simultaneous replay request (or vice versa) for the same digest.
+type projectResolutionKey struct {
+	digest [32]byte
+	scope string
+}
+
 type projectResolution struct {
 	done chan struct{}
 	project string
@@ -216,9 +265,13 @@ type projectResolution struct {
 // Only coalesce overlapping lookups. Never cache authorization across
 // requests after the database lookup completes. All writes reauthorize in
 // their transaction. The existing bounded auth slots bound this map.
-func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte) (string,error) {
+func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte, scope string) (string,error) {
+	if scope != admissionWriteScope && scope != admissionReplayScope {
+		return "", errAuthorization
+	}
+	key := projectResolutionKey{digest: digest, scope: scope}
 	a.mu.Lock()
-	if pending := a.resolving[digest]; pending != nil {
+	if pending := a.resolving[key]; pending != nil {
 		a.mu.Unlock()
 		select {
 		case <-pending.done:
@@ -228,17 +281,17 @@ func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte) (
 		}
 	}
 	if a.resolving == nil {
-		a.resolving = make(map[[32]byte]*projectResolution)
+		a.resolving = make(map[projectResolutionKey]*projectResolution)
 	}
 	pending:=&projectResolution{done:make(chan struct{})}
-	a.resolving[digest]=pending
+	a.resolving[key]=pending
 	a.mu.Unlock()
 	// A caller disconnect must not cancel authorization for its peers.
 	lookup,cancel:=context.WithTimeout(context.WithoutCancel(ctx),time.Second)
-	pending.project,pending.err=a.resolve(lookup,digest)
+	pending.project,pending.err=a.resolve(lookup,digest,scope)
 	cancel()
 	a.mu.Lock()
-	delete(a.resolving,digest)
+	delete(a.resolving,key)
 	close(pending.done)
 	a.mu.Unlock()
 	if err:=ctx.Err();err!=nil {return "",err}

@@ -41,8 +41,8 @@ func (s *openLoopStore) accept(ctx context.Context, key [32]byte, input acceptan
 
 func (s *openLoopStore) observe(a *projectAdmission) {
 	resolve, rate := a.resolve, a.rate
-	a.resolve = func(ctx context.Context, key [32]byte) (string, error) {
-		project, err := resolve(ctx, key)
+	a.resolve = func(ctx context.Context, key [32]byte, scope string) (string, error) {
+		project, err := resolve(ctx, key, scope)
 		s.record("resolve", err)
 		return project, err
 	}
@@ -65,13 +65,13 @@ func (s *openLoopStore) report(t *testing.T, reader, writer *pgxpool.Pool) {
 }
 
 func TestOpenLoopStorePropagatesStageFailures(t *testing.T) {
-	a := newProjectAdmission(4, 32, func(context.Context, [32]byte) (string, error) {
+	a := newProjectAdmission(4, 32, func(context.Context, [32]byte, string) (string, error) {
 		return "", context.DeadlineExceeded
 	})
 	a.rate = func(context.Context, string) (bool, error) { return false, context.Canceled }
 	s := &openLoopStore{}
 	s.observe(a)
-	if _, err := a.resolve(t.Context(), [32]byte{}); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := a.resolve(t.Context(), [32]byte{}, admissionWriteScope); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("authorization error lost")
 	}
 	if allowed, err := a.rate(t.Context(), "fixture"); allowed || !errors.Is(err, context.Canceled) {

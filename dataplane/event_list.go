@@ -147,7 +147,7 @@ func (s postgresStore) list(ctx context.Context, digest [32]byte, options eventL
 
 func queryEventList(ctx context.Context, db eventDetailQuerier, digest [32]byte, options eventListOptions) (eventListPage, error) {
 	var page eventListPage
-	err := db.QueryRow(ctx, eventListSQL, digest[:], options.status, options.eventType,
+	err := db.QueryRow(ctx, `SELECT * FROM hookstride_data.api_event_list($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, digest[:], options.status, options.eventType,
 		options.endpoint, options.origin, options.search, options.eventID, options.httpStatus,
 		options.from, options.until, options.limit, options.offset, options.export, options.sourceID, options.idempotencyKey,
 	).Scan(&page.Count, &page.Results)

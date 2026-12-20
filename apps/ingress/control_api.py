@@ -36,6 +36,7 @@ from apps.ingress.models import (
     ReferenceRegistrationKey,
     new_source_secret,
 )
+from apps.ingress.native_setup import NATIVE_SETUP_HEADER, NATIVE_SETUP_PROVIDERS
 from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint, Project
@@ -45,7 +46,9 @@ _ingress_edge = httpx.Client(timeout=1.0, follow_redirects=False, trust_env=Fals
 
 class SourceInput(serializers.Serializer):
     name = serializers.CharField(max_length=120)
-    provider = serializers.ChoiceField(choices=IncomingSource.Provider.choices)
+    provider = serializers.ChoiceField(
+        choices=[*IncomingSource.Provider.choices, *NATIVE_SETUP_PROVIDERS.items()],
+    )
     routing = serializers.ChoiceField(choices=IncomingSource.Routing.choices)
     default_destination = serializers.UUIDField(required=False)
     reference_path = serializers.CharField(
@@ -78,6 +81,15 @@ class SourceInput(serializers.Serializer):
         path = attrs.get("reference_path", "")
         if path and not valid_match_path(path):
             raise ValidationError({"reference_path": "Invalid JSON field path."})
+        return attrs
+
+
+class SourceNameInput(serializers.Serializer):
+    name = serializers.CharField(max_length=120)
+
+    def validate(self, attrs):
+        if not isinstance(self.initial_data, dict) or set(self.initial_data) != {"name"}:
+            raise ValidationError("Provide the source name only.")
         return attrs
 
 
@@ -213,10 +225,66 @@ def shopify_ingest_origin(project):
 
 
 def shopify_setup_available(project):
+    # Fleet admission has its own workspace grants and quota enforcement. The
+    # single-project, finite-free-quota pilot restrictions are not fleet policy.
+    if project.environment != Project.Environment.PRODUCTION:
+        return False
+    if project.django_admission_epoch:
+        return True
+    # Preserve fail-closed behavior for the remaining legacy pilot only.
     return (
-        go_pilot_disabled_reason(project) is None
+        uses_go_history(project)
+        and go_pilot_disabled_reason(project) is None
         and workspace_entitlement(project).monthly_limit is not None
     )
+
+
+def _native_setup(project, origin):
+    """Only a commissioned Production project and a capable v2 edge may onboard."""
+    if (
+        not origin
+        or getattr(project, "environment", None) != Project.Environment.PRODUCTION
+        or not getattr(project, "django_admission_epoch", None)
+    ):
+        return "", ()
+    base = urlsplit(origin)._replace(path="").geturl()
+    cache_key = "go-native-setup:" + sha256(base.encode()).hexdigest()
+    providers = cache.get(cache_key)
+    if providers is None:
+        providers = ()
+        try:
+            probe = base + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
+            with _ingress_edge.stream("POST", probe) as response:
+                if (
+                    response.status_code == 404
+                    and response.headers.get("X-Hookstride-Data-Plane") == "go"
+                    and response.headers.get("X-Hookstride-Managed-Ingress") == "1"
+                ):
+                    advertised = response.headers.get(NATIVE_SETUP_HEADER, "").split(",")
+                    providers = tuple(sorted(NATIVE_SETUP_PROVIDERS.keys() & set(advertised)))
+        except (httpx.HTTPError, httpx.InvalidURL):
+            pass
+        cache.set(cache_key, providers, timeout=45 if providers else 15)
+    return base, providers
+
+
+def _require_native_credential(project, provider, secret, *, origin):
+    base, providers = _native_setup(project, origin)
+    if provider not in providers:
+        raise ValidationError({"provider": "This source cannot be set up for this project."})
+    if len(secret.strip()) < 16:
+        raise ValidationError({"signing_secret": "Enter the provider webhook secret."})
+    return base
+
+
+def _lock_native_project(project):
+    current = Project.objects.select_for_update().get(pk=project.pk)
+    if (
+        current.environment != Project.Environment.PRODUCTION
+        or not current.django_admission_epoch
+        or current.django_admission_epoch != project.django_admission_epoch
+    ):
+        raise ValidationError({"provider": "The project must have commissioned Go ingress."})
 
 
 def _lock_shopify_credentials(project, secret, *, origin, exclude=None):
@@ -235,6 +303,8 @@ def _lock_shopify_credentials(project, secret, *, origin, exclude=None):
 
 
 def _source_dict(source, go_origin=""):
+    if go_origin and source.provider in NATIVE_SETUP_PROVIDERS:
+        go_origin = urlsplit(go_origin)._replace(path="").geturl()
     return {
         "id": str(source.pk),
         "name": source.name,
@@ -253,11 +323,13 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project = _project(request, project_id)
         go_origin = shopify_ingest_origin(project)
+        _, native_providers = _native_setup(project, go_origin)
         shopify_origin = go_origin if go_origin and shopify_setup_available(project) else ""
         return Response(
             {
                 "shopify_ingest_origin": shopify_origin,
                 "go_custom_enabled": bool(go_origin),
+                "native_setup_providers": list(native_providers),
                 "sources": [
                     _source_dict(src, go_origin)
                     for src in IncomingSource.objects.filter(
@@ -276,9 +348,21 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data.copy()
         default_destination = data.pop("default_destination", None)
+        native_provider = data["provider"] in NATIVE_SETUP_PROVIDERS
         go_origin = (
-            shopify_ingest_origin(project) if data["provider"] in ("custom", "shopify") else ""
+            shopify_ingest_origin(project)
+            if native_provider or data["provider"] in ("custom", "shopify") else ""
         )
+        if native_provider:
+            go_origin = _require_native_credential(
+                project, data["provider"], data.get("signing_secret", ""), origin=go_origin,
+            )
+            if (
+                data["routing"] != IncomingSource.Routing.RULES
+                or not default_destination
+                or data.get("reference_path")
+            ):
+                raise ValidationError({"routing": "Select a destination for this source."})
         go_custom = data["provider"] == "custom" and bool(go_origin)
         if go_custom and (
             data["routing"] != IncomingSource.Routing.RULES or data.get("reference_path")
@@ -314,6 +398,8 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 require_ingress_slot(project, "source")
             if endpoint:
                 require_ingress_slot(project, "route")
+            if native_provider:
+                _lock_native_project(project)
             if data["provider"] == "shopify":
                 _lock_shopify_credentials(project, secret, origin=go_origin)
                 if not shopify_setup_available(project):
@@ -324,7 +410,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 project=project,
                 signing_secret=secret,
                 is_active=active,
-                go_managed=go_custom,
+                go_managed=go_custom or native_provider,
                 **data,
             )
             route = (
@@ -349,6 +435,23 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         return Response(result, status=status.HTTP_201_CREATED)
 
 
+class IncomingSourceDetailView(ControlPlaneAuthenticatedView):
+    """Edit display metadata without altering ingress or deduplication policy."""
+
+    @extend_schema(request=SourceNameInput, responses={200: dict})
+    def patch(self, request, project_id, source_id):
+        project = _project(request, project_id, write=True)
+        serializer = SourceNameInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            source = get_object_or_404(
+                IncomingSource.objects.select_for_update(), pk=source_id, project=project,
+            )
+            source.name = serializer.validated_data["name"]
+            source.save(update_fields=["name", "updated_at"])
+        return Response({"id": str(source.pk), "name": source.name})
+
+
 class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
     @extend_schema(request=SourceSecretInput, responses={200: dict})
     def post(self, request, project_id, source_id):
@@ -361,13 +464,24 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
         secret = serializer.validated_data["signing_secret"]
         if source.provider == "stripe" and not secret.startswith("whsec_"):
             raise ValidationError("Stripe secrets must start with whsec_.")
+        native_provider = source.provider in NATIVE_SETUP_PROVIDERS
+        if native_provider:
+            _require_native_credential(
+                project, source.provider, secret, origin=shopify_ingest_origin(project),
+            )
         with transaction.atomic():
             locked = lock_ingress_capacity(project)
+            if native_provider:
+                _lock_native_project(project)
             if source.provider == "shopify":
+                if not shopify_setup_available(project):
+                    raise ValidationError({
+                        "provider": "Shopify delivery is not ready for this project.",
+                    })
                 _lock_shopify_credentials(
                     project, secret, origin=shopify_ingest_origin(project), exclude=source.pk,
                 )
-            if locked:
+            if locked or native_provider:
                 source = get_object_or_404(
                     IncomingSource.objects.select_for_update(), pk=source.pk, project=project,
                 )
@@ -425,7 +539,7 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
         ):
             raise ValidationError({"event_pattern": "Use * or shopify.event for Shopify routing."})
         if source.go_managed and data.get("match_path"):
-            raise ValidationError({"match_path": "Go Custom sources currently match event types."})
+            raise ValidationError({"match_path": "Go-managed sources currently match event types."})
         try:
             with transaction.atomic():
                 lock_ingress_capacity(project)

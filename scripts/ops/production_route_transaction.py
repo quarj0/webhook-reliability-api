@@ -108,6 +108,49 @@ def encode(slot):
     return (json.dumps(_model(slot), indent=2) + "\n").encode()
 
 
+def runtime_model(slot):
+    """One strict configuration for both data and control plane ingress.
+
+    Only documented public Go prefixes are routed to Go. Private dashboard
+    and billing routes remain on Django. The Go target is generation-specific,
+    never a shared Compose alias. Initial commissioning is a separate gate.
+    """
+    model = _model(slot)
+    revision = SLOT.fullmatch(slot)[1]
+    go_slot = "hookstride-prod-managed-go-api-" + revision
+    http = model["http"]
+    name = "hsprod-go-cutover"
+    http["routers"][name] = {
+        **RULE,
+        "rule": ('Host("api.hookstride.com") && '
+                 '(PathPrefix("/api/v2/") || PathPrefix("/ingest/v2/") || '
+                 'PathPrefix("/go/"))'),
+        "priority": 10001,
+        "service": name,
+    }
+    http["services"][name] = {
+        "loadBalancer": {"passHostHeader": True, "servers": [{"url": f"http://{go_slot}:8088"}]},
+    }
+    return model
+
+
+def encode_runtime(slot):
+    return (json.dumps(runtime_model(slot), indent=2) + "\n").encode()
+
+
+def identify_runtime(config):
+    """Refuse unknown paths, mixed revisions, aliases and third-party targets."""
+    try:
+        model = json.loads(config, object_pairs_hook=_unique)
+        url = model["http"]["services"][ROUTER]["loadBalancer"]["servers"][0]["url"]
+        match = re.fullmatch(r"http://([a-z0-9-]+):8000", url)
+        if not match or model != runtime_model(match[1]):
+            raise ValueError("Unrecognized managed runtime route")
+        return match[1]
+    except (KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise ValueError("Unrecognized managed runtime route") from exc
+
+
 def _dirsync(path):
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -162,7 +205,8 @@ def _persist(journal, name, data):
     _dirsync(journal)
 
 
-def cutover(route, journal, expected, candidate, check, *, lease, before_switch=None):
+def cutover(route, journal, expected, candidate, check, *, lease, before_switch=None,
+            runtime=False):
     """Switch to a preverified slot, or restore the exact old route.
 
     check(slot) returns True only after repeated identity-aware origin and public
@@ -177,9 +221,10 @@ def cutover(route, journal, expected, candidate, check, *, lease, before_switch=
     if journal.resolve().is_relative_to(route.parent.resolve()):
         raise ValueError("Journal must be outside proxy configuration")
     before, _ = _read_route(route)
-    if identify(before) != expected or expected == candidate:
+    route_identity = identify_runtime if runtime else identify
+    if route_identity(before) != expected or expected == candidate:
         raise ValueError("Unexpected current route or redundant cutover")
-    after = encode(candidate)
+    after = encode_runtime(candidate) if runtime else encode(candidate)
     if check(expected) is not True:
         raise RuntimeError("Existing slot did not pass identity checks")
     if os.path.lexists(journal):
@@ -216,7 +261,7 @@ def cutover(route, journal, expected, candidate, check, *, lease, before_switch=
     _persist(journal, "committed", b"\n")
 
 
-def reconcile(route, journal, check, *, lease):
+def reconcile(route, journal, check, *, lease, runtime=False):
     """Reconcile an interrupted transaction under the same production lock.
 
     An uncommitted candidate is never adopted after a crash. A committed or
@@ -231,7 +276,8 @@ def reconcile(route, journal, check, *, lease):
         raise ValueError("Journal must be outside proxy configuration")
     before, _ = _read_route(journal / "before.json")
     after, _ = _read_route(journal / "candidate.json")
-    previous, proposed = identify(before), identify(after)
+    route_identity = identify_runtime if runtime else identify
+    previous, proposed = route_identity(before), route_identity(after)
     if previous == proposed:
         raise ValueError("Journal describes identical slots")
     committed = (journal / "committed").exists()

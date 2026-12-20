@@ -505,6 +505,14 @@ jobs:
           rm -f "$RUNNER_TEMP/hookstride-production-candidate.json"
           bash scripts/ci/rootless-docker.sh production-isolation
 
+      - name: Build and rehearse exact production Go images
+        if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == 'r2'
+        env:
+          HOOKSTRIDE_GO_IMAGE_TOKEN: ${{ github.token }}
+        run: |
+          rm -f "$RUNNER_TEMP/hookstride-production-go-images.json"
+          bash scripts/ci/production-go-images.sh publish
+
       - name: Provision verified AWS CLI v2 for release receipt
         if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == 'r2'
         run: bash scripts/ci/setup-r2-aws-cli.sh
@@ -517,6 +525,15 @@ jobs:
           HOOKSTRIDE_RELEASE_R2_WRITE_ACCESS_KEY_ID: ${{ secrets.HOOKSTRIDE_RELEASE_R2_WRITE_ACCESS_KEY_ID }}
           HOOKSTRIDE_RELEASE_R2_WRITE_SECRET_ACCESS_KEY: ${{ secrets.HOOKSTRIDE_RELEASE_R2_WRITE_SECRET_ACCESS_KEY }}
         run: python3 scripts/ops/production_receipt_r2.py
+
+      - name: Publish exact tested production Go image receipt to R2
+        if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == 'r2'
+        env:
+          HOOKSTRIDE_RELEASE_R2_ENDPOINT: ${{ vars.HOOKSTRIDE_RELEASE_R2_ENDPOINT }}
+          HOOKSTRIDE_RELEASE_R2_BUCKET: ${{ vars.HOOKSTRIDE_RELEASE_R2_BUCKET }}
+          HOOKSTRIDE_RELEASE_R2_WRITE_ACCESS_KEY_ID: ${{ secrets.HOOKSTRIDE_RELEASE_R2_WRITE_ACCESS_KEY_ID }}
+          HOOKSTRIDE_RELEASE_R2_WRITE_SECRET_ACCESS_KEY: ${{ secrets.HOOKSTRIDE_RELEASE_R2_WRITE_SECRET_ACCESS_KEY }}
+        run: python3 scripts/ops/production_receipt_r2.py --kind go
 
       - name: Upload exact tested production candidate digest
         if: vars.HOOKSTRIDE_RELEASE_RECEIPTS_TRANSPORT == ''

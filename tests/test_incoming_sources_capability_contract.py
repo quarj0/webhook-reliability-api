@@ -39,6 +39,7 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
 
     assert response.status_code == 200
     assert response.data["go_custom_enabled"] is True
+    assert response.data["native_setup_providers"] == []
     assert response.data["shopify_ingest_origin"] == "https://go-dev.example.test"
     assert response.data["ingest_path"] == "/ingest/v2/<source_id>/"
     assert response.data["sources"][0]["runtime"] == "go"

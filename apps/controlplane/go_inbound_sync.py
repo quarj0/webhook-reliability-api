@@ -1,6 +1,8 @@
 """Project encrypted managed source configuration into the Go data plane."""
 
 import base64
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -10,12 +12,14 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Q
 
 from apps.ingress.models import EventRoute, IncomingSource
+from apps.ingress.native_setup import NATIVE_SETUP_PROVIDERS
 from apps.ingress.route_conditions import (
     advanced_route_available,
     condition_signature,
     validate_conditions,
 )
 from apps.ingress.verification import valid_event_pattern
+from apps.webhooks.models import Project
 
 logger = logging.getLogger(__name__)
 
@@ -33,9 +37,17 @@ def inbound_config_key(encoded):
 def seal_managed_sources(project_id, key, *, fleet=False):
     cipher = AESGCM(key)
     sealed = []
+    managed = Q(provider=IncomingSource.Provider.SHOPIFY) | Q(
+        provider=IncomingSource.Provider.CUSTOM, go_managed=True,
+    )
+    if fleet:
+        managed |= Q(
+            provider__in=NATIVE_SETUP_PROVIDERS, go_managed=True,
+            project__environment=Project.Environment.PRODUCTION,
+            project__django_admission_epoch__isnull=False,
+        )
     sources = IncomingSource.objects.filter(
-        Q(provider=IncomingSource.Provider.SHOPIFY) |
-        Q(provider=IncomingSource.Provider.CUSTOM, go_managed=True),
+        managed,
         project_id=project_id,
         is_active=True,
         routing=IncomingSource.Routing.RULES,
@@ -82,7 +94,7 @@ def seal_managed_sources(project_id, key, *, fleet=False):
         by_source.setdefault(source, set()).add(canonical)
     for source in sources:
         destinations = by_source.get(source.id)
-        if not destinations and source.provider == IncomingSource.Provider.SHOPIFY:
+        if not destinations and source.provider != IncomingSource.Provider.CUSTOM:
             continue
         try:
             secret = source.get_signing_secret()
@@ -108,16 +120,30 @@ def seal_managed_sources(project_id, key, *, fleet=False):
     return tuple(sealed)
 
 
-def sync_inbound_sources(cursor, project_id, configs):
+def inbound_commit_proof_digest(project_id, source_id, blob, key):
+    """Publish only a hash of the capability derived by the Go verifier."""
+    if len(key) != 32:
+        raise ValueError("Invalid inbound configuration key.")
+    message = f"hookstride:go-inbound-commit:v1:{project_id}:{source_id}:".encode("ascii") + blob
+    return hashlib.sha256(hmac.digest(key, message, "sha256")).digest()
+
+
+def sync_inbound_sources(cursor, project_id, configs, *, proof_key=None):
     if configs:
         cursor.executemany(
             """INSERT INTO hookstride_data.inbound_source_configs
-                   (id, project_id, config, expires_at)
-               VALUES (%s, %s, %s, statement_timestamp() + interval '5 minutes')
+                   (id, project_id, config, commit_proof_digest, expires_at)
+               VALUES (%s, %s, %s, %s, statement_timestamp() + interval '5 minutes')
                ON CONFLICT (id) DO UPDATE
-               SET config = EXCLUDED.config, expires_at = EXCLUDED.expires_at
+               SET config = EXCLUDED.config, commit_proof_digest = EXCLUDED.commit_proof_digest,
+                   expires_at = EXCLUDED.expires_at
                WHERE inbound_source_configs.project_id = EXCLUDED.project_id""",
-            [(source_id, project_id, payload) for source_id, payload in configs],
+            [
+                (source_id, project_id, payload,
+                 inbound_commit_proof_digest(project_id, source_id, payload, proof_key)
+                 if proof_key is not None else None)
+                for source_id, payload in configs
+            ],
         )
         if cursor.rowcount != len(configs):
             # A source can never be reassigned across project boundaries.

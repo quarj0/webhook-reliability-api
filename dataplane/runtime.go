@@ -8,8 +8,23 @@ import (
 )
 
 func checkHealth() error {
-	client := &http.Client{Timeout: 2 * time.Second}
-	response, err := client.Get("http://127.0.0.1:8088/health/")
+	return checkLocalReady("http://127.0.0.1:8088")
+}
+
+func checkLocalReady(origin string) error {
+	client := &http.Client{
+		Transport: &http.Transport{Proxy: nil},
+		Timeout: 2 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	defer client.CloseIdleConnections()
+	return checkAPIReadiness(client, origin)
+}
+
+func checkAPIReadiness(client *http.Client, origin string) error {
+	response, err := client.Get(origin + "/ready/")
 	if err != nil {
 		return err
 	}
@@ -39,3 +54,5 @@ func runtimeHealth() map[string]string {
 	}
 	return health
 }
+
+

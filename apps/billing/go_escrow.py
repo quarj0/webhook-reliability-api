@@ -9,6 +9,7 @@ from django.utils import timezone
 from psycopg.pq import TransactionStatus
 
 from apps.controlplane.models import ProjectSubscription
+from apps.events.django_admission import _locked_workspace_scope
 from apps.webhooks.models import Project, UsageMonthly
 
 from .go_escrow_balances import outstanding_flex_credits, refunds_requiring_review, team_escrow
@@ -118,8 +119,29 @@ def _reserve(*, allocation_id, workspace_id, subscription_id, units, expires_at)
 FLEET_ALLOCATION_NAMESPACE = UUID("4b17d88a-126a-4ddb-9fe1-7074abe1f4ef")
 
 
+def _require_commissioned_renewal(workspace_id, target_id, now, binding):
+    if binding is None:
+        return
+    previous_id, handoff_epoch = binding
+    previous = _read_allocation(workspace_id, previous_id)
+    if (
+        previous.target_id != target_id or previous.consumed is None
+        or previous.expires_at > now or previous.month >= now.date().replace(day=1)
+    ):
+        raise GoEscrowConflict("Renewal requires the settled prior commissioned allocation.")
+    _require_commissioned_source_fence(previous, handoff_epoch)
+
+
+def _require_commissioned_source_fence(allocation, handoff_epoch):
+    projects = _locked_workspace_scope(
+        allocation.workspace_id, allocation.project_ids, handoff_epoch,
+    )
+    if any(project.django_admission_epoch != handoff_epoch for project in projects):
+        raise GoEscrowConflict("The commissioned source handoff changed.")
+
+
 @transaction.atomic(durable=True)
-def reserve_remaining_paid(*, workspace_id, target_id):
+def reserve_remaining_paid(*, workspace_id, target_id, commissioned_binding=None):
     """Reserve a single supported paid balance; never activate Go or fence Django.
 
     The current schema permits only one source grant per workspace/month.
@@ -132,6 +154,7 @@ def reserve_remaining_paid(*, workspace_id, target_id):
         raise GoEscrowConflict("A pinned Go target is required.")
     lock_workspace(workspace_id, require_active=True)
     now = timezone.now().astimezone(UTC)
+    _require_commissioned_renewal(workspace_id, target_id, now, commissioned_binding)
     month = now.date().replace(day=1)
     allocation_id = uuid5(FLEET_ALLOCATION_NAMESPACE, f"{workspace_id}:{month}")
     subscriptions = list(active_paid_subscriptions(workspace_id, now=now)[:2])
@@ -196,13 +219,14 @@ def _free_balance(workspace_id, now):
 
 
 @transaction.atomic(durable=True)
-def reserve_remaining_free(*, workspace_id, target_id):
+def reserve_remaining_free(*, workspace_id, target_id, commissioned_binding=None):
     """Reserve only unused calendar allowance, including usage of archived siblings."""
     workspace_id, target_id = UUID(str(workspace_id)), UUID(str(target_id))
     if not target_id.int:
         raise GoEscrowConflict("A pinned Go target is required.")
     lock_workspace(workspace_id, require_active=True)
     now = timezone.now().astimezone(UTC)
+    _require_commissioned_renewal(workspace_id, target_id, now, commissioned_binding)
     month = now.date().replace(day=1)
     available = _free_balance(workspace_id, now)
     ids = list(Project.objects.filter(
@@ -394,6 +418,61 @@ def _publish_flex_extension(cursor, allocation):
         raise GoEscrowConflict("The Flex grant is no longer open.")
 
 
+def _flex_extension_source(workspace_id, allocation_id, identity):
+    lock_workspace(workspace_id, require_active=True)
+    allocation = _read_allocation(workspace_id, allocation_id)
+    now = timezone.now().astimezone(UTC)
+    if (
+        not _fleet_flex_allocation(allocation) or allocation.target_id != identity
+        or allocation.consumed is not None or allocation.refund_seal_requested_at
+        or allocation.month != now.date().replace(day=1) or allocation.expires_at <= now
+    ):
+        raise GoEscrowConflict("Flex extension requires the current open fleet allocation.")
+    subscriptions = list(active_paid_subscriptions(workspace_id, now=now)[:2])
+    if len(subscriptions) != 1 or subscriptions[0].pk != allocation.subscription_id:
+        raise GoEscrowConflict("Flex extension requires the same paid subscription.")
+    subscription = subscriptions[0]
+    if subscription.plan_code != WorkspaceGoAllocation.Source.FLEX:
+        raise GoEscrowConflict("The current subscription is not Flex.")
+    scope = {
+        str(pk) for pk in Project.objects.filter(
+            account_id=workspace_id, is_active=True,
+        ).values_list("pk", flat=True)
+    }
+    if scope != set(allocation.project_ids):
+        raise GoEscrowConflict("The Flex workspace scope changed.")
+    return allocation, subscription, now
+
+
+def _reserve_flex_capacity(allocation, subscription, now):
+    available, period_start, expiry = _paid_balance(subscription, now)
+    if (period_start, expiry) != (allocation.period_start, allocation.expires_at):
+        raise GoEscrowConflict("The Flex grant window changed.")
+    if available:
+        if allocation.units + available >= 2**63:
+            raise GoEscrowConflict("Flex allowance exceeds the metering limit.")
+        allocation.units += available
+        allocation.save(update_fields=["units"])
+    return allocation
+
+
+@transaction.atomic(durable=True)
+def reserve_commissioned_flex_extension(
+    *, workspace_id, allocation_id, expected_target_id, handoff_epoch,
+):
+    """Commit only the source reservation; the restricted SQL publisher revalidates scope.
+
+    The caller must have proven the existing target binding. No target
+    connection is held during the Django transaction. A failed publication
+    leaves the increment held and the same committed units retryable.
+    """
+    allocation, subscription, now = _flex_extension_source(
+        workspace_id, allocation_id, expected_target_id,
+    )
+    _require_commissioned_source_fence(allocation, handoff_epoch)
+    return _reserve_flex_capacity(allocation, subscription, now)
+
+
 def extend_flex_allowance(target, *, workspace_id, allocation_id):
     """Publish newly purchased Flex credits without resetting usage or expiry.
 
@@ -405,28 +484,9 @@ def extend_flex_allowance(target, *, workspace_id, allocation_id):
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
         with transaction.atomic(durable=True):
-            lock_workspace(workspace_id, require_active=True)
-            allocation = _read_allocation(workspace_id, allocation_id)
-            now = timezone.now().astimezone(UTC)
-            if (
-                not _fleet_flex_allocation(allocation) or allocation.target_id != identity
-                or allocation.consumed is not None or allocation.refund_seal_requested_at
-                or allocation.month != now.date().replace(day=1) or allocation.expires_at <= now
-            ):
-                raise GoEscrowConflict("Flex extension requires the current open fleet allocation.")
-            subscriptions = list(active_paid_subscriptions(workspace_id, now=now)[:2])
-            if len(subscriptions) != 1 or subscriptions[0].pk != allocation.subscription_id:
-                raise GoEscrowConflict("Flex extension requires the same paid subscription.")
-            subscription = subscriptions[0]
-            if subscription.plan_code != WorkspaceGoAllocation.Source.FLEX:
-                raise GoEscrowConflict("The current subscription is not Flex.")
-            scope = {
-                str(pk) for pk in Project.objects.filter(
-                    account_id=workspace_id, is_active=True,
-                ).values_list("pk", flat=True)
-            }
-            if scope != set(allocation.project_ids):
-                raise GoEscrowConflict("The Flex workspace scope changed.")
+            allocation, subscription, now = _flex_extension_source(
+                workspace_id, allocation_id, identity,
+            )
             cursor.execute(
                 """SELECT allocation_id, allocation_epoch, allocated, expires_at, sealed_at,
                           expires_at <= clock_timestamp()
@@ -438,14 +498,7 @@ def extend_flex_allowance(target, *, workspace_id, allocation_id):
             if row is None or row[4] is not None or row[5]:
                 raise GoEscrowConflict("The Flex grant is no longer open.")
             _validate_grant_identity(allocation, row[:4], allow_flex_lag=True)
-            available, period_start, expiry = _paid_balance(subscription, now)
-            if (period_start, expiry) != (allocation.period_start, allocation.expires_at):
-                raise GoEscrowConflict("The Flex grant window changed.")
-            if available:
-                if allocation.units + available >= 2**63:
-                    raise GoEscrowConflict("Flex allowance exceeds the metering limit.")
-                allocation.units += available
-                allocation.save(update_fields=["units"])
+            _reserve_flex_capacity(allocation, subscription, now)
         # Go may only spend the source capacity after its durable commit.
         if row[2] != allocation.units:
             _publish_flex_extension(cursor, allocation)
@@ -636,10 +689,92 @@ def reconcile_open_usage(target, *, workspace_id, allocation_id):
     return _publish_open_usage(allocation.workspace_id, allocation_id, consumed, usage, observed_at)
 
 
+def _commissioned_reservation_identity(allocation):
+    return (
+        allocation.pk, allocation.workspace_id, allocation.target_id, allocation.epoch,
+        allocation.month, allocation.source, allocation.subscription_id, allocation.period_start,
+        allocation.expires_at, allocation.units, tuple(sorted(allocation.project_ids)),
+        allocation.refund_seal_requested_at,
+    )
+
+
+def _require_commissioned_snapshot_binding(allocation, binding):
+    """Recheck source reservation and frozen scope after the Go snapshot commits."""
+    reservation, handoff_epoch = binding
+    if _commissioned_reservation_identity(allocation) != reservation:
+        raise GoEscrowConflict("The source reservation changed after the Go usage snapshot.")
+    projects = _locked_workspace_scope(
+        allocation.workspace_id, allocation.project_ids, handoff_epoch,
+    )
+    if any(project.django_admission_epoch != handoff_epoch for project in projects):
+        raise GoEscrowConflict("The source handoff changed after the Go usage snapshot.")
+
+
+def reconcile_commissioned_usage(
+    target, *, workspace_id, allocation_id, expected_target_id, handoff_epoch, seal_expired=False,
+):
+    """Use the production publisher contract, not table-owner access.
+
+    The restricted target transaction must commit before the Django workspace
+    lock is acquired. The source reservation and handoff are then rechecked
+    in the same durable transaction as the normal usage/settlement writer.
+    This operation never commissions a project or seals unexpired capacity.
+    """
+    expected_target_id = UUID(str(expected_target_id))
+    handoff_epoch = UUID(str(handoff_epoch))
+    if not expected_target_id.int or not handoff_epoch.int or type(seal_expired) is not bool:
+        raise GoEscrowConflict("Expected a pinned target and a nonzero handoff epoch.")
+    allocation = _read_allocation(workspace_id, allocation_id)
+    if allocation.target_id != expected_target_id or _target_identity(target) != expected_target_id:
+        raise GoEscrowConflict("The allocation has no matching commissioned database.")
+    if allocation.consumed is not None:
+        return allocation
+    binding = (_commissioned_reservation_identity(allocation), handoff_epoch)
+    with target.transaction(), target.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        cursor.execute("SET LOCAL statement_timeout = '5s'")
+        cursor.execute(
+            """SELECT consumed, project_usage, observed_at, sealed_at
+               FROM hookstride_data.snapshot_commissioned_workspace_grant(%s, %s, %s, %s, %s)""",
+            (
+                allocation.workspace_id, allocation.pk, expected_target_id,
+                handoff_epoch, seal_expired,
+            ),
+        )
+        row = cursor.fetchone()
+        if row is None or cursor.fetchone() is not None:
+            raise GoEscrowConflict("Expected exactly one commissioned usage snapshot.")
+        consumed, usage, observed_at, sealed_at = row
+        if (
+            type(consumed) is not int or not isinstance(usage, dict)
+            or any(type(count) is not int or count <= 0 for count in usage.values())
+            or not _usage_matches_grant(allocation, consumed, usage)
+            or not isinstance(observed_at, datetime) or timezone.is_naive(observed_at)
+            or (seal_expired and (
+                not isinstance(sealed_at, datetime) or timezone.is_naive(sealed_at)
+                or not allocation.expires_at <= sealed_at <= observed_at
+            )) or (not seal_expired and sealed_at is not None)
+        ):
+            raise GoEscrowConflict("The commissioned usage snapshot is inconsistent.")
+    if seal_expired:
+        return _settle(
+            allocation.workspace_id, allocation.pk, consumed, usage,
+            observed_at=observed_at, commissioned_binding=binding,
+        )
+    return _publish_open_usage(
+        allocation.workspace_id, allocation.pk, consumed, usage, observed_at,
+        commissioned_binding=binding,
+    )
+
+
 @transaction.atomic(durable=True)
-def _publish_open_usage(workspace_id, allocation_id, consumed, usage, observed_at):
+def _publish_open_usage(
+    workspace_id, allocation_id, consumed, usage, observed_at, *, commissioned_binding=None,
+):
     lock_workspace(workspace_id)
     allocation = _read_allocation(workspace_id, allocation_id)
+    if commissioned_binding is not None:
+        _require_commissioned_snapshot_binding(allocation, commissioned_binding)
     if allocation.consumed is not None:
         return allocation
     prior_usage = allocation.project_usage or {}
@@ -674,9 +809,13 @@ def _record_project_usage(allocation, usage):
 
 
 @transaction.atomic(durable=True)
-def _settle(workspace_id, allocation_id, consumed, usage, *, observed_at=None):
+def _settle(
+    workspace_id, allocation_id, consumed, usage, *, observed_at=None, commissioned_binding=None,
+):
     lock_workspace(workspace_id)
     allocation = _read_allocation(workspace_id, allocation_id)
+    if commissioned_binding is not None:
+        _require_commissioned_snapshot_binding(allocation, commissioned_binding)
     if allocation.consumed is not None:
         if (allocation.consumed, allocation.project_usage) != (consumed, usage):
             raise GoEscrowConflict("The final consumption differs from the previous settlement.")

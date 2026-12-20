@@ -21,20 +21,20 @@ type ingressStore interface {
 }
 
 type api struct {
-	sources              map[string]inboundSource
-	managedSources       *managedInboundSources
-	publicManagedIngress bool
-	publicProjectAPI     bool
-	publicV2API          bool
-	inbound              inboundAcceptor
-	writes               ingressStore
-	reads                ingressStore
-	metrics              deliveryMetricsStore
+	sources                 map[string]inboundSource
+	managedSources          *managedInboundSources
+	publicManagedIngress    bool
+	publicProjectAPI        bool
+	publicV2API             bool
+	inbound                 inboundAcceptor
+	writes                  ingressStore
+	reads                   ingressStore
+	metrics                 deliveryMetricsStore
 	destinationHealthReader destinationHealthStore
-	recoveryNoticeReader recoveryNoticeStore
-	admission            *projectAdmission
-	ready                func(context.Context) error
-	previewAuthorization func(context.Context, [32]byte, string) error
+	recoveryNoticeReader    recoveryNoticeStore
+	admission               *projectAdmission
+	ready                   func(context.Context) error
+	previewAuthorization    func(context.Context, [32]byte, string) error
 }
 
 func (a api) routes() http.Handler {
@@ -47,6 +47,9 @@ func (a api) routes() http.Handler {
 			publicReceive := func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
 				w.Header().Set("X-Hookstride-Managed-Ingress", "1")
+				if a.managedSources.commissioned && a.publicV2API {
+					w.Header().Set("X-Hookstride-Native-Setup", managedNativeSetupHeader())
+				}
 				receive(w, r)
 			}
 			mux.HandleFunc("POST /go/ingest/v1/{source}/{$}", publicReceive)
@@ -61,6 +64,10 @@ func (a api) routes() http.Handler {
 	mux.HandleFunc("GET /health/{$}", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, health)
 	})
+	mux.HandleFunc("GET /api/v1/sources/catalog/{$}", a.sourceCatalog)
+	if a.publicV2API {
+		mux.HandleFunc("GET /api/v2/sources/catalog/{$}", a.sourceCatalog)
+	}
 	// Private dashboard route: never add a /go public alias.
 	if a.previewAuthorization != nil {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
@@ -77,9 +84,9 @@ func (a api) routes() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
-	projectRoute := func(method, path string, handler http.HandlerFunc) {
+	projectRoute := func(method, path, scope string, handler http.HandlerFunc) {
 		if method == http.MethodPost && a.admission != nil {
-			handler = a.admission.wrap(handler)
+			handler = a.admission.wrap(scope, handler)
 		}
 		mux.HandleFunc(method+" "+path, handler)
 		publicHandler := func(w http.ResponseWriter, r *http.Request) {
@@ -97,15 +104,15 @@ func (a api) routes() http.Handler {
 			mux.HandleFunc(method+" "+strings.Replace(path, "/api/v1/", "/api/v2/", 1), publicHandler)
 		}
 	}
-	projectRoute("POST", "/api/v1/events/{$}", intakeTiming(bounded(singles, a.acceptSingle)))
-	projectRoute("POST", "/api/v1/events/fanout/{$}", intakeTiming(bounded(fanouts, a.acceptFanout)))
-	projectRoute("POST", "/api/v1/events/{id}/replay/{$}", intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
-	projectRoute("GET", "/api/v1/events/dead-letter/{$}", bounded(make(chan struct{}, 2), a.deadLetters))
-	projectRoute("POST", "/api/v1/events/bulk-replay/{$}", bounded(make(chan struct{}, 2), a.bulkReplay))
-	projectRoute("GET", "/api/v1/events/{$}", bounded(make(chan struct{}, 2), a.listEvents))
-	projectRoute("GET", "/api/v1/events/{id}/{$}", bounded(reads, a.lookup))
-	projectRoute("GET", "/api/v1/stats/{$}", bounded(make(chan struct{}, 1), a.eventStats))
-	projectRoute("GET", "/api/v1/delivery-metrics/{$}", bounded(make(chan struct{}, 2), a.deliveryMetrics))
+	projectRoute("POST", "/api/v1/events/{$}", admissionWriteScope, intakeTiming(bounded(singles, a.acceptSingle)))
+	projectRoute("POST", "/api/v1/events/fanout/{$}", admissionWriteScope, intakeTiming(bounded(fanouts, a.acceptFanout)))
+	projectRoute("POST", "/api/v1/events/{id}/replay/{$}", admissionReplayScope, intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
+	projectRoute("GET", "/api/v1/events/dead-letter/{$}", "events:read", bounded(make(chan struct{}, 2), a.deadLetters))
+	projectRoute("POST", "/api/v1/events/bulk-replay/{$}", admissionReplayScope, bounded(make(chan struct{}, 2), a.bulkReplay))
+	projectRoute("GET", "/api/v1/events/{$}", "events:read", bounded(make(chan struct{}, 2), a.listEvents))
+	projectRoute("GET", "/api/v1/events/{id}/{$}", "events:read", bounded(reads, a.lookup))
+	projectRoute("GET", "/api/v1/stats/{$}", "metrics:read", bounded(make(chan struct{}, 1), a.eventStats))
+	projectRoute("GET", "/api/v1/delivery-metrics/{$}", "metrics:read", bounded(make(chan struct{}, 2), a.deliveryMetrics))
 	mux.HandleFunc("GET /api/v1/destinations/{id}/health/{$}", bounded(make(chan struct{}, 2), a.destinationHealth))
 	mux.HandleFunc("GET /api/v1/recovery-notices/{$}", bounded(make(chan struct{}, 2), a.recoveryNoticeHistory))
 	if a.publicProjectAPI {
@@ -132,7 +139,7 @@ func bounded(slots chan struct{}, next http.HandlerFunc) http.HandlerFunc {
 			defer func() { <-slots }()
 		default:
 			w.Header().Set("Retry-After", "1")
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code":"SERVICE_BUSY","detail":"service is busy"})
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "SERVICE_BUSY", "detail": "service is busy"})
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -181,7 +188,7 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "payload cannot be stored as JSON")
 	default:
 		w.Header().Set("Retry-After", "1")
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code":"REQUEST_UNCONFIRMED","detail":"request could not be confirmed"})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "REQUEST_UNCONFIRMED", "detail": "request could not be confirmed"})
 	}
 }
 

@@ -55,7 +55,7 @@ func (s postgresStore) destinationHealth(ctx context.Context,digest [32]byte,id 
 	// Scope authorization, configuration and health to one MVCC snapshot.
 	// The queue read is bounded using the existing scope/due index. Include
 	// live leases: this is outstanding outbox work, not just pending status.
-	err:=s.db.QueryRow(ctx,`
+	query := `
 		WITH authorized AS MATERIALIZED (
 		    SELECT p.id FROM hookstride_data.dashboard_read_keys k
 		    JOIN hookstride_data.projects p ON p.id=k.project_id
@@ -75,7 +75,11 @@ func (s postgresStore) destinationHealth(ctx context.Context,digest [32]byte,id 
 		        WHERE o.scope_project=d.project_id AND o.scope_destination=d.id
 		        ORDER BY available_at,event_id LIMIT $3
 		    ) sample
-		) q`,digest[:],id,destinationHealthCountLimit+1).Scan(
+		) q`
+	if s.productionAPI() {
+		query = `SELECT * FROM hookstride_data.api_destination_health($1,$2::text::uuid,$3)`
+	}
+	err:=s.db.QueryRow(ctx,query,digest[:],id,destinationHealthCountLimit+1).Scan(
 		&result.Project,&destination,&active,&result.ObservedAt,
 		&result.ConsecutiveFailures,&result.CircuitOpenUntil,&result.ProbeUntil,&result.DispatchBlockedUntil,&result.DispatchConcurrency,
 		&count,&result.EarliestQueueAvailability)

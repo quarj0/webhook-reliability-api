@@ -81,7 +81,7 @@ func (a api) recoveryNoticeHistory(w http.ResponseWriter, r *http.Request) {
 
 func (s postgresStore) recoveryNotices(ctx context.Context, digest [32]byte, after int64) (recoveryNoticePage, error) {
 	result := recoveryNoticePage{Results: []recoveryNotice{}}
-	rows, err := s.db.Query(ctx, `
+	query := `
  WITH authorized AS MATERIALIZED (
    SELECT p.id FROM hookstride_data.dashboard_read_keys k
    JOIN hookstride_data.projects p ON p.id=k.project_id
@@ -97,7 +97,11 @@ func (s postgresStore) recoveryNotices(ctx context.Context, digest [32]byte, aft
    WHERE project_id=p.id AND sequence>$2
    ORDER BY sequence LIMIT $3
  ) n ON true
- ORDER BY n.sequence`, digest[:], after, recoveryNoticeLimit)
+ ORDER BY n.sequence`
+	if s.productionAPI() {
+		query = `SELECT * FROM hookstride_data.api_recovery_notices($1,$2,$3)`
+	}
+	rows, err := s.db.Query(ctx, query, digest[:], after, recoveryNoticeLimit)
 	if err != nil {
 		return result, err
 	}

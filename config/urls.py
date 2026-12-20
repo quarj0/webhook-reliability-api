@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.contrib import admin
-from django.urls import include, path
+from django.urls import path
 
 from apps.billing.catalog_api import public_billing_catalog
 from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
@@ -176,7 +176,6 @@ urlpatterns = [
     ),
     *legacy_webhook_urlpatterns(),
     *control_urlpatterns(),
-    path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]
 
 if settings.DEBUG:

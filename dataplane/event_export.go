@@ -97,8 +97,7 @@ func readExportDetails(ctx context.Context, tx pgx.Tx, digest [32]byte, summarie
 	for i, item := range identifiers {
 		ids[i] = item.ID
 	}
-	rows, err := tx.Query(ctx, eventDetailSQL+`
-SELECT record FROM detail ORDER BY created_at DESC, id DESC;`, digest[:], ids)
+	rows, err := tx.Query(ctx, `SELECT record FROM hookstride_data.api_event_details($1,$2) WHERE record IS NOT NULL ORDER BY created_at DESC, event_id DESC`, digest[:], ids)
 	if err != nil {
 		return err
 	}

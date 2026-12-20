@@ -44,6 +44,7 @@ def active_paid_subscriptions(account_id, *, now=None):
     return (
         ProjectSubscription.objects.filter(
             project__account_id=account_id,
+            project__environment=Project.Environment.PRODUCTION,
             provider__in=[ProjectSubscription.Provider.DIRECT, ProjectSubscription.Provider.MANUAL],
             status=ProjectSubscription.Status.ACTIVE,
             plan_code__in=["team", "flex"],
@@ -71,6 +72,7 @@ def workspace_entitlement(project, *, subscriptions=None):
 
     if ProjectSubscription.objects.filter(
         project__account_id=project.account_id, plan_code="flex",
+        project__environment=Project.Environment.PRODUCTION,
         provider=ProjectSubscription.Provider.DIRECT,
     ).exists():
         return WorkspaceEntitlement("free", 0, flex_suspended=True)
@@ -78,6 +80,7 @@ def workspace_entitlement(project, *, subscriptions=None):
     # Historic operator-provisioned projects can carry a custom lower limit.
     limit = Project.objects.filter(
         account_id=project.account_id, is_active=True,
+        environment=Project.Environment.PRODUCTION,
     ).aggregate(limit=Min("monthly_event_quota"))["limit"]
     if limit is None or limit > settings.CONTROL_DEFAULT_EVENT_QUOTA:
         limit = settings.CONTROL_DEFAULT_EVENT_QUOTA
@@ -158,7 +161,7 @@ def require_plan_feature(project, feature):
         })
 
 
-def workspace_project_allowance(account_id):
+def workspace_project_allowance(account_id, *, environment=Project.Environment.PRODUCTION):
     """Read-only advisory snapshot; enforce creation only under workspace lock.
 
     Team takes precedence over Flex, as in the event entitlement. Multiple
@@ -177,7 +180,11 @@ def workspace_project_allowance(account_id):
             limit = 1
     else:
         plan, limit = "free", 1
-    active = Project.objects.filter(account_id=account_id, is_active=True).count()
+    if environment not in Project.Environment.values:
+        raise ValueError("Unknown project environment.")
+    active = Project.objects.filter(
+        account_id=account_id, is_active=True, environment=environment,
+    ).count()
     return WorkspaceProjectAllowance(plan, active, limit)
 
 

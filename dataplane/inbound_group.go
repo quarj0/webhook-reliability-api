@@ -33,6 +33,10 @@ func (g *groupedIntake) acceptInbound(ctx context.Context, source inboundSource,
 	return reply.result, reply.err
 }
 
+func (g *groupedIntake) acceptInboundBatch(ctx context.Context, source inboundSource, messages []inboundMessage) ([]inboundResult, error) {
+	return g.postgresStore.acceptInboundBatch(ctx, source, messages)
+}
+
 func (g *groupedIntake) commitInbound(route managedRoute, calls []*inboundCall) {
 	active := calls[:0]
 	var keys, types, bodies []string

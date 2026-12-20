@@ -11,10 +11,19 @@ import stat
 import tempfile
 from pathlib import Path
 
-from production_candidate_admission import IMAGE
+from production_candidate_admission import GO_IMAGES, IMAGE
 
 ROLES = ("worker", "delivery-recovery", "beat")
 STOP_ORDER = tuple(reversed(ROLES))
+# Version 2 applies to an already commissioned fleet, not the initial ownership handoff.
+# Ordinary releases keep fixed-address infrastructure running. API replicas are
+# prepared alongside the serving generation; only singleton consumers drain.
+INGRESS_ROLES = ("go-api", "go-destination-probe")
+SINGLETON_ROLES = ("go-worker", *ROLES)
+RUNTIME_ROLES = (*INGRESS_ROLES, *SINGLETON_ROLES)
+RETAINED_ROLES = ("go-database-gateway", "go-egress-proxy")
+RUNTIME_FIELDS = {"schema_version", "images", "retained"}
+API_IDS = {"api_ids"}
 SHA = re.compile(r"[a-f0-9]{40}")
 CONTAINER = re.compile(r"[a-f0-9]{64}")
 MAX_BYTES = 8192
@@ -31,13 +40,28 @@ def unique(pairs):
     return value
 
 
+def plan_roles(plan):
+    return RUNTIME_ROLES if plan.get("schema_version") == 2 else ROLES
+
+
 def validate(plan):
-    require(
-        isinstance(plan, dict) and set(plan) == {
-            "revision", "image", "run_id", "run_attempt", "old_revision",
-            "old_slot", "new_slot", "old", "new", "gateway",
-        }, "Invalid full-stack plan fields",
-    )
+    require(isinstance(plan, dict), "Invalid full-stack plan")
+    base_fields = {
+        "revision", "image", "run_id", "run_attempt", "old_revision",
+        "old_slot", "new_slot", "old", "new", "gateway",
+    }
+    require(set(plan) in (
+        base_fields, base_fields | RUNTIME_FIELDS, base_fields | RUNTIME_FIELDS | API_IDS,
+    ),
+            "Invalid full-stack plan fields")
+    if set(plan) != base_fields:
+        require(type(plan["schema_version"]) is int and plan["schema_version"] == 2,
+                "Unsupported runtime journal version")
+        images = plan["images"]
+        require(isinstance(images, dict) and set(images) == {"django", *GO_IMAGES}
+                and images["django"] == plan["image"], "Incomplete runtime image set")
+        require(all(isinstance(images[role], str) and re.fullmatch(pattern, images[role])
+                    for role, pattern in GO_IMAGES.items()), "Invalid Go runtime image identity")
     require(
         all(isinstance(plan[k], str) and SHA.fullmatch(plan[k])
             for k in ("revision", "old_revision"))
@@ -57,9 +81,20 @@ def validate(plan):
     ids = []
     for side in ("old", "new"):
         group = plan[side]
-        require(isinstance(group, dict) and set(group) == set(ROLES), "Incomplete service set")
+        require(isinstance(group, dict) and set(group) == set(plan_roles(plan)),
+                "Incomplete service set")
         ids.extend(group.values())
     ids.append(plan["gateway"])
+    if plan_roles(plan) == RUNTIME_ROLES:
+        retained = plan["retained"]
+        require(isinstance(retained, dict) and set(retained) == set(RETAINED_ROLES),
+                "Missing stable infrastructure identities")
+        ids.extend(retained.values())
+        if "api_ids" in plan:
+            api_ids = plan["api_ids"]
+            require(isinstance(api_ids, dict) and set(api_ids) == {"old", "new"},
+                    "Incomplete private Django API identities")
+            ids.extend(api_ids.values())
     require(
         all(isinstance(i, str) and CONTAINER.fullmatch(i) for i in ids)
         and len(set(ids)) == len(ids), "Ambiguous container identities",
@@ -143,13 +178,38 @@ def _restore(host, journal, plan):
     # Adapter methods MUST be idempotent and check exact identity and state.
     # Never force-kill a worker, touch a third container or discard its queue.
     host.validate_recovery(plan)
-    host.restore_route(plan)
-    for role in STOP_ORDER:
-        host.ensure_stopped(role, plan["new"][role])
-    for role in ROLES:
-        host.ensure_running(role, plan["old"][role], plan["new"][role])
+    if plan_roles(plan) == RUNTIME_ROLES:
+        require(host.verify_retained(plan) is True, "Stable infrastructure changed")
+        require(host.verify_previous_ingress(plan) is True, "Previous ingress is unavailable")
+        host.restore_route(plan)
+        for role in reversed(SINGLETON_ROLES):
+            host.ensure_stopped(role, plan["new"][role])
+        for role in SINGLETON_ROLES:
+            host.ensure_running(role, plan["old"][role], plan["new"][role])
+        host.discard_candidate_ingress(plan)
+    else:
+        host.restore_route(plan)
+        for role in reversed(ROLES):
+            host.ensure_stopped(role, plan["new"][role])
+        for role in ROLES:
+            host.ensure_running(role, plan["old"][role], plan["new"][role])
     require(host.verify_restored(plan) is True, "Rollback verification failed")
     journal.finish(plan, "rolled-back")
+
+
+def _finish_committed_runtime(host, plan):
+    """Retire inactive ingress only AFTER the durable commit.
+
+    A crash or a failed drain here must never restore the old route: a
+    previous ingress replica might already be stopped. Recovery retries
+    this cleanup against exact IDs and leaves the committed journal in
+    place until the serving generation and retirement are both verified.
+    """
+    require(host.verify_release(plan) is True, "Committed runtime not healthy")
+    require(host.verify_retained(plan) is True, "Stable infrastructure changed")
+    host.retire_previous_ingress(plan)
+    require(host.verify_release(plan) is True, "Serving runtime changed during retirement")
+    require(host.verify_ingress_retired(plan) is True, "Previous ingress still running")
 
 
 def apply(host, journal, plan, *, approved_revision):
@@ -168,6 +228,9 @@ def apply(host, journal, plan, *, approved_revision):
     raise or return explicit True as applicable, never assume missing evidence.
     """
     validate(plan)
+    if plan_roles(plan) == RUNTIME_ROLES:
+        require(getattr(host, "supports_runtime_v2", False) is True,
+                "Host adapter has not been commissioned for the complete runtime set")
     require(approved_revision == plan["revision"], "Exact operator approval required")
     with host.lock():
         require(not journal.exists(), "Existing full-stack journal requires reconciliation")
@@ -175,11 +238,23 @@ def apply(host, journal, plan, *, approved_revision):
         require(host.validate_prepared(plan) is True, "Full-stack preflight refused")
         journal.begin(plan)
         try:
-            for role in STOP_ORDER:
+            if plan_roles(plan) == RUNTIME_ROLES:
+                require(host.verify_retained(plan) is True, "Stable infrastructure changed")
+                require(host.verify_previous_ingress(plan) is True, "Previous ingress unavailable")
+                host.start_candidate_ingress(plan)
+                require(host.verify_candidate_ingress(plan) is True, "Candidate ingress not ready")
+                require(host.verify_previous_ingress(plan) is True, "Previous ingress unavailable")
+                roles = SINGLETON_ROLES
+            else:
+                roles = ROLES
+            for role in reversed(roles):
                 host.ensure_stopped(role, plan["old"][role])
-            for role in ROLES:
+            for role in roles:
                 host.ensure_running(role, plan["new"][role], plan["old"][role])
             require(host.verify_new_services(plan) is True, "New service health failed")
+            if plan_roles(plan) == RUNTIME_ROLES:
+                require(host.verify_retained(plan) is True, "Stable infrastructure changed")
+                require(host.verify_candidate_ingress(plan) is True, "Candidate ingress not ready")
             host.switch_route(plan)
             require(host.verify_release(plan) is True, "Release verification failed")
         except Exception:
@@ -187,6 +262,9 @@ def apply(host, journal, plan, *, approved_revision):
             _restore(host, journal, plan)
             raise
         journal.finish(plan, "committed")
+        if plan_roles(plan) == RUNTIME_ROLES:
+            # Deliberately outside the rollback try/except and after fsync.
+            _finish_committed_runtime(host, plan)
         return "committed"
 
 
@@ -200,9 +278,16 @@ def recover(host, journal):
         require(host.require_recovery_fence() is True, "Missing recovery fence")
         record = journal.read()
         plan, state = record["plan"], record["state"]
+        if plan_roles(plan) == RUNTIME_ROLES:
+            require(getattr(host, "supports_runtime_v2", False) is True,
+                    "Runtime recovery requires the commissioned adapter")
         if state == "pending":
             _restore(host, journal, plan)
             return "rolled-back"
+        if state == "committed" and plan_roles(plan) == RUNTIME_ROLES:
+            _finish_committed_runtime(host, plan)
+            return state
         check = host.verify_release if state == "committed" else host.verify_restored
         require(check(plan) is True, "Terminal journal disagrees with live state")
         return state
+

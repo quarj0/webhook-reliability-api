@@ -26,6 +26,7 @@ type inboundSource struct {
 	Routes   []inboundRoute `json:"routes"`
 	Transforms map[string][]payloadField `json:"transforms,omitempty"`
 	snapshot []byte
+	commitProof []byte // capability derived only after authenticated configuration decryption
 	activation string // database ownership fence; never accepted from a request
 }
 
@@ -83,3 +84,4 @@ func inboundConfig(path, pilotProject string) (map[string]inboundSource, error) 
 	}
 	return registry, nil
 }
+
