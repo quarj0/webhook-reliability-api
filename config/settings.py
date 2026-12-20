@@ -363,6 +363,8 @@ SPECTACULAR_SETTINGS = {
             *_legacy_ingress_provider_choices,
             ("checkout", "Checkout.com"),
             ("sumsub", "Sumsub"),
+            ("gitbucket", "GitBucket"),
+            ("medusa_cloud", "Medusa Cloud"),
         ],
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
@@ -687,6 +689,9 @@ GO_DESTINATION_PROBE_SERVICE_TOKEN = env_optional_text(
 )
 GO_EVENT_API_ORIGIN = env_optional_text("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "")
 GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
+GO_NATIVE_SOURCE_PREVIEW_PROJECT = env_optional_text(
+    "HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROJECT", "",
+)
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
 # Alert availability is further gated by project ownership, plan and preference.
 GO_RECOVERY_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", True)

@@ -18,7 +18,8 @@ func main() {
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
-	command, err := stagingRuntimeCommand(os.Args[1])
+	originalCommand := os.Args[1]
+	command, err := stagingRuntimeCommand(originalCommand)
 	if err != nil {
 		log.Fatal("could not clear retired staging project selectors")
 	}
@@ -140,6 +141,10 @@ func main() {
 	managedSources, err := configureRuntimeManagedInbound(ingressReader, pilot, managedKey,
 		fleet, publicV2, os.Args[1] == "serve-public-ingress", len(sources) > 0)
 	if err != nil {
+		log.Fatal(err)
+	}
+	if err := addManagedNativePreview(managedSources,
+		os.Getenv("HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROJECT"), originalCommand); err != nil {
 		log.Fatal(err)
 	}
 	if managedSources != nil && len(sources) > 0 {

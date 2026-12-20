@@ -6,11 +6,12 @@ import logging
 import os
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Q
 
 from apps.ingress.models import EventRoute, IncomingSource
-from apps.ingress.native_setup import NATIVE_SETUP_PROVIDERS
+from apps.ingress.native_setup import setup_providers_for_project
 from apps.ingress.route_conditions import (
     advanced_route_available,
     condition_signature,
@@ -40,7 +41,8 @@ def seal_managed_sources(project_id, key, *, fleet=False):
     )
     if fleet:
         managed |= Q(
-            provider__in=NATIVE_SETUP_PROVIDERS, go_managed=True,
+            provider__in=setup_providers_for_project(project_id, settings.GO_INBOUND_ORIGIN),
+            go_managed=True,
             project__environment=Project.Environment.PRODUCTION,
             project__django_admission_epoch__isnull=False,
         )
