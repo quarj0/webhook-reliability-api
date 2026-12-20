@@ -2,13 +2,15 @@
 // @ts-nocheck
 'use client';
 
+import { sourceProviderDisplayName } from './native-source-catalog';
 import { Check, Copy, Plus, Search, Trash2 } from 'lucide-react';
 import { ConnectionsSection } from './connections-section';
+import { NativeSourceForm } from './native-source-form';
 import { SourceCatalogDialog } from './source-catalog-dialog';
 import { HighlightText, StatusPill } from './ui-primitives';
 
 export function SourcesSection({
-  sourceCatalog, previewProviders,
+  sourceCatalog, previewProviders, activeProjectId, liveResources,
   handlePopulateScaleSources, isSandboxEnv, sources, live, setShowAddSourceModal,
   sourceProviderCounts, setSourceProviderFilter, setSourcePage, sourceProviderFilter,
   sourceQuery, setSourceQuery, sourceStatusFilter, setSourceStatusFilter,
@@ -17,6 +19,7 @@ export function SourcesSection({
   setResourceEdit, setResourceDelete, filteredSources, SOURCES_PER_PAGE,
   sourcePage, totalSourcePages, endpoints, connections, setConnections, scope,
 }) {
+  const availableManaged = live && !liveResources?.loading ? liveResources?.nativeSetupProviders ?? [] : [];
   return (
           <div className="space-y-4">
             <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3">
@@ -30,7 +33,7 @@ export function SourcesSection({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {!isSandboxEnv && <SourceCatalogDialog groups={sourceCatalog.groups} usingFallback={sourceCatalog.usingFallback} />}
+                  {!isSandboxEnv && <SourceCatalogDialog groups={sourceCatalog.groups} usingFallback={sourceCatalog.usingFallback} availableManaged={availableManaged} />}
                   <button
                     type="button"
                     onClick={handlePopulateScaleSources}
@@ -39,15 +42,16 @@ export function SourcesSection({
                   >
                     {sources.some(src => src.generatedPreview === true) ? 'Remove Sample Sources' : 'Add 104 Sample Sources'}
                   </button>
-                  <button
+                  {live ? <NativeSourceForm key={scope} projectId={activeProjectId}
+                    advertised={availableManaged} destinations={liveResources?.destinations ?? []} refresh={liveResources.refresh} /> : <button
                     type="button"
-                    disabled={live || !isSandboxEnv}
+                    disabled={!isSandboxEnv}
                     onClick={() => setShowAddSourceModal(true)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     New Source
-                  </button>
+                  </button>}
                 </div>
               </div>
 
@@ -67,7 +71,7 @@ export function SourcesSection({
                         : 'bg-[#09090b] text-zinc-400 border-zinc-800 hover:text-zinc-200'
                     }`}
                   >
-                    {prov} ({count})
+                    {sourceProviderDisplayName(prov)} ({count})
                   </button>
                 ))}
               </div>
@@ -170,7 +174,7 @@ export function SourcesSection({
                                 <HighlightText text={src.name} query={sourceQuery} />
                               </span>
                               <span className="px-1.5 py-0.2 rounded bg-zinc-900 border border-zinc-800 font-mono text-[10px] text-indigo-300">
-                                {src.provider}
+                                {sourceProviderDisplayName(src.provider)}
                               </span>
                             </div>
                             <div className="font-mono text-[10px] text-zinc-500 mt-0.5">
@@ -239,7 +243,7 @@ export function SourcesSection({
                             <HighlightText text={src.name} query={sourceQuery} />
                           </span>
                           <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[11px] font-mono text-indigo-300">
-                            {src.provider}
+                            {sourceProviderDisplayName(src.provider)}
                           </span>
                         </div>
                         <p className="text-[11px] text-zinc-400 mt-1">{isSandboxEnv ? previewProviders.verification(src.provider, src.verification) : src.verification}</p>

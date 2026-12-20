@@ -625,3 +625,50 @@ test('the existing workspace team table and invite form use the live roster',asy
   expect(reads).toBe(before);
   expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('hookstride.dashboard.preview.v2:Production:')))).toEqual([]);
 });
+
+test('Production source setup uses only authenticated project capabilities', async ({ page, context }) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const destination = '33333333-3333-3333-3333-333333333333';
+  const source = '44444444-4444-4444-4444-444444444444';
+  const secret = 'synthetic-signing-secret-local-only';
+  const writes: unknown[] = [];
+  let nativeSetup: unknown = ['checkout', 'sumsub', 'braintree'];
+  await page.route('**/api/dashboard/live**', async route => {
+    const request = route.request();
+    if (request.method() === 'POST') {
+      writes.push(request.postDataJSON());
+      return route.fulfill({status:201,json:{source:{id:source,runtime:'go',provider:'checkout',ingest_url:'https://ingress.example.test/ingest/v2/'+source+'/'}}});
+    }
+    switch (new URL(request.url()).searchParams.get('section')) {
+      case 'sources': return route.fulfill({json:{sources:writes.length ? [{id:source,name:'Fixture Checkout source',provider:'checkout',is_active:true,ingest_url:'https://ingress.example.test/ingest/v2/'+source+'/'}] : [],routes:[],capabilities:{createSource:true},nativeSetupProviders:nativeSetup}});
+      case 'destinations': return route.fulfill({json:{results:[{id:destination,name:'Fixture active receiver',is_active:true}]}});
+      case null: return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[],capabilities:{},projects:[
+        {id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'developer',is_active:true},
+      ]}});
+      default: return route.fulfill({json:{results:[]}});
+    }
+  });
+  await page.route('**/api/public-source-catalog',route=>route.abort());
+  await page.goto('/dashboard?mode=production&section=sources');
+  const add = page.getByRole('button',{name:'New Source', exact:true});
+  await add.click();
+  const dialog = page.getByRole('dialog',{name:'Create Inbound Webhook Source'});
+  const provider = dialog.getByRole('combobox',{name:'Provider'});
+  await expect(provider.getByRole('option',{name:'Checkout.com',exact:true})).toHaveCount(1);
+  await expect(provider.getByRole('option',{name:'Sumsub',exact:true})).toHaveCount(1);
+  await expect(provider.getByRole('option',{name:/Braintree|Medusa Cloud|GitBucket/})).toHaveCount(0);
+  await dialog.getByLabel('Source Display Name').fill('Fixture Checkout source');
+  await dialog.getByLabel('Provider Signing Secret').fill(secret);
+  await dialog.getByRole('button',{name:'Provision Source URL'}).click();
+  expect(writes).toEqual([]);
+  await dialog.getByLabel('Destination').selectOption(destination);
+  await dialog.getByRole('button',{name:'Provision Source URL'}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('Fixture Checkout source',{exact:true}).first()).toBeVisible();
+  expect(writes).toEqual([{ingress_action:'create_source',project_id:projectId,name:'Fixture Checkout source',provider:'checkout',signing_secret:secret,default_destination:destination}]);
+  expect(await page.evaluate(secret => JSON.stringify({...localStorage,...sessionStorage}).includes(secret),secret)).toBe(false);
+  expect(await page.locator('body').innerText()).not.toContain(secret);
+  nativeSetup = ['checkout', {invalid:true}];
+  await page.reload();
+  await expect(add).toBeDisabled();
+});

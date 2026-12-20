@@ -661,6 +661,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Inbound source inventory, filtering and connections */}
                 {!showNoProjectEmptyState && activeNav === "sources" && (
                   <SourcesSection
+                    activeProjectId={activeProjectId}
+                    liveResources={liveResources}
                     sourceCatalog={sourceCatalog}
                     previewProviders={previewProviders}
                     handlePopulateScaleSources={handlePopulateScaleSources}
