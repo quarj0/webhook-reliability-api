@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,9 @@ var scheduledReservationSQL string
 
 //go:embed experimental/scheduled_replay_due.sql
 var scheduledDueSQL string
+
+//go:embed experimental/scheduled_replay_publication.sql
+var scheduledPublicationSQL string
 
 func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	ctx, admin := deliveryTestDatabase(t)
@@ -59,10 +63,12 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 
 	exec(scheduledReservationSQL, pgx.QueryExecModeSimpleProtocol)
 	exec(scheduledDueSQL, pgx.QueryExecModeSimpleProtocol)
+	exec(scheduledPublicationSQL, pgx.QueryExecModeSimpleProtocol)
 	t.Cleanup(func() {
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := admin.Exec(end, `DROP FUNCTION hookstride_data.due_scheduled_replay_destinations(uuid,integer);
+		if _, err := admin.Exec(end, `DROP FUNCTION hookstride_data.publish_scheduled_replay(uuid,bigint,jsonb);
+			DROP FUNCTION hookstride_data.due_scheduled_replay_destinations(uuid,integer);
 			DROP FUNCTION hookstride_data.reserve_scheduled_replay(uuid,uuid);
 			DROP TABLE hookstride_data.scheduled_replay_projection`, pgx.QueryExecModeSimpleProtocol); err != nil {
 			t.Error(err)
@@ -73,21 +79,40 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	event := seedDelivery(t, ctx, postgresStore{admin}, tenant)
 	dest := tenant.endpoints[0]
 	workerName := "scheduled_reservation_worker_fixture"
+	publisherName := "scheduled_replay_publisher_fixture"
+	publisher := claimFixtureRole(t, ctx, admin, publisherName, true)
 	login := claimFixtureRole(t, ctx, admin, workerName, false)
 	pinned := newRuntimePool(ctx, login.Config(), 2, "1")
 	t.Cleanup(pinned.Close)
 	exec(`UPDATE hookstride_data.projects SET delivery_authority_login=$2::regrole::oid,
-		delivery_authority_epoch=1, config_expires_at=clock_timestamp()+interval '1 hour'
-		WHERE id=$1`, tenant.project, workerName)
+		delivery_authority_epoch=1, delivery_publisher_login=$3::regrole::oid, config_expires_at=clock_timestamp()+interval '1 hour'
+		WHERE id=$1`, tenant.project, workerName, publisherName)
 	exec(`INSERT INTO hookstride_data.destination_delivery
 		(project_id,destination_id,config,auto_replay_policy,auto_replay_config_digest,auto_replay_activated_at,expires_at)
 		SELECT $1::uuid,$2::uuid,decode('aa','hex'),decode(repeat('11',32),'hex'),
 		sha256(decode('aa','hex')),created_at-interval '1 second',clock_timestamp()+interval '1 hour'
 		FROM hookstride_data.events WHERE id=$3`, tenant.project, dest, event)
-	exec(`INSERT INTO hookstride_data.scheduled_replay_projection
-		SELECT p.id,$2::uuid,p.config_generation,1,decode(repeat('11',32),'hex'),10,
-		clock_timestamp()+interval '1 hour'
-		FROM hookstride_data.projects p WHERE p.id=$1`, tenant.project, dest)
+	exec("GRANT EXECUTE ON FUNCTION hookstride_data.publish_scheduled_replay(uuid,bigint,jsonb) TO "+pgx.Identifier{publisherName}.Sanitize())
+	var generation int64
+	if err := admin.QueryRow(ctx, "SELECT config_generation FROM hookstride_data.projects WHERE id=$1", tenant.project).Scan(&generation); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := []map[string]any{{"destination_id": dest, "policy": strings.Repeat("11", 32), "cap": 10}}
+	publish := `SELECT hookstride_data.publish_scheduled_replay($1,$2,$3::jsonb)`
+	if _, err := publisher.Exec(ctx, publish, foreign.project, generation, snapshot); !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("foreign publisher scope accepted: %v", err)
+	}
+	if _, err := publisher.Exec(ctx, publish, tenant.project, generation, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publisher.Exec(ctx, publish, tenant.project, generation+1, snapshot); !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("stale generation accepted: %v", err)
+	}
+	if _, err := publisher.Exec(ctx, publish, tenant.project, generation, []map[string]any{
+		{"destination_id": foreign.endpoints[0], "policy": strings.Repeat("11", 32), "cap": 10},
+	}); !claimAuthoritySQLState(err, "22023") {
+		t.Fatalf("foreign destination accepted: %v", err)
+	}
 	exec(`UPDATE hookstride_data.events SET status='failed', recovery_replay_count=9,
 		recovery_policy=decode(repeat('11',32),'hex'), recovery_failed_at=clock_timestamp()-interval '1 minute',
 		recovery_due_at=clock_timestamp()-interval '1 second' WHERE id=$1`, event)
