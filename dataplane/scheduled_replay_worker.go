@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -48,8 +49,11 @@ func pollScheduledReplay(ctx context.Context, project string, destinations func(
 	sweepCtx, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
 	defer cancel()
 	rows, err := destinations(sweepCtx, project, scheduledReplayBatchSize)
-	if err != nil || len(rows) > scheduledReplayBatchSize {
+	if err != nil {
 		return err
+	}
+	if len(rows) > scheduledReplayBatchSize {
+		return errors.New("scheduled replay query exceeded destination limit")
 	}
 	seen := make(map[string]bool, len(rows))
 	for _, d := range rows {
