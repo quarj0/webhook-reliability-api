@@ -129,6 +129,7 @@ services:
       HOOKSTRIDE_BRAINTREE_MOUNTED_FIXTURE: github-disposable
     volumes:
       - "$root/dataplane:/fixture-sql:ro"
+      - "$dir/server.crt:/app/fixture-ca.crt:ro"
       - "$root/deployment/braintree-check/mounted-fixture/bootstrap.py:/app/fixture.py:ro"
 networks:
   api-access:
@@ -150,11 +151,15 @@ sudo chown 65532:65532 "$dir"/{merchant,public,private,verifier-token,relay-toke
 signing_key="$(openssl rand -base64 32)"
 delivery_key="$(openssl rand -base64 32)"
 inbound_key="$(openssl rand -base64 32)"
+openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+  -subj /CN=django-fixture -addext subjectAltName=DNS:django-fixture \
+  -keyout "$dir/server.key" -out "$dir/server.crt"
+chmod 0644 "$dir/server.crt"
 django_key="$(openssl rand -hex 36)"
 cat > "$env_file" <<EOF
 HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD=disposable-fixture-only
 HOOKSTRIDE_GO_STAGING_DJANGO_SECRET_KEY=$django_key
-HOOKSTRIDE_GO_STAGING_SOURCE_DATABASE_URL=postgresql://fixture:disposable-fixture-only@django-fixture:5432/hookstride_braintree_fixture?sslmode=disable
+HOOKSTRIDE_GO_STAGING_SOURCE_DATABASE_URL=postgresql://fixture:disposable-fixture-only@django-fixture:5432/hookstride_braintree_fixture?sslmode=verify-full&sslrootcert=/app/fixture-ca.crt&gssencmode=disable
 HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEYS={"k1":"$signing_key"}
 HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY=$delivery_key
 HOOKSTRIDE_GO_INBOUND_CONFIG_KEY=$inbound_key
@@ -180,6 +185,23 @@ assert set(y["services"]["go-api"]["networks"])=={"control-db"}
 assert y["services"]["braintree-sandbox-verifier"]["network_mode"]=="none"
 '
 "${stack[@]}" up -d --no-build --pull never --wait --wait-timeout 60 postgres django-fixture
+django_db_id="$("${stack[@]}" ps -q django-fixture)"
+[[ "$django_db_id" =~ ^[a-f0-9]{64}$ ]]
+docker cp "$dir/server.key" "$django_db_id:/tmp/bt-django.key"
+docker cp "$dir/server.crt" "$django_db_id:/tmp/bt-django.crt"
+docker exec "$django_db_id" chown postgres:postgres /tmp/bt-django.key /tmp/bt-django.crt
+docker exec "$django_db_id" chmod 600 /tmp/bt-django.key
+docker exec -i "$django_db_id" psql -X -v ON_ERROR_STOP=1 -U fixture -d hookstride_braintree_fixture <<'SQL'
+ALTER SYSTEM SET ssl_cert_file = '/tmp/bt-django.crt';
+ALTER SYSTEM SET ssl_key_file = '/tmp/bt-django.key';
+ALTER SYSTEM SET ssl=on;
+SELECT pg_reload_conf();
+SQL
+for _ in {1..30}; do
+  if [[ "$(docker exec "$django_db_id" psql -XAt -U fixture -d hookstride_braintree_fixture -c 'SHOW ssl')" == on ]]; then break; fi
+  sleep 1
+done
+[[ "$(docker exec "$django_db_id" psql -XAt -U fixture -d hookstride_braintree_fixture -c 'SHOW ssl')" == on ]]
 # Database init is completed by the real Go command from the guarded baseline.
 "${stack[@]}" run --rm --no-deps --pull never init-schema
 "${stack[@]}" run --rm --no-deps --pull never -T config-sync python /app/fixture.py seed > "$dir/scope"
