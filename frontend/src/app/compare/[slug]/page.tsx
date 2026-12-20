@@ -6,7 +6,7 @@ import { CompetitorComparisonPage } from "@/components/competitor-comparison";
 import { competitorComparisons } from "@/lib/competitor-comparisons";
 import { AcquisitionPage, AcquisitionFaq } from "@/components/acquisition-page";
 type Props={params:Promise<{slug:string}>};
-export function generateStaticParams(){return comparisons.map(({slug})=>({slug}));}
+export function generateStaticParams(){return [...new Set([...comparisons, ...competitorComparisons].map(({slug})=>slug))].map(slug=>({slug}));}
 export async function generateMetadata({params}:Props){const {slug}=await params;const item=competitorComparisons.find(x=>x.slug===slug) ?? comparisons.find(x=>x.slug===slug);if(!item)notFound();return publicMetadata(item.title,item.description,"/compare/"+slug);}
 export default async function Page({params}:Props){
  const {slug}=await params;

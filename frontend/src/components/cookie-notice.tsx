@@ -38,14 +38,16 @@ export function CookieNotice() {
       aria-label="Cookie information"
       data-cookie-notice
     >
-      <p>
-        Hookstride uses essential cookies to keep sign-in secure and browser
-        storage to remember your display preference. We do not currently use
-        advertising cookies. <Link href="/cookies">How storage works</Link>
-      </p>
-      <button type="button" onClick={acknowledge}>
-        Got it
-      </button>
+      <div className={styles.inner}>
+        <p>
+          Hookstride uses essential cookies to keep sign-in secure and browser
+          storage to remember your display preference. We do not currently use
+          advertising cookies. <Link href="/cookies">How storage works</Link>
+        </p>
+        <button type="button" onClick={acknowledge}>
+          Got it
+        </button>
+      </div>
     </aside>
   );
 }
