@@ -14,9 +14,25 @@ import (
 )
 
 func main() {
-	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-worker-network}"
+	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|staging-braintree-check-capture|check-health|check-worker-network}"
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
+	}
+	if os.Args[1] == "staging-braintree-check-capture" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		capture, err := configureCaptureLauncher(os.Getenv, loadCaptureToken)
+		if err != nil {
+			log.Fatal(errCaptureLaunch)
+		}
+		listener, err := listenForCapture()
+		if err != nil {
+			log.Fatal(errCaptureLaunch)
+		}
+		if serveCaptureUntilClosed(ctx, listener, capture) != nil {
+			log.Fatal(errCaptureLaunch)
+		}
+		return
 	}
 	stagingPublicIngress := os.Args[1] == "staging-serve-public-ingress"
 	command, err := stagingRuntimeCommand(os.Args[1])
