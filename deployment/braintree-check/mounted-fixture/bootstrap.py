@@ -28,7 +28,7 @@ def connect_fixture():
         (go.scheme, go.hostname, go.path, go.query, go.username)
         != ("postgresql", "postgres", "/hookstride_go_staging", "sslmode=disable", "hookstride_go")
         or (control.scheme, control.hostname, control.path, control.query, control.username)
-        != ("postgresql", "django-fixture", "/hookstride_braintree_fixture", "sslmode=disable", "fixture")
+        != ("postgresql", "django-fixture", "/hookstride_braintree_fixture", "sslmode=verify-full&sslrootcert=/app/fixture-ca.crt&gssencmode=disable", "fixture")
         or go.port != 5432
         or control.port != 5432
         or go.fragment
@@ -73,6 +73,8 @@ def seed():
 
     from django.db import connection
     assert connection.settings_dict["NAME"] == "hookstride_braintree_fixture"
+    connection.ensure_connection()
+    assert connection.connection.pgconn.ssl_in_use
     call_command("migrate", interactive=False, verbosity=0, stdout=sys.stderr)
     assert not Project.objects.exists()
     workspace = Account.objects.create(name="Offline Braintree", slug="braintree-mounted-fixture")
