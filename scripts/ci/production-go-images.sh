@@ -295,13 +295,23 @@ docker run --rm -i --network "container:$api" --entrypoint bash \
   set -o pipefail
   request() {
     local method="$1" path="$2" expected="$3" body="$4"; shift 4
-    local status response
+    local status response header size=""
     exec 3<>/dev/tcp/127.0.0.1/8088
     printf '%s %s HTTP/1.1\r\nHost: fixture\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %s\r\n' "$method" "$path" "${#body}" >&3
     for header in "$@"; do printf '%s\r\n' "$header" >&3; done
     printf '\r\n%s' "$body" >&3
     IFS= read -r -t 10 status <&3
-    response="$(timeout 10 cat <&3)"
+    # Do not wait for EOF: a server that rejects authentication before
+    # consuming the body can reset the connection after its complete response.
+    while IFS= read -r -t 10 header <&3; do
+      header="${header%$'\r'}"
+      [[ -n "$header" ]] || break
+      if [[ "${header,,}" == 'content-length: '* ]]; then size="${header#*: }"; fi
+    done
+    printf '%s %s -> %s\n' "$method" "$path" "$status"
+    [[ "$size" =~ ^[0-9]+$ && "$size" -le 65536 ]]
+    response=""
+    if [[ "$size" -gt 0 ]]; then IFS= read -r -t 10 -N "$size" response <&3; fi
     exec 3>&- 3<&-
     if [[ "$status" != *" $expected "* ]]; then printf '%s\n%s\n' "$status" "$response" >&2; exit 1; fi
   }
