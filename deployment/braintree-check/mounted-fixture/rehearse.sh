@@ -15,6 +15,7 @@ override="$dir/override.yml"
 go_image="$project-go:local"
 sync_image="$project-sync:local"
 sdk_image="$project-sdk:local"
+image_tags=("$go_image" "$sync_image" "$sdk_image")
 stack=(docker compose --env-file "$env_file" -p "$project"
   -f "$root/docker-compose.go-staging.yml"
   -f "$root/docker-compose.go-staging.braintree-sandbox.yml"
@@ -37,7 +38,7 @@ teardown() {
       rc=1
     fi
   done
-  for image in "$go_image" "$sync_image" "$sdk_image"; do
+  for image in "${image_tags[@]}"; do
     if docker image inspect "$image" >/dev/null 2>&1; then docker image rm "$image" >/dev/null || rc=1; fi
   done
   sudo rm -rf -- "$dir"
@@ -81,7 +82,7 @@ for line in text.splitlines():
         assert line.split()[1] in (f"--from={uv}", "--from=dependencies", "--from=build"), line
 print(text, end="")
 PY
-  docker build --platform linux/amd64 --pull=false -f "$dir/generated.Dockerfile" \
+  docker build --platform linux/amd64 --provenance=false --pull=false -f "$dir/generated.Dockerfile" \
     --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" "$context"
 }
 build_pinned "$root/dataplane/Dockerfile" "$go_image" "$root/dataplane"
@@ -264,3 +265,70 @@ done
 [[ "$(docker inspect "$cap_id" --format '{{.State.Status}} {{.State.ExitCode}}')" == 'exited 0' ]]
 ! sudo test -e "$dir/capture/check.sock"
 echo 'Private mounted Compose rehearsal passed: 3 Unix sockets, one receipt/debit/queue, zero outbound attempts, capture expiry.'
+
+# Export only after the mounted smoke passes and closes its capture listener.
+# Never archive generated controls, database volumes, payloads, or credentials.
+postgres_tag="$project-postgres:local"
+docker tag "$pg_image" "$postgres_tag"
+image_tags+=("$postgres_tag")
+artifact_dir="$RUNNER_TEMP/braintree-mounted-artifact"
+package="$dir/package"
+mkdir "$artifact_dir" "$package"
+host_project="$project-host-render"
+cat > "$dir/host-render.env" <<EOF
+FIXTURE_POSTGRES_IMAGE=$postgres_tag
+FIXTURE_GO_IMAGE=$go_image
+FIXTURE_SYNC_IMAGE=$sync_image
+FIXTURE_SDK_IMAGE=$sdk_image
+FIXTURE_CONTROL_SUBNET=172.30.253.0/29
+FIXTURE_SOURCE_DIR=$root
+FIXTURE_DJANGO_CA_FILE=$dir/server.crt
+FIXTURE_DJANGO_KEY=$django_key
+FIXTURE_INBOUND_CONFIG_KEY=$inbound_key
+FIXTURE_DELIVERY_CONFIG_KEY=$delivery_key
+FIXTURE_SIGNING_KEYS={"k1":"$signing_key"}
+FIXTURE_VERIFIER_DIR=$dir/sdk
+FIXTURE_RELAY_DIR=$dir/relay
+FIXTURE_VERIFIER_TOKEN_FILE=$dir/verifier-token
+FIXTURE_RELAY_TOKEN_FILE=$dir/relay-token
+FIXTURE_MERCHANT_FILE=$dir/merchant
+FIXTURE_PUBLIC_KEY_FILE=$dir/public
+FIXTURE_PRIVATE_KEY_FILE=$dir/private
+EOF
+cat "$dir/scope" >> "$dir/host-render.env"
+docker compose --env-file "$dir/host-render.env" -p "$host_project" \
+  -f deployment/braintree-check/mounted-fixture/host-only.compose.yml config --format json |
+  python3 deployment/braintree-check/mounted-fixture/validate_host_render.py "$host_project" \
+    172.30.253.0/29 "$postgres_tag" "$go_image" "$sdk_image" "$sync_image"
+
+# Produce a separate Docker archive for each expected tag, with OCI mapping.
+for pair in "go $go_image" "sync $sync_image" "sdk $sdk_image" "postgres $postgres_tag"; do
+  read -r role tag <<<"$pair"
+  docker image save "$tag" > "$package/image-$role.tar"
+  runtime_id="$(docker image inspect "$tag" --format '{{.Id}}')"
+  python3 deployment/braintree-check/mounted-fixture/archive_identity.py \
+    "$package/image-$role.tar" "$tag" "$runtime_id" > "$package/image-$role.json"
+done
+git archive --format=tar "$GITHUB_SHA" \
+  docker-compose.go-staging.yml docker-compose.go-staging.braintree-sandbox.yml \
+  deployment/braintree-check/compose.yml deployment/braintree-check/go-isolation-guard.compose.yml \
+  deployment/braintree-check/prepare_shared_daemon.py deployment/braintree-check/assert_isolated_compose.py \
+  deployment/braintree-check/mounted-fixture \
+  dataplane/paid_pending_publisher_draft.sql dataplane/delivery_claim_authority_draft.sql \
+  dataplane/delivery_retention_authority.sql dataplane/testdata/braintree_offline_sdk_fixture.py \
+  > "$package/source.tar"
+printf 'source=%s\nworkflow_run=%s\nworkflow_attempt=%s\nplatform=linux/amd64\ngo_base=%s\npython_base=%s\nuv_base=%s\npostgres_base=%s\n' \
+  "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$go_base" "$py_base" "$uv_base" "$pg_image" \
+  > "$package/provenance.txt"
+(
+  cd "$package"
+  sha256sum image-*.tar image-*.json source.tar provenance.txt > SHA256SUMS
+  sha256sum -c SHA256SUMS
+  tar -cf - SHA256SUMS image-*.tar image-*.json source.tar provenance.txt |
+    gzip -n -4 > "$artifact_dir/braintree-mounted-private.tar.gz"
+)
+(
+  cd "$artifact_dir"
+  sha256sum braintree-mounted-private.tar.gz > archive.sha256
+  cat archive.sha256
+)
