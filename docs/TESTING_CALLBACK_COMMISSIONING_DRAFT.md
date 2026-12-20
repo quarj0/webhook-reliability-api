@@ -65,3 +65,18 @@ not constrain an owner.
   grants, or write Production stores. Test actual installed role sets and
   supported rollback builds rather than only PUBLIC. Audit principal and
   change IDs must be truthful and auditable, not arbitrary request strings.
+
+## Dormant Django checkpoint
+The additive Django migration creates an internal policy/deployment binding,
+one-use canonical membership intent, and inert local outbox. Issuance checks
+active owner/admin membership. Staging locks and revalidates the exact Testing
+project/workspace, actor, membership revision/role, deployment, binding generation,
+supported policy version and validity. The local outbox is not an external
+publication or runtime capability.
+
+Positive Testing fixtures use rollback-only DDL in disposable PostgreSQL.
+Both existing Production-only project acquisition/storage constraints remain
+intentionally intact. Applying this migration cannot create real Testing
+projects, expose a route, provision a provider, or establish provider readiness.
+The next private publisher must revalidate, consume and project once using the
+qualified Testing roles above, and prove end-to-end isolation before activation.

@@ -493,3 +493,42 @@ class LocalForwardingDelivery(models.Model):
         indexes = [
             models.Index(fields=["session", "available_at"], name="local_delivery_available")
         ]
+
+
+class TestingCommissioningBinding(models.Model):
+    """Dormant trusted deployment and policy binding, never created by a web request."""
+
+    project = models.OneToOneField(Project, primary_key=True, on_delete=models.CASCADE)
+    deployment_id = models.UUIDField()
+    version = models.PositiveIntegerField()
+    policy_version = models.PositiveIntegerField()
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+
+class TestingCommissioningIntent(models.Model):
+    """One-use, Testing-only canonical membership attestation."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    binding = models.ForeignKey(TestingCommissioningBinding, on_delete=models.CASCADE)
+    membership = models.ForeignKey("controlplane.AccountMembership", on_delete=models.CASCADE)
+    workspace_id = models.UUIDField(editable=False)
+    actor_id = models.CharField(max_length=128, editable=False)
+    membership_updated_at = models.DateTimeField()
+    membership_role = models.CharField(max_length=20)
+    deployment_id = models.UUIDField()
+    binding_version = models.PositiveIntegerField()
+    policy_version = models.PositiveIntegerField()
+    contract_version = models.PositiveSmallIntegerField(default=1)
+    expires_at = models.DateTimeField(db_index=True)
+    staged_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class TestingCommissioningOutbox(models.Model):
+    """Inert local outbox; no runtime consumer or publication configured."""
+
+    intent = models.OneToOneField(
+        TestingCommissioningIntent, primary_key=True, on_delete=models.CASCADE
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
