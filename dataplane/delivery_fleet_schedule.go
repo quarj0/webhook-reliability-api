@@ -145,6 +145,9 @@ func runCommissionedFleet(ctx context.Context, worker deliveryWorker, key []byte
 	var background sync.WaitGroup
 	background.Go(func() { scheduler.poll(pollCtx, worker, key) })
 	background.Go(func() { runFleetRetention(pollCtx, worker.store) })
+	if worker.commissionedReplay {
+		background.Go(func() { runFleetScheduledReplay(pollCtx, worker.store) })
+	}
 	worker.runClaims(ctx, parallelism, scheduler.runNext)
 	cancel()
 	background.Wait()
