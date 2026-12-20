@@ -172,9 +172,12 @@ test('live standard key lifecycle uses backend responses and never stores the se
   await page.getByRole('button',{name:'Create API Key',exact:true}).click();
   await page.getByLabel('Key Name').fill('Fixture key');
   await expect(page.getByRole('dialog',{name:'Create Scoped API Key'})).toBeVisible();
-  await page.getByRole('button',{name:/Permissions \(Scopes\) Standard project permissions/}).click();
+  await page.getByRole('button',{name:/Permissions \(Scopes\) Full project access/}).click();
   await expect(page.getByRole('group',{name:'Available permissions'}).getByRole('checkbox')).toHaveCount(1);
   await expect(page.getByRole('checkbox',{name:/events:write/})).toBeDisabled();
+  await expect(page.getByRole('checkbox',{name:/Full project access/})).toBeChecked();
+  await expect(page.getByRole('checkbox',{name:/Full project access/})).toBeDisabled();
+  await expect(page.getByText('Send webhook events',{exact:true})).toBeVisible();
   await expect(page.getByText('Send events',{exact:true})).toBeVisible();
   await expect(page.getByText('webhooks:write',{exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Done',exact:true}).click();
