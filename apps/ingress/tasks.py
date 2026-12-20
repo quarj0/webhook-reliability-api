@@ -17,6 +17,6 @@ def prune_local_forwarding_sessions():
 
 @shared_task
 def prune_testing_simulations():
-    if not settings.API_DEV:
+    if not settings.TESTING_WORKSPACE_STAGING:
         return 0
     return prune_testing_simulation_metadata()

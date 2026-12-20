@@ -1,4 +1,4 @@
-"""Opt-in, API-dev-only Testing projects with persistent synthetic outcomes."""
+"""Opt-in, backend-dev-only Testing projects with persistent synthetic outcomes."""
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -50,7 +50,11 @@ class TestingWorkspaceView(ControlPlaneAuthenticatedView):
     parser_classes = [JSONParser]
 
     def initial(self, request, *args, **kwargs):
-        if not settings.TESTING_WORKSPACE_SIMULATION_ENABLED:
+        if not (
+            settings.TESTING_WORKSPACE_STAGING
+            and settings.TESTING_WORKSPACE_SIMULATION_ENABLED
+            and kwargs.get("workspace_id") in settings.TESTING_WORKSPACE_ALLOWED_IDS
+        ):
             raise NotFound()
         super().initial(request, *args, **kwargs)
 

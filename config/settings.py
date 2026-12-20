@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 from .billing_catalog import catalog_defaults, verify_revised_staging_catalog
 from .db_url import parse_postgres_url
+from .testing_workspace_settings import workspace_configuration
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
@@ -115,6 +116,16 @@ if not DEBUG and "*" in ALLOWED_HOSTS:
         "DJANGO_ALLOWED_HOSTS must not contain '*' in production."
     )
 
+TESTING_WORKSPACE_SIMULATION_ENABLED = env_optional_bool(
+    "HOOKSTRIDE_TESTING_WORKSPACE_SIMULATION_ENABLED", False,
+)
+TESTING_WORKSPACE_STAGING, TESTING_WORKSPACE_ALLOWED_IDS = workspace_configuration(
+    marker=os.getenv("HOOKSTRIDE_TESTING_WORKSPACE_STAGE", "").strip(),
+    enabled=TESTING_WORKSPACE_SIMULATION_ENABLED,
+    hosts=ALLOWED_HOSTS,
+    workspaces=os.getenv("HOOKSTRIDE_TESTING_WORKSPACE_ALLOWED_IDS", ""),
+)
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -193,9 +204,6 @@ WSGI_APPLICATION = "config.wsgi.application"
 # This mode is deliberately opt-in and rejects external DATABASE_URL values:
 # never connect a disposable beta backend to a production Neon database.
 API_DEV = env_bool("HOOKSTRIDE_API_DEV", False)
-TESTING_WORKSPACE_SIMULATION_ENABLED = API_DEV and env_optional_bool(
-    "HOOKSTRIDE_TESTING_WORKSPACE_SIMULATION_ENABLED", False,
-)
 database_url = os.getenv("DATABASE_URL", "").strip()
 postgres_host = os.getenv("POSTGRES_HOST", "").strip()
 if API_DEV:
@@ -770,7 +778,7 @@ if ACCOUNT_ERASURE_ENABLED:
     }
 
 # Prune Testing metadata even after its API is disabled; never on the production URLconf.
-if API_DEV:
+if TESTING_WORKSPACE_STAGING:
     CELERY_BEAT_SCHEDULE["prune-testing-simulations"] = {
         "task": "apps.ingress.tasks.prune_testing_simulations",
         "schedule": crontab(minute="*/5"),

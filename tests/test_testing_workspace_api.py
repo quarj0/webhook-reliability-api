@@ -17,11 +17,13 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def workspace(settings):
-    settings.API_DEV = True
+    settings.TESTING_WORKSPACE_STAGING = True
     settings.ROOT_URLCONF = "config.api_urls"
     settings.TESTING_WORKSPACE_SIMULATION_ENABLED = True
     clear_url_caches()
-    return Account.objects.create(name="Isolated Testing", slug="workspace-testing-api")
+    account = Account.objects.create(name="Isolated Testing", slug="workspace-testing-api")
+    settings.TESTING_WORKSPACE_ALLOWED_IDS = {account.pk}
+    return account
 
 
 def client(workspace, role):
@@ -76,17 +78,21 @@ def test_testing_projects_use_persisted_isolated_ids(workspace, settings):
     assert other_browser.get(detail).status_code == 404
     assert Project.objects.filter(pk=production.pk).exists()
 
+    settings.TESTING_WORKSPACE_STAGING = False
     settings.ROOT_URLCONF = "config.urls"
     clear_url_caches()
     assert owner.get(projects).status_code == 404
 
 
-def test_testing_project_and_receipt_authority_revocation_and_limits(workspace, monkeypatch):
+def test_testing_project_and_receipt_authority_revocation_and_limits(
+    workspace, monkeypatch, settings,
+):
     owner, _, _ = client(workspace, AccountMembership.Role.OWNER)
     dev, membership, _ = client(workspace, AccountMembership.Role.DEVELOPER)
     viewer, _, _ = client(workspace, AccountMembership.Role.VIEWER)
     another = Account.objects.create(name="Another workspace", slug="another-testing-workspace")
     foreign, _, _ = client(another, AccountMembership.Role.DEVELOPER)
+    settings.TESTING_WORKSPACE_ALLOWED_IDS = {workspace.pk, another.pk}
     projects = project_url(workspace)
     assert dev.post(projects, {"name": "One"}, format="json").status_code == 403
     assert foreign.get(projects).status_code == 404
@@ -144,7 +150,7 @@ def test_testing_expiry_is_exact_and_prunes_inactive_workspaces(workspace, setti
     workspace.is_active = False
     workspace.save(update_fields=["is_active"])
     settings.TESTING_WORKSPACE_SIMULATION_ENABLED = False
-    settings.API_DEV = False
+    settings.TESTING_WORKSPACE_STAGING = False
     assert prune_testing_simulations() == 0
     settings.API_DEV = True
     assert prune_testing_simulations() == 1
