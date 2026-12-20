@@ -59,23 +59,28 @@ ALTER TABLE hookstride_data.api_keys
 
 CREATE OR REPLACE FUNCTION hookstride_data.key_scope_allowed(grants text[], required_scope text)
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $function$
+    WITH catalog AS (
+        SELECT ARRAY[
+            'events:write', 'events:read', 'events:replay',
+            'destinations:read', 'destinations:write', 'sources:read', 'sources:write',
+            'routes:read', 'routes:write', 'metrics:read', 'alerts:read', 'alerts:write',
+            'usage:read', 'secrets:rotate', 'transforms:write', 'events:bulk-replay'
+        ]::text[] AS allowed
+    )
     SELECT CASE
+        WHEN required_scope IS NULL OR NOT required_scope = ANY(allowed) THEN false
         WHEN grants IS NULL THEN true
         WHEN array_ndims(grants) IS DISTINCT FROM 1 THEN false
         ELSE COALESCE(
             cardinality(grants) > 0
             AND array_position(grants, NULL::text) IS NULL
-            AND grants <@ ARRAY[
-                'events:write', 'events:read', 'events:replay',
-                'destinations:read', 'destinations:write', 'sources:read', 'sources:write',
-                'routes:read', 'routes:write', 'metrics:read', 'alerts:read', 'alerts:write',
-                'usage:read'
-            ]::text[]
+            AND grants <@ allowed
             AND cardinality(grants) = (SELECT count(DISTINCT grant_name) FROM unnest(grants) AS g(grant_name))
             AND required_scope = ANY(grants),
             false
         )
-    END;
+    END
+    FROM catalog;
 $function$;
 
 CREATE INDEX IF NOT EXISTS api_keys_active_project_idx
