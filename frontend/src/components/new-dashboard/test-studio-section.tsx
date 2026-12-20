@@ -96,6 +96,7 @@ export function TestStudioSection({
                   {isSandboxEnv ? 'Simulated signature' : 'Auto-signed with HMAC-SHA256'}
                 </span>
               </div>
+              {isSandboxEnv && <p className="text-xs text-zinc-400">No network delivery or provider signature verification takes place in this simulation.</p>}
               <textarea
                 rows={14}
                 value={testPayloadJson}
