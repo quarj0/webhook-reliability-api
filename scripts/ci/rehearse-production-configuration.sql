@@ -8,6 +8,18 @@ BEGIN
        OR EXISTS (SELECT FROM hookstride_data.projects) THEN
         RAISE EXCEPTION 'Configuration rehearsal requires the empty CI bootstrap database';
     END IF;
+    -- Add simulated future columns before inserting rows with deferred FK
+    -- trigger events. PostgreSQL correctly prohibits DDL after those writes.
+    IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='public.webhooks_project'::regclass
+        AND attname='environment' AND NOT attisdropped) THEN
+        ALTER TABLE public.webhooks_project ADD COLUMN environment text DEFAULT 'production';
+        PERFORM set_config('hookstride.fixture_added_environment','true',true);
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='public.webhooks_apikey'::regclass
+        AND attname='scopes' AND NOT attisdropped) THEN
+        ALTER TABLE public.webhooks_apikey ADD COLUMN scopes jsonb;
+        PERFORM set_config('hookstride.fixture_added_scopes','true',true);
+    END IF;
 END;
 $$;
 INSERT INTO public.webhooks_account (id, name, slug, is_active, created_at, updated_at) VALUES
@@ -148,9 +160,7 @@ DECLARE
     config_payload jsonb := (SELECT payload FROM hookstride_data.production_configuration_stage
         WHERE workspace_id=workspace);
 BEGIN
-    IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='public.webhooks_project'::regclass
-        AND attname='environment' AND NOT attisdropped) THEN
-        ALTER TABLE public.webhooks_project ADD COLUMN environment text DEFAULT 'production';
+    IF current_setting('hookstride.fixture_added_environment',true) = 'true' THEN
         UPDATE public.webhooks_project SET environment='testing'
           WHERE id='20000000-0000-4000-8000-000000000010';
         BEGIN
@@ -162,9 +172,7 @@ BEGIN
         UPDATE public.webhooks_project SET environment='production'
           WHERE id='20000000-0000-4000-8000-000000000010';
     END IF;
-    IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='public.webhooks_apikey'::regclass
-        AND attname='scopes' AND NOT attisdropped) THEN
-        ALTER TABLE public.webhooks_apikey ADD COLUMN scopes jsonb;
+    IF current_setting('hookstride.fixture_added_scopes',true) = 'true' THEN
         UPDATE public.webhooks_apikey SET scopes='["events:read"]'
           WHERE id='40000000-0000-4000-8000-000000000010';
         BEGIN

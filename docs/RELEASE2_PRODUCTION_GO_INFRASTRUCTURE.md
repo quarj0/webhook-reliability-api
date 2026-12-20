@@ -389,7 +389,10 @@ runtime configuration, renew its lease, or transfer authority. The remaining
 publisher operation must consume the exact current stage under the Go
 workspace and source locks, recheck the live canonical source fingerprint,
 atomically apply the entire workspace configuration, and remove the used
-stage. The Django adapter must construct its encrypted payload in the same
-source transaction, and its live connection must be verified against the
-source-table owner. Expired mailbox rows must be cleaned by the reviewed
+stage. The Django `stage_commissioned_configuration` adapter now uses the
+existing configuration builder, checks the exact fenced roster and current
+reservation, and constructs only digests and encrypted blobs within the same
+durable REPEATABLE READ source transaction as the SQL stage. It has no target
+connection or Go lease writes. Its live connection must be verified against
+the source-table owner. Expired mailbox rows must be cleaned by the reviewed
 source/publisher orchestration. No recurring task is enabled by this step.
