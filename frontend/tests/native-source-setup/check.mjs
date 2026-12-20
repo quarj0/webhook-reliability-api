@@ -95,6 +95,11 @@ try {
   capability = ['checkout', {bad:'field'}];
   assert.deepEqual((await read()).nativeSetupProviders,[]);
   assert.equal((await create('checkout')).status,409);
+  capability = ['gitbucket'];
+  assert.deepEqual((await read()).nativeSetupProviders,['gitbucket']);
+  const writesBeforeUnsupported = writes.length;
+  assert.equal((await create('medusa_cloud')).status,409);
+  assert.equal(writes.length,writesBeforeUnsupported);
   capability = ['gitbucket','medusa_cloud'];
   assert.deepEqual((await read()).nativeSetupProviders,['gitbucket','medusa_cloud']);
   assert.equal((await create('medusa_cloud')).status,201);
