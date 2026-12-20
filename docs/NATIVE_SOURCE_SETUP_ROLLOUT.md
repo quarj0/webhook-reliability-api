@@ -54,9 +54,9 @@ allowlist remains Checkout.com and Sumsub.
 
 ## Catalog verification exceptions
 
-Braintree remains discoverable, but native authentication is unavailable
-in this release. The catalog marks it unverified; Go rejects its verifier
-selection rather than accepting legacy digest credentials.
+Braintree is not offered in the public integration catalog. The internal
+provider identifier remains recognized so existing references continue to
+reject unsupported native authentication.
 
 Cloudinary verification requires its documented SHA-256 configuration and
 rejects SHA-1 notifications. This does not enable managed Cloudinary setup;

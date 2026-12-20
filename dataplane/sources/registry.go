@@ -50,9 +50,14 @@ func (r *Registry) List() []ProviderSpec {
 // Catalog returns public read-only metadata entries sorted by slug.
 func (r *Registry) Catalog() []CatalogEntry {
 	specs := r.List()
-	out := make([]CatalogEntry, len(specs))
-	for i, s := range specs {
-		out[i] = s.ToCatalogEntry()
+	out := make([]CatalogEntry, 0, len(specs))
+	for _, s := range specs {
+		// Retired from the integration catalog. Keep the internal spec so
+		// existing references still fail closed rather than changing semantics.
+		if s.Slug == "braintree" {
+			continue
+		}
+		out = append(out, s.ToCatalogEntry())
 	}
 	return out
 }
