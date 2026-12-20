@@ -38,6 +38,7 @@ AS $
       AND session_user = 'hookstride_go_fleet_publisher'
 $;
 REVOKE ALL ON FUNCTION hookstride_data.staging_replay_publisher_target() FROM PUBLIC;
+GRANT USAGE ON SCHEMA hookstride_data TO hookstride_go_fleet_publisher;
 GRANT EXECUTE ON FUNCTION hookstride_data.staging_replay_publisher_target() TO hookstride_go_fleet_publisher;
 GRANT EXECUTE ON FUNCTION hookstride_data.reserve_scheduled_replay(uuid,uuid),
     hookstride_data.due_scheduled_replay_destinations(uuid,integer),
