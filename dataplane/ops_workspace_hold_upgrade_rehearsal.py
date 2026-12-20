@@ -67,11 +67,12 @@ def prepare(conn):
     conn.execute(setup)
 
 
-def publication(conn, *, held, version, request, projects=None):
+def publication(conn, *, held, version, request, projects=None, deadline=None):
     return conn.execute(
         """SELECT hold_version FROM hookstride_data.workspace_ops_hold_publish_v1(
-              %s,%s,%s,%s,7,1,%s,%s,%s,%s,statement_timestamp()+interval '10 minutes')""",
-        (uid(1), uid(2), projects or [uid(11), uid(12)], uid(4), uid(5), version, held, request),
+              %s,%s,%s,%s,7,1,%s,%s,%s,%s,coalesce(%s,clock_timestamp()+interval '10 minutes'))""",
+        (uid(1), uid(2), projects or [uid(11), uid(12)], uid(4), uid(5),
+         version, held, request, deadline),
     ).fetchone()[0]
 
 
@@ -209,7 +210,43 @@ def run(dsn, *, prepare_only=False):
                 ENABLE TRIGGER ops_workspace_outbox_acquisition
             """)
             assert upgrade.expand(owner, **make_plan) == result
-            assert publication(publisher, held=False, version=1, request=uuid4()) == 2
+            late_request = uuid4()
+            late_deadline = owner.execute(
+                "SELECT clock_timestamp()+interval '3 seconds'"
+            ).fetchone()[0]
+
+            def commit_expired_release():
+                with publisher.transaction():
+                    assert publication(
+                        publisher, held=False, version=1, request=late_request,
+                        deadline=late_deadline,
+                    ) == 2
+                    publisher.execute("SELECT pg_sleep(3.1)")
+
+            try:
+                commit_expired_release()
+            except psycopg.errors.InvalidParameterValue as exc:
+                assert exc.diag.message_primary == "Workspace Ops commit deadline expired"
+            else:
+                raise AssertionError("Fresh restore committed after its deadline.")
+            assert owner.execute(
+                "SELECT held,version FROM hookstride_data.ops_workspace_hold_projection"
+            ).fetchall() == [(True, 1)]
+            assert owner.execute(
+                "SELECT count(*) FROM hookstride_data.ops_workspace_hold_receipts"
+            ).fetchone() == (1,)
+            assert_raises(psycopg.errors.InvalidParameterValue, lambda: publication(
+                publisher, held=False, version=1, request=late_request, deadline=late_deadline,
+            ))
+            request = uuid4()
+            deadline = owner.execute(
+                "SELECT clock_timestamp()+interval '3 seconds'"
+            ).fetchone()[0]
+            assert publication(publisher, held=False, version=1, request=request,
+                               deadline=deadline) == 2
+            publisher.execute("SELECT pg_sleep(3.1)")
+            assert publication(publisher, held=False, version=1, request=request,
+                               deadline=deadline) == 2
             assert owner.execute(
                 "SELECT count(*) FROM hookstride_data.ops_workspace_hold_receipts"
             ).fetchone() == (2,)

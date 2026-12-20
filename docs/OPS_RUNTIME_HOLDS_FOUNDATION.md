@@ -299,3 +299,12 @@ Use its `--prepare-only` option on a separate fresh fixture database to
 prepare the versioned publisher for the Django two-database integration
 test. That test accepts only the expected loopback database and the
 `ops_fixture_publisher` fixture login.
+
+For the trusted versioned publisher, a new receipt is also checked during
+PostgreSQL deferred commit validation. A fresh operation which waited past
+its request deadline rolls back its receipt and projection together. An
+exact retry of an already-committed receipt creates no new row, so it can
+still reconcile after the deadline. This is a database precommit check,
+not a claim about the wall-clock moment of WAL fsync. The publisher
+connection is private to the coordinator and does not accept arbitrary SQL
+or change constraint timing.

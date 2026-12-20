@@ -181,7 +181,8 @@ def verify_created_acls(cursor, role):
                    'destination_ops_pause_publish','destination_ops_resume_publish',
                    'destination_ops_pause_allows_candidate','guard_ops_destination_hold_acquisition',
                    'workspace_ops_hold_publish','guard_ops_workspace_hold',
-                   'ops_workspace_hold_catalog_v1','workspace_ops_hold_publish_v1'
+                   'ops_workspace_hold_catalog_v1','workspace_ops_hold_publish_v1',
+                   'check_ops_workspace_hold_request_deadline'
                )
            ), new_tables AS (
                SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -191,7 +192,7 @@ def verify_created_acls(cursor, role):
                    'ops_workspace_hold_receipts','ops_workspace_hold_release'
                )
            )
-           SELECT (SELECT count(*) FROM new_functions)=12
+           SELECT (SELECT count(*) FROM new_functions)=13
               AND (SELECT count(*) FROM new_tables)=6
               AND NOT EXISTS (
                   SELECT FROM new_tables c WHERE c.relowner<>session_user::regrole::oid

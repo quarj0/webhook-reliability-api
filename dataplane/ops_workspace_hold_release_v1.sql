@@ -23,7 +23,8 @@ RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS 
             'destination_ops_pause_publish','destination_ops_resume_publish',
             'destination_ops_pause_allows_candidate','guard_ops_destination_hold_acquisition',
             'workspace_ops_hold_publish','guard_ops_workspace_hold',
-            'ops_workspace_hold_catalog_v1','workspace_ops_hold_publish_v1'
+            'ops_workspace_hold_catalog_v1','workspace_ops_hold_publish_v1',
+            'check_ops_workspace_hold_request_deadline'
         )
         UNION ALL
         SELECT c.relname, format('%s:%s:%s',c.relowner,coalesce(c.relacl::text,''),(
@@ -44,11 +45,11 @@ RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS 
         WHERE n.nspname='hookstride_data' AND t.tgname IN (
             'ops_workspace_event_admission', 'ops_workspace_outbox_acquisition',
             'ops_workspace_permit_acquisition', 'ops_hold_outbox_acquisition',
-            'ops_hold_permit_acquisition', 'ops_hold_destination_outbox',
+            'ops_hold_permit_acquisition', 'ops_hold_destination_outbox', 'ops_workspace_hold_commit_deadline',
             'ops_hold_destination_permit'
         )
     )
-    SELECT CASE WHEN count(*)=25 THEN encode(
+    SELECT CASE WHEN count(*)=27 THEN encode(
         sha256(convert_to(jsonb_agg(jsonb_build_array(label,body) ORDER BY label,body)::text,'UTF8')), 'hex'
     ) END FROM definitions;
 $$;
@@ -79,3 +80,22 @@ $$;
 REVOKE ALL ON FUNCTION hookstride_data.workspace_ops_hold_publish_v1(
     uuid,uuid,uuid[],uuid,bigint,bigint,uuid,bigint,boolean,uuid,timestamptz
 ) FROM PUBLIC;
+
+-- The trusted publisher may stage an operation before the deadline and then
+-- wait on independent Django revalidation. Check at deferred commit
+-- validation, not only when staging. A historical retry inserts nothing.
+CREATE FUNCTION hookstride_data.check_ops_workspace_hold_request_deadline()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+    IF clock_timestamp() >= NEW.request_expires_at THEN
+        RAISE invalid_parameter_value USING MESSAGE = 'Workspace Ops commit deadline expired';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION hookstride_data.check_ops_workspace_hold_request_deadline() FROM PUBLIC;
+
+CREATE CONSTRAINT TRIGGER ops_workspace_hold_commit_deadline
+AFTER INSERT ON hookstride_data.ops_workspace_hold_receipts
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+EXECUTE FUNCTION hookstride_data.check_ops_workspace_hold_request_deadline();
