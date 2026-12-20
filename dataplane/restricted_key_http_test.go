@@ -49,6 +49,7 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 		issue("events:replay"), issue("metrics:read")
 	bulkReplayer := issue(admissionBulkReplayScope)
 	exporter := issue("events:export")
+	destinationTester := issue(admissionDestinationTestScope)
 	store := postgresStore{db: pool}
 	firstGate, secondGate := newRuntimeAdmission(store, false), newRuntimeAdmission(store, false)
 	rateCalls := map[string]int{}
@@ -153,6 +154,17 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 	emptyExport := request(first, "GET", exportPath+"&q="+foreignEvent, exporter, "", "", 200)
 	if strings.Contains(string(emptyExport), foreignEvent) {
 		t.Fatalf("foreign event appeared in export: %s", emptyExport)
+	}
+	testDestination := "destinations/" + tenant.endpoints[0] + "/test/"
+	request(first, "POST", testDestination, writer, "test-not-write", "", 401)
+	request(first, "POST", testDestination, tenant.key, "test-not-legacy", "", 401)
+	request(first, "POST", "events/", destinationTester, "no-general-intake", payload, 401)
+	request(first, "POST", testDestination, destinationTester, "no-custom-body", "{}", 400)
+	request(first, "POST", "destinations/"+other.endpoints[0]+"/test/", destinationTester, "other-test", "", 400)
+	testResult := request(first, "POST", testDestination, destinationTester, "own-test", "", 202)
+	testRetry := request(second, "POST", testDestination, destinationTester, "own-test", "", 202)
+	if string(testResult) != string(testRetry) || !strings.Contains(string(testResult), "\"id\"") {
+		t.Fatalf("scoped destination test must return the same receipt on retry: %s, %s", testResult, testRetry)
 	}
 	digest := sha256.Sum256([]byte(writer))
 	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.api_keys SET revoked_at=now() WHERE digest=$1", digest[:]); err != nil {
