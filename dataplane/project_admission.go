@@ -13,7 +13,7 @@ import (
 const (
 	admissionWriteScope = "events:write"
 	admissionReplayScope = "events:replay"
-	// Bulk is not in the issuable grant registry. Legacy NULL grants preserve
+	// Bulk validates for fenced fixtures only. Legacy NULL grants preserve
 	// existing bulk behavior but single replay does not imply bulk replay.
 	admissionBulkReplayScope = "events:bulk-replay"
 )
