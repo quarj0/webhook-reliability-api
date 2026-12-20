@@ -20,6 +20,7 @@ from apps.billing.go_escrow import (
     renew_workspace_allowance,
 )
 from apps.billing.models import WorkspaceGoAllocation
+from apps.controlplane.braintree_sandbox_publish import published_sandbox_inbound
 from apps.controlplane.go_delivery_sync import sync_destination_delivery
 from apps.controlplane.go_history_key import (
     fleet_history_token,
@@ -330,5 +331,9 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 sync_destination_delivery(
                     cursor, project_id, config.delivery, config.delivery_replay_policies,
                 )
-                if not sync_inbound_sources(cursor, project_id, config.inbound):
+                inbound = published_sandbox_inbound(
+                    cursor, config=config, workspace_id=workspace_id, project_id=project_id,
+                    inbound_key=inbound_key, initial=initial,
+                )
+                if not sync_inbound_sources(cursor, project_id, inbound):
                     raise GoEscrowConflict("An inbound source belongs to another project.")

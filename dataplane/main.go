@@ -18,6 +18,7 @@ func main() {
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
+	stagingPublicIngress := os.Args[1] == "staging-serve-public-ingress"
 	command, err := stagingRuntimeCommand(os.Args[1])
 	if err != nil {
 		log.Fatal("could not clear retired staging project selectors")
@@ -146,6 +147,18 @@ func main() {
 		log.Fatal("choose either managed inbound configuration or the private pilot file")
 	}
 	intake := newGroupedIntake(postgresStore{writer})
+	braintreeReceiver, err := configureBraintreeSandboxReceiver(os.Getenv, stagingPublicIngress, managedSources, intake)
+	if err != nil {
+		log.Fatal("invalid private Braintree sandbox receiver configuration")
+	}
+	if braintreeReceiver != nil {
+		listener, err := braintreeReceiver.listen()
+		if err != nil {
+			log.Fatal("private Braintree sandbox receiver socket unavailable")
+		}
+		defer listener.Close()
+		go braintreeReceiver.serve(ctx, listener)
+	}
 	var admission *projectAdmission
 	if admissionEnabled {
 		admission = newRuntimeAdmission(postgresStore{ingressReader}, os.Getenv("HOOKSTRIDE_GO_BOUNDED_AUTH_WAIT") == "1")
@@ -178,9 +191,9 @@ func main() {
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
-			admission:            admission,
+			admission:               admission,
 			destinationHealthReader: postgresStore{metrics},
-			recoveryNoticeReader: postgresStore{metrics},
+			recoveryNoticeReader:    postgresStore{metrics},
 			ready: func(ctx context.Context) error {
 				if err := writer.Ping(ctx); err != nil {
 					return err

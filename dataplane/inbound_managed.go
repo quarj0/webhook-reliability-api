@@ -131,8 +131,14 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	aad := []byte("hookstride:go-inbound:v1:" + project + ":" + id)
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
-		source.ID != id || source.Project != project || len(source.Secret) < 16 ||
-		!validManagedProvider(source, s.commissioned) {
+		source.ID != id || source.Project != project {
+		return inboundSource{}, false, invalid
+	}
+	// Private sandbox sources are never addressable on the ordinary ingress mux.
+	if source.Provider == "braintree" {
+		return inboundSource{}, false, nil
+	}
+	if len(source.Secret) < 16 || !validManagedProvider(source, s.commissioned) {
 		return inboundSource{}, false, invalid
 	}
 	for _, route := range source.Routes {
