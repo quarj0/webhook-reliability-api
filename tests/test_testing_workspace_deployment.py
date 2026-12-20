@@ -67,7 +67,8 @@ def test_source_and_registry_coolify_staging_manifests(tmp_path):
         for values in [("", "0", ""), (STAGE_MARKER, "1", WORKSPACE)]:
             out = subprocess.run(
                 ["docker", "compose", "--env-file", str(envfile), "-f", manifest,
-                 "config", "--format", "json"], check=True, env={**base, **dict(zip(KEYS, values))},
+                 "config", "--format", "json"], check=True,
+                env={**base, **dict(zip(KEYS, values, strict=True))},
                 capture_output=True, text=True,
             )
             services = json.loads(out.stdout)["services"]

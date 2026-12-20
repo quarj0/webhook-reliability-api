@@ -152,7 +152,7 @@ def test_testing_expiry_is_exact_and_prunes_inactive_workspaces(workspace, setti
     settings.TESTING_WORKSPACE_SIMULATION_ENABLED = False
     settings.TESTING_WORKSPACE_STAGING = False
     assert prune_testing_simulations() == 0
-    settings.API_DEV = True
+    settings.TESTING_WORKSPACE_STAGING = True
     assert prune_testing_simulations() == 1
     assert not TestingWorkspaceSimulation.objects.filter(pk=row.pk).exists()
     assert TestingWorkspaceSimulation.objects.filter(pk=remaining.pk).exists()
