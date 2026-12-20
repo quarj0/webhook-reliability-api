@@ -1,0 +1,186 @@
+# Render-only operator manifest for a new approved disposable host project.
+# No build, pull, public edge, worker, probe or egress service.
+x-fixture-labels: &fixture-labels
+  org.hookstride.fixture: braintree-mounted-private
+  traefik.enable: "false"
+
+x-app-safety: &app-safety
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: "no"
+  pids_limit: 64
+  mem_limit: 256m
+  cpus: 0.5
+  labels: *fixture-labels
+
+x-db: &db
+  image: ${FIXTURE_POSTGRES_IMAGE:?verified archive-local image tag}
+  pull_policy: never
+  restart: "no"
+  networks: [control-db]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 64
+  mem_limit: 256m
+  cpus: 0.5
+  labels: *fixture-labels
+
+x-go-env: &go-env
+  HOOKSTRIDE_DATA_PLANE_DATABASE_URL: postgresql://hookstride_go@postgres:5432/hookstride_go_staging?sslmode=disable
+  PGPASSWORD: disposable-fixture-only
+
+x-binding: &binding
+  HOOKSTRIDE_BRAINTREE_WORKSPACE_ID: ${HOOKSTRIDE_BRAINTREE_WORKSPACE_ID:?fresh isolated workspace UUID}
+  HOOKSTRIDE_BRAINTREE_PROJECT_ID: ${HOOKSTRIDE_BRAINTREE_PROJECT_ID:?fresh isolated project UUID}
+  HOOKSTRIDE_BRAINTREE_SOURCE_ID: ${HOOKSTRIDE_BRAINTREE_SOURCE_ID:?fresh isolated source UUID}
+  HOOKSTRIDE_BRAINTREE_ACTIVATION_ID: ${HOOKSTRIDE_BRAINTREE_ACTIVATION_ID:?committed fixture activation UUID}
+
+services:
+  postgres:
+    <<: *db
+    environment:
+      POSTGRES_USER: hookstride_go
+      POSTGRES_DB: hookstride_go_staging
+      POSTGRES_PASSWORD: disposable-fixture-only
+    volumes: [go-fixture-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "hookstride_go", "-d", "hookstride_go_staging"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  django-fixture:
+    <<: *db
+    environment:
+      POSTGRES_USER: fixture
+      POSTGRES_DB: hookstride_braintree_fixture
+      POSTGRES_PASSWORD: disposable-fixture-only
+    volumes: [django-fixture-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "fixture", "-d", "hookstride_braintree_fixture"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  init-schema:
+    <<: *app-safety
+    image: ${FIXTURE_GO_IMAGE:?verified archive-local image tag}
+    pull_policy: never
+    command: [init-schema]
+    networks: [control-db]
+    environment: *go-env
+  go-api:
+    <<: *app-safety
+    image: ${FIXTURE_GO_IMAGE:?verified archive-local image tag}
+    pull_policy: never
+    command: [staging-serve-public-ingress]
+    networks: [control-db]
+    environment:
+      <<: [*go-env, *binding]
+      HOOKSTRIDE_GO_INBOUND_CONFIG_KEY: ${FIXTURE_INBOUND_CONFIG_KEY:?ephemeral fixture key}
+      HOOKSTRIDE_GO_PUBLIC_API_ENABLED: "1"
+      HOOKSTRIDE_GO_FLEET_TARGET_ID: ${HOOKSTRIDE_BRAINTREE_TARGET_ID:?isolated allocated target}
+      HOOKSTRIDE_GO_ALLOW_IDLE_WORKER: "1"
+      HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR: 0.0.0.0:8088
+      HOOKSTRIDE_BRAINTREE_PRIVATE_MODE: sandbox-only
+      HOOKSTRIDE_BRAINTREE_PRIVATE_SOCKET: /run/hookstride-braintree-verifier/sdk.sock
+      HOOKSTRIDE_BRAINTREE_RELAY_SOCKET: /run/hookstride-braintree-relay/relay.sock
+      HOOKSTRIDE_BRAINTREE_PRIVATE_TOKEN_FILE: /run/secrets/braintree_verifier_token
+      HOOKSTRIDE_BRAINTREE_RELAY_TOKEN_FILE: /run/secrets/braintree_relay_token
+    healthcheck:
+      test: ["CMD", "/hookstride-data-plane", "check-health"]
+      interval: 4s
+      timeout: 3s
+      retries: 10
+    secrets: [braintree_verifier_token, braintree_relay_token]
+    volumes:
+      - type: bind
+        source: ${FIXTURE_VERIFIER_DIR:?private owned directory}
+        target: /run/hookstride-braintree-verifier
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FIXTURE_RELAY_DIR:?private owned directory}
+        target: /run/hookstride-braintree-relay
+        bind: {create_host_path: false}
+  braintree-sandbox-verifier:
+    <<: *app-safety
+    image: ${FIXTURE_SDK_IMAGE:?verified archive-local image tag}
+    pull_policy: never
+    network_mode: none
+    environment:
+      <<: *binding
+      HOOKSTRIDE_BRAINTREE_PRIVATE_MODE: sandbox-only
+      HOOKSTRIDE_BRAINTREE_PRIVATE_SOCKET: /run/hookstride-braintree-verifier/sdk.sock
+      HOOKSTRIDE_BRAINTREE_PRIVATE_TOKEN_FILE: /run/secrets/braintree_verifier_token
+      BRAINTREE_SANDBOX_MERCHANT_ID_FILE: /run/secrets/braintree_sandbox_merchant_id
+      BRAINTREE_SANDBOX_PUBLIC_KEY_FILE: /run/secrets/braintree_sandbox_public_key
+      BRAINTREE_SANDBOX_PRIVATE_KEY_FILE: /run/secrets/braintree_sandbox_private_key
+    secrets:
+      - braintree_verifier_token
+      - braintree_sandbox_merchant_id
+      - braintree_sandbox_public_key
+      - braintree_sandbox_private_key
+    volumes:
+      - type: bind
+        source: ${FIXTURE_VERIFIER_DIR:?private owned directory}
+        target: /run/hookstride-braintree-verifier
+        bind: {create_host_path: false}
+  config-sync:
+    <<: *app-safety
+    image: ${FIXTURE_SYNC_IMAGE:?verified archive-local image tag}
+    pull_policy: never
+    networks: [control-db]
+    command: [python, /app/fixture.py, before]
+    environment:
+      <<: *binding
+      DJANGO_DEBUG: "0"
+      DJANGO_SECRET_KEY: ${FIXTURE_DJANGO_KEY:?generated for this run only}
+      DJANGO_ALLOWED_HOSTS: localhost
+      DATABASE_URL: postgresql://fixture:disposable-fixture-only@django-fixture:5432/hookstride_braintree_fixture?sslmode=verify-full&sslrootcert=/app/fixture-ca.crt&gssencmode=disable
+      POSTGRES_CONN_MAX_AGE: "0"
+      PGCONNECT_TIMEOUT: "5"
+      WEBHOOK_SIGNING_KEYS: ${FIXTURE_SIGNING_KEYS:?generated for this run only}
+      WEBHOOK_SIGNING_ACTIVE_KEY_ID: k1
+      WEBHOOK_SIGNING_ALLOW_PLAINTEXT: "0"
+      WEBHOOK_INGRESS_ENABLED: "0"
+      HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: ${FIXTURE_DELIVERY_CONFIG_KEY:?ephemeral fixture key}
+      HOOKSTRIDE_GO_INBOUND_CONFIG_KEY: ${FIXTURE_INBOUND_CONFIG_KEY:?ephemeral fixture key}
+      HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL: postgresql://hookstride_go@postgres:5432/hookstride_go_staging?sslmode=disable
+      HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD: disposable-fixture-only
+      HOOKSTRIDE_BRAINTREE_MOUNTED_FIXTURE: github-disposable
+    volumes:
+      - type: bind
+        source: ${FIXTURE_SOURCE_DIR:?verified extracted source directory}/dataplane
+        target: /fixture-sql
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FIXTURE_SOURCE_DIR:?verified extracted source directory}/deployment/braintree-check/mounted-fixture/bootstrap.py
+        target: /app/fixture.py
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${FIXTURE_DJANGO_CA_FILE:?dedicated verify-full fixture CA}
+        target: /app/fixture-ca.crt
+        read_only: true
+        bind: {create_host_path: false}
+    tmpfs: [/tmp:size=32m,nosuid,nodev,noexec]
+secrets:
+  braintree_verifier_token:
+    file: ${FIXTURE_VERIFIER_TOKEN_FILE:?fresh private 0600 file}
+  braintree_relay_token:
+    file: ${FIXTURE_RELAY_TOKEN_FILE:?fresh distinct private 0600 file}
+  braintree_sandbox_merchant_id:
+    file: ${FIXTURE_MERCHANT_FILE:?synthetic fixture only}
+  braintree_sandbox_public_key:
+    file: ${FIXTURE_PUBLIC_KEY_FILE:?synthetic fixture only}
+  braintree_sandbox_private_key:
+    file: ${FIXTURE_PRIVATE_KEY_FILE:?synthetic fixture only}
+networks:
+  control-db:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${FIXTURE_CONTROL_SUBNET:?unused isolated private /29 from read-only preflight}
+volumes:
+  go-fixture-data: {}
+  django-fixture-data: {}
