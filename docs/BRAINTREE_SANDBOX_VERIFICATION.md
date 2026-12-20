@@ -85,10 +85,33 @@ the private relay, and no public unregister/verify/challenge endpoint.
 Do not reuse lingering sockets after an unclean shutdown; remove stale socket
 files only after confirming their owning services have stopped.
 
-A signed Control Panel Check URL notification (`kind=check`) follows the
-same receipt path as another provider notification; the legacy SDK challenge
-operation is private and not exposed to a vendor callback. The original
-capture, the durable receipt, replay without a second quota debit, and
-delivery to just the approved isolated receiver must be observed before
-public rollout can be discussed. A generated SDK fixture or a completed
-Compose render is not a Braintree-originated callback or deployment.
+### Approved, time-limited Check URL rehearsal
+
+The optional capture handler is not mounted or deployed by this change. Stop
+unless the owner separately approves the first-party HTTPS hostname and one
+temporary path, a window of at most 15 minutes, the exact isolated dev
+binding above, and creation and removal of one disposable sandbox webhook.
+Use the Braintree sandbox only, with one harmless required notification
+selection; trigger only **Check URL**, not a payment or a subscription event.
+Never use an external request-capture or tunnel service.
+
+The approved edge must forward only the exact configured POST path to the
+capture handler, not to the verifier or relay socket. Disable request-body,
+header, and full URL logging, tracing and buffering at the edge and the
+capture service. Do not persist or export the form, signature, authorization
+header or path. The capture handler forwards the signed form unchanged to
+the fixed Unix relay; only an authenticated `check` with exactly one approved
+destination may commit. The duplicate proof privately forwards the same bytes
+during the original request and requires the same durable receipt. A second
+click of Check URL is not a replay of that original request.
+
+Record only the sanitized outcome: same receipt and event on the duplicate,
+one quota debit, and one signed delivery to the approved test receiver.
+A generated SDK fixture is not provider-originated proof. Verify the actual
+Unix listeners on the approved target before opening any callback route.
+
+At the end, or immediately on any mismatch, disable the edge route and
+capture handler; remove the Sandbox webhook, revoke ephemeral relay and
+verifier tokens and temporary sandbox credentials, clear the private binding,
+stop the services and remove the stale sockets after verifying shutdown.
+Confirm the route has closed and the temporary binding has been pruned.

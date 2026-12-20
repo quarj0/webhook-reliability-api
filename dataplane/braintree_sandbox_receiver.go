@@ -171,8 +171,15 @@ func (a *braintreeSandboxReceiver) receive(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
+	// This private rehearsal is for the sandbox Control Panel Check only.
+	// Enforce the kind returned by the authenticated vendor SDK, not a field
+	// from untrusted input or an intermediary.
+	if verified.Kind != "check" {
+		writeError(w, http.StatusBadRequest, "not a sandbox Check notification")
+		return
+	}
 	msg, err := braintreeSandboxMessage(source, body, verified)
-	if err != nil {
+	if err != nil || len(msg.Destinations) != 1 {
 		writeError(w, http.StatusBadRequest, "invalid sandbox notification")
 		return
 	}
