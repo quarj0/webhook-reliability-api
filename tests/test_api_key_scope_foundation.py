@@ -32,7 +32,10 @@ class ScopePolicyTests(SimpleTestCase):
                 require_django_key_scope(["events:read"], route_name=route, method=method)
 
     def test_invalid_grants_fail_closed(self):
-        for scopes in ([], ["unknown"], ["*"], ["full_project_access"], ["events:read", "events:read"], "events:read"):
+        for scopes in (
+            [], ["unknown"], ["*"], ["full_project_access"],
+            ["events:read", "events:read"], "events:read",
+        ):
             with self.subTest(scopes=scopes), self.assertRaises(PermissionDenied):
                 require_django_key_scope(scopes, route_name="event-detail", method="GET")
         require_django_key_scope(None, route_name="unmapped", method="GET")
