@@ -828,9 +828,10 @@ test('signed-in Testing saves projects and simulations via scoped APIs without t
     id: testingId, account_id: workspaceId, name, environment: 'testing', is_active: true,
     role: 'owner', updated_at: '2026-01-01T12:00:00Z',
   });
+  const at = Date.now();
   const receipt = {
-    id: receiptId, status: 'simulated', submitted_at: '2026-01-01T12:00:00Z',
-    expires_at: '2026-01-03T12:00:00Z',
+    id: receiptId, status: 'simulated', submitted_at: new Date(at).toISOString(),
+    expires_at: new Date(at + 48 * 60 * 60 * 1000).toISOString(),
   };
   await context.route('**/api/dashboard/live**', route => {
     if (route.request().method() !== 'GET') productionWrites.push(route.request().method());
@@ -887,6 +888,9 @@ test('signed-in Testing saves projects and simulations via scoped APIs without t
   await expect(page.getByText(receiptId,{exact:true})).toBeVisible();
   await page.reload();
   await expect(page.getByText(receiptId,{exact:true})).toBeVisible();
+  await page.locator('nav').getByRole('button',{name:/^Inbound Sources/}).click();
+  await expect(page.getByText('This feature is unavailable in Testing.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'New Source',exact:true})).toHaveCount(0);
   await page.locator('aside').getByRole('button',{name:'Production',exact:true}).click();
   await page.locator('nav').getByRole('button',{name:/^Projects/}).click();
   await expect(page.getByRole('heading',{name:'Production only',exact:true})).toBeVisible();

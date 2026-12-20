@@ -127,6 +127,7 @@ function Simulations({ workspace, project, studio }: {workspace: string; project
   const [cursor, setCursor] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
+  const [historyFailed, setHistoryFailed] = useState(false);
   const [version, setVersion] = useState(0);
   const [sending, setSending] = useState(false);
   const request = useRef("");
@@ -138,8 +139,9 @@ function Simulations({ workspace, project, studio }: {workspace: string; project
     liveRequest(endpoint + "?" + params, { signal: controller.signal })
       .then((data: { results: Receipt[]; next_after: string | null }) => {
         if (controller.signal.aborted) return;
-        setRows(data.results);
+        setRows(data.results.filter(row => Date.parse(row.expires_at) > Date.now()));
         setCursor(data.next_after);
+        setHistoryFailed(false);
         setLoading(false);
       })
       .catch(() => {
@@ -147,10 +149,18 @@ function Simulations({ workspace, project, studio }: {workspace: string; project
         setRows([]);
         setCursor(null);
         setLoading(false);
-        setNotice("Testing history is unavailable.");
+        setHistoryFailed(true);
       });
     return () => controller.abort();
   }, [after, project.id, version, workspace]);
+  useEffect(() => {
+    if (!rows.length) return;
+    const expiry = Math.min(...rows.map(row => Date.parse(row.expires_at)));
+    const timer = setTimeout(() =>
+      setRows(previous => previous.filter(row => Date.parse(row.expires_at) > Date.now())),
+    Math.max(1, expiry - Date.now() + 1));
+    return () => clearTimeout(timer);
+  }, [rows]);
   async function submit() {
     if (pending.current) return;
     pending.current = true;
@@ -181,6 +191,12 @@ function Simulations({ workspace, project, studio }: {workspace: string; project
       <button type="button" className={primary} disabled={sending} onClick={() => void submit()}>Record simulation</button>}
     {notice && <p className="text-xs text-zinc-300" role="status">{notice}</p>}
     {loading ? <p className="text-xs" role="status">Loading Testing history…</p> :
+      historyFailed ? <div className="text-xs" role="status">
+        Testing history is unavailable.{" "}
+        <button type="button" className="text-indigo-300" onClick={() => {
+          setLoading(true); setAfter(""); setVersion(value => value + 1);
+        }}>Retry history</button>
+      </div> :
       rows.length ? <ul className="space-y-2">{rows.map(row => <li key={row.id} className="flex flex-wrap gap-3 text-xs">
         <span className="text-amber-300">Simulated</span>
         <span className="font-mono break-all">{row.id}</span>
