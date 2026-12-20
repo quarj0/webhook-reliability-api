@@ -22,6 +22,9 @@ var scheduledPublicationSQL string
 //go:embed experimental/lease_replay_recovery.sql
 var leaseReplayRecoverySQL string
 
+//go:embed experimental/lease_replay_publication.sql
+var leaseReplayPublicationSQL string
+
 func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	ctx, admin := deliveryTestDatabase(t)
 	exec := func(sql string, args ...any) {
@@ -68,10 +71,12 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	exec(scheduledDueSQL, pgx.QueryExecModeSimpleProtocol)
 	exec(scheduledPublicationSQL, pgx.QueryExecModeSimpleProtocol)
 	exec(leaseReplayRecoverySQL, pgx.QueryExecModeSimpleProtocol)
+	exec(leaseReplayPublicationSQL, pgx.QueryExecModeSimpleProtocol)
 	t.Cleanup(func() {
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := admin.Exec(end, `DROP FUNCTION hookstride_data.advance_lease_replay(uuid,uuid,integer);
+		if _, err := admin.Exec(end, `DROP FUNCTION hookstride_data.publish_recovery_replay(uuid,bigint,jsonb);
+			DROP FUNCTION hookstride_data.advance_lease_replay(uuid,uuid,integer);
 			DROP TABLE hookstride_data.recovery_replay_projection;
 			DROP FUNCTION hookstride_data.publish_scheduled_replay(uuid,bigint,jsonb);
 			DROP FUNCTION hookstride_data.due_scheduled_replay_destinations(uuid,integer);
@@ -124,8 +129,8 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 		recovery_due_at=clock_timestamp()-interval '1 second' WHERE id=$1`, event)
 	exec(`DELETE FROM hookstride_data.delivery_outbox WHERE event_id=$1`, event)
 	exec(`INSERT INTO hookstride_data.delivery_attempts
-		(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,failure_type)
-		VALUES($1,1,503,'failed',0,0,'receiver_http')`, event)
+		(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,failure_type,finished_at)
+		VALUES($1,1,503,'failed',0,0,'receiver_http',clock_timestamp()-interval '1 minute')`, event)
 
 	query := `SELECT hookstride_data.reserve_scheduled_replay($1,$2)`
 	if err := pinned.QueryRow(ctx, query, tenant.project, dest).Scan(new(bool)); !claimAuthoritySQLState(err, "42501") {
@@ -212,15 +217,17 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 		t.Fatalf("recovery should not be granted by default: %v", err)
 	}
 	exec("GRANT EXECUTE ON FUNCTION hookstride_data.advance_lease_replay(uuid,uuid,integer) TO "+pgx.Identifier{workerName}.Sanitize())
+	exec("GRANT EXECUTE ON FUNCTION hookstride_data.publish_recovery_replay(uuid,bigint,jsonb) TO "+pgx.Identifier{publisherName}.Sanitize())
 	for _, policy := range []struct { name string; cap int }{{"flex", 3}, {"team", 10}} {
 		exec(`DELETE FROM hookstride_data.delivery_outbox WHERE event_id=$1`, event)
 		exec(`UPDATE hookstride_data.events SET status='failed', recovery_replay_count=$2
 			WHERE id=$1`, event, policy.cap-1)
-		exec(`INSERT INTO hookstride_data.recovery_replay_projection
-			(project_id,destination_id,generation,epoch,policy,plan,cap,expires_at)
-			VALUES($1,$2,$3,1,decode(repeat('11',32),'hex'),$4,$5,clock_timestamp()+interval '1 hour')
-			ON CONFLICT (project_id,destination_id) DO UPDATE SET plan=EXCLUDED.plan,cap=EXCLUDED.cap`,
-			tenant.project,dest,generation,policy.name,policy.cap)
+		if _, err := publisher.Exec(ctx, `SELECT hookstride_data.publish_recovery_replay($1,$2,$3::jsonb)`,
+			tenant.project,generation,[]map[string]any{
+				{"destination_id": dest, "policy": strings.Repeat("11", 32), "plan": policy.name, "cap": policy.cap},
+			}); err != nil {
+			t.Fatalf("publish %s replay: %v",policy.name,err)
+		}
 		if err := pinned.QueryRow(ctx, recover, probe, "3abda370-9565-4b7c-b699-f918942724df").Scan(&changed); err != nil || changed {
 			t.Fatalf("wrong lease accepted: %t %v", changed,err)
 		}
