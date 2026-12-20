@@ -1,3 +1,4 @@
+import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source-setup";
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
@@ -368,6 +369,10 @@ async function destinationMutation(token: string, body: Row) {
 }
 
 const providers = ["custom", "paystack", "github", "stripe", "shopify"];
+const managedIngestPath = "/ingest/v2/<source_id>/";
+function advertisedManagedProviders(inventory: Row) {
+  return inventory.ingest_path === managedIngestPath ? managedSourceSetup(inventory.native_setup_providers) : [];
+}
 function validSource(v: unknown): v is Row & {id:string; name:string; provider:string; routing:string; is_active:boolean} {
   return record(v) && typeof v.id === "string" && uuid.test(v.id) && typeof v.name === "string" &&
     typeof v.provider === "string" && typeof v.routing === "string" && typeof v.is_active === "boolean";
@@ -384,7 +389,7 @@ function sourceMetadata(source: Row, path: unknown) {
   const origin = source.runtime === "go" ? secureOrigin(source.ingest_origin) :
     secureOrigin(process.env.HOOKSTRIDE_BACKEND_ORIGIN);
   // Never invent a public endpoint from preview data or from an unrecognized path.
-  const ingestUrl = origin && path === "/ingest/v2/<source_id>/" && typeof source.id === "string" && uuid.test(source.id)
+  const ingestUrl = origin && path === managedIngestPath && typeof source.id === "string" && uuid.test(source.id)
     ? origin + "/ingest/v2/" + source.id + "/" : null;
   return {id:source.id,name:source.name,provider:source.provider,routing:source.routing,is_active:source.is_active,
     advanced_conditions:source.advanced_conditions === true,reference_path:source.reference_path,created_at:source.created_at,
@@ -421,6 +426,7 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
   return reply({sources:sourceList,routes:routeList,destinations:d.results.map(destinationMetadata),
     destinationPage:Number(page),hasNext:d.next!==null,hasPrevious:d.previous!==null,
     shopifyAvailable:!!secureOrigin(a.shopify_ingest_origin),
+    nativeSetupProviders:createSource ? advertisedManagedProviders(a) : [],
     capabilities:{createSource,createRoute,createConditions,renameSource,updateSecret:canManage}});
 }
 function shortString(v:unknown, max:number): v is string {
@@ -451,14 +457,15 @@ async function ingressMutation(token:string, body:Row) {
     action==="rename_source"?[...common,"source_id","name"]:
     [...common,"source_id","destination_id","event_pattern",...(action==="create_condition_route"?["conditions"]:[])];
   if(Object.keys(body).some(k=>!allowed.includes(k)))return failure(400);
+  const managedCreate=action==="create_source" && isManagedSourceProvider(body.provider);
   if(action==="create_source"){
-    if(!shortString(body.name,120)||typeof body.provider!=="string"||!providers.includes(body.provider))return failure(400);
+    if(!shortString(body.name,120)||typeof body.provider!=="string"||(!providers.includes(body.provider)&&!managedCreate))return failure(400);
     if(body.provider==="custom" && body.signing_secret!==undefined)return failure(400);
     if(body.provider!=="custom" && body.provider!=="stripe" && !shortString(body.signing_secret,255))return failure(400);
     if(body.signing_secret!==undefined && !shortString(body.signing_secret,255))return failure(400);
     if(body.provider==="stripe" && body.signing_secret!==undefined && !String(body.signing_secret).startsWith("whsec_"))return failure(400);
     if(body.default_destination!==undefined && (typeof body.default_destination!=="string"||!uuid.test(body.default_destination)))return failure(400);
-    if(body.provider==="shopify" && !body.default_destination)return failure(400);
+    if((body.provider==="shopify" || managedCreate) && !body.default_destination)return failure(400);
   } else {
     if(typeof body.source_id!=="string"||!uuid.test(body.source_id))return failure(400);
     if(action==="provider_secret" && !shortString(body.signing_secret,255))return failure(400);
@@ -482,6 +489,7 @@ async function ingressMutation(token:string, body:Row) {
   if(!record(result.data)||!Array.isArray(result.data.sources)||!result.data.sources.every(validSource))return failure(502);
   const source=result.data.sources.find(v=>v.id===body.source_id);
   if(action!=="create_source"&&!source)return failure(404);
+  if(managedCreate && !advertisedManagedProviders(result.data).includes(String(body.provider)))return failure(409);
   if(action==="create_source"&&body.provider==="shopify"&&!secureOrigin(result.data.shopify_ingest_origin))return failure(409);
   if(action==="provider_secret"&&(!source||source.provider==="custom"||(source.provider==="stripe"&&!String(body.signing_secret).startsWith("whsec_"))))return failure(400);
   if((action==="create_route"||action==="create_condition_route")&&
@@ -517,7 +525,11 @@ async function ingressMutation(token:string, body:Row) {
     if(action==="create_source"){
       if(!validSource(data)||data.provider!==body.provider)return failure(502);
       if(data.provider==="custom"&&(typeof data.signing_secret!=="string"||!data.signing_secret))return failure(502);
-      return reply({source:sourceMetadata(data,result.data.ingest_path),...(data.provider==="custom"?{signing_secret:data.signing_secret}:{})},201);
+      const metadata=sourceMetadata(data,result.data.ingest_path);
+      if(managedCreate && (metadata.runtime!=="go" || metadata.routing!=="rules" || metadata.is_active!==true || !metadata.ingest_url ||
+        !validRoute(data.default_route) || data.default_route.source!==data.id || data.default_route.endpoint!==body.default_destination ||
+        data.default_route.event_pattern!=="*" || data.default_route.is_active!==true))return failure(502);
+      return reply({source:metadata,...(data.provider==="custom"?{signing_secret:data.signing_secret}:{})},201);
     }
     if(action==="create_condition_route" && !validConditions(data.conditions)) return failure(502);
     return reply({id:data.id},201);

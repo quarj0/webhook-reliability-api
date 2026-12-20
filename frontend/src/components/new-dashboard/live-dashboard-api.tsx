@@ -2,6 +2,7 @@
 // @ts-nocheck
 "use client";
 
+import { managedSourceSetup, MANAGED_SOURCE_OPTIONS } from "@/lib/native-source-setup";
 import { useState, useEffect, useCallback } from "react";
 import { ApiKeysSection } from "./api-keys-section";
 import { LiveDestinations } from "./live-destinations";
@@ -567,6 +568,7 @@ const noResources = Object.freeze({
   overview: null,
   destinationCapabilities: {},
   sourceCapabilities: {},
+  nativeSetupProviders: [],
   loading: false,
 });
 export function useLiveResources(enabled, projectId) {
@@ -617,7 +619,7 @@ export function useLiveResources(enabled, projectId) {
       ).map((src) => ({
         id: src.id,
         name: src.name,
-        provider: providerNames[src.provider] ?? src.provider,
+        provider: providerNames[src.provider] ?? MANAGED_SOURCE_OPTIONS.find(([slug]) => slug === src.provider)?.[1] ?? src.provider,
         ingestUrl: src.ingest_url ?? "—",
         status: src.is_active ? "Active" : "Paused",
         verification: "—",
@@ -679,6 +681,7 @@ export function useLiveResources(enabled, projectId) {
         overview,
         destinationCapabilities: d?.capabilities ?? {},
         sourceCapabilities: ingress?.capabilities ?? {},
+        nativeSetupProviders: ingress?.capabilities?.createSource === true && Array.isArray(ingress.sources) ? managedSourceSetup(ingress.nativeSetupProviders) : [],
         failed: results.some((x) => x.status === "rejected"),
       });
     });
