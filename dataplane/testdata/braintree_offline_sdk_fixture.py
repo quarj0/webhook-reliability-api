@@ -32,5 +32,15 @@ elif sys.argv[1] == "verify":
         "occurred_at": result.event_time.isoformat(),
         "receipt_key": result.receipt_key,
     }))
+elif sys.argv[1] == "serve":
+    from apps.ingress.braintree_private_verifier import PrivateVerifierServer, Scope, Verifier
+
+    path, token, *ids = sys.argv[2:]
+    with (
+        patch("socket.socket.connect", side_effect=AssertionError("network forbidden")),
+        patch("socket.create_connection", side_effect=AssertionError("network forbidden")),
+        PrivateVerifierServer(path, Verifier(Scope(*ids), token, creds)) as server,
+    ):
+        server.serve_forever()
 else:
     raise SystemExit(1)
