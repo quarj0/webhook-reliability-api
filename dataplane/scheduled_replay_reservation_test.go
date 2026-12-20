@@ -1,0 +1,149 @@
+package main
+
+import (
+	"context"
+	_ "embed"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+//go:embed experimental/scheduled_replay_reservation.sql
+var scheduledReservationSQL string
+
+func TestScheduledReservationRestrictedWorker(t *testing.T) {
+	ctx, admin := deliveryTestDatabase(t)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := admin.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(deliveryClaimAuthorityDraftSQL, pgx.QueryExecModeSimpleProtocol)
+	exec(retentionSQL, pgx.QueryExecModeSimpleProtocol)
+	t.Cleanup(func() {
+		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := admin.Exec(end, `
+			DROP FUNCTION hookstride_data.prune_commissioned_history(uuid);
+			DROP TRIGGER recovery_notice_sequences_delivery_login ON hookstride_data.recovery_notice_sequences;
+			DROP TRIGGER recovery_notices_delivery_login ON hookstride_data.recovery_notices;
+			DROP TRIGGER circuits_delivery_login ON hookstride_data.destination_circuits;
+			DROP TRIGGER dispatch_limits_delivery_login ON hookstride_data.destination_dispatch_limits;
+			DROP TRIGGER permits_delivery_login ON hookstride_data.destination_permits;
+			DROP TRIGGER destination_publisher_login ON hookstride_data.destination_delivery;
+			DROP TRIGGER event_delivery_login ON hookstride_data.events;
+			DROP TRIGGER attempt_delivery_login ON hookstride_data.delivery_attempts;
+			DROP TRIGGER outbox_delivery_claim_login ON hookstride_data.delivery_outbox;
+			DROP TRIGGER projects_delivery_authority_guard ON hookstride_data.projects;
+			DROP FUNCTION hookstride_data.check_delivery_claim_login();
+			DROP FUNCTION hookstride_data.check_delivery_authority_change();
+			DROP FUNCTION hookstride_data.commission_delivery_claim_login(uuid, name, name, bigint);
+			DROP FUNCTION hookstride_data.prepare_paid_delivery_claim_login(uuid, name, name, uuid, uuid, bigint, uuid);
+			DROP FUNCTION hookstride_data.commission_delivery_claim_login_internal(uuid, name, name, bigint, uuid, uuid, bigint, uuid);
+			DROP TABLE hookstride_data.compatible_delivery_logins;
+			ALTER TABLE hookstride_data.projects DROP CONSTRAINT projects_delivery_authority_scope,
+			    DROP COLUMN delivery_authority_allocation_id, DROP COLUMN delivery_authority_grant_epoch,
+			    DROP COLUMN delivery_authority_handoff_epoch;
+			ALTER TABLE hookstride_data.projects DROP COLUMN delivery_authority_epoch, DROP COLUMN delivery_publisher_login;
+			ALTER TABLE hookstride_data.projects DROP COLUMN delivery_authority_login;`,
+			pgx.QueryExecModeSimpleProtocol)
+		if err != nil {
+			t.Error(err)
+		}
+	})
+
+	exec(scheduledReservationSQL, pgx.QueryExecModeSimpleProtocol)
+	t.Cleanup(func() {
+		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := admin.Exec(end, `DROP FUNCTION hookstride_data.reserve_scheduled_replay(uuid,uuid);
+			DROP TABLE hookstride_data.scheduled_replay_projection`, pgx.QueryExecModeSimpleProtocol); err != nil {
+			t.Error(err)
+		}
+	})
+	tenant := seedTenant(t, ctx, admin, 10)
+	foreign := seedTenant(t, ctx, admin, 10)
+	event := seedDelivery(t, ctx, postgresStore{admin}, tenant)
+	dest := tenant.endpoints[0]
+	workerName := "scheduled_reservation_worker_fixture"
+	login := claimFixtureRole(t, ctx, admin, workerName, false)
+	pinned := newRuntimePool(ctx, login.Config(), 2, "1")
+	t.Cleanup(pinned.Close)
+	exec(`UPDATE hookstride_data.projects SET delivery_authority_login=$2::regrole::oid,
+		delivery_authority_epoch=1, config_expires_at=clock_timestamp()+interval '1 hour'
+		WHERE id=$1`, tenant.project, workerName)
+	exec(`INSERT INTO hookstride_data.destination_delivery
+		(project_id,destination_id,config,auto_replay_policy,auto_replay_config_digest,auto_replay_activated_at,expires_at)
+		SELECT $1::uuid,$2::uuid,decode('aa','hex'),decode(repeat('11',32),'hex'),
+		sha256(decode('aa','hex')),created_at-interval '1 second',clock_timestamp()+interval '1 hour'
+		FROM hookstride_data.events WHERE id=$3`, tenant.project, dest, event)
+	exec(`INSERT INTO hookstride_data.scheduled_replay_projection
+		SELECT p.id,$2::uuid,p.config_generation,1,decode(repeat('11',32),'hex'),10,
+		clock_timestamp()+interval '1 hour'
+		FROM hookstride_data.projects p WHERE p.id=$1`, tenant.project, dest)
+	exec(`UPDATE hookstride_data.events SET status='failed', recovery_replay_count=9,
+		recovery_policy=decode(repeat('11',32),'hex'), recovery_failed_at=clock_timestamp()-interval '1 minute',
+		recovery_due_at=clock_timestamp()-interval '1 second' WHERE id=$1`, event)
+	exec(`DELETE FROM hookstride_data.delivery_outbox WHERE event_id=$1`, event)
+	exec(`INSERT INTO hookstride_data.delivery_attempts
+		(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,failure_type)
+		VALUES($1,1,503,'failed',0,0,'receiver_http')`, event)
+
+	query := `SELECT hookstride_data.reserve_scheduled_replay($1,$2)`
+	if err := pinned.QueryRow(ctx, query, tenant.project, dest).Scan(new(bool)); !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("function must have no worker grant by default: %v", err)
+	}
+	exec("GRANT EXECUTE ON FUNCTION hookstride_data.reserve_scheduled_replay(uuid,uuid) TO "+pgx.Identifier{workerName}.Sanitize())
+	if _, err := pinned.Exec(ctx, `UPDATE hookstride_data.events SET recovery_replay_count=0 WHERE id=$1`, event); !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("worker obtained direct replay-count access: %v", err)
+	}
+	var changed bool
+	if err := login.QueryRow(ctx, query, tenant.project, dest).Scan(&changed); err != nil || changed {
+		t.Fatalf("unpinned worker was accepted: %t %v", changed, err)
+	}
+	if err := pinned.QueryRow(ctx, query, foreign.project, foreign.endpoints[0]).Scan(&changed); err != nil || changed {
+		t.Fatalf("foreign scope was accepted: %t %v", changed, err)
+	}
+
+	tx, err := pinned.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := tx.QueryRow(ctx, query, tenant.project, dest).Scan(&changed); err != nil || !changed {
+		t.Fatalf("failed to reserve original event: %t %v", changed, err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := admin.QueryRow(ctx, `SELECT recovery_replay_count FROM hookstride_data.events WHERE id=$1`, event).Scan(&count); err != nil || count != 9 {
+		t.Fatalf("rollback did not restore count: %d %v", count, err)
+	}
+
+	type receipt struct { changed bool; err error }
+	results := make(chan receipt, 2)
+	for range 2 {
+		go func() {
+			var ok bool
+			err := pinned.QueryRow(ctx, query, tenant.project, dest).Scan(&ok)
+			results <- receipt{ok, err}
+		}()
+	}
+	reservations := 0
+	for range 2 {
+		res := <-results
+		if res.err != nil { t.Fatal(res.err) }
+		if res.changed { reservations++ }
+	}
+	var queued, accepted int
+	if err := admin.QueryRow(ctx, `SELECT e.recovery_replay_count,
+		(SELECT count(*) FROM hookstride_data.delivery_outbox WHERE event_id=e.id AND completed_attempts=1),
+		(SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=e.project_id)
+		FROM hookstride_data.events e WHERE id=$1`, event).Scan(&count,&queued,&accepted); err != nil ||
+		reservations != 1 || count != 10 || queued != 1 || accepted != 1 {
+		t.Fatalf("reservations=%d count=%d queued=%d accepted=%d error=%v", reservations,count,queued,accepted,err)
+	}
+}
