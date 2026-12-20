@@ -42,7 +42,8 @@ type acceptance struct {
 	Fingerprint  [32]byte
 	Deliveries   []delivery
 	ReplayedFrom string
-	BulkReplay   bool
+	BulkReplay      bool
+	DestinationTest bool
 	WithDetail   bool
 }
 
@@ -51,6 +52,10 @@ type postgresStore struct {
 }
 
 func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
+	if input.DestinationTest && (input.WithDetail || input.ReplayedFrom != "" ||
+		input.BulkReplay || len(input.Deliveries) != 1) {
+		return nil, false, errAuthorization
+	}
 	if input.WithDetail && input.ReplayedFrom == "" && len(input.Deliveries) == 1 {
 		return s.acceptOne(ctx, key, input)
 	}
@@ -64,7 +69,9 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 	var limit *int64
 	var canRead bool
 	requiredScope := "events:write"
-	if input.ReplayedFrom != "" {
+	if input.DestinationTest {
+		requiredScope = admissionDestinationTestScope
+	} else if input.ReplayedFrom != "" {
 		requiredScope = "events:replay"
 		if input.BulkReplay {
 			requiredScope = admissionBulkReplayScope
@@ -76,6 +83,7 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		FROM hookstride_data.projects p JOIN hookstride_data.api_keys k ON k.project_id = p.id
 		WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
 		  AND hookstride_data.key_scope_allowed(k.scopes, $2::text)
+		  AND ($2::text <> 'destinations:test' OR k.scopes IS NOT NULL)
 		  AND (p.config_expires_at IS NULL OR p.config_expires_at > transaction_timestamp())
 		  AND (k.expires_at IS NULL OR k.expires_at > transaction_timestamp())
 		FOR SHARE OF p, k`, key[:], requiredScope).Scan(&project, &limit, &canRead)
