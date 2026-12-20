@@ -114,7 +114,8 @@ def test_testing_simulation_is_persisted_scoped_and_no_production_event(
     production = Project.objects.create(account_id=project.account_id, name="Live", slug="live")
     foreign_account = Account.objects.create(name="Foreign", slug="sim-foreign")
     foreign = Project.objects.create(
-        account=foreign_account, name="Other", slug="other", environment=Project.Environment.TESTING,
+        account=foreign_account, name="Other", slug="other",
+        environment=Project.Environment.TESTING,
     )
     CommissioningBinding.objects.create(
         project=foreign, deployment_id=binding.deployment_id, version=1, policy_version=1,
@@ -126,7 +127,8 @@ def test_testing_simulation_is_persisted_scoped_and_no_production_event(
     receipt = testing_simulation.submit_testing_simulation(actor, request_id=request_id, **opts)
     assert receipt.status == "simulated"
     assert receipt.expires_at - receipt.submitted_at == timedelta(hours=48)
-    assert testing_simulation.submit_testing_simulation(actor, request_id=request_id, **opts) == receipt
+    duplicate = testing_simulation.submit_testing_simulation(actor, request_id=request_id, **opts)
+    assert duplicate == receipt
     assert testing_simulation.read_testing_simulations(actor, **opts) == ((receipt,), None)
     assert TestingSimulationReceipt.objects.count() == 1
     assert Event.objects.count() == before_events
@@ -162,7 +164,8 @@ def test_testing_simulation_expiry_is_exact_and_finite(future_testing_identity, 
     with pytest.raises(testing_simulation.TestingSimulationLimitReached):
         testing_simulation.submit_testing_simulation(actor, request_id=uuid4(), **opts)
     clock = first.expires_at - timedelta(microseconds=1)
-    assert testing_simulation.submit_testing_simulation(actor, request_id=request_id, **opts) == first
+    duplicate = testing_simulation.submit_testing_simulation(actor, request_id=request_id, **opts)
+    assert duplicate == first
     clock += timedelta(microseconds=1)
     assert testing_simulation.read_testing_simulations(actor, **opts) == ((), None)
     with pytest.raises(Denied):

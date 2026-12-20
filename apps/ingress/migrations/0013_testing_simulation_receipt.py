@@ -24,7 +24,9 @@ class Migration(migrations.Migration):
             ],
             options={
                 "indexes": [
-                    models.Index(fields=["binding", "expires_at", "id"], name="testing_sim_visible_idx"),
+                    models.Index(
+                        fields=["binding", "expires_at", "id"], name="testing_sim_visible_idx",
+                    ),
                 ],
                 "constraints": [
                     models.UniqueConstraint(
