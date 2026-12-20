@@ -4,6 +4,7 @@
 
 import { ApiKeysSection } from './api-keys-section';
 import { LiveKeys } from './live-dashboard-api';
+import { LiveAccountMfa } from './live-account-mfa';
 
 export function SecuritySection({
   live, scope, activeProjectId, activeEnvironment, apiKeys, setApiKeys,
@@ -29,12 +30,12 @@ export function SecuritySection({
                         <h3 className="text-sm font-semibold text-zinc-100">
                           Authentication & MFA
                         </h3>
+                        {live ? <LiveAccountMfa /> : (
                         <div className="flex items-center justify-between py-2 border-b border-zinc-800/70">
                           <span className="text-zinc-300">
                             TOTP Authenticator App
                           </span>
                           <button
-                            disabled={live}
                             onClick={() => setMfaEnabled((v) => !v)}
                             className={`px-2.5 py-1 rounded font-mono cursor-pointer ${
                               !live && mfaEnabled
@@ -42,9 +43,10 @@ export function SecuritySection({
                                 : "bg-zinc-800 text-zinc-400"
                             }`}
                           >
-                            {live ? "—" : mfaEnabled ? "Enabled" : "Disabled"}
+                            {mfaEnabled ? "Enabled" : "Disabled"}
                           </button>
                         </div>
+                        )}
                         <div className="flex items-center justify-between py-2">
                           <span className="text-zinc-300">
                             Passwordless Email & Google OAuth

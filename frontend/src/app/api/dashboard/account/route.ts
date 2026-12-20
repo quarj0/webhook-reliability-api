@@ -68,18 +68,20 @@ export async function GET(request: NextRequest) {
   if (!/^[1-9]\d{0,3}$/.test(page) ||
     [...query.keys()].some(key => key !== "page" || query.getAll(key).length !== 1))
     return failure(400);
-  const [me, sessions, canEdit, canDelete] = await Promise.all([
+  const [me, sessions, canEdit, canDelete, canChangeEmail, canConfirmEmail] = await Promise.all([
     read(token, "/control/v2/me/"),
     read(token, "/control/v2/security/sessions/?page=" + page + "&page_size=50"),
     supports(token, "/control/v2/me/", "PATCH"),
     supports(token, "/control/v2/account/deletion/", "DELETE"),
+    supports(token, "/control/v2/account/email-change/", "POST"),
+    supports(token, "/control/v2/account/email-change/confirm/", "POST"),
   ]);
   if (me.status !== 200) return failure(me.status);
   const user = record(me.data) ? profile(me.data.user) : null;
   if (!user) return failure(502);
   if (sessions.status === 401) return failure(401);
   const pageData = sessions.status === 200 ? sessionPage(sessions.data, Number(page)) : null;
-  return reply({ user, session_page: pageData, capabilities: { profile: canEdit, deletion: canDelete } });
+  return reply({ user, session_page: pageData, capabilities: { profile: canEdit, deletion: canDelete, emailChange: canChangeEmail && canConfirmEmail } });
 }
 
 export async function PATCH(request: NextRequest) {
