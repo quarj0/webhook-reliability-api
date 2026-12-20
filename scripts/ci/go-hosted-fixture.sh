@@ -101,57 +101,10 @@ case "$mode" in
       # Do not let database-backed Auto-Replay tests silently skip in the
       # race-only invocation. Require a positive PostgreSQL test receipt.
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run '^Test(AutoReplayAfterReceiverRecovery|ScheduledReservationRestrictedWorker) \
+        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run '^Test(AutoReplayAfterReceiverRecovery|ScheduledReservationRestrictedWorker)$' \
         -test.timeout=3m -test.v | tee "$base/auto-replay.log"
       grep -F -- '--- PASS: TestAutoReplayAfterReceiverRecovery' "$base/auto-replay.log"
       grep -F -- '--- PASS: TestScheduledReservationRestrictedWorker' "$base/auto-replay.log"
-      # Open-loop capacity runs on a separate disposable fixture in Go reliability CI.
-      if [[ "$GITHUB_REF" == refs/heads/feature/go-extended-outage-recovery ]]; then
-        docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-          -e HOOKSTRIDE_OUTAGE_STRESS=1 "$go_load_db" /tmp/go-intake.test \
-          -test.count=1 -test.run '^TestDeliveryExtendedOutageStress$' -test.timeout=120s -test.v
-      fi
-      # Hard-stop only the disposable, network-isolated fixture container.
-      docker -H "$DOCKER_HOST" exec -d -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        -e HOOKSTRIDE_POSTGRES_CRASH_PHASE=prepare "$go_load_db" \
-        /tmp/go-intake.test -test.run '^TestPostgresCrashRecovery$' -test.count=1 -test.timeout=30s
-      crash_ready=0
-      for _ in {1..100}; do
-        if docker -H "$DOCKER_HOST" exec "$go_load_db" test -f /tmp/hookstride-crash-ready; then
-          crash_ready=1
-          break
-        fi
-        sleep 0.1
-      done
-      [[ "$crash_ready" == 1 ]] || { echo "Crash fixture did not prepare an open transaction."; exit 1; }
-      docker -H "$DOCKER_HOST" kill --signal KILL "$go_load_db" >/dev/null
-      docker -H "$DOCKER_HOST" start "$go_load_db" >/dev/null
-      ready=0
-      for _ in {1..45}; do
-        if docker -H "$DOCKER_HOST" exec "$go_load_db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then
-          ready=1
-          break
-        fi
-        sleep 1
-      done
-      [[ "$ready" == 1 ]] || { echo "PostgreSQL did not recover."; exit 1; }
-      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        -e HOOKSTRIDE_POSTGRES_CRASH_PHASE=verify "$go_load_db" \
-        /tmp/go-intake.test -test.run '^TestPostgresCrashRecovery$' -test.count=1 -test.timeout=30s -test.v
-      exit
-    fi
-    for test_name in "${tests[@]}"; do
-      docker -H "$DOCKER_HOST" exec \
-        -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL -e HOOKSTRIDE_INTAKE_LOAD=1 -e HOOKSTRIDE_DELIVERY_LOAD=1 \
-        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run "^$test_name$" \
-        -test.timeout=8m -test.v || load_status=1
-    done
-    exit "$load_status"
-    ;;
-esac
- \
-        -test.timeout=3m -test.v | tee "$base/auto-replay.log"
-      grep -F -- '--- PASS: TestAutoReplayAfterReceiverRecovery' "$base/auto-replay.log"
       # Open-loop capacity runs on a separate disposable fixture in Go reliability CI.
       if [[ "$GITHUB_REF" == refs/heads/feature/go-extended-outage-recovery ]]; then
         docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
