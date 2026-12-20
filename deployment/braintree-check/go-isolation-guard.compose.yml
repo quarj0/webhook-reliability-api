@@ -1,0 +1,8 @@
+# Render-only operator local override. Apply last, only to the new isolated
+# Braintree sandbox Go project on an approved dedicated Docker daemon.
+# No pre-existing network, database or configuration may be reused.
+networks:
+  erasure-db: !override
+    internal: true
+  dashboard: !override
+    internal: true

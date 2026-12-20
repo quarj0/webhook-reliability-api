@@ -17,6 +17,17 @@ A dedicated edge must be verified to have the approved TLS route and local
 Unix access without modifying an existing app. If that architecture is
 unavailable, stop at the private preflight.
 
+The inherited Go baseline and Braintree overlay still name shared external
+erasure and dashboard networks. Apply `go-isolation-guard.compose.yml` as
+the **last** Compose file for the new isolated Go relay project to replace
+them with project-local internal networks. This guard is not part of the
+standalone capture launcher `compose.yml`. Render with the isolated project
+name, and run `python deployment/braintree-check/assert_isolated_compose.py`
+from the repository to verify the dummy baseline and guarded shapes without
+reading local deployment values. The actual runtime render must be checked
+separately. Use a dedicated Docker daemon where `10.240.245.0/29` is free;
+the worker's existing egress ACL requires that exact subnet.
+
 ## Preflight before HTTPS
 
 1. From the approved dev host or a separate temporary Coolify app, prepare a

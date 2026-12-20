@@ -6,6 +6,9 @@ on:
       - .github/workflows/braintree-sandbox-fixture.yml
       - apps/ingress/braintree_sandbox_sdk.py
       - dataplane/**
+      - deployment/braintree-check/**
+      - docker-compose.go-staging.yml
+      - docker-compose.go-staging.braintree-sandbox.yml
       - pyproject.toml
       - uv.lock
 permissions:
@@ -31,6 +34,8 @@ jobs:
           cache: false
       - name: Install only the locked offline SDK group
         run: uv sync --frozen --python 3.14.6 --only-group braintree-sandbox
+      - name: Render and verify isolated Go Compose
+        run: .venv/bin/python deployment/braintree-check/assert_isolated_compose.py
       - name: Prove signed Check acceptance, duplicate receipt, and delivery
         run: |
           set -euo pipefail
