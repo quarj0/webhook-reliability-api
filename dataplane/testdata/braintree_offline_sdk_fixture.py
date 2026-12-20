@@ -5,7 +5,9 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 from apps.ingress.braintree_sandbox_sdk import (
-    SandboxCredentials, sandbox_gateway, verify_sandbox_notification,
+    SandboxCredentials,
+    sandbox_gateway,
+    verify_sandbox_notification,
 )
 
 creds = SandboxCredentials("fixturemerchant", "fixturepublic", "fixtureprivate")
