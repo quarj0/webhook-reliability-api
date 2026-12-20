@@ -48,6 +48,7 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 	writer, reader, replayer, metrics := issue("events:write"), issue("events:read"),
 		issue("events:replay"), issue("metrics:read")
 	bulkReplayer := issue(admissionBulkReplayScope)
+	exporter := issue("events:export")
 	store := postgresStore{db: pool}
 	firstGate, secondGate := newRuntimeAdmission(store, false), newRuntimeAdmission(store, false)
 	rateCalls := map[string]int{}
@@ -138,6 +139,20 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 	if err := json.Unmarshal(rejected, &completed); err != nil || len(completed.Results) != 1 ||
 		completed.Results[0].Status != http.StatusNotFound || completed.Results[0].EventID != "" {
 		t.Fatalf("bulk replay must be isolated to the credential's project: %s", rejected)
+	}
+	exportPath := "events/export/?export_type=json"
+	request(first, "GET", exportPath, reader, "", "", 401)
+	request(first, "GET", exportPath, tenant.key, "", "", 401)
+	request(first, "HEAD", exportPath, exporter, "", "", 405)
+	request(first, "POST", exportPath, exporter, "not-get", "", 405)
+	request(first, "GET", "events/", exporter, "", "", 401)
+	exported := request(first, "GET", exportPath+"&q="+result.ID, exporter, "", "", 200)
+	if !strings.Contains(string(exported), "fixture-marker") {
+		t.Fatalf("explicit export grant did not include the permitted record: %s", exported)
+	}
+	emptyExport := request(first, "GET", exportPath+"&q="+foreignEvent, exporter, "", "", 200)
+	if strings.Contains(string(emptyExport), foreignEvent) {
+		t.Fatalf("foreign event appeared in export: %s", emptyExport)
 	}
 	digest := sha256.Sum256([]byte(writer))
 	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.api_keys SET revoked_at=now() WHERE digest=$1", digest[:]); err != nil {
