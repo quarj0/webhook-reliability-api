@@ -25,6 +25,13 @@ EMAIL = "operator@example.test"
 
 @pytest.fixture
 def access_assertion(settings, monkeypatch):
+    # Fixture database rollbacks can reuse a staff PK while the shared
+    # throttle cache keeps that principal's counters from a prior test.
+    # Keep the real limit/backend and share counters within each test only.
+    settings.CACHES = {
+        **settings.CACHES,
+        "default": {**settings.CACHES["default"], "KEY_PREFIX": f"ops-test-{uuid.uuid4().hex}"},
+    }
     settings.HOOKSTRIDE_OPS_ACCESS_ISSUER = ISSUER
     settings.HOOKSTRIDE_OPS_ACCESS_AUD = AUDIENCE
     settings.HOOKSTRIDE_OPS_OPERATOR_EMAILS = {EMAIL}
@@ -325,7 +332,6 @@ def test_concurrent_customer_and_operator_ticket_updates_commit_once(access_asse
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from django.core.cache import cache
     from django.db import close_old_connections, connection
     from django.test import Client
 
@@ -334,7 +340,6 @@ def test_concurrent_customer_and_operator_ticket_updates_commit_once(access_asse
     if connection.vendor != "postgresql":
         pytest.skip("PostgreSQL required for actual row-lock contention")
 
-    cache.clear()
     monkeypatch.setattr("apps.support.human.enqueue_notifications", lambda: None)
     monkeypatch.setattr("apps.operator_dashboard.desk.enqueue_notifications", lambda: None)
     customer = get_user_model().objects.create_user(username="race-customer",
@@ -659,7 +664,6 @@ def test_concurrent_staff_reopen_same_chat_only_one_wins(access_assertion, monke
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from django.core.cache import cache
     from django.db import close_old_connections, connection
     from django.test import Client
 
@@ -668,7 +672,6 @@ def test_concurrent_staff_reopen_same_chat_only_one_wins(access_assertion, monke
     if connection.vendor != "postgresql":
         pytest.skip("PostgreSQL required for actual row-lock contention")
 
-    cache.clear()
     monkeypatch.setattr("apps.operator_dashboard.desk.enqueue_notifications", lambda: None)
     get_user_model().objects.create_user(username="race-staff", email=EMAIL, is_staff=True)
     customer = get_user_model().objects.create_user(username="race-chat-customer")

@@ -20,6 +20,33 @@ type managedInboundSources struct {
 	commissioned bool
 }
 
+// Keep the rollout set narrower than the public verifier registry.
+var managedNativeSetupProviders = []string{"checkout", "sumsub"}
+
+func managedNativeSetupHeader() string {
+	return strings.Join(managedNativeSetupProviders, ",")
+}
+
+func validManagedProvider(source inboundSource, commissioned bool) bool {
+	switch source.Provider {
+	case "custom":
+		return true
+	case "shopify":
+		return len(source.Routes) > 0
+	default:
+		if !commissioned || len(source.Routes) == 0 {
+			return false
+		}
+		for _, provider := range managedNativeSetupProviders {
+			if source.Provider == provider {
+				_, registered := defaultSourceReg.Get(provider)
+				return registered
+			}
+		}
+		return false
+	}
+}
+
 func configureManagedInbound(db *pgxpool.Pool, project, encodedKey string) (*managedInboundSources, error) {
 	if encodedKey == "" {
 		return nil, nil
@@ -105,7 +132,7 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
 		source.ID != id || source.Project != project || len(source.Secret) < 16 ||
-		(source.Provider != "custom" && (source.Provider != "shopify" || len(source.Routes) == 0)) {
+		!validManagedProvider(source, s.commissioned) {
 		return inboundSource{}, false, invalid
 	}
 	for _, route := range source.Routes {

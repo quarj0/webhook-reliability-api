@@ -304,3 +304,23 @@ test("pending Go hold receipts retain 202 on the authorized destination write", 
   assert.equal(unrelated.status, 503);
   assert.deepEqual(await unrelated.json(), {error:"desk_unavailable"});
 });
+
+test("only cross-runtime workspace hold pending receipts can be forwarded", async t => {
+  const path = "/internal/operator/workspaces/scoped-ops/actions/";
+  const pending = {action:"suspend_workspace", runtime:"cross_runtime", status:"pending", applied:false};
+  let upstreamData = pending;
+  t.mock.method(globalThis, "fetch", async () => Response.json(upstreamData, {status:202}));
+  const post = () => new Request(origin + path, {
+    method:"POST", headers:{"Cf-Access-Jwt-Assertion":"test-assertion",
+      Origin:origin,"Content-Type":"application/json"}, body:"{}",
+  });
+  const result = await worker.fetch(post(), {});
+  assert.equal(result.status, 202);
+  assert.deepEqual(await result.json(), pending);
+  upstreamData = {...pending, action:"restore_workspace"};
+  const restore = await worker.fetch(post(), {});
+  assert.equal(restore.status, 202);
+  assert.deepEqual(await restore.json(), upstreamData);
+  upstreamData = {...pending, action:"grant_flex_credits"};
+  assert.equal((await worker.fetch(post(), {})).status, 503);
+});

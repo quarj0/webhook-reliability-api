@@ -223,3 +223,66 @@ class OpsGoDestinationHoldRequest(models.Model):
                 name="ops_go_hold_one_pending_destination",
             ),
         ]
+
+
+class OpsGoWorkspaceHoldRequest(models.Model):
+    """Scoped workspace hold operation with immutable completed receipt history."""
+
+    class Action(models.TextChoices):
+        SUSPEND = "suspend_workspace", "Suspend workspace"
+        RESTORE = "restore_workspace", "Restore workspace"
+
+    action = models.CharField(max_length=20, choices=Action.choices, default=Action.SUSPEND)
+    expected_hold_version = models.PositiveBigIntegerField(default=0)
+    account_activation_revision = models.PositiveBigIntegerField(null=True)
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    allocation = models.ForeignKey("billing.WorkspaceGoAllocation", on_delete=models.CASCADE)
+    target_id = models.UUIDField()
+    handoff_epoch = models.UUIDField()
+    allocation_epoch = models.PositiveBigIntegerField()
+    project_ids = models.JSONField()
+    request_id = models.UUIDField()
+    actor_id = models.PositiveBigIntegerField()
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+    go_fenced_at = models.DateTimeField(null=True)
+    go_hold_version = models.PositiveBigIntegerField(null=True)
+    delivery_epoch = models.PositiveBigIntegerField(null=True)
+    django_hold_id = models.PositiveBigIntegerField(null=True)
+    coordinated_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "request_id"], name="ops_go_workspace_request_id",
+            ),
+            models.UniqueConstraint(
+                fields=["workspace", "go_hold_version"], name="ops_go_workspace_unique_version",
+            ),
+            models.UniqueConstraint(
+                fields=["workspace"], condition=models.Q(coordinated_at__isnull=True),
+                name="ops_go_workspace_one_pending",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(action="suspend_workspace")
+                           | models.Q(action="restore_workspace", expected_hold_version__gt=0)),
+                name="ops_go_workspace_action_version",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(go_hold_version__isnull=True)
+                           | models.Q(go_hold_version=models.F("expected_hold_version") + 1)),
+                name="ops_go_workspace_next_version",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(go_fenced_at__isnull=True, go_hold_version__isnull=True,
+                             delivery_epoch__isnull=True, django_hold_id__isnull=True,
+                             coordinated_at__isnull=True)
+                    | models.Q(go_fenced_at__isnull=False, go_hold_version__isnull=False,
+                               delivery_epoch__isnull=False, django_hold_id__isnull=False,
+                               coordinated_at__isnull=False, go_hold_version__gt=0,
+                               delivery_epoch__gt=0, django_hold_id__gt=0)
+                ),
+                name="ops_go_workspace_complete_receipt",
+            ),
+        ]
