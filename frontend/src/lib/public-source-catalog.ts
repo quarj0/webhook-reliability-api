@@ -26,8 +26,6 @@ export function parsePublicSourceCatalog(value: unknown): PublicSource[] | null 
       (verified !== undefined && typeof verified !== 'boolean')
     ) return null;
     slugs.add(slug);
-    // Older backend deployments may still advertise the retired integration.
-    if (slug === 'braintree') continue;
     sources.push({ slug, display_name: display_name.trim(), category, scheme, signature_header: signature_header.trim(), ...(verified === undefined ? {} : { verified }) });
   }
   return sources;
