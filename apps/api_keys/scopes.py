@@ -40,6 +40,7 @@ SCOPE_LABELS = {
 # and not available for issuance. Unsupported operations stay absent.
 STAGED_PROJECT_SCOPES = frozenset({
     "secrets:rotate", "transforms:write", "events:bulk-replay", "events:export",
+    "destinations:test",
 })
 
 
