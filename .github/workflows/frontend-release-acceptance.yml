@@ -40,6 +40,8 @@ jobs:
       - run: pnpm run build:vinext
       - name: Verify project-scoped native source provisioning
         run: node tests/native-source-setup/check.mjs
+      - name: Verify Testing-only dashboard HTTP adapter
+        run: node tests/testing-workspace-api/check.mjs
       - name: Install Chromium for replacement dashboard tests
         run: pnpm exec playwright install --with-deps chromium
       - name: Verify replacement dashboard in desktop and mobile browsers
