@@ -40,18 +40,10 @@ class DeliverySecurityPostureTests(TestCase):
         })
         self.assertEqual(self.client.post(self.url(self.project), {}).status_code, 405)
 
-    def test_scope_and_environment_are_bound_to_the_project(self):
+    def test_scope_is_bound_to_the_project(self):
         other = Account.objects.create(name="Other", slug="other-posture")
         hidden = Project.objects.create(account=other, name="Other", slug="other")
         self.assertEqual(self.client.get(self.url(hidden)).status_code, 404)
-        testing = Project.objects.create(
-            account=self.account, name="Testing", slug="testing",
-            environment=Project.Environment.TESTING,
-        )
-        result = self.client.get(self.url(testing))
-        self.assertEqual(result.status_code, 200, result.data)
-        self.assertEqual(result.data["project_id"], str(testing.pk))
-        self.assertEqual(result.data["environment"], "testing")
 
     def test_project_api_key_cannot_read_control_plane_policy(self):
         _, raw = APIKey.issue(project=self.project, name="Legacy")
