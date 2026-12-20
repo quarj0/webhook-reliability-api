@@ -85,8 +85,8 @@ CREATE INDEX IF NOT EXISTS workspace_intake_projects_workspace_idx
     ON hookstride_data.workspace_intake_projects (workspace_id, project_id);
 
 -- No passwords or worker compatibility attestation are installed here.
--- The API login receives only target-identity and credential-scoped history
--- functions. Do not extend it with direct table grants to make intake work.
+-- API login receives only target-identity and scoped routine execution.
+-- Never extend it with direct operational table grants.
 CREATE ROLE hookstride_prod_go_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
     NOINHERIT NOREPLICATION NOBYPASSRLS;
 CREATE ROLE hookstride_prod_go_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE

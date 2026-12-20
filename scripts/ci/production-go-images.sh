@@ -202,7 +202,7 @@ for _ in {1..60}; do
   sleep 1
 done
 [[ "$ready" == 1 ]]
-# Only the worker image is exercised here; the separate shared-database job
+# The worker/API image checks run here; the separate shared-database job
 # installs real Django migrations and exercises publication. Give this empty
 # image fixture the source relations and column types needed by the exact
 # production bootstrap, rather than weakening its shared-database guard.
@@ -269,13 +269,14 @@ unset worker worker_password worker_dsn worker_args probe_dsn
 echo "PASS: production worker rejects wrong target/plaintext; restricted TLS worker becomes ready and drains"
 # Exercise the production API binary with its real TLS runtime login. A
 # deliberately broadened grant must revoke readiness without a restart.
+docker exec -i "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 < scripts/ci/rehearse-production-api-image.sql
 api_password="$(openssl rand -hex 24)"
 docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
   -c "ALTER ROLE hookstride_prod_go_api PASSWORD '$api_password'"
 api_dsn="postgresql://hookstride_prod_go_api:$api_password@fixture-db:5432/fixture?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
 api="$(docker run -d --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     -v "$work/server.crt:/run/hookstride-db/ca.crt:ro" \
-    -e HOOKSTRIDE_GO_FLEET_TARGET_ID="$target" -e HOOKSTRIDE_GO_INBOUND_CONFIG_KEY="$(openssl rand -base64 32)" \
+    -e HOOKSTRIDE_GO_FLEET_TARGET_ID="$target" -e HOOKSTRIDE_GO_INBOUND_CONFIG_KEY="AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=" \
     -e HOOKSTRIDE_GO_PUBLIC_API_ENABLED=1 -e HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$api_dsn" \
     "$go_image" serve-production-ingress)"
 ready=0
@@ -284,6 +285,45 @@ for _ in {1..30}; do
   sleep 1
 done
 if [[ "$ready" != 1 ]]; then docker logs "$api" >&2; exit 1; fi
+# Test the real HTTP handler -> restricted TLS SQL login -> durable receipt
+# boundary, using only the disposable network and known fixture credentials.
+raw_inbound='{"id":"fixture-native-event","type":"fixture.received","data":{"value":1}}'
+stamp="$(date +%s)"
+signature="$(printf '%s' "$stamp.$raw_inbound" | openssl dgst -sha256 -hmac ci-fixture-only-provider-secret | awk '{print $NF}')"
+docker run --rm -i --network "container:$api" --entrypoint bash \
+  -e RAW_INBOUND="$raw_inbound" -e SIGNATURE="$signature" -e STAMP="$stamp" postgres:18 -seu <<'API_HTTP'
+  set -o pipefail
+  request() {
+    local method="$1" path="$2" expected="$3" body="$4"; shift 4
+    local status response
+    exec 3<>/dev/tcp/127.0.0.1/8088
+    printf '%s %s HTTP/1.1\r\nHost: fixture\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %s\r\n' "$method" "$path" "${#body}" >&3
+    for header in "$@"; do printf '%s\r\n' "$header" >&3; done
+    printf '\r\n%s' "$body" >&3
+    IFS= read -r -t 10 status <&3
+    response="$(timeout 10 cat <&3)"
+    exec 3>&- 3<&-
+    if [[ "$status" != *" $expected "* ]]; then printf '%s\n%s\n' "$status" "$response" >&2; exit 1; fi
+  }
+  key='Authorization: Bearer whrk_ci_fixture_only'
+  body='{"endpoint":"22000000-0000-4000-8000-000000000001","event_type":"fixture.sent","payload":{"value":1}}'
+  request POST /api/v2/events/ 201 "$body" "$key" 'Idempotency-Key: fixture-http'
+  request POST /api/v2/events/ 200 "$body" "$key" 'Idempotency-Key: fixture-http'
+  request POST /api/v2/events/ 401 "$body" 'Authorization: Bearer whrk_invalid'
+  request GET /api/v2/stats/ 200 '' "$key"
+  path='/ingest/v2/44000000-0000-4000-8000-000000000001/'
+  request POST "$path" 401 "$RAW_INBOUND" "X-Webhook-Timestamp: $STAMP" 'X-Webhook-Signature: sha256=invalid'
+  request POST "$path" 200 "$RAW_INBOUND" "X-Webhook-Timestamp: $STAMP" "X-Webhook-Signature: sha256=$SIGNATURE"
+  request POST "$path" 200 "$RAW_INBOUND" "X-Webhook-Timestamp: $STAMP" "X-Webhook-Signature: sha256=$SIGNATURE"
+  request POST /api/v2/events/ 429 "$body" "$key" 'Idempotency-Key: fixture-quota-exhausted'
+API_HTTP
+[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT consumed FROM hookstride_data.workspace_intake_grants')" == 2 ]]
+[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT count(*) FROM hookstride_data.events')" == 2 ]]
+[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT count(*) FROM hookstride_data.delivery_outbox')" == 2 ]]
+[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT count(*) FROM hookstride_data.acceptance_receipts')" == 1 ]]
+[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT count(*) FROM hookstride_data.inbound_receipts')" == 1 ]]
+echo "PASS: restricted HTTP single and signed inbound, duplicate receipts, authentication and quota"
+
 docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
   -c 'GRANT SELECT ON hookstride_data.events TO hookstride_prod_go_api'
 if docker exec "$api" /hookstride-data-plane check-health; then exit 1; fi

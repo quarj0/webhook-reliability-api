@@ -13,6 +13,7 @@ on:
       - scripts/ci/rehearse-production-configuration.sql
       - scripts/ci/rehearse-production-api-history.sql
       - scripts/ci/rehearse-production-api-acceptance.sql
+      - scripts/ci/rehearse-production-api-image.sql
       - scripts/ci/production-go-images.sh
       - scripts/ci/production_candidate.py
       - scripts/ops/production_candidate_admission.py
