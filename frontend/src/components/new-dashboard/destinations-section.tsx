@@ -2,6 +2,8 @@
 // @ts-nocheck
 'use client';
 
+import { useRef, useState } from 'react';
+import { SignedDestinationTest } from './signed-destination-test';
 import { Check, Copy, Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
 
@@ -13,6 +15,9 @@ export function DestinationsSection({
   setLiveSecrets, activeProjectId, setRevealedSecrets,
   handleRotateEndpointSecret, handleUpdateEndpointAutoReplay, copyToClipboard, copiedId,
 }) {
+  const [testDestination, setTestDestination] = useState(null);
+  const testRequestIds = useRef(new Map());
+  const testKey = testDestination ? `${activeProjectId}:${testDestination.id}` : null;
   return (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -132,9 +137,16 @@ export function DestinationsSection({
                               </button>
                               <button
                                 disabled={
-                                  ep.status === "Paused" || !isSandboxEnv
+                                  ep.status === "Paused" || (live ? !canDestination("test") : !isSandboxEnv)
                                 }
                                 onClick={() => {
+                                  if (live) {
+                                    if (!canDestination("test")) return;
+                                    const key = `${activeProjectId}:${ep.id}`;
+                                    if (!testRequestIds.current.has(key)) testRequestIds.current.set(key, crypto.randomUUID());
+                                    setTestDestination(ep);
+                                    return;
+                                  }
                                   setTestDestId(ep.id);
                                   setTestEventType("webhook.test");
                                   setActiveNav("test-studio");
@@ -371,6 +383,14 @@ export function DestinationsSection({
                       );
                     })}
                   </div>
+                  {live && testDestination && testKey && canDestination("test") &&
+                    endpoints.some(ep => ep.id === testDestination.id && ep.status !== "Paused") && (
+                    <SignedDestinationTest key={testKey} projectId={activeProjectId}
+                      destinationId={testDestination.id} destinationName={testDestination.name}
+                      requestId={testRequestIds.current.get(testKey)}
+                      onAccepted={() => testRequestIds.current.delete(testKey)}
+                      onClose={() => setTestDestination(null)} />
+                  )}
                 </div>
   );
 }

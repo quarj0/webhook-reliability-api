@@ -231,7 +231,7 @@ test('live destination controls persist only accepted backend changes and displa
       }
       return route.fulfill({status:400,json:{detail:'Unknown action'}});
     }
-    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true}}});
+    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true,test:true}}});
     if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
     return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
@@ -249,7 +249,32 @@ test('live destination controls persist only accepted backend changes and displa
   await page.getByTitle('Toggle Secret Visibility').click();
   await expect(copy).toBeDisabled();
   await expect(page.getByRole('heading',{name:'Live Receiver',exact:true})).toBeVisible();
+  const deliveryKey = 'whrk_' + 'a'.repeat(16) + '_' + 'b'.repeat(43);
+  const testId = '4d444444-4444-4444-4444-444444444444';
+  const requests: Record<string,unknown>[] = [];
+  await page.route('**/api/projects/'+projectId+'/destinations/'+destinationId+'/go-test',async route=>{
+    const request=route.request();
+    expect(request.headers()['x-hookstride-delivery-key']).toBe(deliveryKey);
+    const body=request.postDataJSON();
+    expect(Object.keys(body)).toEqual(['request_id']);
+    requests.push(body);
+    if(requests.length===1) return route.fulfill({status:503,json:{detail:'Confirmation unavailable'}});
+    return route.fulfill({status:202,json:{id:testId}});
+  });
+  await page.getByRole('button',{name:'Test',exact:true}).click();
+  const testDialog=page.getByRole('dialog',{name:'Send signed test event'});
+  await testDialog.getByLabel('Project delivery API key').fill(deliveryKey);
+  await testDialog.getByRole('button',{name:'Send signed test'}).click();
+  await expect(testDialog.getByRole('alert')).toContainText('Retry this same test');
+  await expect(testDialog.getByLabel('Project delivery API key')).toHaveValue('');
+  await testDialog.getByLabel('Project delivery API key').fill(deliveryKey);
+  await testDialog.getByRole('button',{name:'Send signed test'}).click();
+  await expect(testDialog.getByRole('status')).toContainText('Signed test accepted for delivery');
+  await expect(testDialog.getByRole('status')).toContainText(testId);
+  expect(requests[0].request_id).toBe(requests[1].request_id);
+  await testDialog.getByRole('button',{name:'Done'}).click();
   await page.getByRole('button',{name:'Pause',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Test',exact:true})).toBeDisabled();
   await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'Resume',exact:true}).click();
   await expect(page.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();
