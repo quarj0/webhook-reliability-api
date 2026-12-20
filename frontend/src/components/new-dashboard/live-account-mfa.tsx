@@ -5,7 +5,7 @@ import { AuthenticatorSettings } from "@/components/authenticator-settings";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 import { accountSecurityRequest } from "./account-security-request";
 
-type Status = { enabled: boolean; can_disable: boolean };
+type Status = { enabled: boolean; can_enable?: boolean; can_disable: boolean; can_rotate?: boolean };
 const endpoint = "/api/account/authenticator";
 const button = "rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-100 hover:bg-zinc-800 disabled:opacity-50";
 
@@ -43,7 +43,7 @@ export function LiveAccountMfa({ onSessionChanged }: { onSessionChanged?: () => 
 
   async function rotate(event: FormEvent) {
     event.preventDefault();
-    if (flight.current || status?.enabled !== true) return;
+    if (flight.current || status?.enabled !== true || status.can_rotate !== true) return;
     flight.current = true;
     setBusy(true);
     setRotationError("");
@@ -72,9 +72,12 @@ export function LiveAccountMfa({ onSessionChanged }: { onSessionChanged?: () => 
   return (
     <div className="space-y-3">
       <p className="text-zinc-300">TOTP Authenticator App: <strong>{status.enabled ? "Enabled" : "Disabled"}</strong></p>
-      {!rotating && <AuthenticatorSettings enabled={status.enabled} canDisable={status.can_disable === true}
-        onUpdated={() => {setNotice("Two-step verification is off."); refresh(); onSessionChanged?.();}} />}
-      {status.enabled && !rotating && (
+      {!rotating && (status.enabled ? status.can_disable === true : status.can_enable === true) &&
+        <AuthenticatorSettings enabled={status.enabled} canDisable={status.can_disable === true}
+          onUpdated={() => {setNotice("Two-step verification is off."); refresh(); onSessionChanged?.();}} />}
+      {!status.enabled && status.can_enable !== true &&
+        <p className="text-zinc-400">Authenticator setup is unavailable on this server.</p>}
+      {status.enabled && status.can_rotate === true && !rotating && (
         <button className={button} type="button" onClick={() => {setRotating(true); setNotice("");}}>Rotate recovery codes</button>
       )}
       {rotating && (

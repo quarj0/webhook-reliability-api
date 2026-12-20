@@ -681,6 +681,7 @@ test('signed-in MFA honors backend policy and only displays new recovery codes o
   const user = {id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'};
   let enabled = true;
   let canDisable = false;
+  let canEnable = false;
   let firstStatus = true;
   const codes = ['test-recovery-code-one','test-recovery-code-two'];
   const writes: unknown[] = [];
@@ -693,7 +694,7 @@ test('signed-in MFA honors backend policy and only displays new recovery codes o
       firstStatus = false;
       return route.fulfill({status:503,json:{detail:'Authenticator settings are unavailable.'}});
     }
-    return route.fulfill({json:{enabled,can_disable:canDisable}});
+    return route.fulfill({json:{enabled,can_disable:canDisable,can_enable:canEnable,can_rotate:enabled}});
   });
   await page.route('**/api/account/authenticator/recovery-codes', route => {
     writes.push(route.request().postDataJSON());
@@ -732,6 +733,11 @@ test('signed-in MFA honors backend policy and only displays new recovery codes o
   await page.getByRole('button',{name:'Turn off two-step verification'}).click();
   await page.getByLabel('Current authenticator or recovery code').fill('654321');
   await page.getByRole('button',{name:'Confirm turn off'}).click();
+  await expect(page.getByText('Authenticator setup is unavailable on this server.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Turn on two-step verification'})).toHaveCount(0);
+  expect(writes).toEqual([{code:'123456'},{action:'disable',code:'654321'}]);
+  canEnable = true;
+  await page.reload();
   await expect(page.getByRole('button',{name:'Turn on two-step verification'})).toBeVisible();
   await page.getByRole('button',{name:'Turn on two-step verification'}).click();
   await expect(page).toHaveURL(/\/mfa\?settings=1/);
