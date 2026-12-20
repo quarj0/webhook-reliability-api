@@ -38,6 +38,8 @@ async function boundedBody(request) {
   }
 }
 
+const DESTINATION_HOLD = new RegExp("^/internal/operator/delivery/destinations/" + UUID + "/pause/$");
+
 async function proxyDesk(request, url, assertion) {
   const headers = { "X-Hookstride-Operator-Assertion": assertion, Accept: "application/json" };
   let body;
@@ -67,6 +69,9 @@ async function proxyDesk(request, url, assertion) {
       signal: AbortSignal.timeout(12000),
     });
     if ([401, 403].includes(upstream.status)) return reply({ error: "operator_access_required" }, 403);
+    if (upstream.status === 202 && request.method === "POST" && DESTINATION_HOLD.test(path)) {
+      return reply(await upstream.json(), 202);
+    }
     if (![200, 400, 404, 409, 429].includes(upstream.status)) return reply({ error: "desk_unavailable" }, 503);
     if (!upstream.ok) {
       const conflict = REDESIGN_DESK.test(url.pathname) ? "stale_resource" : "stale_ticket";

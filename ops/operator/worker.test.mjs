@@ -281,3 +281,26 @@ test("destination hold forwarding is limited to the exact pause route", async t 
   assert.equal((await worker.fetch(req(base + "not-an-id/pause/"), {})).status, 405);
   assert.equal(upstream.mock.callCount(), 1);
 });
+
+test("pending Go hold receipts retain 202 on the authorized destination write", async t => {
+  const exact = "/internal/operator/delivery/destinations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/pause/";
+  const pending = {status:"pending", runtime:"go", applied:false, holdVersion:null};
+  const upstream = t.mock.method(globalThis, "fetch", async (_url, options) => {
+    assert.equal(options.headers["X-Hookstride-Operator-Assertion"], "test-assertion");
+    return Response.json(pending, {status:202});
+  });
+  const post = (path, source = origin) => new Request(origin + path, {
+    method:"POST", headers:{"Cf-Access-Jwt-Assertion":"test-assertion",
+      Origin:source,"Content-Type":"application/json"}, body:"{}",
+  });
+  assert.equal((await worker.fetch(post(exact, "https://different.invalid"), {})).status, 403);
+  assert.equal(upstream.mock.callCount(), 0);
+  const result = await worker.fetch(post(exact), {});
+  assert.equal(result.status, 202);
+  assert.match(result.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(await result.json(), pending);
+  assert.equal(upstream.mock.callCount(), 1);
+  const unrelated = await worker.fetch(authenticated("/internal/operator/delivery/"), {});
+  assert.equal(unrelated.status, 503);
+  assert.deepEqual(await unrelated.json(), {error:"desk_unavailable"});
+});
