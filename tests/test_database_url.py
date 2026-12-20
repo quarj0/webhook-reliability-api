@@ -100,6 +100,7 @@ class DatabaseUrlTests(SimpleTestCase):
                 "WEBHOOK_LOCAL_FORWARDING_ENABLED:-0",
                 "WEBHOOK_INGRESS_ENCRYPTION_KEY:-",
                 "TRUSTED_PROXY_CIDRS:-",
+                "HOOKSTRIDE_LOGIN_METADATA_SECRET:-",
                 "WEBHOOK_SIGNING_KEYS:-",
                 "WEBHOOK_SIGNING_ACTIVE_KEY_ID:-k1",
                 "WEBHOOK_SIGNING_WRITE_MODE:-encrypted",

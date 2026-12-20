@@ -46,6 +46,7 @@ x-app-env: &app-env
   PAYSTACK_WEBHOOK_SECRET: "${PAYSTACK_WEBHOOK_SECRET:-}"
   # Explicit trusted proxy peers; encrypted destination writes require a private keyring.
   TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-}"
+  HOOKSTRIDE_LOGIN_METADATA_SECRET: "${HOOKSTRIDE_LOGIN_METADATA_SECRET:-}"
   WEBHOOK_SIGNING_KEYS: "${WEBHOOK_SIGNING_KEYS:-}"
   WEBHOOK_SIGNING_ACTIVE_KEY_ID: "${WEBHOOK_SIGNING_ACTIVE_KEY_ID:-k1}"
   WEBHOOK_SIGNING_WRITE_MODE: "${WEBHOOK_SIGNING_WRITE_MODE:-encrypted}"
@@ -62,7 +63,6 @@ x-app-env: &app-env
   # Explicitly preserve public legacy receivers during the production migration.
   # Keep the dev worker strict; Squid still blocks private/metadata targets.
   WEBHOOK_EGRESS_LEGACY_DESTINATIONS: "1"
-  RAPIDAPI_ENABLED: "0"
 
 x-app: &app
   build:

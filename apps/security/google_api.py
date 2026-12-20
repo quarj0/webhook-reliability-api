@@ -88,10 +88,10 @@ class GoogleTokenView(APIView):
         )
         if privileged:
             if request.headers.get("X-Hookstride-MFA-Flow") == "next" and deferred_enrollment(user):
-                return Response(_issue_deferred_session(user))
+                return Response(_issue_deferred_session(user, request=request))
             return Response(
                 challenge_payload(user),
                 status=status.HTTP_202_ACCEPTED,
             )
-        token, raw = _issue_control_token(user)
+        token, raw = _issue_control_token(user, request=request)
         return Response(_auth_payload(user, token, raw))

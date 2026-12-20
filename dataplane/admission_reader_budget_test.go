@@ -75,7 +75,7 @@ func TestProjectAdmissionAuthPoolExhaustionPreservesHistory(t *testing.T) {
 	gate := newProjectAdmission(4, 32, (postgresStore{auth}).resolveAdmissionProject)
 	blocked, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
-	if _, err := gate.resolveShared(blocked, sha256.Sum256([]byte(owner.key))); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := gate.resolveShared(blocked, sha256.Sum256([]byte(owner.key)), admissionWriteScope); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected exhausted auth pool timeout, got %v", err)
 	}
 

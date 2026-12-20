@@ -1,16 +1,26 @@
 from django.urls import path
 
-from apps.alerts.activity import ProjectNotificationActivityView, ProjectRecentAlertsView
+from apps.alerts.activity import (
+    ProjectNotificationActivityView,
+    ProjectRecentAlertsView,
+)
 from apps.alerts.api import ProjectFailureAlertsView, ProjectFailureAlertTestView
 from apps.alerts.channel_api import ProjectNotificationChannelView
-from apps.alerts.fanout_settings import ProjectAlertChannelKindView, ProjectAlertChannelsView
+from apps.alerts.fanout_settings import (
+    ProjectAlertChannelKindView,
+    ProjectAlertChannelsView,
+)
 from apps.alerts.issue_api import (
     ProjectAlertIssueMuteDetailView,
     ProjectAlertIssueMutesView,
     ProjectAlertIssueView,
 )
 from apps.alerts.recovery_api import ProjectRecoveryAlertsView
-from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotateView
+from apps.api_keys.api_views import (
+    ProjectAPIKeyDeleteView,
+    ProjectAPIKeyRotateView,
+    ProjectAPIKeyScopeCatalogView,
+)
 from apps.billing.catalog_api import public_billing_catalog
 from apps.billing.control_api import (
     BillingCheckoutView,
@@ -48,6 +58,7 @@ from apps.ingress.control_api import (
     IncomingRegistrationRevokeView,
     IncomingRouteConditionsView,
     IncomingRoutesView,
+    IncomingSourceDetailView,
     IncomingSourceSecretView,
     IncomingSourcesView,
 )
@@ -57,7 +68,10 @@ from apps.ingress.forwarding_api import (
     LocalSessionPollView,
     LocalSessionRevokeView,
 )
-from apps.security.account_erasure_api import AccountErasureConfirmView, AccountErasureStartView
+from apps.security.account_erasure_api import (
+    AccountErasureConfirmView,
+    AccountErasureStartView,
+)
 from apps.security.account_security_api import (
     AuthenticatorStatusView,
     ManagementTokenIssueView,
@@ -65,7 +79,16 @@ from apps.security.account_security_api import (
     ManagementTokenRevokeView,
     RecoveryCodeRotationView,
 )
+from apps.security.email_change_api import (
+    AccountEmailChangeConfirmView,
+    AccountEmailChangeStartView,
+)
 from apps.security.google_api import GoogleTokenView
+from apps.security.login_metadata_api import LoginMetadataView
+from apps.security.login_sessions_api import (
+    LoginSessionListView,
+    LoginSessionRevokeView,
+)
 from apps.security.mfa_api import (
     MFACompleteView,
     MFAEnrollmentDeferView,
@@ -88,7 +111,11 @@ from apps.support.assisted_actions import (
     SupportProjectActionView,
     SupportWorkspacesView,
 )
-from apps.support.guest import GuestSupportStartView, GuestSupportThreadView, GuestSupportVerifyView
+from apps.support.guest import (
+    GuestSupportStartView,
+    GuestSupportThreadView,
+    GuestSupportVerifyView,
+)
 from apps.support.human import CustomerHumanView
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
@@ -114,19 +141,40 @@ from .views import (
 )
 
 urlpatterns = [
-    path("billing/catalog/", public_billing_catalog, name="control-public-billing-catalog"),
     path(
-        "projects/<uuid:project_id>/recovery-settings/",
-        ProjectRecoverySettingsView.as_view(), name="control-project-recovery-settings",
+        "billing/catalog/",
+        public_billing_catalog,
+        name="control-public-billing-catalog",
     ),
     path(
-        "workspaces/<uuid:account_id>/", WorkspaceSettingsView.as_view(),
+        "projects/<uuid:project_id>/recovery-settings/",
+        ProjectRecoverySettingsView.as_view(),
+        name="control-project-recovery-settings",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/",
+        WorkspaceSettingsView.as_view(),
         name="control-workspace-settings",
     ),
     path("workspaces/", WorkspaceCreateView.as_view(), name="control-workspace-create"),
-    path("account/deletion/", AccountErasureStartView.as_view(), name="account-erasure-start"),
     path(
-        "account/deletion/confirm/", AccountErasureConfirmView.as_view(),
+        "account/email-change/",
+        AccountEmailChangeStartView.as_view(),
+        name="account-email-change-start",
+    ),
+    path(
+        "account/email-change/confirm/",
+        AccountEmailChangeConfirmView.as_view(),
+        name="account-email-change-confirm",
+    ),
+    path(
+        "account/deletion/",
+        AccountErasureStartView.as_view(),
+        name="account-erasure-start",
+    ),
+    path(
+        "account/deletion/confirm/",
+        AccountErasureConfirmView.as_view(),
         name="account-erasure-confirm",
     ),
     path("projects/<uuid:project_id>/local-sessions/", LocalSessionListView.as_view()),
@@ -144,47 +192,58 @@ urlpatterns = [
     ),
     path(
         "projects/<uuid:project_id>/recovery-alerts/",
-        ProjectRecoveryAlertsView.as_view(), name="control-project-recovery-alerts",
+        ProjectRecoveryAlertsView.as_view(),
+        name="control-project-recovery-alerts",
     ),
     path(
         "projects/<uuid:project_id>/alerts/",
-        ProjectFailureAlertsView.as_view(), name="control-project-failure-alerts",
+        ProjectFailureAlertsView.as_view(),
+        name="control-project-failure-alerts",
     ),
     path(
         "projects/<uuid:project_id>/alerts/issues/mutes/",
-        ProjectAlertIssueMutesView.as_view(), name="control-project-alert-issue-mutes",
+        ProjectAlertIssueMutesView.as_view(),
+        name="control-project-alert-issue-mutes",
     ),
     path(
         "projects/<uuid:project_id>/alerts/issues/mutes/<int:mute_id>/",
-        ProjectAlertIssueMuteDetailView.as_view(), name="control-project-alert-issue-mute-detail",
+        ProjectAlertIssueMuteDetailView.as_view(),
+        name="control-project-alert-issue-mute-detail",
     ),
     path(
         "projects/<uuid:project_id>/alerts/issues/<uuid:notification_id>/",
-        ProjectAlertIssueView.as_view(), name="control-project-alert-issue",
+        ProjectAlertIssueView.as_view(),
+        name="control-project-alert-issue",
     ),
     path(
         "projects/<uuid:project_id>/alerts/channels/",
-        ProjectAlertChannelsView.as_view(), name="control-project-alert-channels",
+        ProjectAlertChannelsView.as_view(),
+        name="control-project-alert-channels",
     ),
     path(
         "projects/<uuid:project_id>/alerts/channels/<str:kind>/",
-        ProjectAlertChannelKindView.as_view(), name="control-project-alert-channel-kind",
+        ProjectAlertChannelKindView.as_view(),
+        name="control-project-alert-channel-kind",
     ),
     path(
         "projects/<uuid:project_id>/alerts/channel/",
-        ProjectNotificationChannelView.as_view(), name="control-project-notification-channel",
+        ProjectNotificationChannelView.as_view(),
+        name="control-project-notification-channel",
     ),
     path(
         "projects/<uuid:project_id>/alerts/activity/",
-        ProjectNotificationActivityView.as_view(), name="control-project-notification-activity",
+        ProjectNotificationActivityView.as_view(),
+        name="control-project-notification-activity",
     ),
     path(
         "projects/<uuid:project_id>/alerts/activity/recent/",
-        ProjectRecentAlertsView.as_view(), name="control-project-recent-alerts",
+        ProjectRecentAlertsView.as_view(),
+        name="control-project-recent-alerts",
     ),
     path(
         "projects/<uuid:project_id>/alerts/test/",
-        ProjectFailureAlertTestView.as_view(), name="control-project-failure-alert-test",
+        ProjectFailureAlertTestView.as_view(),
+        name="control-project-failure-alert-test",
     ),
     path("auth/register/", EmailCodeStartView.as_view(), name="control-register"),
     path("auth/login/", EmailCodeStartView.as_view(), name="control-login"),
@@ -203,16 +262,44 @@ urlpatterns = [
     path("auth/mfa/defer/", MFAEnrollmentDeferView.as_view(), name="control-mfa-defer"),
     path("me/", MeView.as_view(), name="control-me"),
     path(
+        "security/sessions/",
+        LoginSessionListView.as_view(),
+        name="control-login-sessions",
+    ),
+    path(
+        "security/sessions/metadata/",
+        LoginMetadataView.as_view(),
+        name="control-login-metadata",
+    ),
+    path(
+        "security/sessions/<uuid:session_id>/revoke/",
+        LoginSessionRevokeView.as_view(),
+        name="control-login-session-revoke",
+    ),
+    path(
         "support/contact/", SupportContactView.as_view(), name="control-support-contact"
     ),
     path("support/ai/", SupportChatView.as_view(), name="support-chat"),
-    path("support/workspaces/", SupportWorkspacesView.as_view(), name="support-workspaces"),
-    path("support/project-actions/", SupportProjectActionView.as_view(),
-         name="support-project-actions"),
-    path("support/project-actions/preview/", SupportActionPreviewView.as_view(),
-         name="support-action-preview"),
-    path("support/project-actions/confirm/", SupportActionConfirmView.as_view(),
-         name="support-action-confirm"),
+    path(
+        "support/workspaces/",
+        SupportWorkspacesView.as_view(),
+        name="support-workspaces",
+    ),
+    path(
+        "support/project-actions/",
+        SupportProjectActionView.as_view(),
+        name="support-project-actions",
+    ),
+    path(
+        "support/project-actions/preview/",
+        SupportActionPreviewView.as_view(),
+        name="support-action-preview",
+    ),
+    path(
+        "support/project-actions/confirm/",
+        SupportActionConfirmView.as_view(),
+        name="support-action-confirm",
+    ),
     path("support/feedback/", SupportFeedbackView.as_view(), name="support-feedback"),
     path("support/tickets/", SupportTicketView.as_view(), name="support-tickets"),
     path("support/human/", CustomerHumanView.as_view(), name="support-human-list"),
@@ -221,19 +308,29 @@ urlpatterns = [
     path("support/guest/<uuid:ticket_id>/verify/", GuestSupportVerifyView.as_view()),
     path("support/announcements/", CustomerAnnouncementsView.as_view()),
     path(
-        "support/human/<uuid:ticket_id>/", CustomerHumanView.as_view(), name="support-human-detail"
+        "support/human/<uuid:ticket_id>/",
+        CustomerHumanView.as_view(),
+        name="support-human-detail",
     ),
     path("support/admin/tickets/", StaffTicketsView.as_view(), name="staff-tickets"),
-    path("support/admin/tickets/<uuid:ticket_id>/",
-         StaffTicketDetailView.as_view(), name="staff-ticket-detail"),
+    path(
+        "support/admin/tickets/<uuid:ticket_id>/",
+        StaffTicketDetailView.as_view(),
+        name="staff-ticket-detail",
+    ),
     path(
         "security/authenticator/",
         AuthenticatorStatusView.as_view(),
         name="control-authenticator-status",
     ),
-    path("security/authenticator/start/", MFASettingsStartView.as_view(), name="control-mfa-start"),
     path(
-        "security/authenticator/disable/", MFASettingsDisableView.as_view(),
+        "security/authenticator/start/",
+        MFASettingsStartView.as_view(),
+        name="control-mfa-start",
+    ),
+    path(
+        "security/authenticator/disable/",
+        MFASettingsDisableView.as_view(),
         name="control-mfa-disable",
     ),
     path(
@@ -258,9 +355,19 @@ urlpatterns = [
     ),
     path("projects/", ProjectListCreateView.as_view(), name="control-projects"),
     path(
+        "projects/<uuid:project_id>/api-keys/scopes/",
+        ProjectAPIKeyScopeCatalogView.as_view(),
+        name="control-api-key-scopes",
+    ),
+    path(
         "projects/<uuid:project_id>/incoming/sources/",
         IncomingSourcesView.as_view(),
         name="control-incoming-sources",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/",
+        IncomingSourceDetailView.as_view(),
+        name="control-incoming-source-detail",
     ),
     path(
         "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",
@@ -399,7 +506,8 @@ urlpatterns = [
     ),
     path(
         "projects/<uuid:project_id>/delivery-preview/",
-        DeliveryPayloadPreviewView.as_view(), name="control-delivery-payload-preview",
+        DeliveryPayloadPreviewView.as_view(),
+        name="control-delivery-payload-preview",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/delivery/",

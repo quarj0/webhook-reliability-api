@@ -81,6 +81,15 @@ class SourceInput(serializers.Serializer):
         return attrs
 
 
+class SourceNameInput(serializers.Serializer):
+    name = serializers.CharField(max_length=120)
+
+    def validate(self, attrs):
+        if not isinstance(self.initial_data, dict) or set(self.initial_data) != {"name"}:
+            raise ValidationError("Provide the source name only.")
+        return attrs
+
+
 class SourceSecretInput(serializers.Serializer):
     signing_secret = serializers.CharField(max_length=255, trim_whitespace=False)
 
@@ -213,8 +222,16 @@ def shopify_ingest_origin(project):
 
 
 def shopify_setup_available(project):
+    # Fleet admission has its own workspace grants and quota enforcement. The
+    # single-project, finite-free-quota pilot restrictions are not fleet policy.
+    if project.environment != Project.Environment.PRODUCTION:
+        return False
+    if project.django_admission_epoch:
+        return True
+    # Preserve fail-closed behavior for the remaining legacy pilot only.
     return (
-        go_pilot_disabled_reason(project) is None
+        uses_go_history(project)
+        and go_pilot_disabled_reason(project) is None
         and workspace_entitlement(project).monthly_limit is not None
     )
 
@@ -349,6 +366,23 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         return Response(result, status=status.HTTP_201_CREATED)
 
 
+class IncomingSourceDetailView(ControlPlaneAuthenticatedView):
+    """Edit display metadata without altering ingress or deduplication policy."""
+
+    @extend_schema(request=SourceNameInput, responses={200: dict})
+    def patch(self, request, project_id, source_id):
+        project = _project(request, project_id, write=True)
+        serializer = SourceNameInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            source = get_object_or_404(
+                IncomingSource.objects.select_for_update(), pk=source_id, project=project,
+            )
+            source.name = serializer.validated_data["name"]
+            source.save(update_fields=["name", "updated_at"])
+        return Response({"id": str(source.pk), "name": source.name})
+
+
 class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
     @extend_schema(request=SourceSecretInput, responses={200: dict})
     def post(self, request, project_id, source_id):
@@ -364,6 +398,10 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
         with transaction.atomic():
             locked = lock_ingress_capacity(project)
             if source.provider == "shopify":
+                if not shopify_setup_available(project):
+                    raise ValidationError({
+                        "provider": "Shopify delivery is not ready for this project.",
+                    })
                 _lock_shopify_credentials(
                     project, secret, origin=shopify_ingest_origin(project), exclude=source.pk,
                 )

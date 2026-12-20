@@ -6,6 +6,13 @@ CREATE TABLE IF NOT EXISTS hookstride_data.projects (
     monthly_limit bigint CHECK (monthly_limit >= 0)
 );
 
+-- Execution environment identity is additive. All existing and legacy
+-- publisher inserts remain Production. Do not relax the constraint until
+-- workspace accounting, authorization and execution isolation are complete.
+ALTER TABLE hookstride_data.projects
+    ADD COLUMN IF NOT EXISTS environment text NOT NULL DEFAULT 'production'
+    CONSTRAINT go_project_environment_production_only CHECK (environment = 'production');
+
 -- A NULL expiry identifies a project managed directly by the Go fixture.
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS config_expires_at timestamptz;
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS config_generation bigint
@@ -44,6 +51,33 @@ CREATE TABLE IF NOT EXISTS hookstride_data.api_keys (
     revoked_at timestamptz
 );
 
+-- A NULL grant preserves existing credential semantics. The temporary
+-- constraint prevents mixed-version runtimes from accepting restricted keys.
+ALTER TABLE hookstride_data.api_keys
+    ADD COLUMN IF NOT EXISTS scopes text[]
+    CONSTRAINT go_api_key_legacy_scope_only CHECK (scopes IS NULL);
+
+CREATE OR REPLACE FUNCTION hookstride_data.key_scope_allowed(grants text[], required_scope text)
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $function$
+    SELECT CASE
+        WHEN grants IS NULL THEN true
+        WHEN array_ndims(grants) IS DISTINCT FROM 1 THEN false
+        ELSE COALESCE(
+            cardinality(grants) > 0
+            AND array_position(grants, NULL::text) IS NULL
+            AND grants <@ ARRAY[
+                'events:write', 'events:read', 'events:replay',
+                'destinations:read', 'destinations:write', 'sources:read', 'sources:write',
+                'routes:read', 'routes:write', 'metrics:read', 'alerts:read', 'alerts:write',
+                'usage:read'
+            ]::text[]
+            AND cardinality(grants) = (SELECT count(DISTINCT grant_name) FROM unnest(grants) AS g(grant_name))
+            AND required_scope = ANY(grants),
+            false
+        )
+    END;
+$function$;
+
 CREATE INDEX IF NOT EXISTS api_keys_active_project_idx
     ON hookstride_data.api_keys (project_id) WHERE revoked_at IS NULL;
 
@@ -52,10 +86,17 @@ CREATE TABLE IF NOT EXISTS hookstride_data.dashboard_read_keys (
     digest bytea NOT NULL UNIQUE CHECK (octet_length(digest) = 32)
 );
 
+-- Keep the four-column contract for old init-schema binaries during rollback.
 CREATE OR REPLACE VIEW hookstride_data.history_keys AS
     SELECT digest, project_id, expires_at, revoked_at FROM hookstride_data.api_keys
     UNION ALL
     SELECT digest, project_id, NULL::timestamptz, NULL::timestamptz
+    FROM hookstride_data.dashboard_read_keys;
+
+CREATE OR REPLACE VIEW hookstride_data.scoped_history_keys AS
+    SELECT digest, project_id, expires_at, revoked_at, scopes FROM hookstride_data.api_keys
+    UNION ALL
+    SELECT digest, project_id, NULL::timestamptz, NULL::timestamptz, NULL::text[]
     FROM hookstride_data.dashboard_read_keys;
 
 CREATE TABLE IF NOT EXISTS hookstride_data.destinations (
@@ -66,6 +107,12 @@ CREATE TABLE IF NOT EXISTS hookstride_data.destinations (
 );
 
 ALTER TABLE hookstride_data.destinations ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT '';
+
+-- Existing publishers omit transport. Keep the database HTTP-only until
+-- every admission, routing and delivery worker can distinguish pull streams.
+ALTER TABLE hookstride_data.destinations
+    ADD COLUMN IF NOT EXISTS transport text NOT NULL DEFAULT 'http'
+    CONSTRAINT go_destination_http_transport_only CHECK (transport = 'http');
 
 CREATE TABLE IF NOT EXISTS hookstride_data.monthly_usage (
     project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),
@@ -165,6 +212,24 @@ CREATE TABLE IF NOT EXISTS hookstride_data.inbound_receipts (
     routed int NOT NULL CHECK(routed >= 0),
     PRIMARY KEY(project_id,source_id,external_id)
 );
+
+-- Older receipts have no trustworthy acceptance timestamp. Add the nullable
+-- column without a default first so an upgrade never invents historic traffic.
+-- Once the column exists, all new receipts (including old API binaries) get a
+-- server-side transaction timestamp. Duplicate acceptance never rewrites it.
+ALTER TABLE hookstride_data.inbound_receipts
+    ADD COLUMN IF NOT EXISTS accepted_at timestamptz;
+ALTER TABLE hookstride_data.inbound_receipts
+    ALTER COLUMN accepted_at SET DEFAULT transaction_timestamp();
+
+-- Persist the start of trustworthy volume observation; repeated schema
+-- initialization must not reset the coverage window. This is not a quota ledger.
+CREATE TABLE IF NOT EXISTS hookstride_data.inbound_volume_epoch (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+    started_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+INSERT INTO hookstride_data.inbound_volume_epoch(singleton) VALUES(true)
+ON CONFLICT(singleton) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS hookstride_data.project_request_windows (
     project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,

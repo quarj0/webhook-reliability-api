@@ -28,7 +28,11 @@ from rest_framework.test import APIClient
 
 from apps.controlplane.go_delivery_sync import seal_destinations
 from apps.controlplane.go_history_key import history_key_digest
-from apps.controlplane.go_project_sync import read_configuration
+from apps.controlplane.go_project_sync import (
+    ENVIRONMENT_UNAVAILABLE,
+    read_configuration,
+    read_locked_configuration,
+)
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.controlplane.serializers import ControlProjectSerializer
 from apps.destinations.auto_replay import eligible_for_auto_replay, replay_epochs
@@ -73,9 +77,11 @@ def test_source_scope_and_eligibility(staging_project):
 
     config = read_configuration(project.id)
     assert config.disabled_reason is None
+    assert config.environment == Project.Environment.PRODUCTION
     assert config.limit == 1
     assert key.matches(raw)
     assert config.keys == ((bytes.fromhex(key.key_hash), key.expires_at),)
+    assert config.key_scopes == {bytes.fromhex(key.key_hash): None}
     assert config.destinations == ((dest.id, dest.name),)
     assert read_configuration(uuid4()).disabled_reason
 
@@ -91,6 +97,22 @@ def test_source_scope_and_eligibility(staging_project):
     usage.delete()
     ProjectSubscription.objects.create(project=project, plan_code="flex", provider="direct")
     assert read_configuration(project.id).disabled_reason
+
+
+@pytest.mark.parametrize("fleet", [False, True])
+def test_nonproduction_configuration_fails_closed_before_key_or_quota_read(monkeypatch, fleet):
+    project = SimpleNamespace(environment=Project.Environment.TESTING)
+    queryset = SimpleNamespace(first=lambda: project)
+    monkeypatch.setattr(
+        Project.objects, "filter",
+        lambda **kwargs: SimpleNamespace(only=lambda *fields: queryset),
+    )
+    config = read_locked_configuration(uuid4(), None, None, fleet=fleet)
+    assert config.disabled_reason == ENVIRONMENT_UNAVAILABLE
+    assert config.keys == ()
+    assert config.destinations == ()
+    assert config.inbound == ()
+    assert config.limit == 0
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1251,3 +1273,81 @@ def test_dashboard_history_during_concurrent_go_writes(
             """SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=%s""",
             (project.pk,),
         ).fetchone() == (400,)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("plan", ["free", "flex", "team"])
+def test_fleet_shopify_setup_ignores_obsolete_pilot_restrictions(staging_project, settings, plan):
+    from apps.controlplane.go_inbound_sync import seal_managed_sources
+    from apps.ingress.models import EventRoute, IncomingSource
+
+    settings.WEBHOOK_INGRESS_ENABLED = True
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
+    settings.GO_DASHBOARD_PROJECT_ID = ""
+    settings.GO_INBOUND_ORIGIN = "https://ingress.example.test"
+    project = staging_project()
+    ProjectSubscription.objects.create(
+        project=project, provider="direct", plan_code=plan,
+        metadata={"flex_credits": 25000} if plan == "flex" else {},
+    )
+    Project.objects.create(account=project.account, name="Sibling", slug=str(uuid4()))
+    UsageMonthly.objects.create(
+        project=project, period_start=timezone.localdate().replace(day=1), events_ingested=1,
+    )
+    project.django_admission_epoch = uuid4()
+    project.save(update_fields=["django_admission_epoch"])
+    user = get_user_model().objects.create_user(username="fleet-shopify-" + plan)
+    AccountMembership.objects.create(account=project.account, user=user, role="developer")
+    _, token = ControlToken.issue(
+        user=user, name="Dashboard", expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://example.com/webhook")
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    path = f"/control/v2/projects/{project.pk}/incoming/sources/"
+    assert control_api.shopify_setup_available(project)
+    listed = client.get(path)
+    assert listed.status_code == 200, listed.content
+    assert listed.json()["shopify_ingest_origin"] == settings.GO_INBOUND_ORIGIN
+    secret = "fixture-fleet-shopify-secret"
+    response = client.post(path, {
+        "name": "Shopify orders", "provider": "shopify", "routing": "rules",
+        "default_destination": str(endpoint.pk), "signing_secret": secret,
+    }, format="json")
+    assert response.status_code == 201, response.content
+    assert secret not in response.content.decode()
+    source = IncomingSource.objects.get(pk=response.json()["id"])
+    assert EventRoute.objects.filter(source=source, endpoint=endpoint, event_pattern="*").exists()
+    assert source.pk in dict(seal_managed_sources(project.pk, b"i" * 32, fleet=True))
+    replacement = "fixture-replacement-shopify-secret"
+    rotated = client.post(
+        path + str(source.pk) + "/secret/", {"signing_secret": replacement}, format="json",
+    )
+    assert rotated.status_code == 200, rotated.content
+    source.refresh_from_db()
+    assert source.get_signing_secret() == replacement
+    assert replacement not in client.get(path).content.decode()
+
+    # No permission to set up Shopify merely by holding a legacy pilot ID
+    # when the pilot's actual single-project/free-quota prerequisites fail.
+    legacy = staging_project()
+    AccountMembership.objects.create(account=legacy.account, user=user, role="developer")
+    legacy_endpoint = Endpoint.objects.create(
+        project=legacy, name="Legacy receiver", url="https://example.com/webhook",
+    )
+    UsageMonthly.objects.create(
+        project=legacy, period_start=timezone.localdate().replace(day=1), events_ingested=1,
+    )
+    settings.GO_DASHBOARD_PROJECT_ID = str(legacy.pk)
+    legacy_path = f"/control/v2/projects/{legacy.pk}/incoming/sources/"
+    assert not control_api.shopify_setup_available(legacy)
+    assert client.get(legacy_path).json()["shopify_ingest_origin"] == ""
+    assert client.post(legacy_path, {
+        "name": "Blocked", "provider": "shopify", "routing": "rules",
+        "default_destination": str(legacy_endpoint.pk),
+        "signing_secret": "fixture-another-shopify-secret",
+    }, format="json").status_code == 400
+    testing = SimpleNamespace(
+        environment=Project.Environment.TESTING, django_admission_epoch=uuid4(),
+    )
+    assert not control_api.shopify_setup_available(testing)

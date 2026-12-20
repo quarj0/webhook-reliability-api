@@ -12,12 +12,14 @@ from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.team_periods import period_balances, period_bounds
 from apps.billing.workspace_entitlements import flex_credits, workspace_entitlement
 from apps.controlplane.models import ProjectSubscription
+from apps.projects.environments import require_production_accounting
 
-from .models import UsageMonthly
+from .models import Project, UsageMonthly
 from .usage import current_period_start, workspace_monthly_used
 
 
 def usage_snapshot(project, *, current=None):
+    require_production_accounting(project)
     period = current_period_start()
     usage = current or UsageMonthly.objects.filter(project=project, period_start=period).first()
     external = ProjectSubscription.objects.filter(
@@ -80,6 +82,7 @@ def usage_snapshot(project, *, current=None):
     observed_at = go_usage["observed_at"]
     workspace_usage = UsageMonthly.objects.filter(
         project__account_id=project.account_id, period_start=period,
+        project__environment=Project.Environment.PRODUCTION,
     ).aggregate(django=Sum("events_ingested", default=0), go=Sum("go_events_ingested", default=0))
     subscription = getattr(project, "subscription", None)
     return {
