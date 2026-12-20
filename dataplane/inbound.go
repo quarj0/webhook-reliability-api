@@ -212,6 +212,9 @@ func parseInboundContent(src inboundSource, body []byte, media string) (inboundM
 	switch src.Provider {
 	case "github":
 		msg.Type = "github.event"
+	case "gitbucket":
+		// The signature covers the body, not X-Github-Event/Delivery.
+		msg.Type = "gitbucket.event"
 	case "shopify":
 		// The body HMAC does not cover Shopify topic or delivery ID headers.
 		msg.Type = "shopify.event"
