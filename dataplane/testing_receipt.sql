@@ -85,11 +85,15 @@ BEGIN
     FROM hookstride_data.testing_callback_sources source
     JOIN hookstride_data.testing_intake_projects binding ON binding.project_id = source.project_id
     JOIN hookstride_data.projects p ON p.id = binding.project_id AND p.environment = binding.environment
-    WHERE source.source_id = NEW.source_id AND source.project_id = NEW.project_id
+    JOIN hookstride_data.testing_intake_grants grant_row ON grant_row.workspace_id = binding.workspace_id
+        AND grant_row.month = date_trunc('month', NEW.received_at AT TIME ZONE 'UTC')::date
+    WHERE grant_row.expires_at > clock_timestamp()
+        AND grant_row.month = date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC')::date
+        AND source.source_id = NEW.source_id AND source.project_id = NEW.project_id
         AND source.activation_id = NEW.source_activation AND source.expires_at > clock_timestamp()
         AND p.environment = 'testing' AND p.active
         AND (p.config_expires_at IS NULL OR p.config_expires_at > clock_timestamp())
-    FOR SHARE OF source, binding, p;
+    FOR SHARE OF source, binding, p, grant_row;
     IF NOT FOUND THEN
         RAISE EXCEPTION USING ERRCODE = 'HSB02', MESSAGE = 'testing callback authority expired before commit';
     END IF;
