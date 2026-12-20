@@ -1,6 +1,7 @@
 """Tenant-isolated management endpoints and public signed webhook receiver."""
 
 import uuid
+from collections.abc import Mapping
 
 from django.conf import settings
 from django.core.exceptions import RequestDataTooBig
@@ -11,7 +12,7 @@ from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
-from rest_framework.exceptions import APIException, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.generics import (
     ListAPIView,
     ListCreateAPIView,
@@ -511,6 +512,15 @@ class EndpointDeliveryContractView(IngressEnabledMixin, APIView):
         responses={200: EndpointDeliveryContractSerializer},
     )
     def put(self, request, id):
+        if request.auth.scopes is not None and (
+            not isinstance(request.data, Mapping)
+            or not request.data
+            or request.data.keys() - {"payload_format", "field_map"}
+        ):
+            raise PermissionDenied({
+                "detail": "Transformation keys can change the payload format and field map only.",
+                "code": "API_KEY_SCOPE_REQUIRED",
+            })
         with transaction.atomic():
             endpoint = get_object_or_404(
                 Endpoint.objects.select_for_update(),
