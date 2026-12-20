@@ -9,7 +9,7 @@ production deployment or database RLS verification.
 | `events:read` | Go list/detail/dead-letter and replay receipt visibility; Django legacy event and inbound-message history |
 | `events:replay` | Go single/bulk replay, admission and transactional replay checks; Django legacy event replay and inbound redispatch |
 | `destinations:read` | Django legacy destination collection/detail and delivery-contract GET |
-| `destinations:write` | Django legacy destination creation/edit and delivery-contract PUT/PATCH. Does not imply deletion or rotation |
+| `destinations:write` | Django legacy destination creation/edit. Does not imply deletion, rotation, or delivery-contract writes |
 | `sources:read` | Django legacy incoming-source list/detail |
 | `sources:write` | Django legacy incoming-source create/update. Does not imply secret rotation |
 | `routes:read` | Django legacy rule and binding reads |
@@ -38,3 +38,23 @@ scope-safe key creation/rotation, propagation, rollback, environment isolation,
 and functional/disposable database coverage for each operation supported.
 The listed alert grants are not project-key capabilities until endpoints
 explicitly adopt that audience.
+
+## Independent high-impact permissions (proposed, not issuable)
+
+The labels and scope IDs below describe boundaries for a future registry
+review. These are not added to the 13 public scopes or returned by the catalog.
+
+| Proposed scope | Existing handler and authorization |
+| --- | --- |
+| `secrets:rotate` | Destination signing rotation uses project-scoped Django legacy API or role-checked control API. Legacy ingress-source rotation additionally requires the matching source project. General destination/source writes do not grant the rotation handlers. |
+| `events:bulk-replay` | Go bulk admission and the batch item's transaction use a distinct operation; single-event replay does not confer it. Legacy project keys retain existing bulk access. The Django control route separately checks membership, role and plan. |
+| `events:export` | Control API authenticates a project session and selects only that project's history. Its private Go export route requires the dashboard history-key audience; project history-read credentials cannot call it. |
+| `transforms:write` | The legacy delivery contract combines payload transformation and receiver credentials. Restricted destination-write keys cannot update that form; legacy full project keys and existing control API roles are unchanged. Legacy rule edits do not set a field map. A future transformation scope must use a dedicated operation or strict field-level checks. |
+| `destinations:test` | Control API uses project membership/capabilities and a destination lookup scoped to the project. There is no separately issuable project-key grant. |
+| `polling:manage` | Polling provisioning and consumer credential lifecycle are private management operations. Polling diagnostics and scoped worker leasing/ack are not management authority. |
+
+Full project access is never workspace/account administration, MFA administration,
+billing administration, or access to another project. Django's project-key
+authentication now allows legacy keys only on an explicitly enumerated project
+operation; account/control operations continue to require control-session
+authentication and role checks. No new scope identifier is issued by this change.
