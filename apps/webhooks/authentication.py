@@ -8,7 +8,6 @@ from apps.api_keys.scopes import require_django_key_scope
 
 from .models import APIKey
 
-
 # NULL grants preserve the existing project API, not admin routes or any
 # future handler that accidentally inherits the project-key authentication.
 _LEGACY_PROJECT_OPERATIONS = {
