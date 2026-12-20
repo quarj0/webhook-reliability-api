@@ -119,7 +119,7 @@ def test_stage_constructs_snapshot_inside_one_durable_source_transaction(stage_f
     assert "stage_commissioned_workspace_config" in sql
     assert params[:4] == (WORKSPACE, ALLOCATION, TARGET, ALLOCATION)
     assert json.loads(params[4]) == {"version": 1, "projects": [
-        _project_payload(PROJECT, fixture_config(), 30),
+        _project_payload(PROJECT, fixture_config(), 30, inbound_key=b"y" * 32),
     ]}
     atomic.return_value.__exit__.assert_called_once()
 

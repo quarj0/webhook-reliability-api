@@ -20,6 +20,7 @@ from apps.controlplane.go_fleet_commission import (
     _require_frozen_django_scope,
 )
 from apps.controlplane.go_history_key import fleet_history_token, history_key_digest
+from apps.controlplane.go_inbound_sync import inbound_commit_proof_digest
 
 MAX_CONFIGURATION_BYTES = 4 * 1024 * 1024
 
@@ -37,7 +38,7 @@ def _digest_hex(digest):
     return digest.hex()
 
 
-def _project_payload(project_id, config, retention):
+def _project_payload(project_id, config, retention, *, inbound_key=None):
     """Serialize only the already encrypted, scope-bound configuration."""
     if config.disabled_reason:
         raise GoEscrowConflict(config.disabled_reason)
@@ -81,7 +82,12 @@ def _project_payload(project_id, config, retention):
             for destination_id in sorted(names)
         ],
         "inbound": [
-            {"id": str(source_id), "config": _encrypted_hex(blob)}
+            {
+                "id": str(source_id), "config": _encrypted_hex(blob),
+                **({"commit_proof_digest": _digest_hex(inbound_commit_proof_digest(
+                    project_id, source_id, blob, inbound_key,
+                ))} if inbound_key is not None else {}),
+            }
             for source_id, blob in sorted(inbound.items())
         ],
     }
@@ -132,7 +138,7 @@ def stage_commissioned_configuration(
         payload = {"version": 1, "projects": [
             _project_payload(
                 project, _configuration(project, delivery_key, inbound_key, initial=False),
-                retention,
+                retention, inbound_key=inbound_key,
             ) for project in scope
         ]}
         encoded = json.dumps(payload, separators=(",", ":"))

@@ -110,4 +110,81 @@ BEGIN
     END IF;
 END;
 $$;
+
+-- The trusted owner provisions a synthetic source and one permitted route.
+UPDATE hookstride_data.workspace_intake_grants SET allocated=6
+WHERE workspace_id='11300000-0000-4000-8000-000000000001';
+INSERT INTO public.webhooks_account(id,name,slug,is_active,created_at,updated_at)
+VALUES('11300000-0000-4000-8000-000000000001','Inbound fixture','inbound-fixture',true,now(),now());
+INSERT INTO public.webhooks_project(id,account_id,name,slug,is_active,django_admission_epoch,created_at,updated_at)
+VALUES('11000000-0000-4000-8000-000000000001','11300000-0000-4000-8000-000000000001','Project','project',true,'11100000-0000-4000-8000-000000000001',now(),now());
+INSERT INTO public.webhooks_endpoint(id,project_id,name,url,signing_secret,signing_secret_ciphertext,is_active,created_at,updated_at)
+VALUES('22000000-0000-4000-8000-000000000001','11000000-0000-4000-8000-000000000001','Receiver','https://receiver.example/','','fixture-ciphertext',true,now(),now());
+INSERT INTO public.ingress_incomingsource(id,project_id,name,provider,routing,signing_secret,reference_path,go_managed,is_active,created_at,updated_at)
+VALUES('44000000-0000-4000-8000-000000000001','11000000-0000-4000-8000-000000000001','Fixture','custom','rules','fixture-ciphertext','',true,true,now(),now());
+INSERT INTO public.ingress_eventroute(id,source_id,endpoint_id,event_pattern,match_path,match_value,is_active,created_at)
+VALUES('44100000-0000-4000-8000-000000000001','44000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000001','*','','',true,now());
+INSERT INTO hookstride_data.managed_inbound_authority(project_id,activation_id,expires_at)
+VALUES('11000000-0000-4000-8000-000000000001','44200000-0000-4000-8000-000000000001',now()+interval '1 day');
+INSERT INTO hookstride_data.inbound_source_configs(id,project_id,config,commit_proof_digest,expires_at)
+VALUES('44000000-0000-4000-8000-000000000001','11000000-0000-4000-8000-000000000001',decode(repeat('aa',28),'hex'),sha256(decode(repeat('bb',32),'hex')),now()+interval '1 day');
+SET SESSION AUTHORIZATION hookstride_prod_go_api;
+DO $$
+DECLARE
+    source_id uuid:='44000000-0000-4000-8000-000000000001';
+    activation uuid:='44200000-0000-4000-8000-000000000001';
+    proof bytea:=decode(repeat('bb',32),'hex');
+    messages jsonb:=jsonb_build_array(
+        jsonb_build_object('key','z','event_type','fixture','fingerprint',repeat('01',32),
+            'deliveries','[{"endpoint":"22000000-0000-4000-8000-000000000001","event_type":"fixture","payload":{}}]'::jsonb),
+        jsonb_build_object('key','a','event_type','fixture','fingerprint',repeat('02',32),'deliveries','[]'::jsonb));
+    result jsonb;
+    bad jsonb;
+BEGIN
+    IF NOT EXISTS (SELECT FROM hookstride_data.api_inbound_source(source_id) WHERE project='11000000-0000-4000-8000-000000000001') THEN
+        RAISE EXCEPTION 'encrypted source lookup refused';
+    END IF;
+    BEGIN
+        PERFORM hookstride_data.api_accept_inbound(source_id,activation,sha256(proof),messages);
+        RAISE EXCEPTION 'stored digest impersonated private capability';
+    EXCEPTION WHEN SQLSTATE 'HSA02' THEN NULL; END;
+    BEGIN
+        PERFORM hookstride_data.api_accept_inbound(source_id,gen_random_uuid(),proof,messages);
+        RAISE EXCEPTION 'stale activation accepted';
+    EXCEPTION WHEN SQLSTATE 'HSA02' THEN NULL; END;
+    bad:=jsonb_set(messages,'{0,deliveries,0,endpoint}','"22000000-0000-4000-8000-000000000002"');
+    BEGIN
+        PERFORM hookstride_data.api_accept_inbound(source_id,activation,proof,bad);
+        RAISE EXCEPTION 'unregistered same-project route accepted';
+    EXCEPTION WHEN SQLSTATE 'HSA02' THEN NULL; END;
+    bad:=jsonb_set(messages,'{0,deliveries,0,endpoint}','"22000000-0000-4000-8000-000000000003"');
+    BEGIN
+        PERFORM hookstride_data.api_accept_inbound(source_id,activation,proof,bad);
+        RAISE EXCEPTION 'foreign route accepted';
+    EXCEPTION WHEN SQLSTATE 'HSA02' THEN NULL; END;
+    result:=hookstride_data.api_accept_inbound(source_id,activation,proof,messages);
+    IF jsonb_array_length(result)<>2 OR (result->0->>'routed')::int<>1 OR (result->1->>'routed')::int<>0
+       OR (result->0->>'duplicate')::boolean OR (result->1->>'duplicate')::boolean THEN
+        RAISE EXCEPTION 'inbound batch acceptance or order failed';
+    END IF;
+    result:=hookstride_data.api_accept_inbound(source_id,activation,proof,messages);
+    IF NOT ((result->0->>'duplicate')::boolean AND (result->1->>'duplicate')::boolean) THEN
+        RAISE EXCEPTION 'inbound batch retry charged again';
+    END IF;
+    BEGIN
+        PERFORM 1 FROM hookstride_data.inbound_source_configs;
+        RAISE EXCEPTION 'API role read source capability verifier directly';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+DO $$
+BEGIN
+    IF (SELECT consumed FROM hookstride_data.workspace_intake_grants WHERE workspace_id='11300000-0000-4000-8000-000000000001')<>6
+       OR (SELECT count(*) FROM hookstride_data.inbound_receipts)<>2
+       OR (SELECT count(*) FROM hookstride_data.delivery_outbox)<>5 THEN
+        RAISE EXCEPTION 'inbound metering or receipt drift';
+    END IF;
+END;
+$$;
 ROLLBACK;

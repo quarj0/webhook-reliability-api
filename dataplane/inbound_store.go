@@ -21,6 +21,9 @@ func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSou
 	if len(messages) == 0 || len(messages) > inboundBatchLimit(source.Provider) {
 		return nil, errors.New("invalid inbound batch size")
 	}
+	if s.productionAPI() {
+		return s.acceptProductionInbound(ctx, source, messages)
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return nil, err

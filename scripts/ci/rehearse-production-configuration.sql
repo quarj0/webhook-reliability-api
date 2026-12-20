@@ -79,7 +79,7 @@ DECLARE
       'destinations',jsonb_build_array(jsonb_build_object('id','50000000-0000-4000-8000-000000000010',
             'name','Synthetic receiver','config',repeat('0',56),'replay_policy',NULL)),
       'inbound',jsonb_build_array(jsonb_build_object('id','60000000-0000-4000-8000-000000000010',
-            'config',repeat('0',56))))));
+            'config',repeat('0',56),'commit_proof_digest',repeat('b',64))))));
     first_stage uuid;
     second_stage uuid;
     previous_hash bytea;
@@ -414,7 +414,8 @@ BEGIN
        OR NOT EXISTS (SELECT FROM hookstride_data.destination_delivery d WHERE d.project_id=project
             AND d.destination_id='50000000-0000-4000-8000-000000000099' AND octet_length(d.config)=0)
        OR NOT EXISTS (SELECT FROM hookstride_data.inbound_source_configs c WHERE c.project_id=project
-            AND c.id='60000000-0000-4000-8000-000000000010' AND c.expires_at>clock_timestamp())
+            AND c.id='60000000-0000-4000-8000-000000000010' AND c.expires_at>clock_timestamp()
+            AND c.commit_proof_digest=decode(repeat('b',64),'hex'))
        OR EXISTS (SELECT FROM hookstride_data.projects p WHERE p.id<>project AND p.config_generation<>0) THEN
         RAISE EXCEPTION 'Whole-workspace configuration publication verification failed';
     END IF;

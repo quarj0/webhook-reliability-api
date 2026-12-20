@@ -253,8 +253,10 @@ BEGIN
         END IF;
 
         FOR entry IN SELECT value FROM jsonb_array_elements(project_config->'inbound') LOOP
-            IF jsonb_typeof(entry) <> 'object' OR entry - ARRAY['id','config'] <> '{}'::jsonb
-               OR NOT (entry ?& ARRAY['id','config']) OR jsonb_typeof(entry->'config') <> 'string'
+            IF jsonb_typeof(entry) <> 'object' OR entry - ARRAY['id','config','commit_proof_digest'] <> '{}'::jsonb
+               OR NOT (entry ?& ARRAY['id','config','commit_proof_digest']) OR jsonb_typeof(entry->'config') <> 'string'
+               OR jsonb_typeof(entry->'commit_proof_digest') <> 'string'
+               OR entry->>'commit_proof_digest' !~ '^[0-9a-f]{64}$'
                OR entry->>'config' !~ '^[0-9a-f]{56,}$' OR length(entry->>'config') % 2 <> 0
                OR NOT EXISTS (SELECT FROM public.ingress_incomingsource s
                    WHERE s.project_id = scoped_project AND s.is_active AND s.id::text = entry->>'id') THEN
@@ -482,9 +484,11 @@ BEGIN
               AND NOT EXISTS (SELECT FROM jsonb_array_elements(project_config->'destinations') e
                 WHERE (e->>'id')::uuid = d.destination_id);
         FOR entry IN SELECT value FROM jsonb_array_elements(project_config->'inbound') LOOP
-            INSERT INTO hookstride_data.inbound_source_configs(id,project_id,config,expires_at)
-                VALUES ((entry->>'id')::uuid,scoped_project,decode(entry->>'config','hex'),lease_until)
-            ON CONFLICT (id) DO UPDATE SET config = EXCLUDED.config,expires_at = EXCLUDED.expires_at
+            INSERT INTO hookstride_data.inbound_source_configs(id,project_id,config,commit_proof_digest,expires_at)
+                VALUES ((entry->>'id')::uuid,scoped_project,decode(entry->>'config','hex'),
+                    decode(entry->>'commit_proof_digest','hex'),lease_until)
+            ON CONFLICT (id) DO UPDATE SET config = EXCLUDED.config,
+                commit_proof_digest=EXCLUDED.commit_proof_digest,expires_at = EXCLUDED.expires_at
                 WHERE inbound_source_configs.project_id = EXCLUDED.project_id;
             IF NOT FOUND THEN
                 RAISE insufficient_privilege USING MESSAGE = 'Configuration source belongs to another project';
