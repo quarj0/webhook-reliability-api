@@ -115,7 +115,8 @@ func send(ctx context.Context, c *http.Client, target string, m manifest, o offe
 			raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 65537))
 			resp.Body.Close()
 			if readErr == nil && len(raw) <= 65536 {
-				if resp.StatusCode == 201 {
+				switch resp.StatusCode {
+					case 201:
 					var event struct {
 						ID string `json:"id"`
 					}
@@ -124,7 +125,7 @@ func send(ctx context.Context, c *http.Client, target string, m manifest, o offe
 					} else {
 						result.kind = "invalid_ack"
 					}
-				} else if resp.StatusCode == 429 || resp.StatusCode == 503 {
+				case 429, 503:
 					var problem struct {
 						Code string `json:"code"`
 					}
@@ -135,7 +136,7 @@ func send(ctx context.Context, c *http.Client, target string, m manifest, o offe
 					} else {
 						result.kind = "unexpected_http"
 					}
-				} else {
+				default:
 					result.kind = "unexpected_http"
 				}
 			} else {

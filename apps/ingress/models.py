@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.webhooks.models import Endpoint, Event, Project
 
+from .native_setup import NATIVE_SETUP_PROVIDERS
 from .secrets import decrypt_secret, encrypt_secret
 
 
@@ -35,7 +36,9 @@ class IncomingSource(models.Model):
         Project, related_name="incoming_sources", on_delete=models.PROTECT
     )
     name = models.CharField(max_length=120)
-    provider = models.CharField(max_length=20, choices=Provider.choices)
+    provider = models.CharField(
+        max_length=20, choices=[*Provider.choices, *NATIVE_SETUP_PROVIDERS.items()],
+    )
     routing = models.CharField(
         max_length=20, choices=Routing.choices, default=Routing.RULES
     )

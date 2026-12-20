@@ -1,21 +1,34 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
+	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"hash"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+type captureInboundAcceptor struct {
+	message inboundMessage
+}
+
+func (c *captureInboundAcceptor) acceptInbound(_ context.Context, _ inboundSource, message inboundMessage) (inboundResult, error) {
+	c.message = message
+	return inboundResult{ID: "test-receipt", Type: message.Type}, nil
+}
 
 func testMAC(alg func() hash.Hash, secret, message string) string {
 	mac := hmac.New(alg, []byte(secret))
@@ -46,6 +59,102 @@ func TestInboundSignatures(t *testing.T) {
 		h.Add(tc.header, tc.sig)
 		if inboundSignature(tc.provider, tc.secret, h, []byte(body), now) {
 			t.Fatal("ambiguous signature accepted")
+		}
+	}
+}
+
+func TestFormEncodedInboundProviders(t *testing.T) {
+	const formContentType = "application/x-www-form-urlencoded"
+	twilioBody := []byte("Body=hello+there&MessageSid=SM123")
+	twilio, err := parseInboundContent(inboundSource{Provider: "twilio"}, twilioBody, formContentType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if twilio.Type != "twilio.event" || twilio.Key != hex.EncodeToString(twilio.Fingerprint[:]) ||
+		twilio.Fingerprint != sha256.Sum256(twilioBody) || !json.Valid(twilio.Body) {
+		t.Fatalf("unexpected Twilio form message: %+v", twilio)
+	}
+
+	xmlPayload := `<notification><kind>subscription_charged_successfully</kind></notification>`
+	braintreeBody := []byte(url.Values{
+		"bt_signature": {"public-key|signature"},
+		"bt_payload":   {base64.StdEncoding.EncodeToString([]byte(xmlPayload))},
+	}.Encode())
+	braintree, err := parseInboundContent(inboundSource{Provider: "braintree"}, braintreeBody, formContentType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var braintreeData map[string]string
+	if err := json.Unmarshal(braintree.Body, &braintreeData); err != nil {
+		t.Fatal(err)
+	}
+	if braintree.Type != "subscription_charged_successfully" ||
+		braintree.Fingerprint != sha256.Sum256(braintreeBody) ||
+		braintreeData["kind"] != braintree.Type || braintreeData["payload"] != xmlPayload {
+		t.Fatalf("unexpected Braintree form message: %+v", braintree)
+	}
+
+	for _, provider := range []string{"twilio", "braintree"} {
+		const secret = "test-provider-secret"
+		handler := api{sources: map[string]inboundSource{
+			"source": {Provider: provider, Secret: secret},
+		}}.routes()
+		formRequest := httptest.NewRequest(http.MethodPost, "/ingest/v1/source/", strings.NewReader("field=value"))
+		formRequest.Header.Set("Content-Type", formContentType)
+		formResponse := httptest.NewRecorder()
+		handler.ServeHTTP(formResponse, formRequest)
+		if formResponse.Code != http.StatusUnauthorized {
+			t.Fatalf("%s form request should pass media-type check then fail authentication, got %d", provider, formResponse.Code)
+		}
+
+		jsonRequest := httptest.NewRequest(http.MethodPost, "/ingest/v1/source/", strings.NewReader(`{}`))
+		jsonRequest.Header.Set("Content-Type", "application/json")
+		jsonResponse := httptest.NewRecorder()
+		handler.ServeHTTP(jsonResponse, jsonRequest)
+		if jsonResponse.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("%s JSON request should be rejected, got %d", provider, jsonResponse.Code)
+		}
+
+		accepted := &captureInboundAcceptor{}
+		handler = api{sources: map[string]inboundSource{
+			"source": {Provider: provider, Secret: secret},
+		}, inbound: accepted}.routes()
+		var validBody []byte
+		validRequest := httptest.NewRequest(http.MethodPost, "/ingest/v1/source/", nil)
+		switch provider {
+		case "twilio":
+			validBody = twilioBody
+			signed := "https://example.com/ingest/v1/source/Bodyhello thereMessageSidSM123"
+			mac := hmac.New(sha1.New, []byte(secret))
+			_, _ = mac.Write([]byte(signed))
+			validRequest.Header.Set("X-Twilio-Signature", base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+			validRequest.Header.Set("X-Forwarded-Proto", "https")
+		case "braintree":
+			xmlBody := `<notification><kind>subscription_charged_successfully</kind></notification>`
+			encodedPayload := base64.StdEncoding.EncodeToString([]byte(xmlBody))
+			keyHash := sha1.Sum([]byte(secret))
+			mac := hmac.New(sha1.New, keyHash[:])
+			_, _ = mac.Write([]byte(encodedPayload))
+			validBody = []byte(url.Values{
+				"bt_signature": {"public-key|" + hex.EncodeToString(mac.Sum(nil))},
+				"bt_payload":   {encodedPayload},
+			}.Encode())
+		}
+		validRequest.Body = io.NopCloser(strings.NewReader(string(validBody)))
+		validRequest.Header.Set("Content-Type", formContentType)
+		validResponse := httptest.NewRecorder()
+		handler.ServeHTTP(validResponse, validRequest)
+		if provider == "braintree" {
+			if validResponse.Code != http.StatusUnauthorized || accepted.message.Type != "" {
+				t.Fatal("Braintree must stay catalog-only even with a legacy signature")
+			}
+			continue
+		}
+		if validResponse.Code != http.StatusOK {
+			t.Fatalf("%s signed form request failed: %d %s", provider, validResponse.Code, validResponse.Body.String())
+		}
+		if accepted.message.Type == "" || accepted.message.Fingerprint != sha256.Sum256(validBody) {
+			t.Fatalf("%s signed form was not accepted as the original payload: %+v", provider, accepted.message)
 		}
 	}
 }

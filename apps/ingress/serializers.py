@@ -57,6 +57,8 @@ class IncomingSourceSerializer(serializers.ModelSerializer):
 
 
 class IncomingSourceCreateSerializer(IncomingSourceSerializer):
+    # Do not inherit the expanded inventory enum on the legacy write surface.
+    provider = serializers.ChoiceField(choices=IncomingSource.Provider.choices)
     signing_secret = serializers.CharField(
         max_length=255, required=False, write_only=True, trim_whitespace=False
     )
