@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 15
     services:
       fixture:
-        image: postgres:18
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
         env:
           POSTGRES_DB: hookstride_ops_upgrade_fixture
           POSTGRES_USER: ops_fixture
@@ -33,7 +33,7 @@ jobs:
         ports:
           - '127.0.0.1:55432:5432'
         options: >-
-          --health-cmd 'pg_isready -U ops_fixture -d hookstride_ops_upgrade_fixture'
+          --health-cmd "pg_isready -h 127.0.0.1 -U ops_fixture -d hookstride_ops_upgrade_fixture"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
