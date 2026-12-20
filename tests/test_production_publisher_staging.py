@@ -163,7 +163,9 @@ def test_publish_uses_only_the_restricted_operation(publisher_fixture):
     publish(target)
     identity.assert_called_once_with(target)
     target.transaction.assert_called_once()
-    assert cursor.execute.call_args_list[0].args == ("SET TRANSACTION ISOLATION LEVEL READ COMMITTED",)
+    assert cursor.execute.call_args_list[0].args == (
+        "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+    )
     sql, parameters = cursor.execute.call_args.args
     assert "publish_commissioned_workspace_config" in sql
     assert parameters == (WORKSPACE, ALLOCATION, TARGET, ALLOCATION, STAGE)

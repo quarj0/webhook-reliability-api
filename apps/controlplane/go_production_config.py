@@ -9,7 +9,10 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from apps.billing.go_escrow import (
-    GoEscrowConflict, _read_allocation, _target_identity, allocation_plan_current,
+    GoEscrowConflict,
+    _read_allocation,
+    _target_identity,
+    allocation_plan_current,
 )
 from apps.controlplane.go_fleet_commission import (
     _active_scope,
@@ -163,7 +166,9 @@ def publish_staged_configuration(
         )
     )
     if connection.in_atomic_block or not all(
-        value.int for value in (workspace_id, allocation_id, expected_target_id, handoff_epoch, stage_id)
+        value.int for value in (
+            workspace_id, allocation_id, expected_target_id, handoff_epoch, stage_id,
+        )
     ):
         raise GoEscrowConflict("Expected a committed source stage and nonzero identities.")
     if _target_identity(target) != expected_target_id:
