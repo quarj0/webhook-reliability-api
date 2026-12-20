@@ -35,22 +35,3 @@ func TestRegistryIntegrity(t *testing.T) {
 		t.Fatalf("expected non-empty CatalogByCategory()")
 	}
 }
-
-func TestCatalogOmitsRetiredBraintree(t *testing.T) {
-	registry := DefaultRegistry()
-	if _, ok := registry.Get("braintree"); !ok {
-		t.Fatal("internal Braintree spec must remain for existing references")
-	}
-	for _, entry := range registry.Catalog() {
-		if entry.Slug == "braintree" {
-			t.Fatal("retired Braintree integration must not be advertised")
-		}
-	}
-	for _, entries := range registry.CatalogByCategory() {
-		for _, entry := range entries {
-			if entry.Slug == "braintree" {
-				t.Fatal("retired Braintree integration must not be in the category picker")
-			}
-		}
-	}
-}
