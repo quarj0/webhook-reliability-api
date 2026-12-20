@@ -35,7 +35,9 @@ jobs:
       - name: Install only the locked offline SDK group
         run: uv sync --frozen --python 3.14.6 --only-group braintree-sandbox
       - name: Render and verify isolated Go Compose
-        run: .venv/bin/python deployment/braintree-check/assert_isolated_compose.py
+        run: |
+          .venv/bin/python deployment/braintree-check/assert_isolated_compose.py
+          .venv/bin/python deployment/braintree-check/test_shared_daemon.py
       - name: Prove signed Check acceptance, duplicate receipt, and delivery
         run: |
           set -euo pipefail

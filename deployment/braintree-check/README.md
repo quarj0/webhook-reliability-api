@@ -28,6 +28,46 @@ reading local deployment values. The actual runtime render must be checked
 separately. Use a dedicated Docker daemon where `10.240.245.0/29` is free;
 the worker's existing egress ACL requires that exact subnet.
 
+## Alternative when the current Docker daemon already uses the subnet
+
+Use the separate daemon procedure above unless the operator has approved
+same-daemon isolation and can choose a fresh RFC1918 IPv4 /29. A separate
+Coolify app does not itself isolate networks, local image tags, or the
+daemon's control plane. Do not use this option if root/Docker access to the
+host is shared with untrusted workloads.
+
+From the exact reviewed source **on the server**, privately stage a trusted
+checkout or bundle that untrusted users cannot edit, then run the read-only
+preflight. Replace both example values with an independently selected
+unused sandbox-only name and non-overlapping private /29:
+
+```sh
+sudo python3 deployment/braintree-check/prepare_shared_daemon.py \
+  --project hs-bt-check-rehearsal --subnet PRIVATE_IPV4_CIDR_29
+```
+
+It verifies the running root-owned local Docker socket/systemd daemon and
+host network namespace, rejects overlaps with Docker networks, the daemon's
+explicitly configured default IPv4 pools, or host routes, and rejects name
+and image collisions. It refuses missing or malformed pool inventory. The tool
+runs only sanitized inventory commands and a dummy Compose
+render. It does not dump container environments or accept an exported/stale
+inventory. Host output is only a pass or refusal. Do not remote-forward the
+socket or run it inside a different VM/container. If it refuses, do not
+bypass the checks.
+
+For a local package, rerun under the approved deployment writer lock with
+`--output /PRIVATE_ROOT/NEW_DIRECTORY` (an absent path under a root-owned
+non-writable-by-others parent). This writes only the private Squid build
+input and fourth Compose overlay, with unique local image tags. Load the
+fourth file last, **after** the Go isolation guard; use the exact same project
+name. Nothing is reserved by preflight: keep the lock, recheck the live
+inventory immediately before any separately approved resource creation, and
+stop if anything changed. Reserve no port in this procedure. Before HTTPS,
+verify real private Squid build/config, two Unix hops, intended egress and
+wrong-source/non-HTTPS/private-destination denials on the isolated fixture
+scope. The public route and all existing apps remain untouched.
+
 ## Preflight before HTTPS
 
 1. From the approved dev host or a separate temporary Coolify app, prepare a
