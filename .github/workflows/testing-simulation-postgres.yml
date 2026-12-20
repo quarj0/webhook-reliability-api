@@ -6,6 +6,7 @@ on:
       - 'apps/ingress/migrations/**'
       - 'apps/ingress/testing_*.py'
       - 'tests/test_testing_source_inventory.py'
+      - 'tests/test_testing_workspace_api.py'
       - '.github/workflows/testing-simulation-postgres.yml'
 permissions:
   contents: read
@@ -38,11 +39,12 @@ jobs:
       - run: uv run python manage.py makemigrations --check --dry-run
       - name: Verify no skipped real PostgreSQL Testing scope regressions
         run: |
-          uv run pytest -q -rs tests/test_testing_source_inventory.py --junitxml="$RUNNER_TEMP/testing.xml"
+          uv run pytest -q -rs tests/test_testing_source_inventory.py \
+            tests/test_testing_workspace_api.py --junitxml="$RUNNER_TEMP/testing.xml"
           python3 - "$RUNNER_TEMP/testing.xml" <<'PY'
           import sys
           from xml.etree import ElementTree
           report = ElementTree.parse(sys.argv[1])
-          assert len(report.findall(".//testcase")) == 4
+          assert len(report.findall(".//testcase")) == 7
           assert not report.findall(".//skipped")
           PY

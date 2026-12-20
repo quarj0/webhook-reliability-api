@@ -193,6 +193,9 @@ WSGI_APPLICATION = "config.wsgi.application"
 # This mode is deliberately opt-in and rejects external DATABASE_URL values:
 # never connect a disposable beta backend to a production Neon database.
 API_DEV = env_bool("HOOKSTRIDE_API_DEV", False)
+TESTING_WORKSPACE_SIMULATION_ENABLED = API_DEV and env_optional_bool(
+    "HOOKSTRIDE_TESTING_WORKSPACE_SIMULATION_ENABLED", False,
+)
 database_url = os.getenv("DATABASE_URL", "").strip()
 postgres_host = os.getenv("POSTGRES_HOST", "").strip()
 if API_DEV:
@@ -764,4 +767,11 @@ if ACCOUNT_ERASURE_ENABLED:
     CELERY_BEAT_SCHEDULE["process-account-erasure"] = {
         "task": "apps.controlplane.account_erasure_tasks.process_confirmed_account_erasure",
         "schedule": 60.0,
+    }
+
+# Prune Testing metadata even after its API is disabled; never on the production URLconf.
+if API_DEV:
+    CELERY_BEAT_SCHEDULE["prune-testing-simulations"] = {
+        "task": "apps.ingress.tasks.prune_testing_simulations",
+        "schedule": crontab(minute="*/5"),
     }
