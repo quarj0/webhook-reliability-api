@@ -201,6 +201,9 @@ func (s postgresStore) projectWorkerReady(ctx context.Context, projects []string
 		  AND EXISTS (SELECT 1 FROM information_schema.columns
 		    WHERE table_schema = 'hookstride_data' AND table_name = 'delivery_outbox'
 		      AND column_name = 'payload_contract_snapshot')
+		  AND EXISTS (SELECT 1 FROM information_schema.columns
+		    WHERE table_schema = 'hookstride_data' AND table_name = 'events'
+		      AND column_name = 'recovery_replay_count')
 		  AND EXISTS (
 		    -- A delivery-only login does not read recovery notices. Inspect
 		    -- the schema without requiring access to another role's data.
