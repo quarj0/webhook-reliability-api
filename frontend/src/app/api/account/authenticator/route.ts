@@ -1,3 +1,4 @@
+import { accountAuthenticatorCapabilities } from "@/lib/account-authenticator-capabilities";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 
@@ -24,18 +25,15 @@ export async function GET() {
         status: response.status === 401 ? 401 : 503, headers,
       });
     }
-    const data = await readResponse(response) as { enabled?: unknown; can_disable?: unknown };
+    const data = await readResponse(response) as {
+      enabled?: unknown; can_enable?: unknown; can_disable?: unknown; can_rotate?: unknown;
+    };
     if (typeof data?.enabled !== "boolean") {
       return Response.json({ detail: "Invalid authenticator response." }, { status: 502, headers });
     }
-    const canEnable = !data.enabled && await supportsPost(token, "/control/v2/security/authenticator/start/");
-    const canDisable = data.enabled && data.can_disable === true &&
-      await supportsPost(token, "/control/v2/security/authenticator/disable/");
-    const canRotate = data.enabled &&
-      await supportsPost(token, "/control/v2/security/authenticator/recovery-codes/rotate/");
-    return Response.json({
-      enabled: data.enabled, can_enable: canEnable, can_disable: canDisable, can_rotate: canRotate,
-    }, { headers });
+    return Response.json(await accountAuthenticatorCapabilities(
+      { ...data, enabled: data.enabled }, path => supportsPost(token, path),
+    ), { headers });
   } catch {
     return Response.json({ detail: "Authenticator settings are unavailable." }, { status: 503, headers });
   }

@@ -6,9 +6,9 @@ import { ShieldAlert, X } from 'lucide-react';
 import { CompactSelect } from './compact-select';
 import { EventInspectorDrawer } from './event-inspector-drawer';
 import { ResourceEditDialog } from './resource-edit-dialog';
-import { PREVIEW_PROVIDER_GROUPS, previewVerification } from './preview-providers';
 
 export function DashboardOverlays({
+  previewProviders,
   activeEnvironment, canCreateLive, canDestination,
   selectedEvent, copiedId, copyToClipboard, handleReplayEvent, setSelectedEventId, live,
   memberToRemove, setMemberToRemove, setTeamMembers, resourceEdit, scope, liveSourceBusy,
@@ -154,17 +154,18 @@ export function DashboardOverlays({
             <div className="space-y-3 text-xs">
               <div>
                 <label className="text-zinc-400 block mb-1">
-                  Provider / Verification Scheme
+                  Provider
                 </label>
                 <CompactSelect
-                  label="Provider / Verification Scheme"
+                  label="Provider"
                   value={newSourceProvider}
                   onChange={setNewSourceProvider}
-                  groups={PREVIEW_PROVIDER_GROUPS.map(({ label, providers }) => ({
+                  groups={previewProviders.groups.map(({ label, providers }) => ({
                     label,
-                    options: providers.map(provider => ({ value: provider, label: `${provider} (${previewVerification(provider)})` })),
+                    options: providers.map(provider => ({ value: provider, label: provider })),
                   }))}
                 />
+                <p className="mt-1.5 text-zinc-400">Simulated in Testing. See the Source Catalog for verification details.</p>
               </div>
               <div>
                 <label className="text-zinc-400 block mb-1">

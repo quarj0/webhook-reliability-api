@@ -4,8 +4,8 @@
 
 import { Send } from 'lucide-react';
 import { CompactSelect } from './compact-select';
-import { PREVIEW_PROVIDER_GROUPS } from './preview-providers';
 export function TestStudioSection({
+  previewProviderGroups,
   handleDispatchTestWebhook, endpoints, testDestId, setTestDestId,
   canDestination, setShowAddDestModal, testSource, setTestSource, testEventType,
   setTestEventType, testSimulateStatus, setTestSimulateStatus, testPayloadJson,
@@ -44,7 +44,7 @@ export function TestStudioSection({
                 <label className="text-zinc-400 block mb-1">Originating Source</label>
                 <CompactSelect label="Originating Source" value={testSource} onChange={setTestSource}
                   groups={[
-                    ...(isSandboxEnv ? PREVIEW_PROVIDER_GROUPS : [{ providers: ['Stripe', 'Paystack', 'GitHub', 'Resend'] }])
+                    ...(isSandboxEnv ? previewProviderGroups : [{ providers: ['Stripe', 'Paystack', 'GitHub', 'Resend'] }])
                       .map(group => ({
                         label: 'label' in group ? group.label : undefined,
                         options: group.providers.map(provider => ({ value: provider, label: provider })),
@@ -95,6 +95,7 @@ export function TestStudioSection({
                   {isSandboxEnv ? 'Simulated signature' : 'Auto-signed with HMAC-SHA256'}
                 </span>
               </div>
+              {isSandboxEnv && <p className="text-xs text-zinc-400">No network delivery or provider signature verification takes place in this simulation.</p>}
               <textarea
                 rows={14}
                 value={testPayloadJson}

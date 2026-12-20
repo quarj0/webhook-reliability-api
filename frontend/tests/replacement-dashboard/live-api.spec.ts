@@ -682,7 +682,7 @@ test('signed-in MFA honors backend policy and only displays new recovery codes o
   let enabled = true;
   let canDisable = false;
   let canEnable = false;
-  let firstStatus = true;
+  let statusAvailable = false;
   const codes = ['test-recovery-code-one','test-recovery-code-two'];
   const writes: unknown[] = [];
   await page.route('**/api/dashboard/live**', route => route.fulfill({json:{user,memberships:[],projects:[],capabilities:{create:false,deletion:false}}}));
@@ -690,8 +690,7 @@ test('signed-in MFA honors backend policy and only displays new recovery codes o
     user,capabilities:{profile:true,deletion:true,emailChange:true},session_page:{sessions:[],has_more:false,next_page:null},
   }}));
   await page.route('**/api/account/authenticator', route => {
-    if (firstStatus) {
-      firstStatus = false;
+    if (!statusAvailable) {
       return route.fulfill({status:503,json:{detail:'Authenticator settings are unavailable.'}});
     }
     return route.fulfill({json:{enabled,can_disable:canDisable,can_enable:canEnable,can_rotate:enabled}});
@@ -716,6 +715,7 @@ test('signed-in MFA honors backend policy and only displays new recovery codes o
   });
   await page.goto('/dashboard?mode=production&section=account');
   await expect(page.getByText('Authenticator settings are unavailable.')).toBeVisible();
+  statusAvailable = true;
   await page.getByText('Authenticator settings are unavailable.').getByRole('button',{name:'Retry'}).click();
   await expect(page.getByText('TOTP Authenticator App:')).toBeVisible();
   await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
