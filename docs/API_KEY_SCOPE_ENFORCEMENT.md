@@ -7,7 +7,7 @@ production deployment or database RLS verification.
 | --- | --- |
 | `events:write` | Go event intake and fan-out admission and writes; Django legacy event submission/fan-out |
 | `events:read` | Go list/detail/dead-letter and replay receipt visibility; Django legacy event and inbound-message history |
-| `events:replay` | Go single/bulk replay, admission and transactional replay checks; Django legacy event replay and inbound redispatch |
+| `events:replay` | Go single replay, admission and transactional replay checks; Django legacy event replay and inbound redispatch |
 | `destinations:read` | Django legacy destination collection/detail and delivery-contract GET |
 | `destinations:write` | Django legacy destination creation/edit. Does not imply deletion, rotation, or delivery-contract writes |
 | `sources:read` | Django legacy incoming-source list/detail |
@@ -39,17 +39,19 @@ and functional/disposable database coverage for each operation supported.
 The listed alert grants are not project-key capabilities until endpoints
 explicitly adopt that audience.
 
-## Independent high-impact permissions (proposed, not issuable)
+## Independent high-impact permissions (not issuable)
 
-The labels and scope IDs below describe boundaries for a future registry
-review. These are not added to the 13 public scopes or returned by the catalog.
+The three staged grants below can be tested with fenced, disposable fixtures.
+They are not added to the 13 public scopes or returned by the catalog. The
+other three remain control/session-only and are not recognized as project-key
+grants. Both Django and Go issuance fences remain in force.
 
-| Proposed scope | Existing handler and authorization |
+| Permission | Existing handler and authorization |
 | --- | --- |
-| `secrets:rotate` | Destination signing rotation uses project-scoped Django legacy API or role-checked control API. Legacy ingress-source rotation additionally requires the matching source project. General destination/source writes do not grant the rotation handlers. |
-| `events:bulk-replay` | Go bulk admission and the batch item's transaction use a distinct operation; single-event replay does not confer it. Legacy project keys retain existing bulk access. The Django control route separately checks membership, role and plan. |
+| `secrets:rotate` | Staged Django POST grant for existing destination and source signing-secret rotation; handlers retain project-bound object lookup. General writes do not grant rotation. No Go rotation route or public scoped issuance. |
+| `events:bulk-replay` | Staged Go grant checks both admission and each item’s transaction. Single replay does not imply bulk, and bulk does not imply single. Legacy project keys retain existing bulk access. The Django control route separately checks membership, role and plan. |
 | `events:export` | Control API authenticates a project session and selects only that project's history. Its private Go export route requires the dashboard history-key audience; project history-read credentials cannot call it. |
-| `transforms:write` | The legacy delivery contract combines payload transformation and receiver credentials. Restricted destination-write keys cannot update that form; legacy full project keys and existing control API roles are unchanged. Legacy rule edits do not set a field map. A future transformation scope must use a dedicated operation or strict field-level checks. |
+| `transforms:write` | Staged Django PUT/PATCH grant permits only payload format and field map. It cannot write receiver credentials/auth mode; destination-write keys do not imply transformations. Destination ownership and plan checks remain enforced. Role-checked control API and legacy full-project behavior are unchanged. |
 | `destinations:test` | Control API uses project membership/capabilities and a destination lookup scoped to the project. There is no separately issuable project-key grant. |
 | `polling:manage` | Polling provisioning and consumer credential lifecycle are private management operations. Polling diagnostics and scoped worker leasing/ack are not management authority. |
 
