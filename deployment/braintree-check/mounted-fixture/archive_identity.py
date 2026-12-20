@@ -56,7 +56,8 @@ def read_identity(path, tag, builder_id):
             if len(chain) > 4 or target_digest in chain or len(seen) >= 20:
                 raise ValueError("Unexpected OCI descriptor graph")
             platform = item.get("platform", {})
-            if platform and (platform.get("os"), platform.get("architecture")) != ("linux", "amd64"):
+            machine = (platform.get("os"), platform.get("architecture"))
+            if platform and machine != ("linux", "amd64"):
                 return
             seen.add(target_digest)
             data = descriptor(target_digest)
@@ -90,4 +91,5 @@ def read_identity(path, tag, builder_id):
 
 if __name__ == "__main__":
     filename, expected_tag, expected_builder_id = sys.argv[1:]
-    print(json.dumps(read_identity(Path(filename), expected_tag, expected_builder_id), sort_keys=True))
+    receipt = read_identity(Path(filename), expected_tag, expected_builder_id)
+    print(json.dumps(receipt, sort_keys=True))
