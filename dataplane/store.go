@@ -42,6 +42,7 @@ type acceptance struct {
 	Fingerprint  [32]byte
 	Deliveries   []delivery
 	ReplayedFrom string
+	BulkReplay   bool
 	WithDetail   bool
 }
 
@@ -65,6 +66,9 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 	requiredScope := "events:write"
 	if input.ReplayedFrom != "" {
 		requiredScope = "events:replay"
+		if input.BulkReplay {
+			requiredScope = admissionBulkReplayScope
+		}
 	}
 	err = tx.QueryRow(ctx, `
 		SELECT p.id::text, p.monthly_limit,
