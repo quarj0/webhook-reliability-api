@@ -80,3 +80,12 @@ intentionally intact. Applying this migration cannot create real Testing
 projects, expose a route, provision a provider, or establish provider readiness.
 The next private publisher must revalidate, consume and project once using the
 qualified Testing roles above, and prove end-to-end isolation before activation.
+
+
+The private Django-side `read_staged_testing_binding` checkpoint can recover
+stable point-in-time evidence for an exact approved deployment. It locks and
+revalidates the outbox and the current canonical project, membership, and policy;
+a shortened binding cannot extend the original evidence. Reads neither consume
+nor extend the intent and do not dispatch any database or network write.
+This is not a trusted cross-store publication protocol; those role, revocation,
+and reconciliation gates remain required.

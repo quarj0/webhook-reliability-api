@@ -1,6 +1,8 @@
 """Dormant commissioning contract without a public endpoint or publisher."""
 
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from uuid import UUID
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -102,3 +104,72 @@ def stage_testing_commissioning_intent(intent_id):
     intent.staged_at = now
     intent.save(update_fields=["staged_at"])
     return TestingCommissioningOutbox.objects.create(intent=intent)
+
+
+@dataclass(frozen=True, slots=True)
+class TestingBindingAttestation:
+    """Point-in-time evidence, not a grant or a remotely executable command."""
+
+    intent_id: UUID
+    project_id: UUID
+    workspace_id: UUID
+    deployment_id: UUID
+    binding_version: int
+    policy_version: int
+    contract_version: int
+    expires_at: datetime
+
+
+@transaction.atomic
+def read_staged_testing_binding(intent_id, *, expected_deployment_id: UUID):
+    """Private Django-side checkpoint; does not publish or renew authority.
+
+    The deployment is selected by the trusted caller's configuration. A
+    retry gets the same evidence, only while the original intent and current
+    authority still agree. A future publisher still needs revocation and
+    durable reconciliation across the two databases.
+    """
+    seed = (
+        TestingCommissioningIntent.objects.filter(pk=intent_id, staged_at__isnull=False)
+        .values(
+            "actor_id",
+            "binding_id",
+            "membership_id",
+        )
+        .first()
+    )
+    if seed is None:
+        raise TestingCommissioningDenied
+    workspace, membership, binding = _authority(
+        seed["actor_id"],
+        seed["binding_id"],
+        seed["membership_id"],
+    )
+    intent = TestingCommissioningIntent.objects.select_for_update().filter(pk=intent_id).first()
+    outbox = (
+        TestingCommissioningOutbox.objects.select_for_update().filter(intent_id=intent_id).first()
+    )
+    now = timezone.now()
+    snapshot = _snapshot(workspace, membership, binding)
+    if (
+        intent is None
+        or outbox is None
+        or binding.deployment_id != expected_deployment_id
+        or intent.staged_at is None
+        or not intent.created_at <= intent.staged_at <= outbox.created_at <= now
+        or not now < intent.expires_at <= min(binding.expires_at, intent.created_at + INTENT_TTL)
+        or intent.binding_id != binding.pk
+        or intent.membership_id != membership.pk
+        or any(getattr(intent, name) != value for name, value in snapshot.items())
+    ):
+        raise TestingCommissioningDenied
+    return TestingBindingAttestation(
+        intent_id=intent.pk,
+        project_id=binding.project_id,
+        workspace_id=workspace.pk,
+        deployment_id=binding.deployment_id,
+        binding_version=binding.version,
+        policy_version=binding.policy_version,
+        contract_version=intent.contract_version,
+        expires_at=intent.expires_at,
+    )
