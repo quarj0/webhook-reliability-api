@@ -1,29 +1,34 @@
 import type { PublicSource } from '@/lib/public-source-catalog';
 
-// Offline fallback for Testing and read-only dashboard metadata from new-native-sources@877a97e2c.
+// Offline fallback for Testing and read-only dashboard metadata from the 102-source dev catalog.
 // This snapshot does not enable source creation or verification.
 // Values are [backend slug, dashboard name, verification method].
 export const NATIVE_SOURCE_GROUPS = [
   { label: "Payments", providers: [
     ["adyen","Adyen","hmacsignature · HMAC-SHA256"],
-    ["braintree","Braintree","body.bt_signature · Signed form payload"],
+    ["braintree","Braintree","Native verification unavailable"],
     ["chargebee","Chargebee","Authorization · Shared secret"],
+    ["checkout","Checkout.com","Cko-Signature · Hmac body"],
     ["coinbase_commerce","Coinbase Commerce","X-CC-Webhook-Signature · HMAC-SHA256"],
     ["dodo_payments","Dodo Payments","Webhook-Signature · Standard Webhooks"],
     ["flutterwave","Flutterwave","Verif-Hash · Shared secret"],
+    ["gocardless","GoCardless","Webhook-Signature · Hmac body"],
     ["lemon_squeezy","Lemon Squeezy","X-Signature · HMAC-SHA256"],
     ["mercadopago","Mercado Pago","x-signature · HMAC-SHA256"],
     ["mollie","Mollie","X-Mollie-Signature · HMAC-SHA256"],
+    ["monnify","Monnify","monnify-signature · Hmac body"],
     ["paddle","Paddle","Paddle-Signature · HMAC-SHA256"],
     ["paypal","PayPal","PAYPAL-TRANSMISSION-SIG · RSA signature"],
     ["paystack","Paystack","X-Paystack-Signature · HMAC-SHA512"],
     ["polar","Polar","Webhook-Signature · Standard Webhooks"],
     ["razorpay","Razorpay","X-Razorpay-Signature · HMAC-SHA256"],
+    ["recurly","Recurly","recurly-signature · Recurly signature"],
     ["square","Square","X-Square-HmacSha256-Signature · HMAC-SHA256"],
     ["stripe","Stripe","Stripe-Signature · HMAC-SHA256"],
   ] },
   { label: "E-commerce", providers: [
     ["bigcommerce","BigCommerce","Webhook-Signature · Standard Webhooks"],
+    ["medusa_cloud","Medusa Cloud","X-Medusa-Signature · Kv timestamp hmac"],
     ["shopify","Shopify","X-Shopify-Hmac-Sha256 · HMAC-SHA256"],
     ["woocommerce","WooCommerce","X-WC-Webhook-Signature · HMAC-SHA256"],
   ] },
@@ -34,6 +39,7 @@ export const NATIVE_SOURCE_GROUPS = [
     ["cloudflare","Cloudflare Notifications","cf-webhook-auth · Shared secret"],
     ["datadog","Datadog","X-Webhook-Secret · Shared secret"],
     ["digitalocean","DigitalOcean","Authorization · Shared secret"],
+    ["gitbucket","GitBucket","X-Hub-Signature-256 · Hmac body"],
     ["gitea","Gitea","X-Gitea-Signature · HMAC-SHA256"],
     ["github","GitHub","X-Hub-Signature-256 · HMAC-SHA256"],
     ["gitlab","GitLab","X-Gitlab-Token · Shared secret"],
@@ -69,6 +75,7 @@ export const NATIVE_SOURCE_GROUPS = [
     ["sendgrid","Twilio SendGrid","X-Twilio-Email-Event-Webhook-Signature · ECDSA"],
     ["slack","Slack","X-Slack-Signature · HMAC-SHA256"],
     ["telegram","Telegram Bot API","X-Telegram-Bot-Api-Secret-Token · Shared secret"],
+    ["telnyx","Telnyx","telnyx-signature-ed25519 · Telnyx ed25519"],
     ["twilio","Twilio","X-Twilio-Signature · HMAC-SHA1"],
     ["whatsapp","WhatsApp Business (Meta)","X-Hub-Signature-256 · HMAC-SHA256"],
     ["zendesk","Zendesk","X-Zendesk-Webhook-Signature · HMAC-SHA256"],
@@ -78,6 +85,8 @@ export const NATIVE_SOURCE_GROUPS = [
     ["auth0","Auth0","Authorization · Shared secret"],
     ["clerk","Clerk","Svix-Signature · Standard Webhooks"],
     ["okta","Okta Event Hooks","Authorization · Shared secret"],
+    ["persona","Persona","Persona-Signature · Persona signature"],
+    ["sumsub","Sumsub","X-Payload-Digest · Sumsub digest"],
     ["workos","WorkOS","WorkOS-Signature · HMAC-SHA256"],
   ] },
   { label: "Productivity & CRM", providers: [
@@ -90,9 +99,11 @@ export const NATIVE_SOURCE_GROUPS = [
     ["contentful","Contentful","X-Contentful-Webhook-Secret · Shared secret"],
     ["docusign","DocuSign Connect","X-Docusign-Signature-1 · HMAC-SHA256"],
     ["dropbox","Dropbox","X-Dropbox-Signature · HMAC-SHA256"],
+    ["dropbox_sign","Dropbox Sign","body.event.event_hash · Dropbox sign event hash"],
     ["figma","Figma","body.passcode · Passcode"],
     ["hubspot","HubSpot","X-HubSpot-Signature-v3 · HMAC-SHA256"],
     ["linear","Linear","Linear-Signature · HMAC-SHA256"],
+    ["monday","monday.com","Authorization · Jwt hs256"],
     ["notion","Notion","X-Notion-Signature · HMAC-SHA256"],
     ["salesforce","Salesforce","Authorization · Shared secret"],
     ["trello","Trello","X-Trello-Webhook · HMAC-SHA1"],
@@ -101,6 +112,7 @@ export const NATIVE_SOURCE_GROUPS = [
   ] },
   { label: "Platform & custom", providers: [
     ["alchemy","Alchemy","X-Alchemy-Signature · HMAC-SHA256"],
+    ["cloudinary","Cloudinary","X-Cld-Signature · Cloudinary signature"],
     ["custom","Custom HMAC","X-Webhook-Signature · HMAC-SHA256"],
     ["elevenlabs","ElevenLabs","ElevenLabs-Signature · HMAC-SHA256"],
     ["mux","Mux","Mux-Signature · HMAC-SHA256"],
@@ -135,11 +147,11 @@ legacyNames.set("gitbucket", "GitBucket");
 
 export function groupPublicSources(sources: PublicSource[]): SourceGroups {
   const groups = new Map<string, [string, string, string][]>();
-  for (const { slug, display_name, category, scheme, signature_header } of sources) {
+  for (const { slug, display_name, category, scheme, signature_header, verified } of sources) {
     const label = groupLabels.get(category) ?? category.replace(/[_-]/g, ' ').replace(/^./, char => char.toUpperCase());
     const schemeLabel = scheme.replace(/[_-]/g, ' ').replace(/^./, char => char.toUpperCase());
     const providers = groups.get(label) ?? [];
-    providers.push([slug, legacyNames.get(slug) ?? display_name, [signature_header, schemeLabel].filter(Boolean).join(' · ')]);
+    providers.push([slug, legacyNames.get(slug) ?? display_name, verified === false ? 'Native verification unavailable' : [signature_header, schemeLabel].filter(Boolean).join(' · ')]);
     groups.set(label, providers);
   }
   return [...groups].map(([label, providers]) => ({ label, providers }));
