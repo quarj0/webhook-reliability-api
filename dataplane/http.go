@@ -107,6 +107,13 @@ func (a api) routes() http.Handler {
 			mux.HandleFunc(method+" "+strings.Replace(path, "/api/v1/", "/api/v2/", 1), publicHandler)
 		}
 	}
+	if a.publicV2API {
+		test := bounded(make(chan struct{}, 2), a.sendScopedDestinationTest)
+		if a.admission != nil {
+			test = a.admission.wrap(admissionDestinationTestScope, test)
+		}
+		mux.HandleFunc("POST /api/v2/destinations/{id}/test/{$}", test)
+	}
 	projectRoute("POST", "/api/v1/events/{$}", admissionWriteScope, intakeTiming(bounded(singles, a.acceptSingle)))
 	projectRoute("POST", "/api/v1/events/fanout/{$}", admissionWriteScope, intakeTiming(bounded(fanouts, a.acceptFanout)))
 	projectRoute("POST", "/api/v1/events/{id}/replay/{$}", admissionReplayScope, intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
