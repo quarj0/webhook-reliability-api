@@ -622,9 +622,9 @@ test('the sign-out icon replaces the email and exits preview without a logout re
   expect(signOuts).toEqual([]);
 });
 
-test('Testing falls back to the bundled 102-source catalog without live writes', async ({page}) => {
+test('Testing falls back to the bundled 101-source catalog without live writes', async ({page}) => {
   const native = NATIVE_SOURCE_GROUPS.flatMap(group => group.providers.map(([slug,name]) => ({slug,name})));
-  expect(new Set(native.map(({slug}) => slug)).size).toBe(102);
+  expect(new Set(native.map(({slug}) => slug)).size).toBe(101);
   const providers = [...native.map(({name}) => name), 'Medusa Store (demo)'];
   const groups = [...NATIVE_SOURCE_GROUPS.map(group => group.label), 'Additional simulations'];
   const requests: string[] = [];
@@ -684,7 +684,7 @@ test('Production preview offers a searchable read-only source catalog', async ({
   const catalogButton = page.getByRole('button',{name:'Source Catalog'});
   await catalogButton.click();
   const catalog = page.getByRole('dialog',{name:'Incoming Source Catalog'});
-  await expect(catalog.getByRole('listitem')).toHaveCount(102);
+  await expect(catalog.getByRole('listitem')).toHaveCount(101);
   await catalog.getByRole('searchbox').fill('Razorpay');
   await expect(catalog.getByRole('listitem')).toHaveCount(1);
   await expect(catalog.getByRole('listitem')).toContainText('Not available');
@@ -708,6 +708,9 @@ test('both modes discover providers from the backend catalog without enabling li
         slug: 'new_provider', display_name: 'New Provider', category: 'new_category',
         scheme: 'shared_secret_header', signature_header: 'X-New-Signature', verified: true,
       }, {
+        slug: 'braintree', display_name: 'Braintree', category: 'payments',
+        scheme: 'braintree_form', signature_header: '', verified: false,
+      }, {
         slug: 'medusa_cloud', display_name: 'Medusa', category: 'commerce',
         scheme: 'shared_secret_header', signature_header: 'X-Fake-Medusa-Header', verified: true,
       }, {
@@ -724,6 +727,7 @@ test('both modes discover providers from the backend catalog without enabling li
   await page.getByRole('button',{name:'Provider'}).click();
   const choices = page.getByRole('listbox',{name:'Provider'});
   await expect(choices.getByRole('option',{name:'New Provider', exact:true})).toBeVisible();
+  await expect(choices.getByRole('option',{name:'Braintree', exact:true})).toHaveCount(0);
   await expect(choices.getByRole('option',{name:'Medusa Cloud', exact:true})).toHaveCount(1);
   await expect(choices.getByRole('option',{name:'Medusa Store (demo)', exact:true})).toHaveCount(1);
   await expect(choices.getByRole('option',{name:/GitBucket/})).toHaveCount(1);
@@ -749,6 +753,7 @@ test('both modes discover providers from the backend catalog without enabling li
   await page.getByRole('button',{name:'Source Catalog'}).click();
   const dialog = page.getByRole('dialog',{name:'Incoming Source Catalog'});
   await expect(dialog.getByRole('listitem')).toHaveCount(3);
+  await expect(dialog.getByText('Braintree', {exact:true})).toHaveCount(0);
   await expect(dialog.getByRole('listitem').filter({hasText:'New Provider'})).toContainText('X-New-Signature');
   await expect(dialog.getByRole('listitem').filter({hasText:'Medusa Cloud'})).toContainText('Not available');
   await expect(dialog.getByRole('listitem').filter({hasText:'GitBucket'})).toContainText('Not available');
@@ -757,7 +762,7 @@ test('both modes discover providers from the backend catalog without enabling li
   useMalformedCatalog = true;
   await page.reload();
   await page.getByRole('button',{name:'Source Catalog'}).click();
-  await expect(dialog.getByRole('listitem')).toHaveCount(102);
+  await expect(dialog.getByRole('listitem')).toHaveCount(101);
   await expect(dialog.getByText(/Showing the bundled catalog/)).toBeVisible();
   expect(catalogMethods.length).toBeGreaterThanOrEqual(3);
   expect(writes).toEqual([]);
