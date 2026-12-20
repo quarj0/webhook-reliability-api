@@ -29,6 +29,7 @@ class Account(models.Model):
     ops_free_quota = models.PositiveBigIntegerField(null=True, editable=False)
     ops_free_quota_month = models.DateField(null=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
+    activation_revision = models.PositiveBigIntegerField(default=0, db_default=0, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

@@ -75,7 +75,7 @@ async function proxyDesk(request, url, assertion) {
       if (DESTINATION_HOLD.test(path)) return reply(await upstream.json(), 202);
       if (WORKSPACE_ACTION.test(path)) {
         const data = await upstream.json();
-        if (data.action === "suspend_workspace" && data.runtime === "cross_runtime" &&
+        if (["suspend_workspace", "restore_workspace"].includes(data.action) && data.runtime === "cross_runtime" &&
             data.applied === false && ["pending", "unconfirmed"].includes(data.status)) {
           return reply(data, 202);
         }

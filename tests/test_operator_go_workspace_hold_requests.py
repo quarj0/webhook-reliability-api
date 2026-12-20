@@ -79,3 +79,55 @@ def test_go_workspace_hold_is_pending_only_for_complete_commissioned_projects(
 
     Project.objects.create(account=workspace, name="Legacy", slug="legacy")
     assert submit().status_code == 409  # Do not re-confirm after a scope change.
+
+
+@pytest.mark.django_db
+def test_restore_requires_owned_version_and_uses_immutable_request_identity(
+    client, settings, access_assertion,  # noqa: F811
+):
+    settings.HOOKSTRIDE_OPS_GO_WORKSPACE_HOLD_REQUESTS_ENABLED = True
+    staff = get_user_model().objects.create_superuser(username="go-restore", email=EMAIL)
+    workspace = Account.objects.create(slug="go-restore", name="Go restore", is_active=False)
+    epoch = uuid4()
+    project = Project.objects.create(
+        account=workspace, name="One", slug="one", django_admission_epoch=epoch,
+    )
+    hold = DjangoDeliveryHold.objects.create(workspace=workspace)
+    now = timezone.now().astimezone(UTC)
+    allocation = WorkspaceGoAllocation.objects.create(
+        workspace=workspace, epoch=1, month=now.date().replace(day=1),
+        expires_at=now+timedelta(hours=1), source="free", units=25,
+        project_ids=[str(project.pk)], target_id=uuid4(),
+    )
+    suspended = OpsGoWorkspaceHoldRequest.objects.create(
+        workspace=workspace, allocation=allocation, target_id=allocation.target_id,
+        handoff_epoch=epoch, allocation_epoch=1, project_ids=allocation.project_ids,
+        request_id=uuid4(), actor_id=staff.pk, reason="Held", go_hold_version=1,
+        django_hold_id=hold.pk, delivery_epoch=4, coordinated_at=now, go_fenced_at=now,
+        account_activation_revision=workspace.activation_revision,
+    )
+    payload = {
+        "workspaceId": str(workspace.pk), "requestId": str(uuid4()),
+        "action": "restore_workspace", "reason": "Safe now.", "holdVersion": 1,
+    }
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+
+    def submit(data):
+        return client.post(
+            f"/internal/operator/workspaces/{workspace.slug}/actions/", data, headers=headers,
+            content_type="application/json",
+        )
+
+    assert submit({**payload, "holdVersion": 2}).status_code == 409
+    assert submit({**payload, "requestId": str(suspended.request_id)}).status_code == 409
+    receipt = submit(payload)
+    assert receipt.status_code == 202, receipt.content
+    assert receipt.json()["action"] == "restore_workspace"
+    assert receipt.json()["applied"] is False
+    assert submit(payload).json() == receipt.json()
+    assert submit({**payload, "reason": "Different."}).status_code == 409
+    assert submit({**payload, "requestId": str(uuid4())}).status_code == 409
+    workspace.refresh_from_db()
+    assert not workspace.is_active
+    assert DjangoDeliveryHold.objects.filter(pk=hold.pk).exists()
+    assert OpsGoWorkspaceHoldRequest.objects.count() == 2

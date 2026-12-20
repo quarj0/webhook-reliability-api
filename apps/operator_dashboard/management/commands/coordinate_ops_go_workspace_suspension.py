@@ -6,13 +6,17 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
 
 from apps.operator_dashboard.go_hold_publisher import HoldPublicationUnavailable
-from apps.operator_dashboard.go_workspace_hold_publisher import coordinate_workspace_suspension
+from apps.operator_dashboard.go_workspace_hold_publisher import (
+    coordinate_workspace_restore,
+    coordinate_workspace_suspension,
+)
 
 
 class Command(BaseCommand):
-    help = "Coordinate a pre-authorized workspace suspension against a pinned Go target."
+    help = "Coordinate an authorized workspace suspension or restore against a pinned Go target."
 
     def add_arguments(self, parser):
+        parser.add_argument("--restore", action="store_true")
         parser.add_argument("--workspace", required=True, type=UUID)
         parser.add_argument("--request", required=True, type=UUID)
         parser.add_argument("--target", required=True, type=UUID)
@@ -24,7 +28,11 @@ class Command(BaseCommand):
             raise CommandError("The dedicated Go workspace coordinator is not configured.")
         try:
             with psycopg.connect(dsn, connect_timeout=3, autocommit=True) as target:
-                version = coordinate_workspace_suspension(
+                coordinate = (
+                    coordinate_workspace_restore if options["restore"]
+                    else coordinate_workspace_suspension
+                )
+                version = coordinate(
                     target, workspace_id=options["workspace"], request_id=options["request"],
                     target_id=options["target"], delivery_epoch=options["delivery_epoch"],
                 )
@@ -32,6 +40,7 @@ class Command(BaseCommand):
             raise CommandError(str(exc)) from None
         except (psycopg.Error, DatabaseError, ValueError):
             raise CommandError(
-                "Workspace suspension is unconfirmed; reconcile the same request ID."
+                "Workspace hold operation is unconfirmed; reconcile the same request ID."
             ) from None
-        self.stdout.write(f"Both database fences confirmed (version {version}); not fleet proof.")
+        outcome = "released" if options["restore"] else "confirmed"
+        self.stdout.write(f"Both database fences {outcome} (version {version}); not fleet proof.")

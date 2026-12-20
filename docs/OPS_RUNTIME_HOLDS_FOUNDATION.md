@@ -194,11 +194,12 @@ The current Ops workspace action can record a supervisor-scoped suspension
 intent when `HOOKSTRIDE_OPS_GO_WORKSPACE_HOLD_REQUESTS_ENABLED` is
 explicitly enabled. The active Production project set, handoff and
 current allocation must match exactly; mixed or incomplete ownership is
-refused. The same request returns the same pending (or unconfirmed)
-receipt, and a second request cannot replace it. No Go call, Django hold,
-workspace activation change, or restore occurs. The flag stays off by
-default; a trusted coordinator must bridge both databases before the
-dashboard can report suspension or restore.
+refused. An identical request returns its pending, unconfirmed or historical
+receipt. A second request cannot replace a pending operation. The API
+never calls Go or mutates either runtime directly. Restore must name the
+latest confirmed suspension version and match the exact Django hold,
+activation revision, and commissioned scope. The request flag stays off
+by default.
 
 ### Disposable cross-runtime suspend coordinator
 
@@ -215,6 +216,30 @@ already committed may still finish.
 
 The coordinator requires `HOOKSTRIDE_OPS_GO_WORKSPACE_PUBLISHER_ENABLED=1`
 and a separate `HOOKSTRIDE_OPS_GO_WORKSPACE_PUBLISHER_DSN`. Keep both the
-command and the request flag off for all non-disposable runs. Coordinated
-restore, expiry/authority reconciliation and hosted worker attestation are
-not ready. This is not customer checkout or a credit adjustment.
+command and the request flag off for all non-disposable runs. Expiry and changed authority
+still require reconciliation; hosted worker attestation is not available.
+This is not customer checkout or a credit adjustment.
+
+### Disposable cross-runtime restore coordinator
+
+Run the same dedicated command with `--restore` and the restore request
+ID, not the original suspension ID. Both databases retain versioned
+operation receipts. A repeated request does not reapply a historical
+hold; a fresh restore cannot remove another hold, override an independent
+inactive-account write (even an explicit False-to-False update), or alter
+projects and destination flags. Django's PostgreSQL activation revision
+trigger is mandatory. Older suspensions without an ownership revision and
+holds whose current allocation or authority changed cannot be restored
+automatically.
+
+The coordinator acquires the Go authority and obtains the uncommitted
+release receipt first, then revalidates its Django ownership under lock
+before allowing the Go commit. If verification fails, Go rolls back and
+both fences stay held. If Go commits and Django does not, Django remains
+held; replay the same request and reconcile, rather than claiming success
+or issuing a replacement. Once Go commits, dispatch can resume before
+Django records its receipt: this is not a distributed atomic commit or
+fleet attestation. Completed HTTP receipts remain historical and do not
+report `applied: true`. Keep the request and publisher flags off outside
+disposable rehearsals until operational activation and failure procedures
+have been independently verified.
