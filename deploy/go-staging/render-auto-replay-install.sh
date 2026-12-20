@@ -30,6 +30,15 @@ for file in scheduled_replay_reservation scheduled_replay_publication scheduled_
   sed -e '/^BEGIN;$/d' -e '/^COMMIT;$/d' "$root/dataplane/experimental/$file.sql"
 done
 cat <<'SQL'
+CREATE FUNCTION hookstride_data.staging_replay_publisher_target()
+RETURNS uuid LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog
+AS $
+    SELECT id FROM hookstride_data.workspace_escrow_authority
+    WHERE singleton AND current_database() = 'hookstride_go_staging'
+      AND session_user = 'hookstride_go_fleet_publisher'
+$;
+REVOKE ALL ON FUNCTION hookstride_data.staging_replay_publisher_target() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION hookstride_data.staging_replay_publisher_target() TO hookstride_go_fleet_publisher;
 GRANT EXECUTE ON FUNCTION hookstride_data.reserve_scheduled_replay(uuid,uuid),
     hookstride_data.due_scheduled_replay_destinations(uuid,integer),
     hookstride_data.advance_lease_replay(uuid,uuid,integer) TO hookstride_go_fleet_worker;
