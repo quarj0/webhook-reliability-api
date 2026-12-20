@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import type { AccountProfile } from "@/lib/account-profile";
 import { liveRequest } from "./live-dashboard-api";
 
 type Session = { id: string; device: string | null; ip: string | null; last_active: string | null; current: boolean };
-type Profile = { id: string | number; email: string; first_name: string; last_name: string };
+type Profile = AccountProfile;
 type Page = { sessions: Session[]; has_more: boolean; next_page: number | null };
 type Result = {
   user: Profile; session_page: Page | null;
