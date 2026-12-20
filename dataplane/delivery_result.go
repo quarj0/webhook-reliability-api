@@ -21,6 +21,7 @@ type deliveryResult struct {
 	adaptivePermit        bool
 	terminalNotice        bool
 	autoReplayPolicy      []byte
+	commissionedReplay    bool
 }
 
 // A recovered claim replaces its lease token. Only its owner can move the job,
@@ -69,7 +70,13 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	if err := recordCircuitResult(ctx, tx, result.circuit, result); err != nil {
 		return false, err
 	}
-	if err := advanceAutoReplay(ctx, tx, job, result, project, destination); err != nil {
+	if result.commissionedReplay {
+		if replayableReceiverOutage(result) || confirmedReplayRecovery(result) {
+			if _, err := advanceCommissionedLeaseReplay(ctx, tx, job, result.receiverRetryAfter); err != nil {
+				return false, err
+			}
+		}
+	} else if err := advanceAutoReplay(ctx, tx, job, result, project, destination); err != nil {
 		return false, err
 	}
 	status := result.outcome
