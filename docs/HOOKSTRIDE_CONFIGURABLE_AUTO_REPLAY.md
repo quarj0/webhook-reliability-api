@@ -84,3 +84,34 @@ authority epoch, verifies the persisted receiver result and current policy,
 and atomically writes only recovery state and the original event's outbox.
 Test it under the actual restricted login, including revoked authority,
 foreign scopes, duplicate reservations and an expired lease.
+
+
+### Reservation authority acceptance contract
+
+Split recovery and scheduled trigger entry points, but share one internal atomic
+reservation primitive. Recovery must consume persisted evidence of a qualifying
+2xx after the failed event and derive its scope from the finishing lease.
+Scheduled selection must instead derive scope from the current pinned scheduler
+authority; it cannot use a fabricated lease, receiver outcome, or caller-supplied
+effective plan. Neither entry point returns payload, configuration, or credentials.
+
+Under the destination coordination lock, select at most one bounded, due candidate
+for that scope (oldest due time then event ID). Re-check active project and
+destination, Production environment, unexpired projected policy and epoch,
+exact trigger and current plan cap, original-failure deadline, due time, and
+absence of manual replay or pending automatic work. Lock the event in the same
+order as manual replay and reserve `greatest(count, legacy-marker-as-one)+1`
+with a conditional update, then insert the original-ID outbox row atomically.
+Any insert failure rolls back the count and status. Do not touch admission,
+monthly usage, billing, or payload retention. Preserve the original failure time
+and advance due time only after a later qualifying failure; no interval resets.
+
+First hosted test: provision the actual restricted worker login in disposable
+PostgreSQL; assert existing direct-table mutations remain denied. Have two
+independent worker connections contend for the same eligible event, ending with
+one reservation, one original-ID row, and unchanged usage. Repeat with a stale
+epoch, different project, and revoked authority; all must leave the original row,
+outbox, and meter unchanged. Verify failed outbox insertion rolls back the
+reservation. Keep scheduler invocation and any new EXECUTE grants absent until
+this positive/negative restricted-login receipt exists. Owner-login integration
+coverage is not a substitute.
