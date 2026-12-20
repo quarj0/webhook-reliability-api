@@ -69,7 +69,6 @@ from apps.ingress.forwarding_api import (
     LocalSessionRevokeView,
 )
 from apps.security.account_erasure_api import (
-    AccountErasureConfirmView,
     AccountErasureStartView,
 )
 from apps.security.account_security_api import (
@@ -171,11 +170,6 @@ urlpatterns = [
         "account/deletion/",
         AccountErasureStartView.as_view(),
         name="account-erasure-start",
-    ),
-    path(
-        "account/deletion/confirm/",
-        AccountErasureConfirmView.as_view(),
-        name="account-erasure-confirm",
     ),
     path("projects/<uuid:project_id>/local-sessions/", LocalSessionListView.as_view()),
     path(
