@@ -85,6 +85,9 @@ class SupportTicket(models.Model):
     )
     in_app = models.BooleanField(default=False)
     email_required = models.BooleanField(default=False)
+    # Tracks the last public human reply in the current open ticket cycle.
+    # Database default keeps older binaries able to insert during rollout.
+    waiting_on_customer = models.BooleanField(default=False, db_default=False)
     # Keep tenant authorization provenance if the attached chat is deleted.
     attached_project_ids = models.JSONField(default=list, null=True, blank=True)
     customer_read_at = models.DateTimeField(null=True, blank=True)

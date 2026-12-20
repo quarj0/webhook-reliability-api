@@ -2,7 +2,7 @@ name: Release 2 upgrade and cross-runtime acceptance
 
 on:
   push:
-    branches: [release/backend-dashboard-parity]
+    branches: [release/backend-dashboard-parity, release/ops-dashboard-r2-reconciled]
   pull_request:
     branches: [release/backend-dashboard-parity]
   workflow_dispatch:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   main-schema-upgrade:
-    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || (github.event_name == 'pull_request' && github.base_ref == 'release/backend-dashboard-parity'))
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/ops-dashboard-r2-reconciled' || (github.event_name == 'pull_request' && github.base_ref == 'release/backend-dashboard-parity'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
@@ -87,7 +87,7 @@ jobs:
           HOOKSTRIDE_UPGRADE_MODE=restored uv run --frozen python "$GITHUB_WORKSPACE/scripts/ci/release_upgrade_fixture.py"
 
   cross-runtime:
-    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || (github.event_name == 'pull_request' && github.base_ref == 'release/backend-dashboard-parity'))
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/ops-dashboard-r2-reconciled' || (github.event_name == 'pull_request' && github.base_ref == 'release/backend-dashboard-parity'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:

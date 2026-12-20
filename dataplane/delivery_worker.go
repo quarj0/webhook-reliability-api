@@ -28,6 +28,7 @@ type deliveryWorker struct {
 	circuit       bool
 	limitDestination bool
 	adaptiveDestination bool
+	opsDestinationFence bool
 	commissioned bool
 	extendedRecovery bool
 	terminalNotices bool
@@ -78,7 +79,7 @@ func (w deliveryWorker) runClaims(ctx context.Context, concurrency int, claim fu
 func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	started := time.Now()
 	claimCtx, cancelClaim := context.WithTimeout(ctx, deliveryDBTimeout)
-	job, err := w.store.claimDeliveryWithAdaptiveLimits(claimCtx, w.target.scope, deliveryLease, w.circuit, w.limitDestination, w.adaptiveDestination)
+	job, err := w.store.claimDeliveryWithOpsFence(claimCtx, w.target.scope, deliveryLease, w.circuit, w.limitDestination, w.adaptiveDestination, w.opsDestinationFence)
 	cancelClaim()
 	claimElapsed := time.Since(started)
 	if err != nil {
