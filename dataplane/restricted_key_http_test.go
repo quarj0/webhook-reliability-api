@@ -96,6 +96,8 @@ func TestRestrictedKeyHTTPBoundaries(t *testing.T) {
 	request(second, "POST", path+"replay/", writer, "denied", "", 401)
 	request(first, "POST", "events/", replayer, "denied", payload, 401)
 	request(second, "POST", "events/bulk-replay/", metrics, "denied", "{}", 401)
+	bulk := fmt.Sprintf(`{"event_ids":[%q]}`, result.ID)
+	request(first, "POST", "events/bulk-replay/", replayer, "single-only", bulk, 401)
 	if rateCalls[tenant.project] != before || rateCalls[other.project] != 0 {
 		t.Fatalf("denied scope consumed project admission budget: %v", rateCalls)
 	}

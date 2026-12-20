@@ -96,7 +96,8 @@ CREATE OR REPLACE VIEW hookstride_data.history_keys AS
 CREATE OR REPLACE VIEW hookstride_data.scoped_history_keys AS
     SELECT digest, project_id, expires_at, revoked_at, scopes FROM hookstride_data.api_keys
     UNION ALL
-    SELECT digest, project_id, NULL::timestamptz, NULL::timestamptz, NULL::text[]
+    SELECT digest, project_id, NULL::timestamptz, NULL::timestamptz,
+           ARRAY['events:read', 'metrics:read']::text[]
     FROM hookstride_data.dashboard_read_keys;
 
 CREATE TABLE IF NOT EXISTS hookstride_data.destinations (

@@ -13,6 +13,9 @@ import (
 const (
 	admissionWriteScope = "events:write"
 	admissionReplayScope = "events:replay"
+	// Bulk is not in the issuable grant registry. Legacy NULL grants preserve
+	// existing bulk behavior but single replay does not imply bulk replay.
+	admissionBulkReplayScope = "events:bulk-replay"
 )
 
 type projectAdmission struct {
@@ -113,7 +116,7 @@ func (a *projectAdmission) wrap(scope string, next http.HandlerFunc) http.Handle
 }
 
 func (s postgresStore) resolveAdmissionProject(ctx context.Context, digest [32]byte, scope string) (string, error) {
-	if scope != admissionWriteScope && scope != admissionReplayScope {
+	if scope != admissionWriteScope && scope != admissionReplayScope && scope != admissionBulkReplayScope {
 		return "", errAuthorization
 	}
 	var project string
@@ -233,7 +236,7 @@ type projectResolution struct {
 // requests after the database lookup completes. All writes reauthorize in
 // their transaction. The existing bounded auth slots bound this map.
 func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte, scope string) (string,error) {
-	if scope != admissionWriteScope && scope != admissionReplayScope {
+	if scope != admissionWriteScope && scope != admissionReplayScope && scope != admissionBulkReplayScope {
 		return "", errAuthorization
 	}
 	key := projectResolutionKey{digest: digest, scope: scope}
