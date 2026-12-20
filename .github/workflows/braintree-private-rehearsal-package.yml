@@ -1,0 +1,115 @@
+name: Braintree private rehearsal package
+on:
+  push:
+    branches: [feature/braintree-sandbox-check-staging-candidate]
+    paths:
+      - .github/workflows/braintree-private-rehearsal-package.yml
+      - deployment/braintree-check/private-fixture/**
+      - dataplane/**
+      - apps/ingress/braintree*_sdk.py
+      - apps/ingress/braintree_private_verifier.py
+      - pyproject.toml
+      - uv.lock
+permissions:
+  contents: read
+concurrency:
+  group: braintree-private-rehearsal-package-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify disposable runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted && test "$(uname -m)" = x86_64
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: 0.12.4
+          enable-cache: false
+      - name: Build an exact local-only fixture image
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          base=postgres:17.12-trixie
+          docker pull --platform linux/amd64 "$base"
+          digest=$(docker image inspect "$base" --format '{{index .RepoDigests 0}}')
+          [[ "$digest" =~ ^(docker\.io/library/)?postgres@sha256:[0-9a-f]{64}$ ]]
+          context=$(mktemp -d "$RUNNER_TEMP/braintree-context.XXXXXX")
+          mkdir -p "$context/apps/ingress"
+          cp deployment/braintree-check/private-fixture/{Dockerfile,rehearse.sh} "$context/"
+          cp pyproject.toml uv.lock README.md "$context/"
+          cp "$(command -v uv)" "$context/uv"
+          cp apps/__init__.py "$context/apps/"
+          cp apps/ingress/{__init__,braintree_private_verifier,braintree_sandbox_sdk}.py "$context/apps/ingress/"
+          cp dataplane/testdata/braintree_offline_sdk_fixture.py "$context/"
+          export CGO_ENABLED=0 GOTOOLCHAIN=local
+          (cd dataplane && go test -buildvcs=true -trimpath -c -o "$context/fixture.test" .)
+          git diff --quiet && git diff --cached --quiet
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sha256sum "$context/fixture.test" | cut -d ' ' -f1 > "$RUNNER_TEMP/braintree-test.sha256"
+          tag="hookstride-braintree-private-fixture:$GITHUB_SHA"
+          docker build --platform linux/amd64 --build-arg "RUNTIME_BASE=$digest" -t "$tag" "$context"
+          rm -rf -- "$context"
+          image=$(docker image inspect "$tag" --format '{{.Id}}')
+          echo "FIXTURE_BASE=$digest" >> "$GITHUB_ENV"
+          echo "FIXTURE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "FIXTURE_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Verify networkless hosted runtime and remove its container
+        run: |
+          set -euo pipefail
+          cid=$(docker create --pull never --name "hs-bt-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --restart no --memory 768m --cpus 1 --pids-limit 96 --log-driver none \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777 "$FIXTURE_IMAGE")
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          docker inspect "$cid" | python3 -c '
+          import json
+          import sys
+          c = json.load(sys.stdin)[0]
+          h = c["HostConfig"]
+          assert h["NetworkMode"] == "none" and h["ReadonlyRootfs"] and not h["Privileged"]
+          assert not h["Binds"] and not h["PortBindings"] and not c["Config"].get("ExposedPorts")
+          assert h["CapDrop"] == ["ALL"] and not h["CapAdd"]
+          assert h["SecurityOpt"] in (["no-new-privileges"], ["no-new-privileges=true"])
+          assert h["RestartPolicy"]["Name"] == "no" and not c["Config"].get("Volumes")
+          assert h["LogConfig"]["Type"] == "none" and c["Config"]["User"] == "postgres"
+          assert h["Memory"] == 768 * 1024**2 and h["NanoCpus"] == 10**9 and h["PidsLimit"] == 96
+          assert set(h["Tmpfs"]) == {"/tmp"}
+          assert all(m["Type"] == "tmpfs" and m["Destination"] == "/tmp" for m in c["Mounts"])
+          print("Verified one private tmpfs, nonroot, read-only, no host mounts, no ports, no network.")
+          '
+          mkdir "$RUNNER_TEMP/braintree-artifact"
+          evidence="$RUNNER_TEMP/braintree-artifact/verification.txt"
+          timeout 130 docker start --attach "$cid" | tee "$evidence"
+          grep -q '^Braintree synthetic fixture passed:' "$evidence"
+          docker rm "$cid" >/dev/null
+          trap - EXIT
+          if docker container inspect "$cid" >/dev/null 2>&1; then exit 1; fi
+          printf '%s\n' 'Hosted disposable container removed.' >> "$evidence"
+      - name: Export exact image and provenance, no registry publishing
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/braintree-artifact"
+          docker save "$FIXTURE_TAG" | gzip -n -6 > braintree-private-fixture.tar.gz
+          sha256sum braintree-private-fixture.tar.gz > SHA256SUMS
+          printf 'revision=%s\nbase=%s\nimage=%s\ntag=%s\n' \
+            "$GITHUB_SHA" "$FIXTURE_BASE" "$FIXTURE_IMAGE" "$FIXTURE_TAG" > provenance.txt
+          printf 'test_binary_sha256=%s\n' "$(cat "$RUNNER_TEMP/braintree-test.sha256")" >> provenance.txt
+          docker image rm "$FIXTURE_TAG" >/dev/null
+          if docker image inspect "$FIXTURE_TAG" >/dev/null 2>&1; then exit 1; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: braintree-private-rehearsal-${{ github.sha }}
+          path: ${{ runner.temp }}/braintree-artifact/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
