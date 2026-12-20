@@ -114,6 +114,7 @@ test('authenticated reload keeps Production or Testing without leaking sandbox d
       projects:[{id:projectId,account_id:workspaceId,account_name:'Live Workspace',name:'Live Reload Project',slug:'live-reload-project',environment:'production',role:'owner',is_active:true}],
     }});
   });
+  await page.route('**/api/dashboard/testing**',route=>route.fulfill({status:404,json:{detail:'Not available'}}));
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/^Projects/}).click();
   await expect(page.getByRole('heading',{name:'Live Reload Project',exact:true})).toBeVisible();
@@ -121,9 +122,10 @@ test('authenticated reload keeps Production or Testing without leaking sandbox d
   await expect(page.getByRole('heading',{name:'Live Reload Project',exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toHaveCount(0);
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await expect(page.getByText('Testing is unavailable for this workspace.')).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
+  await expect(page.getByText('Testing is unavailable for this workspace.')).toBeVisible();
+  await expect(page.getByText('Checkout Core',{exact:true})).toHaveCount(0);
   await expect(page.getByRole('heading',{name:'Live Reload Project',exact:true})).toHaveCount(0);
 });
 
@@ -809,4 +811,92 @@ test('authenticator routes reject anonymous access and cross-origin rotation', a
   });
   expect(write.status()).toBe(403);
   expect(write.headers()['cache-control']).toContain('no-store');
+});
+
+
+
+test('signed-in Testing saves projects and simulations via scoped APIs without touching Production', async ({ page, context }) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  await page.setViewportSize({width:1366,height:768});
+  const testingId = '44444444-4444-4444-4444-444444444444';
+  const receiptId = '55555555-5555-5555-5555-555555555555';
+  const writes: unknown[] = [];
+  const productionWrites: string[] = [];
+  let name = '';
+  let simulated = false;
+  const testingInventory = () => ({
+    id: testingId, account_id: workspaceId, name, environment: 'testing', is_active: true,
+    role: 'owner', updated_at: '2026-01-01T12:00:00Z',
+  });
+  const receipt = {
+    id: receiptId, status: 'simulated', submitted_at: '2026-01-01T12:00:00Z',
+    expires_at: '2026-01-03T12:00:00Z',
+  };
+  await context.route('**/api/dashboard/live**', route => {
+    if (route.request().method() !== 'GET') productionWrites.push(route.request().method());
+    if (new URL(route.request().url()).searchParams.has('section')) return route.fulfill({json:{}});
+    return route.fulfill({json:{
+      user:{id:12,email:'fixture@example.invalid'},
+      capabilities:{},
+      memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],
+      projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',
+        name:'Production only',slug:'production-only',environment:'production',role:'owner',is_active:true}],
+    }});
+  });
+  await context.route('**/api/dashboard/testing**', route => {
+    const request = route.request();
+    if (request.method() === 'GET') {
+      const query = new URL(request.url()).searchParams;
+      expect(query.get('workspace')).toBe(workspaceId);
+      if (query.get('section') === 'simulations') {
+        expect(query.get('project')).toBe(testingId);
+        return route.fulfill({json:{results:simulated ? [receipt] : [],next_after:null}});
+      }
+      return route.fulfill({json:{projects:name ? [testingInventory()] : [],limit:5}});
+    }
+    const body = request.postDataJSON();
+    expect(body.workspace_id).toBe(workspaceId);
+    writes.push(body);
+    if (body.action === 'create_project' || body.action === 'rename_project') {
+      name = body.name;
+      return route.fulfill({status:body.action === 'create_project' ? 201 : 200,json:testingInventory()});
+    }
+    expect(body.project_id).toBe(testingId);
+    if (body.action === 'simulate') {
+      simulated = true;
+      return route.fulfill({status:201,json:receipt});
+    }
+    name = '';
+    simulated = false;
+    return route.fulfill({status:204});
+  });
+  await page.goto('/dashboard?mode=testing&section=projects');
+  await expect(page.getByText('No Testing projects yet.')).toBeVisible();
+  await expect(page.getByText('Checkout Core',{exact:true})).toHaveCount(0);
+  await page.getByLabel('Project name',{exact:true}).fill('Real Testing project');
+  await page.getByRole('button',{name:'New Project',exact:true}).click();
+  const rename = page.getByRole('button',{name:'Rename Real Testing project'});
+  await expect(rename).toBeVisible();
+  await rename.click();
+  await page.getByLabel('Project name',{exact:true}).fill('Saved Testing project');
+  await page.getByRole('button',{name:'Save name'}).click();
+  await expect(page.getByRole('button',{name:'Rename Saved Testing project'})).toBeVisible();
+  await page.getByRole('button',{name:'Send Test Event',exact:true}).click();
+  await page.getByRole('button',{name:'Record simulation'}).click();
+  await expect(page.getByText('Simulation recorded. No webhook was sent.')).toBeVisible();
+  await expect(page.getByText(receiptId,{exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(receiptId,{exact:true})).toBeVisible();
+  await page.locator('aside').getByRole('button',{name:'Production',exact:true}).click();
+  await page.locator('nav').getByRole('button',{name:/^Projects/}).click();
+  await expect(page.getByRole('heading',{name:'Production only',exact:true})).toBeVisible();
+  await expect(page.getByText('Saved Testing project',{exact:true})).toHaveCount(0);
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await page.getByRole('button',{name:'Delete Saved Testing project'}).click();
+  await page.getByLabel('Type the Testing project name to delete').fill('Saved Testing project');
+  await page.getByRole('button',{name:'Confirm deletion'}).click();
+  await expect(page.getByText('No Testing projects yet.')).toBeVisible();
+  expect(writes).toHaveLength(4);
+  expect(productionWrites).toEqual([]);
+  expect(await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('hookstride.dashboard.preview.v2:Testing:')))).toEqual([]);
 });
