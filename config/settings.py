@@ -363,6 +363,8 @@ SPECTACULAR_SETTINGS = {
             *_legacy_ingress_provider_choices,
             ("checkout", "Checkout.com"),
             ("sumsub", "Sumsub"),
+            ("gitbucket", "GitBucket"),
+            ("medusa_cloud", "Medusa Cloud"),
         ],
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
