@@ -1,0 +1,44 @@
+# Standalone optional launcher. Never combine with a normal Hookstride stack.
+services:
+  capture:
+    profiles: [sandbox-check]
+    image: "${CHECK_LAUNCHER_IMAGE:?use an approved launcher image pinned by digest}"
+    command: ["staging-braintree-check-capture"]
+    user: "65532:65532"
+    read_only: true
+    network_mode: none
+    restart: "no"
+    logging:
+      driver: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 3s
+    pids_limit: 32
+    mem_limit: 64m
+    labels:
+      traefik.enable: "false"
+    environment:
+      HOOKSTRIDE_DEPLOYMENT_ENVIRONMENT: staging
+      HOOKSTRIDE_BRAINTREE_CAPTURE_MODE: isolated-sandbox-check
+      HOOKSTRIDE_BRAINTREE_CAPTURE_APPROVED_TARGET_ID: "${CHECK_APPROVED_TARGET_ID:?isolated approved target UUID}"
+      HOOKSTRIDE_GO_FLEET_TARGET_ID: "${CHECK_RUNTIME_TARGET_ID:?commissioned runtime target UUID}"
+      HOOKSTRIDE_BRAINTREE_CAPTURE_PATH: "${CHECK_ROUTE_PATH:?temporary exact Check path}"
+      HOOKSTRIDE_BRAINTREE_CAPTURE_CLOSES_AT: "${CHECK_CLOSES_AT:?UTC expiry within 15 minutes}"
+    volumes:
+      - type: bind
+        source: "${CHECK_CAPTURE_SOCKET_DIR:?new dedicated capture directory}"
+        target: /run/hookstride-braintree-capture
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${CHECK_RELAY_SOCKET_DIR:?isolated private Go relay directory}"
+        target: /run/hookstride-braintree-relay
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${CHECK_RELAY_TOKEN_FILE:?private UID 65532 mode-0600 file path}"
+        target: /run/secrets/braintree_relay_token
+        read_only: true
+        bind:
+          create_host_path: false
