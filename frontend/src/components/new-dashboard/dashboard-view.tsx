@@ -849,12 +849,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     activeEnvironment={activeEnvironment}
                     apiKeys={apiKeys}
                     setApiKeys={setApiKeys}
-                    mfaEnabled={mfaEnabled}
-                    setMfaEnabled={setMfaEnabled}
-                    ssrfProtection={ssrfProtection}
-                    setSsrfProtection={setSsrfProtection}
-                    payloadRedaction={payloadRedaction}
-                    setPayloadRedaction={setPayloadRedaction}
+                    authenticated={authenticated}
+                    onOpenAccount={() => setActiveNav("account")}
                   />
                 )}
 

@@ -154,16 +154,20 @@ test('live standard key lifecycle uses backend responses and never stores the se
       keys=keys.map(k=>({...k,is_active:false,revoked_at:'2026-12-16T00:00:00Z'}));
       return route.fulfill({status:204,body:''});
     }
+    if(url.searchParams.get('section')==='security-posture') return route.fulfill({json:{project_id:projectId,environment:'production',policy_version:1,public_destination_policy:'required',diagnostic_redaction_policy:'required',runtime_verification:'not_attested'}});
     if(url.searchParams.get('section')==='security') return route.fulfill({json:{keys,canManage:true,create:true,catalog:{scopes:[{id:'events:write',description:'Send events',available:false}]}}});
     if(url.searchParams.has('section')) return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
     return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
+  await page.route('**/api/account/authenticator', route => route.fulfill({json:{enabled:true}}));
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
   await expect(page.getByRole('heading',{name:'Authentication & MFA'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Delivery Network Hardening'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'—',exact:true})).toHaveCount(3);
-  await expect(page.getByRole('button',{name:'—',exact:true}).first()).toBeDisabled();
+  await expect(page.getByText('Required policy',{exact:true})).toHaveCount(2);
+  await expect(page.getByText('Enabled',{exact:true})).toBeVisible();
+  await expect(page.getByText(/Runtime enforcement has not been independently verified/)).toBeVisible();
+  await expect(page.getByRole('button',{name:'Enforced',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Create API Key',exact:true}).click();
   await page.getByLabel('Key Name').fill('Fixture key');
   await expect(page.getByRole('dialog',{name:'Create Scoped API Key'})).toBeVisible();

@@ -89,7 +89,7 @@ export async function GET(request: NextRequest) {
   const page = query.get("page");
   if ((page !== null && (!["destinations", "sources", "routing"].includes(section ?? "") || !/^[1-9]\d{0,3}$/.test(page) || query.getAll("page").length !== 1)) ||
       !projectId || !uuid.test(projectId) || !section ||
-      !["overview", "billing", "logs", "destinations", "security", "sources", "routing"].includes(section) ||
+      !["overview", "billing", "logs", "destinations", "security", "security-posture", "sources", "routing"].includes(section) ||
       query.getAll("section").length !== 1 || query.getAll("project").length !== 1 || query.size !== (page === null ? 2 : 3))
     return failure(400);
   // Reject arbitrary or cross-environment IDs before accessing the selected resource.
@@ -108,6 +108,19 @@ export async function GET(request: NextRequest) {
     if (response?.status === 401) return failure(401);
     const metrics = await readDeliveryMetrics(response);
     return reply({ usage: usage.data, metrics });
+  }
+  if (section === "security-posture") {
+    const result = await read(token, root + "delivery-security/");
+    if (result.status !== 200) return failure(result.status);
+    const data = result.data;
+    if (!record(data) || data.project_id !== projectId || data.environment !== "production" ||
+        data.policy_version !== 1 || data.public_destination_policy !== "required" ||
+        data.diagnostic_redaction_policy !== "required" || data.runtime_verification !== "not_attested")
+      return failure(502);
+    // Deliberately return the allowlisted policy only; no worker addresses or credentials.
+    return reply({ project_id: projectId, environment: "production", policy_version: 1,
+      public_destination_policy: "required", diagnostic_redaction_policy: "required",
+      runtime_verification: "not_attested" });
   }
   if (section === "security") {
     const [keys, catalog] = await Promise.all([
