@@ -117,6 +117,13 @@ func (s postgresStore) resolveAdmissionProject(ctx context.Context, digest [32]b
 		return "", errAuthorization
 	}
 	var project string
+	if s.productionAPI() {
+		err := s.db.QueryRow(ctx, `SELECT auth.project FROM (SELECT hookstride_data.api_admission_project($1,$2) AS project) auth WHERE auth.project IS NOT NULL`, digest[:], scope).Scan(&project)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", errAuthorization
+		}
+		return project, err
+	}
 	err := s.db.QueryRow(ctx, `
 		SELECT p.id::text FROM hookstride_data.api_keys k
 		JOIN hookstride_data.projects p ON p.id=k.project_id

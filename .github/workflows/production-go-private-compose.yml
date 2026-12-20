@@ -12,6 +12,7 @@ on:
       - scripts/ci/rehearse-production-publisher.sql
       - scripts/ci/rehearse-production-configuration.sql
       - scripts/ci/rehearse-production-api-history.sql
+      - scripts/ci/rehearse-production-api-acceptance.sql
       - scripts/ci/production-go-images.sh
       - scripts/ci/production_candidate.py
       - scripts/ops/production_candidate_admission.py
@@ -230,6 +231,8 @@ jobs:
             -d hookstride_production_fixture < scripts/ci/rehearse-production-publisher.sql
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
             -d hookstride_production_fixture < scripts/ci/rehearse-production-api-history.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
+            -d hookstride_production_fixture < scripts/ci/rehearse-production-api-acceptance.sql
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
             -d hookstride_production_fixture < scripts/ci/rehearse-production-configuration.sql
 

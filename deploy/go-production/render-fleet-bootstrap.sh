@@ -126,5 +126,6 @@ GRANT UPDATE(status) ON hookstride_data.events TO hookstride_prod_go_worker;
 SQL
 cat "$root/dataplane/production_publisher_grants.sql" \
     "$root/dataplane/production_publisher_configuration.sql" \
-    "$root/dataplane/production_publisher_refresh.sql"
+    "$root/dataplane/production_publisher_refresh.sql" \
+    "$root/dataplane/production_api_acceptance.sql"
 printf '\nCOMMIT;\n'

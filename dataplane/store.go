@@ -50,6 +50,9 @@ type postgresStore struct {
 }
 
 func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
+	if s.productionAPI() {
+		return s.acceptProduction(ctx, key, input)
+	}
 	if input.WithDetail && input.ReplayedFrom == "" && len(input.Deliveries) == 1 {
 		return s.acceptOne(ctx, key, input)
 	}

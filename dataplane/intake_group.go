@@ -79,6 +79,10 @@ func newGroupedIntake(store postgresStore) *groupedIntake {
 }
 
 func (g *groupedIntake) accept(ctx context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
+	// Never use the owner-only bulk SQL from the restricted production role.
+	if g.productionAPI() {
+		return g.postgresStore.accept(ctx, key, input)
+	}
 	if !input.WithDetail || input.ReplayedFrom != "" || len(input.Deliveries) != 1 {
 		return g.postgresStore.accept(ctx, key, input)
 	}
@@ -137,3 +141,4 @@ func (g *groupedIntake) commitOutbound(route outboundRoute, calls []*intakeCall)
 		}
 	}
 }
+
