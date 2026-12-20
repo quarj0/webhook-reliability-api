@@ -165,3 +165,27 @@ and `inFlightMayComplete: true`. An older receipt is not the current state.
 These receipts do not infer fleet health, worker attestation or HTTP drain.
 Keep both enable flags off outside disposable rehearsals until rollout and
 recovery have been independently verified. There is no Go workspace hold yet.
+
+## Disposable Go workspace admission and dispatch fence
+
+`dataplane/ops_workspace_hold_draft.sql` extends the optional Go database
+fence to a complete commissioned Production workspace. It checks the pinned
+target, current grant and exact project set under the commissioning lock.
+It refuses a partial, stale, or independently owned workspace. The database
+preserves immutable request receipts; a stale restore cannot release a
+newer hold and an exact retry cannot change the current state.
+
+A hold prevents new event inserts, new delivery leases and final permits
+for the workspace. Acceptance operations that insert a new event roll back
+together with that event if blocked. Existing idempotent responses are not
+revoked, and previously authorized work can still finish. Backlog and
+destination flags are unchanged. Testing and unrelated workspaces are not
+held. The existing opt-in worker candidate predicate skips held rows;
+the transaction guards still resolve a concurrent change after selection.
+
+Run `psql -X -v ON_ERROR_STOP=1 -f dataplane/ops_workspace_hold_rehearsal.sql`
+in a disposable database. This does not wire an Ops route, grant any role
+by default, suspend Django account access, or attest that every worker is
+using the final-permit path. Do not install automatically. Before enabling,
+define truthful cross-runtime reconciliation for split outcomes, expired or
+rotated allocations, and restore; verify hosted rollout and rollback.
