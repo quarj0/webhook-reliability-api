@@ -156,3 +156,16 @@ export function groupPublicSources(sources: PublicSource[]): SourceGroups {
   }
   return [...groups].map(([label, providers]) => ({ label, providers }));
 }
+
+
+// Keep persisted Testing provider values stable while presenting clean labels.
+const providerDisplayNames = new Map([
+  ['Medusa Store (demo)', 'Medusa Store'],
+  ['Medusa', 'Medusa Store'],
+  ['Meta (Facebook / Instagram / Messenger)', 'Meta'],
+  ['WhatsApp Business (Meta)', 'WhatsApp Business'],
+]);
+
+export function sourceProviderDisplayName(provider: string): string {
+  return providerDisplayNames.get(provider) ?? provider;
+}

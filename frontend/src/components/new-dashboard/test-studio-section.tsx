@@ -2,6 +2,7 @@
 // @ts-nocheck
 'use client';
 
+import { sourceProviderDisplayName } from './native-source-catalog';
 import { Send } from 'lucide-react';
 import { CompactSelect } from './compact-select';
 export function TestStudioSection({
@@ -47,7 +48,7 @@ export function TestStudioSection({
                     ...(isSandboxEnv ? previewProviderGroups : [{ providers: ['Stripe', 'Paystack', 'GitHub', 'Resend'] }])
                       .map(group => ({
                         label: 'label' in group ? group.label : undefined,
-                        options: group.providers.map(provider => ({ value: provider, label: provider })),
+                        options: group.providers.map(provider => ({ value: provider, label: sourceProviderDisplayName(provider) })),
                       })),
                     { label: isSandboxEnv ? 'Other' : 'API', options: [{ value: 'Internal', label: 'Internal Outbound API' }] },
                   ]}

@@ -2,6 +2,7 @@
 // @ts-nocheck
 'use client';
 
+import { sourceProviderDisplayName } from './native-source-catalog';
 import { ShieldAlert, X } from 'lucide-react';
 import { CompactSelect } from './compact-select';
 import { EventInspectorDrawer } from './event-inspector-drawer';
@@ -162,7 +163,7 @@ export function DashboardOverlays({
                   onChange={setNewSourceProvider}
                   groups={previewProviders.groups.map(({ label, providers }) => ({
                     label,
-                    options: providers.map(provider => ({ value: provider, label: provider })),
+                    options: providers.map(provider => ({ value: provider, label: sourceProviderDisplayName(provider) })),
                   }))}
                 />
                 <p className="mt-1.5 text-zinc-400">Simulated in Testing. See the Source Catalog for verification details.</p>
