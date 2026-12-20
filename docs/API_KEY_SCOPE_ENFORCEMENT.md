@@ -41,10 +41,9 @@ explicitly adopt that audience.
 
 ## Independent high-impact permissions (not issuable)
 
-The four staged grants below can be tested with fenced, disposable fixtures.
+The five staged grants below can be tested with fenced, disposable fixtures.
 They are not added to the 13 public scopes or returned by the catalog. The
-other two remain control/session-only and are not recognized as project-key
-grants. Both Django and Go issuance fences remain in force.
+remaining polling operation is not recognized as a project-key grant. Both Django and Go issuance fences remain in force.
 
 | Permission | Existing handler and authorization |
 | --- | --- |
@@ -52,7 +51,7 @@ grants. Both Django and Go issuance fences remain in force.
 | `events:bulk-replay` | Staged Go grant checks both admission and each item’s transaction. Single replay does not imply bulk, and bulk does not imply single. Legacy project keys retain existing bulk access. The Django control route separately checks membership, role and plan. |
 | `events:export` | Staged Go GET-only v2 route requires a nonlegacy project credential with this exact grant. List and detail queries bind to the same key project and transaction. Regular history readers and legacy full-project keys cannot use the new route. Existing private dashboard export and its separate audience are unchanged. |
 | `transforms:write` | Staged Django PUT/PATCH grant permits only payload format and field map. It cannot write receiver credentials/auth mode; destination-write keys do not imply transformations. Destination ownership and plan checks remain enforced. Role-checked control API and legacy full-project behavior are unchanged. |
-| `destinations:test` | Control API uses project membership/capabilities and a destination lookup scoped to the project. There is no separately issuable project-key grant. |
+| `destinations:test` | Staged Go POST-only v2 route requires an explicit nonlegacy grant at admission and transaction, with one fixed test event and a project-owned active destination. It cannot send arbitrary events or accept a custom body or receiver URL. Existing role-checked dashboard test flow is unchanged. |
 | `polling:manage` | Polling provisioning and consumer credential lifecycle are private management operations. Polling diagnostics and scoped worker leasing/ack are not management authority. |
 
 Full project access is never workspace/account administration, MFA administration,
