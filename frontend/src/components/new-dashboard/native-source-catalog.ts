@@ -130,6 +130,9 @@ const legacyNames = new Map<string, string>(NATIVE_SOURCE_GROUPS.flatMap(({ prov
   providers.map(([slug, name]) => [slug, name] as const),
 ));
 
+legacyNames.set("medusa_cloud", "Medusa Cloud");
+legacyNames.set("gitbucket", "GitBucket");
+
 export function groupPublicSources(sources: PublicSource[]): SourceGroups {
   const groups = new Map<string, [string, string, string][]>();
   for (const { slug, display_name, category, scheme, signature_header } of sources) {

@@ -625,7 +625,7 @@ test('the sign-out icon replaces the email and exits preview without a logout re
 test('Testing falls back to the bundled 90-source catalog without live writes', async ({page}) => {
   const native = NATIVE_SOURCE_GROUPS.flatMap(group => group.providers.map(([slug,name]) => ({slug,name})));
   expect(new Set(native.map(({slug}) => slug)).size).toBe(90);
-  const providers = [...native.map(({name}) => name), 'Medusa', 'GitBucket'];
+  const providers = [...native.map(({name}) => name), 'Medusa Store (demo)', 'GitBucket'];
   const groups = [...NATIVE_SOURCE_GROUPS.map(group => group.label), 'Additional simulations'];
   const requests: string[] = [];
   await page.route('**/api/**', async route => { if (!isCatalogRead(route.request())) requests.push(route.request().url()); await route.abort(); });
@@ -633,16 +633,16 @@ test('Testing falls back to the bundled 90-source catalog without live writes', 
   await page.goto('/dashboard');
   await navigate(page, 'Inbound Sources');
   await page.getByRole('button',{name:'New Source', exact:true}).click();
-  await page.getByRole('button',{name:'Provider / Verification Scheme'}).click();
-  const sourceProviders = page.getByRole('listbox',{name:'Provider / Verification Scheme'});
+  await page.getByRole('button',{name:'Provider'}).click();
+  const sourceProviders = page.getByRole('listbox',{name:'Provider'});
   expect(await sourceProviders.getByRole('option').evaluateAll(options =>
     options.map(option => (option as HTMLButtonElement).value))).toEqual(providers);
   expect(await sourceProviders.getByRole('group').evaluateAll(items =>
     items.map(item => item.getAttribute('aria-label')))).toEqual(groups);
-  await expect(sourceProviders.getByRole('option',{name:/^Flutterwave .*Verif-Hash/})).toHaveCount(1);
-  await expect(sourceProviders.getByRole('option',{name:/^Razorpay .*HMAC-SHA256/})).toHaveCount(1);
-  await sourceProviders.getByRole('option',{name:/^Flutterwave /}).click();
-  await expect(page.getByText('Simulated in Testing. Verification methods are shown for reference.')).toBeVisible();
+  await expect(sourceProviders.getByRole('option',{name:'Flutterwave',exact:true})).toHaveCount(1);
+  await expect(sourceProviders.getByRole('option',{name:'Razorpay',exact:true})).toHaveCount(1);
+  await sourceProviders.getByRole('option',{name:'Flutterwave',exact:true}).click();
+  await expect(page.getByText('Simulated in Testing. See the Source Catalog for verification details.')).toBeVisible();
   await page.getByLabel('Source Display Name').fill('Flutterwave sandbox source');
   await page.getByRole('button',{name:'Provision Source URL'}).click();
   await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
@@ -705,6 +705,12 @@ test('both modes discover providers from the backend catalog without enabling li
       return route.fulfill({json: useMalformedCatalog ? {sources: [{slug: 'new_provider'}]} : {sources: [{
         slug: 'new_provider', display_name: 'New Provider', category: 'new_category',
         scheme: 'shared_secret_header', signature_header: 'X-New-Signature', verified: true,
+      }, {
+        slug: 'medusa_cloud', display_name: 'Medusa', category: 'commerce',
+        scheme: 'shared_secret_header', signature_header: 'X-Fake-Medusa-Header', verified: true,
+      }, {
+        slug: 'gitbucket', display_name: 'GitBucket Server', category: 'developer',
+        scheme: 'shared_secret_header', signature_header: 'X-Fake-GitBucket-Header', verified: true,
       }]}});
     }
     if (route.request().method() !== 'GET') writes.push(route.request().url());
@@ -713,9 +719,14 @@ test('both modes discover providers from the backend catalog without enabling li
   await page.setViewportSize({width:1366,height:768});
   await page.goto('/dashboard?mode=testing&section=sources');
   await page.getByRole('button',{name:'New Source',exact:true}).click();
-  await page.getByRole('button',{name:'Provider / Verification Scheme'}).click();
-  const choices = page.getByRole('listbox',{name:'Provider / Verification Scheme'});
-  await expect(choices.getByRole('option',{name:/New Provider.*X-New-Signature/})).toBeVisible();
+  await page.getByRole('button',{name:'Provider'}).click();
+  const choices = page.getByRole('listbox',{name:'Provider'});
+  await expect(choices.getByRole('option',{name:'New Provider', exact:true})).toBeVisible();
+  await expect(choices.getByRole('option',{name:'Medusa Cloud', exact:true})).toHaveCount(1);
+  await expect(choices.getByRole('option',{name:'Medusa Store (demo)', exact:true})).toHaveCount(1);
+  await expect(choices.getByRole('option',{name:/GitBucket/})).toHaveCount(1);
+  await expect(choices.getByRole('option',{name:'GitBucket', exact:true})).toBeVisible();
+  await expect(choices.getByRole('option',{name:/X-New-Signature|X-Fake-/})).toHaveCount(0);
   await expect(choices.getByRole('option',{name:/Razorpay/})).toHaveCount(0);
   await choices.getByRole('option',{name:/New Provider/}).click();
   await page.getByLabel('Source Display Name').fill('Automatically discovered');
@@ -724,6 +735,9 @@ test('both modes discover providers from the backend catalog without enabling li
   await navigate(page,'Test Webhook Studio');
   await page.getByRole('button',{name:'Originating Source'}).click();
   await expect(page.getByRole('option',{name:'New Provider',exact:true})).toBeVisible();
+  await expect(page.getByRole('option',{name:'Medusa Cloud',exact:true})).toBeVisible();
+  await expect(page.getByRole('option',{name:'Medusa Store (demo)',exact:true})).toBeVisible();
+  await expect(page.getByRole('option',{name:/GitBucket/})).toHaveCount(1);
 
   await page.goto('/dashboard?mode=production&section=projects');
   await page.getByRole('button',{name:'New Project',exact:true}).click();
@@ -732,9 +746,10 @@ test('both modes discover providers from the backend catalog without enabling li
   await navigate(page,'Inbound Sources');
   await page.getByRole('button',{name:'Source Catalog'}).click();
   const dialog = page.getByRole('dialog',{name:'Incoming Source Catalog'});
-  await expect(dialog.getByRole('listitem')).toHaveCount(1);
-  await expect(dialog.getByRole('listitem')).toContainText('New Provider');
-  await expect(dialog.getByRole('listitem')).toContainText('Not available');
+  await expect(dialog.getByRole('listitem')).toHaveCount(3);
+  await expect(dialog.getByRole('listitem').filter({hasText:'New Provider'})).toContainText('X-New-Signature');
+  await expect(dialog.getByRole('listitem').filter({hasText:'Medusa Cloud'})).toContainText('Not available');
+  await expect(dialog.getByRole('listitem').filter({hasText:'GitBucket'})).toContainText('Not available');
   await expect(page.getByRole('button',{name:'New Source',exact:true})).toBeDisabled();
 
   useMalformedCatalog = true;
@@ -778,17 +793,17 @@ for (const viewport of [{width:1366,height:647},{width:390,height:680},{width:32
 
     await navigate(page,'Inbound Sources',viewport.width<1024);
     await page.getByRole('button',{name:'New Source',exact:true}).click();
-    const provider=page.getByRole('button',{name:'Provider / Verification Scheme'});
+    const provider=page.getByRole('button',{name:'Provider'});
     await provider.click();
-    await compactMenu('Provider / Verification Scheme');
+    await compactMenu('Provider');
     await page.keyboard.press('Escape');
     await expect(provider).toBeFocused();
     await expect(page.getByRole('listbox')).toHaveCount(0);
     await provider.press('ArrowDown');
     await page.keyboard.type('clerk');
-    await expect(page.getByRole('option',{name:/^Clerk /})).toBeFocused();
+    await expect(page.getByRole('option',{name:"Clerk", exact:true})).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(provider).toHaveText(/^Clerk /);
+    await expect(provider).toHaveText("Clerk");
     await provider.press('ArrowDown');
     await page.keyboard.press('Tab');
     await expect(page.getByLabel('Source Display Name')).toBeFocused();

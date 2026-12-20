@@ -1,8 +1,11 @@
 import type { SourceGroups } from './native-source-catalog';
 
-const DEMO_ONLY_PROVIDERS = ['Medusa', 'GitBucket'] as const;
+// Store event simulation is distinct from the Medusa Cloud platform callbacks.
+const STORE_SIMULATION = 'Medusa Store (demo)';
+const GITBUCKET = 'GitBucket';
 
 export function buildPreviewProviders(sourceGroups: SourceGroups) {
+  const catalogSlugs = new Set(sourceGroups.flatMap(group => group.providers.map(([slug]) => slug)));
   const verificationByName = new Map<string, string>();
   const groups = sourceGroups.map(({ label, providers }) => ({
     label,
@@ -13,7 +16,8 @@ export function buildPreviewProviders(sourceGroups: SourceGroups) {
     }),
   })).filter(group => group.providers.length > 0);
 
-  const demoOnly = DEMO_ONLY_PROVIDERS.filter(name => !verificationByName.has(name));
+  const demoOnly = [STORE_SIMULATION, ...(catalogSlugs.has('gitbucket') ? [] : [GITBUCKET])]
+    .filter(name => !verificationByName.has(name));
   if (demoOnly.length) groups.push({ label: 'Additional simulations', providers: demoOnly });
 
   return {
