@@ -25,7 +25,7 @@ SIMULATORS = MANAGERS | {Role.DEVELOPER}
 class _StrictInput(serializers.Serializer):
     def to_internal_value(self, data):
         if hasattr(data, "keys") and set(data) - set(self.fields):
-            raise ValidationError("Unsupported fields.")
+            raise ValidationError({"non_field_errors": ["Unsupported fields."]})
         return super().to_internal_value(data)
 
 
