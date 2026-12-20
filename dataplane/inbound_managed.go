@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -23,10 +24,11 @@ type managedInboundSources struct {
 
 // Keep the rollout set narrower than the public verifier registry.
 var managedNativeSetupProviders = []string{"checkout", "sumsub"}
+var managedNativePreviewProviders = []string{"gitbucket", "medusa_cloud", "razorpay", "lemon_squeezy"}
 
 func (s *managedInboundSources) nativeSetupHeader() string {
 	if s.previewProject != "" {
-		return strings.Join(managedNativeSetupProviders, ",") + ",gitbucket,medusa_cloud"
+		return strings.Join(managedNativeSetupProviders, ",") + "," + strings.Join(managedNativePreviewProviders, ",")
 	}
 	return strings.Join(managedNativeSetupProviders, ",")
 }
@@ -45,7 +47,7 @@ func addManagedNativePreview(s *managedInboundSources, rawProject, command strin
 }
 
 func (s *managedInboundSources) acceptsProvider(source inboundSource, project string) bool {
-	if source.Provider != "gitbucket" && source.Provider != "medusa_cloud" {
+	if !slices.Contains(managedNativePreviewProviders, source.Provider) {
 		return validManagedProvider(source, s.commissioned)
 	}
 	spec, registered := defaultSourceReg.Get(source.Provider)

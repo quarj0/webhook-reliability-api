@@ -50,12 +50,27 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, tc := range []struct{ provider, signature, algorithm, eventType, payload string }{
-		{"checkout", "Cko-Signature", "", "payment_approved", `{"id":"evt_checkout","type":"payment_approved"}`},
-		{"sumsub", "X-Payload-Digest", "HMAC_SHA256_HEX", "applicantReviewed", `{"type":"applicantReviewed","reviewStatus":"completed"}`},
+	for _, tc := range []struct {
+		provider, signature, algorithm, eventType, payload string
+		preview                                            bool
+	}{
+		{"checkout", "Cko-Signature", "", "payment_approved", `{"id":"evt_checkout","type":"payment_approved"}`, false},
+		{"sumsub", "X-Payload-Digest", "HMAC_SHA256_HEX", "applicantReviewed", `{"type":"applicantReviewed","reviewStatus":"completed"}`, false},
+		{"razorpay", "X-Razorpay-Signature", "", "payment.captured",
+			`{"entity":"event","event":"payment.captured","payload":{"payment":{"entity":{"id":"pay_fixture"}}}}`, true},
+		{"lemon_squeezy", "X-Signature", "", "order_created",
+			`{"meta":{"event_name":"order_created","test_mode":true},"data":{"type":"orders","id":"41"}}`, true},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			tenant := seedTenant(t, ctx, pool, 8)
+			wantHeader := "checkout,sumsub"
+			if tc.preview {
+				if err := addManagedNativePreview(managed, tenant.project, "staging-serve-public-ingress"); err != nil {
+					t.Fatal(err)
+				}
+				defer func() { managed.previewProject = "" }()
+				wantHeader += ",gitbucket,medusa_cloud,razorpay,lemon_squeezy"
+			}
 			source := inboundSource{
 				ID: tenant.endpoints[1], Project: tenant.project, Provider: tc.provider,
 				Secret: "fixture-only-" + tc.provider, Routes: []inboundRoute{{Pattern: "*", Destination: tenant.endpoints[0]}},
@@ -71,7 +86,7 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 			snapshot := managed.cipher.Seal(nonce, nonce, data, []byte("hookstride:go-inbound:v1:"+source.Project+":"+source.ID))
 			exec("UPDATE hookstride_data.projects SET config_expires_at=clock_timestamp()+interval '5 min' WHERE id=$1", source.Project)
 			exec("INSERT INTO hookstride_data.inbound_source_configs(id,project_id,config,expires_at) VALUES($1,$2,$3,clock_timestamp()+interval '5 min')", source.ID, source.Project, snapshot)
-			send := func(secret, algorithm string, want int) {
+			send := func(secret, algorithm string, want int) inboundResult {
 				t.Helper()
 				body := []byte(tc.payload)
 				mac := hmac.New(sha256.New, []byte(secret))
@@ -84,9 +99,14 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 				}
 				rr := httptest.NewRecorder()
 				handler.ServeHTTP(rr, req)
-				if rr.Code != want || rr.Header().Get("X-Hookstride-Native-Setup") != "checkout,sumsub" {
+				if rr.Code != want || rr.Header().Get("X-Hookstride-Native-Setup") != wantHeader {
 					t.Fatalf("status=%d want=%d: %s", rr.Code, want, rr.Body.String())
 				}
+				var result inboundResult
+				if want == http.StatusOK && json.Unmarshal(rr.Body.Bytes(), &result) != nil {
+					t.Fatal("Go did not return a durable inbound receipt")
+				}
+				return result
 			}
 			send(source.Secret, tc.algorithm, http.StatusNotFound)
 			exec("INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at) VALUES($1,clock_timestamp()+interval '5 min')", source.Project)
@@ -94,11 +114,21 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 			if tc.algorithm != "" {
 				send(source.Secret, "", http.StatusUnauthorized)
 			}
-			send(source.Secret, tc.algorithm, http.StatusOK)
-			send(source.Secret, tc.algorithm, http.StatusOK)
-			var count int
-			if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.events WHERE project_id=$1 AND destination_id=$2", source.Project, source.Routes[0].Destination).Scan(&count); err != nil || count != 1 {
-				t.Fatalf("want exactly one queued delivery: %d %v", count, err)
+			first := send(source.Secret, tc.algorithm, http.StatusOK)
+			retry := send(source.Secret, tc.algorithm, http.StatusOK)
+			if first.ID == "" || first.Duplicate || !retry.Duplicate ||
+				first.ID != retry.ID || first.Type != tc.eventType || first.Routed != 1 {
+				t.Fatalf("retry did not reuse the classified committed receipt: %+v %+v", first, retry)
+			}
+			var receipts, deliveries, charged int
+			err = pool.QueryRow(ctx, `SELECT
+				(SELECT count(*) FROM hookstride_data.inbound_receipts WHERE project_id=$1 AND source_id=$2),
+				(SELECT count(*) FROM hookstride_data.events WHERE project_id=$1 AND destination_id=$3),
+				(SELECT COALESCE(sum(accepted),0) FROM hookstride_data.monthly_usage WHERE project_id=$1)`,
+				source.Project, source.ID, source.Routes[0].Destination,
+			).Scan(&receipts, &deliveries, &charged)
+			if err != nil || receipts != 1 || deliveries != 1 || charged != 1 {
+				t.Fatalf("want one committed receipt, delivery and quota debit: %d %d %d %v", receipts, deliveries, charged, err)
 			}
 			var eventID string
 			if err := pool.QueryRow(ctx, "SELECT id::text FROM hookstride_data.events WHERE project_id=$1 AND destination_id=$2", source.Project, source.Routes[0].Destination).Scan(&eventID); err != nil {
@@ -163,10 +193,19 @@ func TestManagedNewProviderSetupIsStagingAndProjectBound(t *testing.T) {
 	if !receiver.acceptsProvider(src, allowed) || receiver.acceptsProvider(src, other) {
 		t.Fatal("preview setup crossed project boundaries")
 	}
-	src.Provider = "medusa_cloud"
-	if !receiver.acceptsProvider(src, allowed) {
-		t.Fatal("approved Medusa Cloud source not recognized")
+	for _, provider := range []string{"medusa_cloud", "razorpay", "lemon_squeezy"} {
+		src.Provider = provider
+		if !receiver.acceptsProvider(src, allowed) || receiver.acceptsProvider(src, other) {
+			t.Fatalf("approved provider %s is unavailable or crossed project boundaries", provider)
+		}
 	}
+	for _, provider := range []string{"mux", "paddle", "braintree", "sendgrid"} {
+		src.Provider = provider
+		if receiver.acceptsProvider(src, allowed) {
+			t.Fatalf("unapproved provider %s entered the pilot", provider)
+		}
+	}
+	src.Provider = "lemon_squeezy"
 	src.Project = other
 	if receiver.acceptsProvider(src, allowed) {
 		t.Fatal("foreign sealed project scope accepted")
