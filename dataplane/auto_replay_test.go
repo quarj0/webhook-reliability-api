@@ -14,13 +14,14 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 		name string
 		status int
 		failureAgeHours int
-		legacyMarker, expireBeforeDispatch bool
+		legacyMarker, expireBeforeDispatch, durableCount bool
 		enabled, manual, changed, replayFails, reseal, changedInFlight, legacyWriter, preActivation bool
 	}{
 		{name: "recover", status: 503, enabled: true},
 		{name: "recover after 24 hours", status: 503, enabled: true, failureAgeHours: 36},
 		{name: "expired after 48 hours", status: 503, enabled: true, failureAgeHours: 49},
 		{name: "expires between reservation and dispatch", status: 503, enabled: true, expireBeforeDispatch: true},
+		{name: "durable replay count prevents repeat without legacy marker", status: 503, enabled: true, durableCount: true},
 		{name: "legacy replay marker prevents repeat", status: 503, enabled: true, legacyMarker: true},
 		{name: "pre-activation backlog stays failed", status: 503, enabled: true, preActivation: true},
 		{name: "unchanged configuration resealed in flight", status: 503, enabled: true, reseal: true},
@@ -153,6 +154,12 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if scenario.durableCount {
+				if _, err := pool.Exec(ctx, `UPDATE hookstride_data.events
+					SET recovery_replay_count=1 WHERE id=$1::uuid`, source); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if scenario.changed {
 				policy = changedPolicy
 				if _, err := pool.Exec(ctx, `UPDATE hookstride_data.destination_delivery
@@ -172,7 +179,7 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 			}
 			seedDelivery(t, ctx, store, tenant)
 			runClaim(t, ctx, w, true)
-			verify := scenario.enabled && !scenario.manual && !scenario.changed && !scenario.changedInFlight && !scenario.legacyWriter && !scenario.preActivation && !scenario.legacyMarker && scenario.failureAgeHours < 48 && scenario.status == 503
+			verify := scenario.enabled && !scenario.manual && !scenario.changed && !scenario.changedInFlight && !scenario.legacyWriter && !scenario.preActivation && !scenario.legacyMarker && !scenario.durableCount && scenario.failureAgeHours < 48 && scenario.status == 503
 			if verify {
 				waitForStatus(t, ctx, pool, source, "pending")
 				if _, _, err := store.accept(ctx, digest, manual); err != errNotReplayable {
@@ -221,7 +228,7 @@ func TestAutoReplayAfterReceiverRecovery(t *testing.T) {
 			wantUsage := 3
 			if scenario.manual { wantUsage++ }
 			wantCount := 0
-			if verify {
+			if verify || scenario.durableCount {
 				wantCount = 1
 			}
 			if err != nil || usage != wantUsage || audited != (verify || scenario.legacyMarker) || replayCount != wantCount || alerts != 1 {
