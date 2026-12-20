@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 from apps.api_keys.scopes import require_django_key_scope
 
@@ -61,6 +61,18 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
             raise AuthenticationFailed("Invalid or inactive API key.")
 
         match = getattr(request, "resolver_match", None)
+        targets = getattr(match, "kwargs", {})
+        # Project-relative legacy operations use only request.auth.project.
+        # Routes with explicit tenant IDs must bind them to the key principal.
+        for name, actual in (
+            ("project_id", api_key.project_id),
+            ("account_id", api_key.project.account_id),
+        ):
+            if name in targets and str(targets[name]) != str(actual):
+                raise PermissionDenied({
+                    "detail": "This API key is not permitted for this resource.",
+                    "code": "API_KEY_RESOURCE_SCOPE_REQUIRED",
+                })
         require_django_key_scope(
             api_key.scopes, route_name=match.view_name if match else None, method=request.method,
         )
