@@ -144,7 +144,8 @@ func main() {
 		log.Fatal(err)
 	}
 	if err := addManagedNativePreview(managedSources,
-		os.Getenv("HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROJECT"), originalCommand); err != nil {
+		os.Getenv("HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROJECT"),
+		os.Getenv("HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER"), originalCommand); err != nil {
 		log.Fatal(err)
 	}
 	if managedSources != nil && len(sources) > 0 {
@@ -183,9 +184,9 @@ func main() {
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
-			admission:            admission,
+			admission:               admission,
 			destinationHealthReader: postgresStore{metrics},
-			recoveryNoticeReader: postgresStore{metrics},
+			recoveryNoticeReader:    postgresStore{metrics},
 			ready: func(ctx context.Context) error {
 				if err := writer.Ping(ctx); err != nil {
 					return err

@@ -692,6 +692,9 @@ GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
 GO_NATIVE_SOURCE_PREVIEW_PROJECT = env_optional_text(
     "HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROJECT", "",
 )
+GO_NATIVE_SOURCE_PREVIEW_PROVIDER = env_optional_text(
+    "HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER", "",
+)
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
 # Alert availability is further gated by project ownership, plan and preference.
 GO_RECOVERY_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", True)

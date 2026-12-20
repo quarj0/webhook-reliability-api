@@ -26,26 +26,28 @@ var managedNativeSetupProviders = []string{"checkout", "sumsub"}
 
 func (s *managedInboundSources) nativeSetupHeader() string {
 	if s.previewProject != "" {
-		return strings.Join(managedNativeSetupProviders, ",") + ",gitbucket,medusa_cloud"
+		return strings.Join(managedNativeSetupProviders, ",") + ",gitbucket"
 	}
 	return strings.Join(managedNativeSetupProviders, ",")
 }
 
-func addManagedNativePreview(s *managedInboundSources, rawProject, command string) error {
-	if rawProject == "" {
+func addManagedNativePreview(s *managedInboundSources, rawProject, provider, command string) error {
+	// The legacy project-only setting cannot enable an additional provider.
+	if provider == "" {
 		return nil
 	}
 	project := strings.ToLower(rawProject)
-	if command != "staging-serve-public-ingress" || s == nil || !s.commissioned ||
+	if provider != "gitbucket" || command != "staging-serve-public-ingress" ||
+		s == nil || !s.commissioned ||
 		!uuidPattern.MatchString(project) || project == "00000000-0000-0000-0000-000000000000" {
-		return errors.New("native source preview requires one commissioned staging project")
+		return errors.New("GitBucket preview requires an explicit provider and one commissioned staging project")
 	}
 	s.previewProject = project
 	return nil
 }
 
 func (s *managedInboundSources) acceptsProvider(source inboundSource, project string) bool {
-	if source.Provider != "gitbucket" && source.Provider != "medusa_cloud" {
+	if source.Provider != "gitbucket" {
 		return validManagedProvider(source, s.commissioned)
 	}
 	spec, registered := defaultSourceReg.Get(source.Provider)

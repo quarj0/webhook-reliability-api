@@ -14,6 +14,8 @@ NATIVE_SETUP_HEADER = "X-Hookstride-Native-Setup"
 def setup_providers_for_project(project_id, origin):
     """The new registrations must not fall back to unscoped or production use."""
     enabled = dict(BASE_NATIVE_SETUP_PROVIDERS)
+    if settings.GO_NATIVE_SOURCE_PREVIEW_PROVIDER != "gitbucket":
+        return enabled
     try:
         pinned = UUID(settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT)
         configured = urlsplit(settings.GO_INBOUND_ORIGIN)
@@ -24,7 +26,7 @@ def setup_providers_for_project(project_id, origin):
             for value in (configured, advertised)
         )
         if pinned.int and pinned == UUID(str(project_id)) and safe_dev_origins:
-            enabled.update(PREVIEW_NATIVE_SETUP_PROVIDERS)
+            enabled["gitbucket"] = PREVIEW_NATIVE_SETUP_PROVIDERS["gitbucket"]
     except (ValueError, TypeError, AttributeError):
         pass
     return enabled
