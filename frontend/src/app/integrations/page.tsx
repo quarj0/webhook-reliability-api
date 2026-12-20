@@ -100,10 +100,13 @@ export default function IntegrationsPage() {
           >
             <h2 id="providers-title">Incoming signature verification</h2>
             <p>
-              These are the incoming signature formats Hookstride can verify
-              directly through its incoming gateway. Applications using other
-              providers can still send verified events through the outgoing API.
+              These are examples of incoming signature formats in Hookstride’s
+              native source catalog, which includes more than 100 entries.
+              Check your project’s Connections page for enabled providers.
+              Applications using other providers can still send verified events
+              through the outgoing API.
             </p>
+            <p><Link className="text-link" href="/login">Sign in to explore the native source catalog →</Link></p>
             <div className="integration-table-scroll">
               <table>
                 <thead>
