@@ -66,7 +66,7 @@ func TestBraintreeCaptureRehearsalWithPinnedSDK(t *testing.T) {
 
 	fixture := func(kind string) []byte {
 		t.Helper()
-		out, err := exec.CommandContext(ctx, "/usr/bin/python3", script, "generate", kind).Output()
+		out, err := exec.CommandContext(ctx, "python3", script, "generate", kind).Output()
 		if err != nil || len(out) == 0 || len(out) > maxPayload {
 			t.Fatalf("SDK fixture generation failed: %v", err)
 		}
@@ -93,7 +93,7 @@ func TestBraintreeCaptureRehearsalWithPinnedSDK(t *testing.T) {
 			return nil, err
 		}
 		verifiedBodies = append(verifiedBodies, raw)
-		cmd := exec.CommandContext(r.Context(), "/usr/bin/python3", script, "verify")
+		cmd := exec.CommandContext(r.Context(), "python3", script, "verify")
 		cmd.Stdin = bytes.NewReader(raw)
 		out, err := cmd.Output()
 		if err != nil {

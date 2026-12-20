@@ -87,13 +87,40 @@ files only after confirming their owning services have stopped.
 
 ### Approved, time-limited Check URL rehearsal
 
-The optional capture handler is not mounted or deployed by this change. Stop
+The optional capture command is not part of any deployment or default startup. Stop
 unless the owner separately approves the first-party HTTPS hostname and one
 temporary path, a window of at most 15 minutes, the exact isolated dev
 binding above, and creation and removal of one disposable sandbox webhook.
 Use the Braintree sandbox only, with one harmless required notification
 selection; trigger only **Check URL**, not a payment or a subscription event.
 Never use an external request-capture or tunnel service.
+
+The standalone command `hookstride-data-plane staging-braintree-check-capture`
+listens only on `/run/hookstride-braintree-capture/check.sock`. It requires
+`HOOKSTRIDE_BRAINTREE_CAPTURE_MODE=isolated-sandbox-check`,
+`HOOKSTRIDE_DEPLOYMENT_ENVIRONMENT=staging`, and
+`HOOKSTRIDE_BRAINTREE_CAPTURE_APPROVED_TARGET_ID` equal to the isolated target
+in `HOOKSTRIDE_GO_FLEET_TARGET_ID`. Set the temporary route through
+`HOOKSTRIDE_BRAINTREE_CAPTURE_PATH` and the RFC3339 UTC expiry through
+`HOOKSTRIDE_BRAINTREE_CAPTURE_CLOSES_AT`. The launcher does not mount these
+paths for you: mount the existing private relay directory read-only, a
+separate private writable capture directory, and the owner's mode-0600
+relay token at `/run/secrets/braintree_relay_token`. Do not pass the token
+in an environment value or mount the SDK directory here. Configure no
+automatic restart. Expiry and termination stop accepting connections,
+cancel pending requests, and unlink the launcher-owned socket; the route,
+temporary provider entry and private binding still need explicit cleanup.
+
+From the shared Coolify console, use a separate temporary app or isolated
+host runtime on the approved dev target. Do not edit, restart, or reuse
+the existing dev or production apps, deployment environment, secrets,
+networks, or published ports. This change supplies the command, not a
+standalone Compose service or HTTPS proxy configuration. Those must be
+prepared and reviewed separately. Before enabling HTTPS, exercise both
+real local Unix hops on the isolated host with a synthetic Check, verify
+the single receipt and debit, and rehearse expiry and socket removal.
+If local Unix access, dedicated mounts, log suppression, or teardown
+cannot be verified, leave the edge route disabled.
 
 The approved edge must forward only the exact configured POST path to the
 capture handler, not to the verifier or relay socket. Disable request-body,

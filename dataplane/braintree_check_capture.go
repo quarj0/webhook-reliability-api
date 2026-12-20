@@ -14,8 +14,8 @@ import (
 	"time"
 )
 
-// This rehearsal handler is deliberately not registered on any server or
-// deployment entrypoint. A separately approved edge can use this contract.
+// This rehearsal handler is never registered on a normal server. A separately
+// approved isolated launcher can serve it only through a private Unix socket.
 type braintreeCheckCapture struct {
 	path     string
 	token    string
