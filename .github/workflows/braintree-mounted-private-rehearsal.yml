@@ -1,0 +1,30 @@
+name: Braintree mounted private rehearsal
+on:
+  push:
+    branches: [feature/braintree-mounted-private-rehearsal]
+    paths:
+      - '.github/workflows/braintree-mounted-private-rehearsal.yml'
+      - 'deployment/braintree-check/mounted-fixture/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: braintree-mounted-private-fixture
+  cancel-in-progress: true
+
+jobs:
+  mounted-fixture:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate fixture source without starting services
+        run: |
+          bash -n deployment/braintree-check/mounted-fixture/rehearse.sh
+          python3 -m py_compile deployment/braintree-check/mounted-fixture/bootstrap.py
+      - name: Exercise mounted private Braintree on disposable databases
+        run: bash deployment/braintree-check/mounted-fixture/rehearse.sh
