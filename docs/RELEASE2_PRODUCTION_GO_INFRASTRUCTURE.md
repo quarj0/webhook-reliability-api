@@ -450,3 +450,15 @@ metering month remains blocked for explicit reconciliation under the
 existing single-grant-per-month ledger; this work does not reset usage
 or silently introduce a new billing policy. Live refund fencing and
 plan-period transitions require separate verification.
+
+
+The host controller's read-only full-stack preflight now rejects a
+dual-runtime rollout without the existing production fleet marker on
+both Celery worker and beat, matching target pins, the restricted worker
+publisher/legacy roles, and an explicit same-database publisher URI
+(`sslmode=verify-full`, `sslrootcert=/run/hookstride-db/ca.crt`).
+The credential must be provisioned only on the isolated Celery worker;
+the public API, beat, recovery runner, and database gateway must not
+receive it. The plan never returns credential values. This is a
+configuration check, not a substitute for the actual authenticated
+publisher and Go API smoke tests on the production host.

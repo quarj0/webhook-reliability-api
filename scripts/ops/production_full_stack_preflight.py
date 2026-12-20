@@ -11,6 +11,8 @@ import os
 import re
 import subprocess
 import sys
+from urllib.parse import parse_qsl, unquote, urlsplit
+from uuid import UUID
 
 from production_candidate_admission import IMAGE
 from production_deploy_private import GO_ORIGINS, PUBLIC_GO_ORIGINS, generation_environment
@@ -175,6 +177,91 @@ def service_profile(role, container, api_env, api_ca, networks, *,
     }
 
 
+
+PUBLISHER_ROLE = "hookstride_prod_go_publisher"
+PUBLISHER_DSN = "HOOKSTRIDE_GO_PUBLISHER_DATABASE_URL"
+PUBLISHER_PASSWORD = "HOOKSTRIDE_GO_PUBLISHER_DATABASE_PASSWORD"
+FLEET_ROLE = "HOOKSTRIDE_GO_FLEET_WORKER_LOGIN"
+FLEET_PIN = "HOOKSTRIDE_GO_FLEET_TARGET_ID"
+
+
+def _postgres_uri(value):
+    """Parse only a single explicit PostgreSQL URI, without exposing secrets."""
+    try:
+        uri = urlsplit(value)
+        parameters = parse_qsl(uri.query, keep_blank_values=True, strict_parsing=True)
+        require(
+            uri.scheme in ("postgresql", "postgres") and uri.hostname
+            and "," not in uri.hostname and uri.username and uri.path.startswith("/")
+            and bool(uri.path[1:]) and "/" not in unquote(uri.path[1:])
+            and not uri.fragment and len({key for key, _ in parameters}) == len(parameters),
+            "Invalid production database URI",
+        )
+        return (
+            unquote(uri.username), uri.hostname, uri.port or 5432,
+            unquote(uri.path[1:]), dict(parameters), bool(uri.password),
+        )
+    except (ValueError, TypeError):
+        raise ValueError("Invalid production database URI") from None
+
+
+def publisher_profile(api_env, services, *, require_production=False):
+    """Validate the production refresh credential and scheduler binding pre-cutover.
+
+    A legacy deployment has no publisher credential. Once the existing
+    production fleet worker marker is configured, both beat and worker must
+    agree on the pin. The private publisher secret belongs only to the
+    isolated worker, not the public API, beat, gateway or recovery service.
+    Actual TLS identity/SQL proofs are checked by the recurring command.
+    """
+    profiles = {role: environment(service) for role, service in services.items()}
+    worker, beat = profiles["worker"], profiles["beat"]
+    require(
+        not any(env.get(key) for env in (
+            api_env, beat, profiles["delivery-recovery"], profiles["database-gateway"],
+        ) for key in (PUBLISHER_DSN, PUBLISHER_PASSWORD)),
+        "Publisher credentials must be isolated to the production worker",
+    )
+    enabled = [
+        env.get(FLEET_ROLE) == "hookstride_prod_go_worker" for env in (worker, beat)
+    ]
+    if not any(enabled):
+        require(not require_production, "Runtime rollout requires the production publisher binding")
+        require(
+            not worker.get(PUBLISHER_DSN) and not worker.get(PUBLISHER_PASSWORD),
+            "Publisher credential configured without the production scheduler binding",
+        )
+        return
+    require(all(enabled), "Production publisher worker and beat roles differ")
+    try:
+        pin = UUID(worker.get(FLEET_PIN, ""))
+        beat_pin = UUID(beat.get(FLEET_PIN, ""))
+    except (ValueError, TypeError):
+        raise ValueError("Invalid production publisher target pin") from None
+    require(pin.int and pin == beat_pin, "Production publisher worker and beat pins differ")
+    require(
+        worker.get("HOOKSTRIDE_GO_FLEET_PUBLISHER_LOGIN") == PUBLISHER_ROLE
+        and worker.get("HOOKSTRIDE_GO_FLEET_LEGACY_LOGIN") == "hookstride_prod_go_legacy"
+        and worker.get("HOOKSTRIDE_WORKER_ISOLATION") == "production"
+        and worker.get("POSTGRES_CONNECT_HOSTADDR") == "10.240.242.4"
+        and worker.get("POSTGRES_CONNECT_PORT") == "5432",
+        "Production publisher role or isolated gateway configuration differs",
+    )
+    user, host, port, db, query, has_password = _postgres_uri(worker.get(PUBLISHER_DSN, ""))
+    source_user, source_host, source_port, source_db, source_query, _ = _postgres_uri(
+        worker["DATABASE_URL"],
+    )
+    require(
+        user == PUBLISHER_ROLE and source_user != user
+        and (host, port, db) == (source_host, source_port, source_db)
+        and port == 5432
+        and not ({"host", "hostaddr", "port", "dbname", "user", "service"} & source_query.keys())
+        and query.get("sslmode") == "verify-full" and query.get("sslrootcert") == CA
+        and set(query) <= {"sslmode", "sslrootcert", "connect_timeout", "application_name"}
+        and bool(has_password or worker.get(PUBLISHER_PASSWORD)),
+        "Production publisher requires its restricted same-database TLS URI",
+    )
+
 def build_plan(candidate, api, image, services, networks, *,
                private_network=None, old_revision=None):
     require(
@@ -199,6 +286,7 @@ def build_plan(candidate, api, image, services, networks, *,
         "Unexpected production broker aliases",
     )
     require(set(services) == set(ROLES), "Incomplete background service inventory")
+    publisher_profile(api_env, services, require_production=private_network is not None)
     if private_network is not None:
         require(private_network not in (PROJECT + "_egress", PROJECT + "_backend", "coolify")
                 and private_network in api["NetworkSettings"]["Networks"],

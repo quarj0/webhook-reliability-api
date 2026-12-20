@@ -69,6 +69,7 @@ class PreflightTests(unittest.TestCase):
         return build_plan(self.receipt, self.api, self.image, self.services, self.networks)
 
     def runtime_fixture(self):
+        self.publisher_fixture()
         private = "commissioned-go-private"
         old_revision = "e" * 40
         self.networks[private] = {
@@ -92,6 +93,78 @@ class PreflightTests(unittest.TestCase):
         ]
         worker["NetworkSettings"]["Networks"][private] = {}
         return private, old_revision
+
+    def publisher_fixture(self):
+        pin = "12345678-1234-1234-1234-123456789abc"
+        worker = self.services["worker"]["Config"]["Env"]
+        beat = self.services["beat"]["Config"]["Env"]
+        for env in (worker, beat):
+            env.extend([
+                "HOOKSTRIDE_GO_FLEET_WORKER_LOGIN=hookstride_prod_go_worker",
+                "HOOKSTRIDE_GO_FLEET_TARGET_ID=" + pin,
+            ])
+        worker.extend([
+            "HOOKSTRIDE_GO_FLEET_LEGACY_LOGIN=hookstride_prod_go_legacy",
+            "HOOKSTRIDE_GO_FLEET_PUBLISHER_LOGIN=hookstride_prod_go_publisher",
+            "HOOKSTRIDE_GO_PUBLISHER_DATABASE_URL="
+            "postgresql://hookstride_prod_go_publisher:fixture-publisher-secret@db/test"
+            "?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt",
+        ])
+        return worker, beat
+
+    def test_publisher_preflight_preserves_only_worker_credential_and_redacts_plan(self):
+        self.publisher_fixture()
+        plan = self.plan()
+        self.assertFalse(plan["apply_authorized"])
+        self.assertNotIn("fixture-publisher-secret", json.dumps(plan))
+        self.assertNotIn("HOOKSTRIDE_GO_PUBLISHER_DATABASE_URL", json.dumps(plan))
+
+    def test_publisher_preflight_rejects_missing_or_unsafe_publisher_credentials(self):
+        worker, _ = self.publisher_fixture()
+        original = list(worker)
+        for replacement in (
+            "",
+            "postgresql://owner:fixture@db/test?sslmode=verify-full"
+            "&sslrootcert=/run/hookstride-db/ca.crt",
+            "postgresql://hookstride_prod_go_publisher:fixture@elsewhere/test"
+            "?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt",
+            "postgresql://hookstride_prod_go_publisher:fixture@db/test?sslmode=require"
+            "&sslrootcert=/run/hookstride-db/ca.crt",
+            "postgresql://hookstride_prod_go_publisher:fixture@db/test?sslmode=verify-full"
+            "&sslrootcert=/run/hookstride-db/ca.crt&hostaddr=127.0.0.1",
+        ):
+            worker[:] = [
+                value for value in original
+                if not value.startswith("HOOKSTRIDE_GO_PUBLISHER_DATABASE_URL=")
+            ]
+            if replacement:
+                worker.append("HOOKSTRIDE_GO_PUBLISHER_DATABASE_URL=" + replacement)
+            with self.assertRaisesRegex(ValueError, "production database URI|publisher requires"):
+                self.plan()
+
+    def test_publisher_preflight_rejects_credential_leak_and_mismatched_beat(self):
+        _, beat = self.publisher_fixture()
+        self.api["Config"]["Env"].append("HOOKSTRIDE_GO_PUBLISHER_DATABASE_PASSWORD=private")
+        with self.assertRaisesRegex(ValueError, "isolated to the production worker"):
+            self.plan()
+        self.api["Config"]["Env"].pop()
+        beat[:] = [
+            value for value in beat if not value.startswith("HOOKSTRIDE_GO_FLEET_TARGET_ID=")
+        ]
+        beat.append("HOOKSTRIDE_GO_FLEET_TARGET_ID=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        with self.assertRaisesRegex(ValueError, "pins differ"):
+            self.plan()
+
+    def test_runtime_preflight_requires_publisher_marker_on_worker_and_beat(self):
+        private, old_revision = self.runtime_fixture()
+        for role in ("worker", "beat"):
+            env = self.services[role]["Config"]["Env"]
+            env[:] = [value for value in env if not value.startswith(
+                "HOOKSTRIDE_GO_FLEET_WORKER_LOGIN=",
+            )]
+        with self.assertRaisesRegex(ValueError, "Runtime rollout requires"):
+            build_plan(self.receipt, self.api, self.image, self.services, self.networks,
+                       private_network=private, old_revision=old_revision)
 
     def test_runtime_preflight_preserves_worker_isolation_and_configured_private_access(self):
         private, old_revision = self.runtime_fixture()
