@@ -46,7 +46,7 @@ func selectReplaySweep(now time.Time, scope replaySweepScope, rows []replaySweep
 	eligible := make([]replaySweepCandidate, 0, len(rows))
 	for _, row := range rows {
 		if row.scope != scope || hits[row.event] != 1 || row.event == "" || row.destination == "" ||
-			row.plan != "team" || row.trigger != "scheduled" || row.cap < 1 || row.cap > 10 ||
+			row.plan != "team" || row.trigger != "scheduled_sweeps" || row.cap < 1 || row.cap > 10 ||
 			row.count < 0 || row.count >= row.cap || (row.legacy && row.cap == 1) ||
 			!row.active || row.manual || row.pending || row.state != "failed" ||
 			row.failure != "receiver_http" || row.status < 500 || row.status > 599 ||
