@@ -22,7 +22,9 @@ RELAY_MOUNT = "/run/hookstride-braintree-relay"
 VERIFIER_TOKEN = "braintree_verifier_token"
 RELAY_TOKEN = "braintree_relay_token"
 SDK_FILES = {
-    "braintree_sandbox_merchant_id", "braintree_sandbox_public_key", "braintree_sandbox_private_key",
+    "braintree_sandbox_merchant_id",
+    "braintree_sandbox_public_key",
+    "braintree_sandbox_private_key",
 }
 MOUNTS = {
     "postgres": {("/var/lib/postgresql/data", "volume", False)},
