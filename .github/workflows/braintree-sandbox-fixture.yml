@@ -53,7 +53,7 @@ jobs:
           export PATH="$GITHUB_WORKSPACE/.venv/bin:$PATH"
           python3 -c 'from importlib.metadata import version; assert version("braintree") == "4.48.0"'
           cd dataplane
-          go test -json -count=1 -run '^TestBraintreeCaptureRehearsalWithPinnedSDK$' . > "$RUNNER_TEMP/braintree-offline.jsonl" || {
+          go test -json -count=1 -run '^TestBraintreeCapture(RehearsalWithPinnedSDK|SyntheticUnixHops)$' . > "$RUNNER_TEMP/braintree-offline.jsonl" || {
             cat "$RUNNER_TEMP/braintree-offline.jsonl"
             exit 1
           }
@@ -62,8 +62,8 @@ jobs:
           import os
           from pathlib import Path
           events = [json.loads(line) for line in (Path(os.environ["RUNNER_TEMP"]) / "braintree-offline.jsonl").read_text().splitlines()]
-          name = "TestBraintreeCaptureRehearsalWithPinnedSDK"
-          actions = {event["Action"] for event in events if event.get("Test") == name}
-          assert {"run", "pass"} <= actions and not ({"skip", "fail"} & actions), "required offline Braintree fixture did not pass"
-          print("Offline signed Braintree Check fixture passed: one durable receipt and signed delivery")
+          for name in ("TestBraintreeCaptureRehearsalWithPinnedSDK", "TestBraintreeCaptureSyntheticUnixHops"):
+              actions = {event["Action"] for event in events if event.get("Test") == name}
+              assert {"run", "pass"} <= actions and not ({"skip", "fail"} & actions), f"{name} did not pass"
+          print("Offline signed Braintree fixtures passed: one durable receipt and signed delivery, real private Unix hops")
           PY
