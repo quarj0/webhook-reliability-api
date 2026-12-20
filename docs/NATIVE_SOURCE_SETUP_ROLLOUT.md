@@ -100,3 +100,33 @@ Before advertising customer availability, verify provider-generated
 callbacks for each provider using the test project and receiver, including
 one stable receipt on retry. The new catalog entries remain discoverable
 without enabling any project to create them.
+
+### Manual-secret payment providers: Razorpay and Lemon Squeezy
+
+Razorpay and Lemon Squeezy use the same single-project development pilot as
+GitBucket and Medusa Cloud; both remain disabled without an approved
+commissioned dev project and a capable v2 edge. This change does not enable
+the pilot or add a provider API call, OAuth credential, endpoint challenge,
+or publisher side effect.
+
+Use a unique webhook signing secret, not a merchant API credential.
+Both vendors let the merchant choose the secret independently of creating
+the endpoint, so an eligible Hookstride source can be configured first with
+a same-project test receiver. Register its canonical v2 callback URL and
+the same secret in the vendor's sandbox/Test settings afterward. See
+[Razorpay's webhooks guide](https://razorpay.com/docs/webhooks) and
+[Lemon Squeezy's webhook setup](https://docs.lemonsqueezy.com/help/webhooks).
+
+Hookstride reuses the existing raw-body verifiers and classifies Razorpay
+events from the authenticated JSON `event` field, and Lemon Squeezy from
+`meta.event_name`. Catalog delivery/event header values are not promoted to
+trusted retry or routing inputs. Delivery acceptance uses the same receipt,
+quota and outbox transaction as the other commissioned sources.
+
+Fixture verification is not sandbox evidence. Before listing either
+provider as usable, obtain a real vendor-generated signed Test callback,
+confirm its type in Delivery Inspector and the exact test receiver, then
+verify a retry produces no duplicate event or quota debit. Reject an
+incorrect or revoked secret and prove separate credentials/data/quota for
+Hookstride's Testing and Production modes before representing mode parity.
+There are no real merchant credentials or callback operations in this change.

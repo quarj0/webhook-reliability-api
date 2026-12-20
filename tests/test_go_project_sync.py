@@ -1293,7 +1293,7 @@ def test_fleet_shopify_setup_ignores_obsolete_pilot_restrictions(staging_project
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("provider", ["checkout", "sumsub"])
+@pytest.mark.parametrize("provider", ["checkout", "sumsub", "razorpay", "lemon_squeezy"])
 def test_native_source_setup_requires_project_authority_and_capable_edge(
     staging_project, settings, monkeypatch, provider,
 ):
@@ -1307,7 +1307,13 @@ def test_native_source_setup_requires_project_authority_and_capable_edge(
     settings.WEBHOOK_INGRESS_ENABLED = True
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
     settings.GO_DASHBOARD_PROJECT_ID = ""
-    settings.GO_INBOUND_ORIGIN = f"https://{uuid4()}.example.test"
+    preview = provider in {"razorpay", "lemon_squeezy"}
+    settings.GO_INBOUND_ORIGIN = (
+        "https://api-dev.hookstride.com" if preview else f"https://{uuid4()}.example.test"
+    )
+    settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = ""
+    origin_hash = hashlib.sha256(settings.GO_INBOUND_ORIGIN.encode()).hexdigest()
+    cache.delete("go-native-setup:" + origin_hash)
     project, other = staging_project(), staging_project()
     owner = get_user_model().objects.create_user(username="native-owner")
     viewer = get_user_model().objects.create_user(username="native-viewer")
@@ -1348,10 +1354,17 @@ def test_native_source_setup_requires_project_authority_and_capable_edge(
     project.django_admission_epoch = uuid4()
     project.save(update_fields=["django_admission_epoch"])
     assert client.post(path, payload, format="json").status_code == 400
-    origin_hash = hashlib.sha256(settings.GO_INBOUND_ORIGIN.encode()).hexdigest()
     cache.delete("go-native-setup:" + origin_hash)
-    headers["X-Hookstride-Native-Setup"] = "checkout,sumsub,unknown"
+    headers["X-Hookstride-Native-Setup"] = "checkout,sumsub,razorpay,lemon_squeezy,paddle,unknown"
     assert client.get(path).json()["native_setup_providers"] == ["checkout", "sumsub"]
+    if preview:
+        assert client.post(path, payload, format="json").status_code == 400
+        settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = str(other.pk)
+        assert client.post(path, payload, format="json").status_code == 400
+        settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = str(project.pk)
+        assert client.get(path).json()["native_setup_providers"] == [
+            "checkout", "lemon_squeezy", "razorpay", "sumsub",
+        ]
     assert client_for(viewer).post(path, payload, format="json").status_code == 403
     for changes, expected in [
         ({"provider": "cloudinary"}, 400),
@@ -1392,5 +1405,7 @@ def test_native_source_rollout_does_not_expand_legacy_create_serializer():
 
     legacy = IncomingSourceCreateSerializer().fields["provider"].choices
     managed = control_api.SourceInput().fields["provider"].choices
-    assert set(managed) - set(legacy) == {"checkout", "sumsub", "gitbucket", "medusa_cloud"}
-    assert "gitbucket" not in legacy and "medusa_cloud" not in legacy
+    assert set(managed) - set(legacy) == {
+        "checkout", "sumsub", "gitbucket", "medusa_cloud", "razorpay", "lemon_squeezy",
+    }
+    assert not {"gitbucket", "medusa_cloud", "razorpay", "lemon_squeezy"} & set(legacy)

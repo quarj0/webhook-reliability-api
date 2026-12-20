@@ -365,6 +365,8 @@ SPECTACULAR_SETTINGS = {
             ("sumsub", "Sumsub"),
             ("gitbucket", "GitBucket"),
             ("medusa_cloud", "Medusa Cloud"),
+            ("razorpay", "Razorpay"),
+            ("lemon_squeezy", "Lemon Squeezy"),
         ],
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),

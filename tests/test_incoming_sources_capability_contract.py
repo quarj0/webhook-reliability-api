@@ -60,7 +60,7 @@ def test_native_provider_preview_is_only_for_the_pinned_dev_project(settings):
 
     settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = str(pinned)
     assert set(setup_providers_for_project(pinned, dev)) == {
-        "checkout", "sumsub", "gitbucket", "medusa_cloud",
+        "checkout", "sumsub", "gitbucket", "medusa_cloud", "razorpay", "lemon_squeezy",
     }
     assert set(setup_providers_for_project(uuid4(), dev)) == base
     assert set(setup_providers_for_project(pinned, prod)) == base
@@ -86,7 +86,8 @@ def test_native_setup_probe_cache_does_not_grant_other_projects_preview(settings
 
     response = SimpleNamespace(status_code=404, headers={
         "X-Hookstride-Data-Plane": "go", "X-Hookstride-Managed-Ingress": "1",
-        "X-Hookstride-Native-Setup": "checkout,sumsub,gitbucket,medusa_cloud",
+        "X-Hookstride-Native-Setup":
+            "checkout,sumsub,gitbucket,medusa_cloud,razorpay,lemon_squeezy",
     })
     with (
         patch("apps.ingress.control_api.cache", LocMemCache(f"native-preview-{uuid4()}", {})),
@@ -95,6 +96,6 @@ def test_native_setup_probe_cache_does_not_grant_other_projects_preview(settings
         stream.return_value.__enter__.return_value = response
         assert set(_native_setup(make_project(uuid4()), origin)[1]) == {"checkout", "sumsub"}
         assert set(_native_setup(make_project(pinned), origin)[1]) == {
-            "checkout", "sumsub", "gitbucket", "medusa_cloud",
+            "checkout", "sumsub", "gitbucket", "medusa_cloud", "razorpay", "lemon_squeezy",
         }
         assert stream.call_count == 1
