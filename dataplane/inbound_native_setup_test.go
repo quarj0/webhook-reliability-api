@@ -142,3 +142,33 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedNewProviderSetupIsStagingAndProjectBound(t *testing.T) {
+	const allowed = "00000000-0000-0000-0000-000000000033"
+	const other = "00000000-0000-0000-0000-000000000044"
+	receiver := &managedInboundSources{commissioned: true}
+	src := inboundSource{Provider: "gitbucket", Project: allowed, Routes: []inboundRoute{{Pattern: "*"}}}
+	if receiver.acceptsProvider(src, allowed) || receiver.nativeSetupHeader() != "checkout,sumsub" {
+		t.Fatal("managed provider preview unexpectedly enabled by default")
+	}
+	if addManagedNativePreview(receiver, allowed, "serve-public-ingress") == nil {
+		t.Fatal("a non-staging receiver accepted preview settings")
+	}
+	if addManagedNativePreview(&managedInboundSources{}, allowed, "staging-serve-public-ingress") == nil {
+		t.Fatal("an uncommissioned receiver accepted preview settings")
+	}
+	if err := addManagedNativePreview(receiver, allowed, "staging-serve-public-ingress"); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.acceptsProvider(src, allowed) || receiver.acceptsProvider(src, other) {
+		t.Fatal("preview setup crossed project boundaries")
+	}
+	src.Provider = "medusa_cloud"
+	if !receiver.acceptsProvider(src, allowed) {
+		t.Fatal("approved Medusa Cloud source not recognized")
+	}
+	src.Project = other
+	if receiver.acceptsProvider(src, allowed) {
+		t.Fatal("foreign sealed project scope accepted")
+	}
+}

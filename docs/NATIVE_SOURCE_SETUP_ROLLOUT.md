@@ -81,3 +81,22 @@ catalog-only for managed setup. Before allowing provisioning, verify an
 actual callback from the named provider in a commissioned dev project and
 confirm delivery and replay behavior. Do not claim real provider support in
 the picker while setup is unavailable.
+
+### Single-project GitBucket and Medusa Cloud development pilot
+
+The prospective managed setup uses the existing encrypted Go projection
+and existing same-project destination and role checks. It is unavailable
+by default. After explicit sandbox approval, pin a single disposable
+commissioned project with `HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROJECT`
+on the Django control plane/config-sync and the Go ingress. Django requires
+its configured ingress origin and the advertised ingress origin to both
+be the canonical HTTPS dev API. Go refuses the pilot outside the
+`staging-serve-public-ingress` runtime and checks the exact project on
+the sealed source. Shared edge discovery does not grant another project
+setup rights; its result is filtered for the current project.
+
+Do not configure this pilot on a production host or customer project.
+Before advertising customer availability, verify provider-generated
+callbacks for each provider using the test project and receiver, including
+one stable receipt on retry. The new catalog entries remain discoverable
+without enabling any project to create them.

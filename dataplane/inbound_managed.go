@@ -14,17 +14,43 @@ import (
 )
 
 type managedInboundSources struct {
-	db           *pgxpool.Pool
-	project      string
-	cipher       cipher.AEAD
-	commissioned bool
+	db             *pgxpool.Pool
+	project        string
+	cipher         cipher.AEAD
+	commissioned   bool
+	previewProject string
 }
 
 // Keep the rollout set narrower than the public verifier registry.
 var managedNativeSetupProviders = []string{"checkout", "sumsub"}
 
-func managedNativeSetupHeader() string {
+func (s *managedInboundSources) nativeSetupHeader() string {
+	if s.previewProject != "" {
+		return strings.Join(managedNativeSetupProviders, ",") + ",gitbucket,medusa_cloud"
+	}
 	return strings.Join(managedNativeSetupProviders, ",")
+}
+
+func addManagedNativePreview(s *managedInboundSources, rawProject, command string) error {
+	if rawProject == "" {
+		return nil
+	}
+	project := strings.ToLower(rawProject)
+	if command != "staging-serve-public-ingress" || s == nil || !s.commissioned ||
+		!uuidPattern.MatchString(project) || project == "00000000-0000-0000-0000-000000000000" {
+		return errors.New("native source preview requires one commissioned staging project")
+	}
+	s.previewProject = project
+	return nil
+}
+
+func (s *managedInboundSources) acceptsProvider(source inboundSource, project string) bool {
+	if source.Provider != "gitbucket" && source.Provider != "medusa_cloud" {
+		return validManagedProvider(source, s.commissioned)
+	}
+	spec, registered := defaultSourceReg.Get(source.Provider)
+	return s.commissioned && s.previewProject != "" && s.previewProject == project &&
+		source.Project == project && len(source.Routes) > 0 && registered && spec.Verified
 }
 
 func validManagedProvider(source inboundSource, commissioned bool) bool {
@@ -132,7 +158,7 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
 		source.ID != id || source.Project != project || len(source.Secret) < 16 ||
-		!validManagedProvider(source, s.commissioned) {
+		!s.acceptsProvider(source, project) {
 		return inboundSource{}, false, invalid
 	}
 	for _, route := range source.Routes {
