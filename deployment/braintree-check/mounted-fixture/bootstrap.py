@@ -88,7 +88,9 @@ def seed():
         monthly_event_quota=10,
     )
     destination = Endpoint.objects.create(
-        project=project, name="Undeliverable private fixture", url="https://receiver.example.test/hooks",
+        project=project,
+        name="Undeliverable private fixture",
+        url="https://receiver.example.test/hooks",
     )
     call_command("commission_go_fleet", check=True, expected_target_id=target, stdout=sys.stderr)
     call_command("prepare_go_fleet", apply=True, expected_target_id=target, stdout=sys.stderr)
