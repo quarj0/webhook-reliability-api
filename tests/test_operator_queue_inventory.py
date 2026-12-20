@@ -79,7 +79,9 @@ def test_queue_inventory_pages_by_project_and_separates_authorities(
     }
     cursor = data["next"]
     assert cursor == str(projects[24].pk)
-    remainder = client.get(f"{URL}&after={cursor}", headers=headers).json()
+    response = client.get(f"{URL}&after={cursor}", headers=headers)
+    assert response.status_code == 200, response.content
+    remainder = response.json()
     assert [row["projectId"] for row in remainder["projects"]] == [str(p.pk) for p in projects[25:]]
     assert remainder["next"] is None
     go_read.assert_not_called()
