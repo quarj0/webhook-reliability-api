@@ -1,0 +1,103 @@
+name: Ops private worker final-permit rehearsal
+on:
+  push:
+    branches:
+      - release/ops-dashboard-after-r2
+    paths:
+      - 'dataplane/**'
+      - 'deploy/go-production/**'
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - '.github/workflows/ops-final-permit-rehearsal.yml'
+  pull_request:
+    paths:
+      - 'dataplane/ops_private_worker_rehearsal_test.go'
+      - 'dataplane/ops_workspace_hold_upgrade_rehearsal.py'
+      - '.github/workflows/ops-final-permit-rehearsal.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  final-permit:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      fixture:
+        image: postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_DB: hookstride_ops_upgrade_fixture
+          POSTGRES_USER: ops_fixture
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U ops_fixture -d hookstride_ops_upgrade_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Require disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Install fixture dependencies
+        run: uv sync --frozen --all-groups
+      - name: Prove the commissioned worker hold and restore with final permits
+        shell: bash
+        env:
+          PG_CONTAINER: ${{ job.services.fixture.id }}
+        run: |
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
+          test_url=postgresql://ops_fixture@127.0.0.1:55432/hookstride_ops_upgrade_fixture
+          uv run --no-sync python dataplane/ops_workspace_hold_upgrade_rehearsal.py \
+            "$test_url?sslmode=disable&gssencmode=disable" --prepare-only
+          umask 077
+          fixture_tls="$(mktemp -d)"
+          trap 'rm -f -- "$fixture_tls/server.key" "$fixture_tls/server.crt"; rmdir -- "$fixture_tls"' EXIT
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+            -keyout "$fixture_tls/server.key" -out "$fixture_tls/server.crt"
+          docker cp "$fixture_tls/server.key" "$PG_CONTAINER:/tmp/ops-fixture.key"
+          docker cp "$fixture_tls/server.crt" "$PG_CONTAINER:/tmp/ops-fixture.crt"
+          docker exec "$PG_CONTAINER" chown postgres:postgres /tmp/ops-fixture.key /tmp/ops-fixture.crt
+          docker exec "$PG_CONTAINER" chmod 600 /tmp/ops-fixture.key
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 \
+            -U ops_fixture -d hookstride_ops_upgrade_fixture <<'SQL'
+          ALTER SYSTEM SET ssl_cert_file = '/tmp/ops-fixture.crt';
+          ALTER SYSTEM SET ssl_key_file = '/tmp/ops-fixture.key';
+          ALTER SYSTEM SET ssl = on;
+          SELECT pg_reload_conf();
+          SQL
+          export HOOKSTRIDE_OPS_PRIVATE_WORKER_FIXTURE_DSN="$test_url?sslmode=verify-full&sslrootcert=$fixture_tls/server.crt"
+          uv run --no-sync python - <<'PY'
+          import os
+          import time
+
+          import psycopg
+
+          dsn = os.environ["HOOKSTRIDE_OPS_PRIVATE_WORKER_FIXTURE_DSN"]
+          for _ in range(30):
+              try:
+                  with psycopg.connect(dsn, connect_timeout=2) as conn:
+                      if conn.pgconn.ssl_in_use:
+                          break
+              except psycopg.OperationalError:
+                  time.sleep(1)
+          else:
+              raise SystemExit("Disposable fixture failed verify-full TLS preflight")
+          PY
+          cd dataplane
+          # Require a positive test result; a missing test or an accidental skip is a failure.
+          go test -count=1 -run '^TestOpsPrivateCommissionedWorkerFinalPermitRehearsal$' -v . |
+            tee "$RUNNER_TEMP/ops-final-permit.log"
+          grep -q '^--- PASS: TestOpsPrivateCommissionedWorkerFinalPermitRehearsal ' \
+            "$RUNNER_TEMP/ops-final-permit.log"

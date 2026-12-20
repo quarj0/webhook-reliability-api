@@ -157,6 +157,8 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
             observed = reconcile_commissioned_usage(target, **args)
             self.assertEqual(observed.observed_consumed, 3)
             self.assertIsNone(observed.consumed)
+            self.assertIsNone(observed.target_observed_units)
+            self.assertIsNone(observed.target_units_observed_at)
             self.subscription.refresh_from_db()
             self.assertEqual(self.subscription.metadata["flex_credits"], 10)
             self.assertEqual(UsageMonthly.objects.get(project=self.project).go_events_ingested, 2)
@@ -195,6 +197,22 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
             target.cursor.assert_not_called()
             self.subscription.refresh_from_db()
             self.assertEqual(self.subscription.metadata["flex_credits"], 7)
+
+    def test_commissioned_usage_preserves_existing_verified_capacity(self):
+        grant, args, target, cursor = self._commissioned_usage_fixture()
+        evidence_at = timezone.now() - timedelta(minutes=1)
+        grant.target_observed_units = 4
+        grant.target_units_observed_at = evidence_at
+        grant.save(update_fields=["target_observed_units", "target_units_observed_at"])
+        received_at = timezone.now()
+        usage = {str(self.project.pk): 2}
+        cursor.fetchone.side_effect = [(2, usage, received_at, None), None]
+        with patch.object(go_escrow, "_target_identity", return_value=grant.target_id):
+            observed = reconcile_commissioned_usage(target, **args)
+        self.assertEqual(observed.observed_consumed, 2)
+        self.assertEqual(observed.usage_observed_at, received_at)
+        self.assertEqual(observed.target_observed_units, 4)
+        self.assertEqual(observed.target_units_observed_at, evidence_at)
 
     def test_commissioned_usage_rejects_source_reservation_race(self):
         grant, args, target, cursor = self._commissioned_usage_fixture()
@@ -378,6 +396,7 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
         self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["remaining"], 0)
         go_escrow._publish_open_usage(
             self.owner.pk, grant.pk, 2, {str(self.project.pk): 2}, timezone.now(),
+            target_units=grant.units,
         )
         self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["used"], 5)
         self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["remaining"], 0)
@@ -404,6 +423,7 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
             consume_event_quota(self.project)
         go_escrow._publish_open_usage(
             self.owner.pk, grant.pk, 2, {str(self.project.pk): 2}, timezone.now(),
+            target_units=grant.units,
         )
         self.assertEqual(usage_snapshot(self.project)["events_remaining"], 0)
         go_escrow._settle(self.owner.pk, grant.pk, 2, {str(self.project.pk): 2})
@@ -485,6 +505,8 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                 ([self.project.pk, self.sibling.pk],),
             )
         self.charge_go(self.project, 2)
+        initial = reconcile_open_usage(self.target, **args)
+        self.assertEqual(initial.target_observed_units, 10)
         self.subscription.metadata = {"flex_credits": 15}
         self.subscription.save(update_fields=["metadata"])
         with (
@@ -494,6 +516,11 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
             extend_flex_allowance(self.target, **args)
         grant.refresh_from_db()
         self.assertEqual(grant.units, 15)
+        with self.assertRaisesMessage(GoEscrowConflict, "different grant"):
+            reconcile_open_usage(self.target, **args)
+        grant.refresh_from_db()
+        self.assertEqual(grant.target_observed_units, 10)
+        self.assertEqual(grant.target_units_observed_at, initial.target_units_observed_at)
         with self.target.transaction():
             self.assertEqual(self.target.execute(
                 """SELECT allocated, consumed FROM hookstride_data.workspace_intake_grants
@@ -501,6 +528,15 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
             ).fetchone(), (10, 2))
         for _ in range(2):
             self.assertEqual(extend_flex_allowance(self.target, **args).units, 15)
+        applied = reconcile_open_usage(self.target, **args)
+        self.assertEqual(applied.target_observed_units, 15)
+        self.assertGreater(applied.target_units_observed_at, initial.target_units_observed_at)
+        with self.assertRaisesMessage(GoEscrowConflict, "capacity moved backwards"):
+            go_escrow._publish_open_usage(
+                self.owner.pk, grant.pk, 2, initial.project_usage,
+                timezone.now() + timedelta(seconds=1),
+                target_units=10,
+            )
         self.charge_go(self.sibling, 13)
         with self.assertRaises(DatabaseError) as exhausted:
             self.charge_go(self.project, 1)
@@ -513,7 +549,10 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
             self.assertRaises(RuntimeError),
         ):
             extend_flex_allowance(self.target, **args)
-        self.assertEqual(seal_and_reconcile(self.target, **args).consumed, 15)
+        final = seal_and_reconcile(self.target, **args)
+        self.assertEqual(final.consumed, 15)
+        self.assertEqual(final.target_observed_units, 15)
+        self.assertEqual(final.target_units_observed_at, applied.target_units_observed_at)
         self.subscription.refresh_from_db()
         self.assertEqual(self.subscription.metadata["flex_credits"], 5)
         with self.assertRaises(GoEscrowConflict):
@@ -1110,6 +1149,8 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
         self.charge_go(self.project, 2)
         first = reconcile_open_usage(self.target, **args)
         self.assertEqual(first.observed_consumed, 2)
+        self.assertEqual(first.target_observed_units, grant.units)
+        self.assertEqual(first.target_units_observed_at, first.usage_observed_at)
         self.charge_go(self.sibling, 4)
         self.sibling.is_active = False
         self.sibling.save(update_fields=["is_active"])
@@ -1121,8 +1162,10 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
         self.assertIn("6 reconciled events", output.getvalue())
         stale = go_escrow._publish_open_usage(
             self.owner.pk, grant.pk, 2, first.project_usage, first.usage_observed_at,
+            target_units=grant.units,
         )
         self.assertEqual(stale.observed_consumed, 6)
+        self.assertGreater(stale.target_units_observed_at, first.target_units_observed_at)
         self.assertIsNone(stale.consumed)
         self.assertEqual(UsageMonthly.objects.get(project=self.sibling).go_events_ingested, 4)
 
@@ -1150,6 +1193,7 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
         settled = seal_and_reconcile(self.target, **args)
         self.assertEqual(settled.consumed, 6)
         self.assertIsNone(settled.observed_consumed)
+        self.assertEqual(settled.target_units_observed_at, stale.target_units_observed_at)
         self.assertEqual(reconcile_open_usage(self.target, **args).consumed, 6)
         self.assertEqual(seal_and_reconcile(self.target, **args).consumed, 6)
         self.assertEqual(usage_snapshot(self.project)["flex_credits_remaining"], 1)
@@ -1175,6 +1219,7 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
         grant.refresh_from_db()
         self.assertIsNone(grant.observed_consumed)
         self.assertIsNone(grant.usage_observed_at)
+        self.assertIsNone(grant.target_observed_units)
 
     def test_mismatched_target_workspace_and_epoch_fail_closed(self):
         grant = self.reserve()

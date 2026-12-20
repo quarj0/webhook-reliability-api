@@ -682,11 +682,15 @@ def reconcile_open_usage(target, *, workspace_id, allocation_id):
         if row is None or row[4] is not None:
             raise GoEscrowConflict("The target grant must exist and be unsealed to observe usage.")
         _validate_grant_identity(allocation, row[:4])
+        target_units = row[2]
         consumed, observed_at = row[5:]
         usage = _target_usage(cursor, allocation.workspace_id, allocation.month)
     if not _usage_matches_grant(allocation, consumed, usage):
         raise GoEscrowConflict("Target consumption does not match project counters.")
-    return _publish_open_usage(allocation.workspace_id, allocation_id, consumed, usage, observed_at)
+    return _publish_open_usage(
+        allocation.workspace_id, allocation_id, consumed, usage, observed_at,
+        target_units=target_units,
+    )
 
 
 def _commissioned_reservation_identity(allocation):
@@ -769,7 +773,8 @@ def reconcile_commissioned_usage(
 
 @transaction.atomic(durable=True)
 def _publish_open_usage(
-    workspace_id, allocation_id, consumed, usage, observed_at, *, commissioned_binding=None,
+    workspace_id, allocation_id, consumed, usage, observed_at, *,
+    commissioned_binding=None, target_units=None,
 ):
     lock_workspace(workspace_id)
     allocation = _read_allocation(workspace_id, allocation_id)
@@ -777,20 +782,48 @@ def _publish_open_usage(
         _require_commissioned_snapshot_binding(allocation, commissioned_binding)
     if allocation.consumed is not None:
         return allocation
+    # The restricted production snapshot verifies usage and source binding,
+    # but does not return the target capacity. Do not turn a reservation
+    # into an installed-capacity receipt or erase older verified evidence.
+    if target_units is None and commissioned_binding is None:
+        raise GoEscrowConflict("Expected commissioned binding or verified target capacity.")
+    if (
+        not 0 <= consumed <= allocation.units
+        or (target_units is not None and not 0 < target_units <= allocation.units)
+        or (target_units is not None and consumed > target_units)
+        or not _usage_matches_grant(allocation, consumed, usage)
+    ):
+        raise GoEscrowConflict("Target capacity evidence exceeds the current reservation.")
     prior_usage = allocation.project_usage or {}
-    if any(usage.get(project_id, 0) < count for project_id, count in prior_usage.items()):
+    prior_units = allocation.target_observed_units
+    prior_at = allocation.usage_observed_at
+    if prior_at is not None and observed_at < prior_at:
         if (
-            observed_at < allocation.usage_observed_at
-            and consumed < allocation.observed_consumed
+            (target_units is None or prior_units is None or target_units <= prior_units)
             and all(count <= prior_usage.get(project_id, 0) for project_id, count in usage.items())
         ):
             return allocation
+        raise GoEscrowConflict("A stale target observation disagrees with newer usage evidence.")
+    if prior_at == observed_at and (
+        usage != prior_usage or (
+            target_units is not None and prior_units is not None and target_units != prior_units
+        )
+    ):
+        raise GoEscrowConflict("A target observation changed at the same timestamp.")
+    if target_units is not None and prior_units is not None and target_units < prior_units:
+        raise GoEscrowConflict("Target capacity moved backwards.")
+    if any(usage.get(project_id, 0) < count for project_id, count in prior_usage.items()):
         raise GoEscrowConflict("Target project consumption moved backwards.")
     _record_project_usage(allocation, usage)
     allocation.observed_consumed = consumed
-    allocation.usage_observed_at = max(observed_at, allocation.usage_observed_at or observed_at)
+    allocation.usage_observed_at = observed_at
     allocation.project_usage = usage
-    allocation.save(update_fields=["observed_consumed", "usage_observed_at", "project_usage"])
+    update_fields = ["observed_consumed", "usage_observed_at", "project_usage"]
+    if target_units is not None:
+        allocation.target_observed_units = target_units
+        allocation.target_units_observed_at = observed_at
+        update_fields.extend(["target_observed_units", "target_units_observed_at"])
+    allocation.save(update_fields=update_fields)
     return allocation
 
 

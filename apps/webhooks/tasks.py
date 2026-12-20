@@ -28,6 +28,7 @@ from .delivery_failure import (
     DeliveryDeadlineExceeded,
     delivery_deadline,
 )
+from .delivery_holds import without_runtime_holds
 from .delivery_network import ProxyConnectionUnavailable, stream_delivery
 from .delivery_recovery import log_recovery, recover_delivery_queue
 from .delivery_state import acknowledged_attempt
@@ -205,7 +206,7 @@ def _deliver_event(event_id: str) -> None:
     # for a project or block its API quota transactions.
     with transaction.atomic():
         event = (
-            Event.objects.select_for_update(of=("self",))
+            without_runtime_holds(Event.objects).select_for_update(of=("self",))
             .select_related("endpoint__project__account")
             .filter(pk=event_id)
             .first()
