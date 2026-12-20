@@ -36,17 +36,24 @@ SCOPE_LABELS = {
     "usage:read": ("View project and quota usage", "Project & quota"),
 }
 
+# Runtime validation for fenced rollout fixtures. Not public catalog entries
+# and not available for issuance. Unsupported operations stay absent.
+STAGED_PROJECT_SCOPES = frozenset({"secrets:rotate", "transforms:write", "events:bulk-replay"})
+
+
 # No wildcard, write-to-read implication, implicit HEAD mutation or generic
-# path-prefix match. Sensitive secret rotation and registration-key issuance
-# require a separately reviewed permission design; they are not mapped.
+# path-prefix match. Registration-key issuance remains legacy-only.
+# Staged sensitive methods require their own exact operation grant.
 DJANGO_ROUTE_SCOPES = {
     "project-detail": {"GET": "usage:read"},
     "usage": {"GET": "usage:read"},
     "endpoint-list-create": {"GET": "destinations:read", "POST": "destinations:write"},
     "endpoint-detail": {"GET": "destinations:read", "PATCH": "destinations:write"},
     "destination-delivery-contract": {
-        "GET": "destinations:read", "PUT": "destinations:write", "PATCH": "destinations:write",
+        "GET": "destinations:read", "PUT": "transforms:write", "PATCH": "transforms:write",
     },
+    "endpoint-rotate-secret": {"POST": "secrets:rotate"},
+    "ingress-source-rotate": {"POST": "secrets:rotate"},
     "event-list-create": {"GET": "events:read", "POST": "events:write"},
     "event-fanout": {"POST": "events:write"},
     "event-detail": {"GET": "events:read"},
@@ -73,7 +80,11 @@ def valid_explicit_scopes(scopes):
     return (
         isinstance(scopes, list)
         and bool(scopes)
-        and all(isinstance(scope, str) and scope in SCOPE_DESCRIPTIONS for scope in scopes)
+        and all(
+            isinstance(scope, str)
+            and (scope in SCOPE_DESCRIPTIONS or scope in STAGED_PROJECT_SCOPES)
+            for scope in scopes
+        )
         and len(scopes) == len(set(scopes))
     )
 
