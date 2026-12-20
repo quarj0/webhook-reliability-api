@@ -229,9 +229,9 @@ jobs:
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
             -d hookstride_production_fixture < scripts/ci/rehearse-production-publisher.sql
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
-            -d hookstride_production_fixture < scripts/ci/rehearse-production-configuration.sql
-          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
             -d hookstride_production_fixture < scripts/ci/rehearse-production-api-history.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
+            -d hookstride_production_fixture < scripts/ci/rehearse-production-configuration.sql
 
   rehearse-exact-go-images:
     if: github.repository == 'quarj0/webhook-reliability-api'
@@ -245,3 +245,4 @@ jobs:
         run: |
           bash -n scripts/ci/production-go-images.sh
           bash scripts/ci/production-go-images.sh rehearse
+
