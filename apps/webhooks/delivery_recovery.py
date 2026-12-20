@@ -13,6 +13,7 @@ from django.utils import timezone
 from kombu.exceptions import OperationalError as BrokerError
 from redis.exceptions import RedisError
 
+from .delivery_holds import without_runtime_holds
 from .delivery_state import due_pending, interrupted
 from .models import Event
 
@@ -47,7 +48,7 @@ def recover_delivery_queue(*, project_id=None, limit=None):
     now = timezone.now()
     cutoff = now + PUBLISH_COOLDOWN
     limit = limit or settings.WEBHOOK_RECONCILE_BATCH_SIZE
-    base = Event.objects.all()
+    base = without_runtime_holds(Event.objects)
     if project_id is not None:
         base = base.filter(endpoint__project_id=project_id)
 

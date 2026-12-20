@@ -186,7 +186,8 @@ class GuestSupportThreadView(GuestSupportView):
                 ticket=ticket, author=None, guest_author=True, is_customer=True, is_public=True,
                 content=safe_text(form.validated_data["message"]),
             )
-            ticket.save(update_fields=["updated_at"])
+            ticket.waiting_on_customer = False
+            ticket.save(update_fields=["updated_at", "waiting_on_customer"])
             if settings.SUPPORT_NOTIFICATION_EMAIL:
                 new_notification(
                     ticket, "escalation", settings.SUPPORT_NOTIFICATION_EMAIL,

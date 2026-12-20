@@ -61,10 +61,23 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	if fleet && (epoch == "" || os.Getenv("HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER") != "1") {
 		log.Fatal("fleet delivery requires pinned authority and isolated worker networking")
 	}
+	limitDestination := os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1"
+	adaptiveDestination := os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1"
+	opsHoldRequired, err := deliveryOpsHoldRequired(os.Getenv("HOOKSTRIDE_GO_REQUIRE_OPS_HOLD_WORKER"),
+		epoch != "", limitDestination || adaptiveDestination)
+	if err != nil {
+		log.Fatal(err)
+	}
 	pool := openPoolWithEpoch(startup, dsn, int32(parallelism), epoch)
 	defer pool.Close()
 	if !(postgresStore{pool}).projectWorkerReady(startup, projects, allowIdle || fleet) {
 		log.Fatal("delivery schema or synced project is unavailable")
+	}
+
+	if opsHoldRequired {
+		if err := (postgresStore{pool}).requireOpsHoldWorkerSchema(startup); err != nil {
+			log.Fatal(err)
+		}
 	}
 
 	if !fleet && len(projects) == 0 {
@@ -80,7 +93,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	}
 
 	extendedRecovery:=os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
-	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
+	if extendedRecovery && (!circuitBreakerEnabled() || !adaptiveDestination) {
 		log.Fatal("extended recovery requires circuit breaking and adaptive destination concurrency")
 	}
 	client := deliveryReceiverClient(proxy, parallelism)
@@ -90,8 +103,9 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		client: client, notify: deliveryNotificationsEnabled(),
 		circuit: circuitBreakerEnabled(),
 		commissioned: epoch != "",
-		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
-		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
+		limitDestination: limitDestination,
+		adaptiveDestination: adaptiveDestination,
+		opsDestinationFence: opsHoldRequired,
 		extendedRecovery: extendedRecovery,
 		terminalNotices: true,
 		observeHTTP: configuredDeliveryHTTPObserver(),
