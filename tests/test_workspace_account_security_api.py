@@ -49,6 +49,9 @@ class WorkspaceAccountSecurityTests(TestCase):
             {
                 "enabled": True,
                 "email": self.user.email,
+                "can_enable": False,
+                "can_disable": False,
+                "can_rotate": False,
             },
         )
         self.assertNotIn("recovery_codes", response.json())
@@ -272,3 +275,37 @@ class WorkspaceAccountSecurityTests(TestCase):
         for query in ({"page": 0}, {"page": -1}, {"page_size": 101}, {"page": "bad"}):
             invalid = self.client.get(path, query, **self.auth(self.verified_raw))
             self.assertEqual(invalid.status_code, 400, invalid.content)
+
+
+    @patch("apps.security.account_security_api.authenticator_optional")
+    @patch("apps.security.account_security_api.has_mfa")
+    @patch("apps.controlplane.authentication.UserMFA.objects.filter")
+    def test_dashboard_status_matches_authenticated_mfa_actions(self, auth_mfa, has_mfa, optional):
+        path = "/control/v2/security/authenticator/"
+        for enabled, verified, permitted, expected in (
+            (False, False, True, (True, False, False)),
+            (True, False, True, (False, False, False)),
+            (True, True, False, (False, False, True)),
+            (True, True, True, (False, True, True)),
+        ):
+            has_mfa.return_value = enabled
+            optional.return_value = permitted
+            auth_mfa.return_value.exists.return_value = enabled
+            _, raw = _issue_control_token(
+                self.user, name="Dashboard session", mfa_verified=verified,
+            )
+            response = self.client.get(path, **self.auth(raw))
+            if response.status_code == 401:
+                # Mandatory authenticator policy can reject a session entirely;
+                # an unauthorized request must never provide capability flags.
+                self.assertFalse(verified)
+                self.assertNotIn("can_enable", response.json())
+                continue
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Cache-Control"], "no-store")
+            payload = response.json()
+            self.assertEqual(
+                tuple(payload[key] for key in ("can_enable", "can_disable", "can_rotate")),
+                expected,
+            )
+            self.assertNotIn("recovery_codes", payload)
