@@ -96,6 +96,59 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
         cursor = target.cursor.return_value.__enter__.return_value
         return grant, args, target, cursor
 
+    def test_commissioned_flex_extension_reserves_once_and_requires_full_fence(self):
+        grant, args, _, _ = self._commissioned_usage_fixture()
+        self.subscription.metadata = {"flex_credits": 15}
+        self.subscription.save(update_fields=["metadata"])
+        for _ in range(2):
+            result = go_escrow.reserve_commissioned_flex_extension(**args)
+            self.assertEqual(result.units, 15)
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 15)
+        with self.assertRaises(AdmissionFreezeConflict):
+            go_escrow.reserve_commissioned_flex_extension(**{
+                **args, "handoff_epoch": uuid4(),
+            })
+        Project.objects.filter(pk=self.sibling.pk).update(is_active=False)
+        self.subscription.metadata = {"flex_credits": 20}
+        self.subscription.save(update_fields=["metadata"])
+        with self.assertRaises(GoEscrowConflict):
+            go_escrow.reserve_commissioned_flex_extension(**args)
+        grant.refresh_from_db()
+        self.assertEqual(grant.units, 15)
+
+    def test_commissioned_renewal_requires_settled_prior_fenced_scope(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires real PostgreSQL source admission guards")
+        now = timezone.now().astimezone(UTC)
+        month = now.date().replace(day=1)
+        prior_month = (month - timedelta(days=1)).replace(day=1)
+        pin = uuid4()
+        previous = WorkspaceGoAllocation.objects.create(
+            workspace=self.owner, subscription=self.subscription, source="flex",
+            target_id=pin, epoch=1, month=prior_month, units=7,
+            expires_at=datetime.combine(month, datetime.min.time(), UTC),
+            project_ids=[str(self.project.pk), str(self.sibling.pk)],
+        )
+        freeze_workspace_admission(
+            workspace_id=self.owner.pk, project_ids=previous.project_ids, epoch=previous.pk,
+        )
+        args = {
+            "workspace_id": self.owner.pk, "target_id": pin,
+            "commissioned_binding": (previous.pk, previous.pk),
+        }
+        with self.assertRaisesRegex(GoEscrowConflict, "settled prior"):
+            reserve_remaining_paid(**args)
+        previous.consumed = 0
+        previous.save(update_fields=["consumed"])
+        with self.assertRaises(AdmissionFreezeConflict):
+            reserve_remaining_paid(**{**args, "commissioned_binding": (previous.pk, uuid4())})
+        renewed = reserve_remaining_paid(**args)
+        self.assertEqual(renewed.epoch, 2)
+        self.assertEqual(renewed.units, 10)
+        self.assertEqual(renewed.month, month)
+        self.assertEqual(reserve_remaining_paid(**args).pk, renewed.pk)
+
     def test_commissioned_usage_observes_then_settles_exactly_once(self):
         grant, args, target, cursor = self._commissioned_usage_fixture()
         usage = {str(self.project.pk): 2, str(self.sibling.pk): 1}

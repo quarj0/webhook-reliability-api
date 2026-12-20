@@ -19,8 +19,11 @@ KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
 @pytest.fixture
 def preflight(monkeypatch):
+    monkeypatch.delenv("HOOKSTRIDE_WORKER_ISOLATION", raising=False)
+    monkeypatch.delenv("HOOKSTRIDE_GO_PUBLISHER_DATABASE_PASSWORD", raising=False)
     for key, value in {
         "HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL": "postgresql://fixture@localhost/fixture",
+        "HOOKSTRIDE_GO_PUBLISHER_DATABASE_URL": "postgresql://publisher@localhost/fixture",
         "HOOKSTRIDE_GO_FLEET_WORKER_LOGIN": "worker",
         "HOOKSTRIDE_GO_FLEET_LEGACY_LOGIN": "legacy",
         "HOOKSTRIDE_GO_FLEET_PUBLISHER_LOGIN": "publisher",
@@ -143,15 +146,70 @@ def test_refresh_only_rejects_partial_ownership():
     publish.assert_not_called()
 
 
-def test_production_refresh_propagates_refresh_only_after_binding(preflight):
-    _, _, commission, account, _ = preflight
+def test_production_refresh_uses_restricted_binding_instead_of_commissioning(preflight):
+    _, guards, commission, account, _ = preflight
     accounts = account.objects.filter.return_value.order_by.return_value
     accounts.values_list.return_value.distinct.return_value.iterator.return_value = [TARGET]
-    commission.return_value = "refreshed"
-    with patch(f"{MODULE}._require_production_refresh") as binding:
+    with (
+        patch(f"{MODULE}._require_production_refresh") as binding,
+        patch(f"{MODULE}.refresh_commissioned_workspace", return_value="refreshed") as refresh,
+    ):
         Command().handle(production_refresh=True, expected_target_id=TARGET)
     binding.assert_called_once()
-    assert commission.call_args.kwargs["refresh_only"] is True
+    assert refresh.call_args.kwargs["workspace_id"] == TARGET
+    assert refresh.call_args.kwargs["expected_target_id"] == TARGET
+    commission.assert_not_called()
+    guards.assert_not_called()
+
+
+def test_production_refresh_has_no_schema_owner_dsn_fallback(preflight, monkeypatch):
+    identity, guards, commission, account, _ = preflight
+    monkeypatch.delenv("HOOKSTRIDE_GO_PUBLISHER_DATABASE_URL")
+    with pytest.raises(CommandError, match="Configure the pinned target"):
+        Command().handle(production_refresh=True, expected_target_id=TARGET)
+    identity.assert_not_called()
+    guards.assert_not_called()
+    account.objects.filter.assert_not_called()
+    commission.assert_not_called()
+
+
+def test_production_refresh_uses_existing_isolated_gateway(preflight, monkeypatch):
+    from apps.controlplane.management.commands import commission_go_fleet
+
+    monkeypatch.setenv("HOOKSTRIDE_WORKER_ISOLATION", "production")
+    monkeypatch.setenv("POSTGRES_CONNECT_HOSTADDR", "10.240.242.4")
+    monkeypatch.setenv("POSTGRES_CONNECT_PORT", "5432")
+    with patch(f"{MODULE}._require_production_refresh"):
+        Command().handle(production_refresh=True, expected_target_id=TARGET)
+    commission_go_fleet.psycopg.connect.assert_called_once_with(
+        "postgresql://publisher@localhost/fixture", autocommit=True, connect_timeout=5,
+        hostaddr="10.240.242.4", port=5432,
+    )
+
+
+def test_production_refresh_refuses_missing_isolated_gateway(preflight, monkeypatch):
+    identity, _, commission, account, _ = preflight
+    monkeypatch.setenv("HOOKSTRIDE_WORKER_ISOLATION", "production")
+    monkeypatch.setenv("POSTGRES_CONNECT_HOSTADDR", "127.0.0.1")
+    monkeypatch.setenv("POSTGRES_CONNECT_PORT", "5432")
+    with pytest.raises(CommandError, match="isolated database gateway"):
+        Command().handle(production_refresh=True, expected_target_id=TARGET)
+    identity.assert_not_called()
+    commission.assert_not_called()
+    account.objects.filter.assert_not_called()
+
+
+def test_production_refresh_refuses_unverified_role(preflight):
+    _, guards, commission, account, cursor = preflight
+    cursor.fetchone.return_value = (False,)
+    with (
+        patch(f"{MODULE}._require_production_refresh"),
+        pytest.raises(CommandError, match="Restricted production publisher proof failed"),
+    ):
+        Command().handle(production_refresh=True, expected_target_id=TARGET)
+    account.objects.filter.assert_not_called()
+    commission.assert_not_called()
+    guards.assert_not_called()
 
 
 def test_production_refresh_refuses_before_workspace_scan(preflight):
@@ -174,6 +232,7 @@ def test_production_refresh_checks_both_tls_sessions_and_database_pin():
         conn.info.get_parameters.return_value = {"sslmode": "verify-full"}
         conn.info.host = "fixture-db"
         conn.info.dbname = "fixture"
+        conn.info.port = 5432
     with patch(f"{MODULE}.connection") as django:
         django.vendor = "postgresql"
         django.connection = source
@@ -189,6 +248,10 @@ def test_production_refresh_checks_both_tls_sessions_and_database_pin():
         with pytest.raises(GoEscrowConflict, match="binding"):
             _require_production_refresh(target, TARGET, PRODUCTION_ROLES)
         source.info.dbname = "fixture"
+        source.info.host = "other-db"
+        with pytest.raises(GoEscrowConflict, match="binding"):
+            _require_production_refresh(target, TARGET, PRODUCTION_ROLES)
+        source.info.host = "fixture-db"
         cursor.fetchone.side_effect = [(UUID("22222222-2222-2222-2222-222222222222"),)]
         with pytest.raises(GoEscrowConflict, match="identity"):
             _require_production_refresh(target, TARGET, PRODUCTION_ROLES)

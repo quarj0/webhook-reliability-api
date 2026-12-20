@@ -19,10 +19,14 @@ on:
       - dataplane/**
       - apps/controlplane/management/commands/production_expand_schema.py
       - apps/controlplane/go_production_config.py
+      - apps/controlplane/go_production_refresh.py
+      - apps/controlplane/management/commands/commission_go_fleet.py
       - apps/billing/go_escrow.py
       - tests/test_go_workspace_escrow.py
       - tests/test_production_schema_expansion.py
       - tests/test_production_publisher_staging.py
+      - tests/test_production_publisher_refresh.py
+      - tests/test_go_fleet_commission_preflight.py
       - .github/workflows/ci.yml
       - .github/workflows/production-go-private-compose.yml
 permissions:
@@ -156,8 +160,9 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
           uv run --frozen pytest -q tests/test_production_schema_expansion.py
-          uv run --frozen pytest -q tests/test_go_workspace_escrow.py -k commissioned_usage
-          uv run --frozen pytest -q tests/test_production_publisher_staging.py
+          uv run --frozen pytest -q tests/test_go_workspace_escrow.py -k commissioned
+          uv run --frozen pytest -q tests/test_production_publisher_staging.py \
+            tests/test_production_publisher_refresh.py tests/test_go_fleet_commission_preflight.py
           fixture=apps/controlplane/migrations/9999_rollout_expansion_fixture.py
           test ! -e "$fixture"
           trap 'rm -f "$fixture"' EXIT

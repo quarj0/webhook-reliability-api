@@ -226,8 +226,9 @@ The existing fleet reconciler also accepts `--production-refresh`, a
 refresh-only operation that requires the named production roles, verified
 TLS sessions, the same PostgreSQL database name and the pinned Go authority
 UUID on both the Django and publisher connections. It cannot commission
-new workspaces or freeze Django intake. A recurring publisher and runtime
-host integration are still required; no new host timer is installed here.
+new workspaces or freeze Django intake. The recurring task now uses the
+restricted publisher rather than the initial commissioning connection;
+runtime host integration and live validation remain required.
 
 
 The existing Celery beat scheduler now queues the guarded production refresh
@@ -235,9 +236,9 @@ every minute when the commissioned production worker role is configured.
 Expired queued tasks are discarded and a database session advisory lock
 prevents overlapping refresh sweeps, including across rollout generations.
 The task never runs the initial commissioning path. No new host timer or
-feature-enable flag is introduced. The worker must have the already-reviewed
-publisher configuration and target pin; live refresh cadence and credential
-binding remain commissioning acceptance gates.
+feature-enable flag is introduced. The worker must have the dedicated restricted publisher database
+connection and target pin; live refresh cadence and credential binding
+remain commissioning acceptance gates.
 
 ### Generation-specific Django connectivity and retirement
 
@@ -403,7 +404,7 @@ the source-table owner. Expired mailbox rows must be cleaned by the reviewed
 source/publisher orchestration. The restricted Python publication adapter
 requires committed source staging and the matching database pin, then calls
 only the bounded SQL operation in its own READ COMMITTED transaction. No
-recurring task is enabled by this step.
+recurring task is enabled by staging alone.
 
 ### Restricted recurring publisher preflight
 
@@ -423,3 +424,29 @@ Expired Flex snapshots can settle the actual smaller published grant
 after a source-side capacity extension was committed but not published.
 Open observations still require exact capacity; expiry, membership, usage
 totals and source reservation identity remain mandatory.
+
+
+The existing Celery refresh command now takes
+`HOOKSTRIDE_GO_PUBLISHER_DATABASE_URL` (optionally
+`HOOKSTRIDE_GO_PUBLISHER_DATABASE_PASSWORD`) for the actual
+`hookstride_prod_go_publisher` login. This is a credential, not a feature
+flag. It never falls back to the schema-owner/pilot
+`HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL`. The source transaction uses
+the authenticated Django source-table owner; both connections must use
+verified TLS, the same database name and hostname/port, and the exact
+same pinned Go database identity. On the isolated production Celery worker,
+the publisher uses the existing private PostgreSQL TCP gateway
+(`10.240.242.4:5432`), preserving the TLS hostname. No public uplink or
+second scheduler is introduced.
+
+Each sweep obtains the verified workspace binding, skips only fully
+uncommissioned workspaces, reserves monotone Flex extensions in Django,
+then stages/publishes the encrypted snapshot before observing Go usage.
+At month rollover it settles the expired grant before creating a fresh
+source reservation, revalidating the prior frozen project scope inside
+the source transaction. Repeated attempts can reuse the durable current
+reservation after a failed publication. An expired grant in the same
+metering month remains blocked for explicit reconciliation under the
+existing single-grant-per-month ledger; this work does not reset usage
+or silently introduce a new billing policy. Live refund fencing and
+plan-period transitions require separate verification.
