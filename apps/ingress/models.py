@@ -532,3 +532,27 @@ class TestingCommissioningOutbox(models.Model):
         TestingCommissioningIntent, primary_key=True, on_delete=models.CASCADE
     )
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class TestingSimulationReceipt(models.Model):
+    """Synthetic local history, never read by the Production delivery runtime."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    binding = models.ForeignKey(TestingCommissioningBinding, on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    submitted_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("binding", "request_id"), name="testing_sim_binding_request_uniq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expires_at__gt=models.F("submitted_at")),
+                name="testing_sim_expiry_after_submit",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("binding", "expires_at", "id"), name="testing_sim_visible_idx"),
+        ]
