@@ -38,7 +38,9 @@ SCOPE_LABELS = {
 
 # Runtime validation for fenced rollout fixtures. Not public catalog entries
 # and not available for issuance. Unsupported operations stay absent.
-STAGED_PROJECT_SCOPES = frozenset({"secrets:rotate", "transforms:write", "events:bulk-replay"})
+STAGED_PROJECT_SCOPES = frozenset({
+    "secrets:rotate", "transforms:write", "events:bulk-replay", "events:export",
+})
 
 
 # No wildcard, write-to-read implication, implicit HEAD mutation or generic
