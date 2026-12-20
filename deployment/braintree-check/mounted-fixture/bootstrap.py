@@ -28,7 +28,10 @@ def connect_fixture():
         (go.scheme, go.hostname, go.path, go.query, go.username)
         != ("postgresql", "postgres", "/hookstride_go_staging", "sslmode=disable", "hookstride_go")
         or (control.scheme, control.hostname, control.path, control.query, control.username)
-        != ("postgresql", "django-fixture", "/hookstride_braintree_fixture", "sslmode=verify-full&sslrootcert=/app/fixture-ca.crt&gssencmode=disable", "fixture")
+        != (
+            "postgresql", "django-fixture", "/hookstride_braintree_fixture",
+            "sslmode=verify-full&sslrootcert=/app/fixture-ca.crt&gssencmode=disable", "fixture",
+        )
         or go.port != 5432
         or control.port != 5432
         or go.fragment
@@ -46,10 +49,12 @@ def seed():
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
     django.setup()
     from django.core.management import call_command
+
     from apps.webhooks.models import Account, Endpoint, Project
 
     with connect_fixture() as connection:
-        assert connection.execute("SELECT count(*) FROM hookstride_data.projects").fetchone() == (0,)
+        result = connection.execute("SELECT count(*) FROM hookstride_data.projects").fetchone()
+        assert result == (0,)
         for name in GUARDS:
             connection.execute((Path("/fixture-sql") / name).read_text())
         for role in ROLES:
