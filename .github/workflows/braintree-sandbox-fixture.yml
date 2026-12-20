@@ -1,0 +1,69 @@
+name: Braintree sandbox SDK fixture
+on:
+  push:
+    branches: ['**']
+    paths:
+      - .github/workflows/braintree-sandbox-fixture.yml
+      - apps/ingress/braintree_sandbox_sdk.py
+      - dataplane/**
+      - pyproject.toml
+      - uv.lock
+permissions:
+  contents: read
+concurrency:
+  group: braintree-sandbox-sdk-fixture-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  offline-sdk-fixture:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Install only the locked offline SDK group
+        run: uv sync --frozen --python 3.14.6 --only-group braintree-sandbox
+      - name: Prove signed Check acceptance, duplicate receipt, and delivery
+        run: |
+          set -euo pipefail
+          pg=$(docker run -d --rm -e POSTGRES_PASSWORD=disposable-fixture-only \
+            -e POSTGRES_DB=hookstride_data_plane_test \
+            -p 127.0.0.1::5432 postgres:17-alpine)
+          trap 'docker rm -f "$pg" >/dev/null' EXIT
+          for try in {1..30}; do
+            if docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres -d hookstride_data_plane_test >/dev/null; then
+              break
+            fi
+            test "$try" -lt 30
+            sleep 1
+          done
+          endpoint=$(docker port "$pg" 5432/tcp)
+          [[ "$endpoint" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@${endpoint}/hookstride_data_plane_test?sslmode=disable"
+          export HOOKSTRIDE_BRAINTREE_OFFLINE_FIXTURE_SCRIPT="$GITHUB_WORKSPACE/dataplane/testdata/braintree_offline_sdk_fixture.py"
+          export PYTHONPATH="$GITHUB_WORKSPACE"
+          export PATH="$GITHUB_WORKSPACE/.venv/bin:$PATH"
+          python3 -c 'from importlib.metadata import version; assert version("braintree") == "4.48.0"'
+          cd dataplane
+          go test -json -count=1 -run '^TestBraintreeCaptureRehearsalWithPinnedSDK$' . > "$RUNNER_TEMP/braintree-offline.jsonl" || {
+            cat "$RUNNER_TEMP/braintree-offline.jsonl"
+            exit 1
+          }
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          events = [json.loads(line) for line in (Path(os.environ["RUNNER_TEMP"]) / "braintree-offline.jsonl").read_text().splitlines()]
+          name = "TestBraintreeCaptureRehearsalWithPinnedSDK"
+          actions = {event["Action"] for event in events if event.get("Test") == name}
+          assert {"run", "pass"} <= actions and not ({"skip", "fail"} & actions), "required offline Braintree fixture did not pass"
+          print("Offline signed Braintree Check fixture passed: one durable receipt and signed delivery")
+          PY
