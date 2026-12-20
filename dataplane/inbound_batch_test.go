@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -98,4 +99,86 @@ func TestProviderBatchQuotaIsAtomicAndRetriesDoNotCharge(t *testing.T) {
 		t.Fatalf("same event key with a changed payload did not conflict: %v", err)
 	}
 	count(ctx, 2)
+}
+
+func goCardlessBatchFixture(n int) []byte {
+	var body strings.Builder
+	body.WriteString(`{"events":[`)
+	for i := range n {
+		if i > 0 {
+			body.WriteByte(',')
+		}
+		fmt.Fprintf(&body, `{"id":"EV%d","resource_type":"payments","action":"confirmed"}`, i)
+	}
+	body.WriteString("]}")
+	return []byte(body.String())
+}
+
+func TestGoCardlessDocumentedBatchSize(t *testing.T) {
+	source := inboundSource{Provider: "gocardless"}
+	for _, count := range []int{100, 101, 250} {
+		events, err := parseInboundBatch(source, goCardlessBatchFixture(count))
+		if err != nil || len(events) != count {
+			t.Fatalf("GoCardless %d-event batch: got %d events (%v)", count, len(events), err)
+		}
+	}
+	if _, err := parseInboundBatch(source, goCardlessBatchFixture(251)); err == nil {
+		t.Fatal("accepted 251 GoCardless events")
+	}
+	if inboundBatchLimit("hubspot") != 100 || inboundBatchLimit("okta") != 100 {
+		t.Fatal("GoCardless must not raise other providers' batch limits")
+	}
+}
+
+func TestFullGoCardlessBatchCommitsAtomically(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	tenant := seedTenant(t, ctx, pool, 249)
+	source := inboundSource{
+		ID: tenant.endpoints[1], Project: tenant.project, Provider: "gocardless",
+		Routes: []inboundRoute{{Pattern: "*", Destination: tenant.endpoints[0]}},
+	}
+	want := maxGoCardlessInboundBatch
+	messages, err := parseInboundBatch(source, goCardlessBatchFixture(want))
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := func(want int) {
+		t.Helper()
+		for _, q := range []string{
+			"SELECT count(*) FROM hookstride_data.events WHERE project_id=$1",
+			"SELECT count(*) FROM hookstride_data.inbound_receipts WHERE project_id=$1",
+			"SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project=$1",
+			"SELECT COALESCE(sum(accepted),0) FROM hookstride_data.monthly_usage WHERE project_id=$1",
+		} {
+			var got int
+			if err := pool.QueryRow(ctx, q, tenant.project).Scan(&got); err != nil || got != want {
+				t.Fatalf("batch durability counts: got %d, want %d, error %v (%s)", got, want, err, q)
+			}
+		}
+	}
+	if _, err := store.acceptInboundBatch(ctx, source, messages); err == nil {
+		t.Fatal("accepted the batch with one insufficient quota unit")
+	}
+	counts(0)
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.projects SET monthly_limit=$1 WHERE id=$2", want, tenant.project); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.acceptInboundBatch(ctx, source, messages)
+	if err != nil || len(first) != want {
+		t.Fatalf("full batch not accepted: %v", err)
+	}
+	retry, err := store.acceptInboundBatch(ctx, source, messages)
+	if err != nil || len(retry) != want {
+		t.Fatalf("full batch retry failed: %v", err)
+	}
+	for i, result := range retry {
+		if !result.Duplicate || result.ID != first[i].ID {
+			t.Fatalf("retry changed event %d", i)
+		}
+	}
+	if _, err := store.acceptInboundBatch(ctx, source, append(messages, messages[0])); err == nil {
+		t.Fatal("store exceeded the provider bound")
+	}
+	counts(want)
 }

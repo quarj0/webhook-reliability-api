@@ -10,7 +10,18 @@ import (
 	"unicode/utf8"
 )
 
-const maxInboundBatch = 100
+const (
+	maxInboundBatch = 100
+	// https://docs.gocardless.com/docs/partner-integrations/webhooks-for-partners
+	maxGoCardlessInboundBatch = 250
+)
+
+func inboundBatchLimit(provider string) int {
+	if provider == "gocardless" {
+		return maxGoCardlessInboundBatch
+	}
+	return maxInboundBatch
+}
 
 func isInboundBatchProvider(provider string) bool {
 	switch provider {
@@ -49,7 +60,7 @@ func parseInboundBatch(src inboundSource, body []byte) ([]inboundMessage, error)
 	default:
 		return nil, invalid
 	}
-	if len(events) == 0 || len(events) > maxInboundBatch {
+	if len(events) == 0 || len(events) > inboundBatchLimit(src.Provider) {
 		return nil, invalid
 	}
 	messages := make([]inboundMessage, 0, len(events))

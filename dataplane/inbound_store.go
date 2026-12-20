@@ -18,7 +18,7 @@ func (s postgresStore) acceptInbound(ctx context.Context, source inboundSource, 
 }
 
 func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSource, messages []inboundMessage) ([]inboundResult, error) {
-	if len(messages) == 0 || len(messages) > maxInboundBatch {
+	if len(messages) == 0 || len(messages) > inboundBatchLimit(source.Provider) {
 		return nil, errors.New("invalid inbound batch size")
 	}
 	tx, err := s.db.Begin(ctx)
