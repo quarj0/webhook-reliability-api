@@ -40,6 +40,7 @@ from apps.destinations.api_views import (
 from apps.destinations.go_test import GoDestinationTestView
 from apps.destinations.payload_preview import DeliveryPayloadPreviewView
 from apps.destinations.reachability import DestinationProbeView
+from apps.destinations.security_posture import ProjectDeliverySecurityPostureView
 from apps.destinations.recovery_health import DestinationRecoveryHealthView
 from apps.destinations.recovery_settings import ProjectRecoverySettingsView
 from apps.events.api_views import (
@@ -354,6 +355,11 @@ urlpatterns = [
         name="control-recovery-codes-rotate",
     ),
     path("projects/", ProjectListCreateView.as_view(), name="control-projects"),
+    path(
+        "projects/<uuid:project_id>/delivery-security/",
+        ProjectDeliverySecurityPostureView.as_view(),
+        name="control-delivery-security",
+    ),
     path(
         "projects/<uuid:project_id>/api-keys/scopes/",
         ProjectAPIKeyScopeCatalogView.as_view(),
