@@ -48,7 +48,7 @@ func (a api) routes() http.Handler {
 				w.Header().Set("Cache-Control", "no-store")
 				w.Header().Set("X-Hookstride-Managed-Ingress", "1")
 				if a.managedSources.commissioned && a.publicV2API {
-					w.Header().Set("X-Hookstride-Native-Setup", managedNativeSetupHeader())
+					w.Header().Set("X-Hookstride-Native-Setup", a.managedSources.nativeSetupHeader())
 				}
 				receive(w, r)
 			}

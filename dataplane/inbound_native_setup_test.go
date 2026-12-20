@@ -142,3 +142,49 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedNewProviderSetupIsStagingAndProjectBound(t *testing.T) {
+	const allowed = "00000000-0000-0000-0000-000000000033"
+	const other = "00000000-0000-0000-0000-000000000044"
+	receiver := &managedInboundSources{commissioned: true}
+	src := inboundSource{Provider: "gitbucket", Project: allowed, Routes: []inboundRoute{{Pattern: "*"}}}
+	if err := addManagedNativePreview(receiver, allowed, "", "staging-serve-public-ingress"); err != nil {
+		t.Fatal(err)
+	}
+	if receiver.acceptsProvider(src, allowed) || receiver.nativeSetupHeader() != "checkout,sumsub" {
+		t.Fatal("managed provider preview unexpectedly enabled by default")
+	}
+	if addManagedNativePreview(receiver, allowed, "gitbucket", "serve-public-ingress") == nil {
+		t.Fatal("a non-staging receiver accepted preview settings")
+	}
+	if addManagedNativePreview(&managedInboundSources{}, allowed, "gitbucket", "staging-serve-public-ingress") == nil {
+		t.Fatal("an uncommissioned receiver accepted preview settings")
+	}
+	for _, provider := range []string{"medusa_cloud", "gitbucket,medusa_cloud"} {
+		if addManagedNativePreview(receiver, allowed, provider, "staging-serve-public-ingress") == nil {
+			t.Fatal("unqualified provider selection was accepted")
+		}
+	}
+	if addManagedNativePreview(receiver, "", "gitbucket", "staging-serve-public-ingress") == nil {
+		t.Fatal("preview was accepted without a project")
+	}
+	if receiver.nativeSetupHeader() != "checkout,sumsub" {
+		t.Fatal("invalid selectors changed the default provider advertisement")
+	}
+	if err := addManagedNativePreview(receiver, allowed, "gitbucket", "staging-serve-public-ingress"); err != nil {
+		t.Fatal(err)
+	}
+	if receiver.nativeSetupHeader() != "checkout,sumsub,gitbucket" ||
+		!receiver.acceptsProvider(src, allowed) || receiver.acceptsProvider(src, other) {
+		t.Fatal("preview setup crossed project boundaries")
+	}
+	src.Provider = "medusa_cloud"
+	if receiver.acceptsProvider(src, allowed) {
+		t.Fatal("GitBucket preview admitted an unqualified Medusa callback")
+	}
+	src.Provider = "gitbucket"
+	src.Project = other
+	if receiver.acceptsProvider(src, allowed) {
+		t.Fatal("foreign sealed project scope accepted")
+	}
+}

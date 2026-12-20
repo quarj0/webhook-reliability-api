@@ -1392,4 +1392,5 @@ def test_native_source_rollout_does_not_expand_legacy_create_serializer():
 
     legacy = IncomingSourceCreateSerializer().fields["provider"].choices
     managed = control_api.SourceInput().fields["provider"].choices
-    assert set(managed) - set(legacy) == {"checkout", "sumsub"}
+    assert set(managed) - set(legacy) == {"checkout", "sumsub", "gitbucket", "medusa_cloud"}
+    assert "gitbucket" not in legacy and "medusa_cloud" not in legacy

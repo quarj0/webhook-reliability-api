@@ -36,7 +36,11 @@ from apps.ingress.models import (
     ReferenceRegistrationKey,
     new_source_secret,
 )
-from apps.ingress.native_setup import NATIVE_SETUP_HEADER, NATIVE_SETUP_PROVIDERS
+from apps.ingress.native_setup import (
+    NATIVE_SETUP_HEADER,
+    NATIVE_SETUP_PROVIDERS,
+    setup_providers_for_project,
+)
 from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint, Project
@@ -265,7 +269,8 @@ def _native_setup(project, origin):
         except (httpx.HTTPError, httpx.InvalidURL):
             pass
         cache.set(cache_key, providers, timeout=45 if providers else 15)
-    return base, providers
+    candidates = setup_providers_for_project(getattr(project, "pk", None), base)
+    return base, tuple(provider for provider in providers if provider in candidates)
 
 
 def _require_native_credential(project, provider, secret, *, origin):

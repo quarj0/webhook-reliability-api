@@ -65,3 +65,61 @@ def test_native_setup_never_uses_production_capability_for_testing():
 
     cache_lookup.assert_not_called()
     edge_probe.assert_not_called()
+
+def test_native_provider_preview_is_only_for_the_pinned_dev_project(settings):
+    from apps.ingress.native_setup import setup_providers_for_project
+
+    pinned = uuid4()
+    dev = "https://api-dev.hookstride.com"
+    prod = "https://api.hookstride.com"
+    base = {"checkout", "sumsub"}
+
+    settings.GO_INBOUND_ORIGIN = dev
+    settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = str(pinned)
+    for unwanted in ("", "medusa_cloud", "gitbucket,medusa_cloud"):
+        settings.GO_NATIVE_SOURCE_PREVIEW_PROVIDER = unwanted
+        assert set(setup_providers_for_project(pinned, dev)) == base
+
+    settings.GO_NATIVE_SOURCE_PREVIEW_PROVIDER = "gitbucket"
+    settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = ""
+    assert set(setup_providers_for_project(pinned, dev)) == base
+    settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = str(pinned)
+    assert set(setup_providers_for_project(pinned, dev)) == {*base, "gitbucket"}
+    assert set(setup_providers_for_project(uuid4(), dev)) == base
+    assert set(setup_providers_for_project(pinned, prod)) == base
+
+    settings.GO_INBOUND_ORIGIN = prod
+    assert set(setup_providers_for_project(pinned, dev)) == base
+
+
+def test_native_setup_probe_cache_does_not_grant_other_projects_preview(settings):
+    from django.core.cache.backends.locmem import LocMemCache
+
+    from apps.ingress.control_api import _native_setup
+    from apps.webhooks.models import Project
+
+    pinned = uuid4()
+    origin = "https://api-dev.hookstride.com"
+    settings.GO_INBOUND_ORIGIN = origin
+    settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = str(pinned)
+    settings.GO_NATIVE_SOURCE_PREVIEW_PROVIDER = "gitbucket"
+
+    def make_project(pk):
+        return SimpleNamespace(
+            pk=pk, environment=Project.Environment.PRODUCTION, django_admission_epoch=uuid4(),
+        )
+
+    response = SimpleNamespace(status_code=404, headers={
+        "X-Hookstride-Data-Plane": "go", "X-Hookstride-Managed-Ingress": "1",
+        "X-Hookstride-Native-Setup": "checkout,sumsub,gitbucket,medusa_cloud",
+    })
+    with (
+        patch("apps.ingress.control_api.cache", LocMemCache(f"native-preview-{uuid4()}", {})),
+        patch("apps.ingress.control_api._ingress_edge.stream") as stream,
+    ):
+        stream.return_value.__enter__.return_value = response
+        assert set(_native_setup(make_project(uuid4()), origin)[1]) == {"checkout", "sumsub"}
+        assert set(_native_setup(make_project(pinned), origin)[1]) == {
+            "checkout", "sumsub", "gitbucket",
+        }
+        assert stream.call_count == 1
