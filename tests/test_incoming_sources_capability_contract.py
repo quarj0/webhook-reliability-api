@@ -44,3 +44,24 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
     assert response.data["ingest_path"] == "/ingest/v2/<source_id>/"
     assert response.data["sources"][0]["runtime"] == "go"
     assert response.data["sources"][0]["ingest_origin"] == "https://go-dev.example.test"
+
+
+def test_native_setup_never_uses_production_capability_for_testing():
+    """An execution-environment fence must precede cache and edge authority."""
+    from apps.ingress import control_api
+    from apps.webhooks.models import Project
+
+    testing = SimpleNamespace(
+        environment=Project.Environment.TESTING,
+        django_admission_epoch=uuid4(),
+    )
+    # Deliberately present Production-looking commissioning details. Neither a
+    # workspace grant nor the edge's provider advertisement is Testing authority.
+    with (
+        patch.object(control_api.cache, "get") as cache_lookup,
+        patch.object(control_api._ingress_edge, "stream") as edge_probe,
+    ):
+        assert control_api._native_setup(testing, "https://edge.example.test") == ("", ())
+
+    cache_lookup.assert_not_called()
+    edge_probe.assert_not_called()
