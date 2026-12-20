@@ -1,0 +1,90 @@
+# Explicit, optional sandbox overlay for docker-compose.go-staging.yml only.
+# No published port, public route, or baseline service runs this by default.
+x-br-scope: &br-scope
+  HOOKSTRIDE_BRAINTREE_WORKSPACE_ID: ${HOOKSTRIDE_BRAINTREE_WORKSPACE_ID:?approved dev workspace UUID}
+  HOOKSTRIDE_BRAINTREE_PROJECT_ID: ${HOOKSTRIDE_BRAINTREE_PROJECT_ID:?approved dev project UUID}
+  HOOKSTRIDE_BRAINTREE_SOURCE_ID: ${HOOKSTRIDE_BRAINTREE_SOURCE_ID:?unique private dev source UUID}
+  HOOKSTRIDE_BRAINTREE_ACTIVATION_ID: ${HOOKSTRIDE_BRAINTREE_ACTIVATION_ID:?commissioned dev activation UUID}
+
+x-br-verifier-socket: &br-verifier-socket
+  type: bind
+  source: ${HOOKSTRIDE_BRAINTREE_VERIFIER_SOCKET_DIR:?precreate a private directory for the verifier socket}
+  target: /run/hookstride-braintree-verifier
+  bind:
+    create_host_path: false
+
+services:
+  braintree-sandbox-verifier:
+    build:
+      context: .
+      dockerfile: deploy/go-staging/Dockerfile.braintree-sandbox
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: "no"
+    environment:
+      <<: *br-scope
+      HOOKSTRIDE_BRAINTREE_PRIVATE_MODE: sandbox-only
+      HOOKSTRIDE_BRAINTREE_PRIVATE_SOCKET: /run/hookstride-braintree-verifier/sdk.sock
+      HOOKSTRIDE_BRAINTREE_PRIVATE_TOKEN_FILE: /run/secrets/braintree_verifier_token
+      BRAINTREE_SANDBOX_MERCHANT_ID_FILE: /run/secrets/braintree_sandbox_merchant_id
+      BRAINTREE_SANDBOX_PUBLIC_KEY_FILE: /run/secrets/braintree_sandbox_public_key
+      BRAINTREE_SANDBOX_PRIVATE_KEY_FILE: /run/secrets/braintree_sandbox_private_key
+    secrets:
+      - braintree_verifier_token
+      - braintree_sandbox_merchant_id
+      - braintree_sandbox_public_key
+      - braintree_sandbox_private_key
+    volumes:
+      - *br-verifier-socket
+
+  go-api:
+    # Do not expose the sandbox project stack or alias it onto shared dev ingress.
+    labels: !reset {}
+    ports: !reset []
+    networks: !override
+      control-db: {}
+    command: ["staging-serve-public-ingress"]
+    environment:
+      <<: *br-scope
+      HOOKSTRIDE_BRAINTREE_PRIVATE_MODE: sandbox-only
+      HOOKSTRIDE_BRAINTREE_PRIVATE_SOCKET: /run/hookstride-braintree-verifier/sdk.sock
+      HOOKSTRIDE_BRAINTREE_RELAY_SOCKET: /run/hookstride-braintree-relay/relay.sock
+      HOOKSTRIDE_BRAINTREE_PRIVATE_TOKEN_FILE: /run/secrets/braintree_verifier_token
+      HOOKSTRIDE_BRAINTREE_RELAY_TOKEN_FILE: /run/secrets/braintree_relay_token
+    secrets:
+      - braintree_verifier_token
+      - braintree_relay_token
+    volumes:
+      - <<: *br-verifier-socket
+        read_only: true
+      - type: bind
+        source: ${HOOKSTRIDE_BRAINTREE_RELAY_SOCKET_DIR:?precreate a separate private directory for the capture relay socket}
+        target: /run/hookstride-braintree-relay
+        bind:
+          create_host_path: false
+    depends_on:
+      braintree-sandbox-verifier:
+        condition: service_started
+
+  config-sync:
+    environment:
+      <<: *br-scope
+      HOOKSTRIDE_BRAINTREE_SYNC_MODE: sandbox-only
+      HOOKSTRIDE_BRAINTREE_TARGET_ID: ${HOOKSTRIDE_BRAINTREE_TARGET_ID:?exact commissioned dev Go target UUID}
+      HOOKSTRIDE_BRAINTREE_DESTINATION_ID: ${HOOKSTRIDE_BRAINTREE_DESTINATION_ID:?active same-project dev test receiver UUID}
+
+# Only the verifier service mounts Braintree API credentials. The Go service
+# receives only the two private transport tokens. The publisher has neither.
+secrets:
+  braintree_verifier_token:
+    file: ${HOOKSTRIDE_BRAINTREE_PRIVATE_TOKEN_FILE:?staging secret file path}
+  braintree_relay_token:
+    file: ${HOOKSTRIDE_BRAINTREE_RELAY_TOKEN_FILE:?staging relay secret file path}
+  braintree_sandbox_merchant_id:
+    file: ${BRAINTREE_SANDBOX_MERCHANT_ID_FILE:?disposable sandbox merchant secret file path}
+  braintree_sandbox_public_key:
+    file: ${BRAINTREE_SANDBOX_PUBLIC_KEY_FILE:?disposable sandbox public key secret file path}
+  braintree_sandbox_private_key:
+    file: ${BRAINTREE_SANDBOX_PRIVATE_KEY_FILE:?disposable sandbox private key secret file path}

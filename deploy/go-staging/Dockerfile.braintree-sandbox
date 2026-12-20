@@ -1,0 +1,11 @@
+# Optional offline private verifier; deliberately separate from every live image.
+FROM python:3.14.6-slim
+COPY --from=ghcr.io/astral-sh/uv:0.12.4 /uv /bin/uv
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_LINK_MODE=copy
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --frozen --only-group braintree-sandbox --no-install-project
+COPY apps/__init__.py apps/__init__.py
+COPY apps/ingress/__init__.py apps/ingress/braintree_sandbox_sdk.py apps/ingress/braintree_private_verifier.py apps/ingress/
+USER 65532:65532
+CMD ["/app/.venv/bin/python", "-m", "apps.ingress.braintree_private_verifier"]

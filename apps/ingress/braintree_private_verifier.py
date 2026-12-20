@@ -8,6 +8,7 @@ import hmac
 import json
 import os
 import re
+import signal
 import socketserver
 import stat
 from dataclasses import dataclass, field
@@ -176,6 +177,31 @@ class PrivateVerifierServer(socketserver.UnixStreamServer):
         return
 
 
+def private_secret(environ, name):
+    value, path = environ.get(name, ""), environ.get(name + "_FILE", "")
+    if path:
+        if value or not os.path.isabs(path):
+            raise ValueError("Set exactly one sandbox secret source.")
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    raise ValueError
+                raw = stream.read(257)
+            if len(raw) > 256:
+                raise ValueError
+            value = raw.decode("ascii").strip()
+        except (OSError, UnicodeError, ValueError):
+            raise ValueError("Sandbox secret could not be loaded.") from None
+    if not value or len(value) > 256:
+        raise ValueError("Sandbox secret could not be loaded.")
+    return value
+
+
+def _shutdown(_signal, _frame):
+    raise SystemExit(0)
+
+
 def main():
     if os.environ.get("HOOKSTRIDE_BRAINTREE_PRIVATE_MODE") != "sandbox-only":
         raise SystemExit("Private Braintree sandbox verifier is disabled.")
@@ -183,14 +209,17 @@ def main():
     scope = Scope(*(env["HOOKSTRIDE_BRAINTREE_" + name] for name in (
         "WORKSPACE_ID", "PROJECT_ID", "SOURCE_ID", "ACTIVATION_ID",
     )))
-    credentials = SandboxCredentials(*(env["BRAINTREE_SANDBOX_" + name] for name in (
-        "MERCHANT_ID", "PUBLIC_KEY", "PRIVATE_KEY",
-    )))
+    names = ("MERCHANT_ID", "PUBLIC_KEY", "PRIVATE_KEY")
+    credentials = SandboxCredentials(*(
+        private_secret(env, "BRAINTREE_SANDBOX_" + name) for name in names
+    ))
     # Check dependency and credential shape before binding the socket.
     sandbox_gateway(credentials)
+    token = private_secret(env, "HOOKSTRIDE_BRAINTREE_PRIVATE_TOKEN")
+    signal.signal(signal.SIGTERM, _shutdown)
     with PrivateVerifierServer(
         env["HOOKSTRIDE_BRAINTREE_PRIVATE_SOCKET"],
-        Verifier(scope, env["HOOKSTRIDE_BRAINTREE_PRIVATE_TOKEN"], credentials),
+        Verifier(scope, token, credentials),
     ) as server:
         try:
             server.serve_forever()

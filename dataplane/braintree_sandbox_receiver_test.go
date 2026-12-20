@@ -202,7 +202,15 @@ func TestBraintreeSandboxPostgresAuthorityAndRetryReceipt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	plain, err := json.Marshal(source)
+	// Generate a unique activation ID in the disposable database.
+	if err := pool.QueryRow(ctx, `INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at)
+	         VALUES($1,clock_timestamp()+interval '5 min') RETURNING activation_id::text`,
+		scope.project).Scan(&scope.activation); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := json.Marshal(braintreeSandboxSnapshot{
+		inboundSource: source, Workspace: scope.workspace, Activation: scope.activation,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,12 +227,6 @@ func TestBraintreeSandboxPostgresAuthorityAndRetryReceipt(t *testing.T) {
 	      VALUES($1,date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date,5,clock_timestamp()+interval '5 min')
 	      ON CONFLICT(workspace_id,month) DO UPDATE SET allocated=5,consumed=0,expires_at=EXCLUDED.expires_at`,
 		scope.workspace)
-	// Generate a unique activation ID in the disposable database.
-	if err := pool.QueryRow(ctx, `INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at)
-	         VALUES($1,clock_timestamp()+interval '5 min') RETURNING activation_id::text`,
-		scope.project).Scan(&scope.activation); err != nil {
-		t.Fatal(err)
-	}
 	other := scope
 	other.workspace = scope.source
 	if _, ok, err := managed.getBraintreeSandbox(ctx, other); err != nil || ok {

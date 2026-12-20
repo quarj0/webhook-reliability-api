@@ -12,6 +12,7 @@ from apps.ingress.braintree_private_verifier import (
     PrivateVerifierServer,
     Scope,
     Verifier,
+    private_secret,
 )
 from apps.ingress.braintree_sandbox_sdk import SandboxCredentials, sandbox_gateway
 
@@ -112,3 +113,16 @@ def test_refuses_socket_in_world_accessible_directory(tmp_path):
     parent.chmod(0o777)
     with pytest.raises(ValueError, match="private"):
         PrivateVerifierServer(str(parent / "sock"), Verifier(_SCOPE, _TOKEN, _CREDS))
+
+
+
+def test_file_secrets_are_bounded_and_not_ambiguous(tmp_path):
+    path = tmp_path / "fixture-secret"
+    path.write_bytes(b"fixture-private-key\n")
+    env = {"SDK_PRIVATE_KEY_FILE": str(path)}
+    assert private_secret(env, "SDK_PRIVATE_KEY") == "fixture-private-key"
+    with pytest.raises(ValueError, match="exactly one"):
+        private_secret({**env, "SDK_PRIVATE_KEY": "also-inline"}, "SDK_PRIVATE_KEY")
+    path.write_bytes(b"x" * 257)
+    with pytest.raises(ValueError, match="could not be loaded"):
+        private_secret(env, "SDK_PRIVATE_KEY")

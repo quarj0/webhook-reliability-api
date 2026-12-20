@@ -27,6 +27,34 @@ type braintreeSandboxReceiver struct {
 	accept     inboundAcceptor
 }
 
+func readBraintreeToken(getenv func(string) string, name string) string {
+	value, path := getenv(name), getenv(name+"_FILE")
+	if path == "" {
+		return value
+	}
+	if value != "" || !filepath.IsAbs(path) {
+		return ""
+	}
+	entry, err := os.Lstat(path)
+	if err != nil || !entry.Mode().IsRegular() || entry.Size() > 128 {
+		return ""
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 128 {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, 129))
+	if err != nil || len(raw) > 128 {
+		return ""
+	}
+	return string(bytes.TrimSpace(raw))
+}
+
 func configureBraintreeSandboxReceiver(
 	getenv func(string) string, staging bool, managed *managedInboundSources, accept inboundAcceptor,
 ) (*braintreeSandboxReceiver, error) {
@@ -37,8 +65,8 @@ func configureBraintreeSandboxReceiver(
 	if mode != "sandbox-only" || !staging || managed == nil || !managed.commissioned || accept == nil {
 		return nil, errSandboxVerificationUnavailable
 	}
-	token := getenv("HOOKSTRIDE_BRAINTREE_PRIVATE_TOKEN")
-	relayToken := getenv("HOOKSTRIDE_BRAINTREE_RELAY_TOKEN")
+	token := readBraintreeToken(getenv, "HOOKSTRIDE_BRAINTREE_PRIVATE_TOKEN")
+	relayToken := readBraintreeToken(getenv, "HOOKSTRIDE_BRAINTREE_RELAY_TOKEN")
 	verifierSocket := getenv("HOOKSTRIDE_BRAINTREE_PRIVATE_SOCKET")
 	relaySocket := getenv("HOOKSTRIDE_BRAINTREE_RELAY_SOCKET")
 	if !sandboxVerifierToken.MatchString(relayToken) || relayToken == token ||
@@ -180,6 +208,12 @@ func braintreeSandboxMessage(source inboundSource, form []byte, verified braintr
 	return routeInboundMessage(source, msg, data)
 }
 
+type braintreeSandboxSnapshot struct {
+	inboundSource
+	Workspace  string `json:"braintree_workspace"`
+	Activation string `json:"braintree_activation"`
+}
+
 func (s *managedInboundSources) getBraintreeSandbox(ctx context.Context, scope braintreeSandboxScope) (inboundSource, bool, error) {
 	var src inboundSource
 	if s == nil || !s.commissioned || !scope.valid() {
@@ -214,10 +248,15 @@ func (s *managedInboundSources) getBraintreeSandbox(ctx context.Context, scope b
 	if err != nil {
 		return src, false, invalid
 	}
+	var sealed braintreeSandboxSnapshot
 	decoder := json.NewDecoder(bytes.NewReader(plain))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&src) != nil || decoder.Decode(new(any)) != io.EOF ||
-		src.ID != scope.source || src.Project != scope.project ||
+	if decoder.Decode(&sealed) != nil || decoder.Decode(new(any)) != io.EOF ||
+		sealed.Workspace != scope.workspace || sealed.Activation != scope.activation {
+		return inboundSource{}, false, invalid
+	}
+	src = sealed.inboundSource
+	if src.ID != scope.source || src.Project != scope.project ||
 		src.Provider != "braintree" || src.Secret != "" ||
 		len(src.Routes) == 0 || !validInboundTransforms(src) {
 		return inboundSource{}, false, invalid

@@ -37,49 +37,58 @@ receipt consistency, and the SDK challenge with synthetic credentials. The
 Go private-client tests use a synthetic transport; these do not prove a
 deployed socket or callback.
 
-For a later approved sandbox-only deployment, inject the existing three sandbox
-credentials into the isolated process and a dedicated random 32-byte hex token
-as `HOOKSTRIDE_BRAINTREE_PRIVATE_TOKEN` into Go and the verifier. Configure a
-private shared socket directory owned by the verifier/Go group; it must not
-be world accessible and must not be mounted into other services. Set
-`HOOKSTRIDE_BRAINTREE_PRIVATE_SOCKET` to an absolute path inside it and
-`HOOKSTRIDE_BRAINTREE_PRIVATE_MODE=sandbox-only` only in the approved dev worker.
-Bind one verifier to the exact owning workspace, project, source and activation
-using `HOOKSTRIDE_BRAINTREE_WORKSPACE_ID`, `HOOKSTRIDE_BRAINTREE_PROJECT_ID`,
-`HOOKSTRIDE_BRAINTREE_SOURCE_ID` and `HOOKSTRIDE_BRAINTREE_ACTIVATION_ID`.
-The credentials belong to this single scope in the secret store, not the Go
-source snapshot, CLI arguments, Git, or logs. Rotate the token and credentials
-together with scope changes, and replace the worker and socket on rotation.
+## Optional isolated dev provisioning
 
-The optional Go relay is a separate Unix socket, not the normal HTTP ingress
-mux. It is accepted only by the original `staging-serve-public-ingress` command
-with commissioned Go configuration and the same explicit `sandbox-only` mode.
-Set a separate random 32-byte hex `HOOKSTRIDE_BRAINTREE_RELAY_TOKEN` and the
-absolute `HOOKSTRIDE_BRAINTREE_RELAY_SOCKET` path inside a private directory.
-Only the approved capture relay and Go need the relay token; the relay does
-not need the SDK verifier token or any provider credential. No standard
-deployment manifest enables this listener or installs a socket mount.
+Do not apply this overlay to the normal dev stack or to production. It expects
+an isolated, already commissioned Go target and one explicitly approved dev
+workspace/project/source/activation/destination binding. The
+`docker-compose.go-staging.braintree-sandbox.yml` overlay is never selected by
+a normal deployment. It removes the Go receiver's inherited edge labels,
+host port, and dashboard network alias. The verifier container has no network.
+Use Docker Compose v2.24.4+ and a separate Compose project, for example:
 
-When configured, POST the original provider form to
-`/braintree/sandbox/` on the private Go socket using the relay bearer
-token. Go will resolve the exact persisted workspace/project/source/live
-activation and authenticated encrypted snapshot before it calls the verifier.
-Here “live activation” means non-prepared, non-expired Go commissioning in
-the isolated **dev database**, not a production Hookstride deployment.
-The existing Go schema currently models that commissioned sandbox project
-with its normal Production project type; it is not the dashboard Testing
-environment and must never point at the production database. The scope
-and snapshot are revalidated in the same transaction as the receipt,
-outbox, and quota charge. A successful SDK check is not an intake receipt.
+```shell
+docker compose -p hookstride-braintree-sandbox \
+  -f docker-compose.go-staging.yml \
+  -f docker-compose.go-staging.braintree-sandbox.yml config --quiet
+```
+
+Set the corresponding target, workspace, project, private source, activation
+and test receiver UUIDs in the approved private deployment configuration.
+Use a newly generated source UUID that is not a dashboard source or reused
+for another environment. The publisher reads the approved binding only on
+refresh of a project with an existing Go fleet grant, after matching the
+owning workspace, active same-project destination, exact Go target identity,
+and committed activation. It creates no Django source row and publishes no
+credentials. Its normal snapshot pruning removes the private entry when the
+binding is unset or authority becomes invalid. Changing a binding requires
+explicit approval and replacement of both worker and relay configuration.
+
+Provide two distinct random 32-byte hex tokens from the secret store. The
+SDK verifier token is shared only between Go and the SDK worker; the
+capture relay token is shared only between Go and the approved capture relay.
+The credentials for the disposable Braintree sandbox account go only to the
+three SDK worker secret files. The overlay uses file paths, never credential
+values, in the Compose environment. Mount the secret files from a private
+directory readable only by the mapped non-root service identity, UID/GID
+65532 in the container. Never place the files in the checkout, repository,
+public environment logs, or chat.
+
+Precreate separate verifier and capture-relay socket directories, owned by
+the relevant mapped non-root users or private group with mode `0770`.
+Do not add a world-accessible parent or attach the verifier mount to the
+capture relay. Go mounts the verifier directory read-only; only the SDK
+worker writes its socket. Configure the approved capture tool to connect to
+the Go relay socket and POST the original provider form to
+`/braintree/sandbox/` with the relay bearer. There is no TCP/HTTP route for
+the private relay, and no public unregister/verify/challenge endpoint.
+Do not reuse lingering sockets after an unclean shutdown; remove stale socket
+files only after confirming their owning services have stopped.
 
 A signed Control Panel Check URL notification (`kind=check`) follows the
-same receipt path; no public or unauthenticated legacy GET challenge is
-mounted. The private SDK still supports the legacy challenge operation
-for rehearsals. Provider creation, metadata, and the generic ingress mux
-continue to treat Braintree as disabled; this code adds no provisioning or
-sync path for a Braintree snapshot. Before a real dev callback can be
-tested, provision the single approved sandbox source through the trusted
-management plane and confirm the scoped encrypted snapshot has at least
-one route and no SDK credentials. Exercise the approved sandbox capture,
-receipt, retry, and test receiver together; keep public direct callback
-activation and any live source out of this rehearsal.
+same receipt path as another provider notification; the legacy SDK challenge
+operation is private and not exposed to a vendor callback. The original
+capture, the durable receipt, replay without a second quota debit, and
+delivery to just the approved isolated receiver must be observed before
+public rollout can be discussed. A generated SDK fixture or a completed
+Compose render is not a Braintree-originated callback or deployment.
