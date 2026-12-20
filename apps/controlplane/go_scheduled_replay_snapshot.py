@@ -12,7 +12,9 @@ from apps.destinations.auto_replay import configured_auto_replay
 
 def scheduled_replay_projection(project, approved_destination_policies):
     """Return only the current Team project's explicitly scheduled destinations."""
-    if not project.is_active or not project.account.is_active or project.environment != "production":
+    if (
+        not project.is_active or not project.account.is_active or project.environment != "production"
+    ):
         return ()
     plan = effective_resource_plan(project.account_id)
     if plan != "team" or not approved_destination_policies:
