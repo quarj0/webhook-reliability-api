@@ -2,7 +2,9 @@
 
 import ipaddress
 import json
+import re
 import sys
+from pathlib import Path
 
 EXPECTED = {
     "postgres", "django-fixture", "init-schema", "go-api",
@@ -12,6 +14,30 @@ RFC1918 = tuple(ipaddress.ip_network(s) for s in ("10.0.0.0/8", "172.16.0.0/12",
 IMAGE_KEYS = {
     "postgres": "postgres", "django-fixture": "postgres", "init-schema": "go",
     "go-api": "go", "braintree-sandbox-verifier": "sdk", "config-sync": "sync",
+}
+
+
+VERIFIER_MOUNT = "/run/hookstride-braintree-verifier"
+RELAY_MOUNT = "/run/hookstride-braintree-relay"
+VERIFIER_TOKEN = "braintree_verifier_token"
+RELAY_TOKEN = "braintree_relay_token"
+SDK_FILES = {
+    "braintree_sandbox_merchant_id", "braintree_sandbox_public_key", "braintree_sandbox_private_key",
+}
+MOUNTS = {
+    "postgres": {("/var/lib/postgresql/data", "volume", False)},
+    "django-fixture": {("/var/lib/postgresql/data", "volume", False)},
+    "init-schema": set(),
+    "go-api": {(VERIFIER_MOUNT, "bind", True), (RELAY_MOUNT, "bind", False)},
+    "braintree-sandbox-verifier": {(VERIFIER_MOUNT, "bind", False)},
+    "config-sync": {
+        ("/app/fixture.py", "bind", True), ("/fixture-sql", "bind", True),
+        ("/app/fixture-ca.crt", "bind", True),
+    },
+}
+SECRETS = {
+    "go-api": {VERIFIER_TOKEN, RELAY_TOKEN},
+    "braintree-sandbox-verifier": {VERIFIER_TOKEN, *SDK_FILES},
 }
 
 
@@ -27,13 +53,30 @@ def check(model, project, subnet, images):
     assert control["name"] == project + "_control-db"
     assert control.get("internal") is True and not control.get("external")
     assert control["ipam"]["config"] == [{"subnet": subnet}]
+    assert set(model["secrets"]) == {VERIFIER_TOKEN, RELAY_TOKEN, *SDK_FILES}
+    assert all(Path(spec["file"]).is_absolute() for spec in model["secrets"].values())
     assert set(model["volumes"]) == {"go-fixture-data", "django-fixture-data"}
     assert all(
         item["name"] == f"{project}_{name}" and not item.get("external")
         for name, item in model["volumes"].items()
     )
     for name, service in services.items():
-        assert service["image"] == images[IMAGE_KEYS[name]]
+        image_role = IMAGE_KEYS[name]
+        assert service["image"] == images[image_role]
+        assert re.fullmatch(rf"hs-bt-fixture-[0-9]+-[0-9]+-{image_role}:local", service["image"])
+        mounts = service.get("volumes", [])
+        for mount in mounts:
+            if mount["type"] == "bind":
+                assert Path(mount["source"]).is_absolute()
+                assert mount["bind"]["create_host_path"] is False
+        assert len(mounts) == len(MOUNTS[name])
+        assert {
+            (m["target"], m["type"], m.get("read_only", False)) for m in mounts
+        } == MOUNTS[name]
+        secrets = service.get("secrets", [])
+        assert {item if isinstance(item, str) else item["source"] for item in secrets} == (
+            SECRETS.get(name, set())
+        )
         assert not any(service.get(k) for k in (
             "build", "ports", "expose", "privileged", "devices", "container_name", "pid", "ipc",
         ))
