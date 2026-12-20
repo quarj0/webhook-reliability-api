@@ -8,7 +8,10 @@ from uuid import UUID
 import pytest
 
 from apps.ingress.braintree_private_verifier import (
-    PrivateHandler, PrivateVerifierServer, Scope, Verifier,
+    PrivateHandler,
+    PrivateVerifierServer,
+    Scope,
+    Verifier,
 )
 from apps.ingress.braintree_sandbox_sdk import SandboxCredentials, sandbox_gateway
 
@@ -74,9 +77,11 @@ def test_private_verification_is_scoped_and_returns_only_normalized_metadata(sen
     assert status == 200
     assert set(result) == {"kind", "occurred_at", "receipt_key"}
     assert result["kind"] == "subscription_went_past_due"
-    assert request("/verify", urlencode(list(reversed(list(fields.items())))).encode()) == (200, result)
+    reordered = urlencode(list(reversed(list(fields.items())))).encode()
+    assert request("/verify", reordered) == (200, result)
     for field in ("Workspace", "Project", "Source", "Activation"):
-        assert request("/verify", body, **{"X-Hookstride-" + field: _SCOPE.source + "x"}) == (404, None)
+        wrong_scope = {"X-Hookstride-" + field: _SCOPE.source + "x"}
+        assert request("/verify", body, **wrong_scope) == (404, None)
     assert request("/verify", body, Authorization="Bearer " + "dd" * 32) == (404, None)
     assert request("/verify", body, duplicate_headers=((
         "X-Hookstride-Source", _SCOPE.source,

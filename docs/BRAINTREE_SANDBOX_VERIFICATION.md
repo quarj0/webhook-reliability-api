@@ -51,12 +51,35 @@ The credentials belong to this single scope in the secret store, not the Go
 source snapshot, CLI arguments, Git, or logs. Rotate the token and credentials
 together with scope changes, and replace the worker and socket on rotation.
 
-Still required before exposing a Hookstride callback: load scope from the
-verified Go context, check that the active authority and source belong to
-the intended isolated dev project, then wire the private client to Go intake.
-Route only verified events through the existing atomic receipt, outbox and
-quota transaction, using a source-scoped retry identity. Check authorization
-again inside that transaction; verifier success is not durable acceptance.
-Return 2xx only after durable acceptance for a provider POST.
-Verify the sandbox request, receipt, retry, and test receiver together;
-do not activate any live source or test credential outside dev.
+The optional Go relay is a separate Unix socket, not the normal HTTP ingress
+mux. It is accepted only by the original `staging-serve-public-ingress` command
+with commissioned Go configuration and the same explicit `sandbox-only` mode.
+Set a separate random 32-byte hex `HOOKSTRIDE_BRAINTREE_RELAY_TOKEN` and the
+absolute `HOOKSTRIDE_BRAINTREE_RELAY_SOCKET` path inside a private directory.
+Only the approved capture relay and Go need the relay token; the relay does
+not need the SDK verifier token or any provider credential. No standard
+deployment manifest enables this listener or installs a socket mount.
+
+When configured, POST the original provider form to
+`/braintree/sandbox/` on the private Go socket using the relay bearer
+token. Go will resolve the exact persisted workspace/project/source/live
+activation and authenticated encrypted snapshot before it calls the verifier.
+Here “live activation” means non-prepared, non-expired Go commissioning in
+the isolated **dev database**, not a production Hookstride deployment.
+The existing Go schema currently models that commissioned sandbox project
+with its normal Production project type; it is not the dashboard Testing
+environment and must never point at the production database. The scope
+and snapshot are revalidated in the same transaction as the receipt,
+outbox, and quota charge. A successful SDK check is not an intake receipt.
+
+A signed Control Panel Check URL notification (`kind=check`) follows the
+same receipt path; no public or unauthenticated legacy GET challenge is
+mounted. The private SDK still supports the legacy challenge operation
+for rehearsals. Provider creation, metadata, and the generic ingress mux
+continue to treat Braintree as disabled; this code adds no provisioning or
+sync path for a Braintree snapshot. Before a real dev callback can be
+tested, provision the single approved sandbox source through the trusted
+management plane and confirm the scoped encrypted snapshot has at least
+one route and no SDK credentials. Exercise the approved sandbox capture,
+receipt, retry, and test receiver together; keep public direct callback
+activation and any live source out of this rehearsal.

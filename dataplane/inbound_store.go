@@ -21,6 +21,9 @@ func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSou
 	if len(messages) == 0 || len(messages) > inboundBatchLimit(source.Provider) {
 		return nil, errors.New("invalid inbound batch size")
 	}
+	if source.Provider == "braintree" && (!source.braintreeScope().valid() || len(source.snapshot) == 0) {
+		return nil, errDestination
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -56,6 +59,22 @@ func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSou
 			WHERE project_id = $1 AND activation_id = $2
 			  AND prepared_allocation_id IS NULL AND expires_at > clock_timestamp()
 			FOR SHARE`, source.Project, source.activation).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, errDestination
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if source.Provider == "braintree" {
+		// Revalidate the scoped workspace after lookup and SDK verification. The
+		// workspace fence is locked until receipt, quota and outbox commit.
+		var current bool
+		err := tx.QueryRow(ctx, `
+			SELECT true FROM hookstride_data.workspace_intake_projects
+			WHERE project_id = $1 AND workspace_id = $2 FOR SHARE`,
+			source.Project, source.workspace,
+		).Scan(&current)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, errDestination
 		}

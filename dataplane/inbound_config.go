@@ -12,21 +12,22 @@ import (
 )
 
 type inboundRoute struct {
-	Pattern     string `json:"event_pattern"`
-	Reference   string `json:"reference,omitempty"`
-	Destination string `json:"destination"`
-	Conditions []routeCondition `json:"conditions,omitempty"`
+	Pattern         string                  `json:"event_pattern"`
+	Reference       string                  `json:"reference,omitempty"`
+	Destination     string                  `json:"destination"`
+	Conditions      []routeCondition        `json:"conditions,omitempty"`
 	TypedConditions *typedRouteConditionSet `json:"-"`
 }
 type inboundSource struct {
-	ID       string         `json:"id"`
-	Project  string         `json:"project"`
-	Provider string         `json:"provider"`
-	Secret   string         `json:"secret"`
-	Routes   []inboundRoute `json:"routes"`
+	ID         string                    `json:"id"`
+	Project    string                    `json:"project"`
+	Provider   string                    `json:"provider"`
+	Secret     string                    `json:"secret"`
+	Routes     []inboundRoute            `json:"routes"`
 	Transforms map[string][]payloadField `json:"transforms,omitempty"`
-	snapshot []byte
+	snapshot   []byte
 	activation string // database ownership fence; never accepted from a request
+	workspace  string // private Braintree workspace fence from the Go ownership store
 }
 
 var routePattern = regexp.MustCompile(`^([a-zA-Z0-9._:-]+\*?|\*)$`)
