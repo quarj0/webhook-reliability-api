@@ -64,7 +64,7 @@ RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $functio
             'events:write', 'events:read', 'events:replay',
             'destinations:read', 'destinations:write', 'sources:read', 'sources:write',
             'routes:read', 'routes:write', 'metrics:read', 'alerts:read', 'alerts:write',
-            'usage:read', 'secrets:rotate', 'transforms:write', 'events:bulk-replay'
+            'usage:read', 'secrets:rotate', 'transforms:write', 'events:bulk-replay', 'events:export'
         ]::text[] AS allowed
     )
     SELECT CASE
