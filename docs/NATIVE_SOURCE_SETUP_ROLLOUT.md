@@ -82,21 +82,27 @@ actual callback from the named provider in a commissioned dev project and
 confirm delivery and replay behavior. Do not claim real provider support in
 the picker while setup is unavailable.
 
-### Single-project GitBucket and Medusa Cloud development pilot
+### Single-project GitBucket development pilot
 
-The prospective managed setup uses the existing encrypted Go projection
-and existing same-project destination and role checks. It is unavailable
-by default. After explicit sandbox approval, pin a single disposable
-commissioned project with `HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROJECT`
-on the Django control plane/config-sync and the Go ingress. Django requires
-its configured ingress origin and the advertised ingress origin to both
-be the canonical HTTPS dev API. Go refuses the pilot outside the
-`staging-serve-public-ingress` runtime and checks the exact project on
-the sealed source. Shared edge discovery does not grant another project
-setup rights; its result is filtered for the current project.
+The staging Compose files forward two optional selectors to the Django API,
+config-sync, and Go ingress: `HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER`
+and `HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROJECT`. Both default to empty.
+A project-only setting leaves Checkout.com/Sumsub unchanged. Medusa Cloud
+remains catalog-only; the GitBucket pilot cannot advertise, project, or accept it.
 
-Do not configure this pilot on a production host or customer project.
-Before advertising customer availability, verify provider-generated
-callbacks for each provider using the test project and receiver, including
-one stable receipt on retry. The new catalog entries remain discoverable
-without enabling any project to create them.
+After separately approved commissioning, the eligible selector pair is
+`gitbucket` and one disposable commissioned project UUID. Django and
+config-sync require the canonical HTTPS development ingress origin
+(`https://api-dev.hookstride.com`), and Go requires
+`staging-serve-public-ingress`. Same-project destination and current Go
+authority rules still apply. An edge advertisement alone grants no access.
+
+Do not use a production host or customer workspace. Verify effective
+environment on all three services, exact serving SHA, distinct disposable
+Django and Go databases, approved first-party TLS route, and owned receiver.
+Check Testing, uncommissioned/unrelated projects, and Medusa remain ineligible
+even if the cache contains an older broader advertisement. Use one actual
+GitBucket push and a byte-identical retry to prove a single receipt, debit,
+and signed delivery. Remove the test webhook and source then verify the
+sealed configuration is pruned. Local interoperability is not evidence of
+hosted commissioning or availability.

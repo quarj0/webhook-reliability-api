@@ -55,13 +55,16 @@ def test_native_provider_preview_is_only_for_the_pinned_dev_project(settings):
     base = {"checkout", "sumsub"}
 
     settings.GO_INBOUND_ORIGIN = dev
+    settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = str(pinned)
+    for unwanted in ("", "medusa_cloud", "gitbucket,medusa_cloud"):
+        settings.GO_NATIVE_SOURCE_PREVIEW_PROVIDER = unwanted
+        assert set(setup_providers_for_project(pinned, dev)) == base
+
+    settings.GO_NATIVE_SOURCE_PREVIEW_PROVIDER = "gitbucket"
     settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = ""
     assert set(setup_providers_for_project(pinned, dev)) == base
-
     settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = str(pinned)
-    assert set(setup_providers_for_project(pinned, dev)) == {
-        "checkout", "sumsub", "gitbucket", "medusa_cloud",
-    }
+    assert set(setup_providers_for_project(pinned, dev)) == {*base, "gitbucket"}
     assert set(setup_providers_for_project(uuid4(), dev)) == base
     assert set(setup_providers_for_project(pinned, prod)) == base
 
@@ -79,6 +82,8 @@ def test_native_setup_probe_cache_does_not_grant_other_projects_preview(settings
     origin = "https://api-dev.hookstride.com"
     settings.GO_INBOUND_ORIGIN = origin
     settings.GO_NATIVE_SOURCE_PREVIEW_PROJECT = str(pinned)
+    settings.GO_NATIVE_SOURCE_PREVIEW_PROVIDER = "gitbucket"
+
     def make_project(pk):
         return SimpleNamespace(
             pk=pk, environment=Project.Environment.PRODUCTION, django_admission_epoch=uuid4(),
@@ -95,6 +100,6 @@ def test_native_setup_probe_cache_does_not_grant_other_projects_preview(settings
         stream.return_value.__enter__.return_value = response
         assert set(_native_setup(make_project(uuid4()), origin)[1]) == {"checkout", "sumsub"}
         assert set(_native_setup(make_project(pinned), origin)[1]) == {
-            "checkout", "sumsub", "gitbucket", "medusa_cloud",
+            "checkout", "sumsub", "gitbucket",
         }
         assert stream.call_count == 1
