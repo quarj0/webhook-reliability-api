@@ -63,3 +63,21 @@ rejects SHA-1 notifications. This does not enable managed Cloudinary setup;
 a real provider-generated SHA-256 sandbox callback is still necessary
 before enabling provisioning. See [Cloudinary’s notification-signature documentation](https://cloudinary.com/documentation/notification_signatures). Native event type extraction uses the signed JSON field
 declared in the provider catalog when there is no specialized extractor.
+
+## GitBucket and Medusa Cloud catalog entries
+
+- [GitBucket 4.46+](https://github.com/gitbucket/gitbucket/blob/master/CHANGELOG.md):
+  configure JSON delivery and a webhook secret. The verifier requires the
+  SHA-256 signature; it does not fall back to the older SHA-1 header.
+  GitBucket event/delivery headers are not signed, so Hookstride currently
+  routes verified requests as `gitbucket.event` with body-based retry identity.
+- [Medusa Cloud](https://docs.medusajs.com/cloud/webhooks/reference):
+  verify the signed JSON envelope, timestamp, and event type for Cloud
+  notifications such as deployments. This is not the Medusa Store
+  order-event subscriber integration.
+
+The two entries are tested with signed synthetic JSON callbacks and remain
+catalog-only for managed setup. Before allowing provisioning, verify an
+actual callback from the named provider in a commissioned dev project and
+confirm delivery and replay behavior. Do not claim real provider support in
+the picker while setup is unavailable.

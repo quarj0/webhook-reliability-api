@@ -34,7 +34,7 @@ func enrichSourceHeaders(r *http.Request) http.Header {
 	return cloned
 }
 
-// sourceCatalog returns read-only public metadata for all 90 native sources.
+// sourceCatalog returns read-only source metadata, not managed setup eligibility.
 func (a api) sourceCatalog(w http.ResponseWriter, r *http.Request) {
 	catalog := defaultSourceReg.Catalog()
 	writeJSON(w, http.StatusOK, map[string]any{

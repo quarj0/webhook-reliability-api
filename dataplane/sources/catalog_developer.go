@@ -1,8 +1,20 @@
 package sources
 
-// DeveloperProviders returns 22 verified native developer, cloud, DevOps, and data webhook sources.
+// DeveloperProviders returns native developer, cloud, DevOps, and data webhook metadata.
 func DeveloperProviders() []ProviderSpec {
 	return []ProviderSpec{
+		{
+			Slug:            "gitbucket",
+			DisplayName:     "GitBucket",
+			Category:        CategoryDeveloper,
+			DocsURL:         "https://github.com/gitbucket/gitbucket/blob/master/CHANGELOG.md",
+			Scheme:          SchemeHMACBody,
+			Hash:            HashSHA256,
+			Encoding:        EncodingHex,
+			SignatureHeader: "X-Hub-Signature-256",
+			SignaturePrefix: "sha256=",
+			Verified:        true,
+		},
 		{
 			Slug:             "bitbucket",
 			DisplayName:      "Bitbucket Cloud",
