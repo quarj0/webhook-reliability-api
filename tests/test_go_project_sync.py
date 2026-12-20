@@ -1351,3 +1351,106 @@ def test_fleet_shopify_setup_ignores_obsolete_pilot_restrictions(staging_project
         environment=Project.Environment.TESTING, django_admission_epoch=uuid4(),
     )
     assert not control_api.shopify_setup_available(testing)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("provider", ["checkout", "sumsub"])
+def test_native_source_setup_requires_project_authority_and_capable_edge(
+    staging_project, settings, monkeypatch, provider,
+):
+    from contextlib import nullcontext
+
+    from django.core.cache import cache
+
+    from apps.controlplane.go_inbound_sync import seal_managed_sources
+    from apps.ingress.models import EventRoute, IncomingSource
+
+    settings.WEBHOOK_INGRESS_ENABLED = True
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
+    settings.GO_DASHBOARD_PROJECT_ID = ""
+    settings.GO_INBOUND_ORIGIN = f"https://{uuid4()}.example.test"
+    project, other = staging_project(), staging_project()
+    owner = get_user_model().objects.create_user(username="native-owner")
+    viewer = get_user_model().objects.create_user(username="native-viewer")
+    AccountMembership.objects.create(account=project.account, user=owner, role="developer")
+    AccountMembership.objects.create(account=project.account, user=viewer, role="viewer")
+
+    def client_for(user):
+        _, token = ControlToken.issue(
+            user=user, name="Dashboard", expires_at=timezone.now() + timedelta(minutes=5),
+        )
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        return client
+
+    client = client_for(owner)
+    endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://example.com")
+    outside = Endpoint.objects.create(project=other, name="Other", url="https://example.com")
+    path = f"/control/v2/projects/{project.pk}/incoming/sources/"
+    secret = "fixture-provider-signing-secret"
+    payload = {
+        "name": "Provider events", "provider": provider, "routing": "rules",
+        "default_destination": str(endpoint.pk), "signing_secret": secret,
+    }
+    headers = {
+        "X-Hookstride-Data-Plane": "go",
+        "X-Hookstride-Managed-Ingress": "1",
+    }
+
+    def edge(method, url):
+        assert method == "POST"
+        assert url == (
+            settings.GO_INBOUND_ORIGIN + "/ingest/v2/00000000-0000-0000-0000-000000000000/"
+        )
+        return nullcontext(httpx.Response(404, headers=headers))
+
+    monkeypatch.setattr(control_api._ingress_edge, "stream", edge)
+    assert client.post(path, payload, format="json").status_code == 400
+    project.django_admission_epoch = uuid4()
+    project.save(update_fields=["django_admission_epoch"])
+    assert client.post(path, payload, format="json").status_code == 400
+    origin_hash = hashlib.sha256(settings.GO_INBOUND_ORIGIN.encode()).hexdigest()
+    cache.delete("go-native-setup:" + origin_hash)
+    headers["X-Hookstride-Native-Setup"] = "checkout,sumsub,unknown"
+    assert client.get(path).json()["native_setup_providers"] == ["checkout", "sumsub"]
+    assert client_for(viewer).post(path, payload, format="json").status_code == 403
+    for changes, expected in [
+        ({"provider": "cloudinary"}, 400),
+        ({"signing_secret": "weak"}, 400),
+        ({"default_destination": str(outside.pk)}, 404),
+        ({"default_destination": None}, 400),
+    ]:
+        assert client.post(path, {**payload, **changes}, format="json").status_code == expected
+    testing = SimpleNamespace(
+        environment=Project.Environment.TESTING,
+        django_admission_epoch=project.django_admission_epoch,
+    )
+    assert control_api._native_setup(testing, settings.GO_INBOUND_ORIGIN) == ("", ())
+    assert not IncomingSource.objects.filter(project=project).exists()
+
+    result = client.post(path, payload, format="json")
+    assert result.status_code == 201, result.content
+    assert secret.encode() not in result.content
+    source = IncomingSource.objects.get(pk=result.json()["id"])
+    assert source.go_managed and source.uses_go
+    route = EventRoute.objects.get(source=source, endpoint=endpoint, event_pattern="*")
+    assert not seal_managed_sources(project.pk, b"k" * 32)
+    assert source.pk in dict(seal_managed_sources(project.pk, b"k" * 32, fleet=True))
+    replacement = "fixture-replacement-provider-secret"
+    rotation = client.post(
+        path + str(source.pk) + "/secret/", {"signing_secret": replacement}, format="json",
+    )
+    assert rotation.status_code == 200, rotation.content
+    source.refresh_from_db()
+    assert source.get_signing_secret() == replacement
+    assert replacement.encode() not in client.get(path).content
+    route.is_active = False
+    route.save(update_fields=["is_active"])
+    assert not seal_managed_sources(project.pk, b"k" * 32, fleet=True)
+
+def test_native_source_rollout_does_not_expand_legacy_create_serializer():
+    from apps.ingress.serializers import IncomingSourceCreateSerializer
+
+    legacy = IncomingSourceCreateSerializer().fields["provider"].choices
+    managed = control_api.SourceInput().fields["provider"].choices
+    assert set(managed) - set(legacy) == {"checkout", "sumsub"}

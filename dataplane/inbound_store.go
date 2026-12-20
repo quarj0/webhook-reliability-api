@@ -4,23 +4,35 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sort"
+
 	"github.com/jackc/pgx/v5"
 )
 
 func (s postgresStore) acceptInbound(ctx context.Context, source inboundSource, msg inboundMessage) (inboundResult, error) {
-	var result inboundResult
+	results, err := s.acceptInboundBatch(ctx, source, []inboundMessage{msg})
+	if err != nil {
+		return inboundResult{}, err
+	}
+	return results[0], nil
+}
+
+func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSource, messages []inboundMessage) ([]inboundResult, error) {
+	if len(messages) == 0 || len(messages) > inboundBatchLimit(source.Provider) {
+		return nil, errors.New("invalid inbound batch size")
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return result, err
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
 	var limit *int64
 	err = tx.QueryRow(ctx, `SELECT monthly_limit FROM hookstride_data.projects WHERE id=$1 AND active AND ((NOT $2 AND config_expires_at IS NULL) OR config_expires_at>transaction_timestamp()) FOR SHARE`, source.Project, source.snapshot != nil).Scan(&limit)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return result, errDestination
+		return nil, errDestination
 	}
 	if err != nil {
-		return result, err
+		return nil, err
 	}
 	if source.snapshot != nil {
 		var current bool
@@ -30,10 +42,10 @@ func (s postgresStore) acceptInbound(ctx context.Context, source inboundSource, 
 			  AND expires_at > transaction_timestamp()
 			FOR SHARE`, source.ID, source.Project, source.snapshot).Scan(&current)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return result, errDestination
+			return nil, errDestination
 		}
 		if err != nil {
-			return result, err
+			return nil, err
 		}
 	}
 	if source.activation != "" {
@@ -45,15 +57,47 @@ func (s postgresStore) acceptInbound(ctx context.Context, source inboundSource, 
 			  AND prepared_allocation_id IS NULL AND expires_at > clock_timestamp()
 			FOR SHARE`, source.Project, source.activation).Scan(&current)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return result, errDestination
+			return nil, errDestination
 		}
 		if err != nil {
-			return result, err
+			return nil, err
 		}
 	}
+	// Lock receipt keys in a consistent order when concurrent batches overlap.
+	order := make([]int, len(messages))
+	for i := range messages {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool { return messages[order[i]].Key < messages[order[j]].Key })
+
+	results := make([]inboundResult, len(messages))
+	var charged int64
+	for _, i := range order {
+		result, err := acceptInboundItem(ctx, tx, source, messages[i])
+		if err != nil {
+			return nil, err
+		}
+		results[i] = result
+		if !result.Duplicate {
+			charged++
+		}
+	}
+	if charged != 0 {
+		if err := chargeQuota(ctx, tx, source.Project, limit, charged); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+func acceptInboundItem(ctx context.Context, tx pgx.Tx, source inboundSource, msg inboundMessage) (inboundResult, error) {
+	var result inboundResult
 	result.Type = msg.Type
 	result.Routed = len(msg.Destinations)
-	err = tx.QueryRow(ctx, `INSERT INTO hookstride_data.inbound_receipts(project_id,source_id,external_id,fingerprint,routed)
+	err := tx.QueryRow(ctx, `INSERT INTO hookstride_data.inbound_receipts(project_id,source_id,external_id,fingerprint,routed)
  VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id::text`, source.Project, source.ID, msg.Key, msg.Fingerprint[:], result.Routed).Scan(&result.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var digest []byte
@@ -65,7 +109,7 @@ func (s postgresStore) acceptInbound(ctx context.Context, source inboundSource, 
 			return result, errConflict
 		}
 		result.Duplicate = true
-		return result, tx.Commit(ctx)
+		return result, nil
 	}
 	if err != nil {
 		return result, err
@@ -91,8 +135,5 @@ func (s postgresStore) acceptInbound(ctx context.Context, source inboundSource, 
 			return result, err
 		}
 	}
-	if err = chargeQuota(ctx, tx, source.Project, limit, 1); err != nil {
-		return result, err
-	}
-	return result, tx.Commit(ctx)
+	return result, nil
 }

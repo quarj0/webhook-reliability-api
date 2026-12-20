@@ -340,6 +340,14 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
+_legacy_ingress_provider_choices = [
+    ("custom", "Custom HMAC SHA-256"),
+    ("paystack", "Paystack HMAC SHA-512"),
+    ("github", "GitHub HMAC SHA-256"),
+    ("stripe", "Stripe signed timestamp"),
+    ("shopify", "Shopify HMAC SHA-256"),
+]
+
 SPECTACULAR_SETTINGS = {
     "TITLE": "Hookstride API",
     "DESCRIPTION": "Durable, signed, retrying webhook delivery for SaaS products.",
@@ -350,12 +358,11 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         # Explicit enum names avoid collisions between unrelated "provider" fields.
         # Keep these labels aligned with the corresponding model TextChoices.
-        "IncomingSourceProviderEnum": [
-            ("custom", "Custom HMAC SHA-256"),
-            ("paystack", "Paystack HMAC SHA-512"),
-            ("github", "GitHub HMAC SHA-256"),
-            ("stripe", "Stripe signed timestamp"),
-            ("shopify", "Shopify HMAC SHA-256"),
+        "IncomingSourceProviderEnum": _legacy_ingress_provider_choices,
+        "ManagedIncomingSourceProviderEnum": [
+            *_legacy_ingress_provider_choices,
+            ("checkout", "Checkout.com"),
+            ("sumsub", "Sumsub"),
         ],
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
