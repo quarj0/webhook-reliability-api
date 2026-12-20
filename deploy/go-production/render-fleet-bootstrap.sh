@@ -119,5 +119,6 @@ GRANT UPDATE(status) ON hookstride_data.events TO hookstride_prod_go_worker;
 -- verified the actual worker binary may attest the login.
 SQL
 cat "$root/dataplane/production_publisher_grants.sql" \
-    "$root/dataplane/production_publisher_configuration.sql"
+    "$root/dataplane/production_publisher_configuration.sql" \
+    "$root/dataplane/production_publisher_refresh.sql"
 printf '\nCOMMIT;\n'

@@ -218,12 +218,90 @@ INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at)
 VALUES ('20000000-0000-4000-8000-000000000010',now()-interval '1 minute');
 SELECT set_config('hookstride.fixture_activation',
     (SELECT activation_id::text FROM hookstride_data.managed_inbound_authority),false);
+-- Before operator compatibility attestation, no production refresh proof.
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+BEGIN
+    IF hookstride_data.verify_production_publisher(
+        (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)) THEN
+        RAISE EXCEPTION 'Publisher verified without worker compatibility attestation';
+    END IF;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+INSERT INTO hookstride_data.compatible_delivery_logins(login_oid)
+VALUES ('hookstride_prod_go_worker'::regrole::oid);
+
 SELECT set_config('hookstride.fixture_stage', hookstride_data.stage_commissioned_workspace_config(
     workspace_id, allocation_id, target_id, handoff_epoch, payload)::text,false)
 FROM hookstride_data.production_configuration_stage;
 COMMIT;
 
 BEGIN ISOLATION LEVEL READ COMMITTED;
+-- The same restricted role can prove the exact binding but cannot read
+-- the underlying project roster, change ownership, or attest its worker.
+SET ROLE hookstride_prod_go_publisher;
+DO $$
+BEGIN
+    IF hookstride_data.verify_production_publisher(
+        (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)) THEN
+        RAISE EXCEPTION 'SET ROLE claimed verified publisher identity';
+    END IF;
+END;
+$$;
+RESET ROLE;
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+DECLARE
+    pin uuid := (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton);
+    binding record;
+BEGIN
+    IF NOT hookstride_data.verify_production_publisher(pin)
+       OR hookstride_data.verify_production_publisher('00000000-0000-0000-0000-000000000001') THEN
+        RAISE EXCEPTION 'Restricted production preflight did not verify exact database pin';
+    END IF;
+    SELECT * INTO binding FROM hookstride_data.commissioned_workspace_binding(
+        '10000000-0000-4000-8000-000000000010',pin);
+    IF binding.handoff_epoch IS DISTINCT FROM '30000000-0000-4000-8000-000000000010'::uuid
+       OR binding.allocation_id IS DISTINCT FROM '30000000-0000-4000-8000-000000000010'::uuid THEN
+        RAISE EXCEPTION 'Commissioned binding did not match the canonical grant';
+    END IF;
+    SELECT * INTO binding FROM hookstride_data.commissioned_workspace_binding(
+        '10000000-0000-4000-8000-000000000011',pin);
+    IF binding.handoff_epoch IS NOT NULL OR binding.allocation_id IS NOT NULL THEN
+        RAISE EXCEPTION 'Uncommissioned workspace was reported as commissioned';
+    END IF;
+    BEGIN
+        PERFORM 1 FROM hookstride_data.projects;
+        RAISE EXCEPTION 'Restricted publisher got direct project access';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        DELETE FROM hookstride_data.compatible_delivery_logins;
+        RAISE EXCEPTION 'Restricted publisher can change compatibility attestation';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+-- An active Go row without source handoff/binding is an ownership conflict.
+INSERT INTO hookstride_data.projects(id,active)
+VALUES ('20000000-0000-4000-8000-000000000011',true);
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+BEGIN
+    BEGIN
+        PERFORM hookstride_data.commissioned_workspace_binding(
+            '10000000-0000-4000-8000-000000000011',
+            (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton));
+        RAISE EXCEPTION 'Partial ownership was reported as uncommissioned';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+DELETE FROM hookstride_data.projects WHERE id='20000000-0000-4000-8000-000000000011';
+
 -- Changing the source after staging must reject the old snapshot.
 UPDATE public.webhooks_endpoint SET url='https://stale.example/'
     WHERE id='50000000-0000-4000-8000-000000000010';

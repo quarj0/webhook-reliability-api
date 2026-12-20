@@ -404,3 +404,22 @@ source/publisher orchestration. The restricted Python publication adapter
 requires committed source staging and the matching database pin, then calls
 only the bounded SQL operation in its own READ COMMITTED transaction. No
 recurring task is enabled by this step.
+
+### Restricted recurring publisher preflight
+
+The production bootstrap installs a read-only proof for the actual
+authenticated publisher session. It verifies the database pin, four
+unprivileged fleet logins, absence of table/sequence/CREATE privileges,
+worker compatibility attestation, and the required ownership, intake,
+delivery and retention guards. The binding lookup returns only the exact
+commissioned workspace's current handoff and allocation IDs, with complete
+source/target/member scope and matching reserved grant. It distinguishes an
+uncommissioned workspace (no active Go scope and no source fence) from a
+partial or conflicting handoff, which must remain blocked. Source owners
+receive only the additional database pin read required by the staging
+preflight. No direct publisher project-table grants are added.
+
+Expired Flex snapshots can settle the actual smaller published grant
+after a source-side capacity extension was committed but not published.
+Open observations still require exact capacity; expiry, membership, usage
+totals and source reservation identity remain mandatory.

@@ -281,7 +281,12 @@ BEGIN
     IF NOT FOUND OR current_grant.allocation_id IS DISTINCT FROM source.id
        OR current_grant.allocation_epoch IS DISTINCT FROM source.epoch
        OR current_grant.expires_at IS DISTINCT FROM source.expires_at
-       OR current_grant.allocated <> source.units
+       -- A source-side Flex extension may have committed just before a
+       -- crash or expiry. Settle the actual, smaller published capacity;
+       -- this exception cannot be used to observe an open or oversized grant.
+       OR (current_grant.allocated <> source.units AND NOT (
+           seal_expired AND source.source = 'flex'
+           AND current_grant.allocated > 0 AND current_grant.allocated < source.units))
        OR (seal_expired AND current_grant.expires_at > clock_timestamp())
        OR (NOT seal_expired AND current_grant.sealed_at IS NOT NULL) THEN
         RAISE insufficient_privilege USING MESSAGE = 'Publisher snapshot grant identity refused';

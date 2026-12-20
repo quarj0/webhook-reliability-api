@@ -385,6 +385,25 @@ RESET SESSION AUTHORIZATION;
 UPDATE hookstride_data.workspace_intake_grants SET consumed = 3
 WHERE allocation_id = '30000000-0000-4000-8000-000000000003';
 
+-- A committed source Flex extension that never reached the target must
+-- not make the smaller published grant impossible to settle after expiry.
+UPDATE public.billing_workspacegoallocation SET units = 25
+WHERE id = '30000000-0000-4000-8000-000000000003';
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+BEGIN
+    BEGIN
+        PERFORM hookstride_data.snapshot_commissioned_workspace_grant(
+          '10000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000003',
+          (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton),
+          '30000000-0000-4000-8000-000000000003', false);
+        RAISE EXCEPTION 'Open snapshot accepted unpublished Flex capacity';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+
 -- Rehearse an expired allocation and idempotent final snapshots. Sealing
 -- must not write source-side settlement: that is a subsequent Django commit.
 UPDATE public.billing_workspacegoallocation SET expires_at = now() - interval '1 second'
@@ -426,7 +445,7 @@ BEGIN
         JOIN public.billing_workspacegoallocation a ON a.id = g.allocation_id
         WHERE g.allocation_id = '30000000-0000-4000-8000-000000000003'
           AND g.allocated = 20 AND g.consumed = 3 AND g.sealed_at IS NOT NULL
-          AND a.consumed IS NULL AND a.units = 20
+          AND a.consumed IS NULL AND a.units = 25
     ) OR has_function_privilege('hookstride_prod_go_worker',
         'hookstride_data.snapshot_commissioned_workspace_grant(uuid,uuid,uuid,uuid,boolean)', 'EXECUTE')
        OR has_function_privilege('hookstride_prod_go_api',

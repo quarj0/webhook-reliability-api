@@ -301,6 +301,7 @@ BEGIN
         RAISE insufficient_privilege USING MESSAGE = 'Configuration source role cannot be a Go login';
     END IF;
     EXECUTE format('GRANT USAGE ON SCHEMA hookstride_data TO %I', source_owner);
+    EXECUTE format('GRANT SELECT (singleton, id) ON hookstride_data.workspace_escrow_authority TO %I', source_owner);
     EXECUTE format('GRANT EXECUTE ON FUNCTION hookstride_data.stage_commissioned_workspace_config(uuid,uuid,uuid,uuid,jsonb) TO %I', source_owner);
 END;
 $$;
