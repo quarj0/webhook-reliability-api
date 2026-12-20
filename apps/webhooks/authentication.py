@@ -116,13 +116,6 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
         route = match.view_name if match else None
         if api_key.scopes is None:
             _require_legacy_project_operation(route, request.method)
-        elif route == "destination-delivery-contract" and request.method in {"PUT", "PATCH"}:
-            # This combined form can write field maps or receiver credentials.
-            # Do not grant either by implying it from ordinary destination writes.
-            raise PermissionDenied({
-                "detail": "Scoped credentials cannot change delivery contracts.",
-                "code": "API_KEY_SCOPE_REQUIRED",
-            })
         require_django_key_scope(api_key.scopes, route_name=route, method=request.method)
 
         now = timezone.now()
