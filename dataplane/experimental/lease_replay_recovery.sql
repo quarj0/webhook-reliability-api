@@ -54,6 +54,11 @@ BEGIN
     IF NOT FOUND THEN RETURN false; END IF;
     SELECT * INTO policy FROM hookstride_data.recovery_replay_projection
     WHERE project_id=job.scope_project AND destination_id=job.scope_destination FOR SHARE;
+    IF NOT FOUND AND attempt.outcome = 'failed' THEN
+        SELECT q.project_id,q.destination_id,q.generation,q.epoch,q.policy,'team',q.cap,q.expires_at
+        INTO policy FROM hookstride_data.scheduled_replay_projection q
+        WHERE q.project_id=job.scope_project AND q.destination_id=job.scope_destination FOR SHARE;
+    END IF;
     IF NOT FOUND THEN RETURN false; END IF;
     at_time := clock_timestamp();
     IF policy.generation IS DISTINCT FROM a.config_generation
@@ -91,11 +96,12 @@ BEGIN
 
     SELECT e.id INTO source FROM hookstride_data.events e
     JOIN LATERAL (
-        SELECT h.outcome, h.failure_type, h.http_status
+        SELECT h.outcome, h.failure_type, h.http_status, h.finished_at
         FROM hookstride_data.delivery_attempts h WHERE h.event_id=e.id
         ORDER BY h.attempt_number DESC LIMIT 1
     ) last_result ON last_result.outcome='failed' AND last_result.failure_type='receiver_http'
         AND last_result.http_status BETWEEN 500 AND 599
+        AND last_result.finished_at < job.available_at - interval '30 seconds'
     WHERE e.project_id=job.scope_project AND e.destination_id=job.scope_destination
       AND e.id<>finishing_event AND e.status='failed' AND e.replayed_from IS NULL
       AND e.created_at >= m.auto_replay_activated_at AND e.recovery_policy=policy.policy
