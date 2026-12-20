@@ -81,3 +81,28 @@ catalog-only for managed setup. Before allowing provisioning, verify an
 actual callback from the named provider in a commissioned dev project and
 confirm delivery and replay behavior. Do not claim real provider support in
 the picker while setup is unavailable.
+
+### Single-project GitBucket development pilot
+
+The staging Compose files forward two optional selectors to the Django API,
+config-sync, and Go ingress: `HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER`
+and `HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROJECT`. Both default to empty.
+A project-only setting leaves Checkout.com/Sumsub unchanged. Medusa Cloud
+remains catalog-only; the GitBucket pilot cannot advertise, project, or accept it.
+
+After separately approved commissioning, the eligible selector pair is
+`gitbucket` and one disposable commissioned project UUID. Django and
+config-sync require the canonical HTTPS development ingress origin
+(`https://api-dev.hookstride.com`), and Go requires
+`staging-serve-public-ingress`. Same-project destination and current Go
+authority rules still apply. An edge advertisement alone grants no access.
+
+Do not use a production host or customer workspace. Verify effective
+environment on all three services, exact serving SHA, distinct disposable
+Django and Go databases, approved first-party TLS route, and owned receiver.
+Check Testing, uncommissioned/unrelated projects, and Medusa remain ineligible
+even if the cache contains an older broader advertisement. Use one actual
+GitBucket push and a byte-identical retry to prove a single receipt, debit,
+and signed delivery. Remove the test webhook and source then verify the
+sealed configuration is pruned. Local interoperability is not evidence of
+hosted commissioning or availability.
