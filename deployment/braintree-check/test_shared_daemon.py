@@ -70,18 +70,37 @@ class SharedDaemonTests(unittest.TestCase):
                 "old-container hs-bt-active\n",
             ("image", "ls", "-a", "--format", "{{.Repository}}:{{.Tag}}"): "old-image:local\n",
         }
-        with (patch.object(prep, "local_daemon") as verify,
+        with (patch.object(prep, "local_daemon", return_value=("boot", 100, 7)) as verify,
               patch.object(prep, "docker", side_effect=lambda *args: commands[args]),
               patch.object(prep, "read_command", side_effect=[
                   '[{"dst":"default"},{"dst":"192.168.5.0/24"}]',
                   '[{"addr_info":[{"local":"10.1.0.2","prefixlen":24}]}]',
               ])):
-            subnets, names, tags = prep.inventory()
+            identity, (subnets, names, tags) = prep.inventory()
+        self.assertEqual(identity, ("boot", 100, 7))
         self.assertEqual(verify.call_count, 2)
         expected = {"10.0.0.0/8", "10.1.0.0/24", "172.17.0.0/16", "192.168.5.0/24"}
         self.assertEqual({str(i) for i in subnets}, expected)
         self.assertEqual(names, {"old_bridge", "old_volume", "old-container", "hs-bt-active"})
         self.assertEqual(tags, {"old-image:local"})
+
+    def test_snapshot_rejects_replacement_even_if_inventory_would_match(self):
+        def replies(*args):
+            if args == ("info", "--format", "{{.Swarm.LocalNodeState}}"):
+                return "inactive"
+            if args == ("info", "--format", "{{json .DefaultAddressPools}}"):
+                return '[{"Base":"10.0.0.0/8","Size":24}]'
+            if args[:2] == ("network", "ls"):
+                return "f00000000000 bridge"
+            if args[:2] == ("network", "inspect"):
+                return "[]"
+            return ""
+
+        with (patch.object(prep, "local_daemon", side_effect=[("boot", 1, 7), ("boot", 1, 8)]),
+              patch.object(prep, "docker", side_effect=replies),
+              patch.object(prep, "read_command", side_effect=['[{"dst":"default"}]', '[{}]']),
+              self.assertRaisesRegex(ValueError, "daemon changed during inventory")):
+            prep.inventory()
 
     def test_real_compose_render_and_no_proxy_acl_weakening(self):
         cidr, proxy = prep.verify_request(SUBNET, PROJECT, OCCUPIED)

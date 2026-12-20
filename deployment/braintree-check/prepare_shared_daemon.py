@@ -11,6 +11,7 @@ import struct
 import subprocess
 import tempfile
 from pathlib import Path
+from uuid import UUID
 
 from assert_isolated_compose import ROOT, fixture_environment
 
@@ -26,6 +27,19 @@ OUTPUT = re.compile(r"/[a-zA-Z0-9_./-]+\Z")
 FILES = ("Dockerfile", "squid.conf", "same-daemon.compose.yml")
 
 
+def daemon_identity(pid):
+    boot = UUID(Path("/proc/sys/kernel/random/boot_id").read_text().strip())
+    process = (Path(f"/proc/{pid}") / "stat").read_text()
+    # The parenthesized comm field can contain spaces and parentheses.
+    fields = process.rsplit(")", 1)[-1].split()
+    if len(fields) <= 19 or fields[0] in {"X", "Z"}:
+        raise ValueError("Docker process identity unavailable")
+    start = int(fields[19])  # starttime is proc(5) field 22; fields starts at field 3.
+    if not boot.int or start <= 0:
+        raise ValueError("Docker process identity is invalid")
+    return boot, pid, start
+
+
 def local_daemon():
     """Prove the Unix peer is local dockerd in this Linux network namespace."""
     mode = os.stat(SOCKET, follow_symlinks=False)
@@ -36,6 +50,7 @@ def local_daemon():
     ))
     if main_pid <= 1:
         raise ValueError("Docker service is not already running; do not socket-activate it")
+    identity = daemon_identity(main_pid)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(3)
         sock.connect(SOCKET)
@@ -64,6 +79,9 @@ def local_daemon():
         if (pid != main_pid or (peer / "comm").read_text().strip() != "dockerd"
                 or not os.path.samefile(peer / "ns/net", "/proc/self/ns/net")):
             raise ValueError("Docker peer is not the local host daemon in this network namespace")
+    if daemon_identity(main_pid) != identity:
+        raise ValueError("Docker daemon changed during socket verification")
+    return identity
 
 
 
@@ -102,7 +120,7 @@ def configured_ipv4_pools(raw):
 
 
 def inventory():
-    local_daemon()
+    identity = local_daemon()
     if docker("info", "--format", "{{.Swarm.LocalNodeState}}").strip() != "inactive":
         raise ValueError("only a local standalone daemon is supported")
     list_format = "{{.ID}} {{.Name}}"
@@ -140,8 +158,9 @@ def inventory():
     format_ = '{{.Names}} {{.Label "com.docker.compose.project"}}'
     names.update(docker("ps", "-a", "--format", format_).split())
     tags = docker("image", "ls", "-a", "--format", "{{.Repository}}:{{.Tag}}").splitlines()
-    local_daemon()
-    return frozenset(ips), frozenset(names), frozenset(tags)
+    if local_daemon() != identity:
+        raise ValueError("Docker daemon changed during inventory")
+    return identity, (frozenset(ips), frozenset(names), frozenset(tags))
 
 
 def verify_request(subnet, project, occupied):
@@ -278,11 +297,17 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--project", required=True)
     p.add_argument("--subnet", required=True)
+    p.add_argument(
+        "--maintenance-serialized", action="store_true",
+        help="attest approved writer lock and no concurrent daemon restart",
+    )
     p.add_argument("--output", type=Path, help="new local private directory; omit for dry-run")
     args = p.parse_args()
+    if not args.maintenance_serialized:
+        p.error("hold the approved maintenance lock and prevent daemon restart before preflight")
     try:
         before = inventory()
-        cidr, proxy = verify_request(args.subnet, args.project, before)
+        cidr, proxy = verify_request(args.subnet, args.project, before[1])
         with tempfile.TemporaryDirectory(prefix="hs-bt-render-", dir="/tmp") as folder:
             path = Path(folder)
             package(path, args.project, cidr, proxy)

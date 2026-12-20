@@ -43,8 +43,18 @@ unused sandbox-only name and non-overlapping private /29:
 
 ```sh
 sudo python3 deployment/braintree-check/prepare_shared_daemon.py \
+  --maintenance-serialized \
   --project hs-bt-check-rehearsal --subnet PRIVATE_IPV4_CIDR_29
 ```
+
+Hold the approved maintenance/writer lock for the full preflight, including
+dry-run, and ensure Docker restart or reconfiguration cannot run concurrently.
+`--maintenance-serialized` is an operator attestation, not a lock the script
+acquires. If an unexpected dockerd stop races the initial socket connection,
+systemd may still activate its listener. The script rejects a changed boot
+identity, daemon PID or process start time across the inventory snapshots
+rather than trusting the replacement. It cannot eliminate the initial race;
+skip preflight if host lifecycle cannot be serialized.
 
 It verifies the running root-owned local Docker socket/systemd daemon and
 host network namespace, rejects overlaps with Docker networks, the daemon's
