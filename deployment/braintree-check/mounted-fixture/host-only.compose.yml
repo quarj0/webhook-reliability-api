@@ -146,6 +146,7 @@ services:
       HOOKSTRIDE_GO_INBOUND_CONFIG_KEY: ${FIXTURE_INBOUND_CONFIG_KEY:?ephemeral fixture key}
       HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL: postgresql://hookstride_go@postgres:5432/hookstride_go_staging?sslmode=disable
       HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD: disposable-fixture-only
+      HOOKSTRIDE_BRAINTREE_DESTINATION_ID: ${HOOKSTRIDE_BRAINTREE_DESTINATION_ID:?fresh isolated destination UUID}
       HOOKSTRIDE_BRAINTREE_MOUNTED_FIXTURE: github-disposable
     volumes:
       - type: bind
