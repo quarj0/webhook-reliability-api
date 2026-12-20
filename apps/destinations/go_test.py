@@ -22,6 +22,10 @@ _client = httpx.Client(timeout=4.0, follow_redirects=False, trust_env=False)
 _key_pattern = re.compile(r"whrk_[a-f0-9]{16}_[A-Za-z0-9_-]{43}")
 
 
+def go_destination_test_available(project):
+    return project.environment == project.Environment.PRODUCTION and uses_go_history(project)
+
+
 class GoTestInput(serializers.Serializer):
     request_id = serializers.UUIDField()
 
@@ -45,7 +49,7 @@ class GoDestinationTestView(ControlPlaneAuthenticatedView):
     def post(self, request, project_id, destination_id):
         project, member = get_project_membership(request.user, project_id)
         require_role(member, AccountMembership.Role.DEVELOPER)
-        if not uses_go_history(project):
+        if not go_destination_test_available(project):
             raise Http404
         get_object_or_404(Endpoint, pk=destination_id, project=project, is_active=True)
         data = GoTestInput(data=request.data)

@@ -21,6 +21,7 @@ from apps.destinations.capabilities import (
     atomic_destination_contract_available,
     go_destination_payload_available,
 )
+from apps.destinations.go_test import go_destination_test_available
 from apps.destinations.reachability import require_reachable_destination
 from apps.events.go_history import uses_go_history
 from apps.ingress.models import EndpointDeliveryContract
@@ -65,7 +66,7 @@ class DestinationProvisionSerializer(EndpointCreateSerializer):
 class DestinationListView(ControlPlaneAuthenticatedView):
     @extend_schema(responses=EndpointSerializer(many=True))
     def get(self, request, project_id):
-        project, _ = get_project_membership(request.user, project_id)
+        project, member = get_project_membership(request.user, project_id)
         queryset = Endpoint.objects.filter(project=project).order_by("-created_at")
         paginator = DestinationPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
@@ -73,6 +74,13 @@ class DestinationListView(ControlPlaneAuthenticatedView):
             EndpointSerializer(page, many=True).data
         )
         response["Cache-Control"] = "private, no-store"
+        response["X-Hookstride-Go-Destination-Test"] = (
+            "1" if go_destination_test_available(project) and member.role in {
+                AccountMembership.Role.OWNER,
+                AccountMembership.Role.ADMIN,
+                AccountMembership.Role.DEVELOPER,
+            } else "0"
+        )
         capacity = destination_capacity(project)
         if capacity is not None:
             response["X-Hookstride-Active-Destination-Count"] = str(capacity[0])
