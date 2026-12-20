@@ -62,6 +62,67 @@ RETURNS bigint LANGUAGE sql AS $$
         '71000000-0000-0000-0000-000000000004',7,4,'71000000-0000-0000-0000-000000000005',
         version,held,req,transaction_timestamp()+interval '10 minutes')
 $$;
+-- Malformed disposable guards must not produce a workspace fence receipt.
+SAVEPOINT disabled_guard;
+ALTER TABLE hookstride_data.delivery_outbox DISABLE TRIGGER ops_workspace_outbox_acquisition;
+SET SESSION AUTHORIZATION ops_ws_publisher_fixture;
+DO $$ BEGIN
+    BEGIN
+        PERFORM pg_temp.fixture_workspace_hold(true,0,gen_random_uuid(),true);
+        RAISE EXCEPTION 'Invalid workspace guard accepted: disabled_guard';
+    EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL;
+    END;
+END $$;
+RESET SESSION AUTHORIZATION;
+ROLLBACK TO SAVEPOINT disabled_guard;
+RELEASE SAVEPOINT disabled_guard;
+
+SAVEPOINT wrong_update_column;
+DROP TRIGGER ops_workspace_outbox_acquisition ON hookstride_data.delivery_outbox;
+CREATE TRIGGER ops_workspace_outbox_acquisition BEFORE UPDATE OF scope_project ON hookstride_data.delivery_outbox
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_ops_workspace_hold();
+SET SESSION AUTHORIZATION ops_ws_publisher_fixture;
+DO $$ BEGIN
+    BEGIN
+        PERFORM pg_temp.fixture_workspace_hold(true,0,gen_random_uuid(),true);
+        RAISE EXCEPTION 'Invalid workspace guard accepted: wrong_update_column';
+    EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL;
+    END;
+END $$;
+RESET SESSION AUTHORIZATION;
+ROLLBACK TO SAVEPOINT wrong_update_column;
+RELEASE SAVEPOINT wrong_update_column;
+
+SAVEPOINT conditional_guard;
+DROP TRIGGER ops_workspace_outbox_acquisition ON hookstride_data.delivery_outbox;
+CREATE TRIGGER ops_workspace_outbox_acquisition BEFORE UPDATE OF lease_token ON hookstride_data.delivery_outbox
+FOR EACH ROW WHEN (false) EXECUTE FUNCTION hookstride_data.guard_ops_workspace_hold();
+SET SESSION AUTHORIZATION ops_ws_publisher_fixture;
+DO $$ BEGIN
+    BEGIN
+        PERFORM pg_temp.fixture_workspace_hold(true,0,gen_random_uuid(),true);
+        RAISE EXCEPTION 'Invalid workspace guard accepted: conditional_guard';
+    EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL;
+    END;
+END $$;
+RESET SESSION AUTHORIZATION;
+ROLLBACK TO SAVEPOINT conditional_guard;
+RELEASE SAVEPOINT conditional_guard;
+
+SAVEPOINT wrong_execution_mode;
+ALTER FUNCTION hookstride_data.guard_ops_workspace_hold() SECURITY INVOKER;
+SET SESSION AUTHORIZATION ops_ws_publisher_fixture;
+DO $$ BEGIN
+    BEGIN
+        PERFORM pg_temp.fixture_workspace_hold(true,0,gen_random_uuid(),true);
+        RAISE EXCEPTION 'Invalid workspace guard accepted: wrong_execution_mode';
+    EXCEPTION WHEN object_not_in_prerequisite_state THEN NULL;
+    END;
+END $$;
+RESET SESSION AUTHORIZATION;
+ROLLBACK TO SAVEPOINT wrong_execution_mode;
+RELEASE SAVEPOINT wrong_execution_mode;
+
 SET SESSION AUTHORIZATION ops_ws_other_fixture;
 DO $$ BEGIN
     BEGIN

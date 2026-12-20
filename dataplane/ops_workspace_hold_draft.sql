@@ -115,15 +115,25 @@ BEGIN
     END IF;
     IF EXISTS (
         SELECT FROM (VALUES
-            ('hookstride_data.events'::regclass, 'ops_workspace_event_admission', 7),
-            ('hookstride_data.delivery_outbox'::regclass, 'ops_workspace_outbox_acquisition', 19),
-            ('hookstride_data.destination_permits'::regclass, 'ops_workspace_permit_acquisition', 23)
-        ) required(relation,name,kind)
+            ('hookstride_data.events'::regclass, 'ops_workspace_event_admission', 7, ARRAY[]::text[]),
+            ('hookstride_data.delivery_outbox'::regclass, 'ops_workspace_outbox_acquisition', 19,
+                ARRAY['lease_token']::text[]),
+            ('hookstride_data.destination_permits'::regclass, 'ops_workspace_permit_acquisition', 23,
+                ARRAY['lease_token']::text[])
+        ) required(relation,name,kind,columns)
         WHERE NOT EXISTS (
             SELECT FROM pg_trigger t
+            JOIN pg_proc f ON f.oid=t.tgfoid
             WHERE t.tgrelid=required.relation AND t.tgname=required.name
               AND t.tgtype=required.kind AND t.tgenabled IN ('O','A')
-              AND t.tgfoid=to_regprocedure('hookstride_data.guard_ops_workspace_hold()')
+              AND NOT t.tgisinternal AND t.tgqual IS NULL AND t.tgnargs=0
+              AND COALESCE((
+                  SELECT array_agg(a.attname::text ORDER BY a.attname::text)
+                  FROM pg_attribute a WHERE a.attrelid=t.tgrelid
+                    AND a.attnum=ANY(t.tgattr::smallint[]) AND NOT a.attisdropped
+              ), ARRAY[]::text[])=required.columns
+              AND f.oid=to_regprocedure('hookstride_data.guard_ops_workspace_hold()')
+              AND f.prosecdef
         )
     ) THEN
         RAISE object_not_in_prerequisite_state USING MESSAGE = 'Workspace Ops guards unavailable';
