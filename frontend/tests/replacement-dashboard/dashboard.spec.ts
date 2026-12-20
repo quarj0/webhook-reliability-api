@@ -622,10 +622,10 @@ test('the sign-out icon replaces the email and exits preview without a logout re
   expect(signOuts).toEqual([]);
 });
 
-test('Testing falls back to the bundled 90-source catalog without live writes', async ({page}) => {
+test('Testing falls back to the bundled 102-source catalog without live writes', async ({page}) => {
   const native = NATIVE_SOURCE_GROUPS.flatMap(group => group.providers.map(([slug,name]) => ({slug,name})));
-  expect(new Set(native.map(({slug}) => slug)).size).toBe(90);
-  const providers = [...native.map(({name}) => name), 'Medusa Store (demo)', 'GitBucket'];
+  expect(new Set(native.map(({slug}) => slug)).size).toBe(102);
+  const providers = [...native.map(({name}) => name), 'Medusa Store (demo)'];
   const groups = [...NATIVE_SOURCE_GROUPS.map(group => group.label), 'Additional simulations'];
   const requests: string[] = [];
   await page.route('**/api/**', async route => { if (!isCatalogRead(route.request())) requests.push(route.request().url()); await route.abort(); });
@@ -641,6 +641,7 @@ test('Testing falls back to the bundled 90-source catalog without live writes', 
     items.map(item => item.getAttribute('aria-label')))).toEqual(groups);
   await expect(sourceProviders.getByRole('option',{name:'Flutterwave',exact:true})).toHaveCount(1);
   await expect(sourceProviders.getByRole('option',{name:'Razorpay',exact:true})).toHaveCount(1);
+  for (const name of ['Checkout.com', 'Sumsub', 'GitBucket', 'Medusa Cloud']) await expect(sourceProviders.getByRole('option',{name,exact:true})).toHaveCount(1);
   await sourceProviders.getByRole('option',{name:'Flutterwave',exact:true}).click();
   await expect(page.getByText('Simulated in Testing. See the Source Catalog for verification details.')).toBeVisible();
   await page.getByLabel('Source Display Name').fill('Flutterwave sandbox source');
@@ -660,8 +661,9 @@ test('Testing falls back to the bundled 90-source catalog without live writes', 
   const studioProviders = page.getByRole('listbox',{name:'Originating Source'});
   expect(await studioProviders.getByRole('option').evaluateAll(options =>
     options.map(option => (option as HTMLButtonElement).value))).toEqual([...providers, 'Internal']);
-  await studioProviders.getByRole('option',{name:'Auth0',exact:true}).click();
-  await expect(studioProvider).toHaveText('Auth0');
+  await studioProviders.getByRole('option',{name:'Medusa Cloud',exact:true}).click();
+  await expect(studioProvider).toHaveText('Medusa Cloud');
+  await expect(page.getByText('No network delivery or provider signature verification takes place in this simulation.')).toBeVisible();
   await page.getByRole('button',{name:'Dispatch Signed Test Event'}).click();
   await expect(page.getByRole('button',{name:'Replay Event',exact:true})).toBeVisible();
   expect(requests).toEqual([]);
@@ -682,7 +684,7 @@ test('Production preview offers a searchable read-only source catalog', async ({
   const catalogButton = page.getByRole('button',{name:'Source Catalog'});
   await catalogButton.click();
   const catalog = page.getByRole('dialog',{name:'Incoming Source Catalog'});
-  await expect(catalog.getByRole('listitem')).toHaveCount(90);
+  await expect(catalog.getByRole('listitem')).toHaveCount(102);
   await catalog.getByRole('searchbox').fill('Razorpay');
   await expect(catalog.getByRole('listitem')).toHaveCount(1);
   await expect(catalog.getByRole('listitem')).toContainText('Not available');
@@ -755,7 +757,7 @@ test('both modes discover providers from the backend catalog without enabling li
   useMalformedCatalog = true;
   await page.reload();
   await page.getByRole('button',{name:'Source Catalog'}).click();
-  await expect(dialog.getByRole('listitem')).toHaveCount(90);
+  await expect(dialog.getByRole('listitem')).toHaveCount(102);
   await expect(dialog.getByText(/Showing the bundled catalog/)).toBeVisible();
   expect(catalogMethods.length).toBeGreaterThanOrEqual(3);
   expect(writes).toEqual([]);
