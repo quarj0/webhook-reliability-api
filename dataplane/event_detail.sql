@@ -2,7 +2,11 @@ WITH authorized AS (
     SELECT p.id
     FROM hookstride_data.scoped_history_keys k
     JOIN hookstride_data.projects p ON p.id = k.project_id
-    WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
+    WHERE k.digest = $1 AND octet_length($1) = 32
+      AND cardinality($2::uuid[]) BETWEEN 1 AND 200
+      AND (SELECT count(*) FROM hookstride_data.scoped_history_keys h WHERE h.digest = $1) = 1
+      AND p.environment = 'production' AND p.active AND k.revoked_at IS NULL
+      AND (session_user <> 'hookstride_prod_go_api' OR p.config_expires_at > statement_timestamp())
       AND hookstride_data.key_scope_allowed(k.scopes, 'events:read')
       AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
       AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())

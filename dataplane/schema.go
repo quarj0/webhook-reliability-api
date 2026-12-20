@@ -24,6 +24,6 @@ var pollingSchema string
 var testingBudgetSchema string
 
 func initializeSchema(ctx context.Context, db *pgxpool.Pool) error {
-	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL+"\n"+workspaceBudgetSchema+"\n"+pollingSchema+"\n"+testingBudgetSchema, pgx.QueryExecModeSimpleProtocol)
+	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL+"\n"+workspaceBudgetSchema+"\n"+pollingSchema+"\n"+testingBudgetSchema+"\n"+apiHistorySchema(), pgx.QueryExecModeSimpleProtocol)
 	return err
 }

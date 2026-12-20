@@ -27,10 +27,15 @@ The production API and all Django workers remain unchanged during preparation.
   `sh deploy/go-production/render-fleet-bootstrap.sh EXPECTED_DATABASE EXPECTED_TARGET_UUID`
   emits SQL for private operator review, not execution. It refuses an existing
   Go inventory, wrong pin, wrong schema owner and partial authority setup.
-  Its worker grants are explicit; it creates an API login with no application
-  grants, installs no passwords, and does not attest the worker. API grants,
-  schema owner/API privilege separation, tested restricted credentials and
-  actual worker binary verification remain required before starting the candidate.
+  Its worker grants are explicit. The API role receives only bounded, read-only
+  event detail, list/export and event-count functions that derive the project
+  from a current credential. It cannot read credential or event tables directly.
+  The bootstrap installs no passwords and does not attest the worker.
+  The remaining API write, replay, inbound, admission and metrics access paths
+  must be converted and tested before serving production traffic. Do not grant
+  broad table access to work around these missing paths. The production ingress
+  command refuses startup until the complete authorization contract exists;
+  a TLS identity pin or successful ping does not establish application readiness.
   Do not apply the rendered SQL to a live database merely because rendering succeeds.
 - Inspect existing Docker subnets and reserve the two private bridges; create
   the external Go private bridge as an internal network. Verify its actual

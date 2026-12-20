@@ -85,8 +85,8 @@ CREATE INDEX IF NOT EXISTS workspace_intake_projects_workspace_idx
     ON hookstride_data.workspace_intake_projects (workspace_id, project_id);
 
 -- No passwords or worker compatibility attestation are installed here.
--- The API login receives only schema and target-identity read access until
--- its reviewed application grants are installed.
+-- The API login receives only target-identity and credential-scoped history
+-- functions. Do not extend it with direct table grants to make intake work.
 CREATE ROLE hookstride_prod_go_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
     NOINHERIT NOREPLICATION NOBYPASSRLS;
 CREATE ROLE hookstride_prod_go_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
@@ -98,6 +98,12 @@ CREATE ROLE hookstride_prod_go_publisher LOGIN NOSUPERUSER NOCREATEDB NOCREATERO
 GRANT USAGE ON SCHEMA hookstride_data TO hookstride_prod_go_api, hookstride_prod_go_worker;
 GRANT SELECT (singleton, id) ON hookstride_data.workspace_escrow_authority
     TO hookstride_prod_go_api, hookstride_prod_go_worker;
+-- The schema initializer installs these static, read-only entrypoints.
+GRANT EXECUTE ON FUNCTION hookstride_data.api_event_details(bytea, uuid[]),
+    hookstride_data.api_event_list(bytea, text, text, text, text, text, text, integer,
+        timestamptz, timestamptz, bigint, bigint, boolean, text, text),
+    hookstride_data.api_event_stats(bytea)
+    TO hookstride_prod_go_api;
 GRANT EXECUTE ON FUNCTION hookstride_data.prune_commissioned_history(uuid)
     TO hookstride_prod_go_worker;
 GRANT SELECT ON hookstride_data.projects, hookstride_data.destinations,

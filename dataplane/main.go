@@ -158,6 +158,11 @@ func main() {
 			checkProductionFleetBinding(startup, writer, productionAPILogin, targetID) != nil {
 			log.Fatal("production Go intake database or network binding is unavailable")
 		}
+		// The restricted bootstrap deliberately grants only the history
+		// contract. Until all mutation and admission paths use authenticated
+		// scoped functions, a successful database ping is not readiness.
+		// This is a code-level release gate, not an operator feature flag.
+		log.Fatal("production Go ingress authorization contract incomplete")
 	}
 	// V2 is the normal public data-plane API. Tenant authorization and
 	// database ownership, not a deployment feature flag, gate execution.

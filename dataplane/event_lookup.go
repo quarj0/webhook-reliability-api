@@ -52,8 +52,7 @@ func queryEventDetail(ctx context.Context, db eventDetailQuerier, digest [32]byt
 	}
 	var record json.RawMessage
 	var authorized bool
-	err := db.QueryRow(ctx, eventDetailSQL+`
-SELECT EXISTS (SELECT 1 FROM authorized), (SELECT record FROM detail);`,
+	err := db.QueryRow(ctx, `SELECT authorized, record FROM hookstride_data.api_event_details($1,$2)`,
 		digest[:], []pgtype.UUID{eventID}).Scan(&authorized, &record)
 	if err != nil {
 		return nil, err
