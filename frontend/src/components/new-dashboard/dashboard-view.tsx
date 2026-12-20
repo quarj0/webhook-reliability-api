@@ -28,6 +28,8 @@ type DashboardViewProps = { dashboard: Record<string, unknown> };
 
 export function DashboardView({ dashboard }: DashboardViewProps) {
   const {
+    sourceCatalog,
+    previewProviders,
     envScopedEvents,
     selectedEvent,
     filteredEvents,
@@ -638,6 +640,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
                 {!showNoProjectEmptyState && activeNav === "test-studio" && (
                   <TestStudioSection
+                    previewProviderGroups={previewProviders.groups}
                     isSandboxEnv={isSandboxEnv}
                     handleDispatchTestWebhook={handleDispatchTestWebhook}
                     endpoints={endpoints}
@@ -658,6 +661,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Inbound source inventory, filtering and connections */}
                 {!showNoProjectEmptyState && activeNav === "sources" && (
                   <SourcesSection
+                    sourceCatalog={sourceCatalog}
+                    previewProviders={previewProviders}
                     handlePopulateScaleSources={handlePopulateScaleSources}
                     isSandboxEnv={isSandboxEnv}
                     sources={sources}
@@ -902,6 +907,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
       </div>
 
       <DashboardOverlays
+        previewProviders={previewProviders}
         activeEnvironment={activeEnvironment}
         canCreateLive={canCreateLive}
         canDestination={canDestination}

@@ -3,9 +3,9 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { PREVIEW_PROVIDERS, previewVerification } from './preview-providers';
 
 export function useResourceActions({
+  previewProviders,
   live, liveResources, activeProjectId, activeScopeRef, scope, liveRequest,
   canDestination, mutateDestination, triggerToast, newSourceName, newSourceProvider,
   setNewSourceName, setShowAddSourceModal, setSourcePage, setSources,
@@ -15,7 +15,7 @@ export function useResourceActions({
   const handleCreateSource = (e) => {
     e.preventDefault();
     if (live || !isSandboxEnv) return;
-    if (!newSourceName.trim() || !PREVIEW_PROVIDERS.includes(newSourceProvider)) return;
+    if (!newSourceName.trim() || !previewProviders.names.includes(newSourceProvider)) return;
     const slug = newSourceName
       .trim()
       .toLowerCase()
@@ -26,7 +26,7 @@ export function useResourceActions({
       name: newSourceName.trim(),
       provider: newSourceProvider,
       ingestUrl: `https://in.hookstride.example/src/${id}`,
-      verification: previewVerification(newSourceProvider),
+      verification: previewProviders.verification(newSourceProvider),
       deduplication: true,
       accepted24h: 0,
       connectedDestinations: 0,
@@ -196,7 +196,7 @@ export function useResourceActions({
       );
       return;
     }
-    const providers = PREVIEW_PROVIDERS;
+    const providers = previewProviders.names;
     const tenants = [
       "EU Merchant",
       "NG Checkout",
@@ -217,7 +217,7 @@ export function useResourceActions({
         name: `${provider} — ${t} #${num}`,
         provider,
         ingestUrl: `https://in.hookstride.example/src/${id}`,
-        verification: previewVerification(provider),
+        verification: previewProviders.verification(provider),
         deduplication: true,
         accepted24h: Math.floor(400 + Math.random() * 28000),
         connectedDestinations: 0,
