@@ -189,3 +189,13 @@ by default, suspend Django account access, or attest that every worker is
 using the final-permit path. Do not install automatically. Before enabling,
 define truthful cross-runtime reconciliation for split outcomes, expired or
 rotated allocations, and restore; verify hosted rollout and rollback.
+
+The current Ops workspace action can record a supervisor-scoped suspension
+intent when `HOOKSTRIDE_OPS_GO_WORKSPACE_HOLD_REQUESTS_ENABLED` is
+explicitly enabled. The active Production project set, handoff and
+current allocation must match exactly; mixed or incomplete ownership is
+refused. The same request returns the same pending (or unconfirmed)
+receipt, and a second request cannot replace it. No Go call, Django hold,
+workspace activation change, or restore occurs. The flag stays off by
+default; a trusted coordinator must bridge both databases before the
+dashboard can report suspension or restore.

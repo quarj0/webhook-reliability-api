@@ -12,7 +12,8 @@ from apps.webhooks.models import Account, DjangoDeliveryHold, Endpoint, Project
 
 from .desk import StaffOpsView, audit
 from .go_hold_requests import queue_destination_hold
-from .models import OpsGoDestinationHoldRequest, OpsRuntimeHoldChange
+from .go_workspace_hold_requests import queue_go_workspace_hold
+from .models import OpsGoDestinationHoldRequest, OpsGoWorkspaceHoldRequest, OpsRuntimeHoldChange
 from .redesign_operations import _input, _supervisor
 
 
@@ -105,18 +106,28 @@ def _record(workspace, data, actor, reason, hold_version, destination=None):
 
 
 def change_workspace_hold(request, slug):
-    _check_available()
+    if not settings.HOOKSTRIDE_OPS_GO_WORKSPACE_HOLD_REQUESTS_ENABLED:
+        _check_available()
     data = _input(WorkspaceHoldInput, request)
     reason = safe_text(data["reason"])
     with transaction.atomic():
         workspace = get_object_or_404(
             Account.objects.select_for_update(no_key=True), pk=data["workspaceId"], slug=slug,
         )
+        projects = list(Project.objects.select_for_update(no_key=True).filter(
+            account=workspace,
+        ).order_by("pk"))
+        if settings.HOOKSTRIDE_OPS_GO_WORKSPACE_HOLD_REQUESTS_ENABLED and any(
+            p.django_admission_epoch is not None for p in projects
+        ):
+            return queue_go_workspace_hold(workspace, projects, data, request.user, reason)
+        _check_available()
+        if OpsGoWorkspaceHoldRequest.objects.filter(
+            workspace=workspace, request_id=data["requestId"],
+        ).exists():
+            raise HoldConflict("This request ID is already recorded for a Go workspace hold.")
         if previous := _previous(workspace, data, request.user, reason):
             return _receipt(previous)
-        list(Project.objects.select_for_update(no_key=True).filter(
-            account=workspace,
-        ).order_by("pk").values_list("pk", flat=True))
         _check_runtime(workspace)
         hold = DjangoDeliveryHold.objects.filter(workspace=workspace).first()
         if data["action"] == "suspend_workspace":
@@ -156,6 +167,10 @@ class OpsDestinationHoldView(StaffOpsView):
                 Endpoint.objects.select_for_update(of=("self",)),
                 pk=destination_id, project=project,
             )
+            if OpsGoWorkspaceHoldRequest.objects.filter(
+                workspace=workspace, request_id=data["requestId"],
+            ).exists():
+                raise HoldConflict("This request ID is already recorded for a Go workspace hold.")
             if project.django_admission_epoch and settings.HOOKSTRIDE_OPS_GO_HOLD_REQUESTS_ENABLED:
                 return queue_destination_hold(
                     workspace, project, target, data, request.user, reason,

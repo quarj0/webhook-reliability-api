@@ -223,3 +223,23 @@ class OpsGoDestinationHoldRequest(models.Model):
                 name="ops_go_hold_one_pending_destination",
             ),
         ]
+
+
+class OpsGoWorkspaceHoldRequest(models.Model):
+    """Proposed full-workspace suspension, not evidence that either plane applied it."""
+
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    allocation = models.ForeignKey("billing.WorkspaceGoAllocation", on_delete=models.CASCADE)
+    target_id = models.UUIDField()
+    handoff_epoch = models.UUIDField()
+    allocation_epoch = models.PositiveBigIntegerField()
+    project_ids = models.JSONField()
+    request_id = models.UUIDField()
+    actor_id = models.PositiveBigIntegerField()
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["workspace"], name="ops_go_workspace_one_intent"),
+        ]
