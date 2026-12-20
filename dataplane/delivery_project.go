@@ -79,6 +79,11 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		}
 	}
 
+	goReplay, err := commissionedReplayMode(startup, pool, os.Getenv("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY"), fleet)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	extendedRecovery:=os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
 	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
 		log.Fatal("extended recovery requires circuit breaking and adaptive destination concurrency")
@@ -90,6 +95,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		client: client, notify: deliveryNotificationsEnabled(),
 		circuit: circuitBreakerEnabled(),
 		commissioned: epoch != "",
+		commissionedReplay: goReplay,
 		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
 		extendedRecovery: extendedRecovery,
