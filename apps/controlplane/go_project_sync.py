@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
@@ -141,13 +142,29 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         contracts = EndpointDeliveryContract.objects.in_bulk(
             destinations.values_list("id", flat=True),
         )
-    from apps.destinations.auto_replay import eligible_for_auto_replay, replay_epochs
+    from apps.destinations.auto_replay import (
+        configured_auto_replay,
+        eligible_for_auto_replay,
+        replay_epochs,
+    )
 
     available = (
         workspace_entitlement(project).plan in {"flex", "team"} if fleet
         else eligible_for_auto_replay(project, pilot_allowed=True)
     )
     selected = replay_epochs(destinations, available=available)
+    if fleet and os.environ.get("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY") == "1":
+        # Bind trigger, cap and effective plan so older pending work is fenced.
+        plan = workspace_entitlement(project).plan
+        sealed_policy = {}
+        for endpoint in destinations:
+            epoch = selected.get(endpoint.pk)
+            config = configured_auto_replay(endpoint, plan)
+            if epoch is not None and config is not None:
+                sealed_policy[endpoint.pk] = (
+                    f"{epoch}:{config.trigger}:{config.max_replays_per_event}:{plan}"
+                )
+        selected = sealed_policy
     try:
         delivery, replay_policies = seal_destinations(
             project_id,
