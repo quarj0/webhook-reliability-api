@@ -12,6 +12,9 @@ import (
 //go:embed experimental/scheduled_replay_reservation.sql
 var scheduledReservationSQL string
 
+//go:embed experimental/scheduled_replay_due.sql
+var scheduledDueSQL string
+
 func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	ctx, admin := deliveryTestDatabase(t)
 	exec := func(sql string, args ...any) {
@@ -55,10 +58,12 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	})
 
 	exec(scheduledReservationSQL, pgx.QueryExecModeSimpleProtocol)
+	exec(scheduledDueSQL, pgx.QueryExecModeSimpleProtocol)
 	t.Cleanup(func() {
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := admin.Exec(end, `DROP FUNCTION hookstride_data.reserve_scheduled_replay(uuid,uuid);
+		if _, err := admin.Exec(end, `DROP FUNCTION hookstride_data.due_scheduled_replay_destinations(uuid,integer);
+			DROP FUNCTION hookstride_data.reserve_scheduled_replay(uuid,uuid);
 			DROP TABLE hookstride_data.scheduled_replay_projection`, pgx.QueryExecModeSimpleProtocol); err != nil {
 			t.Error(err)
 		}
@@ -99,6 +104,21 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	if _, err := pinned.Exec(ctx, `UPDATE hookstride_data.events SET recovery_replay_count=0 WHERE id=$1`, event); !claimAuthoritySQLState(err, "42501") {
 		t.Fatalf("worker obtained direct replay-count access: %v", err)
 	}
+	due := postgresStore{pinned}
+	if _, err := due.dueScheduledReplayDestinations(ctx, tenant.project, 8); !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("due selector must have no worker grant by default: %v", err)
+	}
+	exec("GRANT EXECUTE ON FUNCTION hookstride_data.due_scheduled_replay_destinations(uuid,integer) TO "+pgx.Identifier{workerName}.Sanitize())
+	if rows, err := due.dueScheduledReplayDestinations(ctx, foreign.project, 8); err != nil || len(rows) != 0 {
+		t.Fatalf("foreign project disclosed candidates: %v, %v", rows, err)
+	}
+	if rows, err := due.dueScheduledReplayDestinations(ctx, tenant.project, 9); err != nil || len(rows) != 0 {
+		t.Fatalf("oversized request disclosed candidates: %v, %v", rows, err)
+	}
+	if rows, err := due.dueScheduledReplayDestinations(ctx, tenant.project, 8); err != nil || len(rows) != 1 || rows[0] != dest {
+		t.Fatalf("expected sole due destination: %v, %v", rows, err)
+	}
+
 	var changed bool
 	if err := login.QueryRow(ctx, query, tenant.project, dest).Scan(&changed); err != nil || changed {
 		t.Fatalf("unpinned worker was accepted: %t %v", changed, err)
