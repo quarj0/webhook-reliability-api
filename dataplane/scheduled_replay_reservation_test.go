@@ -19,6 +19,12 @@ var scheduledDueSQL string
 //go:embed experimental/scheduled_replay_publication.sql
 var scheduledPublicationSQL string
 
+//go:embed experimental/lease_replay_recovery.sql
+var leaseReplayRecoverySQL string
+
+//go:embed experimental/lease_replay_publication.sql
+var leaseReplayPublicationSQL string
+
 func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	ctx, admin := deliveryTestDatabase(t)
 	exec := func(sql string, args ...any) {
@@ -64,10 +70,15 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	exec(scheduledReservationSQL, pgx.QueryExecModeSimpleProtocol)
 	exec(scheduledDueSQL, pgx.QueryExecModeSimpleProtocol)
 	exec(scheduledPublicationSQL, pgx.QueryExecModeSimpleProtocol)
+	exec(leaseReplayRecoverySQL, pgx.QueryExecModeSimpleProtocol)
+	exec(leaseReplayPublicationSQL, pgx.QueryExecModeSimpleProtocol)
 	t.Cleanup(func() {
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := admin.Exec(end, `DROP FUNCTION hookstride_data.publish_scheduled_replay(uuid,bigint,jsonb);
+		if _, err := admin.Exec(end, `DROP FUNCTION hookstride_data.publish_recovery_replay(uuid,bigint,jsonb);
+			DROP FUNCTION hookstride_data.advance_lease_replay(uuid,uuid,integer);
+			DROP TABLE hookstride_data.recovery_replay_projection;
+			DROP FUNCTION hookstride_data.publish_scheduled_replay(uuid,bigint,jsonb);
 			DROP FUNCTION hookstride_data.due_scheduled_replay_destinations(uuid,integer);
 			DROP FUNCTION hookstride_data.reserve_scheduled_replay(uuid,uuid);
 			DROP TABLE hookstride_data.scheduled_replay_projection`, pgx.QueryExecModeSimpleProtocol); err != nil {
@@ -118,8 +129,8 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 		recovery_due_at=clock_timestamp()-interval '1 second' WHERE id=$1`, event)
 	exec(`DELETE FROM hookstride_data.delivery_outbox WHERE event_id=$1`, event)
 	exec(`INSERT INTO hookstride_data.delivery_attempts
-		(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,failure_type)
-		VALUES($1,1,503,'failed',0,0,'receiver_http')`, event)
+		(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,failure_type,finished_at)
+		VALUES($1,1,503,'failed',0,0,'receiver_http',clock_timestamp()-interval '1 minute')`, event)
 
 	query := `SELECT hookstride_data.reserve_scheduled_replay($1,$2)`
 	if err := pinned.QueryRow(ctx, query, tenant.project, dest).Scan(new(bool)); !claimAuthoritySQLState(err, "42501") {
@@ -190,5 +201,46 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 		FROM hookstride_data.events e WHERE id=$1`, event).Scan(&count,&queued,&accepted); err != nil ||
 		reservations != 1 || count != 10 || queued != 1 || accepted != 1 {
 		t.Fatalf("reservations=%d count=%d queued=%d accepted=%d error=%v", reservations,count,queued,accepted,err)
+	}
+
+	// Use a persisted 2xx with a new live lease. The older event has already
+	// been metered and has a terminal receiver 5xx in its retained history.
+	probe := seedDelivery(t, ctx, postgresStore{admin}, tenant)
+	const lease = "cac886c5-04af-4835-a1a1-6bef3cec3e74"
+	exec(`UPDATE hookstride_data.delivery_outbox SET lease_token=$2,
+		available_at=clock_timestamp()+interval '20 seconds' WHERE event_id=$1`, probe, lease)
+	exec(`INSERT INTO hookstride_data.delivery_attempts
+		(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us)
+		VALUES($1,1,204,'delivered',0,0)`, probe)
+	recover := `SELECT hookstride_data.advance_lease_replay($1,$2,0)`
+	if err := pinned.QueryRow(ctx, recover, probe, lease).Scan(&changed); !claimAuthoritySQLState(err, "42501") {
+		t.Fatalf("recovery should not be granted by default: %v", err)
+	}
+	exec("GRANT EXECUTE ON FUNCTION hookstride_data.advance_lease_replay(uuid,uuid,integer) TO "+pgx.Identifier{workerName}.Sanitize())
+	exec("GRANT EXECUTE ON FUNCTION hookstride_data.publish_recovery_replay(uuid,bigint,jsonb) TO "+pgx.Identifier{publisherName}.Sanitize())
+	for _, policy := range []struct { name string; cap int }{{"flex", 3}, {"team", 10}} {
+		exec(`DELETE FROM hookstride_data.delivery_outbox WHERE event_id=$1`, event)
+		exec(`UPDATE hookstride_data.events SET status='failed', recovery_replay_count=$2
+			WHERE id=$1`, event, policy.cap-1)
+		if _, err := publisher.Exec(ctx, `SELECT hookstride_data.publish_recovery_replay($1,$2,$3::jsonb)`,
+			tenant.project,generation,[]map[string]any{
+				{"destination_id": dest, "policy": strings.Repeat("11", 32), "plan": policy.name, "cap": policy.cap},
+			}); err != nil {
+			t.Fatalf("publish %s replay: %v",policy.name,err)
+		}
+		if err := pinned.QueryRow(ctx, recover, probe, "3abda370-9565-4b7c-b699-f918942724df").Scan(&changed); err != nil || changed {
+			t.Fatalf("wrong lease accepted: %t %v", changed,err)
+		}
+		if err := pinned.QueryRow(ctx,recover,probe,lease).Scan(&changed); err != nil || !changed {
+			t.Fatalf("%s recovery reservation: %t %v", policy.name, changed,err)
+		}
+		exec(`DELETE FROM hookstride_data.delivery_outbox WHERE event_id=$1`, event)
+		exec(`UPDATE hookstride_data.events SET status='failed' WHERE id=$1`, event)
+		if err := pinned.QueryRow(ctx,recover,probe,lease).Scan(&changed); err != nil || changed {
+			t.Fatalf("%s exceeded replay cap: %t %v", policy.name,changed,err)
+		}
+	}
+	if err := admin.QueryRow(ctx,`SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=$1`,tenant.project).Scan(&accepted); err != nil || accepted != 2 {
+		t.Fatalf("recovery altered original event meter: %d %v", accepted,err)
 	}
 }
