@@ -1,4 +1,4 @@
--- Disposable shared database only. No runtime configuration is published.
+-- Disposable, credential-free shared database only. Synthetic rows are never production data.
 \set ON_ERROR_STOP on
 BEGIN ISOLATION LEVEL REPEATABLE READ;
 DO $$
@@ -84,7 +84,7 @@ DECLARE
     second_stage uuid;
     previous_hash bytea;
 BEGIN
-    -- Ciphertext-shaped fixture blobs are never installed into runtime tables.
+    -- Staging must not install ciphertext-shaped fixture blobs into runtime tables.
     first_stage := hookstride_data.stage_commissioned_workspace_config(
         workspace,allocation,pin,allocation,config_payload);
     IF first_stage IS NULL OR NOT EXISTS (
@@ -132,7 +132,7 @@ BEGIN
     UPDATE public.webhooks_endpoint SET url='https://changed.example/'
       WHERE id='50000000-0000-4000-8000-000000000010';
     IF previous_hash IS NOT DISTINCT FROM hookstride_data.configuration_source_fingerprint(
-        workspace, ARRAY['20000000-0000-4000-8000-000000000010'::uuid]) THEN
+        workspace, ARRAY['20000000-0000-4000-8000-000000000010'::uuid], allocation) THEN
         RAISE EXCEPTION 'Configuration source fingerprint ignored a destination change';
     END IF;
     config_payload := jsonb_set(config_payload,'{projects,0,destinations,0,config}',
@@ -211,4 +211,135 @@ BEGIN
 END;
 $$;
 RESET SESSION AUTHORIZATION;
+
+-- Commit the source snapshot before the authenticated publisher starts a
+-- fresh READ COMMITTED transaction. The CI service database is disposable.
+INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at)
+VALUES ('20000000-0000-4000-8000-000000000010',now()-interval '1 minute');
+SELECT set_config('hookstride.fixture_activation',
+    (SELECT activation_id::text FROM hookstride_data.managed_inbound_authority),false);
+SELECT set_config('hookstride.fixture_stage', hookstride_data.stage_commissioned_workspace_config(
+    workspace_id, allocation_id, target_id, handoff_epoch, payload)::text,false)
+FROM hookstride_data.production_configuration_stage;
+COMMIT;
+
+BEGIN ISOLATION LEVEL READ COMMITTED;
+-- Changing the source after staging must reject the old snapshot.
+UPDATE public.webhooks_endpoint SET url='https://stale.example/'
+    WHERE id='50000000-0000-4000-8000-000000000010';
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+BEGIN
+    BEGIN
+        PERFORM hookstride_data.publish_commissioned_workspace_config(
+            '10000000-0000-4000-8000-000000000010','30000000-0000-4000-8000-000000000010',
+            (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton),
+            '30000000-0000-4000-8000-000000000010',current_setting('hookstride.fixture_stage')::uuid);
+        RAISE EXCEPTION 'Publisher accepted stale source configuration';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+UPDATE public.webhooks_endpoint SET url='https://changed.example/'
+    WHERE id='50000000-0000-4000-8000-000000000010';
+
+-- A destination or key conflict must roll back all prior writes. The
+-- foreign project owns the exact digest staged by the trusted source.
+INSERT INTO hookstride_data.projects(id,active)
+VALUES ('20000000-0000-4000-8000-000000000011',false);
+INSERT INTO hookstride_data.api_keys(digest,project_id)
+VALUES (decode(repeat('a',64),'hex'),'20000000-0000-4000-8000-000000000011');
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+DECLARE
+    workspace uuid := '10000000-0000-4000-8000-000000000010';
+    allocation uuid := '30000000-0000-4000-8000-000000000010';
+    pin uuid := (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton);
+    stage uuid := current_setting('hookstride.fixture_stage')::uuid;
+BEGIN
+    BEGIN
+        PERFORM hookstride_data.publish_commissioned_workspace_config(workspace,allocation,pin,allocation,gen_random_uuid());
+        RAISE EXCEPTION 'Publisher accepted a replaced stage ID';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        PERFORM hookstride_data.publish_commissioned_workspace_config(
+            '10000000-0000-4000-8000-000000000011',allocation,pin,allocation,stage);
+        RAISE EXCEPTION 'Publisher accepted foreign workspace';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        PERFORM hookstride_data.publish_commissioned_workspace_config(workspace,allocation,pin,allocation,stage);
+        RAISE EXCEPTION 'Publisher stole a foreign API key';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM hookstride_data.projects WHERE config_generation<>0)
+       OR EXISTS (SELECT FROM hookstride_data.destination_delivery)
+       OR NOT EXISTS (SELECT FROM hookstride_data.production_configuration_stage
+            WHERE stage_id=current_setting('hookstride.fixture_stage')::uuid)
+       OR NOT EXISTS (SELECT FROM hookstride_data.api_keys
+            WHERE project_id='20000000-0000-4000-8000-000000000011' AND digest=decode(repeat('a',64),'hex')) THEN
+        RAISE EXCEPTION 'Failed publication committed partial or foreign changes';
+    END IF;
+END;
+$$;
+DELETE FROM hookstride_data.api_keys WHERE project_id='20000000-0000-4000-8000-000000000011';
+INSERT INTO hookstride_data.api_keys(digest,project_id)
+VALUES (decode(repeat('c',64),'hex'),'20000000-0000-4000-8000-000000000010');
+INSERT INTO hookstride_data.destinations(project_id,id,name)
+VALUES ('20000000-0000-4000-8000-000000000010','50000000-0000-4000-8000-000000000099','Removed receiver');
+INSERT INTO hookstride_data.destination_delivery(project_id,destination_id,config,expires_at)
+VALUES ('20000000-0000-4000-8000-000000000010','50000000-0000-4000-8000-000000000099',
+    decode(repeat('3',56),'hex'),now()+interval '5 minutes');
+SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
+DO $$
+DECLARE
+    workspace uuid := '10000000-0000-4000-8000-000000000010';
+    allocation uuid := '30000000-0000-4000-8000-000000000010';
+    pin uuid := (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton);
+    stage uuid := current_setting('hookstride.fixture_stage')::uuid;
+BEGIN
+    PERFORM hookstride_data.publish_commissioned_workspace_config(workspace,allocation,pin,allocation,stage);
+    BEGIN
+        PERFORM hookstride_data.publish_commissioned_workspace_config(workspace,allocation,pin,allocation,stage);
+        RAISE EXCEPTION 'Consumed stage renewed the lease twice';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END;
+$$;
+RESET SESSION AUTHORIZATION;
+DO $$
+DECLARE project uuid := '20000000-0000-4000-8000-000000000010';
+BEGIN
+    IF EXISTS (SELECT FROM hookstride_data.production_configuration_stage)
+       OR NOT EXISTS (SELECT FROM hookstride_data.projects p
+            WHERE p.id=project AND p.active AND p.config_generation=1 AND p.monthly_limit IS NULL
+              AND p.config_expires_at>clock_timestamp() AND p.log_retention_days=7)
+       OR NOT EXISTS (SELECT FROM hookstride_data.managed_inbound_authority a
+            WHERE a.project_id=project AND a.expires_at>clock_timestamp()
+              AND a.activation_id<>current_setting('hookstride.fixture_activation')::uuid)
+       OR NOT EXISTS (SELECT FROM hookstride_data.api_keys k WHERE k.project_id=project
+            AND k.digest=decode(repeat('a',64),'hex') AND k.revoked_at IS NULL)
+       OR NOT EXISTS (SELECT FROM hookstride_data.api_keys k WHERE k.project_id=project
+            AND k.digest=decode(repeat('c',64),'hex') AND k.revoked_at IS NOT NULL)
+       OR NOT EXISTS (SELECT FROM hookstride_data.destination_delivery d WHERE d.project_id=project
+            AND d.destination_id='50000000-0000-4000-8000-000000000010'
+            AND d.config=decode(repeat('1',56),'hex') AND d.expires_at>clock_timestamp())
+       OR NOT EXISTS (SELECT FROM hookstride_data.destinations d WHERE d.project_id=project
+            AND d.id='50000000-0000-4000-8000-000000000099' AND NOT d.active)
+       OR NOT EXISTS (SELECT FROM hookstride_data.destination_delivery d WHERE d.project_id=project
+            AND d.destination_id='50000000-0000-4000-8000-000000000099' AND octet_length(d.config)=0)
+       OR NOT EXISTS (SELECT FROM hookstride_data.inbound_source_configs c WHERE c.project_id=project
+            AND c.id='60000000-0000-4000-8000-000000000010' AND c.expires_at>clock_timestamp())
+       OR EXISTS (SELECT FROM hookstride_data.projects p WHERE p.id<>project AND p.config_generation<>0) THEN
+        RAISE EXCEPTION 'Whole-workspace configuration publication verification failed';
+    END IF;
+END;
+$$;
 ROLLBACK;

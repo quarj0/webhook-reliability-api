@@ -8,7 +8,9 @@ from django.conf import settings
 from django.db import connection, transaction
 from django.utils import timezone
 
-from apps.billing.go_escrow import GoEscrowConflict, _read_allocation, allocation_plan_current
+from apps.billing.go_escrow import (
+    GoEscrowConflict, _read_allocation, _target_identity, allocation_plan_current,
+)
 from apps.controlplane.go_fleet_commission import (
     _active_scope,
     _configuration,
@@ -144,3 +146,35 @@ def stage_commissioned_configuration(
         if cursor.fetchone() is not None:
             raise GoEscrowConflict("The trusted source stage returned multiple identities.")
         return row[0]
+
+
+def publish_staged_configuration(
+    target, *, workspace_id, allocation_id, expected_target_id, handoff_epoch, stage_id,
+):
+    """Consume a witness with the restricted publisher, in its own committed transaction.
+
+    The source staging transaction must already be committed. The database
+    authenticates the publisher session and rechecks all tenant/resource
+    scope. A retry after an ambiguous commit must stage a fresh snapshot.
+    """
+    workspace_id, allocation_id, expected_target_id, handoff_epoch, stage_id = (
+        UUID(str(value)) for value in (
+            workspace_id, allocation_id, expected_target_id, handoff_epoch, stage_id,
+        )
+    )
+    if connection.in_atomic_block or not all(
+        value.int for value in (workspace_id, allocation_id, expected_target_id, handoff_epoch, stage_id)
+    ):
+        raise GoEscrowConflict("Expected a committed source stage and nonzero identities.")
+    if _target_identity(target) != expected_target_id:
+        raise GoEscrowConflict("Go target identity does not match the configuration stage.")
+    with target.transaction(), target.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        cursor.execute("SET LOCAL statement_timeout = '15s'")
+        cursor.execute(
+            """SELECT hookstride_data.publish_commissioned_workspace_config(
+                   %s, %s, %s, %s, %s)""",
+            (workspace_id, allocation_id, expected_target_id, handoff_epoch, stage_id),
+        )
+        if cursor.fetchone() is None or cursor.fetchone() is not None:
+            raise GoEscrowConflict("Expected a single configuration publication result.")

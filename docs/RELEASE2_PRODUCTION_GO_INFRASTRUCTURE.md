@@ -373,7 +373,7 @@ target project scope, current durable allocation, existing Go worker and
 publisher authority, and exact active API key, destination and inbound
 source identities. It stores ciphertext-shaped configuration fields and
 digests, not plaintext signing material, and a source-row fingerprint that
-includes configuration, route, delivery-contract and subscription changes.
+includes the reservation, configuration, route, delivery-contract and subscription changes.
 Every successful stage replaces the previous stage and expires within 60
 seconds or the current grant expiry, whichever is earlier. Explicit scoped
 API keys or a nonproduction execution environment are refused by this v1
@@ -385,14 +385,22 @@ The Go publisher, worker and API logins cannot stage, read or modify the
 mailbox directly. A hosted shared PostgreSQL rehearsal checks the complete
 source scope, foreign keys, missing configuration, source fingerprint
 changes, replacement and permission denials. The stage does not write any
-runtime configuration, renew its lease, or transfer authority. The remaining
-publisher operation must consume the exact current stage under the Go
-workspace and source locks, recheck the live canonical source fingerprint,
-atomically apply the entire workspace configuration, and remove the used
-stage. The Django `stage_commissioned_configuration` adapter now uses the
+runtime configuration, renew its lease, or transfer authority. The restricted publisher operation consumes the exact current stage under
+Go workspace and source locks, rechecks the live canonical source fingerprint,
+atomically applies the grant and entire workspace configuration, and removes
+the used stage. A stage cannot be replayed: after an ambiguous commit result,
+the caller must obtain a fresh source stage. The refresh cannot create project
+ownership, change its login or handoff, revive expired inbound activation IDs,
+or overwrite credentials belonging to a different project. Configuration
+leases are capped by the grant expiry. The disposable hosted rehearsal checks
+stale source state, incorrect stage/workspace, foreign key conflict rollback,
+successful publication, omission revocation and stage reuse. The Django `stage_commissioned_configuration` adapter now uses the
 existing configuration builder, checks the exact fenced roster and current
 reservation, and constructs only digests and encrypted blobs within the same
 durable REPEATABLE READ source transaction as the SQL stage. It has no target
 connection or Go lease writes. Its live connection must be verified against
 the source-table owner. Expired mailbox rows must be cleaned by the reviewed
-source/publisher orchestration. No recurring task is enabled by this step.
+source/publisher orchestration. The restricted Python publication adapter
+requires committed source staging and the matching database pin, then calls
+only the bounded SQL operation in its own READ COMMITTED transaction. No
+recurring task is enabled by this step.

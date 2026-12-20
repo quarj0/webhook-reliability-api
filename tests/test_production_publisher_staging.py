@@ -11,6 +11,7 @@ from django.utils import timezone
 from apps.billing.go_escrow import GoEscrowConflict
 from apps.controlplane.go_production_config import (
     _project_payload,
+    publish_staged_configuration,
     stage_commissioned_configuration,
 )
 from apps.controlplane.go_project_sync import IntakeConfiguration
@@ -135,3 +136,51 @@ def test_stage_rejects_wrong_reservation_before_reading_or_writing_config(stage_
     configuration.assert_not_called()
     assert all("stage_commissioned_workspace_config" not in call.args[0]
                for call in cursor.execute.call_args_list)
+
+
+@pytest.fixture
+def publisher_fixture():
+    target = MagicMock()
+    cursor = target.cursor.return_value.__enter__.return_value
+    cursor.fetchone.side_effect = [("",), None]
+    with (
+        patch(f"{MODULE}.connection") as connection,
+        patch(f"{MODULE}._target_identity", return_value=TARGET) as identity,
+    ):
+        connection.in_atomic_block = False
+        yield target, cursor, connection, identity
+
+
+def publish(target, **kwargs):
+    publish_staged_configuration(target, **{
+        "workspace_id": WORKSPACE, "allocation_id": ALLOCATION, "expected_target_id": TARGET,
+        "handoff_epoch": ALLOCATION, "stage_id": STAGE, **kwargs,
+    })
+
+
+def test_publish_uses_only_the_restricted_operation(publisher_fixture):
+    target, cursor, _, identity = publisher_fixture
+    publish(target)
+    identity.assert_called_once_with(target)
+    target.transaction.assert_called_once()
+    assert cursor.execute.call_args_list[0].args == ("SET TRANSACTION ISOLATION LEVEL READ COMMITTED",)
+    sql, parameters = cursor.execute.call_args.args
+    assert "publish_commissioned_workspace_config" in sql
+    assert parameters == (WORKSPACE, ALLOCATION, TARGET, ALLOCATION, STAGE)
+    target.transaction.return_value.__exit__.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ("source_transaction", "wrong_database", "zero_stage"))
+def test_publish_refuses_invalid_binding_before_target_write(publisher_fixture, failure):
+    target, cursor, connection, identity = publisher_fixture
+    kwargs = {}
+    if failure == "source_transaction":
+        connection.in_atomic_block = True
+    elif failure == "wrong_database":
+        identity.return_value = FOREIGN
+    else:
+        kwargs["stage_id"] = UUID(int=0)
+    with pytest.raises(GoEscrowConflict):
+        publish(target, **kwargs)
+    cursor.execute.assert_not_called()
+    target.transaction.assert_not_called()
