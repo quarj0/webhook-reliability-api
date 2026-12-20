@@ -75,6 +75,9 @@ func (a api) routes() http.Handler {
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
 	}
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
+	if a.publicV2API {
+		mux.HandleFunc("GET /api/v2/events/export/{$}", bounded(make(chan struct{}, 1), a.exportProjectHistory))
+	}
 	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
