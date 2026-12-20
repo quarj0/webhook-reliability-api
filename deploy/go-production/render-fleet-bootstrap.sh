@@ -118,5 +118,6 @@ GRANT UPDATE(status) ON hookstride_data.events TO hookstride_prod_go_worker;
 -- Deliberately no compatibility attestation here: only an operator who has
 -- verified the actual worker binary may attest the login.
 SQL
-cat "$root/dataplane/production_publisher_grants.sql"
+cat "$root/dataplane/production_publisher_grants.sql" \
+    "$root/dataplane/production_publisher_configuration.sql"
 printf '\nCOMMIT;\n'

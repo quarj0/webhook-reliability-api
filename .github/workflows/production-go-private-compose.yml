@@ -10,6 +10,7 @@ on:
       - deploy/go-production/**
       - scripts/ci/check-go-production-compose.py
       - scripts/ci/rehearse-production-publisher.sql
+      - scripts/ci/rehearse-production-configuration.sql
       - scripts/ci/production-go-images.sh
       - scripts/ci/production_candidate.py
       - scripts/ops/production_candidate_admission.py
@@ -218,6 +219,8 @@ jobs:
           [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
             -d hookstride_production_fixture < scripts/ci/rehearse-production-publisher.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci \
+            -d hookstride_production_fixture < scripts/ci/rehearse-production-configuration.sql
 
   rehearse-exact-go-images:
     if: github.repository == 'quarj0/webhook-reliability-api'

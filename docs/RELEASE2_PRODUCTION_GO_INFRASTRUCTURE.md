@@ -362,3 +362,34 @@ used, and no customer-selected target is contacted. This tests the actual
 image's private-destination filtering; it does not replace production-host
 network isolation, real DNS/TLS and public-receiver validation or close the
 outstanding parent security review on its own.
+
+### Source-attested configuration mailbox
+
+The bootstrap installs a single bounded configuration staging row per
+commissioned workspace. The trusted Django source-table owner must create
+the encrypted configuration and stage it in the same REPEATABLE READ
+transaction. The mailbox accepts only a complete, exact fenced source and
+target project scope, current durable allocation, existing Go worker and
+publisher authority, and exact active API key, destination and inbound
+source identities. It stores ciphertext-shaped configuration fields and
+digests, not plaintext signing material, and a source-row fingerprint that
+includes configuration, route, delivery-contract and subscription changes.
+Every successful stage replaces the previous stage and expires within 60
+seconds or the current grant expiry, whichever is earlier. Explicit scoped
+API keys or a nonproduction execution environment are refused by this v1
+contract rather than silently projecting broader privileges. Additive
+backend-dev environment and scope schema changes require coordinated
+contract verification before a production promotion.
+
+The Go publisher, worker and API logins cannot stage, read or modify the
+mailbox directly. A hosted shared PostgreSQL rehearsal checks the complete
+source scope, foreign keys, missing configuration, source fingerprint
+changes, replacement and permission denials. The stage does not write any
+runtime configuration, renew its lease, or transfer authority. The remaining
+publisher operation must consume the exact current stage under the Go
+workspace and source locks, recheck the live canonical source fingerprint,
+atomically apply the entire workspace configuration, and remove the used
+stage. The Django adapter must construct its encrypted payload in the same
+source transaction, and its live connection must be verified against the
+source-table owner. Expired mailbox rows must be cleaned by the reviewed
+source/publisher orchestration. No recurring task is enabled by this step.
