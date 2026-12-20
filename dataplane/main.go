@@ -210,13 +210,14 @@ func main() {
 		Addr: listen,
 		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
 			publicManagedIngress: publicIngress,
+			opsPollingReader:     postgresStore{metrics},
 			previewAuthorization: previewAuthorization,
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
-			admission:            admission,
+			admission:               admission,
 			destinationHealthReader: postgresStore{metrics},
-			recoveryNoticeReader: postgresStore{metrics},
+			recoveryNoticeReader:    postgresStore{metrics},
 			ready: func(ctx context.Context) error {
 				if productionIngress {
 					if err := checkProductionFleetBinding(ctx, writer, productionAPILogin, targetID); err != nil {

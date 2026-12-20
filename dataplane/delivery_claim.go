@@ -47,6 +47,10 @@ func (s postgresStore) claimDeliveryWithLimits(ctx context.Context, scope destin
 }
 
 func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit, limited, adaptive bool) (*deliveryJob, error) {
+	return s.claimDeliveryWithOpsFence(ctx, scope, leaseDuration, circuit, limited, adaptive, false)
+}
+
+func (s postgresStore) claimDeliveryWithOpsFence(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit, limited, adaptive, opsFence bool) (*deliveryJob, error) {
 	var job deliveryJob
 	scopeFilter := `AND o.scope_destination = $2::uuid AND m.project_id IS NULL`
 	var destination *string
@@ -75,6 +79,10 @@ func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scop
 		circuitFilter += ` AND (SELECT count(*) FROM hookstride_data.destination_permits dp
 			WHERE dp.project_id=o.scope_project AND dp.destination_id=o.scope_destination
 			AND dp.expires_at>statement_timestamp()) < ` + strconv.Itoa(destinationConcurrency)
+	}
+	if opsFence {
+		// The locking trigger resolves publication between selection and acquisition.
+		circuitFilter += ` AND hookstride_data.destination_ops_pause_allows_candidate(o.scope_project, o.scope_destination)`
 	}
 	err := s.db.QueryRow(ctx, `
 		WITH candidate AS (

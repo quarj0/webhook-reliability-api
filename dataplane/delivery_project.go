@@ -64,6 +64,13 @@ func runProjectWorker(ctx, startup context.Context, dsn string, production bool)
 	if production && (!fleet || epoch != "1") {
 		log.Fatal("production Go worker requires a pinned fleet and authority epoch")
 	}
+	limitDestination := os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1"
+	adaptiveDestination := os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1"
+	opsHoldRequired, err := deliveryOpsHoldRequired(os.Getenv("HOOKSTRIDE_GO_REQUIRE_OPS_HOLD_WORKER"),
+		epoch != "", limitDestination || adaptiveDestination)
+	if err != nil {
+		log.Fatal(err)
+	}
 	pool := openPoolWithEpoch(startup, dsn, int32(parallelism), epoch)
 	defer pool.Close()
 	targetID := os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID")
@@ -72,6 +79,12 @@ func runProjectWorker(ctx, startup context.Context, dsn string, production bool)
 	}
 	if !(postgresStore{pool}).projectWorkerReady(startup, projects, allowIdle || fleet) {
 		log.Fatal("delivery schema or synced project is unavailable")
+	}
+
+	if opsHoldRequired {
+		if err := (postgresStore{pool}).requireOpsHoldWorkerSchema(startup); err != nil {
+			log.Fatal(err)
+		}
 	}
 
 	if !fleet && len(projects) == 0 {
@@ -86,22 +99,23 @@ func runProjectWorker(ctx, startup context.Context, dsn string, production bool)
 		}
 	}
 
-	extendedRecovery:=os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
-	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
+	extendedRecovery := os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
+	if extendedRecovery && (!circuitBreakerEnabled() || !adaptiveDestination) {
 		log.Fatal("extended recovery requires circuit breaking and adaptive destination concurrency")
 	}
 	client := deliveryReceiverClient(proxy, parallelism)
 	defer client.CloseIdleConnections()
 	worker := deliveryWorker{
-		store: postgresStore{pool},
+		store:  postgresStore{pool},
 		client: client, notify: deliveryNotificationsEnabled(),
-		circuit: circuitBreakerEnabled(),
-		commissioned: epoch != "",
-		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
-		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
-		extendedRecovery: extendedRecovery,
-		terminalNotices: true,
-		observeHTTP: configuredDeliveryHTTPObserver(),
+		circuit:             circuitBreakerEnabled(),
+		commissioned:        epoch != "",
+		limitDestination:    limitDestination,
+		adaptiveDestination: adaptiveDestination,
+		opsDestinationFence: opsHoldRequired,
+		extendedRecovery:    extendedRecovery,
+		terminalNotices:     true,
+		observeHTTP:         configuredDeliveryHTTPObserver(),
 	}
 	if fleet {
 		if production {

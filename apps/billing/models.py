@@ -30,6 +30,8 @@ class WorkspaceGoAllocation(models.Model):
     observed_consumed = models.PositiveBigIntegerField(null=True)
     usage_observed_at = models.DateTimeField(null=True)
     project_usage = models.JSONField(null=True)
+    target_observed_units = models.PositiveBigIntegerField(null=True)
+    target_units_observed_at = models.DateTimeField(null=True)
 
     class Meta:
         constraints = [
@@ -58,6 +60,21 @@ class WorkspaceGoAllocation(models.Model):
                                usage_observed_at__isnull=False)
                 ),
                 name="go_escrow_observed_consumed",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        target_observed_units__isnull=True,
+                        target_units_observed_at__isnull=True,
+                    )
+                    | models.Q(
+                        target_observed_units__gt=0,
+                        target_observed_units__isnull=False,
+                        target_observed_units__lte=models.F("units"),
+                        target_units_observed_at__isnull=False,
+                    )
+                ),
+                name="go_escrow_target_units_evidence",
             ),
         ]
 
