@@ -433,6 +433,8 @@ export function LiveKeys({ projectId, initial }) {
     .filter((scope) => typeof scope?.id === "string" && scope.id.length > 0)
     .map((scope) => ({
       id: scope.id,
+      title: typeof scope.title === "string" ? scope.title : undefined,
+      group: typeof scope.group === "string" ? scope.group : undefined,
       desc: typeof scope.description === "string" ? scope.description : "",
     }));
   async function mutate(action, payload) {

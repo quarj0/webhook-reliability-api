@@ -174,7 +174,7 @@ test('scoped API keys are created, revealed once, rotated and revoked; productio
   await dialog.getByLabel('Key Name').fill('Preview worker');
   await dialog.getByRole('button',{name:/Permissions \(Scopes\)/}).click();
   await dialog.getByRole('textbox',{name:'Search permissions'}).fill('replay');
-  await dialog.getByRole('checkbox',{name:/replay:execute/}).check();
+  await dialog.getByRole('checkbox',{name:/events:replay/}).check();
   await dialog.getByRole('button',{name:'Done',exact:true}).click();
   await dialog.getByLabel('Expiration',{exact:true}).selectOption('never');
   await dialog.getByRole('button',{name:'Generate Secret Key'}).click();
@@ -184,7 +184,7 @@ test('scoped API keys are created, revealed once, rotated and revoked; productio
   await page.getByRole('button',{name:'Dismiss secret banner'}).click();
   await expect(secret).toHaveCount(0);
   const row=page.getByRole('row').filter({hasText:'Preview worker'});
-  await expect(row).toContainText('replay:execute');
+  await expect(row).toContainText('Replay failed or historical events');
   await expect(row).toContainText('No expiration');
   await row.getByRole('button',{name:'Rotate'}).click();
   await page.getByRole('button',{name:'Confirm Rotation'}).click();
@@ -951,4 +951,29 @@ test('refresh restores the dashboard section and mode without a soft-switch relo
   await page.goto('/dashboard?mode=unknown&section=__proto__');
   await expect(page.getByRole('button',{name:'Open navigation menu for Testing',exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Delivery Overview & Telemetry',exact:true})).toBeVisible();
+});
+
+
+test('preview full project permission is explicit and mutually exclusive with granular selection', async ({page}) => {
+  await page.goto('/dashboard');
+  await navigate(page,'API Keys & Security');
+  await page.getByRole('button',{name:'Create API Key'}).click();
+  const dialog=page.getByRole('dialog',{name:'Create Scoped API Key'});
+  await dialog.getByLabel('Key Name').fill('Full access preview');
+  await expect(dialog.getByRole('button',{name:'Generate Secret Key'})).toBeDisabled();
+  await dialog.getByRole('button',{name:/Permissions \(Scopes\)/}).click();
+  const full=dialog.getByRole('checkbox',{name:/Full project access/});
+  await full.check();
+  await expect(full).toBeChecked();
+  await dialog.getByRole('textbox',{name:'Search permissions'}).fill('send webhook');
+  await dialog.getByRole('checkbox',{name:/events:write/}).check();
+  await dialog.getByRole('textbox',{name:'Search permissions'}).clear();
+  await expect(full).not.toBeChecked();
+  await full.check();
+  await expect(dialog.getByRole('checkbox',{name:/events:write/})).not.toBeChecked();
+  await dialog.getByRole('button',{name:'Done',exact:true}).click();
+  await dialog.getByRole('button',{name:'Generate Secret Key'}).click();
+  const row=page.getByRole('row').filter({hasText:'Full access preview'});
+  await expect(row).toContainText('Full project access');
+  await expect(row).not.toContainText('Send webhook events');
 });
