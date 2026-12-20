@@ -129,7 +129,7 @@ services:
       HOOKSTRIDE_BRAINTREE_MOUNTED_FIXTURE: github-disposable
     volumes:
       - "$root/dataplane:/fixture-sql:ro"
-      - "$root/deployment/braintree-check/mounted-fixture/bootstrap.py:/fixture.py:ro"
+      - "$root/deployment/braintree-check/mounted-fixture/bootstrap.py:/app/fixture.py:ro"
 networks:
   api-access:
     internal: true
@@ -182,7 +182,7 @@ assert y["services"]["braintree-sandbox-verifier"]["network_mode"]=="none"
 "${stack[@]}" up -d --no-build --pull never --wait --wait-timeout 60 postgres django-fixture
 # Database init is completed by the real Go command from the guarded baseline.
 "${stack[@]}" run --rm --no-deps --pull never init-schema
-"${stack[@]}" run --rm --no-deps --pull never -T config-sync python /fixture.py seed > "$dir/scope"
+"${stack[@]}" run --rm --no-deps --pull never -T config-sync python /app/fixture.py seed > "$dir/scope"
 [[ "$(wc -l < "$dir/scope")" -eq 6 ]]
 for kind in TARGET WORKSPACE PROJECT SOURCE ACTIVATION DESTINATION; do
   [[ "$(grep -Ec "^HOOKSTRIDE_BRAINTREE_${kind}_ID=[a-f0-9-]{36}$" "$dir/scope")" -eq 1 ]]
@@ -191,7 +191,7 @@ sed -i -E '/^HOOKSTRIDE_BRAINTREE_(TARGET|WORKSPACE|PROJECT|SOURCE|ACTIVATION|DE
 cat "$dir/scope" >> "$env_file"
 target="$(sed -n 's/^HOOKSTRIDE_BRAINTREE_TARGET_ID=//p' "$dir/scope")"
 printf 'HOOKSTRIDE_GO_FLEET_TARGET_ID=%s\n' "$target" >> "$env_file"
-"${stack[@]}" run --rm --no-deps --pull never -T config-sync python /fixture.py before
+"${stack[@]}" run --rm --no-deps --pull never -T config-sync python /app/fixture.py before
 
 "${stack[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 70 go-api braintree-sandbox-verifier
 check_path="/braintree-sandbox-check/$(openssl rand -hex 16)"
@@ -228,12 +228,12 @@ done
 
 # The only callback enters the private capture socket. Form stays in the pipe.
 docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-  -v "$root/dataplane/testdata/braintree_offline_sdk_fixture.py:/fixture-sign.py:ro" \
-  "$sdk_image" /app/.venv/bin/python /fixture-sign.py generate check |
+  -v "$root/dataplane/testdata/braintree_offline_sdk_fixture.py:/app/fixture-sign.py:ro" \
+  "$sdk_image" /app/.venv/bin/python /app/fixture-sign.py generate check |
   sudo curl --silent --show-error --fail --noproxy '*' --max-time 20 --unix-socket "$dir/capture/check.sock" \
     -o /dev/null -H 'Content-Type: application/x-www-form-urlencoded' \
     --data-binary @- "http://localhost$check_path"
-"${stack[@]}" run --rm --no-deps --pull never -T config-sync python /fixture.py after
+"${stack[@]}" run --rm --no-deps --pull never -T config-sync python /app/fixture.py after
 
 for _ in {1..85}; do
   if [[ "$(docker inspect "$cap_id" --format '{{.State.Running}}')" == false ]]; then break; fi
