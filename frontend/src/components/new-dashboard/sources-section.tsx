@@ -2,6 +2,7 @@
 // @ts-nocheck
 'use client';
 
+import { sourceProviderDisplayName } from './native-source-catalog';
 import { Check, Copy, Plus, Search, Trash2 } from 'lucide-react';
 import { ConnectionsSection } from './connections-section';
 import { NativeSourceForm } from './native-source-form';
@@ -70,7 +71,7 @@ export function SourcesSection({
                         : 'bg-[#09090b] text-zinc-400 border-zinc-800 hover:text-zinc-200'
                     }`}
                   >
-                    {prov} ({count})
+                    {sourceProviderDisplayName(prov)} ({count})
                   </button>
                 ))}
               </div>
@@ -173,7 +174,7 @@ export function SourcesSection({
                                 <HighlightText text={src.name} query={sourceQuery} />
                               </span>
                               <span className="px-1.5 py-0.2 rounded bg-zinc-900 border border-zinc-800 font-mono text-[10px] text-indigo-300">
-                                {src.provider}
+                                {sourceProviderDisplayName(src.provider)}
                               </span>
                             </div>
                             <div className="font-mono text-[10px] text-zinc-500 mt-0.5">
@@ -242,7 +243,7 @@ export function SourcesSection({
                             <HighlightText text={src.name} query={sourceQuery} />
                           </span>
                           <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[11px] font-mono text-indigo-300">
-                            {src.provider}
+                            {sourceProviderDisplayName(src.provider)}
                           </span>
                         </div>
                         <p className="text-[11px] text-zinc-400 mt-1">{isSandboxEnv ? previewProviders.verification(src.provider, src.verification) : src.verification}</p>

@@ -1,5 +1,6 @@
 'use client';
 
+import { sourceProviderDisplayName } from './native-source-catalog';
 import { useId, useRef, useState } from 'react';
 import { BookOpen, X } from 'lucide-react';
 import { LIVE_SETUP_SOURCE_SLUGS, type SourceGroups } from './native-source-catalog';
@@ -14,7 +15,7 @@ export function SourceCatalogDialog({ groups, usingFallback, availableManaged = 
   const needle = query.trim().toLocaleLowerCase();
   const visible = groups.map(({label, providers}) => ({
     label,
-    providers: providers.filter(row => row.some(value => value.toLocaleLowerCase().includes(needle))),
+    providers: providers.filter(row => row.some(value => value.toLocaleLowerCase().includes(needle) || sourceProviderDisplayName(value).toLocaleLowerCase().includes(needle))),
   })).filter(group => group.providers.length);
 
   return (
@@ -51,7 +52,7 @@ export function SourceCatalogDialog({ groups, usingFallback, availableManaged = 
                     {providers.map(([slug,name,method]) => (
                       <li key={slug} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-2 py-2 text-xs">
                         <div className="min-w-0">
-                          <div className="font-medium text-zinc-100">{name}</div>
+                          <div className="font-medium text-zinc-100">{sourceProviderDisplayName(name)}</div>
                           <div className="wrap-anywhere text-zinc-400">{method}</div>
                         </div>
                         <span className="rounded border border-zinc-700 px-1.5 py-0.5 text-[10px] text-zinc-400">{availableManaged.includes(slug) ? 'Available for this project' : LIVE_SETUP_SOURCE_SLUGS.has(slug) ? 'Project-dependent' : 'Not available'}</span>

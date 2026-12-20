@@ -641,6 +641,7 @@ test('Testing falls back to the bundled 90-source catalog without live writes', 
     items.map(item => item.getAttribute('aria-label')))).toEqual(groups);
   await expect(sourceProviders.getByRole('option',{name:'Flutterwave',exact:true})).toHaveCount(1);
   await expect(sourceProviders.getByRole('option',{name:'Razorpay',exact:true})).toHaveCount(1);
+  for (const name of ['Medusa Store', 'Meta', 'WhatsApp Business']) await expect(sourceProviders.getByRole('option',{name,exact:true})).toHaveCount(1);
   await sourceProviders.getByRole('option',{name:'Flutterwave',exact:true}).click();
   await expect(page.getByText('Simulated in Testing. See the Source Catalog for verification details.')).toBeVisible();
   await page.getByLabel('Source Display Name').fill('Flutterwave sandbox source');
@@ -650,7 +651,8 @@ test('Testing falls back to the bundled 90-source catalog without live writes', 
   await page.getByRole('button',{name:'Add 104 Sample Sources'}).click();
   const providerFilterLabels = await page.getByRole('button').evaluateAll(buttons => buttons.map(button => button.textContent?.trim() ?? ''));
   const providerFilters = new Set(providerFilterLabels.map(label => label.replace(/ \([0-9]+\)$/, '')));
-  expect(providers.filter(provider => !providerFilters.has(provider))).toEqual([]);
+  const display = { 'Medusa Store (demo)': 'Medusa Store', 'Meta (Facebook / Instagram / Messenger)': 'Meta', 'WhatsApp Business (Meta)': 'WhatsApp Business' };
+  expect(providers.filter(provider => !providerFilters.has(display[provider as keyof typeof display] ?? provider))).toEqual([]);
   await page.getByRole('button',{name:'Remove Sample Sources'}).click();
   await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
 
@@ -660,6 +662,7 @@ test('Testing falls back to the bundled 90-source catalog without live writes', 
   const studioProviders = page.getByRole('listbox',{name:'Originating Source'});
   expect(await studioProviders.getByRole('option').evaluateAll(options =>
     options.map(option => (option as HTMLButtonElement).value))).toEqual([...providers, 'Internal']);
+  for (const name of ['Medusa Store', 'Meta', 'WhatsApp Business']) await expect(studioProviders.getByRole('option',{name,exact:true})).toHaveCount(1);
   await studioProviders.getByRole('option',{name:'Auth0',exact:true}).click();
   await expect(studioProvider).toHaveText('Auth0');
   await page.getByRole('button',{name:'Dispatch Signed Test Event'}).click();
@@ -723,7 +726,7 @@ test('both modes discover providers from the backend catalog without enabling li
   const choices = page.getByRole('listbox',{name:'Provider'});
   await expect(choices.getByRole('option',{name:'New Provider', exact:true})).toBeVisible();
   await expect(choices.getByRole('option',{name:'Medusa Cloud', exact:true})).toHaveCount(1);
-  await expect(choices.getByRole('option',{name:'Medusa Store (demo)', exact:true})).toHaveCount(1);
+  await expect(choices.getByRole('option',{name:'Medusa Store', exact:true})).toHaveCount(1);
   await expect(choices.getByRole('option',{name:/GitBucket/})).toHaveCount(1);
   await expect(choices.getByRole('option',{name:'GitBucket', exact:true})).toBeVisible();
   await expect(choices.getByRole('option',{name:/X-New-Signature|X-Fake-/})).toHaveCount(0);
@@ -736,7 +739,7 @@ test('both modes discover providers from the backend catalog without enabling li
   await page.getByRole('button',{name:'Originating Source'}).click();
   await expect(page.getByRole('option',{name:'New Provider',exact:true})).toBeVisible();
   await expect(page.getByRole('option',{name:'Medusa Cloud',exact:true})).toBeVisible();
-  await expect(page.getByRole('option',{name:'Medusa Store (demo)',exact:true})).toBeVisible();
+  await expect(page.getByRole('option',{name:'Medusa Store',exact:true})).toBeVisible();
   await expect(page.getByRole('option',{name:/GitBucket/})).toHaveCount(1);
 
   await page.goto('/dashboard?mode=production&section=projects');
