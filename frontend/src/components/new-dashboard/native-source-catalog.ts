@@ -1,12 +1,11 @@
 import type { PublicSource } from '@/lib/public-source-catalog';
 
-// Offline fallback for Testing and read-only dashboard metadata from the 102-source dev catalog.
+// Offline fallback for Testing and read-only dashboard metadata from the dev catalog.
 // This snapshot does not enable source creation or verification.
 // Values are [backend slug, dashboard name, verification method].
 export const NATIVE_SOURCE_GROUPS = [
   { label: "Payments", providers: [
     ["adyen","Adyen","hmacsignature · HMAC-SHA256"],
-    ["braintree","Braintree","Native verification unavailable"],
     ["chargebee","Chargebee","Authorization · Shared secret"],
     ["checkout","Checkout.com","Cko-Signature · Hmac body"],
     ["coinbase_commerce","Coinbase Commerce","X-CC-Webhook-Signature · HMAC-SHA256"],
