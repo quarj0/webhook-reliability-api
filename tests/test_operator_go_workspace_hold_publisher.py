@@ -42,7 +42,7 @@ def _create_intent():
     )
 
 
-def _coordinate(target, intent, delivery_epoch=4):
+def _coordinate(target, intent, delivery_epoch=1):
     return publisher.coordinate_workspace_suspension(
         target, workspace_id=intent.workspace_id, request_id=intent.request_id,
         target_id=intent.target_id, delivery_epoch=delivery_epoch,
@@ -85,7 +85,7 @@ def test_workspace_coordinator_recovers_lost_go_response(monkeypatch):
         pytest.skip("Requires two disposable PostgreSQL databases.")
     parsed = urlparse(dsn)
     assert (parsed.hostname, parsed.path, parsed.username) == (
-        "127.0.0.1", "/hookstride_ops_workspace_fixture", "ops_ws_publisher_fixture",
+        "127.0.0.1", "/hookstride_ops_upgrade_fixture", "ops_fixture_publisher",
     )
     intent = _create_intent()
     with psycopg.connect(dsn, autocommit=True) as target:
@@ -132,7 +132,7 @@ def test_workspace_coordinator_recovers_lost_go_response(monkeypatch):
             _restore(target, restore)
         monkeypatch.setattr(publisher, "_locked_request", verified)
         # No durable Go release receipt must have been created in the failed transaction.
-        owner_dsn = dsn.replace("ops_ws_publisher_fixture@", "ops_fixture@", 1)
+        owner_dsn = dsn.replace("ops_fixture_publisher@", "ops_fixture@", 1)
         with psycopg.connect(owner_dsn, autocommit=True) as owner:
             assert owner.execute(
                 """SELECT held,version FROM hookstride_data.ops_workspace_hold_projection
@@ -170,7 +170,7 @@ def _restore_intent(suspend):
 def _restore(target, intent):
     return publisher.coordinate_workspace_restore(
         target, workspace_id=intent.workspace_id, request_id=intent.request_id,
-        target_id=intent.target_id, delivery_epoch=4,
+        target_id=intent.target_id, delivery_epoch=1,
     )
 
 

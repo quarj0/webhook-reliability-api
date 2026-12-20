@@ -133,7 +133,7 @@ def _commit_go(target, binding, delivery_epoch, before_commit=None):
         cursor.execute("SET LOCAL lock_timeout = '2s'")
         cursor.execute("SET LOCAL synchronous_commit = on")
         cursor.execute(
-            """SELECT hold_version,fenced_at FROM hookstride_data.workspace_ops_hold_publish(
+            """SELECT hold_version,fenced_at FROM hookstride_data.workspace_ops_hold_publish_v1(
               %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (binding.target_id, binding.workspace_id, list(binding.project_ids),
              binding.allocation_id, binding.allocation_epoch, delivery_epoch, binding.handoff_epoch,

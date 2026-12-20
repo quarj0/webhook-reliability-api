@@ -243,3 +243,59 @@ fleet attestation. Completed HTTP receipts remain historical and do not
 report `applied: true`. Keep the request and publisher flags off outside
 disposable rehearsals until operational activation and failure procedures
 have been independently verified.
+
+### Versioned existing-fleet expansion (default off)
+
+`dataplane/install_ops_workspace_hold.py` is a separate Go schema expansion
+for an existing Release 2 fleet, **not** `init-schema`, a Django migration,
+or the empty-database rehearsal. Review the exact release and qualify the
+already-commissioned restricted publisher and worker before considering
+the expansion. Use a separately provisioned no-inherit Ops login; never
+reuse the Celery refresh publisher or alter the configured project
+publisher. The installer does not create accounts, set passwords or
+publish holds. It grants the independent login only schema use and the
+version-qualified hold entrypoint, and grants the worker the existing
+candidate predicate. Do not give the schema owner credential to any
+runtime process.
+
+With the owner DSN passed privately through
+`HOOKSTRIDE_OPS_GO_SCHEMA_OWNER_DSN` (named database and verify-full TLS),
+the CLI forces GSS encryption off and verifies the connected libpq session
+actually negotiated TLS before checking the database. The loopback non-TLS
+rehearsal uses the internal SQL path only. Then
+run the installer with `--database`, `--target` and
+`--ops-publisher-role` for read-only planning, with independent approved pins
+`--expected-system-identifier`, `--expected-server-address`, `--expected-server-port`
+and `--expected-publisher-oid`. The schema owner must already be able to inspect
+`pg_control_system()`; do not broaden public or runtime roles for the check.
+The plan covers the connected TLS host/port, actual writable primary and
+the installed Release 2 baseline. Independently verify the exact source
+and plan SHA. The installer does not replace the authenticated
+`verify_production_publisher(target)` check or the actual commissioned
+worker's readiness and final-permit qualification. Treat both as hard
+preflight gates. Apply only under the existing deployment
+writer lock, with explicit approval, by supplying `--apply-plan SHA256`.
+The additive changes and recorded catalog fingerprint commit together;
+exact repeats verify without changing holds or receipts. A different
+target, changed function or guard, unversioned Ops objects, or role-scope
+mismatch requires reconciliation rather than a reset. Don't run the old
+rehearsal script or drop/replace active fences on an existing fleet.
+
+The corrected coordinator uses only the version-qualified entrypoint.
+R2 image receipts do not prove that the schema expansion was installed:
+verify the recorded source and installed catalog fingerprints separately.
+Keep request and publisher flags off until the actual restricted roles,
+all workers' final permits, and the authority/rollback proof have been
+independently staged. Roll back first by keeping actions disabled and
+retaining the additive guards and receipts, not by downgrading a database
+with active holds.
+
+`dataplane/ops_workspace_hold_upgrade_rehearsal.py` is limited to a fresh
+loopback database named `hookstride_ops_upgrade_fixture`. It builds the
+Release 2 bootstrap, then seeds an existing disposable commissioned
+inventory before applying and verifying the Ops expansion. It is not an
+installer or a deployment-time command.
+Use its `--prepare-only` option on a separate fresh fixture database to
+prepare the versioned publisher for the Django two-database integration
+test. That test accepts only the expected loopback database and the
+`ops_fixture_publisher` fixture login.
