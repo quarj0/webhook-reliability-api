@@ -131,6 +131,19 @@ func (s postgresStore) authorizeMetrics(ctx context.Context, digest [32]byte) (s
 }
 
 func (s postgresStore) projectDeliveryMetrics(ctx context.Context, project string, days int) (deliveryMetricsSnapshot, error) {
+	return s.readDeliveryMetrics(ctx, days, deliveryMetricsQuery, project, days)
+}
+
+// The restricted runtime must pass the credential into the aggregate query
+// itself; it never loads a caller-selected project through the owner query.
+func (s postgresStore) deliveryMetrics(ctx context.Context, digest [32]byte, days int) (deliveryMetricsSnapshot, error) {
+	if days != 1 && days != 7 && days != 30 {
+		return deliveryMetricsSnapshot{}, errors.New("invalid metrics window")
+	}
+	return s.readDeliveryMetrics(ctx, days, `SELECT * FROM hookstride_data.api_delivery_metrics($1,$2)`, digest[:], days)
+}
+
+func (s postgresStore) readDeliveryMetrics(ctx context.Context, days int, query string, args ...any) (deliveryMetricsSnapshot, error) {
 	snapshot := deliveryMetricsSnapshot{
 		Window: deliveryMetricsWindow{Days: days, Timezone: "UTC"},
 	}
@@ -140,7 +153,7 @@ func (s postgresStore) projectDeliveryMetrics(ctx context.Context, project strin
 	var oldestPending, oldestDue, oldestExpired *time.Time
 
 	// One read-only statement gives queue and cohort counts the same MVCC snapshot.
-	err := s.db.QueryRow(ctx, deliveryMetricsQuery, project, days).Scan(
+	err := s.db.QueryRow(ctx, query, args...).Scan(
 		&snapshot.Project, &snapshot.Window.Start, &snapshot.Window.End,
 		&events.Total, &events.Delivered, &events.Failed, &events.Pending, &events.RecoveredAfterRetry,
 		&attempts.Total, &attempts.Succeeded, &attempts.WithReceiverResponse, &attempts.WithDueWait,
@@ -148,6 +161,9 @@ func (s postgresStore) projectDeliveryMetrics(ctx context.Context, project strin
 		&queue.Pending, &queue.DuePending, &queue.Delivering, &queue.ExpiredLeases,
 		&oldestPending, &oldestDue, &oldestExpired, &snapshot.Trend.Buckets,
 	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return deliveryMetricsSnapshot{}, errAuthorization
+	}
 	if err != nil {
 		return deliveryMetricsSnapshot{}, err
 	}

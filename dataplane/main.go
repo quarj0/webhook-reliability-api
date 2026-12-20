@@ -95,27 +95,30 @@ func main() {
 		SELECT to_regclass('hookstride_data.events') IS NOT NULL
 		AND to_regclass('hookstride_data.delivery_attempts') IS NOT NULL
 		AND to_regclass('hookstride_data.history_keys') IS NOT NULL
+		AND to_regprocedure('hookstride_data.api_event_details(bytea,uuid[])') IS NOT NULL
+		AND to_regprocedure('hookstride_data.api_event_list(bytea,text,text,text,text,text,text,integer,timestamptz,timestamptz,bigint,bigint,boolean,text,text)') IS NOT NULL
+		AND to_regprocedure('hookstride_data.api_event_stats(bytea)') IS NOT NULL
 		AND EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_schema = 'hookstride_data' AND table_name = 'recovery_notices'
-				AND column_name = 'event_id'
+			SELECT 1 FROM pg_attribute
+			WHERE attrelid = to_regclass('hookstride_data.recovery_notices')
+				AND attname = 'event_id' AND attnum>0 AND NOT attisdropped
 		)
 		AND to_regclass('hookstride_data.recovery_notice_sequences') IS NOT NULL
 		AND to_regprocedure('hookstride_data.accept_single_event(bytea,text,text,bytea,text,jsonb)') IS NOT NULL
 		AND EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_schema = 'hookstride_data' AND table_name = 'projects'
-				AND column_name = 'config_expires_at'
+			SELECT 1 FROM pg_attribute
+			WHERE attrelid = to_regclass('hookstride_data.projects')
+				AND attname = 'config_expires_at' AND attnum>0 AND NOT attisdropped
 		)
 		AND (
-			SELECT count(*) = 2 FROM information_schema.columns
-			WHERE table_schema = 'hookstride_data' AND table_name = 'events'
-				AND column_name IN ('replayed_from', 'idempotency_key')
+			SELECT count(*) = 2 FROM pg_attribute
+			WHERE attrelid = to_regclass('hookstride_data.events')
+				AND attname IN ('replayed_from', 'idempotency_key') AND attnum>0 AND NOT attisdropped
 		)`).Scan(&schemaReady)
 	if err != nil || !schemaReady {
 		log.Fatal("data-plane schema is unavailable")
 	}
-	admissionEnabled := os.Getenv("HOOKSTRIDE_GO_PROJECT_ADMISSION") == "1" ||
+	admissionEnabled := os.Args[1] == "serve-production-ingress" || os.Getenv("HOOKSTRIDE_GO_PROJECT_ADMISSION") == "1" ||
 		os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1"
 	historyMax, authMax, err := admissionReaderBudget(os.Getenv("HOOKSTRIDE_GO_AUTH_POOL_MAX_CONNS"), admissionEnabled)
 	if err != nil {
@@ -158,11 +161,9 @@ func main() {
 			checkProductionFleetBinding(startup, writer, productionAPILogin, targetID) != nil {
 			log.Fatal("production Go intake database or network binding is unavailable")
 		}
-		// The restricted bootstrap deliberately grants only the history
-		// contract. Until all mutation and admission paths use authenticated
-		// scoped functions, a successful database ping is not readiness.
-		// This is a code-level release gate, not an operator feature flag.
-		log.Fatal("production Go ingress authorization contract incomplete")
+		if err := checkProductionAPIContract(startup, writer); err != nil {
+			log.Fatal("production Go ingress authorization contract unavailable")
+		}
 	}
 	// V2 is the normal public data-plane API. Tenant authorization and
 	// database ownership, not a deployment feature flag, gate execution.
@@ -185,7 +186,13 @@ func main() {
 	var admission *projectAdmission
 	if admissionEnabled {
 		admission = newRuntimeAdmission(postgresStore{ingressReader}, os.Getenv("HOOKSTRIDE_GO_BOUNDED_AUTH_WAIT") == "1")
-		if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
+		if productionIngress {
+			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
+			admission.enableBoundedLocalWait()
+			admission.rateRetryAfter = "1"
+			admission.credentialRate = (postgresStore{writer}).takeProductionAdmission
+			admission.sourceRate = (postgresStore{writer}).takeProductionSourceAdmission
+		} else if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
 			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
 			admission.enableBoundedLocalWait()
 			if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {
@@ -206,6 +213,12 @@ func main() {
 	if !idleSelection {
 		previewAuthorization = (postgresStore{ingressReader}).authorizeDeliveryPreview
 	}
+	var metricsStore deliveryMetricsStore = newCachedDeliveryMetrics(postgresStore{metrics})
+	if productionIngress {
+		// The aggregate itself reauthenticates. Do not reuse an owner-only
+		// cached project query with the restricted login.
+		metricsStore = postgresStore{metrics}
+	}
 	srv := http.Server{
 		Addr: listen,
 		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
@@ -213,13 +226,16 @@ func main() {
 			previewAuthorization: previewAuthorization,
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			publicV2API:          publicV2,
-			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
+			writes:               intake, reads: postgresStore{reader}, metrics: metricsStore,
 			admission:            admission,
 			destinationHealthReader: postgresStore{metrics},
 			recoveryNoticeReader: postgresStore{metrics},
 			ready: func(ctx context.Context) error {
 				if productionIngress {
 					if err := checkProductionFleetBinding(ctx, writer, productionAPILogin, targetID); err != nil {
+						return err
+					}
+					if err := checkProductionAPIContract(ctx, writer); err != nil {
 						return err
 					}
 				}

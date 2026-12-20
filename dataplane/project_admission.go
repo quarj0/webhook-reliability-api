@@ -32,6 +32,8 @@ type projectAdmission struct {
 	localQueue *fairWriter
 	localWait time.Duration
 	rate func(context.Context, string) (bool, error)
+	credentialRate func(context.Context, [32]byte, string, string) (bool, error)
+	sourceRate func(context.Context, inboundSource) (bool, error)
 	rateRetryAfter string
 	observeBusy func(string) // Optional internal fixture instrumentation; never exposed over HTTP.
 }
@@ -103,7 +105,14 @@ func (a *projectAdmission) wrap(scope string, next http.HandlerFunc) http.Handle
 			writeStoreError(w, err)
 			return
 		}
-		release := a.enter(w, r, project)
+		var release func()
+		if a.credentialRate != nil {
+			release = a.enterWithRate(w, r, project, func(ctx context.Context) (bool, error) {
+				return a.credentialRate(ctx, digest, scope, project)
+			})
+		} else {
+			release = a.enter(w, r, project)
+		}
 		if release == nil {
 			return
 		}
@@ -138,6 +147,23 @@ func (s postgresStore) resolveAdmissionProject(ctx context.Context, digest [32]b
 }
 
 func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project string) func() {
+	var rate func(context.Context) (bool, error)
+	if a.rate != nil {
+		rate = func(ctx context.Context) (bool, error) { return a.rate(ctx, project) }
+	}
+	return a.enterWithRate(w, r, project, rate)
+}
+
+func (a *projectAdmission) enterSource(w http.ResponseWriter, r *http.Request, source inboundSource) func() {
+	if a.sourceRate == nil {
+		return a.enter(w, r, source.Project)
+	}
+	return a.enterWithRate(w, r, source.Project, func(ctx context.Context) (bool, error) {
+		return a.sourceRate(ctx, source)
+	})
+}
+
+func (a *projectAdmission) enterWithRate(w http.ResponseWriter, r *http.Request, project string, rate func(context.Context) (bool, error)) func() {
 	var local func()
 	status := http.StatusServiceUnavailable
 	if a.localQueue != nil {
@@ -166,9 +192,9 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		}
 		local()
 	})
-	if a.rate != nil {
+	if rate != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
-		allowed, err := a.rate(ctx, project)
+		allowed, err := rate(ctx)
 		cancel()
 		if err != nil {
 			release()

@@ -97,7 +97,7 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.admission != nil {
-		release := a.admission.enter(w, r, src.Project)
+		release := a.admission.enterSource(w, r, src)
 		if release == nil {
 			return
 		}

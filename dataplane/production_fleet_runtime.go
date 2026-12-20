@@ -58,6 +58,16 @@ func checkProductionFleetBinding(ctx context.Context, pool *pgxpool.Pool, expect
 	return nil
 }
 
+// A live schema proof refuses missing functions, PUBLIC execution grants,
+// direct table privileges, unexpected executable definers or a wrong login.
+func checkProductionAPIContract(ctx context.Context, pool *pgxpool.Pool) error {
+	var ready bool
+	if err := pool.QueryRow(ctx, `SELECT hookstride_data.api_contract_ready()`).Scan(&ready); err != nil || !ready {
+		return errors.New("production Go ingress authorization contract unavailable")
+	}
+	return nil
+}
+
 // The listener exists only after startup has verified schema and authority.
 // It is loopback-only and checks the currently running worker, rather than
 // opening another process that could succeed while the worker is absent.

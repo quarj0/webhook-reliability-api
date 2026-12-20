@@ -29,6 +29,7 @@ cleanup() {
   if [[ -n "${staged_probe:-}" ]]; then docker rm -f "$staged_probe" >/dev/null 2>&1 || true; fi
   if [[ -n "${probe:-}" ]]; then docker rm -f "$probe" >/dev/null 2>&1 || true; fi
   if [[ -n "${egress:-}" ]]; then docker rm -f "$egress" >/dev/null 2>&1 || true; fi
+  if [[ -n "${api:-}" ]]; then docker rm -f "$api" >/dev/null 2>&1 || true; fi
   if [[ -n "${worker:-}" ]]; then docker rm -f "$worker" >/dev/null 2>&1 || true; fi
   if [[ -n "${db:-}" ]]; then docker rm -f -v "$db" >/dev/null 2>&1 || true; fi
   if [[ -n "${network:-}" ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
@@ -266,8 +267,36 @@ docker kill --signal TERM "$worker" >/dev/null
 docker rm "$worker" >/dev/null
 unset worker worker_password worker_dsn worker_args probe_dsn
 echo "PASS: production worker rejects wrong target/plaintext; restricted TLS worker becomes ready and drains"
+# Exercise the production API binary with its real TLS runtime login. A
+# deliberately broadened grant must revoke readiness without a restart.
+api_password="$(openssl rand -hex 24)"
+docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
+  -c "ALTER ROLE hookstride_prod_go_api PASSWORD '$api_password'"
+api_dsn="postgresql://hookstride_prod_go_api:$api_password@fixture-db:5432/fixture?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
+api="$(docker run -d --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    -v "$work/server.crt:/run/hookstride-db/ca.crt:ro" \
+    -e HOOKSTRIDE_GO_FLEET_TARGET_ID="$target" -e HOOKSTRIDE_GO_INBOUND_CONFIG_KEY="$(openssl rand -base64 32)" \
+    -e HOOKSTRIDE_GO_PUBLIC_API_ENABLED=1 -e HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$api_dsn" \
+    "$go_image" serve-production-ingress)"
+ready=0
+for _ in {1..30}; do
+  if docker exec "$api" /hookstride-data-plane check-health >/dev/null 2>&1; then ready=1; break; fi
+  sleep 1
+done
+if [[ "$ready" != 1 ]]; then docker logs "$api" >&2; exit 1; fi
+docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
+  -c 'GRANT SELECT ON hookstride_data.events TO hookstride_prod_go_api'
+if docker exec "$api" /hookstride-data-plane check-health; then exit 1; fi
+docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
+  -c 'REVOKE SELECT ON hookstride_data.events FROM hookstride_prod_go_api'
+docker exec "$api" /hookstride-data-plane check-health
+docker kill --signal TERM "$api" >/dev/null
+[[ "$(timeout 30s docker wait "$api")" == 0 ]]
+docker rm "$api" >/dev/null
+unset api api_password api_dsn
+echo "PASS: restricted TLS API becomes ready, rejects broadened privileges, and drains"
 if [[ "$mode" == rehearse ]]; then
-  echo "Go image schema, worker binding, and egress configuration checks passed; publishing disabled."
+  echo "Go image schema, API and worker binding, and egress configuration checks passed; publishing disabled."
   exit 0
 fi
 printf '%s' "$token" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin

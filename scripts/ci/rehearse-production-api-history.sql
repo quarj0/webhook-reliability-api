@@ -57,6 +57,27 @@ BEGIN
     IF session_user <> 'hookstride_prod_go_api' OR current_user <> session_user THEN
         RAISE EXCEPTION 'Wrong runtime identity';
     END IF;
+    IF NOT hookstride_data.api_contract_ready() THEN
+        RAISE EXCEPTION 'complete restricted API contract is not ready';
+    END IF;
+    IF NOT hookstride_data.api_delivery_preview(dashboard_key,'11000000-0000-4000-8000-000000000001')
+       OR hookstride_data.api_delivery_preview(dashboard_key,'11000000-0000-4000-8000-000000000002')
+       OR hookstride_data.api_delivery_preview(own_key,'11000000-0000-4000-8000-000000000001') THEN
+        RAISE EXCEPTION 'private preview scope escaped';
+    END IF;
+    IF NOT EXISTS(SELECT FROM hookstride_data.api_delivery_metrics(own_key,7) WHERE total=1
+        AND project='11000000-0000-4000-8000-000000000001')
+       OR EXISTS(SELECT FROM hookstride_data.api_delivery_metrics(decode(repeat('06',32),'hex'),7))
+       OR EXISTS(SELECT FROM hookstride_data.api_delivery_metrics(own_key,999)) THEN
+        RAISE EXCEPTION 'metrics scope or bounds failed';
+    END IF;
+    IF NOT EXISTS(SELECT FROM hookstride_data.api_destination_health(dashboard_key,'22000000-0000-4000-8000-000000000001',10001)
+        WHERE destination='22000000-0000-4000-8000-000000000001' AND project='11000000-0000-4000-8000-000000000001')
+       OR EXISTS(SELECT FROM hookstride_data.api_destination_health(own_key,'22000000-0000-4000-8000-000000000001',10001))
+       OR NOT EXISTS(SELECT FROM hookstride_data.api_recovery_notices(dashboard_key,0,100) WHERE project='11000000-0000-4000-8000-000000000001')
+       OR EXISTS(SELECT FROM hookstride_data.api_recovery_notices(own_key,0,100)) THEN
+        RAISE EXCEPTION 'dashboard diagnostic scope failed';
+    END IF;
     -- Credential possession, exact project, exact capability, no direct DML.
     SELECT * INTO STRICT result FROM hookstride_data.api_event_details(own_key,ARRAY[own_event]);
     IF result.authorized IS DISTINCT FROM true OR result.record->>'id' IS DISTINCT FROM own_event::text THEN
@@ -118,6 +139,20 @@ BEGIN
 END;
 $$;
 RESET SESSION AUTHORIZATION;
+GRANT SELECT ON hookstride_data.events TO hookstride_prod_go_api;
+SET SESSION AUTHORIZATION hookstride_prod_go_api;
+DO $$ BEGIN
+    IF hookstride_data.api_contract_ready() THEN RAISE EXCEPTION 'direct grant escaped readiness'; END IF;
+END; $$;
+RESET SESSION AUTHORIZATION;
+REVOKE SELECT ON hookstride_data.events FROM hookstride_prod_go_api;
+REVOKE EXECUTE ON FUNCTION hookstride_data.api_accept_events(bytea,text,bytea,jsonb,uuid,boolean) FROM hookstride_prod_go_api;
+SET SESSION AUTHORIZATION hookstride_prod_go_api;
+DO $$ BEGIN
+    IF hookstride_data.api_contract_ready() THEN RAISE EXCEPTION 'missing acceptance permission escaped readiness'; END IF;
+END; $$;
+RESET SESSION AUTHORIZATION;
+GRANT EXECUTE ON FUNCTION hookstride_data.api_accept_events(bytea,text,bytea,jsonb,uuid,boolean) TO hookstride_prod_go_api;
 SET SESSION AUTHORIZATION hookstride_prod_go_worker;
 DO $$
 BEGIN

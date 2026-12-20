@@ -54,6 +54,13 @@ BEGIN
        OR hookstride_data.api_admission_project(replay_key,'events:write') IS NOT NULL THEN
         RAISE EXCEPTION 'admission scope failed';
     END IF;
+    IF NOT hookstride_data.api_take_admission(k,'events:write','11000000-0000-4000-8000-000000000001') THEN
+        RAISE EXCEPTION 'valid scoped rate token refused';
+    END IF;
+    BEGIN
+        PERFORM hookstride_data.api_take_admission(k,'events:write','11000000-0000-4000-8000-000000000002');
+        RAISE EXCEPTION 'foreign project admission accepted';
+    EXCEPTION WHEN SQLSTATE 'HSA01' THEN NULL; END;
     SELECT * INTO STRICT r FROM hookstride_data.api_accept_events(write_key,'single',fp,own,NULL,true);
     first_result:=r.result;
     IF r.duplicate OR r.accepted_payload IS DISTINCT FROM '{"a":1}'::jsonb OR jsonb_array_length(r.result)<>1 THEN
@@ -161,6 +168,13 @@ BEGIN
     BEGIN
         PERFORM hookstride_data.api_accept_inbound(source_id,activation,proof,bad);
         RAISE EXCEPTION 'foreign route accepted';
+    EXCEPTION WHEN SQLSTATE 'HSA02' THEN NULL; END;
+    IF NOT hookstride_data.api_take_source_admission(source_id,activation,'11000000-0000-4000-8000-000000000001',proof) THEN
+        RAISE EXCEPTION 'authenticated source admission failed';
+    END IF;
+    BEGIN
+        PERFORM hookstride_data.api_take_source_admission(source_id,activation,'11000000-0000-4000-8000-000000000002',proof);
+        RAISE EXCEPTION 'foreign source admission accepted';
     EXCEPTION WHEN SQLSTATE 'HSA02' THEN NULL; END;
     result:=hookstride_data.api_accept_inbound(source_id,activation,proof,messages);
     IF jsonb_array_length(result)<>2 OR (result->0->>'routed')::int<>1 OR (result->1->>'routed')::int<>0

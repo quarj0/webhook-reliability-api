@@ -171,3 +171,28 @@ END;
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.api_accept_events(bytea,text,bytea,jsonb,uuid,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION hookstride_data.api_accept_events(bytea,text,bytea,jsonb,uuid,boolean) TO hookstride_prod_go_api;
+
+-- Project admission consumes only a rate token, never a commercial credit.
+-- A credential bound to another project/operation cannot exhaust this tenant.
+CREATE FUNCTION hookstride_data.api_take_admission(key_digest bytea, operation text, expected_project uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE tenant uuid;
+BEGIN
+    SELECT p.id INTO tenant
+    FROM hookstride_data.api_keys k JOIN hookstride_data.projects p ON p.id=k.project_id
+    JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
+    WHERE k.digest=key_digest AND octet_length(key_digest)=32 AND p.id=expected_project
+      AND operation IN ('events:write','events:replay')
+      AND hookstride_data.key_scope_allowed(k.scopes,operation)
+      AND p.active AND p.environment='production' AND k.revoked_at IS NULL
+      AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp()) AND p.config_expires_at>clock_timestamp()
+      AND p.delivery_authority_epoch=1 AND p.delivery_authority_handoff_epoch IS NOT NULL
+      AND p.delivery_authority_login=to_regrole('hookstride_prod_go_worker')::oid
+    FOR SHARE OF p,k,b;
+    IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSA01', MESSAGE='invalid credential'; END IF;
+    RETURN hookstride_data.take_project_tokens(tenant,interval '100 milliseconds',60,1)=1;
+END;
+$$;
+REVOKE ALL ON FUNCTION hookstride_data.api_take_admission(bytea,text,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION hookstride_data.api_take_admission(bytea,text,uuid) TO hookstride_prod_go_api;
+REVOKE ALL ON FUNCTION hookstride_data.take_project_tokens(uuid,interval,integer,integer) FROM PUBLIC;

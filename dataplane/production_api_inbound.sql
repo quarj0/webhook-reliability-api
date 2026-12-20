@@ -144,3 +144,27 @@ END;
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.api_accept_inbound(uuid,uuid,bytea,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION hookstride_data.api_accept_inbound(uuid,uuid,bytea,jsonb) TO hookstride_prod_go_api;
+
+CREATE FUNCTION hookstride_data.api_take_source_admission(target_source uuid, expected_activation uuid, expected_project uuid, source_proof bytea)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE tenant uuid;
+BEGIN
+    SELECT p.id INTO tenant
+    FROM hookstride_data.inbound_source_configs c
+    JOIN hookstride_data.projects p ON p.id=c.project_id
+    JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
+    JOIN hookstride_data.managed_inbound_authority a ON a.project_id=p.id
+    WHERE c.id=target_source AND p.id=expected_project AND octet_length(source_proof)=32
+      AND c.commit_proof_digest=sha256(source_proof)
+      AND p.environment='production' AND p.active AND p.config_expires_at>clock_timestamp()
+      AND p.delivery_authority_epoch=1 AND p.delivery_authority_handoff_epoch IS NOT NULL
+      AND p.delivery_authority_login=to_regrole('hookstride_prod_go_worker')::oid
+      AND c.expires_at>clock_timestamp() AND a.expires_at>clock_timestamp()
+      AND a.activation_id=expected_activation AND a.prepared_allocation_id IS NULL
+    FOR SHARE OF p,c,a,b;
+    IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSA02', MESSAGE='source unavailable'; END IF;
+    RETURN hookstride_data.take_project_tokens(tenant,interval '100 milliseconds',60,1)=1;
+END;
+$$;
+REVOKE ALL ON FUNCTION hookstride_data.api_take_source_admission(uuid,uuid,uuid,bytea) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION hookstride_data.api_take_source_admission(uuid,uuid,uuid,bytea) TO hookstride_prod_go_api;
