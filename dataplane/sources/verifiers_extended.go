@@ -6,7 +6,6 @@ import (
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rsa"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -580,37 +579,6 @@ func verifyFigmaPasscode(secret string, body []byte) error {
 	return nil
 }
 
-// verifyBraintreeForm verifies Braintree form-encoded webhooks (bt_signature & bt_payload).
-// bt_signature contains one or more "&"-separated "<publicKey>|<hexHMAC>" pairs, where the
-// HMAC-SHA1 key is SHA1(privateKey) and the signed message is bt_payload.
-func verifyBraintreeForm(privateKey string, body []byte) error {
-	vals, err := url.ParseQuery(string(body))
-	if err != nil {
-		return ErrInvalidSignature
-	}
-	btSig := strings.TrimSpace(vals.Get("bt_signature"))
-	btPayload := vals.Get("bt_payload")
-	if btSig == "" || btPayload == "" {
-		return ErrMissingSignature
-	}
-
-	keyHash := sha1.Sum([]byte(privateKey))
-	mac := hmac.New(sha1.New, keyHash[:])
-	_, _ = mac.Write([]byte(btPayload))
-	expected := hex.EncodeToString(mac.Sum(nil))
-
-	for _, pair := range strings.Split(btSig, "&") {
-		_, sigHex, ok := strings.Cut(pair, "|")
-		if !ok || sigHex == "" {
-			continue
-		}
-		if constantTimeEqualString(expected, strings.ToLower(strings.TrimSpace(sigHex))) {
-			return nil
-		}
-	}
-	return ErrInvalidSignature
-}
-
 // verifyRecurlySignature verifies Recurly JSON webhooks.
 // Header format: "recurly-signature: <unix_ts>,<hex_sig1>[,<hex_sig2>]"
 // Signed message: "<unix_ts>.<raw_body>", HMAC-SHA256 hex.
@@ -767,8 +735,8 @@ func verifySumsubDigest(spec ProviderSpec, secret string, headers http.Header, b
 }
 
 // verifyCloudinarySignature verifies Cloudinary notification webhooks.
-// Headers: X-Cld-Signature (hex SHA-1) + X-Cld-Timestamp (Unix seconds).
-// Digest: SHA-1("<raw_body><timestamp><api_secret>").
+// Headers: X-Cld-Signature (hex SHA-256) + X-Cld-Timestamp (Unix seconds).
+// Requires the Cloudinary SHA-256 option; no default SHA-1 fallback.
 func verifyCloudinarySignature(spec ProviderSpec, secret string, headers http.Header, body []byte, now time.Time) error {
 	sigHex := strings.ToLower(strings.TrimSpace(headers.Get(spec.SignatureHeader)))
 	rawTS := strings.TrimSpace(headers.Get(spec.TimestampHeader))
@@ -782,7 +750,7 @@ func verifyCloudinarySignature(spec ProviderSpec, secret string, headers http.He
 	if err := checkSkew(ts, spec.TimestampTolerance, now); err != nil {
 		return err
 	}
-	h := sha1.New()
+	h := sha256.New()
 	_, _ = h.Write(body)
 	_, _ = h.Write([]byte(rawTS))
 	_, _ = h.Write([]byte(secret))

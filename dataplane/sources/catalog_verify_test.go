@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"hash/crc32"
 	"net/http"
-	"net/url"
 	"strconv"
 	"testing"
 	"time"
@@ -696,15 +695,13 @@ func TestCatalogFinalMainstream(t *testing.T) {
 		t.Fatalf("figma valid failed: %v", err)
 	}
 
-	// Braintree (form-encoded bt_signature & bt_payload)
-	btPayload := base64.StdEncoding.EncodeToString([]byte(`<notification><kind>subscription_charged_successfully</kind></notification>`))
-	keyHash := sha1.Sum([]byte(secret))
-	btMac := hmac.New(sha1.New, keyHash[:])
-	_, _ = btMac.Write([]byte(btPayload))
-	btSig := "pub_key_123|" + hex.EncodeToString(btMac.Sum(nil))
-	btBody := []byte(url.Values{"bt_signature": {btSig}, "bt_payload": {btPayload}}.Encode())
-	if err := reg.Verify("braintree", secret, http.Header{}, btBody, now); err != nil {
-		t.Fatalf("braintree valid failed: %v", err)
+	// Braintree is discoverable but must not accept callback traffic.
+	btBody := []byte("bt_signature=fixture%7C00&bt_payload=fixture")
+	if err := reg.Verify("braintree", secret, http.Header{}, btBody, now); !errors.Is(err, ErrUnsupportedScheme) {
+		t.Fatalf("Braintree must stay unavailable: %v", err)
+	}
+	if spec, ok := reg.Get("braintree"); !ok || spec.Verified {
+		t.Fatal("Braintree catalog must not advertise verified intake")
 	}
 
 	// Shared-secret header providers
@@ -819,7 +816,7 @@ func TestCatalogGlobalAndAfrica(t *testing.T) {
 
 	t.Run("cloudinary", func(t *testing.T) {
 		secret := "cld_secret"
-		s := sha1.New()
+		s := sha256.New()
 		s.Write(body)
 		s.Write([]byte(tsStr))
 		s.Write([]byte(secret))

@@ -126,7 +126,8 @@ func (r *Registry) Verify(slug, secret string, headers http.Header, body []byte,
 	case SchemeFigmaPasscode:
 		return verifyFigmaPasscode(secret, body)
 	case SchemeBraintreeForm:
-		return verifyBraintreeForm(secret, body)
+		// Catalog metadata only until a supported secure verifier is in use.
+		return ErrUnsupportedScheme
 	case SchemeRecurlySignature:
 		return verifyRecurlySignature(spec, secret, headers, body, now)
 	case SchemeTelnyxEd25519:

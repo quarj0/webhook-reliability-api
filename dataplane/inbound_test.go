@@ -144,6 +144,12 @@ func TestFormEncodedInboundProviders(t *testing.T) {
 		validRequest.Header.Set("Content-Type", formContentType)
 		validResponse := httptest.NewRecorder()
 		handler.ServeHTTP(validResponse, validRequest)
+		if provider == "braintree" {
+			if validResponse.Code != http.StatusUnauthorized || accepted.message.Type != "" {
+				t.Fatal("Braintree must stay catalog-only even with a legacy signature")
+			}
+			continue
+		}
 		if validResponse.Code != http.StatusOK {
 			t.Fatalf("%s signed form request failed: %d %s", provider, validResponse.Code, validResponse.Body.String())
 		}

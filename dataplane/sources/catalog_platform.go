@@ -127,7 +127,7 @@ func PlatformProviders() []ProviderSpec {
 			Category:           CategoryPlatform,
 			DocsURL:            "https://cloudinary.com/documentation/notification_signatures",
 			Scheme:             SchemeCloudinarySignature,
-			Hash:               HashSHA1,
+			Hash:               HashSHA256,
 			Encoding:           EncodingHex,
 			SignatureHeader:    "X-Cld-Signature",
 			TimestampHeader:    "X-Cld-Timestamp",

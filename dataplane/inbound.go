@@ -372,6 +372,11 @@ func providerEventType(provider string, data map[string]json.RawMessage) string 
 	case "dropbox_sign":
 		return signedStringAt(data, "event", "event_type")
 	}
+	// Only use fields in the verified payload. Catalog header metadata
+	// is not a claim that a provider signs the corresponding header.
+	if spec, ok := defaultSourceReg.Get(provider); ok && spec.EventTypeJSONPath != "" {
+		return signedStringAt(data, strings.Split(spec.EventTypeJSONPath, ".")...)
+	}
 	return ""
 }
 

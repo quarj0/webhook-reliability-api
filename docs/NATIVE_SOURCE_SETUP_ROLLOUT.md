@@ -33,7 +33,7 @@ customer events or credentials for the rollout check.
 
 ## Catalog fixture audit
 
-All 100 catalog entries were exercised on a disposable Go test database using
+An initial audit exercised all 100 catalog entries on a disposable Go test database using
 the repository's signed or authenticated fixtures plus local fixtures for
 missing and documented callback shapes. Each entry reached an HTTPS test
 receiver with a verified Hookstride delivery signature and a single delivery
@@ -45,8 +45,21 @@ This evidence covers the receiver pipeline, not live onboarding or provider
 sandboxes. The fixture harness uses local source configurations and a fixed
 verification time for recorded tests. Several vendor fixtures are synthetic
 rather than captured provider callbacks. Batch requests authenticate the whole
-request using the existing provider verifier, accept at most 100 items, and
-commit receipts, outbox work, and quota atomically. Per-vendor setup protocols,
+request using the existing provider verifier, accept at most 250 GoCardless
+events or 100 HubSpot/Okta events, and commit receipts, outbox work, and quota
+atomically. Per-vendor setup protocols,
 including verification challenges or additional media formats, still need
 sandbox coverage before a provider is promoted. The managed setup rollout
 allowlist remains Checkout.com and Sumsub.
+
+## Catalog verification exceptions
+
+Braintree remains discoverable, but native authentication is unavailable
+in this release. The catalog marks it unverified; Go rejects its verifier
+selection rather than accepting legacy digest credentials.
+
+Cloudinary verification requires its documented SHA-256 configuration and
+rejects SHA-1 notifications. This does not enable managed Cloudinary setup;
+a real provider-generated SHA-256 sandbox callback is still necessary
+before enabling provisioning. See [Cloudinary’s notification-signature documentation](https://cloudinary.com/documentation/notification_signatures). Native event type extraction uses the signed JSON field
+declared in the provider catalog when there is no specialized extractor.

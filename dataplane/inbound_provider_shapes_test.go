@@ -20,6 +20,7 @@ func TestInboundRecognizesDocumentedSingleEventShapes(t *testing.T) {
 		{"monnify", `{"eventType":"SUCCESSFUL_TRANSACTION","eventData":{"transactionReference":"fixture"}}`, "SUCCESSFUL_TRANSACTION"},
 		{"telnyx", `{"type":"legacy","data":{"id":"fixture","event_type":"message.sent"}}`, "message.sent"},
 		{"grafana", `{"status":"firing","alerts":[]}`, "firing"},
+		{"cal_com", `{"triggerEvent":"BOOKING_CREATED","payload":{"id":1}}`, "BOOKING_CREATED"},
 		{"cloudinary", `{"notification_type":"upload","public_id":"fixture"}`, "upload"},
 		{"mailgun", `{"event-data":{"event":"delivered"}}`, "delivered"},
 		{"postmark", `{"RecordType":"Delivery","MessageID":"fixture"}`, "Delivery"},

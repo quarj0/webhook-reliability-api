@@ -20,10 +20,9 @@ func PaymentsProviders() []ProviderSpec {
 			Category: CategoryPayments,
 			DocsURL:         "https://developer.paypal.com/braintree/docs/guides/webhooks/parse/php/",
 			Scheme:          SchemeBraintreeForm,
-			Hash:            HashSHA1,
 			Encoding:        EncodingHex,
 			SignatureHeader: "body.bt_signature",
-			Verified:        true,
+			Verified:        false,
 		},
 		{
 			Slug:              "chargebee",
