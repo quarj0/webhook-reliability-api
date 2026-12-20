@@ -1,6 +1,6 @@
 package sources
 
-// Providers returns all 90 verified native incoming webhook sources,
+// Providers returns incoming webhook source metadata,
 // organized by category. Competitor webhook platforms are excluded.
 func Providers() []ProviderSpec {
 	groups := [][]ProviderSpec{

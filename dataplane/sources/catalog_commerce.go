@@ -1,8 +1,26 @@
 package sources
 
-// CommerceProviders returns 3 verified native e-commerce webhook sources.
+// CommerceProviders returns native e-commerce webhook metadata.
 func CommerceProviders() []ProviderSpec {
 	return []ProviderSpec{
+		{
+			Slug:               "medusa_cloud",
+			DisplayName:        "Medusa Cloud",
+			Category:           CategoryCommerce,
+			DocsURL:            "https://docs.medusajs.com/cloud/webhooks/reference",
+			Scheme:             SchemeKVTimestampHMAC,
+			Hash:               HashSHA256,
+			Encoding:           EncodingHex,
+			SignatureHeader:    "X-Medusa-Signature",
+			KVSeparator:        ",",
+			KVTimestampKey:     "t",
+			KVSignatureKey:     "v1",
+			TimestampSeparator: ".",
+			TimestampTolerance: 300,
+			RequireTimestamp:   true,
+			EventTypeJSONPath:  "type",
+			Verified:           true,
+		},
 		{
 			Slug:                "bigcommerce",
 			DisplayName:         "BigCommerce",
