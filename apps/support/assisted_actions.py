@@ -221,6 +221,8 @@ def _validated(project, action, payload, *, user=None):
         except (ValueError, TypeError, AttributeError):
             raise ValidationError("Invalid source.") from None
         source = get_object_or_404(IncomingSource, pk=source_id, project=project)
+        if source.uses_go:
+            raise ValidationError("Use the acknowledged dashboard source lifecycle to delete.")
         if (source.messages.exists() or source.receipts.exists()
                 or source.routes.exists() or source.bindings.exists()
                 or source.registration_keys.exists()):
@@ -333,7 +335,9 @@ def _validated(project, action, payload, *, user=None):
             destination_id = uuid.UUID(str(payload["destination_id"]))
         except (ValueError, TypeError, AttributeError):
             raise ValidationError("Invalid destination.") from None
-        endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        endpoint = get_object_or_404(
+            Endpoint, pk=destination_id, project=project, transport=Endpoint.Transport.HTTP,
+        )
         _check_expected_destination(endpoint, payload)
         serializer = EndpointSerializer(
             endpoint, data={
@@ -357,7 +361,9 @@ def _validated(project, action, payload, *, user=None):
             destination_id = uuid.UUID(str(payload["destination_id"]))
         except (ValueError, TypeError, AttributeError):
             raise ValidationError("Invalid destination.") from None
-        endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        endpoint = get_object_or_404(
+            Endpoint, pk=destination_id, project=project, transport=Endpoint.Transport.HTTP,
+        )
         _check_expected_destination(endpoint, payload)
         if (endpoint.events.exists() or endpoint.incoming_routes.exists()
                 or endpoint.reference_bindings.exists()
@@ -433,6 +439,9 @@ def _perform(project, action, payload, *, request=None):
         ):
             raise ValidationError("Invalid reference field path.")
         if not source.is_active and payload["is_active"]:
+            from apps.ingress.source_lifecycle import _validate_resume
+
+            _validate_resume(project, source)
             require_ingress_slot(project, "source")
         source.name = payload["name"]
         source.is_active = payload["is_active"]
@@ -537,7 +546,7 @@ def _perform(project, action, payload, *, request=None):
         lock_destination_capacity(project)
         endpoint = get_object_or_404(
             Endpoint.objects.select_for_update(),
-            pk=payload["destination_id"], project=project,
+            pk=payload["destination_id"], project=project, transport=Endpoint.Transport.HTTP,
         )
         _check_expected_destination(endpoint, payload)
         ser = EndpointSerializer(
@@ -553,7 +562,7 @@ def _perform(project, action, payload, *, request=None):
     if action == "destination.delete":
         endpoint = get_object_or_404(
             Endpoint.objects.select_for_update(),
-            pk=payload["destination_id"], project=project,
+            pk=payload["destination_id"], project=project, transport=Endpoint.Transport.HTTP,
         )
         _check_expected_destination(endpoint, payload)
         if (endpoint.events.exists() or endpoint.incoming_routes.exists()
@@ -724,7 +733,8 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
                 {"id": str(d.pk), "name": d.name, "url": d.url,
                  "is_active": d.is_active,
                  "signing_configured": any(bool(d.__dict__.get(field)) for field in (
-                     "signing_secret_ciphertext", "signing_secret_legacy", "signing_secret",
+                     "signing_secret_ciphertext", "standard_signing_secret_ciphertext",
+                     "signing_secret_legacy", "signing_secret",
                  ))}
                 for d in Endpoint.objects.filter(project=project)[:100]
             ],

@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
@@ -52,6 +53,51 @@ class DestinationManagementAPITests(TestCase):
         )
         self.client = APIClient()
         self.authenticate(self.owner)
+
+    def test_polling_destination_requires_real_capability_and_preserves_http_boundaries(self):
+        self.project.django_admission_epoch = uuid4()
+        self.project.save(update_fields=["django_admission_epoch"])
+        path = f"/control/v2/projects/{self.project.pk}/destinations/"
+        body = {"name": "Internal ERP", "transport": "polling"}
+        self.assertEqual(self.client.post(path, body, format="json").status_code, 503)
+        with patch(
+            "apps.destinations.polling_destinations.PollingControlStore.project_capability",
+            return_value=1,
+        ):
+            self.assertEqual(
+                self.client.get(path).headers["X-Hookstride-Polling-Consumer-Group-Limit"], "1",
+            )
+            for invalid in ({"url": "https://example.com"}, {"signing_protocol": "hookstride_hmac"},
+                            {"auto_replay_enabled": True}, {"delivery_contract": {}}):
+                self.assertEqual(
+                    self.client.post(path, {**body, **invalid}, format="json").status_code, 400,
+                )
+            response = self.client.post(path, body, format="json")
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertNotIn("signing_secret", response.data)
+            endpoint = response.data["destination"]
+            self.assertEqual(endpoint["transport"], "polling")
+            self.assertEqual(endpoint["url"], "")
+            self.assertIsNone(endpoint["signing_protocol"])
+            self.assertFalse(endpoint["auto_replay_available"])
+            detail = f"{path}{endpoint['id']}/"
+            self.assertEqual(self.client.post(detail + "rotate-secret/", {}).status_code, 404)
+            for update, expected in (
+                ({"transport": "http"}, 400), ({"url": "https://example.com"}, 400),
+                ({"is_active": False}, 200), ({"is_active": True}, 200),
+            ):
+                self.assertEqual(self.client.patch(detail, update, format="json").status_code,
+                                 expected)
+            self.assertEqual(self.client.delete(detail).status_code, 409)
+            legacy = path.replace("/control/v2/", "/control/v1/")
+            self.assertEqual(self.client.post(legacy, body, format="json").status_code, 404)
+            self.authenticate(self.viewer)
+            self.assertEqual(self.client.post(path, body, format="json").status_code, 403)
+            self.assertNotIn("X-Hookstride-Polling-Consumer-Group-Limit",
+                             self.client.get(path).headers)
+            self.authenticate(self.owner)
+            foreign = f"/control/v2/projects/{self.foreign.pk}/destinations/"
+            self.assertEqual(self.client.post(foreign, body, format="json").status_code, 404)
 
     @override_settings(
         WEBHOOK_INGRESS_ENABLED=True, GO_DELIVERY_PROJECT_ID="", GO_DASHBOARD_PROJECT_ID="",
@@ -402,6 +448,53 @@ class DestinationManagementAPITests(TestCase):
                 validate_snapshot(
                     {**snapshot, field: value}, self.project.pk, self.destination.pk
                 )
+
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    @patch("apps.destinations.api_views.require_reachable_destination")
+    def test_standard_webhooks_is_opt_in_scoped_and_rotation_preserves_protocol(
+        self, reachable, validate,
+    ):
+        from uuid import uuid4
+
+        from apps.webhooks.standard_webhooks import decode_secret, signing_headers
+
+        grant_test_team(self.project.account, self.project)
+        url = f"/control/v1/projects/{self.project.pk}/destinations/"
+        payload = {"name": "Standard Receiver", "url": "https://receiver.example.org/hook",
+                   "signing_protocol": "standard_webhooks"}
+        self.assertNotIn("X-Hookstride-Standard-Webhooks", self.client.get(url))
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 400)
+        self.project.django_admission_epoch = uuid4()
+        self.project.save(update_fields=["django_admission_epoch"])
+        self.authenticate(self.viewer)
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 403)
+        self.authenticate(self.owner)
+        self.assertEqual(self.client.get(url)["X-Hookstride-Standard-Webhooks"], "1")
+        result = self.client.post(url, payload, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        self.assertEqual(result.data["destination"]["signing_protocol"], "standard_webhooks")
+        secret = result.data["signing_secret"]
+        self.assertEqual(len(decode_secret(secret)), 32)
+        endpoint_id = result.data["destination"]["id"]
+        path = self.endpoint_url(endpoint=endpoint_id)
+        self.assertNotIn(secret, self.client.get(path).content.decode())
+        self.assertEqual(self.client.patch(
+            path, {"signing_protocol": "hookstride_hmac"}, format="json",
+        ).status_code, 400)
+        self.assertEqual(self.client.post(
+            self.endpoint_url(project=self.staging.pk, endpoint=endpoint_id) + "rotate-secret/",
+        ).status_code, 404)
+        rotated = self.client.post(path + "rotate-secret/")
+        self.assertEqual(rotated.status_code, 200, rotated.data)
+        updated = rotated.data["signing_secret"]
+        self.assertNotEqual(secret, updated)
+        self.assertEqual(len(decode_secret(updated)), 32)
+        self.assertEqual(Endpoint.objects.get(pk=endpoint_id).signing_protocol, "standard_webhooks")
+        self.assertEqual(self.destination.signing_protocol, "hookstride_hmac")
+        self.assertEqual(signing_headers(
+            "whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+            "msg_fixture", "1766100000", b'{"type":"fixture.event"}',
+        )["Webhook-Signature"], "v1,sey2ofFdmLY0wWhUrpEFTUwQMI58yoNW6upGxxHrhgY=")
 
 
 @override_settings(

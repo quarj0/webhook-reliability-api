@@ -10,6 +10,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 
+from apps.api_keys.capabilities import scoped_event_keys_available
 from apps.api_keys.scopes import scope_catalog
 from apps.billing.resource_limits import active_api_key_limit, lock_api_key_capacity
 from apps.controlplane.access import get_project_membership, require_role
@@ -26,9 +27,12 @@ from apps.webhooks.models import APIKey
 class ProjectAPIKeyScopeCatalogView(ControlPlaneAuthenticatedView):
     @extend_schema(responses=dict)
     def get(self, request, project_id):
-        _, membership = get_project_membership(request.user, project_id)
+        project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
-        return Response(scope_catalog(), headers={"Cache-Control": "private, no-store"})
+        return Response(
+            scope_catalog(scoped_events_available=scoped_event_keys_available(project)),
+            headers={"Cache-Control": "private, no-store"},
+        )
 
 
 class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
@@ -51,7 +55,7 @@ class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
     def post(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
-        serializer = APIKeyIssueSerializer(data=request.data)
+        serializer = APIKeyIssueSerializer(data=request.data, context={"project": project})
         serializer.is_valid(raise_exception=True)
 
         expires_days = serializer.validated_data.get(
@@ -62,6 +66,7 @@ class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
             project=project,
             name=serializer.validated_data["name"],
             expires_at=timezone.now() + timedelta(days=expires_days) if expires_days > 0 else None,
+            scopes=serializer.validated_data.get("scopes"),
         )
 
         _audit_key(project=project, actor=request.user, api_key=api_key, action="api_key.created")
@@ -178,15 +183,11 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
                     {"detail": "Cannot rotate an expired or revoked key."},
                     status=status.HTTP_409_CONFLICT,
                 )
-            if old.scopes is not None:
-                return Response(
-                    {"detail": "Scoped key rotation requires cross-stack authorization."},
-                    status=status.HTTP_409_CONFLICT,
-                )
             days = serializer.validated_data.get("expires_days")
             new, raw = APIKey.issue(
                 project=project, name=old.name, replacing=old,
                 expires_at=timezone.now() + timedelta(days=days) if days else old.expires_at,
+                scopes=old.scopes,
             )
             _audit_key(
                 project=project,

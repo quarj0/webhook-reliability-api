@@ -127,6 +127,10 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error())
 		return
 	}
+	if src.Provider == "standard_webhooks" {
+		// The verifier authenticated the exact, unique Webhook-Id value.
+		msg.Key = r.Header.Get("Webhook-Id")
+	}
 	result, err := a.inbound.acceptInbound(r.Context(), src, msg)
 	if err != nil {
 		writeStoreError(w, err)
@@ -218,6 +222,11 @@ func parseInboundContent(src inboundSource, body []byte, media string) (inboundM
 	case "shopify":
 		// The body HMAC does not cover Shopify topic or delivery ID headers.
 		msg.Type = "shopify.event"
+	case "standard_webhooks":
+		msg.Type = str(data["type"])
+		if msg.Type == "" {
+			msg.Type = "standard_webhooks.event"
+		}
 	case "paystack":
 		msg.Type = str(data["event"])
 	case "twilio":

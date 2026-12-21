@@ -1,0 +1,151 @@
+"""Exercise exact scoped event-key issuance and lifecycle through the real control API."""
+
+from datetime import timedelta
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.test import APIClient
+
+from apps.api_keys.capabilities import scoped_event_keys_available, scoped_go_digest
+from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.webhooks.models import Account, APIKey, Project
+
+
+@override_settings(
+    GO_SCOPED_EVENT_KEYS_ENABLED=True,
+    GO_INBOUND_ORIGIN="https://api-dev.hookstride.com/go",
+    GO_DASHBOARD_ORIGIN="http://go-dashboard.internal",
+    GO_DASHBOARD_READ_TOKEN="whdr_" + "a" * 64,
+)
+class ScopedEventKeyIssuanceTests(TestCase):
+    def setUp(self):
+        user = get_user_model().objects.create_user(username="scoped-event-owner@example.invalid")
+        account = Account.objects.create(name="Scoped owner", slug="scoped-owner")
+        self.project = Project.objects.create(
+            account=account, name="Primary", slug="primary",
+            django_admission_epoch=uuid4(),
+        )
+        self.foreign = Project.objects.create(
+            account=Account.objects.create(name="Other", slug="other-scoped"),
+            name="Other", slug="other",
+            django_admission_epoch=uuid4(),
+        )
+        AccountMembership.objects.create(account=account, user=user, role="owner")
+        UserMFA.objects.create(user=user, encrypted_secret="test-only", confirmed_at=timezone.now())
+        _, token = ControlToken.issue(
+            user=user, name="Scoped test", expires_at=timezone.now() + timedelta(hours=1),
+            mfa_verified=True,
+        )
+        self.control = APIClient()
+        self.control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.root = f"/control/v2/projects/{self.project.pk}/api-keys/"
+
+    def _mock_capability(self, available=True, project=None):
+        project = project or self.project
+        value = {"available": available, "project": str(project.pk), "protocol": "whrks-v1"}
+
+        def deliver(request):
+            if request.url.host == "api-dev.hookstride.com":
+                self.assertEqual(request.url.path, "/api/v2/health/")
+                return httpx.Response(
+                    200, headers={"X-Hookstride-Data-Plane": "go",
+                                  "X-Hookstride-Scoped-Event-Keys": "whrks-v1"},
+                )
+            self.assertEqual(request.url.path, "/api/v1/scoped-event-key-capability/")
+            self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
+            self.assertTrue(request.headers["Authorization"].startswith("Bearer whdr_"))
+            return httpx.Response(200, json=value, headers={"X-Hookstride-Data-Plane": "go"})
+
+        return patch(
+            "apps.api_keys.capabilities._client",
+            httpx.Client(transport=httpx.MockTransport(deliver), trust_env=False),
+        )
+
+    def test_catalog_issue_rotate_and_revoke_exact_scopes(self):
+        with self._mock_capability():
+            response = self.control.get(self.root + "scopes/")
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.data["scoped_issuance_available"])
+            self.assertEqual(
+                {scope["id"] for scope in response.data["scopes"] if scope["available"]},
+                {"events:write", "events:read"},
+            )
+            response = self.control.post(self.root, {
+                "name": "Scoped events", "scopes": ["events:write", "events:read"],
+                "expires_days": 30,
+            }, format="json")
+            self.assertEqual(response.status_code, 201, response.data)
+            key = APIKey.objects.get(pk=response.data["api_key"]["id"])
+            self.assertEqual(key.scopes, ["events:read", "events:write"])
+            self.assertTrue(response.data["key"].startswith("whrks_"))
+            self.assertTrue(key.matches(response.data["key"]))
+            self.assertTrue(key.masked_key.startswith("whrks_"))
+            from apps.webhooks.log_redaction import safe_text
+            self.assertNotIn(response.data["key"], safe_text("fixture " + response.data["key"]))
+
+            self.assertNotEqual(
+                scoped_go_digest(bytes.fromhex(key.key_hash)), bytes.fromhex(key.key_hash),
+            )
+            self.assertEqual(response["Cache-Control"], "private, no-store")
+
+            # Control token does not expose raw API key on inventory reread.
+            inventory = self.control.get(self.root)
+            self.assertNotIn(response.data["key"], str(inventory.data))
+            rotation = self.control.post(self.root + f"{key.pk}/rotate/", {}, format="json")
+            self.assertEqual(rotation.status_code, 201, rotation.data)
+            new = APIKey.objects.get(pk=rotation.data["api_key"]["id"])
+            self.assertEqual(new.scopes, key.scopes)
+            self.assertNotEqual(key.key_hash, new.key_hash)
+            key.refresh_from_db()
+            self.assertFalse(key.is_usable())
+            with self.assertRaises(PermissionDenied):
+                APIKey.issue(
+                    project=self.project, name="Wrong", replacing=new,
+                    scopes=["events:read"], expires_at=new.expires_at,
+                )
+            self.assertEqual(self.control.delete(self.root + f"{new.pk}/").status_code, 204)
+            new.refresh_from_db()
+            self.assertFalse(new.is_usable())
+
+    def test_unavailable_wrong_project_and_unknown_grants_do_not_issue(self):
+        for wrong in (False, True):
+            with self._mock_capability(available=wrong, project=self.foreign if wrong else None):
+                result = self.control.post(
+                    self.root, {"name": "Denied", "scopes": ["events:read"]}, format="json",
+                )
+                self.assertEqual(result.status_code, 400, getattr(result, "data", None))
+        with self._mock_capability():
+            for grants in ([], ["events:replay"], ["events:read", "events:write", "events:export"],
+                           ["events:read", "events:read"], ["*"], None):
+                result = self.control.post(
+                    self.root, {"name": "Denied", "scopes": grants}, format="json",
+                )
+                self.assertEqual(result.status_code, 400)
+            bad = self.control.post(
+                self.root, {"name": "Denied", "scope": ["events:read"]}, format="json",
+            )
+            self.assertEqual(bad.status_code, 400)
+        self.assertFalse(APIKey.objects.filter(project=self.project).exists())
+
+    def test_grants_are_immutable_on_direct_db_update(self):
+        with self._mock_capability():
+            key, _ = APIKey.issue(
+                project=self.project, name="Read", scopes=["events:read"],
+                expires_at=timezone.now() + timedelta(days=30),
+            )
+        for update in ({"scopes": None}, {"scopes": ["events:write"]}, {"project": self.foreign}):
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                APIKey.objects.filter(pk=key.pk).update(**update)
+        key.refresh_from_db()
+        self.assertEqual(key.scopes, ["events:read"])
+        self.assertEqual(key.project_id, self.project.pk)
+
+    @override_settings(GO_INBOUND_ORIGIN="https://api.hookstride.com")
+    def test_production_never_activates_from_dev_flag(self):
+        self.assertFalse(scoped_event_keys_available(self.project))

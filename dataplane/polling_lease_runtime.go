@@ -1,0 +1,221 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type leasedPollingEvent struct {
+	pollingEvent
+	LeaseID        string    `json:"lease_id"`
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+}
+
+type leasedPollingStore interface {
+	claimPollingLease(context.Context, [32]byte, pollingTarget, int) ([]leasedPollingEvent, error)
+	acknowledgePollingLease(context.Context, [32]byte, pollingTarget, string, int64) (int64, error)
+}
+
+type pollingLeaseRuntimeStore struct{ db *pgxpool.Pool }
+
+func (s pollingLeaseRuntimeStore) claimPollingLease(ctx context.Context, digest [32]byte, target pollingTarget, limit int) ([]leasedPollingEvent, error) {
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `
+        SELECT item_position,item_event_id::text,item_event_type,item_payload,item_created_at,
+               item_lease_id::text,item_lease_expires_at
+        FROM hookstride_data.poll_runtime_lease_batch($1,$2::uuid,$3::uuid,$4::uuid,$5,$6)
+        ORDER BY item_position`, digest[:], target.project, target.destination, target.consumer, limit, defaultMaxPollBatchBytes)
+	if err != nil {
+		return nil, err
+	}
+	result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (leasedPollingEvent, error) {
+		var item leasedPollingEvent
+		err := row.Scan(&item.Position, &item.ID, &item.Type, &item.Payload, &item.Created, &item.LeaseID, &item.LeaseExpiresAt)
+		return item, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	// A claim is never disclosed before the lease transaction commits.
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+func (s pollingLeaseRuntimeStore) acknowledgePollingLease(ctx context.Context, digest [32]byte, target pollingTarget, leaseID string, position int64) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	var acknowledged int64
+	err = tx.QueryRow(ctx, `SELECT hookstride_data.poll_runtime_lease_ack($1,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6)`,
+		digest[:], target.project, target.destination, target.consumer, leaseID, position).Scan(&acknowledged)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return acknowledged, nil
+}
+func pollingLeaseRuntimeReady(ctx context.Context, db *pgxpool.Pool, targetID string) bool {
+	if db == nil || !uuidPattern.MatchString(targetID) || targetID == "00000000-0000-0000-0000-000000000000" {
+		return false
+	}
+	var ready bool
+	return db.QueryRow(ctx, "SELECT hookstride_data.polling_lease_runtime_ready($1::uuid)", targetID).Scan(&ready) == nil && ready
+}
+func openPollingLeaseRuntimePool(ctx context.Context, dsn, targetID string) (*pgxpool.Pool, error) {
+	cfg, err := parsePollingRuntimeDSN(dsn)
+	if err != nil {
+		return nil, errPollingRuntimeUnavailable
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, errPollingRuntimeUnavailable
+	}
+	if !pollingLeaseRuntimeReady(ctx, pool, targetID) {
+		pool.Close()
+		return nil, errPollingRuntimeUnavailable
+	}
+	return pool, nil
+}
+func maintainPollingLeaseRuntimeReceipt(ctx context.Context, pool *pgxpool.Pool, targetID string) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			deadline, cancel := context.WithTimeout(ctx, 2*time.Second)
+			pollingLeaseRuntimeReady(deadline, pool, targetID)
+			cancel()
+		}
+	}
+}
+
+type pollingLeaseEndpoint struct {
+	store        leasedPollingStore
+	check        func(context.Context) bool
+	mu           sync.Mutex
+	checkedUntil time.Time
+	healthy      bool
+}
+
+func (p *pollingLeaseEndpoint) available(ctx context.Context) bool {
+	if p == nil || p.store == nil || p.check == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	if now.Before(p.checkedUntil) {
+		return p.healthy
+	}
+	deadline, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	p.healthy = p.check(deadline)
+	window := time.Second
+	if p.healthy {
+		window = 5 * time.Second
+	}
+	p.checkedUntil = now.Add(window)
+	return p.healthy
+}
+func (p *pollingLeaseEndpoint) claimPollingLease(ctx context.Context, digest [32]byte, target pollingTarget, limit int) ([]leasedPollingEvent, error) {
+	if !p.available(ctx) {
+		return nil, errPollingRuntimeUnavailable
+	}
+	return p.store.claimPollingLease(ctx, digest, target, limit)
+}
+func (p *pollingLeaseEndpoint) acknowledgePollingLease(ctx context.Context, digest [32]byte, target pollingTarget, leaseID string, position int64) (int64, error) {
+	if !p.available(ctx) {
+		return 0, errPollingRuntimeUnavailable
+	}
+	return p.store.acknowledgePollingLease(ctx, digest, target, leaseID, position)
+}
+
+func pollingLeaseRoutes(store leasedPollingStore) http.Handler {
+	mux := http.NewServeMux()
+	limiter := newPollingRateLimiter(defaultEmptyPollRateLimit, defaultEmptyPollRateWindow, defaultPollingLimiterMaxKey)
+	handle := func(ack bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			digest, ok := pollingKeyDigest(r)
+			if !ok {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				writeError(w, http.StatusUnauthorized, "invalid polling credential")
+				return
+			}
+			target := pollingTarget{r.PathValue("project"), r.PathValue("destination"), r.PathValue("consumer")}
+			if !uuidPattern.MatchString(target.project) || !uuidPattern.MatchString(target.destination) || !uuidPattern.MatchString(target.consumer) {
+				writeError(w, http.StatusBadRequest, "invalid polling target")
+				return
+			}
+			if ack {
+				var body struct {
+					LeaseID  string `json:"lease_id"`
+					Position string `json:"position"`
+				}
+				if !parsePollingBody(w, r, &body) || !uuidPattern.MatchString(body.LeaseID) || body.LeaseID == "00000000-0000-0000-0000-000000000000" {
+					writeError(w, http.StatusBadRequest, "invalid polling lease acknowledgement")
+					return
+				}
+				position, err := strconv.ParseInt(body.Position, 10, 64)
+				if err != nil || position < 1 || strconv.FormatInt(position, 10) != body.Position {
+					writeError(w, http.StatusBadRequest, "invalid polling lease position")
+					return
+				}
+				acknowledged, err := store.acknowledgePollingLease(r.Context(), digest, target, body.LeaseID, position)
+				if err != nil {
+					writePollingError(w, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]string{"acknowledged_position": strconv.FormatInt(acknowledged, 10), "acknowledged_delivery_position": body.Position})
+				return
+			}
+			body := struct {
+				Limit int `json:"limit"`
+			}{Limit: 10}
+			if !parsePollingBody(w, r, &body) || body.Limit < 1 || body.Limit > 10 {
+				writeError(w, http.StatusBadRequest, "invalid polling limit")
+				return
+			}
+			events, err := store.claimPollingLease(r.Context(), digest, target, body.Limit)
+			if err != nil {
+				writePollingError(w, err)
+				return
+			}
+			if len(events) == 0 {
+				key := strings.ToLower(target.project) + ":" + strings.ToLower(target.destination) + ":" + strings.ToLower(target.consumer)
+				if allowed, retry := limiter.allow(key, time.Now().UTC()); !allowed {
+					secs := max(1, int(retry.Seconds()))
+					w.Header().Set("Retry-After", strconv.Itoa(secs))
+					writeJSON(w, http.StatusTooManyRequests, map[string]string{"code": "POLLING_RATE_LIMITED", "detail": "too many empty polls"})
+					return
+				}
+			}
+			if events == nil {
+				events = []leasedPollingEvent{}
+			}
+			writeJSONNoEscape(w, http.StatusOK, map[string]any{"events": events})
+		}
+	}
+	slots := make(chan struct{}, 4)
+	mux.HandleFunc("POST /api/v2/polling/{project}/{destination}/{consumer}/poll/{$}", bounded(slots, handle(false)))
+	mux.HandleFunc("POST /api/v2/polling/{project}/{destination}/{consumer}/ack/{$}", bounded(slots, handle(true)))
+	return mux
+}

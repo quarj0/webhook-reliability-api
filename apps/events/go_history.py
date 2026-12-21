@@ -125,9 +125,44 @@ def _destinations(project, events):
     return {
         str(endpoint.id): endpoint
         for endpoint in Endpoint.objects.filter(project_id=project.id, id__in=ids).only(
-            "name", "url"
+            "name", "url", "transport"
         )
     }
+
+
+def _transport_summary(event, endpoint):
+    transport = event.get("transport", "http")
+    if transport not in {"http", "polling"} or (
+        endpoint is not None and endpoint.transport != transport
+    ):
+        raise GoHistoryUnavailable
+    progress = event.get("polling")
+    if transport == "http":
+        if progress is not None:
+            raise GoHistoryUnavailable
+        return {"transport": "http"} if "transport" in event else {}
+    if not isinstance(progress, dict) or set(progress) != {
+        "position", "consumer_groups", "polled_groups", "acknowledged_groups", "state",
+    }:
+        raise GoHistoryUnavailable
+    position = progress["position"]
+    counts = [progress[key] for key in ("acknowledged_groups", "polled_groups", "consumer_groups")]
+    if (
+        not isinstance(position, str) or not position.isascii() or not position.isdecimal()
+        or len(position) > 19 or not 0 < int(position) <= (2**63 - 1)
+        or not all(type(value) is int and 0 <= value <= 256 for value in counts)
+        or not counts[0] <= counts[1] <= counts[2]
+        or event.get("status") != "pending" or event.get("attempt_count") != 0
+        or event.get("delivered_at") is not None
+    ):
+        raise GoHistoryUnavailable
+    expected = (
+        "no_consumers" if not counts[2] else "acknowledged" if counts[0] == counts[2]
+        else "polled" if counts[1] else "queued"
+    )
+    if progress["state"] != expected:
+        raise GoHistoryUnavailable
+    return {"transport": "polling", "polling": progress}
 
 
 def _event_summary(event, endpoint):
@@ -137,6 +172,7 @@ def _event_summary(event, endpoint):
         raise GoHistoryUnavailable from None
     return {
         **summary,
+        **_transport_summary(event, endpoint),
         **(
             {"auto_replayed_at": event["auto_replayed_at"]}
             if event.get("auto_replayed_at")
@@ -289,7 +325,9 @@ def support_delivery_evidence(project, event_id=None):
 
 
 def _event_detail(event, endpoint):
-    if not isinstance(event.get("attempts"), list):
+    if not isinstance(event.get("attempts"), list) or (
+        event.get("transport") == "polling" and event["attempts"]
+    ):
         raise GoHistoryUnavailable
     attempts = []
     for item in event["attempts"]:

@@ -12,7 +12,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestManagedNativeSetupRollout(t *testing.T) {
@@ -40,6 +43,9 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := addManagedNativePreview(managed, "gitbucket", "staging-serve-public-ingress"); err != nil {
+		t.Fatal(err)
+	}
 	handler := (api{
 		managedSources: managed, publicManagedIngress: true, publicV2API: true,
 		inbound: newGroupedIntake(postgresStore{pool}),
@@ -50,15 +56,31 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, tc := range []struct{ provider, signature, algorithm, eventType, payload string }{
-		{"checkout", "Cko-Signature", "", "payment_approved", `{"id":"evt_checkout","type":"payment_approved"}`},
-		{"sumsub", "X-Payload-Digest", "HMAC_SHA256_HEX", "applicantReviewed", `{"type":"applicantReviewed","reviewStatus":"completed"}`},
+	for _, tc := range []struct {
+		provider, signature, algorithm, eventType, payload string
+		conditionPath, matchingValue, wrongValue           string
+	}{
+		{"checkout", "Cko-Signature", "", "payment_approved", `{"id":"evt_checkout","type":"payment_approved"}`, "id", `"evt_checkout"`, `"different"`},
+		{"sumsub", "X-Payload-Digest", "HMAC_SHA256_HEX", "applicantReviewed", `{"type":"applicantReviewed","reviewStatus":"completed"}`, "reviewStatus", `"completed"`, `"pending"`},
+		{"standard_webhooks", "Webhook-Signature", "", "standard.event", `{"type":"standard.event","id":42}`, "id", "42", `"42"`},
+		{"gitbucket", "X-Hub-Signature-256", "", "gitbucket.event", `{"ref":"refs/heads/main","repository":{"name":"fixture"}}`, "ref", `"refs/heads/main"`, `"refs/heads/other"`},
+		{"gitbucket", "X-Hub-Signature-256", "", "gitbucket.event", `{"ref":"refs/heads/main","repository":{"name":"other-tenant"}}`, "ref", `"refs/heads/main"`, `"refs/heads/other"`},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			tenant := seedTenant(t, ctx, pool, 8)
 			source := inboundSource{
 				ID: tenant.endpoints[1], Project: tenant.project, Provider: tc.provider,
-				Secret: "fixture-only-" + tc.provider, Routes: []inboundRoute{{Pattern: "*", Destination: tenant.endpoints[0]}},
+				Secret: "fixture-only-" + tc.provider, Routes: []inboundRoute{
+					{Pattern: tc.eventType, Destination: tenant.endpoints[0], TypedConditions: &typedRouteConditionSet{
+						Mode: "all", Rules: []typedRouteRule{{Path: tc.conditionPath, Op: "eq", Value: json.RawMessage(tc.matchingValue)}},
+					}},
+					{Pattern: tc.eventType, Destination: tenant.endpoints[1], TypedConditions: &typedRouteConditionSet{
+						Mode: "all", Rules: []typedRouteRule{{Path: tc.conditionPath, Op: "eq", Value: json.RawMessage(tc.wrongValue)}},
+					}},
+				},
+			}
+			if tc.provider == "standard_webhooks" {
+				source.Secret = "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{15}, 32))
 			}
 			data, err := json.Marshal(source)
 			if err != nil {
@@ -78,13 +100,29 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 				mac.Write(body)
 				req := httptest.NewRequest(http.MethodPost, "/ingest/v2/"+source.ID+"/", bytes.NewReader(body))
 				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set(tc.signature, hex.EncodeToString(mac.Sum(nil)))
+				if tc.provider == "standard_webhooks" {
+					raw, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
+					ts := strconv.FormatInt(time.Now().Unix(), 10)
+					id := "msg_native_fixture"
+					mac = hmac.New(sha256.New, raw)
+					mac.Write([]byte(id + "." + ts + "."))
+					mac.Write(body)
+					req.Header.Set("Webhook-Id", id)
+					req.Header.Set("Webhook-Timestamp", ts)
+					req.Header.Set(tc.signature, "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+				} else {
+					prefix := ""
+					if tc.provider == "gitbucket" {
+						prefix = "sha256="
+					}
+					req.Header.Set(tc.signature, prefix+hex.EncodeToString(mac.Sum(nil)))
+				}
 				if algorithm != "" {
 					req.Header.Set("X-Payload-Digest-Alg", algorithm)
 				}
 				rr := httptest.NewRecorder()
 				handler.ServeHTTP(rr, req)
-				if rr.Code != want || rr.Header().Get("X-Hookstride-Native-Setup") != "checkout,sumsub" {
+				if rr.Code != want || rr.Header().Get("X-Hookstride-Native-Setup") != managed.nativeSetupHeader() {
 					t.Fatalf("status=%d want=%d: %s", rr.Code, want, rr.Body.String())
 				}
 			}
@@ -99,6 +137,9 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 			var count int
 			if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.events WHERE project_id=$1 AND destination_id=$2", source.Project, source.Routes[0].Destination).Scan(&count); err != nil || count != 1 {
 				t.Fatalf("want exactly one queued delivery: %d %v", count, err)
+			}
+			if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.events WHERE project_id=$1", source.Project).Scan(&count); err != nil || count != 1 {
+				t.Fatalf("nonmatching signed route must not fan out: %d %v", count, err)
 			}
 			var eventID string
 			if err := pool.QueryRow(ctx, "SELECT id::text FROM hookstride_data.events WHERE project_id=$1 AND destination_id=$2", source.Project, source.Routes[0].Destination).Scan(&eventID); err != nil {
@@ -140,5 +181,51 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 			runClaim(t, ctx, worker, true)
 			checkAttempt(t, ctx, pool, eventID, 1, http.StatusNoContent, "delivered", "delivered")
 		})
+	}
+}
+
+func TestManagedNewProviderSetupIsDeploymentWideAndSourceBound(t *testing.T) {
+	const allowed = "00000000-0000-0000-0000-000000000033"
+	const other = "00000000-0000-0000-0000-000000000044"
+	receiver := &managedInboundSources{commissioned: true}
+	src := inboundSource{Provider: "gitbucket", Project: allowed, Routes: []inboundRoute{{Pattern: "*"}}}
+	if err := addManagedNativePreview(receiver, "", "staging-serve-public-ingress"); err != nil {
+		t.Fatal(err)
+	}
+	if receiver.acceptsProvider(src, allowed) || receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks" {
+		t.Fatal("managed provider preview unexpectedly enabled by default")
+	}
+	if addManagedNativePreview(receiver, "gitbucket", "serve-public-ingress") == nil {
+		t.Fatal("a non-staging receiver accepted preview settings")
+	}
+	if addManagedNativePreview(&managedInboundSources{}, "gitbucket", "staging-serve-public-ingress") == nil {
+		t.Fatal("an uncommissioned receiver accepted preview settings")
+	}
+	for _, provider := range []string{"medusa_cloud", "gitbucket,medusa_cloud"} {
+		if addManagedNativePreview(receiver, provider, "staging-serve-public-ingress") == nil {
+			t.Fatal("unqualified provider selection was accepted")
+		}
+	}
+	if receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks" {
+		t.Fatal("invalid selectors changed the default provider advertisement")
+	}
+	if err := addManagedNativePreview(receiver, "gitbucket", "staging-serve-public-ingress"); err != nil {
+		t.Fatal(err)
+	}
+	if receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks,gitbucket" ||
+		!receiver.acceptsProvider(src, allowed) || receiver.acceptsProvider(src, other) {
+		t.Fatal("deployment readiness or exact source boundary failed")
+	}
+	src.Provider = "medusa_cloud"
+	if receiver.acceptsProvider(src, allowed) {
+		t.Fatal("GitBucket preview admitted an unqualified Medusa callback")
+	}
+	src.Provider = "gitbucket"
+	src.Project = other
+	if !receiver.acceptsProvider(src, other) {
+		t.Fatal("independent commissioned sources must share deployment capability")
+	}
+	if receiver.acceptsProvider(src, allowed) {
+		t.Fatal("foreign sealed project scope accepted")
 	}
 }

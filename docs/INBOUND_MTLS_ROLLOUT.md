@@ -1,0 +1,139 @@
+# Isolated inbound mutual TLS listener
+
+This development slice adds the opt-in Go command `serve-mtls-ingress`. It
+is not a new public route on the ordinary API or provider ingress listener;
+deploying the old commands does not enable it. Existing ordinary keys are
+unchanged, and the dedicated mTLS listener accepts only new, distinct
+`whmtls_` credentials.
+
+The listener requires a dedicated TLS endpoint named `mtls.<domain>` or
+`mtls-dev.<domain>`. Terminate TLS in Go, or use TCP passthrough to this Go
+listener. A normal HTTP reverse proxy or forwarded client certificate header
+is not a substitute for the actual TLS connection. Do not redirect clients
+from the ordinary hostname or require certificates on existing provider
+endpoints.
+
+Configuration (none is required for existing runtime commands):
+
+- `HOOKSTRIDE_GO_MTLS_HOSTNAME`: fixed dedicated public DNS name.
+- `HOOKSTRIDE_GO_MTLS_LISTEN_ADDR`: dedicated TCP listen address.
+- `HOOKSTRIDE_GO_MTLS_SERVER_CERT_FILE` / `HOOKSTRIDE_GO_MTLS_SERVER_KEY_FILE`:
+  server certificate chain and private key; key file must be private.
+- `HOOKSTRIDE_GO_MTLS_CLIENT_CA_FILE`: operator-managed PEM trust roots.
+- `HOOKSTRIDE_GO_MTLS_AUTH_DATABASE_URL`: distinct direct database login for
+  exact certificate/token proof only. Its only additional schema access is
+  EXECUTE on `lookup_inbound_mtls_binding`; it must not have direct read
+  access to key/project tables. The separate admission writer uses
+  `HOOKSTRIDE_DATA_PLANE_DATABASE_URL` and independently checks the same
+  binding in the event transaction. Both logins must identify the same
+  database/host/port but must be different actual logins.
+
+A trusted projector must write short-lived rows in
+`hookstride_data.inbound_mtls_keys`, with an exact certificate leaf SHA256,
+external token SHA256, separately generated cryptographically random internal
+digest (never a raw token and never derived from one), workspace/project/
+environment, generation and expiry. The internal digest is a synthetic key
+row used exclusively in the existing durable event-write transaction. The
+customer's raw `whmtls_` token is a separate audience and is never an ordinary
+API key. The old public parser accepts only `whrk_`; there is no compatibility
+fallback. A synthetic digest copied as bearer material hashes to a different
+value, and no external caller knows a valid preimage.
+
+The TLS gate verifies both actual TLS client authentication and the distinct
+mTLS token. It passes only an internal Go request context to existing intake.
+The mutation must lock and recheck the exact fingerprint, external/internal
+digest, canonical workspace/project/environment and generation, active key,
+expiry and scope in the same transaction as event/destination authorization,
+quota and durable enqueue. The listener only accepts single/fanout writes;
+replay, read, provider, admin and legacy routes are not reachable. Grouped
+single intake is not used for these credentials, so the binding is not lost
+or substituted by a different request's context. Revocation or rotation
+blocks new mutations, including on already-established TLS connections.
+In-flight committed transactions are not rolled back after revocation.
+
+**Not activated:** the entitled customer registration and restricted projector
+are implemented below, but actual operator grants, CA trust lifecycle,
+infrastructure wiring and hosted end-to-end evidence are still required. Legacy configuration sync can revoke a synthetic
+key it does not recognize; this stops mTLS intake but cannot downgrade it.
+An old mTLS staged listener cannot start with the new deployment configuration
+because it requires the prior file-binding environment variable; never
+provision that variable. The Go runtime still supports only its existing
+Production project environment. Test deployments do not share production
+database or certificates.
+
+## Prepared customer credential and restricted publisher
+
+The project-scoped control API prepares a public client-authentication leaf
+certificate and a distinct one-time `whmtls_` token. A fresh local MFA
+workspace administrator session, exact Production project/workspace and
+current approved canonical Enterprise agreement are required; every eligible
+project of that plan can use it without a workspace deployment allowlist. Token readback is masked metadata only.
+Revocation does not delete the existing project; no public listener activation
+or customer private key upload is part of this preparation slice.
+
+The staging-only trusted projector reacquires a short-lived (at most two
+minutes) exact workspace/project/environment/certificate/generation binding.
+Owner-installed PostgreSQL functions `publish_inbound_mtls_binding` and
+`revoke_missing_inbound_mtls_bindings` must be granted only to the trusted
+configuration publisher in a separately reviewed deployment. They cannot
+adopt an ordinary key digest, mutate another workspace, exceed configuration
+expiry, or reactivate a revoked binding. The customer token's SHA-256 digest
+is distinct from its synthetic internal transaction digest.
+
+The explicitly staged fleet publisher acquires its existing serial
+configuration lock before the authoritative Django snapshot, then runs these
+functions in the same Go transaction after the ordinary key sweep. The
+synthetic key is scoped to events:write and capped at two minutes. A subsequent deployment must configure the separate
+dedicated TLS hostname, actual server certificate and customer-client CA
+trust, exact restricted reader/writer privileges and dev-only acceptance.
+No existing provider hostname, certificate or ordinary API key changes.
+
+The owner fleet transaction automatically derives the exact scoped Go authority
+for every current eligible Enterprise project when the global dev runtime and
+role prerequisites are configured. No individual workspace commissioning list.
+Set the globally approved role names `HOOKSTRIDE_GO_STAGING_MTLS_LISTENER_LOGIN`
+and `HOOKSTRIDE_GO_STAGING_MTLS_INGRESS_WRITER_LOGIN` alongside the restricted
+publisher and existing staging worker login; the underlying EXECUTE grants must
+already exist. Missing grants fail closed without enabling a project. The
+independent Go runtime authority also pins the exact dedicated listener
+login, project and workspace. The authenticated mutation rechecks and locks
+that authority before the event write, so operator scope revocation blocks
+even a previously authenticated connection. No public caller can substitute
+an ordinary key or access another project. Scope publication is only available
+for the approved and pinned staging target through the operator preparation and
+restricted publisher defined in OUTBOUND_MTLS_ROLLOUT.md. The listener trust,
+public hostname, server certificate, dedicated service login and real
+development website acceptance remain operator commissioning prerequisites.
+
+### Dev-only infrastructure overlay
+
+The optional `docker-compose.go-staging.mtls.yml` overlays the accepted
+registry Compose and uses the explicit `mtls-staging` profile. It is not part
+of the default deployment. It uses only the existing control database and
+API access bridge, requires a verified Go registry digest, read-only binds
+for the three operator-provided PEM files, and exact dedicated SNI TCP
+passthrough. No HTTP router/certificate header forwarding and no host port
+exposure. The server key must be mode 0600 readable by container uid 65532;
+never commit, copy into an image or share real CA/private material.
+
+The operator must first configure the existing ingress proxy's API bridge,
+dedicated DNS name with raw TCP passthrough (a standard Cloudflare HTTP
+proxy terminates TLS and therefore cannot provide this end-to-end client
+certificate), deploy server certificate/CA trust, and globally configure the restricted
+role mapping. The verified fleet owner automatically scopes current eligible
+projects; the overlay does not grant privileges or confer commercial eligibility. The overlay does not grant database access or
+enable a project. Configure the staging writer and authentication DSNs as
+deployment-managed secrets and grant the auth login only USAGE on schema and
+EXECUTE on the proof function signature
+`lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)`.
+The writer needs that EXECUTE grant plus the existing minimum durable
+admission permissions; pin its login separately from the auth reader.
+Verify the explicitly commissioned project has both login OIDs and exact
+workspace, expiry and mode. Verify actual TLS before any public claim.
+
+Enable the profile only after operator approval and review of network/DNS and
+database role privileges. Then use the user-authorized isolated dev project to
+prepare a public client leaf, one-time token, worker/receiver configuration
+and exact stage command; verify accepted signed test event, missing/wrong
+certificate and token denial, foreign project denial, revocation and no
+ordinary ingress regression. Never enable this profile on the main release.

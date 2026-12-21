@@ -1,0 +1,59 @@
+# Explicit dev-only overlay, never part of default deployment.
+# Use alongside the accepted registry staging Compose after separate operator
+# approval of DNS, TLS material and globally restricted logins.
+services:
+  config-sync:
+    environment:
+      HOOKSTRIDE_GO_STAGING_MTLS: "${HOOKSTRIDE_GO_STAGING_MTLS:-0}"
+      HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN: "${HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN:-}"
+      HOOKSTRIDE_GO_STAGING_MTLS_LISTENER_LOGIN: "${HOOKSTRIDE_GO_STAGING_MTLS_LISTENER_LOGIN:-}"
+      HOOKSTRIDE_GO_STAGING_MTLS_INGRESS_WRITER_LOGIN: "${HOOKSTRIDE_GO_STAGING_MTLS_INGRESS_WRITER_LOGIN:-}"
+  go-inbound-mtls:
+    profiles: [mtls-staging]
+    image: ${HOOKSTRIDE_STAGING_GO_IMAGE:?Set verified Go image digest}
+    command: ["serve-mtls-ingress"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      HOOKSTRIDE_DATA_PLANE_DATABASE_URL: "${HOOKSTRIDE_GO_MTLS_WRITER_DATABASE_URL:-}"
+      HOOKSTRIDE_GO_MTLS_AUTH_DATABASE_URL: "${HOOKSTRIDE_GO_MTLS_AUTH_DATABASE_URL:-}"
+      HOOKSTRIDE_GO_MTLS_HOSTNAME: mtls-dev.hookstride.com
+      HOOKSTRIDE_GO_MTLS_LISTEN_ADDR: 0.0.0.0:8443
+      HOOKSTRIDE_GO_MTLS_SERVER_CERT_FILE: /run/mtls/server.crt
+      HOOKSTRIDE_GO_MTLS_SERVER_KEY_FILE: /run/mtls/server.key
+      HOOKSTRIDE_GO_MTLS_CLIENT_CA_FILE: /run/mtls/client-ca.crt
+    volumes:
+      - type: bind
+        source: ${HOOKSTRIDE_GO_MTLS_SERVER_CERT_HOST_FILE:-/run/hookstride-mtls-staging/server.crt}
+        target: /run/mtls/server.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HOOKSTRIDE_GO_MTLS_SERVER_KEY_HOST_FILE:-/run/hookstride-mtls-staging/server.key}
+        target: /run/mtls/server.key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HOOKSTRIDE_GO_MTLS_CLIENT_CA_HOST_FILE:-/run/hookstride-mtls-staging/client-ca.crt}
+        target: /run/mtls/client-ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [control-db, api-access]
+    labels:
+      traefik.enable: "true"
+      # Operator must verify this existing API-access bridge is attached to the
+      # trusted ingress proxy. TLS is never terminated at the proxy.
+      traefik.docker.network: "${HOOKSTRIDE_GO_MTLS_PROXY_NETWORK:-hookstride-go-staging_api-access}"
+      traefik.tcp.routers.hookstride-mtls-dev.rule: 'HostSNI(`mtls-dev.hookstride.com`)'
+      traefik.tcp.routers.hookstride-mtls-dev.entrypoints: https
+      traefik.tcp.routers.hookstride-mtls-dev.tls.passthrough: "true"
+      traefik.tcp.routers.hookstride-mtls-dev.service: hookstride-mtls-dev
+      traefik.tcp.services.hookstride-mtls-dev.loadbalancer.server.port: "8443"
+    depends_on:
+      init-schema:
+        condition: service_completed_successfully
+    restart: unless-stopped

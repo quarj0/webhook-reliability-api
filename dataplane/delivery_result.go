@@ -21,6 +21,9 @@ type deliveryResult struct {
 	adaptivePermit        bool
 	terminalNotice        bool
 	autoReplayPolicy      []byte
+	commissionedReplay    bool
+	commissioned          bool
+	securityPolicyVersion int
 }
 
 // A recovered claim replaces its lease token. Only its owner can move the job,
@@ -69,8 +72,16 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	if err := recordCircuitResult(ctx, tx, result.circuit, result); err != nil {
 		return false, err
 	}
-	if err := advanceAutoReplay(ctx, tx, job, result, project, destination); err != nil {
-		return false, err
+	if result.commissionedReplay {
+		if replayableReceiverOutage(result) || confirmedReplayRecovery(result) {
+			if _, err := advanceCommissionedLeaseReplay(ctx, tx, job, result.receiverRetryAfter); err != nil {
+				return false, err
+			}
+		}
+	} else if !result.commissioned {
+		if err := advanceAutoReplay(ctx, tx, job, result, project, destination); err != nil {
+			return false, err
+		}
 	}
 	status := result.outcome
 	if result.outcome == "retry" || result.outcome == "deferred" {
@@ -103,11 +114,11 @@ func recordDeliveryAttempt(ctx context.Context, tx pgx.Tx, job deliveryJob, resu
 	_, err := tx.Exec(ctx, `
 		INSERT INTO hookstride_data.delivery_attempts (
 		    event_id, attempt_number, http_status, outcome, event_age_ms,
-		    internal_pre_dispatch_us, receiver_response_us, due_wait_ms, failure_type
+		    internal_pre_dispatch_us, receiver_response_us, due_wait_ms, failure_type, security_policy_version
 		)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''))`,
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, 0))`,
 		job.id, job.attempt, result.status, result.outcome, job.eventAgeMS,
-		result.internalPreDispatchUS, result.receiverResponseUS, job.dueWaitMS, result.failureType,
+		result.internalPreDispatchUS, result.receiverResponseUS, job.dueWaitMS, result.failureType, result.securityPolicyVersion,
 	)
 	return err
 }

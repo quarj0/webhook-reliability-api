@@ -36,13 +36,18 @@ type event struct {
 }
 
 type acceptance struct {
-	SourceID     string
-	Scope        string
-	Key          string
-	Fingerprint  [32]byte
-	Deliveries   []delivery
-	ReplayedFrom string
-	WithDetail   bool
+	SourceID        string
+	Scope           string
+	Key             string
+	Fingerprint     [32]byte
+	Deliveries      []delivery
+	ReplayedFrom    string
+	BulkReplay      bool
+	DestinationTest bool
+	WithDetail      bool
+	// Non-nil only for the distinct private dashboard route; never decoded
+	// from an ordinary public event acceptance request.
+	DashboardReplay *dashboardReplayScope
 }
 
 type postgresStore struct {
@@ -50,7 +55,15 @@ type postgresStore struct {
 }
 
 func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
-	if input.WithDetail && input.ReplayedFrom == "" && len(input.Deliveries) == 1 {
+	if input.DestinationTest && (input.WithDetail || input.ReplayedFrom != "" ||
+		input.BulkReplay || len(input.Deliveries) != 1) {
+		return nil, false, errAuthorization
+	}
+	_, boundMTLS := boundMTLSFromContext(ctx)
+	if input.DashboardReplay != nil && (boundMTLS || input.DestinationTest || input.ReplayedFrom == "" || input.Key == "" || len(input.Deliveries) != 0 || input.WithDetail) {
+		return nil, false, errAuthorization
+	}
+	if !boundMTLS && input.WithDetail && input.ReplayedFrom == "" && len(input.Deliveries) == 1 {
 		return s.acceptOne(ctx, key, input)
 	}
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
@@ -58,23 +71,36 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		return nil, false, err
 	}
 	defer tx.Rollback(ctx)
+	if err := verifyBoundMTLSMutation(ctx, tx, key); err != nil {
+		return nil, false, err
+	}
 
 	var project string
 	var limit *int64
 	var canRead bool
 	requiredScope := "events:write"
-	if input.ReplayedFrom != "" {
+	if input.DestinationTest {
+		requiredScope = admissionDestinationTestScope
+	} else if input.ReplayedFrom != "" {
 		requiredScope = "events:replay"
+		if input.BulkReplay {
+			requiredScope = admissionBulkReplayScope
+		}
 	}
-	err = tx.QueryRow(ctx, `
+	if input.DashboardReplay != nil {
+		project, limit, err = lockedDashboardReplayScope(ctx, tx, key, *input.DashboardReplay, input.BulkReplay)
+	} else {
+		err = tx.QueryRow(ctx, `
 		SELECT p.id::text, p.monthly_limit,
 		       hookstride_data.key_scope_allowed(k.scopes, 'events:read')
 		FROM hookstride_data.projects p JOIN hookstride_data.api_keys k ON k.project_id = p.id
 		WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
 		  AND hookstride_data.key_scope_allowed(k.scopes, $2::text)
+		  AND ($2::text <> 'destinations:test' OR k.scopes IS NOT NULL)
 		  AND (p.config_expires_at IS NULL OR p.config_expires_at > transaction_timestamp())
 		  AND (k.expires_at IS NULL OR k.expires_at > transaction_timestamp())
 		FOR SHARE OF p, k`, key[:], requiredScope).Scan(&project, &limit, &canRead)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, errAuthorization
 	}
@@ -82,6 +108,10 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		return nil, false, err
 	}
 
+	if boundMTLS {
+		// A dedicated mTLS credential authorizes event creation only.
+		canRead = false
+	}
 	if input.Key != "" {
 		prior, err := reserveReceipt(ctx, tx, project, input)
 		if err != nil {
@@ -100,7 +130,7 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 
 	items := input.Deliveries
 	if input.ReplayedFrom != "" {
-		source, err := readReplaySource(ctx, tx, project, input.ReplayedFrom)
+		source, err := readReplaySource(ctx, tx, project, input.ReplayedFrom, input.DashboardReplay != nil && input.BulkReplay)
 		if err != nil {
 			return nil, false, err
 		}

@@ -76,7 +76,9 @@ class EndpointAdmin(admin.ModelAdmin):
     list_filter = ("is_active", "project__account")
     search_fields = ("name", "url", "project__name", "project__account__name")
     readonly_fields = ("id", "created_at", "updated_at")
-    exclude = ("signing_secret_legacy", "signing_secret_ciphertext")
+    exclude = (
+        "signing_secret_legacy", "signing_secret_ciphertext", "standard_signing_secret_ciphertext",
+    )
 
 
 class DeliveryAttemptInline(admin.TabularInline):

@@ -1,8 +1,36 @@
 """Approved tier entitlements for the staged rollout. Ops drafts are separate."""
 
+from dataclasses import dataclass
+
 from django.conf import settings
 
 POLICY_VERSION = 1
+
+AUTO_REPLAY_ON_RECOVERY = "successful_delivery"
+AUTO_REPLAY_SCHEDULED = "scheduled_sweeps"
+AUTO_REPLAY_WINDOW_HOURS = 48
+TESTING_AUTO_REPLAY_WINDOW_HOURS = 24
+
+
+@dataclass(frozen=True)
+class AutoReplayPlan:
+    max_replays_per_event: int
+    triggers: tuple[str, ...]
+
+
+# Owner-approved product ceilings. Automatic replay keeps the original event
+# and does not spend an extra allowance unit. These are not retry counts.
+# Persisted preferences must be re-authorized against the current plan.
+AUTO_REPLAY_PLAN_LIMITS = {
+    "free": AutoReplayPlan(0, ()),
+    "flex": AutoReplayPlan(3, (AUTO_REPLAY_ON_RECOVERY,)),
+    "team": AutoReplayPlan(10, (AUTO_REPLAY_ON_RECOVERY, AUTO_REPLAY_SCHEDULED)),
+}
+
+
+def auto_replay_plan_limits(plan_code):
+    return AUTO_REPLAY_PLAN_LIMITS.get(plan_code, AUTO_REPLAY_PLAN_LIMITS["free"])
+
 
 # Owner-approved polling packaging. Keep these limits in the canonical plan
 # policy, but do not expose them as active capabilities before runtime acceptance.
@@ -79,3 +107,8 @@ def active_project_limits():
         **plan_resource_limits("active_projects", "ACTIVE_PROJECT_LIMIT"),
         "free": RESOURCE_LIMITS["free"]["active_projects"],
     }
+
+
+# Canonical custom-contract product entitlements. Negotiated event/project
+# quotas are not defined by this feature package and are never inferred.
+ENTERPRISE_CONTRACT_FEATURES = frozenset({"saml_sso", "mtls"})

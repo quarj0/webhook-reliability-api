@@ -1,25 +1,95 @@
-"""Project-scoped disclosure of delivery security policy, not runtime attestation."""
+"""Mandatory project security policy and bounded, advisory runtime observations."""
 
-from drf_spectacular.types import OpenApiTypes
+from datetime import timedelta
+
+from django.http import Http404
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 
-from apps.controlplane.access import get_project_membership
+from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.models import AccountMembership
+from apps.events import go_history
+from apps.webhooks.models import Project
+
+
+class DeliverySecurityPostureSerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    environment = serializers.ChoiceField(choices=["production"])
+    policy_version = serializers.IntegerField()
+    public_destination_policy = serializers.ChoiceField(choices=["required"])
+    diagnostic_redaction_policy = serializers.ChoiceField(choices=["required"])
+    runtime_verification = serializers.ChoiceField(
+        choices=["not_attested", "recent_worker_observation"],
+    )
+    observed_at = serializers.DateTimeField(allow_null=True)
+
+
+class DeliverySecurityPostureThrottle(UserRateThrottle):
+    rate = "30/min"
+    scope = "delivery-security-posture"
+
+
+def _recent_observation(project):
+    # Only the currently commissioned Production handoff can return evidence.
+    # No Go response (including missing, stale or malformed receipts) may grant
+    # capability or change the declared platform policy.
+    if not project.django_admission_epoch:
+        return None
+    try:
+        value = go_history._read(
+            project, "delivery-security/", {"handoff": str(project.django_admission_epoch)},
+        )
+    except (go_history.GoHistoryUnavailable, ValidationError):
+        return None
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"project", "environment", "runtime_verification", "observed_at"}
+        or value["project"] != str(project.pk)
+        or value["environment"] != "production"
+        or value["runtime_verification"] != "recent_worker_observation"
+        or not isinstance(value["observed_at"], str)
+    ):
+        return None
+    try:
+        observed = parse_datetime(value["observed_at"])
+        now = timezone.now()
+        if (
+            observed is None or timezone.is_naive(observed)
+            or not now - timedelta(minutes=15, seconds=30) <= observed <= now + timedelta(seconds=30)
+        ):
+            return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return observed.isoformat()
 
 
 class ProjectDeliverySecurityPostureView(ControlPlaneAuthenticatedView):
-    @extend_schema(responses={200: OpenApiTypes.OBJECT})
+    throttle_classes = [DeliverySecurityPostureThrottle]
+
+    @extend_schema(responses={200: DeliverySecurityPostureSerializer})
     def get(self, request, project_id):
-        project, _ = get_project_membership(request.user, project_id)
-        # URL validation, filtered egress, and bounded/redacted diagnostics are
-        # platform safety policy, never project-level feature switches. Django
-        # cannot attest the current Go or Celery worker network from this view.
+        project, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.VIEWER)
+        if project.environment != Project.Environment.PRODUCTION:
+            raise Http404
+        if request.query_params:
+            raise ValidationError("No delivery posture query parameters are supported.")
+        observed = _recent_observation(project)
+        # Required safety policies apply to all plans. An observation denotes
+        # one recent ordinary HTTP attempt from a worker that passed the
+        # route isolation preflight, not a fleet-wide audit or mTLS proof.
         return Response({
             "project_id": str(project.pk),
-            "environment": project.environment,
+            "environment": "production",
             "policy_version": 1,
             "public_destination_policy": "required",
             "diagnostic_redaction_policy": "required",
-            "runtime_verification": "not_attested",
-        })
+            "runtime_verification": "recent_worker_observation" if observed else "not_attested",
+            "observed_at": observed,
+        }, headers={"Cache-Control": "private, no-store"})

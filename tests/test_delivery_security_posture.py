@@ -1,52 +1,128 @@
 from datetime import timedelta
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlencode, urlsplit
+from uuid import uuid4
 
+import pytest
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.controlplane.models import AccountMembership, ControlToken
+from apps.events.go_history import GoHistoryUnavailable
+from apps.ingress.models import TestingWorkspaceProject
 from apps.webhooks.models import Account, APIKey, Project
+from tests import test_saml_workspace_login as saml_fixture
+
+configured = saml_fixture.configured
+
+
+def path(project):
+    return f"/control/v2/projects/{project.pk}/delivery-security/"
 
 
 class DeliverySecurityPostureTests(TestCase):
     def setUp(self):
-        user = get_user_model().objects.create_user(username="posture-owner@example.com")
+        user = get_user_model().objects.create_user(username="posture-user@example.com")
         self.account = Account.objects.create(name="Posture owner", slug="posture-owner")
-        AccountMembership.objects.create(account=self.account, user=user, role="owner")
-        UserMFA.objects.create(user=user, encrypted_secret="test-only", confirmed_at=timezone.now())
-        _, token = ControlToken.issue(
-            user=user, name="Posture test", expires_at=timezone.now() + timedelta(hours=1),
+        self.membership = AccountMembership.objects.create(account=self.account, user=user, role="viewer")
+        self.token, token = ControlToken.issue(
+            user=user, name="Dashboard session", expires_at=timezone.now() + timedelta(hours=1),
             mfa_verified=True,
         )
         self.client = APIClient()
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
         self.project = Project.objects.create(account=self.account, name="Production", slug="prod")
 
-    @staticmethod
-    def url(project):
-        return f"/control/v2/projects/{project.pk}/delivery-security/"
+    def test_policy_is_read_only_and_uncommissioned_not_attested(self):
+        with patch("apps.events.go_history._read") as read:
+            result = self.client.get(path(self.project))
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual(result.data, {
+                "project_id": str(self.project.pk), "environment": "production",
+                "policy_version": 1, "public_destination_policy": "required",
+                "diagnostic_redaction_policy": "required", "runtime_verification": "not_attested",
+                "observed_at": None,
+            })
+            self.assertEqual(result["Cache-Control"], "private, no-store")
+            self.assertEqual(self.client.post(path(self.project), {}).status_code, 405)
+            self.assertEqual(self.client.get(path(self.project) + "?project=other").status_code, 400)
+            read.assert_not_called()
 
-    def test_policy_is_read_only_and_not_runtime_attestation(self):
-        result = self.client.get(self.url(self.project))
-        self.assertEqual(result.status_code, 200, result.data)
-        self.assertEqual(result.data, {
-            "project_id": str(self.project.pk),
-            "environment": "production",
-            "policy_version": 1,
-            "public_destination_policy": "required",
-            "diagnostic_redaction_policy": "required",
-            "runtime_verification": "not_attested",
-        })
-        self.assertEqual(self.client.post(self.url(self.project), {}).status_code, 405)
-
-    def test_scope_is_bound_to_the_project(self):
+    def test_exact_project_role_membership_and_testing_scope(self):
         other = Account.objects.create(name="Other", slug="other-posture")
         hidden = Project.objects.create(account=other, name="Other", slug="other")
-        self.assertEqual(self.client.get(self.url(hidden)).status_code, 404)
+        testing = TestingWorkspaceProject.objects.create(account=self.account, name="Testing")
+        with patch("apps.events.go_history._read") as read:
+            self.assertEqual(APIClient().get(path(self.project)).status_code, 401)
+            self.assertEqual(self.client.get(path(hidden)).status_code, 404)
+            self.assertEqual(self.client.get(path(testing)).status_code, 404)
+            self.project.is_active = False
+            self.project.save(update_fields=["is_active"])
+            self.assertEqual(self.client.get(path(self.project)).status_code, 404)
+            self.project.is_active = True
+            self.project.save(update_fields=["is_active"])
+            self.membership.is_active = False
+            self.membership.save(update_fields=["is_active"])
+            self.assertEqual(self.client.get(path(self.project)).status_code, 404)
+            read.assert_not_called()
 
     def test_project_api_key_cannot_read_control_plane_policy(self):
         _, raw = APIKey.issue(project=self.project, name="Legacy")
         client = APIClient()
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
-        self.assertIn(client.get(self.url(self.project)).status_code, (401, 403))
+        self.assertIn(client.get(path(self.project)).status_code, (401, 403))
+
+    def test_recent_worker_observation_exact_handoff_and_safe_unknown(self):
+        self.project.django_admission_epoch = uuid4()
+        self.project.save(update_fields=["django_admission_epoch"])
+        receipt = {
+            "project": str(self.project.pk), "environment": "production",
+            "runtime_verification": "recent_worker_observation", "observed_at": timezone.now().isoformat(),
+        }
+        with patch("apps.events.go_history._read", return_value=receipt) as read:
+            result = self.client.get(path(self.project))
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual(result.data["runtime_verification"], "recent_worker_observation")
+            self.assertEqual(result.data["observed_at"], receipt["observed_at"])
+            read.assert_called_once_with(
+                self.project, "delivery-security/", {"handoff": str(self.project.django_admission_epoch)},
+            )
+            self.assertEqual(self.project.django_admission_epoch, Project.objects.get(pk=self.project.pk).django_admission_epoch)
+        malformed = [
+            {**receipt, "project": str(uuid4())},
+            {**receipt, "environment": "testing"},
+            {**receipt, "runtime_verification": "fleet_verified"},
+            {**receipt, "observed_at": (timezone.now() - timedelta(hours=1)).isoformat()},
+            {**receipt, "observed_at": (timezone.now() + timedelta(hours=1)).isoformat()},
+            {**receipt, "network_range": "secret"},
+            {**receipt, "observed_at": "invalid"},
+            {**receipt, "observed_at": None},
+        ]
+        for value in malformed:
+            with patch("apps.events.go_history._read", return_value=value):
+                result = self.client.get(path(self.project))
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.data["runtime_verification"], "not_attested")
+                self.assertIsNone(result.data["observed_at"])
+                self.assertNotIn("network_range", result.data)
+        with patch("apps.events.go_history._read", side_effect=GoHistoryUnavailable):
+            result = self.client.get(path(self.project))
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.data["runtime_verification"], "not_attested")
+
+
+@pytest.mark.django_db
+def test_signed_saml_delivery_security_is_workspace_scoped(configured, tmp_path):
+    _, _, own, other, *_ = configured
+    client, acs, payload = saml_fixture._start_and_sign(configured, tmp_path)
+    accepted = client.post(acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True)
+    assert accepted.status_code == 302
+    challenge = parse_qs(urlsplit(accepted["Location"]).fragment)["challenge"][0]
+    completed = saml_fixture._complete(client, challenge)
+    assert completed.status_code == 200, completed.content
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {completed.data['token']}")
+    assert client.get(path(own)).status_code == 200
+    assert client.get(path(other)).status_code == 403
+    assert client.post(path(own), {}).status_code == 405

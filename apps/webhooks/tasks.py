@@ -35,6 +35,7 @@ from .log_redaction import safe_body, safe_headers, safe_text, safe_url
 from .models import DeliveryAttempt, Event
 from .payloads import validate_event_type
 from .security import validate_public_webhook_url
+from .standard_webhooks import signing_headers
 from .usage import record_delivery_attempt, record_terminal_event
 
 RETRYABLE_STATUS_CODES = {408, 409, 425, 429}
@@ -294,9 +295,20 @@ def _deliver_event(event_id: str) -> None:
             "X-Webhook-Id": str(event.id),
             "X-Webhook-Destination": str(event.endpoint_id),
             "X-Webhook-Event": event.event_type,
-            "X-Webhook-Timestamp": timestamp,
-            "X-Webhook-Signature": _signature(signing_secret, timestamp, body),
         }
+        try:
+            if event.endpoint.signing_protocol == "standard_webhooks":
+                headers.update(signing_headers(signing_secret, str(event.id), timestamp, body))
+            elif event.endpoint.signing_protocol == "hookstride_hmac":
+                headers.update({
+                    "X-Webhook-Timestamp": timestamp,
+                    "X-Webhook-Signature": _signature(signing_secret, timestamp, body),
+                })
+            else:
+                raise ValueError("Unknown signing protocol.")
+        except ValueError:
+            _defer_infrastructure(event, SIGNING_KEY_UNAVAILABLE)
+            return
         if snapshot.auth_mode == "bearer":
             headers["Authorization"] = f"Bearer {credential}"
         elif snapshot.auth_mode == "api_key":

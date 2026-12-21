@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
@@ -6,13 +7,16 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 
-from apps.api_keys.scopes import valid_explicit_scopes
+from apps.api_keys.capabilities import scoped_go_digest, scoped_issuance_configured
+from apps.api_keys.scopes import issuable_event_scopes
 from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
 from apps.controlplane.go_history_key import sync_history_key
-from apps.controlplane.go_inbound_sync import seal_managed_sources, sync_inbound_sources
+from apps.controlplane.go_inbound_sync import seal_managed_source_projection, sync_inbound_sources
+from apps.controlplane.go_mtls_sync import MTLSConfiguration, mtls_snapshot
 from apps.controlplane.models import ProjectSubscription
 from apps.destinations.capabilities import go_destination_payload_available
+from apps.destinations.models import EndpointMTLSCredential
 from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
@@ -26,11 +30,14 @@ class IntakeConfiguration:
     limit: int | None = 0
     keys: tuple[tuple[bytes, datetime | None], ...] = ()
     destinations: tuple[tuple[UUID, str], ...] = ()
+    polling_destinations: tuple[tuple[UUID, str], ...] = ()
     delivery: tuple[tuple[UUID, bytes], ...] = ()
     delivery_replay_policies: dict[UUID, bytes] = field(default_factory=dict)
     inbound: tuple[tuple[UUID, bytes], ...] = ()
+    inbound_revisions: dict[UUID, datetime] = field(default_factory=dict)
     environment: str = Project.Environment.PRODUCTION
     key_scopes: dict[bytes, list[str] | None] = field(default_factory=dict)
+    mtls: MTLSConfiguration = field(default_factory=MTLSConfiguration)
 
 
 class ProjectSyncConflict(Exception):
@@ -74,11 +81,13 @@ def read_configuration(
         return read_locked_configuration(project_id, delivery_key, inbound_key)
 
 
-def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=False):
+def read_locked_configuration(
+    project_id, delivery_key, inbound_key, *, fleet=False, mtls_authority_deadline=None,
+):
     """Read within the caller's source transaction; a fleet grant supplies its own quota."""
     project = (
         Project.objects.filter(id=project_id, is_active=True, account__is_active=True)
-        .only("account_id", "environment")
+        .only("account_id", "environment", "django_admission_epoch")
         .first()
     )
     if not project:
@@ -115,22 +124,31 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         return IntakeConfiguration(disabled_reason=invalid_digest)
     key_scopes = {digest: scopes for digest, _, scopes in rows}
     if any(
-        scopes is not None and not valid_explicit_scopes(scopes)
+        scopes is not None and not issuable_event_scopes(scopes)
         for scopes in key_scopes.values()
     ):
         return IntakeConfiguration(disabled_reason="The project has invalid API key scopes.")
-    # Do not commission a project containing restricted credentials until
-    # every target runtime and publisher has passed the activation gate.
-    if any(scopes is not None for scopes in key_scopes.values()):
+    # Only the commissioned staging publisher may project event-scoped
+    # credentials. Legacy/pilot and production deployments remain fenced.
+    if any(scopes is not None for scopes in key_scopes.values()) and not (
+        fleet and project.django_admission_epoch and scoped_issuance_configured()
+    ):
         return IntakeConfiguration(
             disabled_reason="Scoped API keys require cross-stack authorization.",
         )
+    polling_destinations = tuple(
+        destinations.filter(transport=Endpoint.Transport.POLLING).values_list("id", "name")
+    )
+    if polling_destinations and not fleet:
+        return IntakeConfiguration(disabled_reason="Polling requires a commissioned fleet.")
+    destinations = destinations.filter(transport=Endpoint.Transport.HTTP)
     destination_names = tuple(destinations.values_list("id", "name"))
     if delivery_key is None:
         return IntakeConfiguration(
             limit=limit,
             keys=active_keys,
             destinations=destination_names,
+            polling_destinations=polling_destinations,
             environment=project.environment,
             key_scopes=key_scopes,
         )
@@ -141,30 +159,78 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         contracts = EndpointDeliveryContract.objects.in_bulk(
             destinations.values_list("id", flat=True),
         )
-    from apps.destinations.auto_replay import eligible_for_auto_replay, replay_epochs
-
-    available = (
-        workspace_entitlement(project).plan in {"flex", "team"} if fleet
-        else eligible_for_auto_replay(project, pilot_allowed=True)
+    from apps.destinations.auto_replay import (
+        AUTO_REPLAY_PLANS,
+        configured_auto_replay,
+        replay_epochs,
     )
-    selected = replay_epochs(destinations, available=available)
+
+    # The fleet reader is the only publisher of customer Auto-Replay
+    # policies. Commercial eligibility is derived uniformly from the
+    # canonical workspace plan; global runtime commissioning is separate.
+    plan = workspace_entitlement(project).plan
+    selected = {}
+    if fleet and os.environ.get("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY") == "1":
+        epochs = replay_epochs(destinations, available=plan in AUTO_REPLAY_PLANS)
+        for endpoint in destinations:
+            epoch = epochs.get(endpoint.pk)
+            config = configured_auto_replay(endpoint, plan)
+            if epoch is not None and config is not None:
+                selected[endpoint.pk] = (
+                    f"{epoch}:{config.trigger}:{config.max_replays_per_event}:{plan}"
+                )
+    # The restricted commissioned worker cannot execute legacy replay SQL.
+    # Global readiness off, non-fleet pilot or rolled-back commissioning
+    # publishes no recovery policy, never a weaker historical fallback.
+    required = set(EndpointMTLSCredential.objects.filter(
+        endpoint__project_id=project.pk, required_at__isnull=False,
+    ).values_list("endpoint_id", flat=True))
     try:
         delivery, replay_policies = seal_destinations(
             project_id,
-            destinations.values_list("id", "url", "signing_secret_ciphertext"),
+            destinations.exclude(pk__in=required).values_list(
+                "id", "url", "signing_secret_ciphertext", "signing_protocol",
+                "standard_signing_secret_ciphertext",
+            ),
             delivery_key,
             contracts=contracts,
             auto_replay=selected,
         )
     except ValidationError as exc:
         return IntakeConfiguration(disabled_reason=exc.messages[0])
+    required_configs = []
+    # Invalid material or URL on a required destination must tombstone that
+    # destination without blocking ordinary receivers in the same project.
+    for endpoint in destinations.filter(pk__in=required):
+        try:
+            sealed, _ = seal_destinations(
+                project_id, [(
+                    endpoint.pk, endpoint.url, endpoint.signing_secret_ciphertext,
+                    endpoint.signing_protocol, endpoint.standard_signing_secret_ciphertext,
+                )],
+                delivery_key, contracts=contracts, auto_replay=selected,
+            )
+            required_configs.extend(sealed)
+        except ValidationError:
+            continue
+    mtls = mtls_snapshot(
+        project, destinations, required_configs, delivery_key, fleet=fleet,
+        authority_deadline=mtls_authority_deadline,
+    )
+    inbound, revisions = (
+        seal_managed_source_projection(project_id, inbound_key, fleet=fleet)
+        if inbound_key else ((), {})
+    )
     return IntakeConfiguration(
         limit=limit,
         keys=active_keys,
         destinations=destination_names,
+        polling_destinations=polling_destinations,
         delivery=delivery,
         delivery_replay_policies=replay_policies,
-        inbound=seal_managed_sources(project_id, inbound_key, fleet=fleet) if inbound_key else (),
+        inbound=inbound,
+        inbound_revisions=revisions,
+        mtls=mtls,
         environment=project.environment,
         key_scopes=key_scopes,
     )
@@ -230,7 +296,9 @@ def sync_project(
             cursor, project_id, config.delivery, config.delivery_replay_policies,
         )
         sync_history_key(cursor, project_id, history_key)
-        if not sync_inbound_sources(cursor, project_id, config.inbound):
+        if not sync_inbound_sources(
+            cursor, project_id, config.inbound, revisions=config.inbound_revisions,
+        ):
             raise ProjectSyncConflict("An inbound source belongs to a different Go project.")
         return config
 
@@ -239,20 +307,33 @@ def sync_api_keys(cursor, project_id, keys, *, key_scopes=None):
     digests = {digest for digest, _ in keys}
     grants = dict.fromkeys(digests) if key_scopes is None else key_scopes
     if set(grants) != digests or any(
-        scopes is not None and not valid_explicit_scopes(scopes) for scopes in grants.values()
+        scopes is not None and not issuable_event_scopes(scopes) for scopes in grants.values()
     ):
         raise ProjectSyncConflict("Invalid or incomplete API key scope projection.")
-    if keys:
+    # The explicit family uses a domain-separated lookup digest. Older
+    # publishers storing only SHA256(raw_key) cannot accidentally grant it
+    # unrestricted access to the newer runtime.
+    projected = [
+        (scoped_go_digest(digest) if grants[digest] is not None else digest,
+         expiry, sorted(grants[digest]) if grants[digest] is not None else None)
+        for digest, expiry in keys
+    ]
+    if len({digest for digest, _, _ in projected}) != len(projected):
+        raise ProjectSyncConflict("Conflicting API key digest projection.")
+    if projected:
         cursor.executemany(
             """INSERT INTO hookstride_data.api_keys (digest, project_id, expires_at, scopes)
-               VALUES (%s, %s, %s, %s::text[])
+               VALUES (%s, %s, CASE WHEN %s::text[] IS NULL THEN %s::timestamptz
+                  ELSE LEAST(%s::timestamptz, statement_timestamp() + interval '2 minutes')
+               END, %s::text[])
                ON CONFLICT (digest) DO UPDATE
                SET expires_at = EXCLUDED.expires_at, revoked_at = NULL
                WHERE api_keys.project_id = EXCLUDED.project_id
                  AND api_keys.scopes IS NOT DISTINCT FROM EXCLUDED.scopes""",
-            [(digest, project_id, expiry, grants[digest]) for digest, expiry in keys],
+            [(digest, project_id, scopes, expiry, expiry, scopes)
+             for digest, expiry, scopes in projected],
         )
-        if cursor.rowcount != len(keys):
+        if cursor.rowcount != len(projected):
             raise ProjectSyncConflict(
                 "An API key digest belongs to a different Go project or has different scopes."
             )
@@ -261,8 +342,24 @@ def sync_api_keys(cursor, project_id, keys, *, key_scopes=None):
         """UPDATE hookstride_data.api_keys SET revoked_at = statement_timestamp()
            WHERE project_id = %s AND revoked_at IS NULL
              AND NOT (digest = ANY(%s::bytea[]))""",
-        (project_id, [digest for digest, _ in keys]),
+        (project_id, [digest for digest, _, _ in projected]),
     )
+
+
+def mark_scoped_event_key_projection(cursor, project_id):
+    """Record the current commissioned publisher generation in the same commit."""
+    if not scoped_issuance_configured():
+        return
+    cursor.execute(
+        """UPDATE hookstride_data.projects
+           SET scoped_event_key_generation = config_generation
+           WHERE id = %s AND active AND environment='production'
+             AND config_expires_at > statement_timestamp()
+             AND delivery_authority_handoff_epoch IS NOT NULL""",
+        (project_id,),
+    )
+    if cursor.rowcount != 1:
+        raise ProjectSyncConflict("Scoped key publisher authority changed.")
 
 
 def sync_destinations(cursor, project_id, destinations):
@@ -272,11 +369,13 @@ def sync_destinations(cursor, project_id, destinations):
         """INSERT INTO hookstride_data.destinations (project_id, id, name, active)
            SELECT %s, id, name, true FROM unnest(%s::uuid[], %s::text[]) AS d(id, name)
            ON CONFLICT (project_id, id) DO UPDATE SET active = true, name = EXCLUDED.name
-           WHERE NOT destinations.active OR destinations.name IS DISTINCT FROM EXCLUDED.name""",
+           WHERE destinations.transport = 'http'
+             AND (NOT destinations.active OR destinations.name IS DISTINCT FROM EXCLUDED.name)""",
         (project_id, ids, names),
     )
     cursor.execute(
         """UPDATE hookstride_data.destinations SET active = false
-           WHERE project_id = %s AND active AND NOT (id = ANY(%s::uuid[]))""",
+           WHERE project_id = %s AND transport = 'http' AND active
+             AND NOT (id = ANY(%s::uuid[]))""",
         (project_id, ids),
     )

@@ -1,12 +1,53 @@
+import re
 from datetime import timedelta
 
 from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 from apps.api_keys.scopes import require_django_key_scope
 
 from .models import APIKey
+
+# NULL grants preserve the existing project API, not admin routes or any
+# future handler that accidentally inherits the project-key authentication.
+_LEGACY_PROJECT_OPERATIONS = {
+    "project-detail": {"GET"},
+    "usage": {"GET"},
+    "endpoint-list-create": {"GET", "POST"},
+    "endpoint-detail": {"GET", "PATCH"},
+    "destination-delivery-contract": {"GET", "PUT", "PATCH"},
+    "event-list-create": {"GET", "POST"},
+    "event-fanout": {"POST"},
+    "event-detail": {"GET"},
+    "event-replay": {"POST"},
+    "delivery-stats": {"GET"},
+    "delivery-window-metrics": {"GET"},
+    "ingress-sources": {"GET", "POST"},
+    "ingress-source-detail": {"GET", "PATCH"},
+    "ingress-routes": {"GET", "POST"},
+    "ingress-route-detail": {"GET", "PATCH", "DELETE"},
+    "ingress-bindings": {"GET", "POST"},
+    "ingress-binding-detail": {"GET", "DELETE"},
+    "ingress-messages": {"GET"},
+    "ingress-message-detail": {"GET"},
+    "ingress-message-redispatch": {"POST"},
+    "ingress-stats": {"GET"},
+    "endpoint-rotate-secret": {"POST"},
+    "ingress-source-rotate": {"POST"},
+    "ingress-reference-registration-keys": {"GET", "POST"},
+    "ingress-reference-registration-key-revoke": {"POST"},
+}
+
+
+def _require_legacy_project_operation(route, method):
+    methods = _LEGACY_PROJECT_OPERATIONS.get(route)
+    action = "GET" if method == "HEAD" else method
+    if methods is None or (method != "OPTIONS" and action not in methods):
+        raise PermissionDenied({
+            "detail": "This API key is not permitted for this operation.",
+            "code": "API_KEY_SCOPE_REQUIRED",
+        })
 
 
 class APIKeyPrincipal:
@@ -47,7 +88,11 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
 
         raw_key = raw_key.strip()
         parts = raw_key.split("_", 2)
-        if len(parts) != 3 or parts[0] != "whrk" or not parts[1]:
+        if len(parts) != 3 or parts[0] not in {"whrk", "whrks"} or not parts[1]:
+            raise AuthenticationFailed("Invalid API key.")
+        if parts[0] == "whrks" and not re.fullmatch(
+            r"whrks_[a-f0-9]{16}_[A-Za-z0-9_-]{43}", raw_key,
+        ):
             raise AuthenticationFailed("Invalid API key.")
 
         try:
@@ -57,13 +102,29 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
         except APIKey.DoesNotExist as exc:
             raise AuthenticationFailed("Invalid API key.") from exc
 
-        if not api_key.is_usable() or not api_key.matches(raw_key):
+        if (
+            (parts[0] == "whrks") != (api_key.scopes is not None)
+            or not api_key.is_usable() or not api_key.matches(raw_key)
+        ):
             raise AuthenticationFailed("Invalid or inactive API key.")
 
         match = getattr(request, "resolver_match", None)
-        require_django_key_scope(
-            api_key.scopes, route_name=match.view_name if match else None, method=request.method,
-        )
+        targets = getattr(match, "kwargs", {})
+        # Project-relative legacy operations use only request.auth.project.
+        # Routes with explicit tenant IDs must bind them to the key principal.
+        for name, actual in (
+            ("project_id", api_key.project_id),
+            ("account_id", api_key.project.account_id),
+        ):
+            if name in targets and str(targets[name]) != str(actual):
+                raise PermissionDenied({
+                    "detail": "This API key is not permitted for this resource.",
+                    "code": "API_KEY_RESOURCE_SCOPE_REQUIRED",
+                })
+        route = match.view_name if match else None
+        if api_key.scopes is None:
+            _require_legacy_project_operation(route, request.method)
+        require_django_key_scope(api_key.scopes, route_name=route, method=request.method)
 
         now = timezone.now()
         if api_key.last_used_at is None or api_key.last_used_at < now - timedelta(
