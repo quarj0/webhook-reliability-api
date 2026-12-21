@@ -55,13 +55,18 @@ func TestDashboardReplayPrivateCommissionedScopeAndMetering(t *testing.T) {
 		}
 	})
 	owner, other := seedTenant(t, ctx, pool, 10), seedTenant(t, ctx, pool, 10)
+	independent := seedTenant(t, ctx, pool, 10)
 	failed, delivered, foreign := seedDelivery(t, ctx, store, owner), seedDelivery(t, ctx, store, owner), seedDelivery(t, ctx, store, other)
-	exec("UPDATE hookstride_data.events SET status='failed' WHERE id=ANY($1::text[]::uuid[])", []string{failed, foreign})
+	independentFailed := seedDelivery(t, ctx, store, independent)
+	exec("UPDATE hookstride_data.events SET status='failed' WHERE id=ANY($1::text[]::uuid[])", []string{failed, foreign, independentFailed})
 	exec("UPDATE hookstride_data.events SET status='delivered' WHERE id=$1", delivered)
-	exec("DELETE FROM hookstride_data.delivery_outbox WHERE event_id=ANY($1::text[]::uuid[])", []string{failed, delivered, foreign})
+	exec("DELETE FROM hookstride_data.delivery_outbox WHERE event_id=ANY($1::text[]::uuid[])", []string{failed, delivered, foreign, independentFailed})
 	workspace := "11111111-1111-4111-8111-111111111111"
 	allocation := "22222222-2222-4222-8222-222222222222"
 	handoff := "33333333-3333-4333-8333-333333333333"
+	independentWorkspace := "77777777-7777-4777-8777-777777777777"
+	independentAllocation := "88888888-8888-4888-8888-888888888888"
+	independentHandoff := "99999999-9999-4999-8999-999999999999"
 	t.Cleanup(func() {
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -71,8 +76,10 @@ func TestDashboardReplayPrivateCommissionedScopeAndMetering(t *testing.T) {
 			"DELETE FROM hookstride_data.workspace_intake_projects WHERE workspace_id=$1",
 			"DELETE FROM hookstride_data.workspace_intake_grants WHERE workspace_id=$1",
 		} {
-			if _, err := pool.Exec(end, stmt, workspace); err != nil {
-				t.Error(err)
+			for _, tenant := range []string{workspace, independentWorkspace} {
+				if _, err := pool.Exec(end, stmt, tenant); err != nil {
+					t.Error(err)
+				}
 			}
 		}
 	})
@@ -94,6 +101,22 @@ func TestDashboardReplayPrivateCommissionedScopeAndMetering(t *testing.T) {
 	    ON CONFLICT(project_id) DO UPDATE SET digest=excluded.digest,generation=excluded.generation,bulk_allowed=excluded.bulk_allowed,expires_at=excluded.expires_at`, scope.project, scope.workspace, scope.handoff, digest[:], bulk)
 	}
 	publish(false)
+	// A second unrelated workspace gets the same plan capability under the
+	// same global installation, but independently bound authority/metering.
+	exec(`INSERT INTO hookstride_data.workspace_intake_grants(workspace_id,month,allocated,consumed,expires_at,allocation_id,allocation_epoch)
+	  VALUES($1,date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date,50,1,clock_timestamp()+interval '1 hour',$2,1)`, independentWorkspace, independentAllocation)
+	exec(`INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES($1,$2)`, independent.project, independentWorkspace)
+	exec(`INSERT INTO hookstride_data.workspace_intake_grant_projects(allocation_id,project_id) VALUES($1,$2)`, independentAllocation, independent.project)
+	exec(`UPDATE hookstride_data.projects SET delivery_authority_login=current_user::regrole::oid,
+	  delivery_publisher_login=current_user::regrole::oid,delivery_authority_epoch=1,
+	  delivery_authority_allocation_id=$2,delivery_authority_grant_epoch=1,delivery_authority_handoff_epoch=$3,
+	  config_generation=1,config_expires_at=clock_timestamp()+interval '1 hour'
+	  WHERE id=$1`, independent.project, independentAllocation, independentHandoff)
+	independentToken := "whrr_" + strings.Repeat("c", 64)
+	independentScope := dashboardReplayScope{independent.project, independentWorkspace, independentHandoff}
+	independentDigest := sha256.Sum256([]byte(independentToken + "\x00" + independentScope.project + "\x00" + independentScope.workspace + "\x00" + independentScope.handoff))
+	exec(`INSERT INTO hookstride_data.dashboard_replay_keys(project_id,workspace_id,handoff_epoch,generation,digest,bulk_allowed,expires_at)
+	  VALUES($1,$2,$3,1,$4,false,clock_timestamp()+interval '1 hour')`, independentScope.project, independentScope.workspace, independentScope.handoff, independentDigest[:])
 	admission := newProjectAdmission(4, 8, store.resolveAdmissionProject)
 	handler := api{writes: store, reads: store, admission: admission, publicV2API: true,
 		publicProjectAPI: true, dashboardReplayAuthorization: store.resolveDashboardReplayProject}.routes()
@@ -151,7 +174,34 @@ func TestDashboardReplayPrivateCommissionedScopeAndMetering(t *testing.T) {
 	assert(401, request(handler, "GET", "/api/v1/events/"+failed+"/", token, scope, id1))
 	assert(404, request(handler, "POST", single, token, scope, id1, foreign))
 	assert(401, request(handler, "POST", bulk, token, scope, id2, failed))
-	assert(200, request(handler, "GET", capability, token, scope, ""))
+	ownerCapability := request(handler, "GET", capability, token, scope, "")
+	assert(200, ownerCapability)
+	independentCapability := request(handler, "GET", capability, independentToken, independentScope, "")
+	assert(200, independentCapability)
+	for _, capabilityResponse := range []*httptest.ResponseRecorder{ownerCapability, independentCapability} {
+		var body struct {
+			Single bool `json:"single"`
+			Bulk   bool `json:"bulk"`
+		}
+		if json.Unmarshal(capabilityResponse.Body.Bytes(), &body) != nil || !body.Single || body.Bulk {
+			t.Fatalf("unexpected Free capability %s", capabilityResponse.Body)
+		}
+	}
+	assert(401, request(handler, "POST", single, token, independentScope, id1, independentFailed))
+	assert(404, request(handler, "POST", single, independentToken, independentScope, id1, failed))
+	assert(401, request(handler, "POST", bulk, independentToken, independentScope, id2, independentFailed))
+	assert(201, request(handler, "POST", single, independentToken, independentScope, id1, independentFailed))
+	assert(200, request(handler, "POST", single, independentToken, independentScope, id1, independentFailed))
+	exec("UPDATE hookstride_data.dashboard_replay_keys SET bulk_allowed=true WHERE project_id=$1", independentScope.project)
+	assert(200, request(handler, "POST", bulk, independentToken, independentScope, id2, independentFailed))
+	assert(200, request(handler, "POST", bulk, independentToken, independentScope, id2, independentFailed))
+	var independentMeter, independentReplays int
+	if err := pool.QueryRow(ctx, `SELECT
+	    (SELECT consumed FROM hookstride_data.workspace_intake_grants WHERE workspace_id=$1),
+	    (SELECT count(*) FROM hookstride_data.events WHERE project_id=$2 AND replayed_from IS NOT NULL)`,
+		independentWorkspace, independent.project).Scan(&independentMeter, &independentReplays); err != nil || independentMeter != 3 || independentReplays != 2 {
+		t.Fatalf("independent tenant metering=%d replays=%d err=%v", independentMeter, independentReplays, err)
+	}
 	response := request(handler, "POST", single, token, scope, id1, failed)
 	assert(201, response)
 	repeated := request(handler, "POST", single, token, scope, id1, failed)

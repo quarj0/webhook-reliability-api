@@ -27,6 +27,12 @@ origin and normal project admission and metering. The regular customer API,
 history credentials and inbound mTLS credentials cannot use the private route.
 No public alias is registered.
 
+Global commissioning applies to every active commissioned Production workspace
+using its canonical current entitlement. Free includes single manual replay;
+Flex and Team additionally include bulk. Never select particular workspace or
+project IDs as a commercial allowlist: each exact scoped credential is derived
+automatically by the recurring fleet sync.
+
 If the variable is absent/malformed, schema not initialized, credentials
 mismatch or the project is not currently commissioned with an unsealed,
 unexpired finite grant, dashboard replay stays unavailable. Older

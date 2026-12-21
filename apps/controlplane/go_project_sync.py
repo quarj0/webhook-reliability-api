@@ -158,41 +158,28 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
             destinations.values_list("id", flat=True),
         )
     from apps.destinations.auto_replay import (
+        AUTO_REPLAY_PLANS,
         configured_auto_replay,
-        eligible_for_auto_replay,
         replay_epochs,
     )
 
-    available = (
-        workspace_entitlement(project).plan in {"flex", "team"} if fleet
-        else eligible_for_auto_replay(project, pilot_allowed=True)
-    )
-    selected = replay_epochs(destinations, available=available)
+    # The fleet reader is the only publisher of customer Auto-Replay
+    # policies. Commercial eligibility is derived uniformly from the
+    # canonical workspace plan; global runtime commissioning is separate.
+    plan = workspace_entitlement(project).plan
+    selected = {}
     if fleet and os.environ.get("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY") == "1":
-        # Bind trigger, cap and effective plan so older pending work is fenced.
-        plan = workspace_entitlement(project).plan
-        sealed_policy = {}
+        epochs = replay_epochs(destinations, available=plan in AUTO_REPLAY_PLANS)
         for endpoint in destinations:
-            epoch = selected.get(endpoint.pk)
+            epoch = epochs.get(endpoint.pk)
             config = configured_auto_replay(endpoint, plan)
             if epoch is not None and config is not None:
-                sealed_policy[endpoint.pk] = (
+                selected[endpoint.pk] = (
                     f"{epoch}:{config.trigger}:{config.max_replays_per_event}:{plan}"
                 )
-        selected = sealed_policy
-    elif fleet:
-        # The restricted commissioned worker cannot execute legacy replay SQL.
-        # Default-off or rolled-back commissioning must publish no recovery
-        # policy, rather than silently reinterpreting a saved scheduled policy.
-        selected = {}
-    else:
-        selected = {
-            endpoint.pk: selected[endpoint.pk]
-            for endpoint in destinations
-            if endpoint.pk in selected
-            and endpoint.auto_replay_trigger == "successful_delivery"
-            and endpoint.auto_replay_max_replays == 1
-        }
+    # The restricted commissioned worker cannot execute legacy replay SQL.
+    # Global readiness off, non-fleet pilot or rolled-back commissioning
+    # publishes no recovery policy, never a weaker historical fallback.
     required = set(EndpointMTLSCredential.objects.filter(
         endpoint__project_id=project.pk, required_at__isnull=False,
     ).values_list("endpoint_id", flat=True))

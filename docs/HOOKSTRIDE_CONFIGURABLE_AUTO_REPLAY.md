@@ -19,7 +19,14 @@ Use a 48-hour production recovery window measured from the first qualifying
 terminal receiver HTTP 5xx failure. A repeat failure must not reset that window.
 The caps count automatic replays, not ordinary delivery attempts. Authentication,
 configuration and other non-qualifying failures must not enroll in recovery.
-Testing retention remains 24 hours; Go live recovery is production-only.
+The separate managed Testing simulator uses 48-hour metadata retention; Go live recovery is production-only.
+
+For every active commissioned Production workspace, the current canonical plan
+controls inclusion. The global staging installer, restricted publisher and worker
+health gate are runtime prerequisites, not a tenant rollout allowlist. The
+legacy single-project pilot never publishes customer Auto-Replay policy. The
+recurring fleet sync derives each exact scoped policy automatically; it does
+not require an operator to enable individual workspaces or projects.
 
 ## Safe implementation order
 

@@ -22,7 +22,6 @@ from apps.controlplane.models import AccountMembership
 from apps.destinations.auto_replay import (
     AUTO_REPLAY_PLANS,
     configured_auto_replay,
-    eligible_for_auto_replay,
     replay_policy_identity,
     runtime_replay_receipt,
     validate_auto_replay_configuration,
@@ -65,7 +64,7 @@ def snapshot(project):
     included = plan in AUTO_REPLAY_PLANS
     receipt = runtime_replay_receipt(project, plan)
     configurable = receipt is not None
-    available = included and (configurable or eligible_for_auto_replay(project))
+    available = included and configurable
     destinations = []
     for endpoint in Endpoint.objects.filter(project=project).select_related(
         "delivery_contract"
@@ -75,8 +74,6 @@ def snapshot(project):
             available and endpoint.is_active and endpoint.transport == "http"
             and config and (
                 receipt.policies.get(str(endpoint.pk)) == replay_policy_identity(endpoint)
-                if receipt else
-                config.trigger == AUTO_REPLAY_ON_RECOVERY and config.max_replays_per_event == 1
             )
         )
         destinations.append({
