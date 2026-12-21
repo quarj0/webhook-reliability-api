@@ -166,6 +166,33 @@ def test_signed_saml_login_and_scope(configured, tmp_path, settings):
     assert client.get(own_polling).status_code == 404
     assert client.get(other_polling).status_code == 403
     assert client.post(other_polling, {"name": "foreign"}, format="json").status_code == 403
+    # Routing samples retain the session's exact workspace and source scope.
+    from django.test import override_settings
+
+    from apps.ingress.models import IncomingSource
+
+    with override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+    ):
+        source = IncomingSource.objects.create(
+            project=own, name="Preview", provider="custom", routing="rules",
+            signing_secret="fixture-routing-preview-key",
+        )
+        other_source = IncomingSource.objects.create(
+            project=other, name="Other", provider="custom", routing="rules",
+            signing_secret="other-fixture-routing-key",
+        )
+        path = f"/control/v2/projects/{own.id}/incoming/sources/{source.id}/routing-preview/"
+        sample = {"event_type": "order.created", "payload": {}}
+        assert client.post(path, sample, format="json").status_code == 200
+        assert client.post(
+            path.replace(str(source.id), str(other_source.id)), sample, format="json",
+        ).status_code == 404
+        assert client.post(
+            path.replace(str(own.id), str(other.id)).replace(str(source.id), str(other_source.id)),
+            sample, format="json",
+        ).status_code == 403
     # Lifecycle belongs to the authenticated SAML workspace and exact source.
     from apps.ingress.models import IncomingSource
 
