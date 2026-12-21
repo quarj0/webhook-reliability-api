@@ -55,6 +55,23 @@ class CoordinatorTests(unittest.TestCase):
             self.assertEqual(self.run_release(apply=True), outcome)
         self.host.stage_private.assert_not_called()
 
+    def test_metadata_and_codeql_changes_do_not_trigger_runtime_rollout(self):
+        self.files(file("README.md"), file(".github/workflows/codeql.yml"),
+                   file("frontend/package.json"), file("frontend/pnpm-lock.yaml"))
+        self.assertEqual(self.run_release(apply=True), "no-api-change")
+        self.host.stage_private.assert_not_called()
+        self.host.switch.assert_not_called()
+
+    def test_nonruntime_exemptions_do_not_hide_runtime_or_unknown_changes(self):
+        for path in ("dataplane/main.go", "apps/alerts/migrations/0004.py",
+                     ".github/workflows/ci.yml", "Dockerfile", "pyproject.toml"):
+            self.files(file("README.md"), file(".github/workflows/codeql.yml"), file(path))
+            self.assertEqual(self.run_release(apply=True), "full-stack-review")
+        self.files(file("README.md", "renamed", previous_filename="apps/alerts/tasks.py"))
+        self.assertEqual(self.run_release(apply=True), "full-stack-review")
+        self.host.stage_private.assert_not_called()
+        self.host.switch.assert_not_called()
+
     def test_renames_are_classified_from_both_sides(self):
         self.files(file("config/urls.py", "renamed", previous_filename="config/settings.py"))
         self.assertEqual(self.run_release(apply=True), "full-stack-review")

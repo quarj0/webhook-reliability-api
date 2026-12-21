@@ -37,6 +37,8 @@ HOST_CONTROL = frozenset({
     "deploy/production/hookstride-api-rollout.timer",
     "docs/PRODUCTION_API_CUTOVER.md",
 })
+# Exact non-runtime paths; do not exempt arbitrary workflows or root files.
+NON_RUNTIME = frozenset({"README.md", ".github/workflows/codeql.yml"})
 SLOT = re.compile(r"hookstride-prod-private-(?:candidate|fallback|api)-([0-9a-f]{7})")
 
 
@@ -132,7 +134,8 @@ def changed_paths(client, before, proposed):
 def classify(paths):
     # Public frontend assets deploy independently. Do not recycle the API for
     # that tree alone; unknown paths do not silently become API-safe.
-    relevant = {path for path in paths if not path.startswith("frontend/")} - HOST_CONTROL
+    relevant = {path for path in paths if not path.startswith("frontend/")}
+    relevant -= HOST_CONTROL | NON_RUNTIME
     if not relevant:
         frontend_only = bool(paths) and all(path.startswith("frontend/") for path in paths)
         return "frontend-only" if frontend_only else "no-api-change"
