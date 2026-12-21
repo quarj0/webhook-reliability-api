@@ -123,7 +123,7 @@ export function SourcesSection({
                   className="bg-[#09090b] border border-zinc-800 rounded-lg px-2.5 py-2 text-xs text-zinc-300 cursor-pointer"
                 >
                   <option value="volume">Sort: 24h Volume (High → Low)</option>
-                  <option value="routes">Sort: Connected Routes</option>
+                  <option value="routes">Sort: Connected {live ? 'Destinations' : 'Routes'}</option>
                   <option value="name">Sort: Name (A → Z)</option>
                 </select>
 
@@ -180,7 +180,7 @@ export function SourcesSection({
                             </div>
                             <div className="font-mono text-[10px] text-zinc-500 mt-0.5">
                               <HighlightText text={src.id} query={sourceQuery} /> •{' '}
-                              {src.connectedDestinations} routes
+                              {src.connectedDestinations} {live ? 'destinations' : 'routes'}
                             </div>
                           </td>
                           <td className="py-2.5 px-4 font-mono text-[11px] text-zinc-300 max-w-65">

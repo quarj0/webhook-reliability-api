@@ -1,8 +1,11 @@
+import { sourceMetric } from "@/lib/source-inventory-metrics";
 import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source-setup";
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
+import { validateThroughput, isThroughputWindow } from "@/lib/delivery-throughput";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
+import { validateDestinationObservations } from "@/lib/destination-observability";
 
 const headers = { "Cache-Control": "private, no-store" };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -50,6 +53,22 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const section = query.get("section");
   const projectId = query.get("project");
+  if (section === "throughput") {
+    const window = query.get("window");
+    if (!projectId || !uuid.test(projectId) || !isThroughputWindow(window) || query.size !== 3 ||
+      ["section", "project", "window"].some(k => query.getAll(k).length !== 1)) return failure(400);
+    const inventory = await read(token, "/control/v2/projects/?environment=production");
+    if (inventory.status !== 200) return failure(inventory.status);
+    const projects = productionProjects(inventory.data);
+    if (!projects) return failure(502);
+    if (!projects.some(p => p.id === projectId)) return failure(404);
+    const result = await read(token, "/control/v2/projects/" + projectId + "/delivery-throughput/?window=" + window);
+    if (result.status === 403 && record(result.data) && result.data.code === "PLAN_FEATURE_REQUIRED")
+      return reply({ detail: "This time range is unavailable on your current plan." }, 403);
+    if (result.status !== 200) return failure(result.status);
+    const snapshot = validateThroughput(result.data, projectId, window);
+    return snapshot ? reply(snapshot) : failure(502);
+  }
   if (section === "reference-routing") {
     const page=query.get("page")??"1";
     if(!projectId||!uuid.test(projectId)||!/^[1-9]\d{0,3}$/.test(page)||[...query.keys()].some(k=>!["section","project","page"].includes(k)||query.getAll(k).length!==1))return failure(400);
@@ -147,13 +166,27 @@ export async function GET(request: NextRequest) {
         !(payload.previous === null || typeof payload.previous === "string")) return failure(502);
     const canManage = projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role)));
     const first = payload.results[0];
-    const [create, edit, remove, rotate] = await Promise.all([
+    const ids = payload.results.map(destination => destination.id);
+    // Destination inventory pages contain at most 50 rows. Do not accept
+    // arbitrary caller-chosen IDs for the observability fan-out.
+    const observationRequest = ids.length > 0 && ids.length <= 50 && new Set(ids).size === ids.length
+      ? read(token, root + "destinations/observability/?" +
+        new URLSearchParams(ids.map(id => ["destination", id])))
+      : Promise.resolve(null);
+    const [create, edit, remove, rotate, observed] = await Promise.all([
       canManage && supportsMethod(token, root + "destinations/", "POST"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/", "PATCH"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/", "DELETE"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/rotate-secret/", "POST"),
+      observationRequest,
     ]);
-    return reply({ results: payload.results.map(destinationMetadata), count: payload.count,
+    if (observed?.status === 401) return failure(401);
+    const observations = observed?.status === 200
+      ? validateDestinationObservations(observed.data, projectId, ids)
+      : null;
+    return reply({ results: payload.results.map(destination => ({
+      ...destinationMetadata(destination), observation: observations?.get(destination.id) ?? null,
+    })), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
       capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true} });
   }
@@ -393,7 +426,9 @@ function sourceMetadata(source: Row, path: unknown) {
     ? origin + "/ingest/v2/" + source.id + "/" : null;
   return {id:source.id,name:source.name,provider:source.provider,routing:source.routing,is_active:source.is_active,
     advanced_conditions:source.advanced_conditions === true,reference_path:source.reference_path,created_at:source.created_at,
-    runtime:source.runtime,ingest_url:ingestUrl};
+    runtime:source.runtime,ingest_url:ingestUrl,
+    accepted_24h:sourceMetric(source.accepted_24h),
+    connected_destinations:sourceMetric(source.connected_destinations)};
 }
 function validRoute(v: unknown): v is Row {
   return record(v) && [v.id,v.source,v.endpoint].every(id=>typeof id === "string" && uuid.test(id)) &&
