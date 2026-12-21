@@ -46,6 +46,7 @@ from apps.ingress.testing_workspace_api import (
     _StrictInput,
     _workspace,
 )
+from apps.ingress.testing_workspace_recovery import policy, state
 from apps.ingress.testing_workspace_resources import (
     BoundedTestingJSONParser,
     TestingCredentialUnavailable,
@@ -100,6 +101,7 @@ def _outcomes(receipt):
             ),
             "body_digest": row.body_digest,
             "body_size": row.body_size,
+            "recovery": state(row),
         }
         for row in receipt.deliveries.order_by("pk")
     ]
@@ -270,7 +272,7 @@ def _run(project, data):
     )
 
 
-def _history(project, query):
+def _history(project, query, *, include_policy=False):
     serializer = CursorInput(data=query)
     serializer.is_valid(raise_exception=True)
     rows = TestingWorkspaceSimulation.objects.filter(project=project, expires_at__gt=timezone.now())
@@ -291,6 +293,7 @@ def _history(project, query):
         {
             "results": [_receipt(row) for row in page[:MAX_READ_PAGE]],
             "next_after": page[MAX_READ_PAGE - 1].pk if len(page) > MAX_READ_PAGE else None,
+            **({"recovery_policy": policy(project)} if include_policy else {}),
         }
     )
 
@@ -308,7 +311,7 @@ class TestingEventSimulationView(TestingWorkspaceView):
     @transaction.atomic
     def get(self, request, workspace_id, project_id):
         workspace, _ = _workspace(request, workspace_id)
-        return _history(_project(workspace, project_id), request.query_params)
+        return _history(_project(workspace, project_id), request.query_params, include_policy=True)
 
 
 @sensitive_variables("parts", "digest")

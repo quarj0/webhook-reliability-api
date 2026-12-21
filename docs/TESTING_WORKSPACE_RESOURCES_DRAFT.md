@@ -52,8 +52,19 @@ All paths use the API-dev control plane under
 - POST `resources/{kind}/{resource_id}/rotate/`: destination signing
   secret or Testing API key rotation, exact ID confirmation.
 - GET/POST `events/`: dashboard-session simulation history/send.
+- POST `recovery/{delivery_id}/`: explicit dashboard-session metadata-only
+  retry/manual/automatic-policy rehearsal.
 - GET/POST `key-events/`: same Testing-only history/send via the Testing
   bearer audience with required event read/write scope.
+
+Metadata-only recovery rehearsal now extends this local slice: a separate bounded
+attempt ledger supports up to five simulated retries, twenty explicit manual
+rehearsals per receiver, and canonical Free/Flex/Team automatic policy caps
+(0/3/10 per original event). Recovery requires later successful simulation
+for the exact receiver; Team sweep is an explicitly requested rehearsal.
+All attempts share the original event expiry and cascade on cleanup; no
+raw payload, signature, retry job, network request or billing write occurs.
+The actual automatic background scheduler remains unavailable.
 
 Any external delivery, provider-native credentials, real automated retry
 or payload replay, customer portal, live billing, or Production capability
