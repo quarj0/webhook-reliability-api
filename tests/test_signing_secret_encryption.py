@@ -187,3 +187,59 @@ class DestinationKeyEncryptionTests(TestCase):
         with override_settings(WEBHOOK_SIGNING_KEYS=""), self.assertRaises(ImproperlyConfigured):
             self.endpoint("cannot-be-persisted")
         self.assertEqual(Endpoint.objects.count(), before)
+
+    def test_standard_key_rotation_keeps_protocol_and_legacy_columns_empty(self):
+        """Wrapping-key maintenance must not block or downgrade opt-in receivers."""
+        with override_settings(
+            WEBHOOK_SIGNING_KEYS=json.dumps({"old": OLD}), WEBHOOK_SIGNING_ACTIVE_KEY_ID="old"
+        ):
+            legacy = self.endpoint()
+            standard = Endpoint.objects.create(
+                project=self.project, name="Standard Receiver", url="https://example.com/webhook",
+                signing_protocol=Endpoint.SigningProtocol.STANDARD_WEBHOOKS,
+            )
+            secret = standard.signing_secret
+            old = standard.standard_signing_secret_ciphertext
+        output = io.StringIO()
+        with override_settings(
+            WEBHOOK_SIGNING_KEYS=json.dumps({"old": OLD, "next": NEW}),
+            WEBHOOK_SIGNING_ACTIVE_KEY_ID="next",
+        ):
+            call_command("protect_signing_secrets", all_projects=True, execute=True, stdout=output)
+            stats = json.loads(output.getvalue())
+            self.assertEqual(stats["encrypted_rows"], 2)
+            self.assertEqual(stats["invalid_rows"], 0)
+            self.assertEqual(stats["rewrapped"], 2)
+            self.assertNotIn(secret, output.getvalue())
+            standard.refresh_from_db()
+            legacy.refresh_from_db()
+            self.assertEqual(standard.signing_secret, secret)
+            self.assertNotEqual(standard.standard_signing_secret_ciphertext, old)
+            self.assertIn(":next:", standard.standard_signing_secret_ciphertext)
+            self.assertEqual(self.stored(standard), ("", ""))
+            self.assertIn(":next:", legacy.signing_secret_ciphertext)
+        with override_settings(
+            WEBHOOK_SIGNING_KEYS=json.dumps({"next": NEW}),
+            WEBHOOK_SIGNING_ACTIVE_KEY_ID="next",
+            WEBHOOK_SIGNING_ALLOW_PLAINTEXT=False,
+        ):
+            call_command("protect_signing_secrets", stdout=io.StringIO())
+            standard.refresh_from_db()
+            self.assertEqual(standard.signing_secret, secret)
+
+    def test_standard_key_schema_rollback_is_blocked(self):
+        import importlib
+
+        from django.apps import apps
+        from django.db.migrations.exceptions import IrreversibleError
+
+        guard = importlib.import_module(
+            "apps.webhooks.migrations.0021_endpoint_signing_protocol"
+        ).require_no_standard_destinations
+        guard(apps, Mock(connection=connection))
+        Endpoint.objects.create(
+            project=self.project, name="Standard Receiver", url="https://example.com/webhook",
+            signing_protocol=Endpoint.SigningProtocol.STANDARD_WEBHOOKS,
+        )
+        with self.assertRaises(IrreversibleError):
+            guard(apps, Mock(connection=connection))

@@ -201,17 +201,28 @@ def signing_keys(connection):
             WEBHOOK_SIGNING_ACTIVE_KEY_ID=os.environ.get("WEBHOOK_SIGNING_ACTIVE_KEY_ID", "k1"),
         )
     from apps.webhooks.signing_secrets import decrypt_signing_secret, keyring
+    from apps.webhooks.standard_webhooks import decode_secret
 
     keyring()
     results = {}
     rows = connection.execute(
-        "SELECT id,project_id,signing_secret,signing_secret_ciphertext "
-        "FROM public.webhooks_endpoint ORDER BY id"
+        "SELECT id,project_id,signing_secret,signing_secret_ciphertext, "
+        "COALESCE(to_jsonb(e)->>'signing_protocol','hookstride_hmac'), "
+        "COALESCE(to_jsonb(e)->>'standard_signing_secret_ciphertext','') "
+        "FROM public.webhooks_endpoint e ORDER BY id"
     )
-    for identity, project, legacy, ciphertext in rows:
-        if legacy or not ciphertext:
-            raise CheckFailed("Signing rows must be encrypted with no legacy plaintext.")
-        secret = decrypt_signing_secret(ciphertext, identity, project)
+    for identity, project, legacy, ciphertext, protocol, standard_ciphertext in rows:
+        if legacy or (
+            protocol == "hookstride_hmac" and (not ciphertext or standard_ciphertext)
+        ) or (
+            protocol == "standard_webhooks" and (ciphertext or not standard_ciphertext)
+        ) or protocol not in {"hookstride_hmac", "standard_webhooks"}:
+            raise CheckFailed("Signing rows must be encrypted with no conflicting credentials.")
+        if protocol == "standard_webhooks":
+            secret = decrypt_signing_secret(standard_ciphertext, identity, project)
+            decode_secret(secret)
+        else:
+            secret = decrypt_signing_secret(ciphertext, identity, project)
         results[(str(identity), str(project))] = hmac.digest(
             secret.encode(), b"hookstride:private-migration-key-check:v1", "sha256"
         )

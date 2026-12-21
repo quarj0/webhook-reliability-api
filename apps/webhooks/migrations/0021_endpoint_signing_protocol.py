@@ -1,6 +1,16 @@
 """Add an explicit, opt-in signing protocol while retaining legacy HMAC defaults."""
 
 from django.db import migrations, models
+from django.db.migrations.exceptions import IrreversibleError
+
+
+def require_no_standard_destinations(apps, schema_editor):
+    endpoint = apps.get_model("webhooks", "Endpoint")
+    if endpoint.objects.using(schema_editor.connection.alias).filter(
+        signing_protocol="standard_webhooks",
+    ).exists():
+        raise IrreversibleError("Standard Webhooks signing keys would be lost by rollback.")
+
 
 
 class Migration(migrations.Migration):
@@ -47,4 +57,5 @@ class Migration(migrations.Migration):
                 name="wh_endpoint_signing_key_protocol",
             ),
         ),
+        migrations.RunPython(migrations.RunPython.noop, require_no_standard_destinations),
     ]
