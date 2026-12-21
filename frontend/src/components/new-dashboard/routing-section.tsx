@@ -5,17 +5,18 @@
 import { ConnectionsSection } from './connections-section';
 import { RoutingPreview } from './routing-preview';
 import { PlanUpgradeNotice, usePreviewPlanRestriction } from './plan-upgrade';
+import { LiveRoutingPanel } from './live-routing-panel';
 
 export function RoutingSection({
-  live, sources, endpoints, connections, setConnections, scope,
+  live, sources, endpoints, connections, setConnections, scope, projectId, onRouteChange,
   transformInputJson, setTransformInputJson, transformEnvelopeMode,
   setTransformEnvelopeMode, transformTopicRename, setTransformTopicRename,
   transformedOutputPreview,
 }) {
   const transformLocked = usePreviewPlanRestriction("payload_transformations");
+  if (live) return <LiveRoutingPanel key={scope} projectId={projectId} showPreview onChanged={onRouteChange}/>;
   return (
                   <div className="space-y-4">
-                    {live && <p role="status" className="rounded-lg border border-zinc-800 bg-[#111113] p-3 text-xs text-zinc-400">Routing configuration is not yet connected in Production. Controls remain read-only.</p>}
                     <ConnectionsSection
                       key={"routing:" + scope}
                       sources={sources}
