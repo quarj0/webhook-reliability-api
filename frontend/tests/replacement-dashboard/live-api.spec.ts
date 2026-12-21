@@ -1093,7 +1093,7 @@ test('signed-in Testing saves projects and simulations via scoped APIs without t
         expect(query.get('project')).toBe(testingId);
         return route.fulfill({json:{results:simulated ? [receipt] : [],next_after:null}});
       }
-      return route.fulfill({json:{projects:name ? [testingInventory()] : [],limit:5}});
+      return route.fulfill({json:{projects:name ? [testingInventory()] : [],limit:1}});
     }
     const body = request.postDataJSON();
     expect(body.workspace_id).toBe(workspaceId);
@@ -1116,6 +1116,8 @@ test('signed-in Testing saves projects and simulations via scoped APIs without t
   await expect(page.getByText('Checkout Core',{exact:true})).toHaveCount(0);
   await page.getByLabel('Project name',{exact:true}).fill('Real Testing project');
   await page.getByRole('button',{name:'New Project',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Workspace Projects (1 / 1)'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'New Project',exact:true})).toBeDisabled();
   const rename = page.getByRole('button',{name:'Rename Real Testing project'});
   await expect(rename).toBeVisible();
   await rename.click();
@@ -1164,10 +1166,12 @@ test('signed-in Test mode restores only a verified Testing selection and ignores
     expect(query.get('workspace')).toBe(workspaceId);
     if(unavailable)return route.fulfill({status:503,json:{detail:'Unavailable'}});
     if(query.get('section')==='simulations')return route.fulfill({json:{results:[],next_after:null}});
-    return route.fulfill({json:{projects,limit:5}});
+    return route.fulfill({json:{projects,limit:1}});
   });
   await page.goto('/dashboard?mode=testing&section=projects');
   await expect(page.getByTestId('sidebar-workspace-name')).toHaveText('Real QA Workspace');
+  await expect(page.getByRole('heading',{name:'Workspace Projects (2 / 1)'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'New Project',exact:true})).toBeDisabled();
   const selector=page.locator('aside select');
   await expect(selector).toHaveValue(first);
   await selector.selectOption(second);

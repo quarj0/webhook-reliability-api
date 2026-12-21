@@ -111,8 +111,9 @@ export async function GET(request: NextRequest) {
       const row = project(body, workspace, projectId);
       return row ? response(row) : fail(502);
     }
-    if (!record(body) || !Array.isArray(body.projects) || body.projects.length > 5 ||
-        body.limit !== 5) return fail(502);
+    if (!record(body) || !Array.isArray(body.projects) || typeof body.limit !== "number" ||
+        !Number.isSafeInteger(body.limit) || body.limit < 1 ||
+        body.projects.length > Math.max(10, body.limit)) return fail(502);
     const rows = body.projects.map(value => project(value, workspace));
     if (rows.some(row => row === null) || new Set(rows.map(row => row?.id)).size !== rows.length) return fail(502);
     return response({ projects: rows, limit: body.limit });
