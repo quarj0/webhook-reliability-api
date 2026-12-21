@@ -104,7 +104,9 @@ test("persisted Testing Free plan exposes accurate upgrade notices without enabl
   await expect(page.locator('[data-plan-upgrade="custom_webhook_alerts"]')).toContainText("Requires Team");
   await page.getByRole("button",{name:"Add Channel"}).click();
   const channel=page.getByRole("dialog",{name:"Configure notification channel"});
-  await expect(channel.getByRole("option",{name:"Slack"})).toBeDisabled();
+  // Chromium exposes the disabled attribute on native options; Playwright’s
+  // role-disabled predicate only checks the select in this version.
+  await expect(channel.getByRole("option",{name:"Slack"})).toHaveAttribute("disabled","");
   await channel.getByRole("button",{name:"Close channel form"}).click();
   await navigate(page,"Workspace & Team",true);
   await expect(page.locator('[data-plan-upgrade="team_invitations"]')).toContainText("Requires Flex or Team");
