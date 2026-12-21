@@ -172,6 +172,9 @@ def test_signed_saml_login_and_scope(configured, tmp_path, settings, monkeypatch
     assert client.get("/control/v2/projects/").status_code == 200
     assert client.get(f"/control/v2/projects/{own.id}/").status_code == 200
     assert client.get(f"/control/v2/projects/{other.id}/").status_code == 403
+    # The same SAML workspace boundary applies to delivery SSE invalidation.
+    assert client.get(f"/control/v2/projects/{own.id}/events/revision/").status_code == 409
+    assert client.get(f"/control/v2/projects/{other.id}/events/revision/").status_code == 403
     # Polling control is canonical v2 and confined to this SAML workspace.
     missing = "00000000-0000-4000-8000-000000000001"
     own_polling = f"/control/v2/projects/{own.id}/destinations/{missing}/polling/consumers/"

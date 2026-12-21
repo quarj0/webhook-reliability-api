@@ -7,6 +7,8 @@ on:
       - apps/controlplane/go_fleet_preparation.py
       - apps/controlplane/go_project_sync.py
       - apps/controlplane/go_inbound_sync.py
+      - apps/events/history_revision.py
+      - tests/test_delivery_history_revision.py
       - apps/ingress/route_conditions.py
       - apps/ingress/route_lifecycle.py
       - apps/ingress/routing_preview.py
@@ -107,7 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DeliveryHistoryRevisionScopeAndChanges|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -130,6 +132,7 @@ jobs:
               "TestInboundSourceVolume",
               "TestManagedSourceStateRequiresScopedRevisionAndPreservesHistory",
               "TestDashboardDeliveryThroughputWindowsAndScope",
+              "TestDeliveryHistoryRevisionScopeAndChanges",
               "TestDestinationObservabilityBatchScopeAndRecovery",
               "TestDashboardReplayPrivateCommissionedScopeAndMetering",
               "TestInboundMTLSBoundTransactionRechecksGrant",
@@ -154,7 +157,7 @@ jobs:
         run: |
           set -euo pipefail
           export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
-          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/route-lifecycle.xml" tests/test_route_lifecycle.py tests/test_routing_preview.py tests/test_native_advanced_routing.py
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/route-lifecycle.xml" tests/test_route_lifecycle.py tests/test_routing_preview.py tests/test_native_advanced_routing.py tests/test_delivery_history_revision.py
           uv run python - <<'PYTEST'
           import os
           from pathlib import Path
@@ -173,6 +176,9 @@ jobs:
               "test_last_native_route_respects_actual_publishability_after_plan_downgrade",
               "test_paused_native_source_cannot_resume_with_only_unpublishable_routes",
               "test_pilot_never_expands_to_another_project_or_catalog_only_provider",
+              "test_scope_revalidation_and_opaque_receipt",
+              "test_bad_receipts_and_uncommissioned_projects_fail_closed",
+              "test_persisted_testing_scope_never_reads_go",
           }
           passed = {case.get("name") for case in cases if not any(
               case.find(tag) is not None for tag in ("failure", "error", "skipped")

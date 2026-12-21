@@ -32,7 +32,10 @@ var testingBudgetSchema string
 //go:embed testing_receipt.sql
 var testingReceiptSchema string
 
+//go:embed delivery_history_revision.sql
+var deliveryHistoryRevisionSchema string
+
 func initializeSchema(ctx context.Context, db *pgxpool.Pool) error {
-	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL+"\n"+workspaceBudgetSchema+"\n"+pollingSchema+"\n"+pollingTransportSchema+"\n"+pollingLeaseSchema+"\n"+testingBudgetSchema+"\n"+testingReceiptSchema+"\n"+inboundMTLSBoundSchema+"\n"+inboundMTLSPublishSchema+"\n"+deliveryMTLSAuthoritySchema, pgx.QueryExecModeSimpleProtocol)
+	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL+"\n"+workspaceBudgetSchema+"\n"+pollingSchema+"\n"+pollingTransportSchema+"\n"+pollingLeaseSchema+"\n"+testingBudgetSchema+"\n"+testingReceiptSchema+"\n"+inboundMTLSBoundSchema+"\n"+inboundMTLSPublishSchema+"\n"+deliveryMTLSAuthoritySchema+"\n"+deliveryHistoryRevisionSchema, pgx.QueryExecModeSimpleProtocol)
 	return err
 }

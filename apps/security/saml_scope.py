@@ -59,6 +59,7 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-project-api-key-rotate",
         "control-project-api-keys",
         "control-project-bulk-replay",
+        "control-project-delivery-history-revision",
         "control-project-delivery-stats",
         "control-project-delivery-throughput",
         "control-project-delivery-window-metrics",

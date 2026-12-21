@@ -156,6 +156,8 @@ func (a api) routes() http.Handler {
 	projectRoute("GET", "/api/v1/stats/{$}", "metrics:read", bounded(make(chan struct{}, 1), a.eventStats))
 	projectRoute("GET", "/api/v1/delivery-metrics/{$}", "metrics:read", bounded(make(chan struct{}, 2), a.deliveryMetrics))
 	mux.HandleFunc("GET /api/v1/delivery-throughput/{$}", bounded(make(chan struct{}, 2), a.deliveryThroughput))
+	// Private dashboard invalidation only; never register a public API alias.
+	mux.HandleFunc("GET /api/v1/delivery-history-revision/{$}", bounded(make(chan struct{}, 8), a.deliveryHistoryRevision))
 	mux.HandleFunc("GET /api/v1/destinations/observability/{$}", bounded(make(chan struct{}, 2), a.destinationObservability))
 	mux.HandleFunc("GET /api/v1/inbound-sources/{id}/state/{$}", bounded(make(chan struct{}, 2), a.sourceState))
 	mux.HandleFunc("GET /api/v1/destinations/{id}/health/{$}", bounded(make(chan struct{}, 2), a.destinationHealth))
