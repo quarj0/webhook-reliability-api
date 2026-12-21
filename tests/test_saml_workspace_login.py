@@ -73,11 +73,15 @@ def configured(settings, tmp_path):
     return workspace, second, own_project, other_project, owner, key, cert, management, binding
 
 
-def _start_and_sign(fixture, tmp_path):
+def _start_and_sign(fixture, tmp_path, *, discovery=False):
     workspace, _, _, _, _, key, cert, _, _ = fixture
     client = APIClient()
     start_url = f"/control/v2/auth/saml/{workspace.id}/start/"
-    result = client.get(start_url, secure=True)
+    result = (
+        client.get("/control/v2/auth/saml/discover/", {"domain": "example.com"}, secure=True)
+        if discovery
+        else client.get(start_url, secure=True)
+    )
     assert result.status_code == 302, result.content
     assert result.cookies[COOKIE]["httponly"] and result.cookies[COOKIE]["secure"]
     relay = parse_qs(urlsplit(result["Location"]).query)["RelayState"][0]
@@ -107,9 +111,18 @@ def _complete(client, challenge):
     )
 
 
-def test_signed_saml_login_and_scope(configured, tmp_path, settings):
+@pytest.mark.parametrize("domain_discovery", [False, True])
+def test_signed_saml_login_and_scope(configured, tmp_path, settings, monkeypatch, domain_discovery):
     workspace, second, own, other, owner, _, _, manager, binding = configured
-    client, acs, payload = _start_and_sign(configured, tmp_path)
+    if domain_discovery:
+        route = f"/control/v2/workspaces/{workspace.id}/saml/domain/"
+        assert (
+            manager.put(route, {"domain": "example.com"}, format="json", secure=True).status_code
+            == 200
+        )
+        monkeypatch.setattr("apps.security.saml_domains._proof_present", lambda *a: True)
+        assert manager.post(route, {}, format="json", secure=True).status_code == 200
+    client, acs, payload = _start_and_sign(configured, tmp_path, discovery=domain_discovery)
     # The same signed response and RelayState alone are insufficient.
     stranger = APIClient()
     assert (
@@ -172,10 +185,16 @@ def test_signed_saml_login_and_scope(configured, tmp_path, settings):
     settings.WEBHOOK_INGRESS_ENABLED = True
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="
     source = IncomingSource.objects.create(
-        project=own, name="Owned source", provider="custom", signing_secret="fixture-secret",
+        project=own,
+        name="Owned source",
+        provider="custom",
+        signing_secret="fixture-secret",
     )
     foreign = IncomingSource.objects.create(
-        project=other, name="Foreign source", provider="custom", signing_secret="fixture-secret",
+        project=other,
+        name="Foreign source",
+        provider="custom",
+        signing_secret="fixture-secret",
     )
     own_lifecycle = f"/control/v2/projects/{own.id}/incoming/sources/{source.id}/lifecycle/"
     cross_source = f"/control/v2/projects/{own.id}/incoming/sources/{foreign.id}/lifecycle/"

@@ -248,6 +248,8 @@ class WorkspaceSAMLConfigurationView(ControlPlaneAuthenticatedView):
         if changed:
             config.revision = uuid.uuid4()
             config.bindings.all().delete()
+            from apps.security.models import WorkspaceSAMLDomain
+            WorkspaceSAMLDomain.objects.filter(configuration=config).delete()
         config.save(
             update_fields=[
                 "idp_entity_id",

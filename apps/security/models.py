@@ -184,3 +184,28 @@ class RecoveryPasskeyChallenge(models.Model):
                 name="recovery_challenge_exact_purpose",
             ),
         ]
+
+
+class WorkspaceSAMLDomain(models.Model):
+    """One exact, expiring DNS proof per workspace; pending claims reserve nothing."""
+
+    configuration = models.OneToOneField(WorkspaceSAMLConfiguration, on_delete=models.CASCADE)
+    configuration_revision = models.UUIDField()
+    domain = models.CharField(max_length=253)
+    proof = models.CharField(max_length=64)
+    proof_expires_at = models.DateTimeField()
+    verified_at = models.DateTimeField(null=True)
+    verified_until = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["domain"], condition=models.Q(verified_at__isnull=False),
+                name="unique_verified_saml_domain",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(verified_at__isnull=True, verified_until__isnull=True)
+                           | models.Q(verified_at__isnull=False, verified_until__isnull=False)),
+                name="saml_domain_verified_timestamp_pair",
+            ),
+        ]
