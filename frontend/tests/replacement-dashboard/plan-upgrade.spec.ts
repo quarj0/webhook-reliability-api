@@ -24,7 +24,7 @@ async function liveFixture(page:Page,context:BrowserContext,options:{plan:"free"
   await page.route("**/api/dashboard/live**",async route=>{
     if(route.request().method()!=="GET"){writes++;return route.fulfill({status:403,json:{detail:"Writes disallowed in this test"}});}
     const section=new URL(route.request().url()).searchParams.get("section");
-    if(section==="destinations")return route.fulfill({json:{results:[{id:destination,name:"Upgrade fixture receiver",url:"https://receiver.example.invalid/",is_active:true,auto_replay_available:false,auto_replay_enabled:false}],count:1,hasNext:false,capabilities:{edit:options.role==="owner"}}});
+    if(section==="destinations")return route.fulfill({json:{results:[{id:destination,name:"Upgrade fixture receiver",url:"https://receiver.example.invalid/",is_active:true,auto_replay_available:false,auto_replay_enabled:false}],count:1,hasNext:false,capabilities:{edit:options.role==="owner",create:options.role==="owner"}}});
     if(section==="recovery-settings")return route.fulfill({json:{project,policy:{...stamp,included:eligible,plan_max_replays_per_event:eligible?10:0,destinations:[{id:destination,name:"Upgrade fixture receiver",active:true,enabled:false,effective:false,trigger:"successful_delivery",max_replays_per_event:1}]}}});
     if(section==="replay-capabilities")return route.fulfill({json:{project,capabilities:{runtime:"go",manual_available:false,available:false,included:eligible,max_batch:25}}});
     if(section==="sources")return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
@@ -59,12 +59,25 @@ for(const width of [1366,390]){
     await expect(page.locator('[data-plan-upgrade="advanced_analytics"]')).toContainText("Requires Team");
     await navigate(page,"Destinations",mobile);
     await expect(page.getByRole("heading",{name:"Upgrade fixture receiver"})).toBeVisible();
-    await expect(page.getByRole("button",{name:"Auto-Replay: Flex / Team"})).toBeDisabled();
+    await expect(page.getByRole("button",{name:/^Auto-Replay:/})).toHaveCount(0);
     const notice=page.locator('[data-plan-upgrade="automatic_replay"]');
     await expect(notice).toContainText("Requires Flex or Team");
+    await expect(notice).toContainText("Automatically recover eligible failed deliveries");
+    await expect(notice.getByRole("link",{name:"View upgrade options"})).toBeVisible();
     await expect(page.locator('[data-plan-upgrade="advanced_recovery"]')).toContainText("Requires Team");
+    await expect(page.locator('[data-plan-upgrade="advanced_recovery"]').getByRole("link")).toHaveCount(0);
     const box=await notice.boundingBox();
     expect(box&&box.x>=0&&box.x+box.width<=width+1).toBeTruthy();
+    expect(box!.height).toBeLessThanOrEqual(width===390?120:72);
+    await page.getByRole("button",{name:"Register Destination",exact:true}).click();
+    const registration=page.getByRole("dialog",{name:"Register Outbound Destination"});
+    await expect(registration.getByRole("button",{name:"Plan default"})).toHaveCount(0);
+    const registrationNotice=registration.locator('[data-plan-upgrade="automatic_replay"]');
+    await expect(registrationNotice).toContainText("Requires Flex or Team");
+    await registrationNotice.getByRole("link",{name:"View upgrade options"}).click();
+    await expect(registration).toHaveCount(0);
+    await expect(page.getByRole("heading",{name:"Billing, Prepaid Credits & Plan Quota"})).toBeVisible();
+    await navigate(page,"Destinations",mobile);
     await notice.getByRole("link",{name:"View upgrade options"}).click();
     await expect(page.getByRole("heading",{name:"Billing, Prepaid Credits & Plan Quota"})).toBeVisible();
     await navigate(page,"DLQ & Auto-Replay",mobile);
@@ -89,7 +102,7 @@ test("isolated test-only preview Free plan exposes accurate upgrade notices with
   await navigate(page,"Destinations",true);
   const notice=page.locator('[data-plan-upgrade="automatic_replay"]').first();
   await expect(notice).toContainText("Requires Flex or Team");
-  await expect(page.getByRole("button",{name:"Auto-Replay: Flex / Team"}).first()).toBeDisabled();
+  await expect(page.getByRole("button",{name:/^Auto-Replay:/})).toHaveCount(0);
   await notice.getByRole("link",{name:"View upgrade options"}).click();
   await expect(page.getByRole("heading",{name:"Billing, Prepaid Credits & Plan Quota"})).toBeVisible();
   await navigate(page,"Routing & Transforms",true);

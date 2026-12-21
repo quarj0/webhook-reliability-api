@@ -76,6 +76,13 @@ export function usePlanRestriction(feature: PlanFeature, includedOverride?: bool
   return planUpgradeRequired(feature, useContext(PlanContext), includedOverride);
 }
 
+// Resolve individual capability receipts in mapped resource lists without
+// calling hooks inside the loop.
+export function usePlanRestrictionResolver() {
+  const context = useContext(PlanContext);
+  return (feature: PlanFeature, includedOverride?: boolean) => planUpgradeRequired(feature, context, includedOverride);
+}
+
 export function usePreviewPlanRestriction(feature: PlanFeature) {
   const context = useContext(PlanContext);
   const restricted = usePlanRestriction(feature);
@@ -84,8 +91,8 @@ export function usePreviewPlanRestriction(feature: PlanFeature) {
 
 export function usePlanIsLive() { return useContext(PlanContext).live; }
 
-export function PlanUpgradeNotice({ feature, included, className = "", onBeforeBilling, runtimeNote, testingRehearsal }: {
-  feature: PlanFeature; included?: boolean; className?: string; onBeforeBilling?: () => void; runtimeNote?: string; testingRehearsal?: boolean;
+export function PlanUpgradeNotice({ feature, included, className = "", onBeforeBilling, runtimeNote, testingRehearsal, showBillingLink = true }: {
+  feature: PlanFeature; included?: boolean; className?: string; onBeforeBilling?: () => void; runtimeNote?: string; testingRehearsal?: boolean; showBillingLink?: boolean;
 }) {
   const restricted = usePlanRestriction(feature, included);
   const context = useContext(PlanContext);
@@ -104,24 +111,23 @@ export function PlanUpgradeNotice({ feature, included, className = "", onBeforeB
     : gate.description;
   return (
     <section aria-labelledby={labelId} aria-describedby={detailId}
-      className={"w-full min-w-0 rounded-lg border border-indigo-500/30 bg-indigo-500/[0.07] p-3 text-left " + className}
+      className={"w-full min-w-0 rounded-md border border-zinc-800/90 bg-zinc-900/45 px-2.5 py-2 text-left " + className}
       data-plan-upgrade={feature}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 gap-2.5">
-          <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-300"><LockKeyhole className="h-4 w-4"/></span>
-          <div className="min-w-0 space-y-1">
-            <p id={labelId} className="text-xs font-semibold leading-5 text-zinc-100">{title}</p>
-            <p className="text-[11px] font-medium text-indigo-300">Requires {tier}</p>
-            <p id={detailId} className="text-xs leading-relaxed text-zinc-400">{description}</p>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-[1_1_180px] items-start gap-2">
+          <span aria-hidden="true" className="mt-0.5 shrink-0 text-indigo-300"><LockKeyhole className="h-3.5 w-3.5"/></span>
+          <div className="min-w-0 space-y-0.5">
+            <p id={labelId} className="text-xs font-medium leading-4 text-zinc-200">{title} <span className="font-normal text-indigo-300">· Requires {tier}</span></p>
+            <p id={detailId} className="text-[11px] leading-4 text-zinc-400">{description}</p>
             {runtimeNote && <p className="text-xs leading-relaxed text-zinc-400">{runtimeNote}</p>}
             {context.live && context.role && !["owner", "admin"].includes(context.role) && <p className="text-xs text-zinc-400">Ask a workspace owner about changing plans.</p>}
           </div>
         </div>
-        <a href={rehearsal ? "/dashboard?mode=production&section=billing" : "/dashboard?section=billing"} onClick={e => {
+        {showBillingLink && <a href={rehearsal ? "/dashboard?mode=production&section=billing" : "/dashboard?section=billing"} onClick={e => {
           if (!rehearsal && context.onBilling) { e.preventDefault(); onBeforeBilling?.(); context.onBilling(); }
-        }} className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border border-indigo-400/40 bg-indigo-500/15 px-3 py-2 text-xs font-medium text-indigo-100 hover:bg-indigo-500/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400">
+        }} className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-1 text-xs font-medium text-indigo-300 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400">
           View upgrade options <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5"/>
-        </a>
+        </a>}
       </div>
     </section>
   );
