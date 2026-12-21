@@ -104,8 +104,8 @@ def _desired(source, data, *, route=None):
         raise ValidationError({"event_pattern": "Use * or shopify.event."})
     try:
         conditions = validate_conditions(data["conditions"])
-    except ValueError as exc:
-        raise ValidationError({"conditions": str(exc)}) from None
+    except ValueError:
+        raise ValidationError({"conditions": "Invalid typed routing conditions."}) from None
     unchanged_disabled = (
         route is not None and data["is_active"] is False
         and conditions == route.conditions and pattern == route.effective_event_pattern

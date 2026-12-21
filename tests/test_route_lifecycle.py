@@ -176,3 +176,63 @@ class RouteLifecycleTests(TestCase):
             self.assertEqual(response.status_code, 201, response.data)
             self.source.refresh_from_db()
             self.assertGreater(self.source.updated_at, before)
+
+
+    def test_invalid_conditions_do_not_expose_exception_details(self):
+        with (
+            self.settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)),
+            patch("apps.ingress.route_lifecycle.validate_conditions", side_effect=ValueError(
+                "fixture-internal-exception-detail",
+            )),
+        ):
+            response = self.api.post(self.path, self.data, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("fixture-internal-exception-detail", str(response.data))
+        self.assertFalse(EventRoute.objects.exists())
+
+    def test_persisted_testing_denied_before_all_route_lifecycle_operations(self):
+        from django.db import connection
+
+        if connection.vendor != "postgresql":
+            self.skipTest("Stored future Testing scope fixture requires rollback-only PostgreSQL.")
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            cursor.execute(
+                "ALTER TABLE webhooks_project DROP CONSTRAINT "
+                "wh_project_environment_production_only"
+            )
+        testing = Project.objects.create(
+            account=self.project.account, name="Testing route fixture",
+            slug="testing-route-fixture",
+            environment=Project.Environment.TESTING,
+        )
+        source = IncomingSource.objects.create(
+            project=testing, provider="custom", name="Testing source", routing="rules",
+            signing_secret="testing-only-route-fixture",
+        )
+        endpoint = Endpoint.objects.create(
+            project=testing, name="Testing receiver", url="https://example.test/source",
+        )
+        route = EventRoute.objects.create(source=source, endpoint=endpoint, event_pattern="*")
+        path = f"/control/v2/projects/{testing.pk}/incoming/route-lifecycle/"
+        detail = path + f"{route.pk}/"
+        revision = source.updated_at.isoformat()
+        with (
+            patch("apps.ingress.route_lifecycle._locked_source") as locked,
+            patch("apps.ingress.route_lifecycle._snapshot") as snapshot,
+        ):
+            self.assertEqual(self.api.get(path).status_code, 404)
+            self.assertEqual(self.api.post(path, {
+                "source": str(source.pk), "endpoint": str(endpoint.pk),
+                "event_pattern": "order.*", "conditions": {},
+            }, format="json").status_code, 404)
+            self.assertEqual(self.api.patch(detail, {
+                "expected_revision": revision, "event_pattern": "order.*",
+                "conditions": {}, "is_active": True,
+            }, format="json").status_code, 404)
+            self.assertEqual(self.api.delete(
+                detail, {"expected_revision": revision}, format="json",
+            ).status_code, 404)
+            locked.assert_not_called()
+            snapshot.assert_not_called()
+        self.assertEqual(EventRoute.objects.get(pk=route.pk).event_pattern, "*")
