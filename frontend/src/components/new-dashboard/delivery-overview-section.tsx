@@ -386,7 +386,7 @@ export function DeliveryOverviewSection({
               Configured Destination Endpoints
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Real-time delivery health, auto-replay mode, and HMAC signing
+              Real-time delivery health, auto-replay mode, and webhook signing
               credentials
             </p>
           </div>

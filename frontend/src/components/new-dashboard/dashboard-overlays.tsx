@@ -256,6 +256,21 @@ export function DashboardOverlays({
                 />
               </div>
 
+              {live && canDestination("standardWebhooks") && (
+                <label className="block text-zinc-400 space-y-1">
+                  Signing Protocol
+                  <select
+                    name="signing_protocol"
+                    defaultValue="hookstride_hmac"
+                    className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100"
+                  >
+                    <option value="hookstride_hmac">Hookstride HMAC (default)</option>
+                    <option value="standard_webhooks">Standard Webhooks (whsec_)</option>
+                  </select>
+                  <span className="block text-[11px] text-zinc-500">To change the signing protocol later, register a new destination.</span>
+                </label>
+              )}
+
               {/* Optional Auto-Replay Policy Opt-In */}
               <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2.5">
                 <div className="flex items-center justify-between">

@@ -180,10 +180,13 @@ export function useDestinationActions({
     }
     if (live) {
       if (!canDestination("create")) return;
+      const standard = new FormData(e.currentTarget).get("signing_protocol") === "standard_webhooks";
+      if (standard && !canDestination("standardWebhooks")) return;
       try {
         const result = await mutateDestination("create", {
           name: newDestName.trim(),
           url: newDestUrl.trim(),
+          ...(standard ? { signing_protocol: "standard_webhooks" } : {}),
         });
         if (
           typeof result?.signing_secret === "string" &&

@@ -14,7 +14,7 @@ const failure = (status: number) => reply({ detail: status === 401 ? "Session ex
 async function read(token: string, path: string) {
   try {
     const response = await djangoFetch(path, { signal: AbortSignal.timeout(5000) }, token);
-    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1" };
+    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1" };
   } catch { return { status: 503, data: null }; }
 }
 function productionProjects(value: unknown): Row[] | null {
@@ -155,7 +155,7 @@ export async function GET(request: NextRequest) {
     ]);
     return reply({ results: payload.results.map(destinationMetadata), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
-      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate} });
+      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, standardWebhooks: !!create && result.standardWebhooks === true} });
   }
   const path = section === "billing" ? "usage/" : "events/?page_size=25";
   const result = await read(token, root + path);
@@ -289,10 +289,12 @@ async function keyMutation(token: string, body: Row) {
 
 function validDestination(value: unknown): value is Row & {id: string; name: string; url: string; is_active: boolean} {
   return record(value) && typeof value.id === "string" && uuid.test(value.id) &&
-    typeof value.name === "string" && typeof value.url === "string" && typeof value.is_active === "boolean";
+    typeof value.name === "string" && typeof value.url === "string" && typeof value.is_active === "boolean" &&
+    (value.signing_protocol === undefined || value.signing_protocol === "hookstride_hmac" || value.signing_protocol === "standard_webhooks");
 }
 function destinationMetadata(value: Row) {
   return { id: value.id, name: value.name, url: value.url, is_active: value.is_active,
+    signing_protocol: value.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
     auto_replay_available: value.auto_replay_available, auto_replay_enabled: value.auto_replay_enabled,
     created_at: value.created_at, updated_at: value.updated_at };
 }
@@ -309,7 +311,7 @@ async function destinationMutation(token: string, body: Row) {
   if (typeof projectId !== "string" || !uuid.test(projectId) ||
       !["create", "edit", "status", "auto_replay", "delete", "rotate"].includes(String(action))) return failure(400);
   const common = ["destination_action", "project_id"];
-  const allowed = action === "create" ? [...common, "name", "url"] :
+  const allowed = action === "create" ? [...common, "name", "url", "signing_protocol"] :
     [...common, "destination_id", ...(action === "edit" ? ["name", "url"] :
       action === "status" ? ["is_active"] : action === "auto_replay" ? ["auto_replay_enabled"] :
       action === "delete" ? ["confirmation_name"] : [])];
@@ -319,6 +321,8 @@ async function destinationMutation(token: string, body: Row) {
   if ((action === "create" || action === "edit") &&
       (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120 || !destinationUrl(body.url)))
     return reply({detail:"A name and valid HTTPS receiver URL are required."}, 400);
+  if (action === "create" && body.signing_protocol !== undefined &&
+      (body.signing_protocol !== "hookstride_hmac" && body.signing_protocol !== "standard_webhooks")) return failure(400);
   if (action === "status" && typeof body.is_active !== "boolean") return failure(400);
   if (action === "auto_replay" && typeof body.auto_replay_enabled !== "boolean") return failure(400);
   if (action === "delete" && typeof body.confirmation_name !== "string") return failure(400);
@@ -333,17 +337,24 @@ async function destinationMutation(token: string, body: Row) {
   if (!["owner", "admin", "developer"].includes(String(project.role))) return failure(403);
   const root = "/control/v2/projects/" + projectId + "/destinations/";
   const detail = root + id + "/";
+  let standard = body.signing_protocol === "standard_webhooks";
+  if (action === "create" && standard) {
+    const available = await read(token, root);
+    if (available.status !== 200) return failure(available.status);
+    if (available.standardWebhooks !== true) return reply({detail:"Standard Webhooks is unavailable for this project."}, 409);
+  }
   if (action !== "create") {
     const existing = await read(token, detail);
     if (existing.status !== 200) return failure(existing.status);
     if (!validDestination(existing.data) || existing.data.id !== id) return failure(502);
+    standard = existing.data.signing_protocol === "standard_webhooks";
     if (action === "delete" && body.confirmation_name !== existing.data.name) return failure(400);
     if (action === "auto_replay" && existing.data.auto_replay_available !== true) return reply({detail:"Automatic replay is unavailable for this destination."}, 409);
   }
   const path = action === "create" ? root : action === "rotate" ? detail + "rotate-secret/" : detail;
   const method = action === "create" || action === "rotate" ? "POST" : action === "delete" ? "DELETE" : "PATCH";
   if (!await supportsMethod(token, path, method)) return failure(405);
-  const payload = action === "create" || action === "edit" ? {name: (body.name as string).trim(), url: body.url} :
+  const payload = action === "create" || action === "edit" ? {name: (body.name as string).trim(), url: body.url, ...(action === "create" && standard ? {signing_protocol:"standard_webhooks"} : {})} :
     action === "status" ? {is_active: body.is_active} : action === "auto_replay" ? {auto_replay_enabled: body.auto_replay_enabled} : {};
   try {
     const response = await djangoFetch(path, {method, signal: AbortSignal.timeout(15000),
@@ -356,11 +367,13 @@ async function destinationMutation(token: string, body: Row) {
     const data: unknown = await response.json();
     if (action === "create") {
       if (!record(data) || !validDestination(data.destination) ||
-          typeof data.signing_secret !== "string" || !data.signing_secret) return failure(502);
+          typeof data.signing_secret !== "string" || !data.signing_secret ||
+          (standard && (data.destination.signing_protocol !== "standard_webhooks" || !data.signing_secret.startsWith("whsec_"))) ||
+          (!standard && data.destination.signing_protocol === "standard_webhooks")) return failure(502);
       return reply({destination: destinationMetadata(data.destination), signing_secret: data.signing_secret}, 201);
     }
     if (action === "rotate") {
-      if (!record(data) || data.endpoint !== id || typeof data.signing_secret !== "string" || !data.signing_secret) return failure(502);
+      if (!record(data) || data.endpoint !== id || typeof data.signing_secret !== "string" || !data.signing_secret || (standard && !data.signing_secret.startsWith("whsec_"))) return failure(502);
       return reply({id, signing_secret: data.signing_secret});
     }
     if (!validDestination(data) || data.id !== id) return failure(502);
@@ -465,7 +478,7 @@ async function ingressMutation(token:string, body:Row) {
     if(body.provider==="custom" && body.signing_secret!==undefined)return failure(400);
     if(body.provider!=="custom" && body.provider!=="stripe" && !shortString(body.signing_secret,255))return failure(400);
     if(body.signing_secret!==undefined && !shortString(body.signing_secret,255))return failure(400);
-    if(body.provider==="stripe" && body.signing_secret!==undefined && !String(body.signing_secret).startsWith("whsec_"))return failure(400);
+    if(["stripe","standard_webhooks"].includes(String(body.provider)) && body.signing_secret!==undefined && !String(body.signing_secret).startsWith("whsec_"))return failure(400);
     if(body.default_destination!==undefined && (typeof body.default_destination!=="string"||!uuid.test(body.default_destination)))return failure(400);
     if((body.provider==="shopify" || managedCreate || customCreate) && !body.default_destination)return failure(400);
   } else {
@@ -494,7 +507,7 @@ async function ingressMutation(token:string, body:Row) {
   if(managedCreate && !advertisedManagedProviders(result.data).includes(String(body.provider)))return failure(409);
   if(customCreate && (result.data.go_custom_enabled !== true || result.data.ingest_path !== managedIngestPath))return failure(409);
   if(action==="create_source"&&body.provider==="shopify"&&!secureOrigin(result.data.shopify_ingest_origin))return failure(409);
-  if(action==="provider_secret"&&(!source||source.provider==="custom"||(source.provider==="stripe"&&!String(body.signing_secret).startsWith("whsec_"))))return failure(400);
+  if(action==="provider_secret"&&(!source||source.provider==="custom"||(["stripe","standard_webhooks"].includes(String(source.provider))&&!String(body.signing_secret).startsWith("whsec_"))))return failure(400);
   if((action==="create_route"||action==="create_condition_route")&&
     (!source||source.routing!=="rules"||source.is_active!==true||
       (source.provider==="shopify"&&!["*","shopify.event"].includes(String(body.event_pattern)))||

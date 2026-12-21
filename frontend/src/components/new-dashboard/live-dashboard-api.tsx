@@ -641,6 +641,7 @@ export function useLiveResources(enabled, projectId) {
         queueDepth: "—",
         oldestPending: "—",
         secret: "",
+        signingProtocol: ep.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
         events24h: "—",
         lastDelivery: "—",
         subscribedTypes: [],

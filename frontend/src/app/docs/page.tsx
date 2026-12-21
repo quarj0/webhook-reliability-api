@@ -1108,7 +1108,8 @@ export default async function DocsPage() {
                 <span className="kicker">AUTHENTICITY</span>
                 <h3>Verify every payload</h3>
                 <p>
-                  Outbound requests include <code>X-Webhook-Id</code>,{" "}
+                  With the default Hookstride signing protocol, outbound requests
+                  include <code>X-Webhook-Id</code>,{" "}
                   <code>X-Webhook-Event</code>, <code>X-Webhook-Timestamp</code>{" "}
                   and <code>X-Webhook-Signature</code>.
                 </p>
@@ -1119,6 +1120,23 @@ export default async function DocsPage() {
                   Use the exact raw request body and compare signatures in
                   constant time. Check timestamp tolerance and deduplicate by
                   webhook ID.
+                </p>
+                <h4>Standard Webhooks</h4>
+                <p>
+                  When your project offers Standard Webhooks, select it when
+                  registering an HTTP destination. Existing destinations keep
+                  their current signing protocol. Save the one-time <code>whsec_</code>
+                  {" "}secret and verify <code>Webhook-Id</code>,{" "}
+                  <code>Webhook-Timestamp</code>, and <code>Webhook-Signature</code>
+                  {" "}using a Standard Webhooks SDK and the exact raw body.
+                  The signed message ID stays stable during delivery retries;
+                  the timestamp is refreshed each attempt.
+                </p>
+                <p>
+                  For an inbound sender using Standard Webhooks, choose the
+                  advertised Standard Webhooks source, enter its signing secret,
+                  and select a destination. The signed message ID is used for
+                  deduplication.
                 </p>
               </div>
               <div className="info-card">

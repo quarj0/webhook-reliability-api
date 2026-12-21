@@ -204,7 +204,7 @@ export function DestinationsSection({
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-between gap-2">
                               <div className="min-w-0">
                                 <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                                  HMAC Signing Secret
+                                  {ep.signingProtocol === "standard_webhooks" ? "Standard Webhooks Signing Secret" : "HMAC Signing Secret"}
                                 </span>
                                 <span
                                   data-testid={
