@@ -134,7 +134,8 @@ def changed_paths(client, before, proposed):
 def classify(paths):
     # Public frontend assets deploy independently. Do not recycle the API for
     # that tree alone; unknown paths do not silently become API-safe.
-    relevant = {path for path in paths if not path.startswith("frontend/")} - HOST_CONTROL - NON_RUNTIME
+    relevant = {path for path in paths if not path.startswith("frontend/")}
+    relevant -= HOST_CONTROL | NON_RUNTIME
     if not relevant:
         frontend_only = bool(paths) and all(path.startswith("frontend/") for path in paths)
         return "frontend-only" if frontend_only else "no-api-change"

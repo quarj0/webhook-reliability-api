@@ -16,7 +16,11 @@ import time
 from discover_production_candidate import discover_runtime_release, main_revision
 from production_deploy_host import ProductionHost, discover_release
 from production_deploy_orchestration import (
-    HOST_CONTROL, NON_RUNTIME, _revision_tree, changed_paths, run_once,
+    HOST_CONTROL,
+    NON_RUNTIME,
+    _revision_tree,
+    changed_paths,
+    run_once,
 )
 from production_deploy_private import (
     MANAGED_LABEL,
