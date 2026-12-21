@@ -117,7 +117,7 @@ export function PlanUpgradeNotice({ feature, included, className = "", onBeforeB
         <div className="flex min-w-0 flex-[1_1_180px] items-start gap-2">
           <span aria-hidden="true" className="mt-0.5 shrink-0 text-indigo-300"><LockKeyhole className="h-3.5 w-3.5"/></span>
           <div className="min-w-0 space-y-0.5">
-            <p id={labelId} className="text-xs font-medium leading-4 text-zinc-200">{title} <span className="font-normal text-indigo-300">· Requires {tier}</span></p>
+            <p id={labelId} className="text-xs font-medium leading-4 text-zinc-200"><span>{title}</span> <span className="font-normal text-indigo-300">· Requires {tier}</span></p>
             <p id={detailId} className="text-[11px] leading-4 text-zinc-400">{description}</p>
             {runtimeNote && <p className="text-xs leading-relaxed text-zinc-400">{runtimeNote}</p>}
             {context.live && context.role && !["owner", "admin"].includes(context.role) && <p className="text-xs text-zinc-400">Ask a workspace owner about changing plans.</p>}
