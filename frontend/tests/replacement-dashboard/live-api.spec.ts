@@ -1183,7 +1183,7 @@ test('signed-in Test mode restores only a verified Testing selection and ignores
   await expect(page.getByRole('button',{name:'New Project',exact:true})).toHaveCount(0);
   await expect(page.getByText('Fake Preview Data',{exact:true})).toHaveCount(0);
   await page.locator('nav').getByRole('button',{name:/^Destinations/}).click();
-  await expect(page.getByText('This feature is unavailable in Testing.')).toBeVisible();
+  await expect(page.getByText('Testing is unavailable for this workspace.')).toBeVisible();
   await expect(page.getByText('Primary Order Fulfillment',{exact:true})).toHaveCount(0);
   expect(reads).toEqual([]);
 });
