@@ -1,3 +1,4 @@
+import { allowedEventScopes, issuedKeyMatches, requestedEventScopes, scopeCatalogMetadata } from "@/lib/scoped-event-keys";
 import { sourceMetric } from "@/lib/source-inventory-metrics";
 import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source-setup";
 import { NextRequest, NextResponse } from "next/server";
@@ -158,7 +159,7 @@ export async function GET(request: NextRequest) {
       canManage && keys.keyEdit === true && !!activeKey && supportsMethod(token, root + "api-keys/" + activeKey.id + "/", "PATCH"),
       canManage && !!anyKey && supportsMethod(token, root + "api-keys/" + anyKey.id + "/delete/", "POST"),
     ]);
-    return reply({ keys: list, catalog: catalog.status === 200 ? catalog.data : null, canManage, create, edit: !!edit, remove: !!remove });
+    return reply({ keys: list, catalog: catalog.status === 200 ? scopeCatalogMetadata(catalog.data) : null, canManage, create, edit: !!edit, remove: !!remove });
   }
   if (section === "sources" || section === "routing") {
     return ingressInventory(token, root, projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role))), page ?? "1");
@@ -269,7 +270,7 @@ async function keyMutation(token: string, body: Row) {
   const projectId = body.project_id;
   if (typeof projectId !== "string" || !uuid.test(projectId) ||
       !["create", "rotate", "revoke", "edit", "delete"].includes(String(action))) return failure(400);
-  const allowed = action === "create" ? ["key_action", "project_id", "name", "expires_days"] :
+  const allowed = action === "create" ? ["key_action", "project_id", "name", "expires_days", "scopes"] :
     ["key_action", "project_id", "key_id", ...(action === "edit" ? ["name", "expires_days"] : action === "delete" ? ["confirmation_name"] : [])];
   if (Object.keys(body).some(k => !allowed.includes(k))) return failure(400);
   const keyId = body.key_id;
@@ -292,6 +293,11 @@ async function keyMutation(token: string, body: Row) {
   if (!project) return failure(404);
   if (!["owner", "admin", "developer"].includes(String(project.role))) return failure(403);
   const root = "/control/v2/projects/" + projectId + "/api-keys/";
+  let expectedScopes: string[] | null = null;
+  if (action === "create" && "scopes" in body) {
+    expectedScopes = requestedEventScopes(body.scopes);
+    if (!expectedScopes) return failure(400);
+  }
   if (action !== "create") {
     const keys = await read(token, root);
     if (keys.status !== 200) return failure(keys.status);
@@ -300,7 +306,16 @@ async function keyMutation(token: string, body: Row) {
     if (!record(key)) return failure(404);
     if (action === "edit" && (keys.keyEdit !== true || key.is_active !== true || key.revoked_at || (typeof key.expires_at === "string" && Date.parse(key.expires_at) <= Date.now()))) return failure(409);
     if (action === "delete" && key.name !== body.confirmation_name) return failure(400);
-    if (action === "rotate" && key.scopes !== null) return reply({detail:"Only explicitly standard project keys can be rotated by this integration."}, 409);
+    if (action === "rotate" && key.scopes !== null) {
+      expectedScopes = requestedEventScopes(key.scopes);
+      if (!expectedScopes) return reply({detail:"These key scopes cannot be rotated."}, 409);
+    }
+  }
+  if (expectedScopes) {
+    const catalog = await read(token, root + "scopes/");
+    if (catalog.status !== 200) return failure(catalog.status);
+    if (!allowedEventScopes(expectedScopes, catalog.data))
+      return reply({detail:"The selected event permissions are not available for this project."}, 409);
   }
   const path = action === "create" ? root : root + keyId + (action === "rotate" ? "/rotate/" : action === "delete" ? "/delete/" : "/");
   const method = action === "revoke" ? "DELETE" : action === "edit" ? "PATCH" : "POST";
@@ -308,7 +323,8 @@ async function keyMutation(token: string, body: Row) {
   try {
     const response = await djangoFetch(path, {
       method, signal: AbortSignal.timeout(10000),
-      ...(action === "create" ? {body: JSON.stringify({name: (body.name as string).trim(), expires_days: body.expires_days})} :
+      ...(action === "create" ? {body: JSON.stringify({name: (body.name as string).trim(), expires_days: body.expires_days,
+        ...(expectedScopes ? {scopes: expectedScopes} : {})})} :
         action === "edit" ? {body: JSON.stringify({...(typeof body.name === "string" ? {name:body.name.trim()} : {}), ...(body.expires_days !== undefined ? {expires_days:body.expires_days} : {})})} :
         action === "rotate" || action === "delete" ? {body: "{}"} : {}),
     }, token);
@@ -322,7 +338,8 @@ async function keyMutation(token: string, body: Row) {
     const issued: unknown = await response.json();
     if (!record(issued) || typeof issued.key !== "string" || !issued.key ||
         !record(issued.api_key) || typeof issued.api_key.id !== "string" ||
-        !uuid.test(issued.api_key.id)) return failure(502);
+        !uuid.test(issued.api_key.id) || !issuedKeyMatches(expectedScopes, issued.api_key.scopes, issued.key))
+      return failure(502);
     // One-time response only; never forward arbitrary upstream fields.
     return reply({ key: issued.key, id: issued.api_key.id }, 201);
   } catch { return failure(503); }

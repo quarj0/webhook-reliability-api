@@ -895,6 +895,47 @@ test('authenticator routes reject anonymous access and cross-origin rotation', a
   expect(write.headers()['cache-control']).toContain('no-store');
 });
 
+test('live scoped event keys advertise only available permissions and send the exact selection', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const keyId='77777777-7777-7777-7777-777777777777';
+  const secret='whrks_'+'a'.repeat(16)+'_'+'b'.repeat(43);
+  const writes: unknown[]=[];
+  let keys: Record<string,unknown>[]=[];
+  await page.route('**/api/dashboard/live**',async route=>{
+    const req=route.request(), url=new URL(req.url());
+    if(req.method()==='POST'){
+      const body=req.postDataJSON(); writes.push(body);
+      keys=[{id:keyId,name:body.name,masked_key:'whrks_…1234',scopes:body.scopes,is_active:true,expires_at:'2099-01-01T00:00:00Z',revoked_at:null}];
+      return route.fulfill({status:201,json:{id:keyId,key:secret}});
+    }
+    if(url.searchParams.get('section')==='security') return route.fulfill({json:{
+      keys,canManage:true,create:true,catalog:{version:1,scoped_issuance_available:true,scopes:[
+        {id:'events:write',description:'Send events',available:true},
+        {id:'events:read',description:'Read events',available:true},
+        {id:'events:replay',description:'Replay',available:true}, // unsupported, must remain disabled
+      ]},
+    }});
+    if(url.searchParams.has('section')) return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/API Keys/}).click();
+  await page.getByRole('button',{name:'Create API Key',exact:true}).click();
+  await page.getByLabel('Key Name').fill('Event-only');
+  await expect(page.getByRole('button',{name:'Generate Secret Key'})).toBeDisabled();
+  await page.getByRole('button',{name:/Permissions \(Scopes\) Select permissions/}).click();
+  await expect(page.getByRole('checkbox',{name:/events:replay/})).toBeDisabled();
+  await page.getByRole('checkbox',{name:/events:write/}).check();
+  await page.getByRole('checkbox',{name:/events:read/}).check();
+  await expect(page.getByRole('checkbox',{name:/Full project access/})).not.toBeChecked();
+  await page.getByRole('button',{name:'Done',exact:true}).click();
+  await page.getByRole('button',{name:'Generate Secret Key'}).click();
+  await expect(page.getByTestId('one-time-api-key')).toHaveText(secret);
+  expect(writes).toEqual([{key_action:'create',project_id:projectId,name:'Event-only',expires_days:90,scopes:['events:read','events:write']}]);
+  await expect(page.getByRole('button',{name:'Rotate',exact:true})).toBeEnabled();
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(secret);
+});
+
 test('delivery throughput uses all four exact ranges with real stacked outcomes', async ({page,context})=>{
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   const windows = {'1h':[600,6],'24h':[14400,6],'7d':[86400,7],'30d':[432000,6]} as const;

@@ -22,10 +22,10 @@ const AVAILABLE_SCOPES = [
 const FULL_ACCESS_TITLE = 'Full project access';
 const FULL_ACCESS_DESCRIPTION = 'Standard access within this project, subject to endpoint permissions and plan limits. No account or workspace administration.';
 type Scope = string;
-type ScopeOption = { id: Scope; desc: string; title?: string; group?: string };
+type ScopeOption = { id: Scope; desc: string; title?: string; group?: string; available?: boolean };
 const scopeTitle = (id: Scope, options: readonly ScopeOption[] = AVAILABLE_SCOPES) => options.find(scope => scope.id === id)?.title || AVAILABLE_SCOPES.find(scope => scope.id === id)?.title || id;
 const scopeGroup = (scope: ScopeOption) => scope.group || AVAILABLE_SCOPES.find(option => option.id === scope.id)?.group || '';
-type LiveKeyOptions = { scopeOptions?: ScopeOption[]; canManage: boolean; canCreate: boolean; canEdit?: boolean; canDelete?: boolean; mutate: (action: 'create' | 'rotate' | 'revoke' | 'edit' | 'delete', payload: { name?: string; expires_days?: number; key_id?: string; confirmation_name?: string }) => Promise<{ id: string; key: string } | null> };
+type LiveKeyOptions = { scopeOptions?: ScopeOption[]; canManage: boolean; canCreate: boolean; canEdit?: boolean; canDelete?: boolean; mutate: (action: 'create' | 'rotate' | 'revoke' | 'edit' | 'delete', payload: { name?: string; expires_days?: number; key_id?: string; confirmation_name?: string; scopes?: Scope[] }) => Promise<{ id: string; key: string } | null> };
 type ApiKeyRecord = { id: string; name: string; prefix: string; last4: string; scopes: Scope[]; createdAt: string; expiresAt: string | null; status: 'active' | 'revoked'; rotatedAt?: string; maskedKey?: string; standard?: boolean; expiryKnown?: boolean };
 type Secret = { id: string; label: string; fullKey: string; action: 'created' | 'rotated' };
 type Expiry = '30d' | '90d' | '365d' | 'never' | 'custom';
@@ -74,7 +74,7 @@ function ScopePicker({ selected, onChange, fullAccess, onFullAccess, readOnly = 
     {open && <div id="scope-picker-options" className="rounded-lg border border-zinc-700 bg-[#111113] shadow-xl overflow-hidden">
       <div className="flex items-center gap-2 p-2 border-b border-zinc-800"><Search className="w-4 h-4 shrink-0 text-zinc-500"/><input ref={search} aria-label="Search permissions" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} placeholder="Search permissions…" className="w-full min-w-0 bg-transparent px-1 py-1 text-xs text-zinc-100 outline-none" /></div>
       {showFull && <label className="flex items-start gap-3 border-b border-zinc-800 px-3 py-2.5"><input type="checkbox" disabled={readOnly} checked={fullAccess} className="mt-0.5 accent-indigo-600" onChange={event => { onFullAccess(event.target.checked); if (event.target.checked) onChange([]); }}/><span className="min-w-0 text-xs"><span className="block font-medium text-zinc-100">{FULL_ACCESS_TITLE}</span><span className="text-zinc-400">{FULL_ACCESS_DESCRIPTION}</span></span></label>}
-      <div role="group" aria-label="Available permissions" className="max-h-48 overflow-y-auto p-1">{readOnly && <p className="px-2.5 py-1 text-xs text-zinc-500">Individual permissions — not available for live issuance</p>}{filtered.map(scope => <label key={scope.id} className={'flex cursor-pointer items-start gap-3 rounded-md px-2.5 py-2 hover:bg-zinc-800/60 ' + (selected.includes(scope.id) ? 'bg-indigo-500/10' : '')}><input type="checkbox" disabled={readOnly} className="mt-0.5 accent-indigo-600" checked={selected.includes(scope.id)} onChange={() => { onFullAccess(false); onChange(prev => prev.includes(scope.id) ? prev.filter(id => id !== scope.id) : [...prev, scope.id]); }}/><span className="min-w-0 text-xs"><span className="block font-medium text-zinc-100">{scopeTitle(scope.id, options)}</span><span className="block font-mono text-[10px] text-zinc-500">{scope.id}{scopeGroup(scope) ? ` · ${scopeGroup(scope)}` : ''}{readOnly ? ' · Unavailable' : ''}</span><span className="text-zinc-400">{scope.desc}</span></span></label>)}{filtered.length === 0 && <p className="p-3 text-xs text-zinc-500">No permissions found.</p>}</div>
+      <div role="group" aria-label="Available permissions" className="max-h-48 overflow-y-auto p-1">{readOnly && <p className="px-2.5 py-1 text-xs text-zinc-500">Individual permissions — not available for live issuance</p>}{filtered.map(scope => <label key={scope.id} className={'flex cursor-pointer items-start gap-3 rounded-md px-2.5 py-2 hover:bg-zinc-800/60 ' + (selected.includes(scope.id) ? 'bg-indigo-500/10' : '')}><input type="checkbox" disabled={readOnly || scope.available === false} className="mt-0.5 accent-indigo-600" checked={selected.includes(scope.id)} onChange={() => { onFullAccess(false); onChange(prev => prev.includes(scope.id) ? prev.filter(id => id !== scope.id) : [...prev, scope.id]); }}/><span className="min-w-0 text-xs"><span className="block font-medium text-zinc-100">{scopeTitle(scope.id, options)}</span><span className="block font-mono text-[10px] text-zinc-500">{scope.id}{scopeGroup(scope) ? ` · ${scopeGroup(scope)}` : ''}{readOnly || scope.available === false ? ' · Unavailable' : ''}</span><span className="text-zinc-400">{scope.desc}</span></span></label>)}{filtered.length === 0 && <p className="p-3 text-xs text-zinc-500">No permissions found.</p>}</div>
       <div className="flex items-center justify-between border-t border-zinc-800 p-2"><button type="button" className="text-xs text-zinc-400 hover:text-zinc-100" disabled={readOnly} onClick={() => { onFullAccess(false); onChange([]); }}>Clear selection</button><button type="button" className="text-xs text-indigo-300 hover:text-indigo-100" onClick={() => {setOpen(false);trigger.current?.focus();}}>Done</button></div>
     </div>}
   </div>;
@@ -97,9 +97,15 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState<{ action: 'rotate' | 'revoke'; key: ApiKeyRecord } | null>(null);
   const dismiss = () => { setRevealedSecret(null); setCopied(false); setError(''); };
+  const availableScopes = live?.scopeOptions?.filter(scope => scope.available === true).map(scope => scope.id) ?? [];
+  const canSelectScopes = !!live && availableScopes.length > 0;
+  const allowedSelection = selectedScopes.length > 0 && selectedScopes.every(scope => availableScopes.includes(scope));
+  const canRotate = (key: ApiKeyRecord) => !live || key.standard === true ||
+    (key.standard === false && key.scopes.length > 0 &&
+      key.scopes.every(scope => availableScopes.includes(scope)));
   async function create(e: FormEvent) {
     e.preventDefault();
-    if (!projectId || !keyName.trim() || busy || (live ? !live.canCreate : !fullAccess && !selectedScopes.length)) return;
+    if (!projectId || !keyName.trim() || busy || (live ? !live.canCreate || (!fullAccess && !allowedSelection) : !fullAccess && !selectedScopes.length)) return;
     let expiresAt: string | null = null;
     if (expiryOption === 'custom') {
       if (!customExpiry || customExpiry <= dateNow()) { setError('Choose a future expiration date.'); return; }
@@ -110,12 +116,14 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
       expiresAt = d.toISOString().slice(0, 10);
     }
     if (live) {
-      if (selectedScopes.length) { setError('Restricted permissions are not supported for live key issuance.'); return; }
+      if ((!fullAccess && !allowedSelection) || (fullAccess && selectedScopes.length)) {
+        setError('Choose available event permissions or explicitly choose full access.'); return;
+      }
       const days = expiryOption === 'custom' ? Math.ceil((Date.parse(customExpiry) - Date.parse(dateNow())) / 86400000) : Number.parseInt(expiryOption);
       if (!Number.isInteger(days) || days < 1 || days > 3650) { setError('Choose an expiration between 1 and 3650 days.'); return; }
       setBusy(true); setError('');
       try {
-        const result = await live.mutate('create', {name:keyName.trim(), expires_days:days});
+        const result = await live.mutate('create', {name:keyName.trim(), expires_days:days, ...(fullAccess ? {} : {scopes: [...selectedScopes].sort()})});
         if (!result) throw new Error('No issued credential was returned.');
         setRevealedSecret({id:result.id,label:keyName.trim(),fullKey:result.key,action:'created'});
         setCopied(false); setIsCreateOpen(false); setKeyName('');
@@ -134,7 +142,7 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
     const { key, action } = confirmation;
     if (key.status !== 'active') return;
     if (live) {
-      if (!live.canManage || (action === 'rotate' && key.standard !== true)) return;
+      if (!live.canManage || (action === 'rotate' && !canRotate(key))) return;
       setBusy(true); setError('');
       try {
         const result = await live.mutate(action, {key_id:key.id});
@@ -165,7 +173,7 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-4">
       <div><h2 className="text-sm font-semibold text-zinc-100">Scoped Project API Keys</h2><p className="mt-1 text-xs text-zinc-400">Manage project keys for {environment}. Secrets are displayed once.{!live && ' Preview credentials do not authenticate live requests.'}</p></div>
-      <button type="button" className={primary} disabled={busy || (live ? !live.canCreate : false)} onClick={() => { dismiss(); setKeyName(''); setSelectedScopes(DEFAULT_SCOPES); setFullAccess(false); setExpiryOption('90d'); setCustomExpiry(''); setIsCreateOpen(true); }}><Plus className="w-4 h-4" /> Create API Key</button>
+      <button type="button" className={primary} disabled={busy || (live ? !live.canCreate : false)} onClick={() => { dismiss(); setKeyName(''); setSelectedScopes(DEFAULT_SCOPES); setFullAccess(!!live && !canSelectScopes); setExpiryOption('90d'); setCustomExpiry(''); setIsCreateOpen(true); }}><Plus className="w-4 h-4" /> Create API Key</button>
     </div>
     {revealedSecret && <div role="status" className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/35 flex items-start gap-3">
       <ShieldAlert className="w-5 h-5 text-amber-300 shrink-0" />
@@ -177,18 +185,20 @@ export function ApiKeysSection({ environment, projectId, apiKeys, setApiKeys, li
       <tbody className="divide-y divide-zinc-800/70 text-xs">{apiKeys.map(k => {
         const expired = k.expiresAt !== null && (live ? Date.parse(k.expiresAt) <= now : k.expiresAt < dateNow());
         const status = k.status === 'revoked' ? 'Revoked' : expired ? 'Expired' : 'Active';
-        return <tr key={k.id}><td className="px-4 py-3"><div className="flex items-center gap-2 font-medium text-zinc-100"><Key className="w-3.5 h-3.5 text-zinc-500"/>{k.name}</div><div className="font-mono text-zinc-500 text-[11px] mt-1">{live ? k.maskedKey : <>{k.prefix}••••{k.last4}</>}</div></td><td className="px-4 py-3"><div className="flex flex-wrap gap-1.5">{k.standard === true && <span>{FULL_ACCESS_TITLE}</span>}{live && k.standard === undefined && <span>Not reported</span>}{k.scopes.map(scope => <span key={scope} title={scope} className="bg-indigo-500/10 text-indigo-300 px-2 py-1 rounded text-[11px]">{scopeTitle(scope, live?.scopeOptions)}</span>)}</div></td><td className="px-4 py-3 text-zinc-400 whitespace-nowrap">{live && k.expiryKnown === false ? 'Not reported' : k.expiresAt || 'No expiration'}</td><td className="px-4 py-3"><span className={status === 'Active' ? 'text-emerald-300' : 'text-rose-300'}>{status}</span></td><td className="px-4 py-3">{status === 'Active' ? <div className="flex gap-2"><button type="button" className={secondary} disabled={busy || (live ? !live.canManage || k.standard !== true : false)} onClick={() => {setError('');setConfirmation({action:'rotate',key:k});}}><RefreshCw className="w-3.5 h-3.5"/>Rotate</button><button type="button" className={secondary+' text-rose-300'} disabled={busy || (live ? !live.canManage : false)} onClick={() => {setError('');setConfirmation({action:'revoke',key:k});}}><Ban className="w-3.5 h-3.5"/>Revoke</button></div> : <span className="text-zinc-500">Deactivated</span>}</td></tr>;
+        return <tr key={k.id}><td className="px-4 py-3"><div className="flex items-center gap-2 font-medium text-zinc-100"><Key className="w-3.5 h-3.5 text-zinc-500"/>{k.name}</div><div className="font-mono text-zinc-500 text-[11px] mt-1">{live ? k.maskedKey : <>{k.prefix}••••{k.last4}</>}</div></td><td className="px-4 py-3"><div className="flex flex-wrap gap-1.5">{k.standard === true && <span>{FULL_ACCESS_TITLE}</span>}{live && k.standard === undefined && <span>Not reported</span>}{k.scopes.map(scope => <span key={scope} title={scope} className="bg-indigo-500/10 text-indigo-300 px-2 py-1 rounded text-[11px]">{scopeTitle(scope, live?.scopeOptions)}</span>)}</div></td><td className="px-4 py-3 text-zinc-400 whitespace-nowrap">{live && k.expiryKnown === false ? 'Not reported' : k.expiresAt || 'No expiration'}</td><td className="px-4 py-3"><span className={status === 'Active' ? 'text-emerald-300' : 'text-rose-300'}>{status}</span></td><td className="px-4 py-3">{status === 'Active' ? <div className="flex gap-2"><button type="button" className={secondary} disabled={busy || (live ? !live.canManage || !canRotate(k) : false)} onClick={() => {setError('');setConfirmation({action:'rotate',key:k});}}><RefreshCw className="w-3.5 h-3.5"/>Rotate</button><button type="button" className={secondary+' text-rose-300'} disabled={busy || (live ? !live.canManage : false)} onClick={() => {setError('');setConfirmation({action:'revoke',key:k});}}><Ban className="w-3.5 h-3.5"/>Revoke</button></div> : <span className="text-zinc-500">Deactivated</span>}</td></tr>;
       })}{!apiKeys.length && <tr><td colSpan={5} className="py-10 text-center text-zinc-500">No API keys in this environment yet.</td></tr>}</tbody></table>
     </div>
     {isCreateOpen && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label="Create Scoped API Key" onSubmit={create} className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-5">
       <div className="flex justify-between items-center"><h3 className="text-sm font-semibold text-zinc-100">Create Scoped API Key</h3><button type="button" aria-label="Close create key" disabled={busy} onClick={() => setIsCreateOpen(false)}><X className="w-4 h-4 text-zinc-400"/></button></div>
       <label className="block text-xs text-zinc-400 space-y-1"><span>Key Name</span><input className={input} required maxLength={100} value={keyName} onChange={e => setKeyName(e.target.value)} placeholder="e.g., Billing Service Ingestion"/></label>
-      <ScopePicker selected={selectedScopes} onChange={setSelectedScopes} fullAccess={!!live || fullAccess} onFullAccess={setFullAccess} readOnly={!!live} options={live ? live.scopeOptions ?? [] : undefined} />
-      {live && <p className="text-xs text-zinc-400">This creates a full-access project key. Restricted permissions are not available for live issuance yet.</p>}
+      <ScopePicker selected={selectedScopes} onChange={setSelectedScopes} fullAccess={fullAccess} onFullAccess={setFullAccess} readOnly={!!live && !canSelectScopes} options={live ? live.scopeOptions ?? [] : undefined} />
+      {live && <p className="text-xs text-zinc-400">{canSelectScopes
+        ? 'Only advertised event permissions are available for scoped issuance. Scoped keys become usable after the target configuration sync; revocation or rotation can take up to the short two-minute projection lease.'
+        : 'This creates a full-access project key. Restricted permissions are not available for live issuance yet.'}</p>}
       <label className="block space-y-1 text-xs text-zinc-400"><span>Expiration</span><select aria-label="Expiration" className={input} value={expiryOption} onChange={e => setExpiryOption(e.target.value as Expiry)}><option value="30d">30 days</option><option value="90d">90 days (Recommended)</option><option value="365d">1 year</option><option value="custom">Custom date</option><option value="never" disabled={!!live}>No expiration</option></select></label>
       {expiryOption==='custom' && <label className="block space-y-1 text-xs text-zinc-400"><span>Custom expiration date</span><input className={input} type="date" required min={dateNow()} value={customExpiry} onChange={e => setCustomExpiry(e.target.value)}/></label>}
       {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
-      <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={() => setIsCreateOpen(false)}>Cancel</button><button type="submit" className={primary} disabled={busy || !keyName.trim() || (live ? !live.canCreate : !fullAccess && !selectedScopes.length)}>Generate Secret Key</button></div>
+      <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={() => setIsCreateOpen(false)}>Cancel</button><button type="submit" className={primary} disabled={busy || !keyName.trim() || (live ? !live.canCreate || (!fullAccess && !allowedSelection) : !fullAccess && !selectedScopes.length)}>Generate Secret Key</button></div>
     </form></div>}
     {confirmation && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><div role="dialog" aria-modal="true" aria-label={confirmation.action==='rotate'?'Rotate API key':'Revoke API key'} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4"><h3 className="text-sm font-semibold text-zinc-100">{confirmation.action==='rotate'?'Rotate':'Revoke'} &quot;{confirmation.key.name}&quot;?</h3><p className="text-xs text-zinc-400">{live ? (confirmation.action==='rotate' ? 'Rotate this live credential. The old key may stop working immediately.' : 'Revoke this live credential. Applications using it will lose access.') : (confirmation.action==='rotate'?'Replace the old preview credential and show a new one-time secret.':'Permanently deactivate this preview key.') + ' No live services are affected.'}</p>{error && <p role="alert" className="text-xs text-rose-300">{error}</p>}<div className="flex justify-end gap-2"><button type="button" disabled={busy} className={secondary} onClick={() => setConfirmation(null)}>Cancel</button><button type="button" className={confirmation.action==='revoke'?'rounded-lg bg-rose-600 px-3 py-2 text-xs text-white':primary} disabled={busy} onClick={confirm}>{confirmation.action==='rotate'?'Confirm Rotation':'Confirm Revocation'}</button></div></div></div>}
   </div>;

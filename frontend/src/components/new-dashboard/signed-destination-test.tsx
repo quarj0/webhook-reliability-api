@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const keyFormat = /^whrk_[a-f0-9]{16}_[A-Za-z0-9_-]{43}$/;
+const keyFormat = /^whrks?_[a-f0-9]{16}_[A-Za-z0-9_-]{43}$/;
 const primary = "rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-50";
 const secondary = "rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-200 disabled:opacity-50";
 
@@ -70,7 +70,7 @@ export function SignedDestinationTest({ projectId, destinationId, destinationNam
       </div> : <>
         <p className="text-xs text-zinc-400">Send a real signed webhook.test event to this Production destination. A test uses one event from your allowance.</p>
         <label className="block space-y-1 text-xs text-zinc-400">Project delivery API key
-          <input name="delivery_key" type="password" autoComplete="off" maxLength={65} required disabled={busy}
+          <input name="delivery_key" type="password" autoComplete="off" maxLength={66} required disabled={busy}
             placeholder="whrk_…" className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100"/>
         </label>
         {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}

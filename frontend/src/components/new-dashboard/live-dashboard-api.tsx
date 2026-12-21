@@ -2,6 +2,8 @@
 // @ts-nocheck
 "use client";
 
+import { availableEventScopes } from "@/lib/scoped-event-keys";
+
 import { managedSourceSetup, MANAGED_SOURCE_OPTIONS } from "@/lib/native-source-setup";
 import { useState, useEffect, useCallback } from "react";
 import { destinationObservationDisplay } from "@/lib/destination-observability";
@@ -431,6 +433,7 @@ export function LiveKeys({ projectId, initial }) {
         status: k.is_active === true && !k.revoked_at ? "active" : "revoked",
       }))
     : [];
+  const availableScopes = availableEventScopes(snapshot?.catalog);
   const scopeOptions = (
     Array.isArray(snapshot?.catalog?.scopes) ? snapshot.catalog.scopes : []
   )
@@ -440,6 +443,7 @@ export function LiveKeys({ projectId, initial }) {
       title: typeof scope.title === "string" ? scope.title : undefined,
       group: typeof scope.group === "string" ? scope.group : undefined,
       desc: typeof scope.description === "string" ? scope.description : "",
+      available: availableScopes.includes(scope.id),
     }));
   async function mutate(action, payload) {
     const result = await liveRequest(root, {
