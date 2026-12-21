@@ -229,10 +229,9 @@ test('live standard key lifecycle uses backend responses and never stores the se
   await expect(page.getByRole('heading',{name:'Delivery Network Hardening'})).toBeVisible();
   await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
   await expect(page.getByRole('button',{name:'Turn off two-step verification'})).toHaveCount(0);
-  const hardeningControls = page.getByRole('button',{name:'—',exact:true});
-  await expect(hardeningControls).toHaveCount(2);
-  await expect(hardeningControls.nth(0)).toBeDisabled();
-  await expect(hardeningControls.nth(1)).toBeDisabled();
+  const hardeningPanel = page.getByTestId('delivery-security-posture');
+  await expect(hardeningPanel.getByRole('button')).toHaveCount(0);
+  await expect(hardeningPanel.getByText('Unavailable',{exact:true})).toHaveCount(2);
   await page.getByRole('button',{name:'Create API Key',exact:true}).click();
   await page.getByLabel('Key Name').fill('Fixture key');
   await expect(page.getByRole('dialog',{name:'Create Scoped API Key'})).toBeVisible();
@@ -1268,6 +1267,19 @@ test('mounted security panel distinguishes real worker observation from Testing 
     if(section==='security') return route.fulfill({json:{keys:[],canManage:false,create:false}});
     return route.fulfill({json:{user,memberships:[{account_id:workspaceId,account_name:'Fixture',role:'owner'}],
       projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture',name:'Fixture Project',slug:'fixture',environment:'production',role:'owner',is_active:true}],capabilities:{}}});
+  });
+  const testingProjectId='55555555-5555-5555-5555-555555555555';
+  await page.route('**/api/dashboard/testing**',route=>{
+    const url=new URL(route.request().url());
+    const updated_at=new Date().toISOString();
+    if (url.pathname.endsWith('/resources')) return route.fulfill({json:{
+      project_id:testingProjectId,account_id:workspaceId,environment:'testing',providers:['custom'],
+      key_scopes:['events:read','events:write'],can_manage:true,can_manage_keys:true,sources:[],destinations:[],routes:[],keys:[],
+    }});
+    if(url.searchParams.get('section')==='workspaces')return route.fulfill({json:{user,memberships:[
+      {account_id:workspaceId,account_name:'Fixture',role:'owner'}],projects:[],capabilities:{}}});
+    return route.fulfill({json:{projects:[{id:testingProjectId,account_id:workspaceId,name:'Testing Fixture',
+      environment:'testing',role:'owner',is_active:true,updated_at}],limit:5}});
   });
   await page.route('**/api/account/authenticator',route=>route.fulfill({json:{enabled:true}}));
   await page.goto('/dashboard?mode=production&section=security');
