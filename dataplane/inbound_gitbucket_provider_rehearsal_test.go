@@ -49,7 +49,10 @@ func TestRealGitBucketPushPrivateRehearsal(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := inboundSource{ID: tenant.endpoints[1], Project: tenant.project, Provider: "gitbucket", Secret: request.Secret,
-		Routes: []inboundRoute{{Pattern: "gitbucket.event", Destination: tenant.endpoints[0]}}}
+		Routes: []inboundRoute{{Pattern: "gitbucket.event", Destination: tenant.endpoints[0],
+			TypedConditions: &typedRouteConditionSet{Mode: "all", Rules: []typedRouteRule{
+				{Path: "ref", Op: "exists"}, {Path: "repository", Op: "exists"},
+			}}}}}
 	raw, err := json.Marshal(source)
 	if err != nil {
 		t.Fatal(err)
