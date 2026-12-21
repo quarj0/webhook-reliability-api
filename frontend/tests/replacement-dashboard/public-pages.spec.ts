@@ -40,6 +40,10 @@ test("source homepage direct navigation and docs remain reachable", async ({ pag
   await page.setViewportSize({width:1366,height:768});
   await page.goto("/",{waitUntil:"domcontentloaded"});
   await expect(page.getByRole("heading",{level:1})).toContainText("for both directions");
+  const footer=page.getByRole("navigation",{name:"Footer navigation"});
+  await expect(footer.getByRole("link",{name:"Security model",exact:true})).toHaveCount(0);
+  await expect(footer.getByRole("link",{name:"Tools",exact:true})).toHaveAttribute("href","/tools");
+  await expect(footer.getByRole("link",{name:"Privacy",exact:true})).toHaveAttribute("href","/privacy");
   const flow=page.locator("#lifecycle");
   await expect(flow.getByRole("button",{name:/Accepted/})).toBeVisible();
   await flow.getByRole("button",{name:/Retrying/}).click();
@@ -88,7 +92,7 @@ test("API reference uses canonical v2 paths and control-token configuration snip
   const event = page.locator("#endpoint-post-api-v2-events");
   await event.locator("summary").click();
   await expect(event.locator(".auth-badge")).toHaveText("Project key");
-  await page.goto("/docs", { waitUntil: "domcontentloaded" });
+  await page.goto("/docs#inbound-routing", { waitUntil: "domcontentloaded" });
   const reference = page.getByRole("link", { name: "Register a trusted reference →", exact: true });
   await expect(reference).toHaveAttribute("href", "#endpoint-post-control-v2-projects-project-id-incoming-bindings");
   await expect(page.locator("#endpoint-post-control-v2-projects-project-id-incoming-bindings")).toHaveCount(1);

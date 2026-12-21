@@ -95,9 +95,6 @@ export function PublicShell({ children }: { children: ReactNode }) {
             >
               Discord
             </a>
-            <Link href="/security" className="hover:text-zinc-200 transition-colors">
-              Security model
-            </Link>
             <a
               href="https://status.hookstride.com/"
               className="hover:text-zinc-200 transition-colors"

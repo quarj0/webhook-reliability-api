@@ -51,6 +51,9 @@ test("docs workbench is local, safe, and does not replace canonical guides", asy
     await expect(page.locator(`#${anchor}`)).toHaveCount(1);
   }
   await expect(page.locator("#legacy")).toHaveCount(0);
+  const signingFormula = page.locator('#webhook-security pre[aria-label="Legacy signing formula"]');
+  await expect(signingFormula).toHaveCSS("overflow-x", "auto");
+  expect(await signingFormula.evaluate((element) => element.getBoundingClientRect().right)).toBeLessThanOrEqual(390);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   expect(externalRequests.filter((url) => /api\.(hookstride\.com|hookstride-dev\.com)/.test(url))).toEqual([]);
 });
@@ -74,6 +77,13 @@ test("source docs navigation and reference facets preserve endpoint deep links",
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/docs", { waitUntil: "domcontentloaded" });
   await expect(page.locator(".docs-redesign")).toHaveAttribute("data-theme", "dark");
+  const primary = await page.locator("main > section[id]").evaluateAll(nodes => nodes.map(node => node.id));
+  expect(primary).toEqual(["overview", "interactive-workbench", "concepts", "cli-console", "language-sdks", "authentication", "webhook-security", "reference", "errors"]);
+  await expect(page.locator("#concepts h3").filter({ hasText: /^(Your backend|Hookstride|Receiver)$/ })).toHaveCount(3);
+  await expect(page.locator("#language-sdks details")).toHaveCount(8);
+  await expect(page.locator("#api-key-scopes tbody tr")).toHaveCount(13);
+  await expect(page.locator("details[data-doc-guide][open]")).toHaveCount(0);
+
   const hero = page.locator("#overview");
   await expect(hero.getByRole("heading", { level: 1 })).toContainText("Accounted for.");
   await expect(hero.getByRole("link", { name: "API Reference" })).toHaveAttribute("href", "/docs/reference");
@@ -95,6 +105,8 @@ test("source docs navigation and reference facets preserve endpoint deep links",
   const nav = page.getByRole("navigation", { name: "Documentation sections" });
   await nav.getByRole("link", { name: "Quickstart" }).click();
   await expect(page).toHaveURL(/#quickstart$/);
+  await expect(page.locator("#guide-quickstart-curl")).toBeVisible();
+  await expect(page.locator("#quickstart")).toContainText("An event ID in the API response means Hookstride accepted");
   await expect(open).toHaveAttribute("aria-expanded", "false");
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
 });
