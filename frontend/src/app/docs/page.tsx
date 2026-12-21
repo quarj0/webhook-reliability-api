@@ -1,5 +1,6 @@
 import { DocsCopyGlyph } from "@/components/docs-copy-glyph";
 import type { Metadata } from "next";
+import { ArrowRight, ExternalLink } from "lucide-react";
 import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 import { DocsShell } from "@/components/docs-shell";
@@ -62,79 +63,39 @@ export default async function DocsPage() {
   const baseUrl = await docsApiBaseUrl();
   return (
     <DocsShell reference>
-      <main id="main" className="hs-docs-main">
-        <section id="overview" className="hero">
-          <div className="hero-copy">
-            <div className="eyebrow">
-              <span className="eyebrow-line" /> BUILD WITHOUT THE DELIVERY
-              HEADACHE
-            </div>
-            <h1>
-              Every event.
-              <br />
-              <em>Accounted for.</em>
-            </h1>
-            <p>
-              From device alerts and task updates to notification triggers and
-              bookings: send an event with one API request. Hookstride signs
-              outgoing requests, retries eligible failures, and records delivery
-              attempts. Receivers must handle duplicates.
-            </p>
-            <div className="hero-actions">
-              <Link className="btn-primary" href="/login">
-                Create free account <span aria-hidden="true">→</span>
-              </Link>
-              <Link className="btn-outline" href="/how-it-works">
-                What is Hookstride? <span aria-hidden="true">↗</span>
-              </Link>
-            </div>
-            <div className="hero-features">
-              <span>
-                <b>✓</b> HMAC signing
-              </span>
-              <span>
-                <b>✓</b> Automatic retries
-              </span>
-              <span>
-                <b>✓</b> Event replay
-              </span>
-            </div>
+      <main id="main" className="max-w-5xl space-y-12">
+        <section id="overview" className="space-y-6 scroll-mt-24">
+          <div className="inline-flex items-center gap-2 rounded-full border border-indigo-500/25 bg-orange-500/10 px-3 py-1 font-mono text-[11px] text-orange-300">
+            Developer Documentation
           </div>
-          <div className="hero-art" aria-hidden="true">
-            <div className="art-orbit orbit-one" />
-            <div className="art-orbit orbit-two" />
-            <div className="art-card art-event">
-              <span className="art-kicker">01 / EVENT ACCEPTED</span>
-              <span className="art-event-name">task.updated</span>
-              <span className="art-mini">POST /api/v2/events/</span>
-            </div>
-            <div className="art-connector">
-              <i />
-              <i />
-              <i />
-            </div>
-            <div className="art-card art-delivered">
-              <span className="art-success">● 200 OK</span>
-              <span>Webhook delivered</span>
-              <small>Signed · Attempt 1 · 110 ms</small>
-            </div>
-            <span className="art-plus plus-one">+</span>
-            <span className="art-plus plus-two">+</span>
+          <h1 className="text-4xl font-bold tracking-tight text-zinc-50 sm:text-5xl">
+            Every event. <span className="text-orange-400">Accounted for.</span>
+          </h1>
+          <p className="max-w-2xl text-sm leading-relaxed text-zinc-400 sm:text-base">
+            Send events or verify incoming webhooks from supported sources. Hookstride persists accepted events, signs outgoing requests with HMAC-SHA256, retries eligible failures, and records every attempt. Receivers must handle duplicates.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href="/login?signup=1"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-4 py-2 text-xs font-medium text-white hover:bg-orange-400"
+            >
+              Create free account <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+            <Link
+              href="/docs/reference"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-[#111113] px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-900"
+            >
+              API Reference <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
+            </Link>
+          </div>
+          <div className="inline-flex flex-wrap items-center gap-3 rounded-xl border border-zinc-800 bg-[#111113] px-4 py-2.5">
+            <span className="font-mono text-[10px] uppercase text-zinc-500">Base URL</span>
+            <code id="base-url" className="font-mono text-xs text-emerald-300">{baseUrl}</code>
+            <button type="button" className="mini-copy docs-copy-icon" data-copy-target="base-url" aria-label="Copy base URL"><DocsCopyGlyph /></button>
           </div>
         </section>
-        <div className="main-inner">
-          <section className="intro-strip" aria-label="Service details">
-            <div>
-              <span className="strip-label">BASE URL</span>
-              <code id="base-url">{baseUrl}</code>
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="base-url"
-                aria-label="Copy base URL"
-              ><DocsCopyGlyph /></button>
-            </div>
-          </section>
+
+        <div className="docs-guide-content">
           <section className="doc-section" aria-label="Interactive examples">
             <DocsWorkbench baseUrl={baseUrl} />
           </section>
@@ -1061,8 +1022,8 @@ export default async function DocsPage() {
               <p>Availability is source-specific. API integrations must first check the selected source advertises advanced_conditions: true and confirm the returned saved conditions before submitting events. If the capability is absent or false, use the supported routing options.</p>
               <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-incoming-routes">Routing API example →</a>
             </div>
-            <div id="destination-payload-format" aria-hidden="true" />
             <div className="info-card" id="payload-transformation">
+              <span id="destination-payload-format" aria-hidden="true" />
               <h3>Choose a destination payload format</h3>
               <p>Where supported, open your project’s Destinations, select a destination, then open Delivery settings.</p>
               <ul>

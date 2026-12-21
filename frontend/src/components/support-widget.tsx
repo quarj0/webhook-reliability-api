@@ -5,11 +5,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
 import {
-  ArrowUp,
   Check,
-  HelpCircle,
   History,
-  MessageCircle,
+  MessageSquare,
+  ShieldAlert,
   Plus,
   Trash2,
   X,
@@ -37,7 +36,11 @@ type Message = {
   action?: SupportAction;
 };
 
-const NUDGE_KEY = "hookstride:support:nudge-dismissed";
+const QUICK_PROMPTS = [
+  "Diagnose 402 credit exhaustion",
+  "Verify v1 HMAC-SHA256 signature",
+  "Replay DLQ event safely",
+] as const;
 
 function parseEvent(
   raw: string,
@@ -151,7 +154,6 @@ function LiveSupportWidget() {
   const projectId = projectOnPage || linkedProject || selectedProject;
   const scope = projectId || "public";
   const [open, setOpen] = useState(false);
-  const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
   const ticketTitleRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -266,7 +268,7 @@ function LiveSupportWidget() {
       if (event.key === "Escape" && !event.defaultPrevented && !hasOneTimeCredential()) {
         const focusWasInWidget = widgetRef.current?.contains(document.activeElement);
         setOpen(false);
-        if (focusWasInWidget) supportToggleRef.current?.focus();
+        if (focusWasInWidget) requestAnimationFrame(() => supportToggleRef.current?.focus());
       }
     };
     document.addEventListener("pointerdown", dismissOutside);
@@ -345,22 +347,7 @@ function LiveSupportWidget() {
     };
   }, [scope, projectId]);
 
-  useEffect(() => {
-    if (open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY))
-      return;
-    const timer = window.setTimeout(() => {
-      if (document.visibilityState === "visible") setShowNudge(true);
-    }, 15000);
-    return () => window.clearTimeout(timer);
-  }, [open, messages.length]);
-
-  function dismissNudge() {
-    sessionStorage.setItem(NUDGE_KEY, "1");
-    setShowNudge(false);
-  }
-
   function openSupport() {
-    dismissNudge();
     setOpen(true);
   }
 
@@ -583,7 +570,11 @@ function LiveSupportWidget() {
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const message = question.trim();
+    await sendQuestion(question);
+  }
+
+  async function sendQuestion(text: string) {
+    const message = text.trim();
     if (
       busy ||
       savedProjectStatus !== "ready" ||
@@ -828,30 +819,6 @@ function LiveSupportWidget() {
 
   return (
     <div className="hs-support" data-scope={scope} ref={widgetRef}>
-      {!open && showNudge && (
-        <div
-          className="hs-support-nudge"
-          role="status"
-          aria-label="Support suggestion"
-        >
-          <button
-            type="button"
-            className="hs-support-nudge-dismiss"
-            aria-label="Dismiss support suggestion"
-            onClick={dismissNudge}
-          >
-            <X size={15} />
-          </button>
-          <p>Do you need help?</p>
-          <button
-            type="button"
-            className="hs-support-nudge-action"
-            onClick={openSupport}
-          >
-            Chat with support →
-          </button>
-        </div>
-      )}
       {open && (
         <section
           className="hs-support-panel"
@@ -862,7 +829,7 @@ function LiveSupportWidget() {
           <header className="hs-support-header">
             <div>
               <h2 className="hs-support-title" id="hs-support-title" ref={supportTitleRef} tabIndex={-1}>Hookstride Support</h2>
-              <span>Ask a question or contact our team</span>
+              <span>{humanTicket !== null || showTicket ? "Engineer escalation" : showHistory ? "Conversation history" : "AI assistant · human handoff"}</span>
             </div>
             <div className="hs-support-header-actions">
               {humanTicket === null && !showTicket && (
@@ -921,7 +888,7 @@ function LiveSupportWidget() {
                 type="button"
                 onClick={() => {
                   setOpen(false);
-                  supportToggleRef.current?.focus();
+                  requestAnimationFrame(() => supportToggleRef.current?.focus());
                 }}
                 aria-label="Close support"
               >
@@ -1106,26 +1073,22 @@ function LiveSupportWidget() {
           ) : (
             <>
               <div className="hs-support-messages" role="log" aria-label="Support conversation" aria-live="polite">
-                {messages.length === 0 && (
-                  <div className="hs-support-empty">
-                    <HelpCircle size={24} aria-hidden="true" />
-                    <h3>How can we help?</h3>
-                    <p>
-                      Ask about incoming webhooks, destinations, delivery
-                      failures, integrations or billing.
-                    </p>
-                    <p className="hs-support-private-note">
-                      For your security, do not share API keys, signing secrets or recovery codes.
-                    </p>
-                  </div>
-                )}
+                <div className="hs-support-safety">
+                  <div><ShieldAlert size={14} aria-hidden="true" />Never paste API keys, signing secrets, or OTP codes.</div>
+                  <p>Ask for diagnostics or say you want to speak with an engineer to request a support ticket.</p>
+                </div>
+                <div className="hs-support-prompt-chips">
+                  {QUICK_PROMPTS.map((prompt) => (
+                    <button key={prompt} type="button" disabled={busy || ticketBusy || savedProjectStatus !== "ready"} onClick={() => void sendQuestion(prompt)}>{prompt}</button>
+                  ))}
+                </div>
                 {messages.map((message) => (
                   <div
                     key={message.id}
                     className={"hs-support-message hs-support-" + message.role}
                   >
                     <span>
-                      {message.role === "assistant" ? "Automated support" : "You"}
+                      {message.role === "assistant" ? "Hookstride AI" : "You"}
                     </span>
                     {message.role === "assistant" ? (
                       <div className="hs-support-bubble">
@@ -1236,7 +1199,7 @@ function LiveSupportWidget() {
                     rows={2}
                     maxLength={1200}
                     disabled={savedProjectStatus !== "ready"}
-                    placeholder="Ask a question…"
+                    placeholder="Ask about delivery, or say 'talk to an engineer'..."
                     onChange={(e) => setQuestion(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1254,7 +1217,7 @@ function LiveSupportWidget() {
                     }
                     aria-label="Send question"
                   >
-                    <ArrowUp size={19} />
+                    Send
                   </button>
                 </form>
                 {supportActions}
@@ -1270,6 +1233,7 @@ function LiveSupportWidget() {
         type="button"
         className="hs-support-toggle"
         ref={supportToggleRef}
+        hidden={open}
         aria-label={open ? "Close Hookstride Support" : "Open Hookstride Support"}
         aria-haspopup="dialog"
         aria-controls={open ? "hs-support-panel" : undefined}
@@ -1280,7 +1244,7 @@ function LiveSupportWidget() {
           } else openSupport();
         }}
       >
-        {open ? <X size={19} /> : <MessageCircle size={19} />}
+        <MessageSquare size={16} aria-hidden="true" />
         <span>{open ? "Close" : "Support"}</span>
         {!open && unreadSupport > 0 && <span aria-label={unreadSupport + " tickets with new replies"} className="hs-support-unread">{unreadSupport > 99 ? "99+" : unreadSupport}</span>}
       </button>

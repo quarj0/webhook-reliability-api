@@ -1,8 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { CookieNotice } from "@/components/cookie-notice";
-import { ThemeToggle } from "@/components/theme-toggle";
-import { PublicProductNav, PublicDevelopersNav } from "@/components/public-explore-nav";
 import { StatusAnnouncement } from "@/components/status-announcement";
 
 export function PublicShell({ children }: { children: ReactNode }) {
@@ -17,8 +15,8 @@ export function PublicShell({ children }: { children: ReactNode }) {
 
       <StatusAnnouncement />
 
-      <header className="sticky top-0 z-40 min-h-16 border-b border-zinc-800/80 bg-[#09090b]/90 backdrop-blur-md">
-        <div className="mx-auto flex min-h-16 max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
+      <header className="sticky top-0 z-40 h-16 border-b border-zinc-800/80 bg-[#09090b]/90 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 px-6">
           <Link
             href="/"
             className="inline-flex shrink-0 items-center gap-2.5 text-sm font-semibold tracking-tight text-zinc-50"
@@ -35,24 +33,37 @@ export function PublicShell({ children }: { children: ReactNode }) {
             <span>Hookstride<span className="text-[#ff8b65]">.</span></span>
           </Link>
 
-          <nav className="order-3 flex w-full items-center justify-between gap-3 text-xs text-zinc-400 md:order-none md:w-auto md:gap-5" aria-label="Main navigation">
-            <PublicProductNav />
-            <PublicDevelopersNav />
-            <Link href="/pricing" className="hover:text-zinc-100 transition-colors">Pricing</Link>
-            <Link href="/support" className="hover:text-zinc-100 transition-colors">Support</Link>
+          <nav
+            className="hidden items-center gap-6 text-sm text-zinc-400 md:flex"
+            aria-label="Main navigation"
+          >
+            <Link href="/how-it-works" className="hover:text-zinc-100 transition-colors">
+              How it works
+            </Link>
+            <Link href="/integrations" className="hover:text-zinc-100 transition-colors">
+              Integrations
+            </Link>
+            <Link href="/#pricing" className="hover:text-zinc-100 transition-colors">
+              Pricing
+            </Link>
+            <Link href="/docs" className="hover:text-zinc-100 transition-colors">
+              Docs
+            </Link>
+            <Link href="/compare" className="hover:text-zinc-100 transition-colors">
+              Compare
+            </Link>
           </nav>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <ThemeToggle className="public-theme-toggle" />
+          <div className="flex shrink-0 items-center gap-3">
             <Link
               href="/login"
-              className="text-xs text-zinc-300 transition-colors hover:text-zinc-50 sm:text-sm"
+              className="hidden text-sm text-zinc-300 transition-colors hover:text-zinc-50 sm:inline-flex"
             >
               Sign in
             </Link>
             <Link
               href="/login?signup=1"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff8b65] px-2.5 py-2 text-xs sm:text-sm font-semibold text-[#172532] transition-colors hover:bg-[#ff9b79]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff8b65] px-3.5 py-2 text-sm font-semibold text-[#172532] transition-colors hover:bg-[#ff9b79]"
             >
               Get started <span aria-hidden="true">→</span>
             </Link>
@@ -64,12 +75,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
 
       <footer className="border-t border-zinc-800/80 bg-[#09090b]">
         <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-6 py-6 text-xs text-zinc-500 sm:flex-row sm:items-center">
-          <div>
           <p>Hookstride — Bidirectional webhook delivery &amp; replay.</p>
-          <div style={{backgroundColor:"#09090b",borderRadius:8,padding:4,marginTop:8,maxWidth:"100%"}}>
-            <iframe src="https://status.hookstride.com/badge?theme=dark" title="Hookstride production status" width={250} height={30} loading="lazy" referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups" style={{display:"block",border:0,colorScheme:"normal",maxWidth:"100%",flexShrink:0}} />
-          </div>
-          </div>
           <nav
             aria-label="Footer navigation"
             className="flex flex-wrap items-center gap-5"
@@ -96,18 +102,11 @@ export function PublicShell({ children }: { children: ReactNode }) {
               href="https://status.hookstride.com/"
               className="hover:text-zinc-200 transition-colors"
             >
-              Service status
+              Status
             </a>
             <Link href="/terms" className="hover:text-zinc-200 transition-colors">
               Terms
             </Link>
-            <Link href="/billing-policy" className="hover:text-zinc-200 transition-colors">Billing &amp; refunds</Link>
-            <Link href="/acceptable-use" className="hover:text-zinc-200 transition-colors">Acceptable use</Link>
-            <Link href="/cookies" className="hover:text-zinc-200 transition-colors">Cookies</Link>
-            <Link href="/data-processing" className="hover:text-zinc-200 transition-colors">Data processing</Link>
-            <Link href="/subprocessors" className="hover:text-zinc-200 transition-colors">Service providers</Link>
-            <Link href="/security-policy" className="hover:text-zinc-200 transition-colors">Security policy</Link>
-            <Link href="/docs/reference" className="hover:text-zinc-200 transition-colors">API reference</Link>
             <Link href="/privacy" className="hover:text-zinc-200 transition-colors">
               Privacy
             </Link>

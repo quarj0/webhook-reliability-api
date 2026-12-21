@@ -67,3 +67,46 @@ test("historical benchmark chart changes percentile without changing evidence", 
   await expect(page.getByText("Historical loopback candidate", { exact: false })).toBeVisible();
   await expect(page.getByRole("table")).toContainText("234.53");
 });
+
+test("source docs navigation and reference facets preserve endpoint deep links", async ({ page }) => {
+  await page.route("**/*", (route) => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/docs", { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".docs-redesign")).toHaveAttribute("data-theme", "dark");
+  const hero = page.locator("#overview");
+  await expect(hero.getByRole("heading", { level: 1 })).toContainText("Accounted for.");
+  await expect(hero.getByRole("link", { name: "API Reference" })).toHaveAttribute("href", "/docs/reference");
+  const auth = page.getByRole("group", { name: "Credential type" });
+  await auth.getByRole("button", { name: "Control token" }).click();
+  const search = page.getByRole("searchbox", { name: "Search API endpoints" });
+  await search.fill("no-matching-endpoint-xyz");
+  await expect(page.locator("#endpoint-count")).toHaveText("0 endpoints");
+  const eventId = "endpoint-post-api-v2-events";
+  await page.locator(".nav-endpoint[href='#" + eventId + "']").click();
+  await expect(page.locator("#" + eventId)).toHaveJSProperty("open", true);
+  await expect(search).toHaveValue("");
+  await expect(auth.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Envelope preview", { exact: true })).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const open = page.getByRole("button", { name: "Open documentation menu" });
+  await open.click();
+  const nav = page.getByRole("navigation", { name: "Documentation sections" });
+  await nav.getByRole("link", { name: "Quickstart" }).click();
+  await expect(page).toHaveURL(/#quickstart$/);
+  await expect(open).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+});
+
+
+test("light theme canonical code examples retain readable dark foreground", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/docs");
+  await expect(page.locator(".docs-redesign")).toHaveAttribute("data-theme", "light");
+  await expect(page.locator(".guide-code").first()).toHaveCSS("color", "rgb(23, 37, 50)");
+  await expect(page.locator(".guide-code").first()).toHaveCSS("background-color", "rgb(240, 238, 235)");
+  await page.goto("/docs/reference");
+  await page.locator(".endpoint-card").first().locator("summary").click();
+  await expect(page.locator(".snippet-preview").first()).toHaveCSS("color", "rgb(23, 37, 50)");
+});

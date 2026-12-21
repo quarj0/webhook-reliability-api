@@ -11,17 +11,14 @@ import {
 } from "lucide-react";
 
 import { PublicShell } from "@/components/public-shell";
-import { CurrencyControls, CurrencySettlementNote, DisplayCurrencyProvider, DisplayPrice } from "@/components/display-currency";
-import { estimatePublicPricing, FLEX_BUNDLE_CENTS, TEAM_PRICE_CENTS } from "@/lib/public-pricing-estimator";
-
-import { usePublicPricingOffer, pricingBasisNote } from "@/components/use-public-pricing-offer";
+import { estimatePublicPricing } from "@/lib/public-pricing-estimator";
 
 const TIERS = [
   {
     id: "free",
     name: "Free",
     badge: "For developers",
-    priceCents: 0,
+    priceUsd: "$0.00",
     cadence: "/ month",
     allowance: "50,000 events / month",
     carryover: "Resets monthly. No payment required.",
@@ -36,20 +33,17 @@ const TIERS = [
       "7-day terminal delivery history",
     ],
     features: [
-      "HMAC-SHA256 signing, secret rotation & project API keys; scoped access where available",
+      "HMAC-SHA256 signing, secret rotation & scoped API keys",
       "Idempotent intake, automatic retries & manual DLQ replay",
-      "Incoming signature verification and event routing where supported",
-      "Delivery logs and retained attempt history",
-      "Destination authentication and fan-out where supported",
-      "Email alerts for permanent failures (verified owners, where configured)",
-      "Basic JSON field mapping where supported",
+      "Email alerts for permanent failures (verified owners)",
+      "Basic JSON field mapping on supported destinations",
     ],
   },
   {
     id: "flex",
     name: "Flex",
     badge: "Prepaid usage-based",
-    priceCents: FLEX_BUNDLE_CENTS,
+    priceUsd: "$2.99",
     cadence: "/ 25k bundle",
     allowance: "25,000 prepaid events",
     carryover: "Unused active credits carry forward. No auto-renewal.",
@@ -64,17 +58,17 @@ const TIERS = [
       "30-day terminal delivery history",
     ],
     features: [
-      "Everything in Free, plus teammate invites & workspace roles where available",
+      "Everything in Free, plus teammate invites & workspace roles",
       "Advanced routing conditions on supported incoming connections",
       "Payload transformation preview on supported destinations",
-      "Slack alerts & optional prepaid notification credits where supported",
+      "Slack alerts & optional prepaid notification credits",
     ],
   },
   {
     id: "team",
     name: "Team",
     badge: "For teams",
-    priceCents: TEAM_PRICE_CENTS,
+    priceUsd: "$16.99",
     cadence: "/ 30 days",
     allowance: "250,000 events / 30 days",
     carryover: "Fixed allowance per paid period. Unused events expire.",
@@ -92,7 +86,7 @@ const TIERS = [
       "Everything in Flex, with a prepaid 30-day Team allowance",
       "Custom webhook delivery alerts where supported",
       "Optional automatic renewal on eligible cards",
-      "Higher registration-key and reference-binding capacity where supported",
+      "Higher registration-key and reference-binding capacity",
     ],
   },
 ];
@@ -115,18 +109,13 @@ const BILLING_FAQS = [
 export default function HookstridePricingPage() {
   const [baseEvents, setBaseEvents] = useState(180_000);
   const [fanOutTargets, setFanOutTargets] = useState(2);
-  const [incoming, setIncoming] = useState(false);
-  const offer = usePublicPricingOffer();
-  const estimate = useMemo(() => estimatePublicPricing(baseEvents, fanOutTargets, incoming, offer), [baseEvents, fanOutTargets, incoming, offer]);
-  const tiers = TIERS.map(tier => ({
-    ...tier,
-    priceCents: tier.id === "team" ? offer.teamPriceMinor : tier.id === "flex" ? offer.flexPriceMinor : 0,
-    allowance: tier.id === "team" ? offer.teamAllowance.toLocaleString("en-US") + " events / 30 days" : tier.id === "flex" ? offer.flexCredits.toLocaleString("en-US") + " prepaid events" : offer.freeAllowance.toLocaleString("en-US") + " events / month",
-    cadence: tier.id === "flex" ? "/ bundle" : tier.cadence,
-  }));
+  const estimate = useMemo(
+    () => estimatePublicPricing(baseEvents, fanOutTargets),
+    [baseEvents, fanOutTargets],
+  );
 
   return (
-    <PublicShell><DisplayCurrencyProvider usdList={offer.usdList}>
+    <PublicShell>
 
       <main id="main" className="mx-auto max-w-6xl space-y-14 px-4 py-14 sm:px-6">
         {/* Header */}
@@ -138,20 +127,15 @@ export default function HookstridePricingPage() {
             Predictable webhook pricing with zero surprise overages.
           </h1>
           <p className="text-sm leading-relaxed text-zinc-400">
-            Start with a monthly Free allowance, buy prepaid Flex credits, or choose a 30-day Team allowance.
+            Published estimates: 50,000 free events every month, non-expiring Flex
+            credits or a 30-day Team allowance. Your workspace confirms current prices and allowances.
           </p>
         </section>
 
-        <div className="space-y-2 text-xs text-zinc-400">
-          <CurrencyControls usdList={offer.usdList} />
-          <CurrencySettlementNote />
-          <p>{pricingBasisNote(offer)} Existing purchases keep their terms. Resource limits are standard workspace/project policy; feature availability depends on the plan and supported runtime.</p>
-          <p>See our <Link className="underline" href="/billing-policy">billing policy</Link> for terms.</p>
-        </div>
         {/* 3-Tier Matrix */}
-        <section id="plan-comparison" aria-label="Plan benefits and limits" className="grid scroll-mt-36 grid-cols-1 gap-5 lg:grid-cols-3">
-          {tiers.map((tier) => (
-            <article
+        <section className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+          {TIERS.map((tier) => (
+            <div
               key={tier.id}
               className={`flex flex-col justify-between rounded-2xl border p-6 ${
                 tier.highlighted
@@ -177,11 +161,11 @@ export default function HookstridePricingPage() {
                 </div>
 
                 <div>
-                  <div className="pricing-price flex flex-wrap items-baseline gap-1.5">
+                  <div className="flex items-baseline gap-1.5">
                     <span className="font-mono text-3xl font-bold text-zinc-50">
-                      <DisplayPrice amount={tier.priceCents / 100} usdList={offer.usdList} />
+                      {tier.priceUsd}
                     </span>
-                    <small className="text-xs text-zinc-500">{tier.cadence}</small>
+                    <span className="text-xs text-zinc-500">{tier.cadence}</span>
                   </div>
                   <p className="mt-1 font-mono text-xs text-emerald-400">
                     {tier.allowance}
@@ -189,7 +173,7 @@ export default function HookstridePricingPage() {
                   <p className="mt-0.5 text-xs text-zinc-500">{tier.carryover}</p>
                 </div>
 
-                <ul aria-label="Included features" className="space-y-2 border-t border-zinc-800/80 pt-4 text-xs text-zinc-300">
+                <ul className="space-y-2 border-t border-zinc-800/80 pt-4 text-xs text-zinc-300">
                   {tier.features.map((feat) => (
                     <li key={feat} className="flex items-start gap-2">
                       <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-orange-400" />
@@ -221,7 +205,7 @@ export default function HookstridePricingPage() {
                 {tier.cta}
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
-            </article>
+            </div>
           ))}
         </section>
 
@@ -237,10 +221,12 @@ export default function HookstridePricingPage() {
                   Monthly Event &amp; Fan-Out Estimator
                 </h2>
                 <p className="text-xs text-zinc-400">
-                  Estimate prepaid usage in one 30-day period. Outbound fan-out is metered per destination; incoming notifications are counted once.
+                  Estimate usage at published USD list rates for Flex bundles or a Team
+                  period, based on billable events and destination fan-out.
                 </p>
                 <p className="mt-1 text-xs text-zinc-500">
-                  Automatic retries and idempotent duplicates do not add event units. Include manual replays in the outbound base count.
+                  Automatic retries and idempotent duplicate submissions do not
+                  use extra event units.
                 </p>
               </div>
             </div>
@@ -249,23 +235,18 @@ export default function HookstridePricingPage() {
             </span>
           </div>
 
-          <fieldset className="flex flex-wrap gap-4 text-xs text-zinc-300">
-            <legend className="mb-2 text-zinc-400">Usage type</legend>
-            <label className="flex items-center gap-2"><input type="radio" name="usage-type" checked={!incoming} onChange={() => setIncoming(false)} /> Outbound events</label>
-            <label className="flex items-center gap-2"><input type="radio" name="usage-type" checked={incoming} onChange={() => setIncoming(true)} /> Accepted incoming notifications</label>
-          </fieldset>
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             <label className="space-y-2 text-xs">
               <div className="flex justify-between">
-                <span className="text-zinc-400">{incoming ? "Accepted notifications / 30 days" : "Base events / 30 days"}</span>
+                <span className="text-zinc-400">Base events / month</span>
                 <span className="font-mono text-zinc-100">
                   {baseEvents.toLocaleString()}
                 </span>
               </div>
               <input
                 type="range"
-                aria-label="Base events per 30 days"
-                min={0}
+                aria-label="Base events per month"
+                min={10_000}
                 max={1_000_000}
                 step={10_000}
                 value={baseEvents}
@@ -276,7 +257,7 @@ export default function HookstridePricingPage() {
 
             <label className="space-y-2 text-xs">
               <div className="flex justify-between">
-                <span className="text-zinc-400">{incoming ? "Matching destinations / notification" : "Fan-out destinations / event"}</span>
+                <span className="text-zinc-400">Fan-out destinations / event</span>
                 <span className="font-mono text-zinc-100">{fanOutTargets}x</span>
               </div>
               <input
@@ -296,44 +277,40 @@ export default function HookstridePricingPage() {
           <div className="grid grid-cols-1 gap-4 border-t border-zinc-800/80 pt-5 sm:grid-cols-3">
             <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4">
               <div className="font-mono text-[10px] uppercase text-zinc-500">
-                Billable event units
+                Billable deliveries
               </div>
               <div className="mt-1 font-mono text-xl font-semibold text-zinc-100">
-                {estimate.billableEvents.toLocaleString("en-US")}
+                {estimate.billableEvents.toLocaleString()}
               </div>
               <p className="mt-1 text-[11px] text-zinc-500">
-                {incoming ? "One unit per distinct accepted notification" : "Per outbound destination, including manual replays"}
+                Retries &amp; idempotent duplicates excluded
               </p>
             </div>
 
             <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4">
               <div className="font-mono text-[10px] uppercase text-zinc-500">
-                Flex prepaid credits
+                Flex bundle equivalent
               </div>
               <div className="mt-1 font-mono text-xl font-semibold text-orange-300">
-                <DisplayPrice amount={estimate.flexCents / 100} usdList={offer.usdList} />
+                ${(estimate.flexCents / 100).toFixed(2)} USD
               </div>
               <p className="mt-1 font-mono text-[11px] text-zinc-500">
-                {estimate.flexBundles} × {offer.flexCredits.toLocaleString("en-US")} event credits
+                {estimate.flexBundles} × 25k event credits
               </p>
             </div>
 
             <div className="rounded-xl border border-zinc-800 bg-[#09090b] p-4">
               <div className="font-mono text-[10px] uppercase text-zinc-500">
-                Team 30-day estimate
+                Team 30-day equivalent
               </div>
               <div className="mt-1 font-mono text-xl font-semibold text-emerald-300">
-                <DisplayPrice amount={estimate.teamPlusFlexCents / 100} usdList={offer.usdList} />
+                ${(estimate.teamPlusFlexCents / 100).toFixed(2)} USD
               </div>
               <p className="mt-1 font-mono text-[11px] text-zinc-500">
-                {estimate.teamExtraBundles ? `1 Team period + ${estimate.teamExtraBundles} eligible Flex bundle(s)` : `1 Team period · ${offer.teamAllowance.toLocaleString("en-US")} units`}
+                {estimate.teamExtraBundles ? `1 period + ${estimate.teamExtraBundles} Flex bundles (if eligible)` : "1 × 30-day period"}
               </p>
             </div>
           </div>
-          <p className="text-xs text-zinc-400" role="status">
-            {estimate.teamExtraBundles ? "Team alone does not cover this usage. This alternative includes one period plus Flex credits only when an eligible active Flex subscription is available in the workspace; otherwise choose Flex or contact support. Team periods are sequential, not multiplied for one month." : "One Team period covers at most " + offer.teamAllowance.toLocaleString("en-US") + " event units. Flex is a standalone prepaid-credit estimate, not an automatic addition to the Free allowance; one bundle is the minimum purchase."}
-          </p>
-          <p className="text-xs text-zinc-500">Free allowance is up to {offer.freeAllowance.toLocaleString("en-US")} event units and 3 active destinations; actual project limits and checkout terms apply. All figures exclude taxes or exchange-rate differences that may apply at checkout.</p>
         </section>
 
         {/* Billing Rules FAQ */}
@@ -358,6 +335,6 @@ export default function HookstridePricingPage() {
           </div>
         </section>
       </main>
-    </DisplayCurrencyProvider></PublicShell>
+    </PublicShell>
   );
 }

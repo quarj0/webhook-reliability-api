@@ -103,8 +103,8 @@ expectIncludes("src/app/subprocessors/page.tsx", "Categories of service provider
 expectIncludes("src/components/cookie-notice.tsx", "Got it");
 expectIncludes("src/app/docs/page.tsx", "Connect events from other services");
 expectIncludes("src/app/security-policy/page.tsx", "Report a vulnerability");
-expectIncludes("src/components/public-shell.tsx", "/security-policy");
-expectIncludes("src/components/public-shell.tsx", "/data-processing");
+expectIncludes("src/components/legal-shell.tsx", "/security-policy");
+expectIncludes("src/components/legal-shell.tsx", "/data-processing");
 
 if (routes.length < 23) failures.push("Page inventory unexpectedly shrank below 23 routes.");
 if (failures.length) {

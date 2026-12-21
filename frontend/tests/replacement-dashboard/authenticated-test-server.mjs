@@ -25,6 +25,29 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
     response.end(JSON.stringify({ user: { id: 12, email: "fixture@example.invalid", first_name: "Fixture", last_name: "User" } }));
     return;
   }
+  if (request.method === "GET" && fixtureTokens.has(request.headers.authorization)) {
+    const id = "c01a0000-0000-4000-8000-000000000001";
+    const ticket = {
+      id, reference: "FIXTURE-ACCOUNT-1", subject: "Account delivery request", status: "open",
+      updated_at: "2026-12-21T00:00:00Z", email_required: false, assigned: true,
+      unread: false, satisfaction: null,
+    };
+    if (request.url === "/control/v2/support/human/?unread=1") {
+      response.end(JSON.stringify({inbox_version:1, accepts_inbox_tickets:true, unread_count:0}));
+      return;
+    }
+    if (request.url === "/control/v2/support/human/?page=1") {
+      response.end(JSON.stringify({tickets:[ticket], next_page:null}));
+      return;
+    }
+    if (request.url === "/control/v2/support/human/" + id + "/?page=1") {
+      response.end(JSON.stringify({...ticket, description:"Fixture account-owned ticket.",
+        transcript:[{id:"1", role:"user", content:"Fixture account transcript.", created_at:ticket.updated_at}],
+        messages:[{id:"2", role:"staff", content:"Fixture support follow-up.", created_at:ticket.updated_at}],
+        next_page:null, last_staff_message_id:null}));
+      return;
+    }
+  }
   if (request.method === "GET" && request.headers.authorization === "Bearer whrctl_fixture_delivery_security") {
     const project = "11111111-1111-1111-1111-111111111111";
     const workspace = "22222222-2222-2222-2222-222222222222";

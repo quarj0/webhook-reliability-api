@@ -29,7 +29,7 @@
     const value = theme === "dark" ? "dark" : "light";
     document.documentElement.dataset.theme = value;
     document.documentElement.style.colorScheme = value;
-    document.querySelectorAll(".docs-app").forEach(app => {
+    document.querySelectorAll(".docs-app:not(.docs-redesign)").forEach(app => {
       if (app.dataset.theme !== value) app.dataset.theme = value;
     });
     updateThemeControls(value);
@@ -39,9 +39,9 @@
     }
   }
   function closeDocsMenu() {
-    const app = document.querySelector(".docs-app");
+    const app = document.querySelector(".docs-app:not(.docs-redesign)");
     if (app) app.classList.remove("nav-open");
-    const button = document.querySelector("[data-hs-docs-menu]");
+    const button = document.querySelector(".docs-app:not(.docs-redesign) [data-hs-docs-menu]");
     if (button) button.setAttribute("aria-expanded", "false");
   }
   function closeWorkspaceMenu() {
@@ -59,7 +59,7 @@
   }
   function updateEndpointSearch() {
     const search = document.getElementById("endpoint-search");
-    if (!(search instanceof HTMLInputElement)) return;
+    if (!(search instanceof HTMLInputElement) || search.closest(".docs-redesign")) return;
     const term = search.value.trim().toLowerCase();
     let count = 0;
     document.querySelectorAll(".docs-app [data-endpoint-card]").forEach(card => {
@@ -93,7 +93,7 @@
   // does not toggle twice. Delegation keeps working after SPA navigations.
   document.addEventListener("click", event => {
     const target = event.target instanceof Element ? event.target : null;
-    if (!target) return;
+    if (!target || target.closest(".docs-redesign")) return;
 
     const themeButton = target.closest("[data-hs-theme-toggle]");
     if (themeButton) {
@@ -254,7 +254,7 @@
     }
   }, true);
   document.addEventListener("input", event => {
-    if (event.target?.id !== "endpoint-search") return;
+    if (event.target?.id !== "endpoint-search" || event.target.closest?.(".docs-redesign")) return;
     event.stopImmediatePropagation();
     updateEndpointSearch();
   }, true);
@@ -263,7 +263,7 @@
       closeDocsMenu();
       closeWorkspaceMenu();
       const search = document.getElementById("endpoint-search");
-      if (search === document.activeElement) {
+      if (search === document.activeElement && !search.closest(".docs-redesign")) {
         search.value = "";
         updateEndpointSearch();
         search.blur();
@@ -275,7 +275,7 @@
         && !(target instanceof HTMLTextAreaElement)
         && !(target instanceof HTMLElement && target.isContentEditable)) {
       const search = document.getElementById("endpoint-search");
-      if (search instanceof HTMLInputElement) {
+      if (search instanceof HTMLInputElement && !search.closest(".docs-redesign")) {
         event.preventDefault();
         search.focus();
       }

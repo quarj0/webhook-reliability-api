@@ -179,11 +179,13 @@ export function HumanSupportThread({ initialTicket, initialDraft = "", onBack }:
         </section>
       ) : thread ? (
         <>
+          <header className="hs-support-human-card">
           <h3>{thread.subject}</h3>
           <p><strong>{thread.reference}</strong> · {label(thread.status)}</p>
           <p>{active(thread.status) ? thread.assigned ? "Assigned to a support agent." : "Waiting for a support agent." : "This support request is closed or resolved."}</p>
           {allowsPresence(thread) && <p>Support can see when you’re active in this ticket.</p>}
           <p>{thread.description}</p>
+          </header>
           {thread.transcript.length > 0 && <details><summary>Original support conversation</summary>
             {thread.transcript.map(m => <div key={m.id} className="hs-support-message"><strong>{m.role === "user" ? "You" : "AI support"}</strong><p style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere"}}>{m.content}</p></div>)}
           </details>}

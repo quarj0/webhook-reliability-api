@@ -2,12 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { publicMetadata } from "@/lib/public-metadata";
 import { PublicShell } from "@/components/public-shell";
-import { developerTools } from "@/lib/acquisition";
-import { PublicToolsWorkbench } from "@/components/public-tools-workbench";
+import { WebhookToolsWorkbench } from "@/components/webhook-tools-workbench";
 
 export const metadata: Metadata = publicMetadata(
   "Webhook Developer Tools — HMAC Verifier & Backoff Calculator",
-  "Free browser-side webhook utilities: verify HMAC-SHA256 signatures, model illustrative retry schedules, validate JSON and generate idempotency keys.",
+  "Free browser-side webhook utilities: verify HMAC-SHA256 signatures, model retry and DLQ schedules, and build idempotent Hookstride v2 requests.",
   "/tools",
 );
 
@@ -25,7 +24,9 @@ export default function ToolsPage() {
                 Webhook debugging tools
               </h1>
               <p className="max-w-2xl text-sm leading-relaxed text-zinc-400">
-                Verify signatures against raw payloads, calculate illustrative exponential backoff, validate JSON, and generate idempotency keys without leaving the browser.
+                Verify signatures against raw payloads, calculate exponential
+                backoff before DLQ routing, and generate idempotent v2 intake
+                requests without leaving the browser. Use synthetic samples and disposable secrets only.
               </p>
             </div>
             <div className="flex items-center gap-3">
@@ -46,15 +47,7 @@ export default function ToolsPage() {
         </section>
 
         <section className="mx-auto max-w-6xl px-6 py-12">
-          <p className="mb-5 text-sm text-zinc-400">Inputs are processed in your browser. Use synthetic samples and disposable secrets; never paste production credentials into a web tool.</p>
-          <PublicToolsWorkbench />
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{developerTools.map(tool => (
-            <article key={tool.slug} className="rounded-2xl border border-zinc-800 bg-[#111114] p-5">
-              <h2 className="text-base font-semibold text-zinc-100">{tool.title}</h2>
-              <p className="mt-2 text-sm text-zinc-400">{tool.description}</p>
-              <Link href={"/tools/" + tool.slug} className="mt-4 inline-flex text-orange-400">Open tool →</Link>
-            </article>
-          ))}</div>
+          <WebhookToolsWorkbench />
         </section>
       </main>
     </PublicShell>

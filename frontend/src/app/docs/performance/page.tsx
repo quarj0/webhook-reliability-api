@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { PublicShell } from "@/components/public-shell";
-import { DocsBenchmarkChart } from "@/components/docs-benchmark-chart";
+import { DocsPerformanceDesign } from "@/components/docs-performance-design";
 import { publicMetadata } from "@/lib/public-metadata";
 import styles from "./performance.module.css";
 
@@ -10,8 +8,6 @@ export const metadata: Metadata = publicMetadata(
   "An isolated Hookstride benchmark measuring durable webhook intake, with per-project latency, experimental setup and limitations.",
   "/docs/performance",
 );
-
-const benchmarkRevision = "910bb934c2b41364dbe20e6ad5bdf5b3207ec4a0";
 
 const results = [
   [800, "13.49", "74.31", "171.20"],
@@ -25,31 +21,14 @@ const results = [
 
 export default function PerformancePage() {
   return (
-    <PublicShell>
-      <main id="main" className={styles.report}>
-        <header className={styles.intro}>
-          <Link href="/docs" className={styles.back}>Developer documentation</Link>
-          <h1>Webhook intake benchmark</h1>
-          <p>
-            Hookstride accepted and reconciled all <strong>4,160</strong> synthetic requests at a
-            scheduled rate of <strong>520 requests per second</strong> for eight seconds.
-            This was a short, isolated CI test over loopback using a candidate intake
-            configuration. It was not a production measurement.
-          </p>
-          <dl className={styles.details}>
-            <div><dt>Run date</dt><dd><time dateTime="2026-12-06">December 6, 2026</time></dd></div>
-            <div><dt>Tested revision</dt><dd><code>{benchmarkRevision}</code></dd></div>
-          </dl>
-        </header>
-
-        <section aria-labelledby="results-heading" className={styles.section}>
-          <h2 id="results-heading">Results</h2>
+    <DocsPerformanceDesign>
+        <section aria-labelledby="results-heading" className="space-y-3 text-xs leading-relaxed text-zinc-400">
+          <h3 id="results-heading" className="text-sm font-semibold text-zinc-100">Results and full evidence</h3>
           <p>
             Latency is measured from each request’s scheduled send time to receipt of
             the full HTTP response, including any wait in the load generator.
             Percentiles are calculated per project, not pooled.
           </p>
-          <DocsBenchmarkChart results={results} />
           <table className={styles.table}>
             <caption>Accepted requests and latency by project (milliseconds)</caption>
             <thead>
@@ -86,9 +65,9 @@ export default function PerformancePage() {
           </p>
         </section>
 
-        <section aria-labelledby="method-heading" className={styles.section}>
-          <h2 id="method-heading">Method</h2>
-          <ol>
+        <section aria-labelledby="method-heading" className="space-y-3 text-xs leading-relaxed text-zinc-400">
+          <h3 id="method-heading" className="text-sm font-semibold text-zinc-100">Method</h3>
+          <ol className="list-decimal space-y-2 pl-5">
             <li>
               Run the Go 1.27.4 HTTP test server and generator inside the same
               network-isolated Linux x86-64 container as a fresh PostgreSQL 17
@@ -116,7 +95,6 @@ export default function PerformancePage() {
             a service-level agreement.
           </p>
         </section>
-      </main>
-    </PublicShell>
+    </DocsPerformanceDesign>
   );
 }

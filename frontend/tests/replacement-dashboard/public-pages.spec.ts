@@ -35,57 +35,41 @@ test("public pages survive the homepage and navigation update", async ({ request
   }
 });
 
-test("new homepage keeps public navigation and docs reachable", async ({ page }) => {
-  await page.route("**/*", route => {
-    const url = new URL(route.request().url());
-    return url.hostname === "127.0.0.1" ? route.continue() : route.abort();
-  });
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await page.goto("/", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("for both directions");
-  await expect(page.getByRole("region", { name: /Illustrative delivery flow/ })).toBeVisible();
-  await expect(page.locator("#native-sources-heading")).toContainText("100+");
+test("source homepage direct navigation and docs remain reachable", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto("/",{waitUntil:"domcontentloaded"});
+  await expect(page.getByRole("heading",{level:1})).toContainText("for both directions");
+  const flow=page.locator("#lifecycle");
+  await expect(flow.getByRole("button",{name:/Accepted/})).toBeVisible();
+  await flow.getByRole("button",{name:/Retrying/}).click();
+  await expect(flow.getByRole("heading",{name:"Smart Backoff & Retry-After",exact:true})).toBeVisible();
   await expect(page.locator("#pricing")).toBeVisible();
-  await expect(page.locator("#build-vs-buy")).toContainText("Compare build vs. buy");
-  await expect(page.locator("#compare").getByRole("link", { name: "Hook0", exact: true }))
-    .toHaveAttribute("href", "/compare/hook0");
-  const nav = page.getByRole("navigation", { name: "Main navigation" });
-  await nav.locator("summary").filter({ hasText: /^Product$/ }).click();
-  await expect(nav.getByRole("link", { name: /Detailed comparisons/ })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await nav.locator("summary").filter({ hasText: /^Developers$/ }).click();
-  await expect(nav.getByRole("link", { name: /API v2 Reference/ })).toBeVisible();
-  await expect(nav.getByRole("link", { name: /Intake performance/ })).toBeVisible();
-  await nav.getByRole("link", { name: /Documentation Guides/ }).click();
+  const nav=page.getByRole("navigation",{name:"Main navigation"});
+  for(const [name,href] of [["How it works","/how-it-works"],["Integrations","/integrations"],["Pricing","/#pricing"],["Docs","/docs"],["Compare","/compare"]]) {
+    await expect(nav.getByRole("link",{name,exact:true})).toHaveAttribute("href",href);
+  }
+  await nav.getByRole("link",{name:"Docs",exact:true}).click();
   await expect(page).toHaveURL(/\/docs$/);
-  await page.getByRole("navigation", { name: "Documentation sections" })
-    .getByRole("link", { name: "API key scopes", exact: true }).click();
   await expect(page.locator("#api-key-scopes")).toContainText("Full project access");
   await expect(page.locator("#api-key-scopes")).toContainText("scope catalog alone does not enable it");
   await expect(page.locator("#api-key-scopes tbody tr")).toHaveCount(13);
-  await page.goto("/docs/reference", { waitUntil: "domcontentloaded" });
+  await page.goto("/docs/reference",{waitUntil:"domcontentloaded"});
   await expect(page.locator("#endpoint-search")).toBeVisible();
 });
 
-test("homepage fits mobile and honors reduced motion and dark theme", async ({ page }) => {
-  await page.route("**/*", route => {
-    const url = new URL(route.request().url());
-    return url.hostname === "127.0.0.1" ? route.continue() : route.abort();
-  });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/", { waitUntil: "domcontentloaded" });
-  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
-  await expect(page.getByRole("heading", {name: /provider catalog/})).toBeVisible();
-  const nav = page.getByRole("navigation", { name: "Main navigation" });
-  await nav.locator("summary").filter({ hasText: /^Developers$/ }).click();
-  await expect(nav.getByRole("link", { name: /Documentation Guides/ })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Switch to dark mode" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+test("source homepage fits mobile and honors system dark theme", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.setViewportSize({width:390,height:844});
+  await page.emulateMedia({reducedMotion:"reduce",colorScheme:"dark"});
+  await page.goto("/",{waitUntil:"domcontentloaded"});
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await expect(page.getByRole("link",{name:"Explore docs"})).toBeVisible();
+  await expect(page.getByRole("link",{name:/Open full pricing/})).toBeVisible();
+  await expect(page.locator(".public-shell")).toHaveCSS("background-color","rgb(9, 9, 11)");
+  await page.emulateMedia({colorScheme:"light"});
+  await expect(page.locator(".public-shell")).toHaveCSS("background-color","rgb(247, 246, 244)");
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
 });
 
 test("API reference uses canonical v2 paths and control-token configuration snippets", async ({ page }) => {

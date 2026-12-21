@@ -14,47 +14,49 @@ test("pricing uses integer bundles and one period, not multiple Team periods", (
   expect(estimatePublicPricing(1_000_000, 8)).toMatchObject({ billableEvents: 8_000_000, flexBundles: 320, teamExtraBundles: 310 });
 });
 
-test("public pricing controls, conditional Team estimate and mobile fit", async ({ page }) => {
-  await page.route("**/*", (route) => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+test("source pricing design retains the two sliders and computes conditional Team estimate", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
   await page.setViewportSize({width: 390, height: 844});
   await page.goto("/pricing");
-  await expect(page.getByRole("heading", {name: /Monthly Event/})).toBeVisible();
-  await expect(page.getByText("360,000", {exact:true})).toBeVisible();
-  await expect(page.getByText("Suggested fit: Flex")).toBeVisible();
-  await expect(page.getByText("1 Team period + 5 eligible Flex bundle(s)")).toBeVisible();
-  await expect(page.getByText("Team alone does not cover this usage.", {exact:false})).toBeVisible();
-  await expect(page.getByText("All payments are charged in GHS.")).toBeVisible();
-  await expect(page.getByText(/not a checkout quote/)).toBeVisible();
-  await page.getByRole("radio", {name: "Accepted incoming notifications"}).check();
-  await expect(page.getByText("Suggested fit: Team")).toBeVisible();
-  await expect(page.getByText("180,000", {exact:true})).toHaveCount(2);
-  await page.getByRole("radio", {name: "Outbound events"}).check();
-  const base=page.getByRole("slider",{name:"Base events per 30 days"});
-  const fanout=page.getByRole("slider",{name:"Fan-out destinations"});
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", {name: /Monthly Event/})).toBeVisible();
+  await expect(main.getByText("360,000", {exact:true})).toBeVisible();
+  await expect(main.getByText("Suggested fit: Flex")).toBeVisible();
+  await expect(main.getByText("$44.85 USD", {exact:true})).toBeVisible();
+  await expect(main.getByText("$31.94 USD", {exact:true})).toBeVisible();
+  await expect(main.getByText("1 period + 5 Flex bundles (if eligible)")).toBeVisible();
+  await expect(main.getByRole("slider")).toHaveCount(2);
+  await expect(main.getByRole("radio")).toHaveCount(0);
+  const base=main.getByRole("slider",{name:"Base events per month"});
+  const fanout=main.getByRole("slider",{name:"Fan-out destinations"});
+  await expect(base).toHaveAttribute("min","10000");
+  await expect(base).toHaveAttribute("max","1000000");
   await base.focus(); await base.press("Home");
-  await expect(page.getByText("Suggested fit: Free")).toBeVisible();
+  await expect(main.getByText("Suggested fit: Free")).toBeVisible();
   await fanout.focus(); await fanout.press("End");
-  await expect(page.getByText("Suggested fit: Flex")).toBeVisible();
+  await expect(main.getByText("Suggested fit: Flex")).toBeVisible();
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await page.setViewportSize({width:1366,height:768});
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1367);
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("link",{name:"Pricing",exact:true}).click();
+  await expect(page).toHaveURL(/\/#pricing$/);
+  await page.getByRole("link",{name:/Open full pricing/}).click();
   await expect(page).toHaveURL(/\/pricing$/);
 });
 
-test("verified catalog quantities replace list estimate and outage is labelled", async ({ page }) => {
-  await page.route("**/*", (route) => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
-  await page.route("**/api/public-billing-catalog", route => route.fulfill({ json: {
-    schema_version:1, currency:"GHS",
-    free:{monthly_event_quota:20_000}, flex:{credits_per_purchase:10_000,amount_minor:3500},
-    team:{monthly_event_quota:100_000,period_days:30,amount_minor:15000},
-  }}));
+test("source tier matrix and estimator use the same published USD list amounts", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  let catalogRequests=0;
+  await page.route("**/api/public-billing-catalog",route=>{catalogRequests++;return route.fulfill({status:503,json:{detail:"Unavailable"}});});
   await page.goto("/pricing");
-  await expect(page.getByText(/Current public catalog/)).toBeVisible();
-  await expect(page.getByText("20,000 events / month",{exact:true})).toBeVisible();
-  await expect(page.getByText("36 × 10,000 event credits")).toBeVisible();
-  await expect(page.getByText("1 Team period + 26 eligible Flex bundle(s)")).toBeVisible();
-  await page.unroute("**/api/public-billing-catalog");
-  await page.route("**/api/public-billing-catalog", route=>route.fulfill({ status:503,json:{detail:"Unavailable"} }));
-  await page.reload();
-  await expect(page.getByText(/Public catalog unavailable: published USD list estimates only/)).toBeVisible();
-  await expect(page.getByText("15 × 25,000 event credits")).toBeVisible();
+  const main=page.getByRole("main");
+  await expect(main.getByText(/Published estimates: 50,000 free events/)).toContainText("Your workspace confirms current prices and allowances.");
+  await expect(main.getByText(/published USD list rates/)).toBeVisible();
+  await expect(main.getByText("$0.00",{exact:true})).toBeVisible();
+  await expect(main.getByText("$2.99",{exact:true})).toBeVisible();
+  await expect(main.getByText("$16.99",{exact:true})).toBeVisible();
+  await expect(main.getByText("25,000 prepaid events",{exact:true})).toBeVisible();
+  await expect(main.getByText("250,000 events / 30 days",{exact:true})).toBeVisible();
+  await expect(main.getByText("15 × 25k event credits")).toBeVisible();
+  expect(catalogRequests).toBe(0);
 });

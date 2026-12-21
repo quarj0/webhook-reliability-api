@@ -14,12 +14,10 @@ import {
 } from "lucide-react";
 
 import { PublicShell } from "@/components/public-shell";
-import { djangoDocsExamples } from "@/data/django-docs-examples";
-import { CurrencyControls, DisplayCurrencyProvider, DisplayPrice, CurrencySettlementNote } from "@/components/display-currency";
-import { usePublicPricingOffer, pricingBasisNote } from "@/components/use-public-pricing-offer";
 
 const CODE_SNIPPETS = {
-  curl: `curl -X POST 'https://api.hookstride.com/api/v2/events/' \\
+  curl: `# API v2 example. Verify deployment availability before migration.
+curl -X POST 'https://api.hookstride.com/api/v2/events/' \\
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
   -H 'Content-Type: application/json' \\
   -H 'Idempotency-Key: order-1042-paid' \\
@@ -28,12 +26,24 @@ const CODE_SNIPPETS = {
     "event_type": "order.paid",
     "payload": { "order_id": "1042", "amount": 4900, "currency": "usd" }
   }'`,
-  cli: `# Install the CLI, then use an existing control token
-uv tool install hookstride-cli
-export HOOKSTRIDE_CONTROL_TOKEN="your_control_token"
-hookstride --env production projects list
-hookstride --env production events list`,
-  verify: djangoDocsExamples['guide-receive-express'].replaceAll("__HOOKSTRIDE_BASE_URL__", "https://api.hookstride.com"),
+  cli: `# Listen locally (separate terminal)
+hookstride listen 8000 --path /webhooks
+
+# Send a signed event with your configured credentials
+hookstride --env production events send DESTINATION_UUID \\
+  --type order.paid --payload-file ./order.json --wait`,
+  verify: `import { createHmac, timingSafeEqual } from "node:crypto";
+
+// Legacy Hookstride headers: X-Webhook-Timestamp and X-Webhook-Signature
+export function verify(rawBody: Buffer, timestamp: string, signature: string, secret: string) {
+  const seconds = Number(timestamp);
+  if (!Number.isInteger(seconds) || Math.abs(Date.now()/1000-seconds) > 300) return false;
+  const expected = "v1=" + createHmac("sha256", secret)
+    .update(timestamp + ".").update(rawBody).digest("hex");
+  const actual = Buffer.from(signature);
+  const correct = Buffer.from(expected);
+  return actual.length === correct.length && timingSafeEqual(actual, correct);
+}`,
 };
 
 const LIFECYCLE_STAGES = [
@@ -54,7 +64,7 @@ const LIFECYCLE_STAGES = [
     color: "text-sky-400 border-sky-500/40 bg-sky-500/10",
     title: "Isolated Multi-Tenant Routing",
     detail:
-      "Accepted events are routed to their configured destination or destinations, and asynchronous delivery happens separately from your application request.",
+      "Accepted events are routed to configured destinations for asynchronous delivery.",
     meta: "Fan-out ready • JSON envelope or passthrough",
   },
   {
@@ -74,13 +84,12 @@ const LIFECYCLE_STAGES = [
     color: "text-emerald-400 border-emerald-500/40 bg-emerald-500/10",
     title: "One-Click or Auto-Replay",
     detail:
-      "Retained failed deliveries can be inspected and manually replayed. Automatic and bulk recovery depend on plan and runtime availability.",
+      "Retained failed deliveries can be inspected and manually replayed. Bulk replay and automatic recovery depend on the plan and supported runtime.",
     meta: "7–90 day retained history depending on plan",
   },
 ];
 
 export default function HookstrideHomePage() {
-  const offer = usePublicPricingOffer();
   const [activeTab, setActiveTab] = useState<"curl" | "cli" | "verify">("curl");
   const [copied, setCopied] = useState(false);
   const [activeStageId, setActiveStageId] = useState("accepted");
@@ -89,9 +98,11 @@ export default function HookstrideHomePage() {
     LIFECYCLE_STAGES.find((s) => s.id === activeStageId) ?? LIFECYCLE_STAGES[0];
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(CODE_SNIPPETS[activeTab]);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(CODE_SNIPPETS[activeTab]);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { setCopied(false); }
   };
 
   return (
@@ -104,7 +115,7 @@ export default function HookstrideHomePage() {
           <div className="space-y-6 lg:col-span-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] text-emerald-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              {offer.freeAllowance.toLocaleString("en-US")} free event units / month{!offer.live ? " (list estimate)" : ""} • Prepaid, zero surprise overages
+              50,000 free events / month • Prepaid, zero surprise overages
             </div>
 
             <h1 className="text-4xl font-bold tracking-tight text-zinc-50 sm:text-5xl">
@@ -197,7 +208,6 @@ export default function HookstrideHomePage() {
                 )}
               </button>
             </div>
-            <p className="px-4 pt-3 text-xs text-zinc-400">API v2 example; verify your environment’s availability before migrating from v1. Replace the placeholders; no request is sent here.</p>
             <pre className="overflow-x-auto p-4 font-mono text-[12px] leading-relaxed text-zinc-300">
               <code>{CODE_SNIPPETS[activeTab]}</code>
             </pre>
@@ -206,7 +216,6 @@ export default function HookstrideHomePage() {
 
         {/* Interactive Delivery Lifecycle */}
         <section
-          aria-label="Illustrative delivery flow"
           id="lifecycle"
           className="space-y-6 border-t border-zinc-800/80 py-16"
         >
@@ -279,7 +288,7 @@ export default function HookstrideHomePage() {
             {
               icon: RotateCcw,
               title: "Built-In Resilience & Replay",
-              desc: "Automatic retries for eligible failures, retained failed deliveries and manual replay; Auto-Replay where available.",
+              desc: "Automatic retries, retained failed deliveries, and automatic recovery where supported.",
             },
             {
               icon: Terminal,
@@ -307,19 +316,8 @@ export default function HookstrideHomePage() {
           })}
         </section>
 
-        <section className="space-y-5 border-t border-zinc-800/80 py-16">
-          <h2 id="native-sources-heading" className="text-2xl font-semibold text-zinc-100">Explore the 100+ provider catalog</h2>
-          <p className="text-sm text-zinc-400">Provider availability depends on the project's runtime and plan. Browse setup and verification guidance for your source.</p>
-          <Link className="font-mono text-orange-400 underline" href="/integrations">Browse integrations →</Link>
-          <p><Link className="text-xs text-orange-400 underline" href="/integrations#payload-formats">See the destination payload format</Link></p>
-        </section>
-        <section id="compare" className="space-y-4 border-t border-zinc-800/80 py-16">
-          <h2 className="text-2xl font-semibold text-zinc-100">Compare webhook platforms.</h2>
-          <div className="flex flex-wrap gap-3 text-sm text-orange-400">{["Svix","Hookdeck","Hook0"].map((name)=><Link key={name} className="underline" href={"/compare/"+name.toLowerCase()}>{name}</Link>)}</div>
-          <p id="build-vs-buy" className="text-sm text-zinc-400"><Link className="underline" href="/compare/build-vs-buy">Compare build vs. buy</Link></p>
-        </section>
         {/* Compact Pricing Preview */}
-        <section id="pricing" className="scroll-mt-36 space-y-6 border-t border-zinc-800/80 py-16">
+        <section id="pricing" className="scroll-mt-24 space-y-6 border-t border-zinc-800/80 py-16">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="space-y-1">
               <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
@@ -338,25 +336,25 @@ export default function HookstrideHomePage() {
             </Link>
           </div>
 
-          <DisplayCurrencyProvider usdList={offer.usdList}><CurrencyControls usdList={offer.usdList} /><div id="plan-comparison" role="region" aria-label="Plan benefits and limits" className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div id="plan-comparison" className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {[
               {
                 name: "Free",
-                price: 0,
-                sub: offer.freeAllowance.toLocaleString("en-US") + " events / month",
+                price: "$0",
+                sub: "50,000 events / month",
                 note: "1 project • 3 destinations • 7-day history",
               },
               {
                 name: "Flex",
-                price: offer.flexPriceMinor / 100,
-                sub: "per " + offer.flexCredits.toLocaleString("en-US") + " prepaid credits",
+                price: "$2.99",
+                sub: "per 25,000 prepaid credits",
                 note: "Unused active credits carry forward • 3 projects • 30-day history",
                 highlight: true,
               },
               {
                 name: "Team",
-                price: offer.teamPriceMinor / 100,
-                sub: offer.teamAllowance.toLocaleString("en-US") + " events / 30 days",
+                price: "$16.99",
+                sub: "250,000 events / 30 days",
                 note: "10 projects • 25 destinations • 90-day history",
               },
             ].map((tier) => (
@@ -369,9 +367,9 @@ export default function HookstrideHomePage() {
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-zinc-100">
+                  <span className="text-sm font-semibold text-zinc-100">
                     {tier.name}
-                  </h3>
+                  </span>
                   {tier.highlight && (
                     <span className="rounded bg-orange-500/15 px-2 py-0.5 font-mono text-[10px] text-orange-300">
                       Pay as you go
@@ -379,13 +377,14 @@ export default function HookstrideHomePage() {
                   )}
                 </div>
                 <div className="font-mono text-2xl font-bold text-zinc-50">
-                  <DisplayPrice amount={tier.price} usdList={offer.usdList} />
+                  {tier.price}
                 </div>
                 <p className="font-mono text-xs text-emerald-400">{tier.sub}</p>
                 <p className="pt-1 text-xs text-zinc-500">{tier.note}</p>
               </div>
             ))}
-          </div><p className="mt-3 text-xs text-zinc-500">{pricingBasisNote(offer)}</p><CurrencySettlementNote className="text-xs text-zinc-500" /></DisplayCurrencyProvider>
+          </div>
+
         </section>
       </main>
     </PublicShell>

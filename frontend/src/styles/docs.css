@@ -1547,3 +1547,75 @@
 .docs-app .docs-copy-icon[data-copy-state="copied"] [data-copy-glyph="copy"],.docs-app .docs-copy-icon[data-copy-state="failed"] [data-copy-glyph="copy"] {display:none;}
 .docs-app .docs-copy-icon[data-copy-state="copied"] [data-copy-glyph="check"],.docs-app .docs-copy-icon[data-copy-state="failed"] [data-copy-glyph="error"] {display:inline;}
 .docs-app .docs-copy-icon:focus-visible {outline:2px solid currentColor;outline-offset:2px;}
+
+/* Reuse the source design palette for the retained canonical guide content. */
+.docs-app.docs-redesign {
+  --paper: #09090b;
+  --panel: #111113;
+  --ink: #fafafa;
+  --text: #e4e4e7;
+  --muted: #a1a1aa;
+  --border: #27272a;
+  --accent: #fb923c;
+  --accent-soft: #431b0c;
+  --blue: #6ee7b7;
+  --code: #09090b;
+  --shadow: none;
+}
+.docs-app.docs-redesign .docs-guide-content {
+  display: grid;
+  min-width: 0;
+  gap: 2.5rem;
+}
+.docs-app.docs-redesign :is(.docs-guide-content > .doc-section, #errors) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  scroll-margin-top: 6rem;
+}
+.docs-app.docs-redesign :is(.info-card, .step, .endpoint-card) {
+  border-radius: .75rem;
+  box-shadow: none;
+}
+.docs-app.docs-redesign .endpoint-card > summary {
+  gap: .75rem;
+  padding: .75rem 1rem;
+}
+.docs-app.docs-redesign .endpoint-summary {
+  display: grid;
+  gap: .125rem;
+}
+.docs-app.docs-redesign .endpoint-summary small {
+  text-align: start;
+  min-width: 0;
+}
+.docs-app.docs-redesign .nav-endpoint {
+  margin: 0;
+  min-width: 0;
+}
+.docs-app.docs-redesign :is(.endpoint-group, .docs-guide-content [id]) {
+  scroll-margin-top: 6rem;
+}
+.docs-app.docs-redesign #destination-payload-format {
+  display: block;
+  position: relative;
+  top: -.5rem;
+}
+.docs-app.docs-redesign[data-theme="light"] {
+  --paper: #f7f6f4;
+  --panel: #fff;
+  --ink: #172532;
+  --text: #172532;
+  --muted: #52616a;
+  --border: #dedbd6;
+  --accent: #a94e35;
+  --accent-soft: #fbe8df;
+  --blue: #176548;
+  --code: #f0eeeb;
+}
+
+/* Keep retained canonical snippets legible against the source light palette. */
+.docs-app.docs-redesign[data-theme="light"] :is(.guide-code, .snippet-preview, .inline-code) {
+  color: #172532;
+}

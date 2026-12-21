@@ -21,9 +21,9 @@ const statusNames: Record<string, string> = {
   resolved: "Resolved",
   closed: "Closed",
 };
-const panel = "rounded-lg border border-current/20 p-4 sm:p-6";
-const input = "my-2 w-full rounded-md border border-current/40 bg-transparent px-3 py-2";
-const button = "min-h-11 rounded-md border border-current/40 px-4 py-2 font-medium disabled:opacity-50";
+const panel = "hs-support-card";
+const input = "hs-support-input my-2";
+const button = "hs-support-btn";
 const readable = "whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 export function GuestSupportTicket({ ticket }: { ticket: string }) {
@@ -123,7 +123,7 @@ export function GuestSupportTicket({ ticket }: { ticket: string }) {
   const messages = Array.from(new Map([...older, ...(thread?.messages ?? [])].map((message) => [message.id, message])).values());
   return (
     <section className="space-y-4" aria-label="Guest support conversation">
-      {error && <p role="alert">{error}</p>}
+      {error && <p className="hs-support-error" role="alert">{error}</p>}
       {stage === "loading" && (error ? (
         <button className={button} type="button" onClick={() => { setError(""); void load(); }}>Refresh conversation</button>
       ) : <p role="status">Opening your conversation…</p>)}
@@ -132,7 +132,7 @@ export function GuestSupportTicket({ ticket }: { ticket: string }) {
           <h2 className="text-xl font-semibold">Verify your email</h2>
           <p className="my-2">Use the same email you provided with your support request.</p>
           <label className="block">Email address<input className={input} name="email" type="email" autoComplete="email" maxLength={254} required /></label>
-          <button className={button} disabled={busy} type="submit">Send verification code</button>
+          <button className="hs-support-primary" disabled={busy} type="submit">Send verification code</button>
         </form>
       )}
       {stage === "code" && (
@@ -141,7 +141,7 @@ export function GuestSupportTicket({ ticket }: { ticket: string }) {
           <p className="my-2">If the email matches the request, you’ll receive an eight-digit code.</p>
           <label className="block">Verification code<input className={input} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" maxLength={8} required /></label>
           <div className="flex flex-wrap gap-3">
-            <button className={button} disabled={busy} type="submit">Open conversation</button>
+            <button className="hs-support-primary" disabled={busy} type="submit">Open conversation</button>
             <button className={button} disabled={busy} type="button" onClick={() => { setError(""); setStage("email"); }}>Use a different email or resend</button>
           </div>
         </form>
@@ -149,7 +149,7 @@ export function GuestSupportTicket({ ticket }: { ticket: string }) {
       {stage === "thread" && thread && (
         <div className="space-y-4">
           <header className={panel}>
-            <p className="text-sm">{thread.reference}</p>
+            <p className="hs-support-badge">{thread.reference}</p>
             <h2 className={readable + " text-xl font-semibold"}>{thread.subject}</h2>
             <p className="my-2">{statusNames[thread.status] ?? (thread.assigned ? "Assigned to a support agent" : "Waiting for a support agent")}</p>
             <p>Replies appear here when a support agent responds. This is not live chat.</p>
@@ -171,7 +171,7 @@ export function GuestSupportTicket({ ticket }: { ticket: string }) {
           {thread.can_reply && (
             <form className={panel} onSubmit={(event) => void send(event, "reply")}>
               <label className="block">Reply to support<textarea className={input} value={draft} onChange={(event) => setDraft(event.target.value)} required maxLength={4000} rows={4} /></label>
-              <button type="submit" className={button} disabled={busy || !draft.trim()}>Send reply</button>
+              <button type="submit" className="hs-support-primary" disabled={busy || !draft.trim()}>Send reply</button>
             </form>
           )}
         </div>
