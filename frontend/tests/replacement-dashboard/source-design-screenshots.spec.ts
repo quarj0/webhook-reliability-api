@@ -26,7 +26,7 @@ for (const [path, frame, ready] of [
       const field = document.querySelector("#auth-email");
       if (!field) throw new Error("Signup email field is unavailable");
       const box = field.getBoundingClientRect();
-      return { canvas: at(1320, 590), field: at(Math.floor(box.right - 18), Math.floor(box.top + 8)) };
+      return { canvas: at(70, 590), field: at(Math.floor(box.right - 18), Math.floor(box.top + 8)) };
     }, { png: capture.toString("base64"), frame });
     expect(pixel.canvas.every(channel => channel <= 17), `${frame} must retain the source near-black canvas: ${pixel.canvas}`).toBe(true);
     if (pixel.field) expect(pixel.field.every(channel => channel >= 245), `Source signup needs a white email field: ${pixel.field}`).toBe(true);
