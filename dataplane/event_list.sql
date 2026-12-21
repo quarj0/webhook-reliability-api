@@ -3,7 +3,13 @@ WITH authorized AS MATERIALIZED (
     FROM hookstride_data.scoped_history_keys k
     JOIN hookstride_data.projects p ON p.id = k.project_id
     WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
-      AND hookstride_data.key_scope_allowed(k.scopes, 'events:read')
+      AND hookstride_data.key_scope_allowed(
+          k.scopes, CASE WHEN $16::boolean THEN 'events:export' ELSE 'events:read' END
+      )
+      AND (NOT $16::boolean OR (k.scopes IS NOT NULL AND EXISTS (
+          SELECT 1 FROM hookstride_data.api_keys project_key
+          WHERE project_key.digest = k.digest AND project_key.project_id = p.id
+      )))
       AND (NOT $13::boolean OR EXISTS (
           SELECT 1 FROM hookstride_data.dashboard_read_keys d
           WHERE d.digest = k.digest AND d.project_id = p.id

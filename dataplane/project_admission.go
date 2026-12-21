@@ -13,9 +13,10 @@ import (
 const (
 	admissionWriteScope = "events:write"
 	admissionReplayScope = "events:replay"
-	// Bulk is not in the issuable grant registry. Legacy NULL grants preserve
+	// Bulk validates for fenced fixtures only. Legacy NULL grants preserve
 	// existing bulk behavior but single replay does not imply bulk replay.
 	admissionBulkReplayScope = "events:bulk-replay"
+	admissionDestinationTestScope = "destinations:test"
 )
 
 type projectAdmission struct {
@@ -116,7 +117,8 @@ func (a *projectAdmission) wrap(scope string, next http.HandlerFunc) http.Handle
 }
 
 func (s postgresStore) resolveAdmissionProject(ctx context.Context, digest [32]byte, scope string) (string, error) {
-	if scope != admissionWriteScope && scope != admissionReplayScope && scope != admissionBulkReplayScope {
+	if scope != admissionWriteScope && scope != admissionReplayScope &&
+		scope != admissionBulkReplayScope && scope != admissionDestinationTestScope {
 		return "", errAuthorization
 	}
 	var project string
@@ -125,6 +127,7 @@ func (s postgresStore) resolveAdmissionProject(ctx context.Context, digest [32]b
 		JOIN hookstride_data.projects p ON p.id=k.project_id
 		WHERE k.digest=$1 AND p.active AND k.revoked_at IS NULL
 		  AND hookstride_data.key_scope_allowed(k.scopes, $2::text)
+		  AND ($2::text <> 'destinations:test' OR k.scopes IS NOT NULL)
 		  AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
 		  AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())`, digest[:], scope).Scan(&project)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -236,7 +239,8 @@ type projectResolution struct {
 // requests after the database lookup completes. All writes reauthorize in
 // their transaction. The existing bounded auth slots bound this map.
 func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte, scope string) (string,error) {
-	if scope != admissionWriteScope && scope != admissionReplayScope && scope != admissionBulkReplayScope {
+	if scope != admissionWriteScope && scope != admissionReplayScope &&
+		scope != admissionBulkReplayScope && scope != admissionDestinationTestScope {
 		return "", errAuthorization
 	}
 	key := projectResolutionKey{digest: digest, scope: scope}

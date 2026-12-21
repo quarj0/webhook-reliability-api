@@ -10,7 +10,7 @@ This is an implementation in progress, **not an enabled entitlement or customer 
 - Use one fresh, single-attempt transport per exact project/destination/URL. Permit only a matching signed POST. Do not share connection pools between destinations—even those on the same hostname—or fall back to an unauthenticated request on handshake failure.
 - Retain the existing explicit filtering HTTP CONNECT proxy, its error classification, server certificate/hostname validation using system trust roots, HTTPS receiver requirement, deadlines and no-redirect rule.
 - Restrict this foundation to HTTP proxies. Go uses transport TLS configuration for an HTTPS proxy handshake as well as the receiver handshake; permitting that without separate TLS state risks presenting a customer's client certificate to the proxy. Rehearse the actual filtering-proxy topology before enabling this feature.
-- A customer's receiver must configure its own trusted client CA and require certificate authentication. A normal TLS success on a server that did not request a client certificate is not evidence of mutual authentication. Do not advertise negotiated mutual authentication based on HTTP status alone.
+- A customer's receiver must configure its own trusted client CA and require certificate authentication. A receiver that does not request a client certificate gets no HTTP body; the scoped proxy tunnel checks the completed TLS handshake first. A server that requests but does not verify certificates cannot be proven to enforce trust by the sender. Do not advertise negotiated mutual authentication based on HTTP status alone.
 
 ### Stage 2: control plane and configuration projection
 

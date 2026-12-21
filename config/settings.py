@@ -363,6 +363,7 @@ SPECTACULAR_SETTINGS = {
             *_legacy_ingress_provider_choices,
             ("checkout", "Checkout.com"),
             ("sumsub", "Sumsub"),
+            ("standard_webhooks", "Standard Webhooks"),
             ("gitbucket", "GitBucket"),
             ("medusa_cloud", "Medusa Cloud"),
         ],
@@ -704,6 +705,7 @@ GO_DESTINATION_PROBE_SERVICE_TOKEN = env_optional_text(
 )
 GO_EVENT_API_ORIGIN = env_optional_text("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "")
 GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
+GO_SCOPED_EVENT_KEYS_ENABLED = env_bool("HOOKSTRIDE_GO_SCOPED_EVENT_KEYS_ENABLED", False)
 GO_NATIVE_SOURCE_PREVIEW_PROJECT = env_optional_text(
     "HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROJECT", "",
 )
@@ -711,6 +713,10 @@ GO_NATIVE_SOURCE_PREVIEW_PROVIDER = env_optional_text(
     "HOOKSTRIDE_GO_NATIVE_SOURCE_PREVIEW_PROVIDER", "",
 )
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
+# Dedicated execute-only polling control credential; dormant until commissioned.
+GO_POLLING_CONTROL_DATABASE_URL = env_optional_text(
+    "HOOKSTRIDE_GO_POLLING_CONTROL_DATABASE_URL", "",
+)
 # Alert availability is further gated by project ownership, plan and preference.
 GO_RECOVERY_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", True)
 GO_TERMINAL_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", True)

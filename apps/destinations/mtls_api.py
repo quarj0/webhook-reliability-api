@@ -9,7 +9,7 @@ from datetime import timedelta
 
 from django.core.exceptions import ImproperlyConfigured
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -27,13 +27,16 @@ from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, W
 from apps.destinations.models import EndpointMTLSCredential, ProjectMTLSEntitlement
 from apps.destinations.mtls_credentials import (
     CERTIFICATE_LIMIT,
+    INVALID_CREDENTIAL,
     PRIVATE_KEY_LIMIT,
     encrypt_client_identity,
     receiver_url_digest,
     require_https_receiver,
     validate_client_identity,
 )
+from apps.security.models import WorkspaceSAMLSession
 from apps.security.passwordless import require_secure_transport
+from apps.security.saml_identity import binding_is_current
 from apps.webhooks.models import Endpoint, Project
 
 
@@ -60,9 +63,45 @@ class MTLSPreparationInput(serializers.Serializer):
             raise serializers.ValidationError("Only certificate and private key are accepted.")
         try:
             self.metadata = validate_client_identity(**attrs, now=timezone.now())
-        except ValueError as exc:
-            raise serializers.ValidationError(str(exc)) from None
+        except ValueError:
+            raise serializers.ValidationError(INVALID_CREDENTIAL) from None
         return attrs
+
+
+def _lock_saml_write_scope(token, member, project):
+    """Revalidate revocable SAML proof inside the credential mutation.
+
+    The ordinary authentication step cannot protect against deletion of its
+    binding before this workspace transaction. Lock the exact scoped proof
+    and its trust rows; contention with a concurrent revoker denies the write
+    rather than waiting with an inverted lock acquisition order.
+    """
+    if token.login_method != ControlToken.LoginMethod.SAML:
+        return
+    try:
+        with transaction.atomic():
+            proof = (
+                WorkspaceSAMLSession.objects.select_related(
+                    "binding__configuration__account",
+                    "binding__membership__user",
+                )
+                .select_for_update(nowait=True)
+                .filter(
+                    token_id=token.pk,
+                    binding__configuration__account_id=project.account_id,
+                    binding__membership_id=member.pk,
+                    binding__membership__user_id=token.user_id,
+                )
+                .first()
+            )
+    except DatabaseError:
+        raise PermissionDenied("Workspace SAML session is unavailable.") from None
+    if (
+        proof is None
+        or proof.configuration_revision != proof.binding.configuration.revision
+        or not binding_is_current(proof.binding, timezone.now())
+    ):
+        raise PermissionDenied("Workspace SAML session is unavailable.")
 
 
 def _scope(request, project_id, destination_id, *, write):
@@ -77,6 +116,7 @@ def _scope(request, project_id, destination_id, *, write):
             Project.objects.select_for_update().filter(
                 id=project.pk,
                 account_id=project.account_id,
+                environment=Project.Environment.PRODUCTION,
                 is_active=True,
             ),
         )
@@ -116,6 +156,7 @@ def _scope(request, project_id, destination_id, *, write):
             raise PermissionDenied(
                 "Sign in again with your authenticator to manage client certificates."
             )
+        _lock_saml_write_scope(token, member, project)
     destinations = Endpoint.objects.filter(
         pk=destination_id,
         project_id=project.pk,

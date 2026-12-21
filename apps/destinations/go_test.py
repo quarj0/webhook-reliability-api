@@ -19,7 +19,7 @@ from apps.events.go_history import go_api_url, uses_go_history
 from apps.webhooks.models import APIKey, Endpoint
 
 _client = httpx.Client(timeout=4.0, follow_redirects=False, trust_env=False)
-_key_pattern = re.compile(r"whrk_[a-f0-9]{16}_[A-Za-z0-9_-]{43}")
+_key_pattern = re.compile(r"whrks?_[a-f0-9]{16}_[A-Za-z0-9_-]{43}")
 
 
 def go_destination_test_available(project):
@@ -60,7 +60,11 @@ class GoDestinationTestView(ControlPlaneAuthenticatedView):
             record = APIKey.objects.filter(
                 project=project, key_hash=sha256(key.encode("ascii")).hexdigest()
             ).first()
-        if record is None or not record.is_usable():
+        if (
+            record is None or not record.is_usable()
+            or (key.startswith("whrks_") != (record.scopes is not None))
+            or (record.scopes is not None and "events:write" not in record.scopes)
+        ):
             return Response(
                 {"detail": "Enter an active delivery API key for this project."}, status=400
             )

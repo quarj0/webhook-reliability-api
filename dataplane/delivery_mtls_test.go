@@ -295,3 +295,46 @@ func TestDeliveryMTLSScopedSignedRequestThroughProxy(t *testing.T) {
 		t.Fatalf("accepted plain HTTP receiver: %v", err)
 	}
 }
+
+func TestDeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate(t *testing.T) {
+	now := time.Now()
+	authority := newMTLSTestAuthority(t, now)
+	cert, key := authority.issue(t, 2, mtlsClientTemplate(now))
+	serverTemplate := &x509.Certificate{Subject: pkix.Name{CommonName: "receiver.example"}, DNSNames: []string{"receiver.example"}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	serverCert, serverKey := authority.issue(t, 3, serverTemplate)
+	serverPair, err := tls.X509KeyPair(serverCert, serverKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust := x509.NewCertPool()
+	trust.AddCert(authority.certificate)
+	var requests, connects atomic.Int64
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(200) }))
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{serverPair}, ClientAuth: tls.NoClientCert}
+	server.StartTLS()
+	defer server.Close()
+	proxyServer := mtlsFixtureProxy(t, server.Listener.Addr().String(), &connects)
+	defer proxyServer.Close()
+	proxy, _ := url.Parse(proxyServer.URL)
+	scope := destinationScope{project: "11111111-1111-4111-8111-111111111111", destination: "22222222-2222-4222-8222-222222222222"}
+	target := deliveryTarget{scope: scope, url: "https://receiver.example/receive", secret: []byte("test-only")}
+	client, err := newDestinationMTLSClient(scope, target.url, proxy, cert, key, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.closeIdleConnections()
+	client.client.Transport.(*http.Transport).TLSClientConfig.RootCAs = trust
+	req, err := signedDeliveryRequest(t.Context(), target, deliveryJob{id: "33333333-3333-4333-8333-333333333333", eventType: "test", createdAt: now, payload: []byte("{}")}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response, err := client.do(scope, req); !errors.Is(err, errMTLSRequest) {
+		if response != nil {
+			response.Body.Close()
+		}
+		t.Fatalf("receiver without client certificate request accepted: %v", err)
+	}
+	if requests.Load() != 0 || connects.Load() != 1 {
+		t.Fatalf("body leaked or wrong proxy attempts: requests=%d connects=%d", requests.Load(), connects.Load())
+	}
+}

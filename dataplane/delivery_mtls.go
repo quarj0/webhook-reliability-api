@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
@@ -9,8 +11,11 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -141,17 +146,102 @@ func newDestinationMTLSClient(scope destinationScope, rawURL string, proxy *url.
 	transport := client.Transport.(*http.Transport)
 	transport.DisableKeepAlives = true
 	transport.TLSClientConfig = &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		Certificates: []tls.Certificate{pair},
+		MinVersion: tls.VersionTLS12,
 		// RootCAs defaults to the system trust store; server hostname and
-		// certificate verification remain enabled. Never trust the client CA
-		// as a server CA, or add customer-controlled verification callbacks.
+		// certificate verification remain enabled.
+	}
+	// The usual net/http CONNECT client can send the application request
+	// even if the receiver never asks for a client certificate. Keep the
+	// same filtering proxy but complete and inspect the tunnel's TLS
+	// handshake before returning any usable HTTP connection.
+	transport.Proxy = nil
+	transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
+		return nil, errMTLSProxy
+	}
+	transport.DialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		return dialMTLSReceiver(ctx, network, address, receiver, filteringProxy, pair, transport.TLSClientConfig)
 	}
 	return &destinationMTLSClient{
 		scope: scope, receiver: receiver.String(), host: receiver.Host,
 		notBefore: pair.Leaf.NotBefore, notAfter: pair.Leaf.NotAfter,
 		client: client,
 	}, nil
+}
+
+// dialMTLSReceiver is a single explicit HTTP CONNECT tunnel to the existing
+// filtered proxy. No receiver DNS lookup or direct socket is made here.
+// A receiver that does not ask for the client certificate gets no HTTP body.
+func dialMTLSReceiver(ctx context.Context, network, address string, receiver, proxy *url.URL,
+	pair tls.Certificate, base *tls.Config,
+) (net.Conn, error) {
+	authority := net.JoinHostPort(receiver.Hostname(), "443")
+	if network != "tcp" || !strings.EqualFold(address, authority) || proxy.Scheme != "http" {
+		return nil, errMTLSScope
+	}
+	proxyPort := proxy.Port()
+	if proxyPort == "" {
+		proxyPort = "80"
+	}
+	dialer := &net.Dialer{Timeout: 2 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(proxy.Hostname(), proxyPort))
+	if err != nil {
+		return nil, errProxyUnavailable
+	}
+	success := false
+	defer func() {
+		if !success {
+			_ = conn.Close()
+		}
+	}()
+	setDeadline := func() error {
+		deadline := time.Now().Add(3 * time.Second)
+		if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+			deadline = limit
+		}
+		return conn.SetDeadline(deadline)
+	}
+	if err := setDeadline(); err != nil {
+		return nil, errProxyTunnel
+	}
+	connect := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: authority}, Host: authority, Header: make(http.Header)}
+	if err := connect.Write(conn); err != nil {
+		return nil, errProxyTunnel
+	}
+	reader := bufio.NewReader(io.LimitReader(conn, 16*1024))
+	response, err := http.ReadResponse(reader, connect)
+	if err != nil {
+		return nil, errProxyTunnel
+	}
+	if response.StatusCode == http.StatusForbidden {
+		return nil, errProxyPolicy
+	}
+	if response.StatusCode != http.StatusOK || reader.Buffered() != 0 {
+		return nil, errProxyTunnel
+	}
+	// CONNECT responses cannot carry an application body. Do not read an
+	// unbounded body; the connection is now dedicated to TLS.
+	if err := setDeadline(); err != nil {
+		return nil, errMTLSRequest
+	}
+	cfg := base.Clone()
+	cfg.ServerName = receiver.Hostname()
+	requested := false
+	cfg.GetClientCertificate = func(info *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		if err := info.SupportsCertificate(&pair); err != nil {
+			return nil, errMTLSCredential
+		}
+		requested = true
+		return &pair, nil
+	}
+	tunneled := tls.Client(conn, cfg)
+	if err := tunneled.HandshakeContext(ctx); err != nil || !requested {
+		return nil, errMTLSRequest
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		return nil, errMTLSRequest
+	}
+	success = true
+	return tunneled, nil
 }
 
 // do permits one signed delivery to the exact destination scope and URL. No
@@ -162,7 +252,7 @@ func (c *destinationMTLSClient) do(scope destinationScope, req *http.Request) (*
 	if scope != c.scope || req == nil || req.URL == nil || req.URL.String() != c.receiver ||
 		(req.Host != "" && req.Host != c.host) || req.Method != http.MethodPost ||
 		req.Header.Get("X-Webhook-Destination") != c.scope.destination ||
-		req.Header.Get("X-Webhook-Signature") == "" {
+		!signedMTLSRequest(req.Header) {
 		return nil, errMTLSScope
 	}
 	now := time.Now()
@@ -184,6 +274,12 @@ func (c *destinationMTLSClient) do(scope destinationScope, req *http.Request) (*
 		}
 	}
 	return nil, errMTLSRequest
+}
+
+func signedMTLSRequest(header http.Header) bool {
+	legacy := header.Get("X-Webhook-Signature") != ""
+	standard := header.Get("Webhook-Signature") != "" && header.Get("Webhook-Id") != "" && header.Get("Webhook-Timestamp") != ""
+	return legacy != standard
 }
 
 func (c *destinationMTLSClient) closeIdleConnections() {
