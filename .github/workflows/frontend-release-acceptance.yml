@@ -43,6 +43,8 @@ jobs:
       - name: Verify exact scoped event key adapter
         working-directory: frontend
         run: node tests/scoped-event-keys/check.mjs
+      - name: Verify backup passkey recovery BFF boundaries
+        run: node tests/backup-passkey/check.mjs
       - name: Install Chromium for replacement dashboard tests
         run: pnpm exec playwright install --with-deps chromium
       - name: Verify replacement dashboard in desktop and mobile browsers
