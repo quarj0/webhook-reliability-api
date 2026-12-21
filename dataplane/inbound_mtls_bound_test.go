@@ -74,20 +74,26 @@ func TestInboundMTLSBoundTransactionRechecksGrant(t *testing.T) {
 	assertDeniedLookup(cert, external)
 	denied(identity)
 	mustExec("UPDATE hookstride_data.inbound_mtls_keys SET project_id=$2::uuid WHERE external_digest=$1", external[:], tenant.project)
-	// Rehearse unauthorized scope in a disposable transaction, without
-	// modifying the ordinary compatibility guard in the deployed schema.
+	// Rehearse unauthorized scope with an independently issued read-only
+	// key in a disposable transaction, preserving the immutable grants.
 	scopeTx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer scopeTx.Rollback(ctx)
-	if _, err := scopeTx.Exec(ctx, "ALTER TABLE hookstride_data.api_keys DROP CONSTRAINT go_api_key_legacy_scope_only"); err != nil {
+	readOnly := sha256.Sum256([]byte("mtls read-only fixture " + tenant.project))
+	if _, err := scopeTx.Exec(ctx, "INSERT INTO hookstride_data.api_keys(digest,project_id,expires_at,scopes) VALUES($1,$2::uuid,now()+interval '5 minutes',ARRAY['events:read'])", readOnly[:], tenant.project); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scopeTx.Exec(ctx, "UPDATE hookstride_data.api_keys SET scopes=ARRAY['events:read'] WHERE digest=$1", internal[:]); err != nil {
+	if _, err := scopeTx.Exec(ctx, "UPDATE hookstride_data.inbound_mtls_keys SET internal_digest=$2 WHERE external_digest=$1", external[:], readOnly[:]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lookupBoundMTLSKey(ctx, scopeTx, external, cert, &identity); !errors.Is(err, errAuthorization) {
+	readOnlyIdentity := identity
+	readOnlyIdentity.internal = readOnly
+	if _, err := lookupBoundMTLSKey(ctx, scopeTx, external, cert, nil); !errors.Is(err, errAuthorization) {
+		t.Fatalf("read-only scope admitted by initial binding lookup: %v", err)
+	}
+	if _, err := lookupBoundMTLSKey(ctx, scopeTx, external, cert, &readOnlyIdentity); !errors.Is(err, errAuthorization) {
 		t.Fatalf("read-only scope admitted: %v", err)
 	}
 	if err := scopeTx.Rollback(ctx); err != nil {

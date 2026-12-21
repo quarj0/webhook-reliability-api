@@ -191,6 +191,7 @@ func main() {
 		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
 			publicManagedIngress: os.Args[1] == "serve-public-ingress",
 			previewAuthorization: previewAuthorization,
+			scopedKeyCapability:  (postgresStore{ingressReader}).scopedEventKeyCapability,
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),

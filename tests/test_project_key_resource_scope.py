@@ -28,7 +28,7 @@ class ProjectKeyResourceScopeTests(SimpleTestCase):
         authentication = ProjectAPIKeyAuthentication()
         with patch(
             "apps.webhooks.authentication.get_authorization_header",
-            return_value=b"Bearer whrk_fixture_only",
+            return_value=b"Bearer whrks_" + b"a" * 16 + b"_" + b"b" * 43,
         ), patch("apps.webhooks.authentication.APIKey.objects") as objects:
             objects.select_related.return_value.get.return_value = key
 
@@ -105,7 +105,7 @@ class ProjectKeyResourceScopeTests(SimpleTestCase):
         authentication = ProjectAPIKeyAuthentication()
         with patch(
             "apps.webhooks.authentication.get_authorization_header",
-            return_value=b"Bearer whrk_fixture_only",
+            return_value=b"Bearer whrks_" + b"a" * 16 + b"_" + b"b" * 43,
         ), patch("apps.webhooks.authentication.APIKey.objects") as objects:
             objects.select_related.return_value.get.return_value = key
             with self.assertRaises(PermissionDenied):
