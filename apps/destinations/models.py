@@ -1,6 +1,10 @@
-"""Short-lived readback of separately commissioned Go replay capability."""
+"""Scoped destination credential and runtime readback state."""
+
+import uuid
 
 from django.db import models
+
+from apps.webhooks.models import Endpoint, Project
 
 
 class ProjectReplayRuntime(models.Model):
@@ -12,3 +16,63 @@ class ProjectReplayRuntime(models.Model):
     verified_until = models.DateTimeField()
     # Only saved preference identities, never sealed receiver configuration.
     policies = models.JSONField(default=dict)
+
+
+class ProjectMTLSEntitlement(models.Model):
+    """Operator-issued, scoped entitlement from an approved custom contract.
+
+    No user API provisions a grant. An unknown plan, an inactive or expired
+    grant, or a project transferred to a different workspace never qualifies.
+    """
+
+    project = models.OneToOneField(
+        Project,
+        primary_key=True,
+        on_delete=models.CASCADE,
+        related_name="mtls_entitlement",
+    )
+    account = models.ForeignKey(
+        "webhooks.Account",
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+    environment = models.CharField(
+        max_length=10,
+        choices=Project.Environment.choices,
+        editable=False,
+    )
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class EndpointMTLSCredential(models.Model):
+    """Encrypted, prepared client identity; not a live authentication mode yet."""
+
+    endpoint = models.OneToOneField(
+        Endpoint,
+        primary_key=True,
+        on_delete=models.CASCADE,
+        related_name="mtls_credential",
+    )
+    generation = models.UUIDField(default=uuid.uuid4, editable=False)
+    certificate_fingerprint = models.CharField(max_length=64, editable=False)
+    receiver_url_digest = models.CharField(max_length=64, editable=False)
+    valid_from = models.DateTimeField()
+    valid_until = models.DateTimeField()
+    credential_ciphertext = models.TextField(editable=False)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(valid_until__gt=models.F("valid_from")),
+                name="ingress_mtls_credential_validity",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(revoked_at__isnull=True) & ~models.Q(credential_ciphertext=""))
+                | (models.Q(revoked_at__isnull=False) & models.Q(credential_ciphertext="")),
+                name="ingress_mtls_credential_revocation",
+            ),
+        ]

@@ -38,6 +38,7 @@ from apps.destinations.api_views import (
     DestinationRotateSecretView,
 )
 from apps.destinations.go_test import GoDestinationTestView
+from apps.destinations.mtls_api import DestinationMTLSPreparationView
 from apps.destinations.observability import DestinationObservabilityView
 from apps.destinations.payload_preview import DeliveryPayloadPreviewView
 from apps.destinations.reachability import DestinationProbeView
@@ -572,6 +573,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/go-test/",
         GoDestinationTestView.as_view(),
         name="control-destination-go-test",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/<uuid:destination_id>/mtls/",
+        DestinationMTLSPreparationView.as_view(),
+        name="control-destination-mtls-preparation",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/health/",
