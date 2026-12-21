@@ -24,7 +24,7 @@ Before any runtime activation:
 
 ### Stage 3: inbound mutual TLS (separate rollout)
 
-Use a dedicated API hostname for opt-in enterprise clients; never require a client certificate on the shared provider ingress hostname. Verify certificate acceptance at the edge and map the verified identity to an explicitly provisioned project/environment binding. Enforce API key scope and existing event admission/signature checks as before. Authenticate any forwarded certificate facts through a private authenticated edge-to-origin channel; never accept a public caller's certificate identity header. Rehearse revocation, rotation, cross-tenant denial, provider compatibility, proxy bypass and certificate lifecycle before publication.
+Use a dedicated API hostname for opt-in enterprise clients; never require a client certificate on the shared provider ingress hostname. Use raw TCP passthrough to the dedicated Go TLS listener and map the actual TLS-verified client identity to an explicitly provisioned project/environment binding. Enforce the distinct mTLS token scope and existing admission checks before any event write. Do not accept forwarded client certificate headers or fallback to the public API key listener. Rehearse revocation, rotation, cross-tenant denial, provider compatibility, proxy bypass and certificate lifecycle before publication.
 
 ## Release gates
 
@@ -52,3 +52,58 @@ the preparation. Deployment-key rotation must preserve or intentionally
 re-provision this encrypted material; never copy the ciphertext into logs or
 plaintext config. The production ingress key is required, no development
 fallback.
+
+### Runtime authority rehearsal
+
+The next dormant Go slice stores an immutable required-mTLS marker with
+scope, generation, per-publication nonce and short expiry. An old ordinary
+publisher cannot replace a required config, extend its lifetime, or delete
+the fence on an active destination. Permanent account erasure of an inactive
+project after event cleanup remains possible for the privileged deletion
+role. Owner-only projector/lease check functions are not granted to runtime
+roles by this slice.
+
+The actual Go worker resolves required v4 only; it never falls back to the
+shared HTTP client. It verifies the precise project/workspace/destination,
+configuration digest, generation, lease and expiration before dialing and
+again after the filtered CONNECT TLS handshake but before any application
+body. The regression uses actual PostgreSQL admission/lease, a filtering
+proxy, and TLS authentication plus either legacy Hookstride HMAC or Standard
+Webhooks signatures. The v4 wrapper preserves the existing v1/v2/v3 delivery
+contract without reinterpreting the signing protocol; polling destinations
+remain outside the HTTP credential and projection audience. A
+revocation after TLS completes prevents the subsequent HTTP request. The
+projector is wired to the explicitly commissioned staging fleet snapshot
+only. It is not activated on any deployed destination. Before self-service activation, require a paused or
+fresh receiver and authoritative marker acknowledgment so ordinary deliveries
+cannot be observed as mutually authenticated during mixed-version rollout.
+
+### Staging runtime commissioning (operator-only; default off)
+
+The independently installed `mtls_runtime_authority` row must bind the exact
+canonical Go project/workspace, staging publisher role, worker role, mode and
+expiry. Grant the scoped publisher EXECUTE only for the four publish and
+tombstone functions. The owner fleet transaction takes its normal workspace
+lock then SET LOCAL ROLE to that explicitly provisioned role; an unrelated
+valid project/workspace pair still fails. The ordinary publisher cannot forge
+a new nonce to bypass the configuration guard. The worker's only additional
+permission is EXECUTE on `verify_mtls_delivery_claim` for its assigned role.
+
+The separately approved staging database must be named
+`hookstride_go_staging`, match the pinned target, and use explicitly set
+`HOOKSTRIDE_GO_STAGING_MTLS=1` and
+`HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN`. Before resuming a receiver,
+`prepare_mtls_staging_runtime` requires an existing commissioned Production
+project in that dev database, exact confirmations, valid contract and
+credential, and an already paused and drained Go destination. It commits
+the sticky Go tombstone before releasing the locked Django update. If
+configuration is disabled, expired, revoked, or changed, the receiver is
+never silently downgraded to ordinary signing; an invalid receiver is
+tombstoned independently while unrelated ordinary destinations continue.
+Explicit decommissioning/opt-out is a separate operator procedure, not
+credential deletion or rotation.
+
+Current local acceptance includes actual Django/PostgreSQL projection to the
+restricted Go publisher, v4 scope and signing, revocation tombstone, ordinary
+receiver isolation, and actual TLS receiver delivery. This document is not
+authorizing a production deployment, grants, or customer certificate creation.

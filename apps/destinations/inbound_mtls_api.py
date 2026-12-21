@@ -1,0 +1,223 @@
+"""Prepare scoped inbound mTLS credentials; no public listener activation."""
+
+import hashlib
+import secrets
+from datetime import timedelta
+
+from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.parsers import JSONParser
+from rest_framework.response import Response
+
+from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.models import WorkspaceAuditEvent
+from apps.destinations.models import InboundMTLSCredential, ProjectMTLSEntitlement
+from apps.destinations.mtls_api import mtls_project_scope
+from apps.destinations.mtls_credentials import CERTIFICATE_LIMIT, _certificates, _extension
+
+MAX_ACTIVE = 10
+PRIVATE = {"Cache-Control": "private, no-store"}
+
+
+def _client_certificate(value):
+    try:
+        chain = _certificates(value.encode("ascii"))
+        if len(chain) != 1:
+            raise ValueError
+        cert = chain[0]
+        now = timezone.now()
+        basic = _extension(cert, x509.BasicConstraints)
+        usage = _extension(cert, x509.KeyUsage)
+        eku = _extension(cert, x509.ExtendedKeyUsage)
+        key = cert.public_key()
+        if (
+            not cert.not_valid_before_utc <= now < cert.not_valid_after_utc
+            or (basic is not None and basic.ca)
+            or (usage is not None and not usage.digital_signature)
+            or eku is None
+            or ExtendedKeyUsageOID.CLIENT_AUTH not in eku
+            or not (
+                isinstance(key, rsa.RSAPublicKey)
+                and key.key_size >= 2048
+                or isinstance(key, ec.EllipticCurvePublicKey)
+                and isinstance(key.curve, (ec.SECP256R1, ec.SECP384R1, ec.SECP521R1))
+                or isinstance(key, ed25519.Ed25519PublicKey)
+            )
+        ):
+            raise ValueError
+        return cert.fingerprint(hashes.SHA256()).hex(), cert.not_valid_after_utc
+    except ValueError, TypeError, UnicodeError, UnsupportedAlgorithm, x509.DuplicateExtension:
+        raise ValidationError(
+            "Provide a valid PEM client-authentication leaf certificate."
+        ) from None
+
+
+class InboundMTLSInput(serializers.Serializer):
+    name = serializers.CharField(max_length=100)
+    certificate_pem = serializers.CharField(max_length=CERTIFICATE_LIMIT, write_only=True)
+    expires_days = serializers.IntegerField(min_value=1, max_value=365)
+
+    def to_internal_value(self, data):
+        if not isinstance(data, dict) or set(data) != set(self.fields):
+            raise ValidationError(
+                {"non_field_errors": ["Submit only name, client certificate and expiry."]}
+            )
+        return super().to_internal_value(data)
+
+    def validate_certificate_pem(self, value):
+        return _client_certificate(value)
+
+
+class InboundMTLSMetadata(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    masked_key = serializers.CharField()
+    certificate_fingerprint = serializers.CharField()
+    certificate_expires_at = serializers.DateTimeField()
+    expires_at = serializers.DateTimeField()
+    revoked_at = serializers.DateTimeField(allow_null=True)
+    created_at = serializers.DateTimeField()
+
+
+class InboundMTLSStatus(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    environment = serializers.CharField()
+    entitled = serializers.BooleanField()
+    runtime_available = serializers.BooleanField()
+    credentials = InboundMTLSMetadata(many=True)
+
+
+class InboundMTLSIssueResult(serializers.Serializer):
+    credential = InboundMTLSMetadata()
+    token = serializers.CharField()
+    runtime_available = serializers.BooleanField()
+
+
+def _credential_rows(project, *, lock=False):
+    rows = InboundMTLSCredential.objects.filter(
+        account_id=project.account_id,
+        project_id=project.pk,
+        environment=project.environment,
+    )
+    return rows.select_for_update() if lock else rows
+
+
+def _grant(project, *, lock=False):
+    rows = ProjectMTLSEntitlement.objects.filter(
+        account_id=project.account_id,
+        project_id=project.pk,
+        environment=project.environment,
+        revoked_at__isnull=True,
+        expires_at__gt=timezone.now(),
+    )
+    if lock:
+        rows = rows.select_for_update()
+    return rows.first()
+
+
+class InboundMTLSCredentialsView(ControlPlaneAuthenticatedView):
+    parser_classes = [JSONParser]
+
+    @extend_schema(responses=InboundMTLSStatus)
+    def get(self, request, project_id):
+        project = mtls_project_scope(request, project_id, write=False)
+        rows = _credential_rows(project).order_by("-created_at")[:100]
+        return Response(
+            {
+                "project_id": project.pk,
+                "environment": project.environment,
+                "entitled": _grant(project) is not None,
+                "runtime_available": False,
+                "credentials": InboundMTLSMetadata(rows, many=True).data,
+            },
+            headers=PRIVATE,
+        )
+
+    @extend_schema(request=InboundMTLSInput, responses={201: InboundMTLSIssueResult})
+    @transaction.atomic
+    @sensitive_variables("raw", "internal")
+    def post(self, request, project_id):
+        project = mtls_project_scope(request, project_id, write=True)
+        grant = _grant(project, lock=True)
+        if grant is None:
+            raise PermissionDenied("An approved custom-contract mTLS entitlement is required.")
+        data = InboundMTLSInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        now = timezone.now()
+        if (
+            _credential_rows(project, lock=True)
+            .filter(
+                revoked_at__isnull=True,
+                expires_at__gt=now,
+            )
+            .count()
+            >= MAX_ACTIVE
+        ):
+            raise ValidationError("Revoke an existing inbound client credential first.")
+        fingerprint, cert_expiry = data.validated_data["certificate_pem"]
+        expires = min(
+            now + timedelta(days=data.validated_data["expires_days"]),
+            cert_expiry,
+            grant.expires_at,
+        )
+        if expires <= now:
+            raise ValidationError("The certificate or contract expires too soon.")
+        raw = "whmtls_" + secrets.token_hex(32)
+        internal = secrets.token_hex(32)
+        credential = InboundMTLSCredential.objects.create(
+            project=project,
+            account_id=project.account_id,
+            environment=project.environment,
+            name=data.validated_data["name"],
+            external_digest=hashlib.sha256(raw.encode()).hexdigest(),
+            internal_digest=internal,
+            masked_key=raw[:15] + "…" + raw[-4:],
+            certificate_fingerprint=fingerprint,
+            certificate_expires_at=cert_expiry,
+            expires_at=expires,
+        )
+        WorkspaceAuditEvent.objects.create(
+            account_id=project.account_id,
+            actor=request.user,
+            action="mtls.inbound.prepared",
+            subject=str(credential.pk),
+            metadata={"generation": str(credential.generation)},
+        )
+        return Response(
+            {
+                "credential": InboundMTLSMetadata(credential).data,
+                "token": raw,
+                "runtime_available": False,
+            },
+            status=201,
+            headers=PRIVATE,
+        )
+
+
+class InboundMTLSCredentialRevokeView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=None, responses={200: InboundMTLSMetadata})
+    @transaction.atomic
+    def delete(self, request, project_id, credential_id):
+        project = mtls_project_scope(request, project_id, write=True)
+        credential = get_object_or_404(_credential_rows(project, lock=True), pk=credential_id)
+        if credential.revoked_at is None:
+            credential.revoked_at = timezone.now()
+            credential.save(update_fields=["revoked_at"])
+            WorkspaceAuditEvent.objects.create(
+                account_id=project.account_id,
+                actor=request.user,
+                action="mtls.inbound.revoked",
+                subject=str(credential.pk),
+                metadata={"generation": str(credential.generation)},
+            )
+        return Response(InboundMTLSMetadata(credential).data, headers=PRIVATE)

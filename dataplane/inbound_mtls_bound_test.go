@@ -30,13 +30,14 @@ func TestInboundMTLSBoundTransactionRechecksGrant(t *testing.T) {
  VALUES($1::uuid,date_trunc('month',now() AT TIME ZONE 'UTC')::date,100,clock_timestamp()+interval '1 hour')`, workspace)
 	mustExec("INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES($1::uuid,$2::uuid)", tenant.project, workspace)
 	mustExec("UPDATE hookstride_data.projects SET config_expires_at=now()+interval '1 hour' WHERE id=$1::uuid", tenant.project)
+	mustExec("INSERT INTO hookstride_data.mtls_runtime_authority(project_id,workspace_id,publisher_login,worker_login,listener_login,ingress_writer_login,inbound_enabled,outbound_enabled,expires_at) VALUES($1::uuid,$2::uuid,to_regrole(session_user)::oid,to_regrole(session_user)::oid,to_regrole(session_user)::oid,to_regrole(session_user)::oid,true,false,now()+interval '30 minutes')", tenant.project, workspace)
 	var internal [32]byte
 	if _, err := rand.Read(internal[:]); err != nil {
 		t.Fatal(err)
 	}
 	external := sha256.Sum256([]byte(inboundFixtureKey + tenant.project))
 	cert := sha256.Sum256([]byte("test cert " + tenant.project))
-	mustExec("INSERT INTO hookstride_data.api_keys(digest,project_id,expires_at) VALUES($1,$2::uuid,now()+interval '5 minutes')", internal[:], tenant.project)
+	mustExec("INSERT INTO hookstride_data.api_keys(digest,project_id,expires_at,scopes) VALUES($1,$2::uuid,now()+interval '5 minutes',ARRAY['events:write'])", internal[:], tenant.project)
 	mustExec(`INSERT INTO hookstride_data.inbound_mtls_keys(external_digest,internal_digest,certificate_fingerprint,workspace_id,project_id,environment,generation,expires_at)
  VALUES($1,$2,$3,$4::uuid,$5::uuid,'production',gen_random_uuid(),now()+interval '2 minutes')`, external[:], internal[:], cert[:], workspace, tenant.project)
 	store := postgresStore{pool}
@@ -99,6 +100,12 @@ func TestInboundMTLSBoundTransactionRechecksGrant(t *testing.T) {
 	if err := scopeTx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// An independently revoked operator scope wins even while the token and
+	// certificate are both still live and the original lookup already passed.
+	mustExec("UPDATE hookstride_data.mtls_runtime_authority SET inbound_enabled=false WHERE project_id=$1::uuid", tenant.project)
+	assertDeniedLookup(cert, external)
+	denied(identity)
+	mustExec("UPDATE hookstride_data.mtls_runtime_authority SET inbound_enabled=true WHERE project_id=$1::uuid", tenant.project)
 	// Live certificate binding but revoked or expired backing key.
 	mustExec("UPDATE hookstride_data.api_keys SET revoked_at=now() WHERE digest=$1", internal[:])
 	assertDeniedLookup(cert, external)

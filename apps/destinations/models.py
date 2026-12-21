@@ -44,6 +44,8 @@ class ProjectMTLSEntitlement(models.Model):
     expires_at = models.DateTimeField()
     revoked_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    runtime_inbound = models.BooleanField(default=False)
+    runtime_outbound = models.BooleanField(default=False)
 
 
 class EndpointMTLSCredential(models.Model):
@@ -63,6 +65,8 @@ class EndpointMTLSCredential(models.Model):
     credential_ciphertext = models.TextField(editable=False)
     revoked_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
+    # Never clear on rotation, revocation or entitlement expiry.
+    required_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         constraints = [
@@ -74,5 +78,36 @@ class EndpointMTLSCredential(models.Model):
                 condition=(models.Q(revoked_at__isnull=True) & ~models.Q(credential_ciphertext=""))
                 | (models.Q(revoked_at__isnull=False) & models.Q(credential_ciphertext="")),
                 name="ingress_mtls_credential_revocation",
+            ),
+        ]
+
+
+class InboundMTLSCredential(models.Model):
+    """Prepared project-bound external mTLS token and independent internal digest."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="inbound_mtls_keys")
+    account = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE, related_name="+")
+    environment = models.CharField(max_length=10, choices=Project.Environment.choices)
+    name = models.CharField(max_length=100)
+    generation = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    external_digest = models.CharField(max_length=64, unique=True, editable=False)
+    internal_digest = models.CharField(max_length=64, unique=True, editable=False)
+    masked_key = models.CharField(max_length=32, editable=False)
+    certificate_fingerprint = models.CharField(max_length=64, editable=False)
+    certificate_expires_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(external_digest=models.F("internal_digest")),
+                name="mtls_inbound_key_audiences",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expires_at__lte=models.F("certificate_expires_at")),
+                name="mtls_inbound_certificate_expiry",
             ),
         ]

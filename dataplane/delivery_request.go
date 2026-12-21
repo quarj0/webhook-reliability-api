@@ -16,6 +16,7 @@ import (
 )
 
 type deliveryTarget struct {
+	mtls             *sealedMTLSMaterial
 	scope            destinationScope
 	url              string
 	secret           []byte

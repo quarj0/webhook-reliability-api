@@ -1,12 +1,15 @@
 """Disposable control-plane tests for dormant outbound mTLS preparation."""
 
 import base64
+import json
+import os
 from datetime import timedelta
 from uuid import uuid4
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -18,6 +21,7 @@ from rest_framework.test import APIClient
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, WorkspaceAuditEvent
 from apps.destinations.models import EndpointMTLSCredential, ProjectMTLSEntitlement
 from apps.destinations.mtls_credentials import decrypt_client_identity
+from apps.destinations.mtls_projection import seal_mtls_projection
 from apps.webhooks.models import Account, APIKey, Endpoint, Project
 
 
@@ -134,6 +138,7 @@ class DestinationMTLSPreparationTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["state"], "prepared")
         self.assertFalse(response.data["activation_available"])
+        self.assertFalse(response.data["required"])
         self.assertFalse(response.data["delivery_authentication_enforced"])
         self.assertEqual(response["Cache-Control"], "private, no-store")
         credential = EndpointMTLSCredential.objects.get(endpoint=self.endpoint)
@@ -311,3 +316,64 @@ class DestinationMTLSPreparationTests(TestCase):
         call_command("stage_project_mtls", *args, "--revoke")
         grant.refresh_from_db()
         self.assertIsNotNone(grant.revoked_at)
+
+    def test_mtls_projection_scope_and_short_expiry(self):
+        grant = self.grant()
+        material = identity()
+        issued = self.client.put(self.url(), material, format="json", secure=True)
+        self.assertEqual(issued.status_code, 200)
+        credential = EndpointMTLSCredential.objects.get(endpoint=self.endpoint)
+        key = b"g" * 32
+        now = timezone.now()
+        aad = f"hookstride:go-destination:v1:{self.project.pk}:{self.endpoint.pk}".encode()
+        inner = os.urandom(12)
+        inner += AESGCM(key).encrypt(
+            inner,
+            json.dumps(
+                {
+                    "url": self.endpoint.url,
+                    "secret": "isolated-signing-fixture",
+                    "auto_replay_policy": (b"r" * 32).hex(),
+                }
+            ).encode(),
+            aad,
+        )
+        blob, policy = seal_mtls_projection(
+            self.endpoint,
+            credential,
+            grant,
+            inner,
+            key,
+            now=now,
+        )
+        self.assertEqual(len(policy), 32)
+        self.assertNotEqual(policy, b"r" * 32)
+        self.assertNotIn(b"PRIVATE KEY", blob)
+        outer_aad = aad.replace(b":v1:", b":v4:")
+        decoded = json.loads(AESGCM(key).decrypt(blob[:12], blob[12:], outer_aad))
+        self.assertEqual(decoded["workspace"], str(self.account.pk))
+        self.assertEqual(decoded["environment"], "production")
+        self.assertEqual(base64.b64decode(decoded["delivery"]), inner)
+        self.assertEqual(decoded["certificate_pem"], material["certificate_pem"])
+        self.assertEqual(decoded["auto_replay_policy"], policy.hex())
+        self.assertLessEqual(decoded["expires_at"] - decoded["issued_at"], 300)
+        with self.assertRaises(ValueError):
+            seal_mtls_projection(
+                self.other_endpoint,
+                credential,
+                grant,
+                inner,
+                key,
+                now=now,
+            )
+        grant.account = self.foreign
+        with self.assertRaises(ValueError):
+            seal_mtls_projection(self.endpoint, credential, grant, inner, key, now=now)
+        grant.account = self.account
+        grant.revoked_at = now
+        with self.assertRaises(ValueError):
+            seal_mtls_projection(self.endpoint, credential, grant, inner, key, now=now)
+        grant.revoked_at = None
+        self.endpoint.url = "https://receiver.example.com/changed"
+        with self.assertRaises(ValueError):
+            seal_mtls_projection(self.endpoint, credential, grant, inner, key, now=now)

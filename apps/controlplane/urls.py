@@ -38,6 +38,10 @@ from apps.destinations.api_views import (
     DestinationRotateSecretView,
 )
 from apps.destinations.go_test import GoDestinationTestView
+from apps.destinations.inbound_mtls_api import (
+    InboundMTLSCredentialRevokeView,
+    InboundMTLSCredentialsView,
+)
 from apps.destinations.mtls_api import DestinationMTLSPreparationView
 from apps.destinations.observability import DestinationObservabilityView
 from apps.destinations.payload_preview import DeliveryPayloadPreviewView
@@ -573,6 +577,16 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/go-test/",
         GoDestinationTestView.as_view(),
         name="control-destination-go-test",
+    ),
+    path(
+        "projects/<uuid:project_id>/mtls/inbound/",
+        InboundMTLSCredentialsView.as_view(),
+        name="control-inbound-mtls-credentials",
+    ),
+    path(
+        "projects/<uuid:project_id>/mtls/inbound/credentials/<uuid:credential_id>/",
+        InboundMTLSCredentialRevokeView.as_view(),
+        name="control-inbound-mtls-credential-revoke",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/mtls/",

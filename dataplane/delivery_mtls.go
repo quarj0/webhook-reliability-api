@@ -122,8 +122,8 @@ type destinationMTLSClient struct {
 }
 
 func newDestinationMTLSClient(scope destinationScope, rawURL string, proxy *url.URL,
-	certificatePEM, keyPEM []byte, now time.Time) (*destinationMTLSClient, error) {
-	if !uuidPattern.MatchString(scope.project) || !uuidPattern.MatchString(scope.destination) ||
+	certificatePEM, keyPEM []byte, now time.Time, authorization ...func(context.Context) error) (*destinationMTLSClient, error) {
+	if len(authorization) > 1 || !uuidPattern.MatchString(scope.project) || !uuidPattern.MatchString(scope.destination) ||
 		!validReceiverURL(rawURL) {
 		return nil, errMTLSScope
 	}
@@ -159,7 +159,7 @@ func newDestinationMTLSClient(scope destinationScope, rawURL string, proxy *url.
 		return nil, errMTLSProxy
 	}
 	transport.DialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		return dialMTLSReceiver(ctx, network, address, receiver, filteringProxy, pair, transport.TLSClientConfig)
+		return dialMTLSReceiver(ctx, network, address, receiver, filteringProxy, pair, transport.TLSClientConfig, authorization...)
 	}
 	return &destinationMTLSClient{
 		scope: scope, receiver: receiver.String(), host: receiver.Host,
@@ -172,7 +172,7 @@ func newDestinationMTLSClient(scope destinationScope, rawURL string, proxy *url.
 // filtered proxy. No receiver DNS lookup or direct socket is made here.
 // A receiver that does not ask for the client certificate gets no HTTP body.
 func dialMTLSReceiver(ctx context.Context, network, address string, receiver, proxy *url.URL,
-	pair tls.Certificate, base *tls.Config,
+	pair tls.Certificate, base *tls.Config, authorization ...func(context.Context) error,
 ) (net.Conn, error) {
 	authority := net.JoinHostPort(receiver.Hostname(), "443")
 	if network != "tcp" || !strings.EqualFold(address, authority) || proxy.Scheme != "http" {
@@ -237,6 +237,13 @@ func dialMTLSReceiver(ctx context.Context, network, address string, receiver, pr
 	if err := tunneled.HandshakeContext(ctx); err != nil || !requested {
 		return nil, errMTLSRequest
 	}
+	// Recheck the durable claim after the actual TLS exchange and immediately
+	// before any application bytes are written. In-flight completed writes
+	// cannot be retroactively revoked.
+	if len(authorization) == 1 && authorization[0](ctx) != nil {
+		return nil, errMTLSScope
+	}
+
 	if err := conn.SetDeadline(time.Time{}); err != nil {
 		return nil, errMTLSRequest
 	}
@@ -268,7 +275,7 @@ func (c *destinationMTLSClient) do(scope destinationScope, req *http.Request) (*
 	}
 	// Preserve the existing proxy classifications without exposing URL paths,
 	// certificate names, TLS errors, or any customer-provided diagnostics.
-	for _, known := range []error{errProxyUnavailable, errProxyTunnel, errProxyPolicy} {
+	for _, known := range []error{errProxyUnavailable, errProxyTunnel, errProxyPolicy, errMTLSScope, errMTLSCredential} {
 		if errors.Is(err, known) {
 			return nil, known
 		}

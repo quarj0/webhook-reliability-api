@@ -6,13 +6,19 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Real TLS and the production database authorizer + durable event-write API,
@@ -30,6 +36,33 @@ func TestInboundMTLSRealTLSDatabaseBoundary(t *testing.T) {
 		if _, err := pool.Exec(ctx, q, args...); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Use a separate actual authentication login with EXECUTE only. This
+	// grants no access to the ordinary API key or customer project tables.
+	role := "mtls_auth_" + strings.ReplaceAll(tenant.project, "-", "")[:16]
+	quoted := pgx.Identifier{role}.Sanitize()
+	mustExec("CREATE ROLE " + quoted + " LOGIN PASSWORD 'mtls-fixture-local-only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")
+	mustExec("GRANT USAGE ON SCHEMA hookstride_data TO " + quoted)
+	mustExec("GRANT EXECUTE ON FUNCTION hookstride_data.lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid) TO " + quoted)
+	conf, err := pgxpool.ParseConfig(os.Getenv("HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf.ConnConfig.User = role
+	conf.ConnConfig.Password = "mtls-fixture-local-only"
+	reader, err := pgxpool.NewWithConfig(ctx, conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		reader.Close()
+		mustExec("DELETE FROM hookstride_data.mtls_runtime_authority WHERE project_id=$1::uuid", tenant.project)
+		mustExec("DROP OWNED BY " + quoted)
+		mustExec("DROP ROLE " + quoted)
+	})
+	var denied *pgconn.PgError
+	if _, err = reader.Exec(ctx, "SELECT digest FROM hookstride_data.api_keys"); !errors.As(err, &denied) || denied.Code != "42501" {
+		t.Fatalf("auth reader direct table access: %v", err)
 	}
 	ca, signer := inboundTestCA(t)
 	serverPair := inboundTestLeaf(t, ca, signer, true, 2)
@@ -55,12 +88,17 @@ func TestInboundMTLSRealTLSDatabaseBoundary(t *testing.T) {
         VALUES($1::uuid,date_trunc('month',now() AT TIME ZONE 'UTC')::date,100,clock_timestamp()+interval '1 hour')`, workspace)
 	mustExec("INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES($1::uuid,$2::uuid)", tenant.project, workspace)
 	mustExec("UPDATE hookstride_data.projects SET config_expires_at=now()+interval '1 hour' WHERE id=$1::uuid", tenant.project)
-	mustExec("INSERT INTO hookstride_data.api_keys(digest,project_id,expires_at) VALUES($1,$2::uuid,now()+interval '5 minutes')", internal[:], tenant.project)
+	mustExec("INSERT INTO hookstride_data.mtls_runtime_authority(project_id,workspace_id,publisher_login,worker_login,listener_login,ingress_writer_login,inbound_enabled,outbound_enabled,expires_at) VALUES($1::uuid,$2::uuid,to_regrole(session_user)::oid,to_regrole(session_user)::oid,to_regrole($3)::oid,to_regrole(session_user)::oid,true,false,now()+interval '30 minutes')", tenant.project, workspace, role)
+	mustExec("INSERT INTO hookstride_data.api_keys(digest,project_id,expires_at,scopes) VALUES($1,$2::uuid,now()+interval '5 minutes',ARRAY['events:write'])", internal[:], tenant.project)
 	mustExec(`INSERT INTO hookstride_data.inbound_mtls_keys(external_digest,internal_digest,certificate_fingerprint,workspace_id,project_id,environment,generation,expires_at)
         VALUES($1,$2,$3,$4::uuid,$5::uuid,'production',gen_random_uuid(),now()+interval '2 minutes')`, external[:], internal[:], cert[:], workspace, tenant.project)
 	store := postgresStore{pool}
 	svc := (api{publicV2API: true, writes: store, admission: newRuntimeAdmission(store, true)}).routes()
-	server := httptest.NewUnstartedServer(inboundMTLSGate(inboundFixtureHost, store.boundMTLSLookup, svc))
+	if _, err := store.boundMTLSLookup(ctx, cert, external); !errors.Is(err, errAuthorization) {
+		t.Fatalf("unassigned writer could authenticate: %v", err)
+	}
+	authStore := postgresStore{reader}
+	server := httptest.NewUnstartedServer(inboundMTLSGate(inboundFixtureHost, authStore.boundMTLSLookup, svc))
 	server.TLS = cfg
 	server.StartTLS()
 	t.Cleanup(server.Close)

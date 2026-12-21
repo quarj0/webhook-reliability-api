@@ -145,9 +145,13 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 		log.Fatal(errMTLSInboundConfig)
 	}
 
+	authDSN := os.Getenv("HOOKSTRIDE_GO_MTLS_AUTH_DATABASE_URL")
+	if authDSN == "" || authDSN == dsn {
+		log.Fatal(errMTLSInboundConfig)
+	}
 	writer := openPool(startup, dsn, 12)
 	defer writer.Close()
-	reader := openPool(startup, dsn, 8)
+	reader := openPool(startup, authDSN, 8)
 	defer reader.Close()
 	if err := writer.Ping(startup); err != nil {
 		log.Fatal("mutual TLS intake database unavailable")
@@ -155,8 +159,29 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	if err := reader.Ping(startup); err != nil {
 		log.Fatal("mutual TLS authorization database unavailable")
 	}
+	writeCfg, readCfg := writer.Config().ConnConfig, reader.Config().ConnConfig
+	if writeCfg.User == readCfg.User || writeCfg.Database != readCfg.Database ||
+		writeCfg.Host != readCfg.Host || writeCfg.Port != readCfg.Port {
+		log.Fatal(errMTLSInboundConfig)
+	}
+	const lookupSignature = "hookstride_data.lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)"
+	var restricted bool
+	if err := reader.QueryRow(startup, `
+		SELECT current_user=session_user AND has_function_privilege(current_user,$1,'EXECUTE')
+		  AND NOT has_table_privilege(current_user,'hookstride_data.inbound_mtls_keys','SELECT')
+		  AND NOT has_table_privilege(current_user,'hookstride_data.api_keys','SELECT')
+		  AND NOT has_table_privilege(current_user,'hookstride_data.projects','SELECT')
+		  AND NOT has_table_privilege(current_user,'hookstride_data.events','INSERT')
+	`, lookupSignature).Scan(&restricted); err != nil || !restricted {
+		log.Fatal(errMTLSInboundConfig)
+	}
+	if err := writer.QueryRow(startup, `
+		SELECT current_user=session_user AND has_function_privilege(current_user,$1,'EXECUTE')
+	`, lookupSignature).Scan(&restricted); err != nil || !restricted {
+		log.Fatal(errMTLSInboundConfig)
+	}
 	store := postgresStore{reader}
-	admission := newRuntimeAdmission(store, true)
+	admission := newRuntimeAdmission(postgresStore{writer}, true)
 	admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
 	admission.enableBoundedLocalWait()
 	admission.rateRetryAfter = "1"
