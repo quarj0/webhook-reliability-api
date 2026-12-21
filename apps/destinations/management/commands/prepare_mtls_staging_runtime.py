@@ -14,6 +14,7 @@ from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import WorkspaceAuditEvent
 from apps.destinations.models import EndpointMTLSCredential, ProjectMTLSEntitlement
 from apps.destinations.mtls_credentials import receiver_url_digest
+from apps.destinations.mtls_entitlement import mtls_contract
 from apps.webhooks.models import Endpoint, Project
 
 
@@ -76,17 +77,7 @@ class Command(BaseCommand):
             if project is None:
                 raise CommandError("The exact commissioned project is unavailable.")
             now = timezone.now()
-            grant = (
-                ProjectMTLSEntitlement.objects.select_for_update()
-                .filter(
-                    project_id=project.pk,
-                    account_id=project.account_id,
-                    environment=project.environment,
-                    expires_at__gt=now,
-                    revoked_at__isnull=True,
-                )
-                .first()
-            )
+            grant = mtls_contract(project, now=now)
             if grant is None:
                 raise CommandError("An approved active custom contract is required.")
             cursor.execute(
@@ -107,9 +98,26 @@ class Command(BaseCommand):
             )
             if cursor.fetchone() is None:
                 raise CommandError("No exact staging operator authority has been commissioned.")
+            previous = (
+                ProjectMTLSEntitlement.objects.select_for_update().filter(project=project).first()
+            )
+            if previous and (
+                previous.account_id != project.account_id
+                or previous.environment != project.environment
+            ):
+                raise CommandError("Existing mTLS runtime scope does not match the exact project.")
+            runtime, _ = ProjectMTLSEntitlement.objects.update_or_create(
+                project=project,
+                defaults={
+                    "account_id": project.account_id,
+                    "environment": project.environment,
+                    "expires_at": grant.valid_until,
+                    "revoked_at": None,
+                },
+            )
             if opts["inbound"]:
-                grant.runtime_inbound = True
-                grant.save(update_fields=["runtime_inbound"])
+                runtime.runtime_inbound = True
+                runtime.save(update_fields=["runtime_inbound"])
                 subject = project.pk
             else:
                 endpoint = (
@@ -128,6 +136,7 @@ class Command(BaseCommand):
                     EndpointMTLSCredential.objects.select_for_update()
                     .filter(
                         endpoint_id=endpoint.pk,
+                        enterprise_contract_id=grant.pk,
                         revoked_at__isnull=True,
                         receiver_url_digest=receiver_url_digest(endpoint.url),
                         valid_from__lte=now,
@@ -161,8 +170,8 @@ class Command(BaseCommand):
                 # authentication. If Django commit fails, retry safely.
                 credential.required_at = credential.required_at or now
                 credential.save(update_fields=["required_at"])
-                grant.runtime_outbound = True
-                grant.save(update_fields=["runtime_outbound"])
+                runtime.runtime_outbound = True
+                runtime.save(update_fields=["runtime_outbound"])
                 subject = endpoint.pk
             WorkspaceAuditEvent.objects.create(
                 account_id=project.account_id,

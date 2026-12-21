@@ -42,7 +42,9 @@ def _bound_replay_policy(key, project, destination, generation, policy):
 
 
 @sensitive_variables("inner_config", "raw", "material", "config", "key")
-def seal_mtls_projection(endpoint, credential, entitlement, inner_config, key, *, now):
+def seal_mtls_projection(
+    endpoint, credential, entitlement, inner_config, key, *, now, authority_deadline=None
+):
     project = endpoint.project
     if (
         len(key) != 32
@@ -52,14 +54,15 @@ def seal_mtls_projection(endpoint, credential, entitlement, inner_config, key, *
         or project.environment != Project.Environment.PRODUCTION
         or not endpoint.is_active
         or endpoint.transport != Endpoint.Transport.HTTP
-        or entitlement.project_id != project.pk
-        or entitlement.account_id != project.account_id
-        or entitlement.environment != project.environment
-        or entitlement.revoked_at is not None
+        or entitlement.workspace_id != project.account_id
+        or entitlement.status != entitlement.Status.APPROVED
+        or entitlement.approved_at > now
+        or not entitlement.valid_from <= now < entitlement.valid_until
+        or credential.enterprise_contract_id != entitlement.pk
         or credential.endpoint_id != endpoint.pk
         or credential.revoked_at is not None
         or credential.receiver_url_digest != receiver_url_digest(endpoint.url)
-        or not credential.valid_from <= now < min(credential.valid_until, entitlement.expires_at)
+        or not credential.valid_from <= now < min(credential.valid_until, entitlement.valid_until)
     ):
         raise ValueError(INVALID_CREDENTIAL)
 
@@ -97,7 +100,8 @@ def seal_mtls_projection(endpoint, credential, entitlement, inner_config, key, *
     expires = min(
         issued + PROJECTION_LIFETIME,
         int(credential.valid_until.timestamp()),
-        int(entitlement.expires_at.timestamp()),
+        int(entitlement.valid_until.timestamp()),
+        int(authority_deadline.timestamp()) if authority_deadline else issued + PROJECTION_LIFETIME,
     )
     if expires <= issued:
         raise ValueError(INVALID_CREDENTIAL)

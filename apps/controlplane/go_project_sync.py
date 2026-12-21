@@ -81,7 +81,9 @@ def read_configuration(
         return read_locked_configuration(project_id, delivery_key, inbound_key)
 
 
-def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=False):
+def read_locked_configuration(
+    project_id, delivery_key, inbound_key, *, fleet=False, mtls_authority_deadline=None,
+):
     """Read within the caller's source transaction; a fleet grant supplies its own quota."""
     project = (
         Project.objects.filter(id=project_id, is_active=True, account__is_active=True)
@@ -211,7 +213,10 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
             required_configs.extend(sealed)
         except ValidationError:
             continue
-    mtls = mtls_snapshot(project, destinations, required_configs, delivery_key, fleet=fleet)
+    mtls = mtls_snapshot(
+        project, destinations, required_configs, delivery_key, fleet=fleet,
+        authority_deadline=mtls_authority_deadline,
+    )
     inbound, revisions = (
         seal_managed_source_projection(project_id, inbound_key, fleet=fleet)
         if inbound_key else ((), {})

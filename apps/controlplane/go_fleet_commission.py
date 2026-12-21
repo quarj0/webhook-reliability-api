@@ -31,7 +31,11 @@ from apps.controlplane.go_history_key import (
     sync_history_key,
 )
 from apps.controlplane.go_inbound_sync import sync_inbound_sources
-from apps.controlplane.go_mtls_sync import publish_mtls_snapshot, staging_mtls_enabled
+from apps.controlplane.go_mtls_sync import (
+    commission_mtls_scope,
+    publish_mtls_snapshot,
+    staging_mtls_enabled,
+)
 from apps.controlplane.go_paid_pending_publisher import (
     _require_dormant_guard,
     prepare_paid_workspace,
@@ -113,8 +117,11 @@ def _require_guards(cursor, worker_login):
         raise GoEscrowConflict("Go ownership guards or compatible worker credentials are missing.")
 
 
-def _configuration(project_id, delivery_key, inbound_key, *, initial):
-    config = read_locked_configuration(project_id, delivery_key, inbound_key, fleet=True)
+def _configuration(project_id, delivery_key, inbound_key, *, initial, mtls_authority_deadline=None):
+    config = read_locked_configuration(
+        project_id, delivery_key, inbound_key, fleet=True,
+        mtls_authority_deadline=mtls_authority_deadline,
+    )
     if config.disabled_reason:
         raise GoEscrowConflict(config.disabled_reason)
     required = {record.destination for record in config.mtls.required}
@@ -329,7 +336,10 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 "team": settings.WEBHOOK_TEAM_LOG_RETENTION_DAYS,
             }[allocation.source]
             for project_id in scope:
-                config = _configuration(project_id, delivery_key, inbound_key, initial=initial)
+                config = _configuration(
+                    project_id, delivery_key, inbound_key, initial=initial,
+                    mtls_authority_deadline=allocation.expires_at,
+                )
                 preserve_polling = polling_publisher is not None and _polling_snapshot_unchanged(
                     cursor, allocation, project_id, epoch, config.polling_destinations,
                 )
@@ -399,20 +409,23 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 sync_destinations(cursor, project_id, config.destinations)
                 # Ordinary publication may expire a required config but
                 # it must never overwrite it or refresh its TLS credentials.
-                mtls_enabled = staging_mtls_enabled()
-                required = (
-                    tuple(record.destination for record in config.mtls.required)
-                    if mtls_enabled else ()
+                mtls_enabled = (
+                    staging_mtls_enabled() and target.info.dbname == "hookstride_go_staging"
                 )
+                mtls_publisher = os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN")
+                mtls = commission_mtls_scope(
+                    cursor, config.mtls, publisher_login=mtls_publisher, worker_login=worker_login,
+                    allocation_expires_at=allocation.expires_at,
+                    listener_login=os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_LISTENER_LOGIN"),
+                    writer_login=os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_INGRESS_WRITER_LOGIN"),
+                ) if mtls_enabled else None
+                required = tuple(record.destination for record in mtls.required) if mtls else ()
                 sync_destination_delivery(
                     cursor, project_id, config.delivery, config.delivery_replay_policies,
                     preserve_required=required,
                 )
-                if mtls_enabled:
-                    publish_mtls_snapshot(
-                        cursor, config.mtls,
-                        publisher_login=os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN"),
-                    )
+                if mtls:
+                    publish_mtls_snapshot(cursor, mtls, publisher_login=mtls_publisher)
                 if not sync_inbound_sources(
                     cursor, project_id, config.inbound, revisions=config.inbound_revisions,
                 ):

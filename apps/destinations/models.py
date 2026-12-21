@@ -19,10 +19,10 @@ class ProjectReplayRuntime(models.Model):
 
 
 class ProjectMTLSEntitlement(models.Model):
-    """Operator-issued, scoped entitlement from an approved custom contract.
+    """Historical project runtime configuration, never commercial entitlement.
 
-    No user API provisions a grant. An unknown plan, an inactive or expired
-    grant, or a project transferred to a different workspace never qualifies.
+    Existing rows are retained for staging audit and revocation; only the
+    canonical billing Enterprise agreement can authorize mTLS preparation.
     """
 
     project = models.OneToOneField(
@@ -57,6 +57,10 @@ class EndpointMTLSCredential(models.Model):
         on_delete=models.CASCADE,
         related_name="mtls_credential",
     )
+    enterprise_contract = models.ForeignKey(
+        "billing.WorkspaceEnterpriseContract", on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="+",
+    )
     generation = models.UUIDField(default=uuid.uuid4, editable=False)
     certificate_fingerprint = models.CharField(max_length=64, editable=False)
     receiver_url_digest = models.CharField(max_length=64, editable=False)
@@ -90,6 +94,10 @@ class InboundMTLSCredential(models.Model):
     account = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE, related_name="+")
     environment = models.CharField(max_length=10, choices=Project.Environment.choices)
     name = models.CharField(max_length=100)
+    enterprise_contract = models.ForeignKey(
+        "billing.WorkspaceEnterpriseContract", on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="+",
+    )
     generation = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     external_digest = models.CharField(max_length=64, unique=True, editable=False)
     internal_digest = models.CharField(max_length=64, unique=True, editable=False)
