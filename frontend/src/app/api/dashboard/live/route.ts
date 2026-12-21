@@ -427,6 +427,7 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
     destinationPage:Number(page),hasNext:d.next!==null,hasPrevious:d.previous!==null,
     shopifyAvailable:!!secureOrigin(a.shopify_ingest_origin),
     nativeSetupProviders:createSource ? advertisedManagedProviders(a) : [],
+    customSetupAvailable:createSource && a.go_custom_enabled === true && a.ingest_path === managedIngestPath,
     capabilities:{createSource,createRoute,createConditions,renameSource,updateSecret:canManage}});
 }
 function shortString(v:unknown, max:number): v is string {
@@ -458,6 +459,7 @@ async function ingressMutation(token:string, body:Row) {
     [...common,"source_id","destination_id","event_pattern",...(action==="create_condition_route"?["conditions"]:[])];
   if(Object.keys(body).some(k=>!allowed.includes(k)))return failure(400);
   const managedCreate=action==="create_source" && isManagedSourceProvider(body.provider);
+  const customCreate=action==="create_source" && body.provider==="custom";
   if(action==="create_source"){
     if(!shortString(body.name,120)||typeof body.provider!=="string"||(!providers.includes(body.provider)&&!managedCreate))return failure(400);
     if(body.provider==="custom" && body.signing_secret!==undefined)return failure(400);
@@ -465,7 +467,7 @@ async function ingressMutation(token:string, body:Row) {
     if(body.signing_secret!==undefined && !shortString(body.signing_secret,255))return failure(400);
     if(body.provider==="stripe" && body.signing_secret!==undefined && !String(body.signing_secret).startsWith("whsec_"))return failure(400);
     if(body.default_destination!==undefined && (typeof body.default_destination!=="string"||!uuid.test(body.default_destination)))return failure(400);
-    if((body.provider==="shopify" || managedCreate) && !body.default_destination)return failure(400);
+    if((body.provider==="shopify" || managedCreate || customCreate) && !body.default_destination)return failure(400);
   } else {
     if(typeof body.source_id!=="string"||!uuid.test(body.source_id))return failure(400);
     if(action==="provider_secret" && !shortString(body.signing_secret,255))return failure(400);
@@ -490,6 +492,7 @@ async function ingressMutation(token:string, body:Row) {
   const source=result.data.sources.find(v=>v.id===body.source_id);
   if(action!=="create_source"&&!source)return failure(404);
   if(managedCreate && !advertisedManagedProviders(result.data).includes(String(body.provider)))return failure(409);
+  if(customCreate && (result.data.go_custom_enabled !== true || result.data.ingest_path !== managedIngestPath))return failure(409);
   if(action==="create_source"&&body.provider==="shopify"&&!secureOrigin(result.data.shopify_ingest_origin))return failure(409);
   if(action==="provider_secret"&&(!source||source.provider==="custom"||(source.provider==="stripe"&&!String(body.signing_secret).startsWith("whsec_"))))return failure(400);
   if((action==="create_route"||action==="create_condition_route")&&
@@ -526,7 +529,7 @@ async function ingressMutation(token:string, body:Row) {
       if(!validSource(data)||data.provider!==body.provider)return failure(502);
       if(data.provider==="custom"&&(typeof data.signing_secret!=="string"||!data.signing_secret))return failure(502);
       const metadata=sourceMetadata(data,result.data.ingest_path);
-      if(managedCreate && (metadata.runtime!=="go" || metadata.routing!=="rules" || metadata.is_active!==true || !metadata.ingest_url ||
+      if((managedCreate || customCreate) && (metadata.runtime!=="go" || metadata.routing!=="rules" || metadata.is_active!==true || !metadata.ingest_url ||
         !validRoute(data.default_route) || data.default_route.source!==data.id || data.default_route.endpoint!==body.default_destination ||
         data.default_route.event_pattern!=="*" || data.default_route.is_active!==true))return failure(502);
       return reply({source:metadata,...(data.provider==="custom"?{signing_secret:data.signing_secret}:{})},201);
