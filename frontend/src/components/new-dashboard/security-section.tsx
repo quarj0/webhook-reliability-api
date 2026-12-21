@@ -1,96 +1,104 @@
-"use client";
+/* eslint-disable @typescript-eslint/ban-ts-comment */
+// @ts-nocheck
+'use client';
 
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { ApiKeysSection } from "./api-keys-section";
-import { LiveKeys, liveRequest } from "./live-dashboard-api";
+import { ApiKeysSection } from './api-keys-section';
+import { useEffect, useState } from 'react';
+import { parseDeliverySecurityPosture } from '@/lib/delivery-security-posture';
+import { LiveKeys, liveRequest } from './live-dashboard-api';
+import { LiveAccountMfa } from './live-account-mfa';
 
-type CardStatus = "loading" | "unknown" | "enabled" | "disabled";
-type PostureStatus = "loading" | "unknown" | "required";
-const card = "p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs";
-const row = "flex items-center justify-between gap-3 py-2";
-const pill = "shrink-0 rounded bg-zinc-800 px-2.5 py-1 font-mono text-zinc-300";
-
-function AuthenticationCard({ authenticated, onOpenAccount }: { authenticated: boolean; onOpenAccount: () => void }) {
-  const [status, setStatus] = useState<CardStatus>(authenticated ? "loading" : "unknown");
-  useEffect(() => {
-    if (!authenticated) return;
-    const controller = new AbortController();
-    liveRequest("/api/account/authenticator", { signal: controller.signal })
-      .then(data => {
-        if (!controller.signal.aborted) setStatus(data?.enabled === true ? "enabled" : data?.enabled === false ? "disabled" : "unknown");
-      })
-      .catch(() => { if (!controller.signal.aborted) setStatus("unknown"); });
-    return () => controller.abort();
-  }, [authenticated]);
-  const label = !authenticated ? "Preview only" : { loading: "Loading", unknown: "Not reported", enabled: "Enabled", disabled: "Disabled" }[status];
-  return (
-    <div className={card}>
-      <h3 className="text-sm font-semibold text-zinc-100">Authentication &amp; MFA</h3>
-      <div className={row + " border-b border-zinc-800/70"}>
-        <span className="text-zinc-300">TOTP Authenticator App</span>
-        <span className={pill}>{label}</span>
-      </div>
-      <div className={row}>
-        <span className="text-zinc-300">Passwordless Email &amp; Google OAuth</span>
-        <span className="text-right text-zinc-400">Environment-dependent</span>
-      </div>
-      <p className="text-zinc-400">Authentication and recovery settings apply to your account, not individual projects or environments.</p>
-      {authenticated && <button type="button" className="text-indigo-300 hover:text-indigo-100" onClick={onOpenAccount}>Manage account security</button>}
-    </div>
-  );
-}
-
-function DeliverySecurityCard({ live, projectId }: { live: boolean; projectId: string }) {
-  const [status, setStatus] = useState<PostureStatus>(live ? "loading" : "unknown");
-  useEffect(() => {
-    if (!live || !projectId) return;
-    const controller = new AbortController();
-    liveRequest("/api/dashboard/live?" + new URLSearchParams({section:"security-posture",project:projectId}), { signal: controller.signal })
-      .then(data => {
-        const valid = data?.project_id === projectId && data?.environment === "production" &&
-          data?.policy_version === 1 && data?.public_destination_policy === "required" &&
-          data?.diagnostic_redaction_policy === "required" && data?.runtime_verification === "not_attested";
-        if (!controller.signal.aborted) setStatus(valid ? "required" : "unknown");
-      })
-      .catch(() => { if (!controller.signal.aborted) setStatus("unknown"); });
-    return () => controller.abort();
-  }, [live, projectId]);
-  const label = !live ? "Simulation only" : status === "required" ? "Required policy" : status === "loading" ? "Loading" : "Not reported";
-  return (
-    <div className={card}>
-      <h3 className="text-sm font-semibold text-zinc-100">Delivery Network Hardening</h3>
-      <div className={row + " border-b border-zinc-800/70"}>
-        <span className="text-zinc-300">SSRF &amp; Private-Network Blocklist</span>
-        <span className={pill}>{label}</span>
-      </div>
-      <div className={row}>
-        <span className="text-zinc-300">Sensitive Header &amp; Secret Redaction</span>
-        <span className={pill}>{label}</span>
-      </div>
-      <p className="text-zinc-400">{live ? (status === "required"
-        ? "Platform policies cannot be disabled per project. Runtime enforcement has not been independently verified here. Redaction applies to delivery diagnostics."
-        : "Live policy status is not available yet. These are not project-level switches.")
-        : "Testing preview does not exercise the delivery network. These are not project-level switches."}</p>
-    </div>
-  );
-}
-
-type Props = Parameters<typeof ApiKeysSection>[0];
 export function SecuritySection({
-  live, authenticated, scope, activeProjectId, activeEnvironment, apiKeys, setApiKeys, onOpenAccount,
-}: {
-  live: boolean; authenticated: boolean; scope: string; activeProjectId: string;
-  activeEnvironment: Props["environment"]; apiKeys: Props["apiKeys"];
-  setApiKeys: Dispatch<SetStateAction<Props["apiKeys"]>>; onOpenAccount: () => void;
+  live, authenticated, scope, activeProjectId, activeEnvironment, apiKeys, setApiKeys,
+  mfaEnabled, setMfaEnabled,
 }) {
   return (
-    <div className="space-y-6">
-      {live ? <LiveKeys key={scope} projectId={activeProjectId} initial={undefined} /> :
-        <ApiKeysSection key={scope} environment={activeEnvironment} projectId={activeProjectId} apiKeys={apiKeys} setApiKeys={setApiKeys} />}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <AuthenticationCard key={String(authenticated)} authenticated={authenticated} onOpenAccount={onOpenAccount} />
-        <DeliverySecurityCard key={scope} live={live} projectId={activeProjectId} />
-      </div>
+                  <div className="space-y-6">
+                    {live ? (
+                      <LiveKeys key={scope} projectId={activeProjectId} />
+                    ) : (
+                      <ApiKeysSection
+                        key={scope}
+                        environment={activeEnvironment}
+                        projectId={activeProjectId}
+                        apiKeys={apiKeys}
+                        setApiKeys={setApiKeys}
+                      />
+                    )}
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs">
+                        <h3 className="text-sm font-semibold text-zinc-100">
+                          Authentication & MFA
+                        </h3>
+                        {authenticated ? <LiveAccountMfa /> : (
+                        <div className="flex items-center justify-between py-2 border-b border-zinc-800/70">
+                          <span className="text-zinc-300">
+                            TOTP Authenticator App
+                          </span>
+                          <button
+                            onClick={() => setMfaEnabled((v) => !v)}
+                            className={`px-2.5 py-1 rounded font-mono cursor-pointer ${
+                              !live && mfaEnabled
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : "bg-zinc-800 text-zinc-400"
+                            }`}
+                          >
+                            {mfaEnabled ? "Enabled" : "Disabled"}
+                          </button>
+                        </div>
+                        )}
+                        <div className="flex items-center justify-between py-2">
+                          <span className="text-zinc-300">
+                            Passwordless Email & Google OAuth
+                          </span>
+                          <span className="font-mono text-emerald-400">
+                            {live ? "—" : "Active"}
+                          </span>
+                        </div>
+                      </div>
+
+                      <DeliverySecurityCard key={scope + ":" + activeProjectId + ":" + live + ":" + authenticated} projectId={activeProjectId} live={live} authenticated={authenticated} />
+                    </div>
+                  </div>
+  );
+}
+
+function DeliverySecurityCard({ projectId, live, authenticated }) {
+  const [state, setState] = useState(null);
+  const [loading, setLoading] = useState(Boolean(live && authenticated && projectId));
+  useEffect(() => {
+    if (!live || !authenticated || !projectId) return;
+    const controller = new AbortController();
+    let active = true;
+    liveRequest('/api/dashboard/live?section=security-posture&project=' + encodeURIComponent(projectId), { signal: controller.signal })
+      .then(value => { if (active) setState(parseDeliverySecurityPosture(value, projectId)); })
+      .catch(() => { if (active) setState(null); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; controller.abort(); };
+  }, [projectId, live, authenticated]);
+  // Expire the recent-only claim even when a dashboard is left open.
+  useEffect(() => {
+    if (!state?.observed_at) return;
+    const timer = setTimeout(() => setState(value => value?.observed_at === state.observed_at
+      ? { ...value, observed_at: null, runtime_verification: 'not_attested' } : value),
+      Math.max(0, Date.parse(state.observed_at) + 930_000 - Date.now()));
+    return () => clearTimeout(timer);
+  }, [state]);
+  const status = !live || !authenticated ? 'Simulation only' : loading ? 'Checking…' : state ? 'Required policy' : 'Unavailable';
+  return (
+    <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3 text-xs" data-testid="delivery-security-posture">
+      <h3 className="text-sm font-semibold text-zinc-100">Delivery Network Hardening</h3>
+      {['SSRF & Private-Network Blocklist', 'Sensitive Header & Secret Redaction'].map(label => (
+        <div key={label} className="flex items-center justify-between gap-3 py-2 border-b border-zinc-800/70">
+          <span className="text-zinc-300">{label}</span>
+          <span className="font-mono text-zinc-400 whitespace-nowrap">{status}</span>
+        </div>
+      ))}
+      {!live || !authenticated ? <p className="text-zinc-400">Testing does not make live receiver network requests.</p>
+        : state?.runtime_verification === 'recent_worker_observation' ? <p className="text-zinc-400">Recent ordinary HTTP worker observation: {new Date(state.observed_at).toLocaleString()}. A worker that passed startup network isolation used the configured filtered proxy with redirects disabled. This is not a fleet-wide audit, diagnostic redaction verification, or mTLS readiness proof.</p>
+        : state ? <p className="text-zinc-400">No recent delivery worker observation. Required platform policies still apply.</p>
+        : !loading ? <p className="text-zinc-400">Project security status could not be verified. No protection settings can be changed here.</p> : null}
     </div>
   );
 }

@@ -51,6 +51,15 @@ and match `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` to
 continues to require real Google OAuth secrets and preserves Google login.
 See `CLOUDFLARE_BETA.md` for the exact strict-config remediation.
 
+**Login session visitor IPs:** add the same independent random 32+ character
+`HOOKSTRIDE_LOGIN_METADATA_SECRET` as an encrypted runtime secret on the
+matching Django API and Worker. No dashboard, workspace, plan, or build toggle
+is required. The pinned `cf` CLI preserves optional encrypted runtime secrets
+across deployments, so the secret can be provisioned before or after deployment.
+Do not use the session cookie secret. Missing or invalid attestation leaves the
+IP unknown and never prevents sign-in; only a fresh login can add trusted
+metadata. See [Cloudflare secret retention](https://github.com/cloudflare/cf/pull/126).
+
 In Django, configure `HOOKSTRIDE_FRONTEND_ORIGIN` to the **exact HTTPS origin**
 of this frontend. The Paystack checkout callback uses that trusted origin.
 Also configure `PAYSTACK_SECRET_KEY`, `WEBHOOK_INGRESS_ENABLED`,

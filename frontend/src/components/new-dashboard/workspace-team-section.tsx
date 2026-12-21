@@ -3,7 +3,9 @@
 'use client';
 
 import { StatusPill } from './ui-primitives';
+import { PlanUpgradeNotice, usePlanRestriction } from './plan-upgrade';
 import { useLiveWorkspaceTeam } from './use-live-workspace-team';
+import { WorkspaceSAMLSettings } from './workspace-saml-settings';
 
 export function WorkspaceTeamSection({
   workspaceNameInput, setWorkspaceNameInput, triggerToast, onSaveWorkspace,
@@ -12,6 +14,7 @@ export function WorkspaceTeamSection({
   setTeamMembers, inviteRole, setInviteRole, setMemberToRemove,
 }) {
   const roster = useLiveWorkspaceTeam(live ? activeWorkspaceTeamId : null);
+  const inviteLocked = usePlanRestriction("team_invitations", live && roster.team?.canInvite === false ? false : undefined);
   const rows = live ? [...(roster.team?.members ?? []).map((row) => ({ ...row, status: 'Active' })),
     ...(roster.team?.invitations ?? []).map((row) => ({ ...row, status: 'Pending Invite' }))].map((row) => ({
     ...row,
@@ -74,7 +77,7 @@ export function WorkspaceTeamSection({
                     onSubmit={async (e) => {
                       e.preventDefault();
                       const email = inviteEmail.trim();
-                      if (!email) return;
+                      if (!email || inviteLocked) return;
                       if (live) {
                         try {
                           if (!await roster.sendInvitation(email, liveInviteRole)) return;
@@ -103,7 +106,7 @@ export function WorkspaceTeamSection({
                     }}
                     className="text-xs"
                   >
-                    <fieldset disabled={live && (!roster.team?.canInvite || roster.saving)} className="grid min-w-0 gap-3">
+                    <fieldset disabled={inviteLocked || (live && (!roster.team?.canInvite || roster.saving))} className="grid min-w-0 gap-3">
                       <input
                         type="email"
                         maxLength={150}
@@ -131,9 +134,12 @@ export function WorkspaceTeamSection({
                       </div>
                     </fieldset>
                   </form>
+                  <PlanUpgradeNotice feature="team_invitations" included={live && roster.team?.canInvite === false ? false : undefined} />
+                  {live && !inviteLocked && !roster.team?.canInvite && <p className="text-xs text-zinc-400">{roster.loading ? "Checking invitation access…" : "Workspace invitation access is not available."}</p>}
                 </div>
               </div>
 
+              {live && roster.team?.role === 'owner' && <WorkspaceSAMLSettings key={roster.team.id} team={roster.team} />}
               <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
                 <fieldset disabled={live} className="contents">
                 <table className="w-full text-left border-collapse">

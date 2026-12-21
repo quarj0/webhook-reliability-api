@@ -35,7 +35,7 @@ export const acquisitionPaths = ["/tools", ...developerTools.map(x=>"/tools/"+x.
 
 export function sendExample(event: string, payload: object, key: string) {
   return [
-    "curl -X POST 'https://api.hookstride.com/api/v1/events/'",
+    "curl -X POST 'https://api.hookstride.com/api/v2/events/'",
     '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY"',
     "  -H 'Content-Type: application/json'",
     "  -H 'Idempotency-Key: " + key + "'",

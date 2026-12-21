@@ -2,6 +2,7 @@
 // @ts-nocheck
 "use client";
 
+import { useRef } from "react";
 import { CheckCircle2, FolderKanban, LogOut, Menu, Plus, Search, Send, X } from "lucide-react";
 import { LogoutButton } from "../logout-button";
 import { INITIAL_USER_ACCOUNT } from "./dashboard-preview-data";
@@ -23,11 +24,18 @@ import { SecuritySection } from "./security-section";
 import { BillingSection } from "./billing-section";
 import { AccountSection } from "./account-section";
 import { DashboardOverlays } from "./dashboard-overlays";
+import { ManagedTestingContent } from "./managed-testing";
+import { PlanUpgradeProvider } from "./plan-upgrade";
+import { replayReadinessMessage } from "@/lib/dashboard-manual-replay";
 
 type DashboardViewProps = { dashboard: Record<string, unknown> };
 
 export function DashboardView({ dashboard }: DashboardViewProps) {
+  // A paid delivery can be accepted even when its HTTP confirmation is lost.
+  // Keep the pending identity above the section that is unmounted by navigation.
+  const destinationTestRequestIds = useRef(new Map<string, string>());
   const {
+    testing,
     sourceCatalog,
     previewProviders,
     envScopedEvents,
@@ -53,6 +61,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
+    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
     canDestination,
     handleToggleEndpoint,
     handleUpdateEndpointAutoReplay,
@@ -89,6 +98,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     handleExportLogs,
     navSections,
     trafficSeries,
+    trafficStatus,
     maxTrafficVal,
     showNoProjectEmptyState,
     liveInventory,
@@ -188,6 +198,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     setTimeWindow,
     liveStreamActive,
     setLiveStreamActive,
+    deliveryStreamStatus,
     setTestDestId,
     testDestId,
     testSource,
@@ -322,19 +333,23 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
   }
 
   return (
+    <PlanUpgradeProvider live={live} testing={isSandboxEnv && !testing} plan={currentPlanId}
+      features={liveInventory.status === "ready" ? liveInventory.projects.find(p => p.id === activeProjectId)?.planFeatures : null}
+      role={liveInventory.status === "ready" ? liveInventory.projects.find(p => p.id === activeProjectId)?.role : undefined}
+      onBilling={() => setActiveNav("billing")}>
     <div
       data-dashboard-preview
       className="hs-dashboard min-h-screen lg:h-screen lg:overflow-hidden bg-[#09090b] text-zinc-100 flex flex-col lg:flex-row font-sans selection:bg-indigo-500/30 selection:text-indigo-200"
     >
       {/* MODULAR LEFT SIDEBAR */}
       <DashboardSidebar
-        workspaceDisplayName={workspaceDisplayName}
-        currentPlan={currentPlan}
-        effectiveQuotaLimit={effectiveQuotaLimit}
-        accountUsage={accountUsage}
-        projects={projectInventory}
-        activeProjectId={activeProjectId}
-        onSelectProject={setActiveProjectId}
+        workspaceDisplayName={testing ? testing.workspace?.account_name ?? "Workspace" : workspaceDisplayName}
+        currentPlan={testing ? { id: "testing", name: "Testing" } : currentPlan}
+        effectiveQuotaLimit={testing ? 0 : effectiveQuotaLimit}
+        accountUsage={testing ? 0 : accountUsage}
+        projects={testing ? testing.projects : projectInventory}
+        activeProjectId={testing ? testing.project?.id ?? "" : activeProjectId}
+        onSelectProject={testing ? testing.select : setActiveProjectId}
         activeEnvironment={activeEnvironment}
         onSelectEnvironment={(nextEnv) => {
           setSelectedEventId(null);
@@ -342,17 +357,17 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
           setActiveEnvironment(nextEnv);
         }}
         navSections={
-          live
+          (live || testing)
             ? navSections.map((group) => ({
                 ...group,
                 items: group.items.map((item) => ({
                   ...item,
                   badge:
                     item.id === "projects"
-                      ? String(projects.length)
-                      : item.id === "logs" && liveResources.eventCount !== null
+                      ? String(testing ? testing.projects.length : projects.length)
+                      : !testing && item.id === "logs" && liveResources.eventCount !== null
                         ? String(liveResources.eventCount)
-                        : item.id === "sources" &&
+                        : !testing && item.id === "sources" &&
                             !liveResources.loading &&
                             !liveResources.failed
                           ? String(sources.length)
@@ -361,8 +376,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
               }))
             : navSections
         }
-        live={live}
-        allowance={allowance}
+        live={live || Boolean(testing)}
+        allowance={testing ? null : allowance}
         activeNav={activeNav}
         onSelectNav={setActiveNav}
         mobileOpen={mobileNavOpen}
@@ -391,9 +406,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
               </h1>
               <span
                 className={`hs-toolbar-project font-mono ${activeProject ? "text-zinc-400" : "text-amber-300"}`}
-                title={activeProject ? activeProject.slug : "No active project"}
+                title={testing ? testing.project?.name ?? "No active project" : activeProject?.slug ?? "No active project"}
               >
-                {activeProject ? activeProject.slug : "No active project"}
+                {testing ? testing.project?.name ?? "No active project" : activeProject?.slug ?? "No active project"}
               </span>
             </div>
             <button
@@ -492,7 +507,12 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
               </div>
             ) : null)}
-          {(!live || activeNav === 'account' || liveInventory.status === "ready") && (
+          {testing && activeNav !== "account" && <ManagedTestingContent
+            state={testing} nav={activeNav} navTitle={pageTitles[activeNav]}
+            inventoryLoading={liveInventory.status === "loading"} onNavigate={setActiveNav}
+          />}
+          {(!testing || activeNav === "account") &&
+            (!live || activeNav === 'account' || liveInventory.status === "ready") && (
             <>
               {storageError && (
                 <p
@@ -553,6 +573,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     "security",
                     "destinations",
                     "sources",
+                    "routing",
                     "logs",
                     "dlq",
                     "portal",
@@ -568,10 +589,12 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     timeWindow={timeWindow}
                     setTimeWindow={setTimeWindow}
                     trafficSeries={trafficSeries}
+                    trafficStatus={trafficStatus}
                     maxTrafficVal={maxTrafficVal}
                     endpoints={endpoints}
                     events={envScopedEvents}
-                    liveStreamActive={live ? false : liveStreamActive}
+                    liveStreamActive={liveStreamActive}
+                    deliveryStreamStatus={live ? deliveryStreamStatus : undefined}
                     setLiveStreamActive={setLiveStreamActive}
                     copiedId={copiedId}
                     onCopySecret={copyToClipboard}
@@ -592,6 +615,20 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     canEditDestination={canDestination("edit")}
                   />
                 )}
+
+                {live && !showNoProjectEmptyState && ["logs", "dlq"].includes(activeNav) &&
+                  !liveResources.loading && liveResources.projectId === activeProjectId &&
+                  (() => {
+                    const message = replayReadinessMessage(
+                      liveResources.replayCapabilities,
+                      liveInventory.projects.find(p => p.id === activeProjectId)?.role,
+                      activeNav === "dlq",
+                    );
+                    return message ? <p role="status" data-replay-readiness
+                      className="rounded-xl bg-[#111113] border border-zinc-800 p-3 text-xs text-zinc-300">
+                      {message}
+                    </p> : null;
+                  })()}
 
                 {/* 2. SEARCHABLE LOGS VIEW */}
                 {!showNoProjectEmptyState && activeNav === "logs" && (
@@ -619,7 +656,11 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     onExportLogs={handleExportLogs}
                     onSelectEvent={setSelectedEventId}
                     onReplayEvent={handleReplayEvent}
+                    canLiveReplay={canLiveReplay}
                     live={live}
+                    liveStreamActive={liveStreamActive}
+                    deliveryStreamStatus={deliveryStreamStatus}
+                    onToggleStream={() => setLiveStreamActive(v => !v)}
                   />
                 )}
 
@@ -635,6 +676,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     setSelectedEventId={setSelectedEventId}
                     live={live}
                     handleReplayEvent={handleReplayEvent}
+                    canLiveReplay={canLiveReplay} canLiveBulk={canLiveBulk} bulkCount={bulkCount}
+                    pendingBulkRetry={pendingBulkRetry} bulkReplayReceipts={bulkReplayReceipts}
+                    clearBulkResult={clearBulkResult}
                     liveResources={liveResources}
                   />
                 )}
@@ -661,6 +705,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Inbound source inventory, filtering and connections */}
                 {!showNoProjectEmptyState && activeNav === "sources" && (
                   <SourcesSection
+                    key={scope}
+                    activeProjectId={activeProjectId}
+                    liveResources={liveResources}
                     sourceCatalog={sourceCatalog}
                     previewProviders={previewProviders}
                     handlePopulateScaleSources={handlePopulateScaleSources}
@@ -701,6 +748,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Destination inventory and replay policies */}
                 {!showNoProjectEmptyState && activeNav === "destinations" && (
                   <DestinationsSection
+                    testRequestIds={destinationTestRequestIds}
                     copyToClipboard={copyToClipboard}
                     copiedId={copiedId}
                     triggerToast={triggerToast}
@@ -733,6 +781,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {!showNoProjectEmptyState && activeNav === "routing" && (
                   <RoutingSection
                     live={live}
+                    projectId={activeProjectId}
+                    onRouteChange={liveResources.refresh}
                     sources={sources}
                     endpoints={endpoints}
                     connections={connections}
@@ -844,13 +894,18 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {!showNoProjectEmptyState && activeNav === "security" && (
                   <SecuritySection
                     live={live}
+                    authenticated={authenticated}
                     scope={scope}
                     activeProjectId={activeProjectId}
                     activeEnvironment={activeEnvironment}
                     apiKeys={apiKeys}
                     setApiKeys={setApiKeys}
-                    authenticated={authenticated}
-                    onOpenAccount={() => setActiveNav("account")}
+                    mfaEnabled={mfaEnabled}
+                    setMfaEnabled={setMfaEnabled}
+                    ssrfProtection={ssrfProtection}
+                    setSsrfProtection={setSsrfProtection}
+                    payloadRedaction={payloadRedaction}
+                    setPayloadRedaction={setPayloadRedaction}
                   />
                 )}
 
@@ -902,7 +957,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         </main>
       </div>
 
-      <DashboardOverlays
+      {(!testing || activeNav === "account") && <DashboardOverlays
         previewProviders={previewProviders}
         activeEnvironment={activeEnvironment}
         canCreateLive={canCreateLive}
@@ -911,6 +966,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         copiedId={copiedId}
         copyToClipboard={copyToClipboard}
         handleReplayEvent={handleReplayEvent}
+        canLiveReplay={canLiveReplay}
         setSelectedEventId={setSelectedEventId}
         live={live}
         memberToRemove={memberToRemove}
@@ -932,6 +988,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         newSourceName={newSourceName}
         setNewSourceName={setNewSourceName}
         showAddDestModal={showAddDestModal}
+        destinationCapacityFeature={isSandboxEnv && ["free","flex"].includes(currentPlan.id) && endpoints.length >= currentPlan.destinationLimit ? (currentPlan.id==="free"?"destination_capacity":"team_destination_capacity") : null}
         handleCreateDestination={handleCreateDestination}
         setShowAddDestModal={setShowAddDestModal}
         newDestName={newDestName}
@@ -964,7 +1021,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         handleConfirmDeleteProject={handleConfirmDeleteProject}
         deleteConfirmSlug={deleteConfirmSlug}
         setDeleteConfirmSlug={setDeleteConfirmSlug}
-      />
+      />}
     </div>
+    </PlanUpgradeProvider>
   );
 }

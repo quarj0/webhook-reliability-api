@@ -3,12 +3,69 @@
 'use client';
 
 import { canReplay, recoverPreviewEvents } from './replay-policy';
+import { useEffect, useRef, useState } from 'react';
+import { isDeliveryID } from '@/lib/activity-read';
+import { parseReplayReceipt, parseReplayBatch, canonicalPendingReplay, replayStorageScope, storePendingReplay } from '@/lib/dashboard-manual-replay';
+
 
 export function useDeliveryActions({
   isSandboxEnv, triggerToast, testEventType, endpoints, testPayloadJson,
   testDestId, testSimulateStatus, testSource, setEndpoints, setEvents,
   recordAccepted, setSelectedEventId, events, replayAccess,
+  live, scope, activeScopeRef, activeProjectId, liveResources, liveRequest, replayIdentity,
 }) {
+  const replayRequests = useRef(new Map());
+  const bulkRequests = useRef(new Map());
+  const replayWriting = useRef(false);
+  const [replayBusy,setReplayBusy] = useState(false);
+  const [bulkResult,setBulkResult] = useState(null);
+  const [bulkPendingState,setBulkPendingState] = useState({});
+  const [hydratedScope,setHydratedScope] = useState("");
+  // Only opaque request/source UUIDs, isolated to this signed-in user/workspace/project.
+  // Keep uncertain requests through reload and environment switches in this browser tab.
+  const durableScope = live ? replayStorageScope(replayIdentity,activeProjectId,scope) : "";
+  const bulkStorageKey = durableScope + ":bulk";
+  useEffect(()=>{
+    if(!durableScope)return;
+    let cancelled=false;
+    // The browser storage is external to React; settle hydration asynchronously
+    // and ignore any stale scope that was switched before it completed.
+    queueMicrotask(()=>{
+      if(cancelled)return;
+      try {
+        const raw=sessionStorage.getItem(bulkStorageKey);
+        if(raw) {
+          const prior=canonicalPendingReplay(JSON.parse(raw));
+          if(!prior)return;
+          bulkRequests.current.set(durableScope,prior);
+          setBulkPendingState(prev=>({...prev,[durableScope]:prior}));
+        }
+        setHydratedScope(durableScope);
+      } catch { /* Fail closed if pending writes cannot be recovered. */ }
+    });
+    return ()=>{cancelled=true;};
+  },[durableScope,bulkStorageKey]);
+  const liveReady = !!(live && durableScope && hydratedScope===durableScope && activeProjectId && !liveResources.loading &&
+    liveResources.projectId === activeProjectId && liveResources.replayCapabilities?.manual_available === true);
+  const pendingBulk = live ? bulkPendingState[durableScope] : undefined;
+  const eligibleBulk = events.filter(ev=>ev.transport === "http" && ev.status === "Failed / DLQ" && isDeliveryID(ev.id));
+  const bulkCount = pendingBulk?.ids.length ?? Math.min(25,eligibleBulk.length);
+  const canLiveReplay = eventId => liveReady && !replayBusy && isDeliveryID(eventId) &&
+    events.some(ev=>ev.id === eventId && ev.transport === "http" && ["Delivered","Failed / DLQ"].includes(ev.status));
+  const canLiveBulk = liveReady && !replayBusy &&
+    liveResources.replayCapabilities?.available === true && bulkCount > 0 &&
+    !pendingBulk?.ids.some(id=>events.some(ev=>ev.id===id && ev.transport!=="http"));
+  const clearBulkResult = () => {
+    if (replayWriting.current) return;
+    try {sessionStorage.removeItem(bulkStorageKey);} catch {return;}
+    bulkRequests.current.delete(durableScope);
+    setBulkPendingState(prev=>{const next={...prev};delete next[durableScope];return next;});
+    setBulkResult(null);
+  };
+  const confirmResponse = (value,key) => {
+    if (!value || value.project !== activeProjectId || value.request_id !== key || !Array.isArray(value.results))
+      throw Error("Replay result could not be confirmed. Retry the same request.");
+  };
   // ACTION HANDLERS
   // ============================================================================
   const handleDispatchTestWebhook = (e) => {
@@ -121,7 +178,42 @@ export function useDeliveryActions({
     );
   };
 
-  const handleReplayEvent = (eventId) => {
+  const handleReplayEvent = async (eventId) => {
+    if (live) {
+      if (!canLiveReplay(eventId) || replayWriting.current) return;
+      const project = activeProjectId, replayScope = scope;
+      const cacheKey = durableScope + ":single:" + eventId;
+      let key;
+      try {
+        key=sessionStorage.getItem(cacheKey) || replayRequests.current.get(cacheKey) || crypto.randomUUID();
+        if(!isDeliveryID(key))throw Error("Invalid pending replay request");
+        sessionStorage.setItem(cacheKey,key);
+        replayRequests.current.set(cacheKey,key);
+      } catch {
+        triggerToast("Replay unavailable","Cannot preserve the replay request in this browser tab.");
+        return;
+      }
+      replayWriting.current=true;setReplayBusy(true);
+      try {
+        const response=await liveRequest("/api/dashboard/live",{method:"POST",body:JSON.stringify({
+          replay_action:"single",project_id:project,request_id:key,event_ids:[eventId],
+        })});
+        confirmResponse(response,key);
+        const receipt=response.results.length===1 ? parseReplayReceipt(response.results[0],eventId):null;
+        if(!receipt?.id || response.queued!==1) throw Error("Replay result could not be confirmed.");
+        if(replayRequests.current.get(cacheKey)===key) {
+          // If this removal fails, the next click safely returns the same receipt.
+          try {sessionStorage.removeItem(cacheKey);replayRequests.current.delete(cacheKey);} catch {}
+        }
+        if(activeScopeRef.current===replayScope) {
+          liveResources.refresh();
+          triggerToast("Replay accepted","New event "+receipt.id+" was queued; delivery is not yet confirmed.");
+        }
+      } catch(e) {
+        if(activeScopeRef.current===replayScope) triggerToast("Replay not confirmed",e.message+" Retry this same event to avoid duplicate charges.");
+      } finally {replayWriting.current=false;setReplayBusy(false);}
+      return;
+    }
     if (!isSandboxEnv) {
       triggerToast(
         "Delivery unavailable",
@@ -146,7 +238,45 @@ export function useDeliveryActions({
     triggerToast("Replay simulated", "Recorded a simulated delivery attempt.");
   };
 
-  const handleBulkReplay = () => {
+  const handleBulkReplay = async () => {
+    if (live) {
+      if(!canLiveBulk || replayWriting.current) return;
+      const project=activeProjectId,replayScope=scope;
+      const pending=bulkRequests.current.get(durableScope) ?? {key:crypto.randomUUID(),
+        ids:eligibleBulk.map(ev=>ev.id).slice(0,25).sort()};
+      if(!pending.ids.length)return;
+      try {storePendingReplay(sessionStorage,bulkStorageKey,pending);} catch {
+        triggerToast("Replay unavailable","Cannot preserve the bulk replay request in this browser tab.");
+        return;
+      }
+      bulkRequests.current.set(durableScope,pending);
+      setBulkPendingState(prev=>({...prev,[durableScope]:pending}));
+      replayWriting.current=true;setReplayBusy(true);
+      try {
+        const response=await liveRequest("/api/dashboard/live",{method:"POST",body:JSON.stringify({
+          replay_action:"bulk",project_id:project,request_id:pending.key,event_ids:pending.ids,
+        })});
+        confirmResponse(response,pending.key);
+        const receipts=parseReplayBatch(response,pending.ids);
+        if(!receipts)throw Error("Replay result could not be confirmed.");
+        const queued=receipts.filter(r=>r.id).length;
+        if(queued===receipts.length && bulkRequests.current.get(durableScope)?.key===pending.key) {
+          try {
+            sessionStorage.removeItem(bulkStorageKey);
+            bulkRequests.current.delete(durableScope);
+            setBulkPendingState(prev=>{const next={...prev};delete next[durableScope];return next;});
+          } catch {}
+        }
+        if(activeScopeRef.current===replayScope) {
+          setBulkResult({scope:durableScope,receipts,queued});
+          liveResources.refresh();
+          triggerToast("Bulk replay receipt",queued+" accepted; "+(receipts.length-queued)+" not accepted or unconfirmed.");
+        }
+      } catch(e) {
+        if(activeScopeRef.current===replayScope)triggerToast("Bulk replay not confirmed",e.message+" Retry the same request to avoid duplicate charges.");
+      } finally {replayWriting.current=false;setReplayBusy(false);}
+      return;
+    }
     if (!replayAccess.bulk) {
       triggerToast(
         "Upgrade required",
@@ -190,6 +320,8 @@ export function useDeliveryActions({
 
   return {
     handleDispatchTestWebhook, handleReplayEvent, handleBulkReplay,
-    handleSimulateRecovery,
+    handleSimulateRecovery, canLiveReplay, canLiveBulk, bulkCount,
+    pendingBulkRetry: !!pendingBulk, bulkReplayReceipts: bulkResult?.scope===durableScope ? bulkResult.receipts : null,
+    clearBulkResult,
   };
 }

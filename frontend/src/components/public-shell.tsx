@@ -3,7 +3,10 @@ import type { ReactNode } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CookieNotice } from "@/components/cookie-notice";
 import { StatusAnnouncement } from "@/components/status-announcement";
-import { PublicExploreNav } from "@/components/public-explore-nav";
+import {
+  PublicDevelopersNav,
+  PublicProductNav,
+} from "@/components/public-explore-nav";
 
 export function PublicShell({ children }: { children: ReactNode }) {
   return (
@@ -22,12 +25,10 @@ export function PublicShell({ children }: { children: ReactNode }) {
             </span>
           </Link>
           <nav className="site-nav" aria-label="Main navigation">
-            <Link href="/how-it-works">How it works</Link>
+            <PublicProductNav />
+            <PublicDevelopersNav />
             <Link href="/#pricing">Pricing</Link>
-            <Link href="/integrations">Integrations</Link>
-            <Link href="/docs">Documentation</Link>
-            <Link href="/support">Contact</Link>
-            <PublicExploreNav />
+            <Link href="/support">Support</Link>
           </nav>
           <div className="header-actions">
             <ThemeToggle className="public-theme-toggle" />
@@ -82,6 +83,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
               <li>
                 <Link href="/docs/reference">API reference</Link>
               </li>
+              <li><Link href="/docs/performance">Intake performance</Link></li>
               <li><Link href="/security">Security model</Link></li>
               <li><Link href="/compare">Compare</Link></li>
               <li><Link href="/tools">Developer tools</Link></li>

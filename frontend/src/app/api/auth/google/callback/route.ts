@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { attestLoginMetadata } from "@/lib/login-metadata";
+import { browserLoginHeaders } from "@/lib/login-metadata-values";
 import { googleSignInEnabled } from "@/lib/google-signin-policy";
 import { supportTicketDestination } from "@/lib/support-ticket";
 import {
@@ -112,7 +114,7 @@ export async function GET(request: NextRequest) {
 
     const django = await djangoFetch("/control/v2/auth/google/verify/", {
       method: "POST",
-      headers: { "X-Hookstride-MFA-Flow": "next" },
+      headers: browserLoginHeaders(request, { "X-Hookstride-MFA-Flow": "next" }),
       body: JSON.stringify({
         id_token: token.id_token,
         nonce: state.nonce,
@@ -163,6 +165,7 @@ export async function GET(request: NextRequest) {
       path: "/api/auth/google",
       maxAge: 0,
     });
+    await attestLoginMetadata(request, verified.token);
     return result;
   } catch {
     return fail("Google sign-in is temporarily unavailable.");

@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
 import { acquisitionPaths } from "@/lib/acquisition";
+import { competitorComparisons } from "@/lib/competitor-comparisons";
 
 const siteOrigin = "https://hookstride.com";
 const publicPaths = [
@@ -19,10 +20,11 @@ const publicPaths = [
   "/security-policy",
   "/subprocessors",
   ...acquisitionPaths,
+  ...competitorComparisons.map(({ slug }) => "/compare/" + slug),
 ];
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return publicPaths.map((path) => ({
+  return [...new Set(publicPaths)].map((path) => ({
     url: new URL(path, siteOrigin).toString(),
   }));
 }

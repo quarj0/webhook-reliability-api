@@ -303,6 +303,11 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
               </a>
             </>
           )}
+          {!signup && step === "email" && (
+            <a className="oauth-button" href="/login/saml">
+              Continue with enterprise SSO
+            </a>
+          )}
           {signup && step === "email" && (
             <p className="auth-switch">
               {googleEnabled

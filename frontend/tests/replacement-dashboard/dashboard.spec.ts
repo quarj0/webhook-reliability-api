@@ -1,6 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import { NATIVE_SOURCE_GROUPS } from "../../src/components/new-dashboard/native-source-catalog";
 
+test.use({ baseURL: 'http://127.0.0.1:3214' });
+
 const sourceCatalogPath = '/api/public-source-catalog';
 const isCatalogRead = (request: import('@playwright/test').Request) =>
   request.method() === 'GET' && new URL(request.url()).pathname === sourceCatalogPath;
@@ -147,7 +149,7 @@ test('testing resources remain isolated by project and environment', async ({ pa
 });
 
 test('project IDs and masked preview signing secrets can be copied without revealing or rotating',async({page,context})=>{
-  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3213'});
+  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3214'});
   await page.setViewportSize({width:390,height:844});
   await page.goto('/dashboard');
   await navigate(page,'Projects',true);
@@ -174,7 +176,7 @@ test('scoped API keys are created, revealed once, rotated and revoked; productio
   await dialog.getByLabel('Key Name').fill('Preview worker');
   await dialog.getByRole('button',{name:/Permissions \(Scopes\)/}).click();
   await dialog.getByRole('textbox',{name:'Search permissions'}).fill('replay');
-  await dialog.getByRole('checkbox',{name:/replay:execute/}).check();
+  await dialog.getByRole('checkbox',{name:/events:replay/}).check();
   await dialog.getByRole('button',{name:'Done',exact:true}).click();
   await dialog.getByLabel('Expiration',{exact:true}).selectOption('never');
   await dialog.getByRole('button',{name:'Generate Secret Key'}).click();
@@ -184,7 +186,7 @@ test('scoped API keys are created, revealed once, rotated and revoked; productio
   await page.getByRole('button',{name:'Dismiss secret banner'}).click();
   await expect(secret).toHaveCount(0);
   const row=page.getByRole('row').filter({hasText:'Preview worker'});
-  await expect(row).toContainText('replay:execute');
+  await expect(row).toContainText('Replay failed or historical events');
   await expect(row).toContainText('No expiration');
   await row.getByRole('button',{name:'Rotate'}).click();
   await page.getByRole('button',{name:'Confirm Rotation'}).click();
@@ -222,6 +224,48 @@ test('connection create edit and delete update scoped routing inventory', async 
   await page.getByRole('button',{name:'Confirm Deletion'}).click();
   await expect(row).toHaveCount(0);
 });
+
+test('Polling Stream previews the automatic group without registering an HTTP destination', async ({ page }) => {
+  await page.setViewportSize({width:390,height:680});
+  const writes: string[] = [];
+  await page.route('**/api/**', async route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().url());
+    await route.abort();
+  });
+  await page.goto('/dashboard');
+  await navigate(page,'Destinations',true);
+  const open = page.getByRole('button',{name:'Register Destination',exact:true});
+  const dialog = page.getByRole('dialog',{name:'Register Outbound Destination'});
+  const push = dialog.getByRole('radio',{name:'HTTP Push',exact:true});
+  const pull = dialog.getByRole('radio',{name:'Polling Stream',exact:true});
+  const create = dialog.getByRole('button',{name:'Create Destination',exact:true});
+  const receiver = dialog.getByLabel('HTTPS Receiver URL');
+  await open.click();
+  await expect(push).toBeChecked();
+  await dialog.getByLabel('Destination Name').fill('Warehouse Receiver');
+  await receiver.fill('https://receiver.example.invalid/orders');
+  await pull.check();
+  await expect(pull).toBeChecked();
+  await expect(dialog.getByRole('status')).toContainText('default consumer group');
+  await expect(receiver).toHaveCount(0);
+  await expect(create).toBeDisabled();
+  // Submission must be guarded in the handler as well as in the button.
+  await dialog.evaluate((form: HTMLFormElement) => form.requestSubmit());
+  await expect(dialog).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Warehouse Receiver',exact:true})).toHaveCount(0);
+  await push.check();
+  await expect(receiver).toHaveValue('https://receiver.example.invalid/orders');
+  await create.click();
+  await expect(page.getByRole('heading',{name:'Warehouse Receiver',exact:true})).toBeVisible();
+
+  await open.click();
+  await pull.check();
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await open.click();
+  await expect(push).toBeChecked();
+  expect(writes).toEqual([]);
+});
+
 
 test('project deletion in Production cannot erase Testing projects, and both persist after reload', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
@@ -641,7 +685,9 @@ test('Testing falls back to the bundled 102-source catalog without live writes',
     items.map(item => item.getAttribute('aria-label')))).toEqual(groups);
   await expect(sourceProviders.getByRole('option',{name:'Flutterwave',exact:true})).toHaveCount(1);
   await expect(sourceProviders.getByRole('option',{name:'Razorpay',exact:true})).toHaveCount(1);
-  for (const name of ['Checkout.com', 'Sumsub', 'GitBucket', 'Medusa Cloud']) await expect(sourceProviders.getByRole('option',{name,exact:true})).toHaveCount(1);
+  for (const name of ['Checkout.com', 'Sumsub', 'GitBucket', 'Medusa Cloud', 'Medusa Store', 'Meta', 'WhatsApp Business']) {
+    await expect(sourceProviders.getByRole('option',{name,exact:true})).toHaveCount(1);
+  }
   await sourceProviders.getByRole('option',{name:'Flutterwave',exact:true}).click();
   await expect(page.getByText('Simulated in Testing. See the Source Catalog for verification details.')).toBeVisible();
   await page.getByLabel('Source Display Name').fill('Flutterwave sandbox source');
@@ -651,7 +697,8 @@ test('Testing falls back to the bundled 102-source catalog without live writes',
   await page.getByRole('button',{name:'Add 104 Sample Sources'}).click();
   const providerFilterLabels = await page.getByRole('button').evaluateAll(buttons => buttons.map(button => button.textContent?.trim() ?? ''));
   const providerFilters = new Set(providerFilterLabels.map(label => label.replace(/ \([0-9]+\)$/, '')));
-  expect(providers.filter(provider => !providerFilters.has(provider))).toEqual([]);
+  const display = { 'Medusa Store (demo)': 'Medusa Store', 'Meta (Facebook / Instagram / Messenger)': 'Meta', 'WhatsApp Business (Meta)': 'WhatsApp Business' };
+  expect(providers.filter(provider => !providerFilters.has(display[provider as keyof typeof display] ?? provider))).toEqual([]);
   await page.getByRole('button',{name:'Remove Sample Sources'}).click();
   await expect(page.getByText('Flutterwave sandbox source',{exact:true})).toBeVisible();
 
@@ -661,6 +708,7 @@ test('Testing falls back to the bundled 102-source catalog without live writes',
   const studioProviders = page.getByRole('listbox',{name:'Originating Source'});
   expect(await studioProviders.getByRole('option').evaluateAll(options =>
     options.map(option => (option as HTMLButtonElement).value))).toEqual([...providers, 'Internal']);
+  for (const name of ['Medusa Store', 'Meta', 'WhatsApp Business']) await expect(studioProviders.getByRole('option',{name,exact:true})).toHaveCount(1);
   await studioProviders.getByRole('option',{name:'Medusa Cloud',exact:true}).click();
   await expect(studioProvider).toHaveText('Medusa Cloud');
   await expect(page.getByText('No network delivery or provider signature verification takes place in this simulation.')).toBeVisible();
@@ -725,7 +773,7 @@ test('both modes discover providers from the backend catalog without enabling li
   const choices = page.getByRole('listbox',{name:'Provider'});
   await expect(choices.getByRole('option',{name:'New Provider', exact:true})).toBeVisible();
   await expect(choices.getByRole('option',{name:'Medusa Cloud', exact:true})).toHaveCount(1);
-  await expect(choices.getByRole('option',{name:'Medusa Store (demo)', exact:true})).toHaveCount(1);
+  await expect(choices.getByRole('option',{name:'Medusa Store', exact:true})).toHaveCount(1);
   await expect(choices.getByRole('option',{name:/GitBucket/})).toHaveCount(1);
   await expect(choices.getByRole('option',{name:'GitBucket', exact:true})).toBeVisible();
   await expect(choices.getByRole('option',{name:/X-New-Signature|X-Fake-/})).toHaveCount(0);
@@ -738,7 +786,7 @@ test('both modes discover providers from the backend catalog without enabling li
   await page.getByRole('button',{name:'Originating Source'}).click();
   await expect(page.getByRole('option',{name:'New Provider',exact:true})).toBeVisible();
   await expect(page.getByRole('option',{name:'Medusa Cloud',exact:true})).toBeVisible();
-  await expect(page.getByRole('option',{name:'Medusa Store (demo)',exact:true})).toBeVisible();
+  await expect(page.getByRole('option',{name:'Medusa Store',exact:true})).toBeVisible();
   await expect(page.getByRole('option',{name:/GitBucket/})).toHaveCount(1);
 
   await page.goto('/dashboard?mode=production&section=projects');
@@ -951,4 +999,29 @@ test('refresh restores the dashboard section and mode without a soft-switch relo
   await page.goto('/dashboard?mode=unknown&section=__proto__');
   await expect(page.getByRole('button',{name:'Open navigation menu for Testing',exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Delivery Overview & Telemetry',exact:true})).toBeVisible();
+});
+
+
+test('preview full project permission is explicit and mutually exclusive with granular selection', async ({page}) => {
+  await page.goto('/dashboard');
+  await navigate(page,'API Keys & Security');
+  await page.getByRole('button',{name:'Create API Key'}).click();
+  const dialog=page.getByRole('dialog',{name:'Create Scoped API Key'});
+  await dialog.getByLabel('Key Name').fill('Full access preview');
+  await expect(dialog.getByRole('button',{name:'Generate Secret Key'})).toBeDisabled();
+  await dialog.getByRole('button',{name:/Permissions \(Scopes\)/}).click();
+  const full=dialog.getByRole('checkbox',{name:/Full project access/});
+  await full.check();
+  await expect(full).toBeChecked();
+  await dialog.getByRole('textbox',{name:'Search permissions'}).fill('send webhook');
+  await dialog.getByRole('checkbox',{name:/events:write/}).check();
+  await dialog.getByRole('textbox',{name:'Search permissions'}).clear();
+  await expect(full).not.toBeChecked();
+  await full.check();
+  await expect(dialog.getByRole('checkbox',{name:/events:write/})).not.toBeChecked();
+  await dialog.getByRole('button',{name:'Done',exact:true}).click();
+  await dialog.getByRole('button',{name:'Generate Secret Key'}).click();
+  const row=page.getByRole('row').filter({hasText:'Full access preview'});
+  await expect(row).toContainText('Full project access');
+  await expect(row).not.toContainText('Send webhook events');
 });

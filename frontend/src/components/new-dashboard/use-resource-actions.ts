@@ -97,7 +97,7 @@ export function useResourceActions({
         await mutateDestination("edit", {
           destination_id: id,
           name,
-          url: values.url.trim(),
+          ...(values.transport === "polling" ? {} : {url:values.url.trim()}),
         });
         setResourceEdit(null);
         triggerToast("Configuration saved", "Destination updated.");
