@@ -558,6 +558,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     "security",
                     "destinations",
                     "sources",
+                    "routing",
                     "logs",
                     "dlq",
                     "portal",
