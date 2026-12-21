@@ -26,7 +26,7 @@ export function useManagedTesting(enabled: boolean, memberships: Workspace[]) {
   const [workspaceId, setWorkspace] = useState("");
   const workspace = enabled && (memberships.find(row => row.account_id === workspaceId) ?? memberships[0]) || null;
   const key = workspace?.account_id;
-  const [snapshot, setSnapshot] = useState<{ scope: string; projects: Project[]; status: "ready" | "error" }>();
+  const [snapshot, setSnapshot] = useState<{ scope: string; projects: Project[]; limit: number | null; status: "ready" | "error" }>();
   const [selected, setSelected] = useState<{scope:string; id:string} | null>(null);
   // Only persist the ID of a verified Testing project, not resource data,
   // credentials, or a preview inventory. Always revalidate after reload.
@@ -41,12 +41,12 @@ export function useManagedTesting(enabled: boolean, memberships: Workspace[]) {
     if (!key) return;
     const controller = new AbortController();
     liveRequest(endpoint + "?workspace=" + encodeURIComponent(key), { signal: controller.signal })
-      .then((data: { projects: Project[] }) => {
+      .then((data: { projects: Project[]; limit: number }) => {
         if (controller.signal.aborted) return;
-        if (!Array.isArray(data.projects) || data.projects.some(project =>
+        if (!Number.isSafeInteger(data.limit) || data.limit < 1 || !Array.isArray(data.projects) || data.projects.some(project =>
           project.account_id !== key || project.environment !== "testing" || project.is_active !== true))
           throw new Error("Invalid Testing inventory");
-        setSnapshot({ scope: key, projects: data.projects, status: "ready" });
+        setSnapshot({ scope: key, projects: data.projects, limit: data.limit, status: "ready" });
         if (selectionKey) {
           try {
             const remembered = sessionStorage.getItem(selectionKey);
@@ -56,7 +56,7 @@ export function useManagedTesting(enabled: boolean, memberships: Workspace[]) {
         }
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted && !requireReauth(error)) setSnapshot({ scope: key, projects: [], status: "error" });
+        if (!controller.signal.aborted && !requireReauth(error)) setSnapshot({ scope: key, projects: [], limit: null, status: "error" });
       });
     return () => controller.abort();
   }, [key, selectionKey, version]);
@@ -64,6 +64,7 @@ export function useManagedTesting(enabled: boolean, memberships: Workspace[]) {
   const project = projects.find(row => selected && selected.scope === key && row.id === selected.id) ?? projects[0] ?? null;
   return {
     workspace, memberships, setWorkspace, projects, project, select,
+    limit: snapshot?.scope === key ? snapshot?.limit ?? null : null,
     status: !key ? "empty" : snapshot && snapshot.scope === key ? snapshot.status : "loading",
     refresh: () => {
       setSnapshot(undefined);
@@ -91,7 +92,7 @@ function ProjectEditor({ state }: {state: State}) {
     event.preventDefault();
     if (!manageable || pending.current || !state.workspace) return;
     const action = edit?.action ?? "create_project";
-    if (!edit && state.projects.length >= 5) return;
+    if (!edit && (state.limit === null || state.projects.length >= state.limit)) return;
     pending.current = true;
     setBusy(true);
     setNotice("");
@@ -112,7 +113,7 @@ function ProjectEditor({ state }: {state: State}) {
   }
   return <section className={card}>
     <div>
-      <h2 className="text-sm font-semibold">Workspace Projects ({state.projects.length} / 5)</h2>
+      <h2 className="text-sm font-semibold">Workspace Projects ({state.projects.length} / {state.limit ?? "—"})</h2>
       <p className="text-xs text-zinc-400">Projects in Testing are separate from Production.</p>
     </div>
     {!state.projects.length && <p className="text-xs text-zinc-400">No Testing projects yet.</p>}
@@ -139,7 +140,7 @@ function ProjectEditor({ state }: {state: State}) {
         <input className={input} value={name} onChange={event => setName(event.target.value)}
           required maxLength={100} disabled={busy} />
       </label>
-      <button disabled={busy || (!edit && state.projects.length >= 5)} className={primary}>
+      <button disabled={busy || (!edit && (state.limit === null || state.projects.length >= state.limit))} className={primary}>
         {edit?.action === "delete_project" ? "Confirm deletion" : edit ? "Save name" : "New Project"}
       </button>
       {edit && <button type="button" className={input} disabled={busy} onClick={() => {
