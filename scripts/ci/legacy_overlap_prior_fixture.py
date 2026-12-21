@@ -1,6 +1,10 @@
 import os
 from datetime import date, timedelta
 
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, connection, transaction
+from django.utils import timezone
+
 from apps.alerts.models import FailureAlertPreference, FailureAlertRateWindow
 from apps.controlplane.models import (
     AccountMembership,
@@ -12,9 +16,6 @@ from apps.controlplane.models import (
 )
 from apps.ingress.models import IncomingSource
 from apps.webhooks.models import Account, Endpoint, Project, UsageMonthly
-from django.contrib.auth import get_user_model
-from django.db import IntegrityError, connection, transaction
-from django.utils import timezone
 
 phase = os.environ["R2_PHASE"]
 assert connection.settings_dict["NAME"] == "r2_legacy_synthetic"

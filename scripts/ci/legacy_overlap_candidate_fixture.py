@@ -9,6 +9,11 @@ import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import Client, override_settings
+from django.utils import timezone
+
 from apps.billing.purchase_terms import snapshot_purchase_terms
 from apps.billing.refunds import reconcile_paystack_refund
 from apps.billing.views import _plan_catalog
@@ -22,10 +27,6 @@ from apps.controlplane.models import (
 )
 from apps.ingress.models import EventRoute, IncomingReceipt, IncomingSource
 from apps.webhooks.models import Account, APIKey, Endpoint, Project
-from django.contrib.auth import get_user_model
-from django.db import connection
-from django.test import Client, override_settings
-from django.utils import timezone
 
 with connection.cursor() as cur:
     cur.execute("SELECT current_database(), current_setting('server_version_num')")
