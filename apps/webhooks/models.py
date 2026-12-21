@@ -215,6 +215,10 @@ class Endpoint(models.Model):
         HTTP = "http", "HTTP"
         POLLING = "polling", "Polling"
 
+    class AutoReplayTrigger(models.TextChoices):
+        SUCCESSFUL_DELIVERY = "successful_delivery", "Successful delivery"
+        SCHEDULED_SWEEPS = "scheduled_sweeps", "Scheduled sweeps"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="endpoints")
     name = models.CharField(max_length=120)
@@ -241,6 +245,16 @@ class Endpoint(models.Model):
 
     auto_replay_epoch = models.UUIDField(null=True, default=uuid.uuid4, editable=False)
     auto_replay_preference = models.BooleanField(null=True, default=None, editable=False)
+    # Preserve the existing single-replay semantics for old rows and mixed
+    # application versions. Runtime policy projection is a separate rollout.
+    auto_replay_trigger = models.CharField(
+        max_length=24, choices=AutoReplayTrigger.choices,
+        default=AutoReplayTrigger.SUCCESSFUL_DELIVERY,
+        db_default=AutoReplayTrigger.SUCCESSFUL_DELIVERY, editable=False,
+    )
+    auto_replay_max_replays = models.PositiveSmallIntegerField(
+        default=1, db_default=1, editable=False,
+    )
 
     @property
     def auto_replay_enabled(self) -> bool:
@@ -336,6 +350,16 @@ class Endpoint(models.Model):
             models.CheckConstraint(
                 condition=models.Q(transport="http"),
                 name="wh_endpoint_http_transport_only",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(auto_replay_trigger__in=[
+                    "successful_delivery", "scheduled_sweeps",
+                ]),
+                name="wh_endpoint_auto_replay_trigger_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(auto_replay_max_replays__gte=1, auto_replay_max_replays__lte=10),
+                name="wh_endpoint_auto_replay_cap_valid",
             ),
         ]
 

@@ -8,7 +8,8 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("webhooks", "0020_endpoint_transport_foundation"),
+        ("webhooks", "0022_endpoint_auto_replay_policy_foundation"),
+        ("destinations", "0001_project_replay_runtime"),
     ]
 
     operations = [

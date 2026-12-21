@@ -1,10 +1,21 @@
-"""Destination-specific credential state."""
+"""Scoped destination credential and runtime readback state."""
 
 import uuid
 
 from django.db import models
 
 from apps.webhooks.models import Endpoint, Project
+
+
+class ProjectReplayRuntime(models.Model):
+    project = models.OneToOneField(
+        "webhooks.Project", primary_key=True, on_delete=models.CASCADE,
+    )
+    handoff_epoch = models.UUIDField()
+    plan = models.CharField(max_length=4)
+    verified_until = models.DateTimeField()
+    # Only saved preference identities, never sealed receiver configuration.
+    policies = models.JSONField(default=dict)
 
 
 class ProjectMTLSEntitlement(models.Model):
