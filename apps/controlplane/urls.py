@@ -57,6 +57,7 @@ from apps.events.api_views import (
     ProjectEventsView,
 )
 from apps.events.bulk_replay import ProjectBulkReplayView
+from apps.events.history_revision import ProjectDeliveryHistoryRevisionView
 from apps.events.throughput import ProjectDeliveryThroughputView
 from apps.ingress.control_api import (
     IncomingBindingsView,
@@ -607,6 +608,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/delivery/",
         DestinationDeliveryContractView.as_view(),
         name="control-destination-delivery",
+    ),
+    path(
+        "projects/<uuid:project_id>/events/revision/",
+        ProjectDeliveryHistoryRevisionView.as_view(),
+        name="control-project-delivery-history-revision",
     ),
     path(
         "projects/<uuid:project_id>/events/export/",
