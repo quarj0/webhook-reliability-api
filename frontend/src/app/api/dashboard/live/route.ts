@@ -3,6 +3,7 @@ import { sourceMetric } from "@/lib/source-inventory-metrics";
 import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source-setup";
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
+import { parseDashboardRecoverySettings } from "@/lib/project-recovery";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { validateThroughput, isThroughputWindow } from "@/lib/delivery-throughput";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
@@ -110,7 +111,7 @@ export async function GET(request: NextRequest) {
   const page = query.get("page");
   if ((page !== null && (!["destinations", "sources", "routing"].includes(section ?? "") || !/^[1-9]\d{0,3}$/.test(page) || query.getAll("page").length !== 1)) ||
       !projectId || !uuid.test(projectId) || !section ||
-      !["overview", "billing", "logs", "destinations", "security", "sources", "routing"].includes(section) ||
+      !["overview", "billing", "logs", "destinations", "security", "sources", "routing", "recovery-settings"].includes(section) ||
       query.getAll("section").length !== 1 || query.getAll("project").length !== 1 || query.size !== (page === null ? 2 : 3))
     return failure(400);
   // Reject arbitrary or cross-environment IDs before accessing the selected resource.
@@ -120,6 +121,12 @@ export async function GET(request: NextRequest) {
   if (!projects) return failure(502);
   if (!projects.some(p => p.id === projectId)) return failure(404);
   const root = "/control/v2/projects/" + projectId + "/";
+  if (section === "recovery-settings") {
+    const response = await read(token, root + "recovery-settings/");
+    if (response.status !== 200) return failure(response.status);
+    const policy = parseDashboardRecoverySettings(response.data);
+    return policy ? reply({project: projectId, policy}) : failure(502);
+  }
   if (section === "overview") {
     const [usage, response] = await Promise.all([
       read(token, root + "usage/"),
@@ -202,6 +209,7 @@ export async function POST(request: NextRequest) {
   if (!token) return failure(401);
   const body: unknown = await request.json().catch(() => null);
   if (record(body) && typeof body.key_action === "string") return keyMutation(token, body);
+  if (record(body) && body.recovery_action === "configure") return configureRecovery(token, body);
   if (record(body) && typeof body.destination_action === "string") return destinationMutation(token, body);
   if (record(body) && typeof body.ingress_action === "string") return ingressMutation(token, body);
   if (record(body) && typeof body.reference_action === "string") return referenceMutation(token,body);
@@ -355,6 +363,42 @@ function destinationUrl(value: unknown): value is string {
     return parsed.protocol === "https:" && !parsed.username && !parsed.password && !parsed.hash;
   } catch { return false; }
 }
+async function configureRecovery(token: string, body: Row) {
+  const {project_id: projectId, destination_id: destinationId, trigger, max_replays_per_event: cap} = body;
+  if (Object.keys(body).some(k => !["recovery_action","project_id","destination_id","trigger","max_replays_per_event"].includes(k)) ||
+      typeof projectId !== "string" || !uuid.test(projectId) || typeof destinationId !== "string" ||
+      !uuid.test(destinationId) || (trigger !== "successful_delivery" && trigger !== "scheduled_sweeps") ||
+      typeof cap !== "number" || !Number.isSafeInteger(cap) || cap < 1 || cap > 10) return failure(400);
+  const gate = await environmentGate(token);
+  if (gate) return gate;
+  const inventory = await read(token, "/control/v2/projects/?environment=production");
+  if (inventory.status !== 200) return failure(inventory.status);
+  const projects = productionProjects(inventory.data);
+  if (!projects) return failure(502);
+  const project = projects.find(p => p.id === projectId);
+  if (!project) return failure(404);
+  if (!["owner", "admin", "developer"].includes(String(project.role))) return failure(403);
+  const path = "/control/v2/projects/" + projectId + "/recovery-settings/";
+  const current = await read(token, path);
+  if (current.status !== 200) return failure(current.status);
+  const policy = parseDashboardRecoverySettings(current.data);
+  if (!policy) return failure(502);
+  const row = policy.destinations.find(d => d.id === destinationId);
+  if (!row) return failure(404);
+  if (!row.active || !row.enabled || !policy.configurable || !policy.available ||
+      !policy.available_triggers.includes(trigger) || cap > policy.plan_max_replays_per_event) return failure(403);
+  if (!await supportsMethod(token, path, "PATCH")) return failure(405);
+  try {
+    const response = await djangoFetch(path, {method:"PATCH", signal:AbortSignal.timeout(15000),
+      body:JSON.stringify({enabled:true,destination_id:destinationId,trigger,max_replays_per_event:cap})}, token);
+    if (response.status !== 200) return failure(response.status);
+    const updated = parseDashboardRecoverySettings(await response.json());
+    const saved = updated?.destinations.find(d => d.id === destinationId);
+    if (!saved || saved.trigger !== trigger || saved.max_replays_per_event !== cap || !saved.enabled) return failure(502);
+    return reply({project:projectId, policy:updated});
+  } catch { return failure(503); }
+}
+
 async function destinationMutation(token: string, body: Row) {
   const action = body.destination_action;
   const projectId = body.project_id;

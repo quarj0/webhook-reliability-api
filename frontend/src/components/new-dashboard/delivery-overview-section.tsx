@@ -22,7 +22,7 @@ export interface OverviewEndpoint {
   successRate: number | string;
   avgLatency: number | string;
   secret: string;
-  autoReplay?: { enabled?: boolean };
+  autoReplay?: { enabled?: boolean; status?: string };
 }
 
 export interface OverviewEvent {
@@ -431,9 +431,9 @@ export function DeliveryOverviewSection({
                       <StatusPill status={ep.status} />
                       <StatusPill
                         status={
-                          ep.autoReplay?.enabled
-                            ? "Auto-Replay ON"
-                            : "Manual Only"
+                          liveMetrics !== undefined
+                            ? ep.autoReplay?.status ?? "Auto-Replay Unavailable"
+                            : ep.autoReplay?.enabled ? "Auto-Replay ON" : "Manual Only"
                         }
                       />
                     </div>

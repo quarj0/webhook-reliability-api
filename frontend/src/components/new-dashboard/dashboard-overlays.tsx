@@ -279,7 +279,7 @@ export function DashboardOverlays({
                       Automatic Outage Replay (Optional)
                     </span>
                     <span className="text-[11px] text-zinc-500">
-                      Drain DLQ automatically when receiver recovers
+                      {live ? "Uses the server's plan default; adjust after registration." : "Drain DLQ automatically when receiver recovers"}
                     </span>
                   </div>
                   <button
@@ -292,7 +292,7 @@ export function DashboardOverlays({
                         : "bg-zinc-900 text-zinc-400 border-zinc-700"
                     }`}
                   >
-                    {!replayAccess.automatic
+                    {live ? "Plan default" : !replayAccess.automatic
                       ? "Flex / Team"
                       : newDestAutoReplayEnabled
                         ? "Enabled"

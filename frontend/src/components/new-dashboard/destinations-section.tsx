@@ -17,6 +17,7 @@ export function DestinationsSection({
   handleRotateEndpointSecret, handleUpdateEndpointAutoReplay, copyToClipboard, copiedId,
   testRequestIds,
 }) {
+  const [policyDrafts, setPolicyDrafts] = useState({});
   const [testDestination, setTestDestination] = useState(null);
   const testKey = testDestination ? `${testDestination.projectId}:${testDestination.id}` : null;
   return (
@@ -81,6 +82,22 @@ export function DestinationsSection({
                         maxAttempts: 5,
                         windowHours: 24,
                       };
+                      const policyKey = activeProjectId + ":" + ep.id;
+                      const policyDraft = live ? policyDrafts[policyKey] : undefined;
+                      const selectedMode = policyDraft?.mode ?? autoPolicy.mode;
+                      const selectedCap = policyDraft?.maxAttempts ?? autoPolicy.maxAttempts;
+                      const updatePolicy = (patch) => {
+                        if (!live) return handleUpdateEndpointAutoReplay(ep.id, patch);
+                        if (!autoPolicy.configurable || !canDestination("edit")) return;
+                        const next = {mode:selectedMode,maxAttempts:selectedCap,...patch};
+                        if (!autoPolicy.availableModes.includes(next.mode) || !Number.isSafeInteger(next.maxAttempts) ||
+                            next.maxAttempts < 1 || next.maxAttempts > autoPolicy.planMaxAttempts) {
+                          setPolicyDrafts(prev => ({...prev,[policyKey]:next}));
+                          return;
+                        }
+                        setPolicyDrafts(prev => {const copy={...prev};delete copy[policyKey];return copy;});
+                        handleUpdateEndpointAutoReplay(ep.id, next);
+                      };
                       return (
                         <div
                           key={ep.id}
@@ -96,9 +113,8 @@ export function DestinationsSection({
                                 <StatusPill status={ep.circuitState} />
                                 <StatusPill
                                   status={
-                                    autoPolicy.enabled
-                                      ? "Auto-Replay ON"
-                                      : "Manual Only"
+                                    live ? (autoPolicy.status ?? "Auto-Replay Unavailable")
+                                      : autoPolicy.enabled ? "Auto-Replay ON" : "Manual Only"
                                   }
                                 />
                               </div>
@@ -330,21 +346,26 @@ export function DestinationsSection({
                                     : "Auto-Replay: Off (Opt-in)"}
                               </button>
                               <span className="text-zinc-400">
-                                {autoPolicy.enabled
-                                  ? "Automatically drains DLQ with zero duplicate credit charges"
-                                  : "Strict idempotency mode — failed events wait for manual replay"}
+                                {live
+                                  ? !autoPolicy.policyKnown ? "Recovery policy unavailable"
+                                    : autoPolicy.effective ? `Eligible HTTP 5xx failures • ${autoPolicy.windowHours}h recovery window`
+                                    : autoPolicy.status === "Manual Only" ? "Automatic replay is not active"
+                                    : autoPolicy.status
+                                  : autoPolicy.enabled
+                                    ? "Automatically drains DLQ with zero duplicate credit charges"
+                                    : "Strict idempotency mode — failed events wait for manual replay"}
                               </span>
                             </div>
 
-                            {autoPolicy.enabled && (
+                            {(autoPolicy.enabled || (live && autoPolicy.policyKnown && autoPolicy.mode)) && (
                               <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
                                 <select
-                                  disabled={live}
-                                  value={autoPolicy.mode}
+                                  aria-label="Auto-Replay trigger"
+                                  disabled={live && (!autoPolicy.configurable || !canDestination("edit"))}
+                                  value={selectedMode}
                                   onChange={(e) => {
-                                    handleUpdateEndpointAutoReplay(ep.id, {
-                                      mode: e.target.value,
-                                    });
+                                    updatePolicy({mode: e.target.value});
+                                    if (live) return;
                                     triggerToast(
                                       "Auto-Replay Trigger Updated",
                                       `Updated trigger strategy for ${ep.name}.`,
@@ -352,32 +373,54 @@ export function DestinationsSection({
                                   }}
                                   className="bg-[#111113] border border-zinc-800 rounded px-2 py-1 text-zinc-200 cursor-pointer"
                                 >
-                                  {live && (
-                                    <option value="">Trigger: —</option>
+                                  {live ? (
+                                    <>
+                                      {!autoPolicy.availableModes?.includes(autoPolicy.mode) &&
+                                        <option value={autoPolicy.mode} disabled={autoPolicy.configurable}>
+                                          {autoPolicy.mode === "on-recovery" ? "Trigger: Successful Delivery" :
+                                            autoPolicy.mode === "scheduled" ? "Trigger: Scheduled Backoff Sweeps" : "Trigger: —"}
+                                        </option>}
+                                      {autoPolicy.availableModes?.map(mode => <option key={mode} value={mode}>
+                                        {mode === "scheduled" ? "Trigger: Scheduled Backoff Sweeps" : "Trigger: Successful Delivery"}
+                                      </option>)}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <option value="on-recovery">Trigger: When Endpoint Recovers</option>
+                                      <option value="scheduled">Trigger: Scheduled Backoff Sweeps</option>
+                                    </>
                                   )}
-                                  <option value="on-recovery">
-                                    Trigger: When Endpoint Recovers
-                                  </option>
-                                  <option value="scheduled">
-                                    Trigger: Scheduled Backoff Sweeps
-                                  </option>
                                 </select>
 
                                 <select
-                                  disabled={live}
-                                  value={autoPolicy.maxAttempts}
+                                  aria-label="Auto-Replay cap"
+                                  disabled={live && (!autoPolicy.configurable || !canDestination("edit"))}
+                                  value={selectedCap}
                                   onChange={(e) =>
-                                    handleUpdateEndpointAutoReplay(ep.id, {
-                                      maxAttempts: Number(e.target.value),
-                                    })
+                                    updatePolicy({maxAttempts: Number(e.target.value)})
                                   }
                                   className="bg-[#111113] border border-zinc-800 rounded px-2 py-1 text-zinc-300 cursor-pointer"
                                 >
-                                  {live && <option value="">Cap: —</option>}
-                                  <option value={3}>Cap: 3 replays</option>
-                                  <option value={5}>Cap: 5 replays</option>
-                                  <option value={10}>Cap: 10 replays</option>
+                                  {live ? (
+                                    <>
+                                      {(!autoPolicy.configurable || autoPolicy.maxAttempts > autoPolicy.planMaxAttempts) &&
+                                        <option value={autoPolicy.maxAttempts} disabled={autoPolicy.configurable}>
+                                          {typeof autoPolicy.maxAttempts === "number"
+                                            ? `Cap: ${autoPolicy.maxAttempts} replay${autoPolicy.maxAttempts === 1 ? "" : "s"}`
+                                            : "Cap: —"}
+                                        </option>}
+                                      {autoPolicy.configurable && Array.from({length:autoPolicy.planMaxAttempts}, (_,i) => i+1)
+                                        .map(cap => <option key={cap} value={cap}>{`Cap: ${cap} replay${cap === 1 ? "" : "s"}`}</option>)}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <option value={3}>Cap: 3 replays</option>
+                                      <option value={5}>Cap: 5 replays</option>
+                                      <option value={10}>Cap: 10 replays</option>
+                                    </>
+                                  )}
                                 </select>
+                                {live && policyDraft && <span className="text-amber-300" role="status">Unsaved policy: choose a permitted trigger and cap.</span>}
                               </div>
                             )}
                           </div>
