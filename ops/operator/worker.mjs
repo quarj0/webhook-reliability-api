@@ -5,7 +5,21 @@ const ARCHIVE = /^\d{8}T\d{6}Z-[a-f0-9]{32}\.dump\.age$/;
 // Daily midnight backups plus a three-hour completion grace period.
 const BACKUP_OVERDUE_MS = 27 * 60 * 60 * 1000;
 const DAYS = new Set(["1", "7", "30"]);
-const STATIC = new Map([["/", "/desk.html"], ["/overview", "/index.html"], ["/app.mjs", "/app.mjs"], ["/desk.mjs", "/desk.mjs"], ["/styles.css", "/styles.css"]]);
+const STATIC = new Map([["/legacy", "/legacy/desk.html"], ["/overview", "/legacy/index.html"], ["/legacy/overview", "/legacy/index.html"], ["/app.mjs", "/legacy/app.mjs"], ["/desk.mjs", "/legacy/desk.mjs"], ["/styles.css", "/legacy/styles.css"]]);
+const NEXT_ASSET = /^\/_next\/static\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:js|css|woff2|woff|png|svg|webp)$/;
+
+// The Next static export contains inline hydration scripts. Authorize only the
+// exact body hashes from the immutable bundled entry, not arbitrary inline JS.
+async function nextShellCsp(html) {
+  if (html.length > 1_000_000) throw new Error("Operator HTML is too large");
+  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(match => match[1]).filter(Boolean);
+  if (scripts.length > 128) throw new Error("Too many bootstrap scripts");
+  const hashes = await Promise.all(scripts.map(async script => {
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(script));
+    return "'sha256-" + btoa(String.fromCharCode(...new Uint8Array(hash))) + "'";
+  }));
+  return "default-src 'none'; script-src 'self' " + [...new Set(hashes)].join(" ") + "; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+}
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const DESK = new RegExp("^/api/(?:tickets(?:/" + UUID + ")?|customers(?:/" + UUID + ")?|projects/" + UUID + "(?:/events/" + UUID + ")?|audit|support-reports|announcements)$");
 const TICKET_WRITE = new RegExp("^/api/tickets/" + UUID + "$");
@@ -173,10 +187,24 @@ export default {
       }
     }
 
-    if (!STATIC.has(url.pathname)) return reply({ error: "not_found" }, 404);
-    const asset = await env.ASSETS.fetch(new Request(url.origin + STATIC.get(url.pathname)));
+    const shell = url.pathname === "/";
+    const assetPath = shell ? "/index.html" : (STATIC.get(url.pathname) || (NEXT_ASSET.test(url.pathname) ? url.pathname : null));
+    if (!assetPath) return reply({ error: "not_found" }, 404);
+    const asset = await env.ASSETS.fetch(new Request(url.origin + assetPath));
     const headers = new Headers(asset.headers);
     for (const [name, value] of Object.entries(HEADERS)) headers.set(name, value);
+    if (shell && asset.ok) {
+      try {
+        const html = await asset.text();
+        headers.set("Content-Security-Policy", await nextShellCsp(html));
+        headers.delete("Content-Length");
+        headers.delete("Content-Encoding");
+        headers.delete("ETag");
+        return new Response(html, { status: asset.status, headers });
+      } catch {
+        return reply({ error: "operator_shell_unavailable" }, 503);
+      }
+    }
     return new Response(asset.body, { status: asset.status, headers });
   },
 };

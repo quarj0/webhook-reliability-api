@@ -2,7 +2,7 @@
 
 `ops.hookstride.com` is a separate Cloudflare Worker in the production
 `hookstride.com` account. The customer dashboard still serves individual
-projects. Ops is primarily the staff support desk at `/`, with aggregate business reporting at `/overview`. It uses fixed internal API routes and never receives a database connection string or recovery key. Better Stack and Coolify remain the monitoring and deployment tools.
+projects. Ops serves the redesigned read-only operations shell at `/`, the existing real staff support desk at `/legacy`, and full aggregate business reporting at `/overview`. It uses fixed internal API routes and never receives a database connection string or recovery key. Better Stack and Coolify remain the monitoring and deployment tools.
 
 ## Activate in production
 
@@ -36,17 +36,24 @@ projects. Ops is primarily the staff support desk at `/`, with aggregate busines
    cd web && corepack enable && pnpm install --frozen-lockfile && pnpm build
    ```
 
-   This exports the five existing, fixed-route legacy static assets from
-   `public/` into `web/out/` without changing their content or adding runtime
-   dependencies. The build does not publish anything. Use this deploy command:
+   The build creates a real Next static export in `web/out` and copies the
+   existing fixed-route staff console assets from `public/` into `web/out/legacy`.
+   It does not publish anything. Use this deploy command:
 
    ```sh
    npx --yes wrangler@4.160.0 deploy --config wrangler.jsonc
    ```
 
-   The Next operator redesign in `frontend-dev` is not the production operator
-   yet; its complete live API/authorization and UI acceptance are separate
-   prerequisites. Do not point this production Worker at a preview branch.
+   The root now serves the redesigned operations shell. Its read-only report
+   comes exclusively from the current signed production aggregate API. Delivery
+   and queue figures are retained Django records, not Go fleet inventory. The
+   shell deliberately does not invent unavailable detailed delivery, polling,
+   billing, support, incident, workspace, or audit rows or perform local admin
+   mutations. The live authorized staff console remains at `/legacy` and the
+   full existing reports remain at `/overview`, with the same staff permissions
+   and existing API routes. Keep this Worker on `main`, not a preview branch.
+   The separate redesign API/authorization integration remains an independent
+   prerequisite before enabling the new detailed controls.
 
    The config pins the production account, declares the custom domain, disables
    `workers.dev` and preview URLs, and binds the existing private
@@ -118,7 +125,7 @@ Apply support migrations 0006 through 0011 before deploying the API, then deploy
 
 ## Stress and regression validation
 
-Run `node --test ops/operator/worker.test.mjs ops/operator/frontend.test.mjs ops/operator/stress.test.mjs` for the operator Worker and frontend regression harnesses. The stress suite runs 7,000 mixed requests in waves of 100 using synthetic upstreams, checks rejected requests, non-cacheable responses, upstream failures and malformed streams, and never contacts production.
+Run the static build first, then `node --test ops/operator/worker.test.mjs ops/operator/frontend.test.mjs ops/operator/stress.test.mjs` for the operator Worker and frontend regression harnesses. The stress suite runs 7,000 mixed requests in waves of 100 using synthetic upstreams, checks rejected requests, non-cacheable responses, upstream failures and malformed streams, and never contacts production.
 
 Run `uv run pytest tests/test_support_system.py tests/test_operator_dashboard.py tests/test_support_scope_stress.py` for API/security coverage, including a 375-ticket mixed-authorization queue, multi-project revocation after chat deletion, and a 10,000-case deterministic scope policy matrix. The 16-contender row-lock test requires an isolated PostgreSQL test database and skips on SQLite; never configure production database credentials for tests. Run the existing frontend support Playwright suite for the full handover, reopen, ratings, email escalation and viewport regressions. A mocked Worker or policy test is not a production latency benchmark or evidence of a passing database/browser suite.
 

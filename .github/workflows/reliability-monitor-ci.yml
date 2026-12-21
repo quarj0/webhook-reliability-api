@@ -59,6 +59,11 @@ jobs:
         run: |
           cd web && corepack enable && pnpm install --frozen-lockfile && pnpm build
           pnpm test
+      - name: Browser-test the static operator shell and protected legacy routes
+        working-directory: ops/operator/web
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm test:browser
       - name: Check and bundle the operator dashboard without publishing
         run: |
           node --test ../../operator/worker.test.mjs ../../operator/frontend.test.mjs ../../operator/stress.test.mjs

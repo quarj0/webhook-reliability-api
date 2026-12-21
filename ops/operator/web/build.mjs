@@ -29,7 +29,8 @@ export async function buildOperatorAssets(source, output) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const source = fileURLToPath(new URL("../public/", import.meta.url));
-  const output = fileURLToPath(new URL("./out", import.meta.url));
+  const output = fileURLToPath(new URL("./out/legacy", import.meta.url));
+  if (!(await lstat(fileURLToPath(new URL("./out/index.html", import.meta.url)))).isFile()) throw new Error("Next export is missing");
   await buildOperatorAssets(source, output);
   console.log(`Exported ${OPERATOR_ASSETS.length} reviewed operator assets.`);
 }
