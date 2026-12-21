@@ -91,7 +91,7 @@ AS $dispatch$
             FROM hookstride_data.recovery_replay_projection
         ) policy ON (policy.project_id,policy.destination_id)=(o.scope_project,o.scope_destination)
         WHERE o.event_id=finishing_event AND o.lease_token=finishing_lease
-          AND e.status='pending' AND e.replayed_from IS NULL
+          AND e.status='delivering' AND e.replayed_from IS NULL
           AND p.active AND d.active AND p.config_expires_at>clock_timestamp()
           AND p.environment='production' AND d.transport='http'
           AND p.delivery_authority_login=session_user::regrole::oid

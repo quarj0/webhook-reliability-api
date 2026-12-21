@@ -38,6 +38,7 @@ from apps.destinations.api_views import (
     DestinationRotateSecretView,
 )
 from apps.destinations.go_test import GoDestinationTestView
+from apps.destinations.observability import DestinationObservabilityView
 from apps.destinations.payload_preview import DeliveryPayloadPreviewView
 from apps.destinations.reachability import DestinationProbeView
 from apps.destinations.recovery_health import DestinationRecoveryHealthView
@@ -51,6 +52,7 @@ from apps.events.api_views import (
     ProjectEventsView,
 )
 from apps.events.bulk_replay import ProjectBulkReplayView
+from apps.events.throughput import ProjectDeliveryThroughputView
 from apps.ingress.control_api import (
     IncomingBindingsView,
     IncomingConditionRoutesView,
@@ -502,6 +504,11 @@ urlpatterns = [
         name="control-destination-reachability",
     ),
     path(
+        "projects/<uuid:project_id>/destinations/observability/",
+        DestinationObservabilityView.as_view(),
+        name="control-destination-observability",
+    ),
+    path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/",
         DestinationDetailView.as_view(),
         name="control-destination-detail",
@@ -560,6 +567,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/delivery-stats/",
         ProjectDeliveryStatsView.as_view(),
         name="control-project-delivery-stats",
+    ),
+    path(
+        "projects/<uuid:project_id>/delivery-throughput/",
+        ProjectDeliveryThroughputView.as_view(),
+        name="control-project-delivery-throughput",
     ),
     path(
         "projects/<uuid:project_id>/delivery-metrics/",

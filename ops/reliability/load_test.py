@@ -179,6 +179,10 @@ def execute(
         "accepted": accepted,
         "delivered_confirmed": len(delivered_samples),
         "failed": sum(x["result"] == "failed" for x in samples),
+        "outcome_stages": {
+            stage: sum(x["stage"] == stage for x in samples)
+            for stage in sorted({x["stage"] for x in samples})
+        },
         "admission_request_failures": sum(
             x["result"] == "failed" and x["stage"] == "acceptance" for x in samples
         ),

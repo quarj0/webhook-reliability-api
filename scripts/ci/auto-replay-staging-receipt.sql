@@ -36,7 +36,7 @@ INSERT INTO hookstride_data.events
     (id,project_id,destination_id,event_type,payload,status,recovery_policy,
      recovery_failed_at,recovery_replay_count,recovery_due_at,recovery_replayed_at)
 VALUES ('66666666-6666-6666-6666-666666666666','11111111-1111-1111-1111-111111111111',
-    '55555555-5555-5555-5555-555555555555','stage.synthetic','{}','pending',
+    '55555555-5555-5555-5555-555555555555','booking.confirmed','{"sequence":1}','delivering',
     decode(repeat('11',32),'hex'),clock_timestamp()-interval '1 second',1,
     clock_timestamp()-interval '1 second',clock_timestamp());
 INSERT INTO hookstride_data.delivery_outbox
@@ -59,6 +59,14 @@ END;
 $publisher$;
 RESET SESSION AUTHORIZATION;
 
+\if :{?worker_flow}
+-- Separate invocation on this empty fixture for the actual Go worker test.
+UPDATE hookstride_data.events SET status='pending'
+WHERE id='66666666-6666-6666-6666-666666666666';
+UPDATE hookstride_data.delivery_outbox SET available_at=clock_timestamp(),lease_token=NULL
+WHERE event_id='66666666-6666-6666-6666-666666666666';
+COMMIT;
+\else
 SET SESSION AUTHORIZATION hookstride_go_fleet_worker;
 DO $worker$
 BEGIN
@@ -98,3 +106,4 @@ $worker$;
 RESET SESSION AUTHORIZATION;
 ROLLBACK;
 SELECT 'PASS: actual staging replay install, restricted worker receipt, scoped dispatch, sealed grant';
+\endif

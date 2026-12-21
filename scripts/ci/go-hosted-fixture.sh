@@ -121,6 +121,14 @@ case "$mode" in
       docker -H "$DOCKER_HOST" exec -i "$go_load_db" psql -X -v ON_ERROR_STOP=1 -U postgres -d hookstride_go_staging \
         < scripts/ci/auto-replay-staging-receipt.sql | tee "$base/staging-replay.log"
       grep -F -- 'PASS: actual staging replay install, restricted worker receipt, scoped dispatch, sealed grant' "$base/staging-replay.log"
+      docker -H "$DOCKER_HOST" exec -i "$go_load_db" psql -X -v ON_ERROR_STOP=1 -v worker_flow=1 -U postgres -d hookstride_go_staging \
+        < scripts/ci/auto-replay-staging-receipt.sql
+      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_STAGING_REPLAY_FIXTURE=1 \
+        -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="${HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL/hookstride_data_plane_test/hookstride_go_staging}" \
+        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run '^TestCommissionedReplayActualClaimDispatch$' \
+        -test.timeout=30s -test.v | tee "$base/staging-worker.log"
+      grep -F -- '--- PASS: TestCommissionedReplayActualClaimDispatch' "$base/staging-worker.log"
+
       # Open-loop capacity runs on a separate disposable fixture in Go reliability CI.
       if [[ "$GITHUB_REF" == refs/heads/feature/go-extended-outage-recovery ]]; then
         docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
