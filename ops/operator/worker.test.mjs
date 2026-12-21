@@ -9,7 +9,7 @@ const authenticated = path => new Request(origin + path, {
 
 test("alternate hostnames and unsigned requests cannot reach assets or the API", async () => {
   assert.equal((await worker.fetch(new Request("https://example.workers.dev/"), {})).status, 404);
-  for (const path of ["/", "/app.mjs", "/api/overview"]) {
+  for (const path of ["/", "/legacy", "/overview", "/app.mjs", "/_next/static/chunks/app.js", "/api/overview"]) {
     const response = await worker.fetch(new Request(origin + path), {});
     assert.equal(response.status, 403);
     assert.match(response.headers.get("cache-control"), /no-store/);
@@ -140,15 +140,26 @@ test("ticket mutations reject cross-origin, non-JSON, oversized and arbitrary wr
   assert.deepEqual(await result.json(),{status:"resolved"});
 });
 
-test("desk is the primary route and reports remain separate", async () => {
+test("new shell and legacy desk/report routes remain separate and protected", async () => {
   const seen = [];
   const ASSETS = {fetch: async request => {
     seen.push(new URL(request.url).pathname);
-    return new Response("asset");
+    return new Response('<script>console.log("shell")</script>',{headers:{"Content-Type":"text/html"}});
   }};
-  assert.equal((await worker.fetch(authenticated("/"),{ASSETS})).status,200);
+  const shell = await worker.fetch(authenticated("/"),{ASSETS});
+  assert.equal(shell.status,200);
+  const csp=shell.headers.get("Content-Security-Policy");
+  const { NEXT_SCRIPT_HASHES }=await import("./web/.next/operator-csp.generated.mjs");
+  assert.ok(NEXT_SCRIPT_HASHES.length>0);
+  for (const hash of NEXT_SCRIPT_HASHES) assert.ok(csp.includes(hash));
+  assert.ok(!csp.split("; style-src")[0].includes("unsafe-inline"));
+  const legacy=await worker.fetch(authenticated("/legacy"),{ASSETS});
+  assert.equal(legacy.status,200);
+  assert.match(legacy.headers.get("Content-Security-Policy"),/script-src 'self'; style-src 'self'/);
   assert.equal((await worker.fetch(authenticated("/overview"),{ASSETS})).status,200);
-  assert.deepEqual(seen,["/desk.html","/index.html"]);
+  assert.equal((await worker.fetch(authenticated("/_next/static/chunks/app.js"),{ASSETS})).status,200);
+  for (const path of ["/legacy/desk.html","/index.html","/_next/static/chunks/app.js.map","/_next/static/%2e%2e/private.txt","/api/refunds","/api/workspaces"]) assert.equal((await worker.fetch(authenticated(path),{ASSETS})).status,404);
+  assert.deepEqual(seen,["/index.html","/legacy/desk.html","/legacy/index.html","/_next/static/chunks/app.js"]);
 });
 
 
