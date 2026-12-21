@@ -9,6 +9,7 @@ from apps.ingress.testing_workspace_events import (
     TestingEventSimulationView,
     TestingKeySimulationView,
 )
+from apps.ingress.testing_workspace_recovery import TestingRecoveryView
 from apps.ingress.testing_workspace_resources import (
     TestingResourceCreateView,
     TestingResourceDetailView,
@@ -56,6 +57,10 @@ urlpatterns = [
         "control/v2/testing/workspaces/<uuid:workspace_id>/projects/<uuid:project_id>/events/",
         TestingEventSimulationView.as_view(),
         name="testing-workspace-events",
+    ),
+    path(
+        "control/v2/testing/workspaces/<uuid:workspace_id>/projects/<uuid:project_id>/recovery/<uuid:delivery_id>/",
+        TestingRecoveryView.as_view(), name="testing-workspace-recovery",
     ),
     path(
         "control/v2/testing/workspaces/<uuid:workspace_id>/projects/<uuid:project_id>/key-events/",

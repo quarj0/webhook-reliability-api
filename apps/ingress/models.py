@@ -693,3 +693,32 @@ class TestingWorkspaceSimulationDelivery(models.Model):
     http_status = models.PositiveSmallIntegerField()
     body_digest = models.CharField(max_length=64)
     body_size = models.PositiveIntegerField()
+
+
+class TestingWorkspaceSimulationAttempt(models.Model):
+    """Metadata-only recovery rehearsal; inherits original simulation expiry."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    delivery = models.ForeignKey(
+        TestingWorkspaceSimulationDelivery, on_delete=models.CASCADE, related_name="attempts",
+    )
+    request_id = models.UUIDField()
+    kind = models.CharField(max_length=13)
+    http_status = models.PositiveSmallIntegerField()
+    submitted_at = models.DateTimeField()
+    recovery_evidence = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("delivery", "request_id"), name="testing_attempt_request_uniq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=("retry", "manual", "auto_recovery", "auto_sweep")),
+                name="testing_attempt_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(http_status__in=(200, 202, 400, 401, 429, 500, 503)),
+                name="testing_attempt_status_valid",
+            ),
+        ]

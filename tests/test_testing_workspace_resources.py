@@ -349,3 +349,240 @@ def test_testing_resource_lifecycle_keeps_historical_metadata_and_sticky_scope(w
     logs = owner.get(root + "events/").json()["results"]
     assert len(logs) == 1 and logs[0]["deliveries"][0]["destination_id"] == target["id"]
     assert owner.delete(edit_source, {"confirm_id": source["id"]}, format="json").status_code == 204
+
+
+def test_testing_metadata_recovery_retry_manual_scope_and_original_expiry(workspace, settings):  # noqa: F811
+    from django.utils import timezone
+
+    from apps.ingress.models import TestingWorkspaceSimulationAttempt
+
+    owner, testing_id, root = setup_workspace(workspace, settings)
+    receiver = create(
+        owner, root, "destinations", {"name": "Receiver", "url": "https://fixture.invalid"}
+    )["resource"]
+    response = owner.post(
+        root + "events/",
+        {
+            "request_id": str(uuid4()),
+            "destination_id": receiver["id"],
+            "event_type": "test.event",
+            "payload": {"private": "do-not-store"},
+            "http_status": 503,
+        },
+        format="json",
+    )
+    receipt = response.json()["receipt"]
+    delivery = receipt["deliveries"][0]["id"]
+    recovery = root + "recovery/" + delivery + "/"
+    before = (Event.objects.count(), Endpoint.objects.count(), IncomingSource.objects.count())
+    for _ in range(5):
+        retry = {"request_id": str(uuid4()), "kind": "retry", "http_status": 503}
+        result = owner.post(recovery, retry, format="json")
+        assert result.status_code == 201 and result.json()["network_sent"] is False
+    body = result.json()
+    assert body["status"] == "simulated_failed" and body["retry_count"] == 5
+    assert body["expires_at"] == receipt["expires_at"] and body["project_id"] == testing_id
+    assert owner.post(recovery, retry, format="json").json()["already_recorded"] is True
+    assert owner.post(recovery, {**retry, "http_status": 200}, format="json").status_code == 409
+    assert (
+        owner.post(recovery, {**retry, "request_id": str(uuid4())}, format="json").status_code
+        == 400
+    )
+    assert (
+        owner.post(
+            recovery,
+            {"request_id": str(uuid4()), "kind": "auto_sweep", "http_status": 200},
+            format="json",
+        ).status_code
+        == 403
+    )
+    manual = owner.post(
+        recovery, {"request_id": str(uuid4()), "kind": "manual", "http_status": 200}, format="json"
+    )
+    assert manual.status_code == 201 and manual.json()["status"] == "simulated_delivered"
+    assert manual.json()["manual_count"] == 1
+    history = owner.get(root + "events/").json()
+    assert history["recovery_policy"]["plan"] == "free"
+    assert history["results"][0]["deliveries"][0]["recovery"]["status"] == "simulated_delivered"
+    assert "do-not-store" not in json.dumps(history)
+    foreign_account = Account.objects.create(name="Recovery Foreign", slug="recovery-foreign")
+    settings.TESTING_WORKSPACE_ALLOWED_IDS = {workspace.pk, foreign_account.pk}
+    foreign, _, foreign_root = setup_workspace(foreign_account, settings)
+    assert (
+        foreign.post(
+            foreign_root + "recovery/" + delivery + "/",
+            {"request_id": str(uuid4()), "kind": "manual", "http_status": 200},
+            format="json",
+        ).status_code
+        == 404
+    )
+    now = timezone.now()
+    TestingWorkspaceSimulation.objects.filter(pk=receipt["id"]).update(
+        submitted_at=now - timedelta(hours=49),
+        expires_at=now - timedelta(hours=1),
+    )
+    assert owner.post(recovery, retry, format="json").status_code == 404
+    TestingWorkspaceSimulation.objects.filter(pk=receipt["id"]).delete()
+    assert not TestingWorkspaceSimulationAttempt.objects.exists()
+    assert (
+        Event.objects.count(),
+        Endpoint.objects.count(),
+        IncomingSource.objects.count(),
+    ) == before
+
+
+def test_testing_metadata_auto_rehearsal_plan_caps_and_recovery_evidence(workspace, settings):  # noqa: F811
+    from apps.controlplane.models import ProjectSubscription
+
+    owner, _, root = setup_workspace(workspace, settings)
+    receiver = create(
+        owner, root, "destinations", {"name": "Receiver", "url": "https://fixture.invalid"}
+    )["resource"]
+    other = create(owner, root, "destinations", {"name": "Other", "url": "https://other.invalid"})[
+        "resource"
+    ]
+    prod = Project.objects.create(
+        account=workspace, name="Synthetic plan fixture", slug="plan-fixture"
+    )
+    subscription = ProjectSubscription.objects.create(
+        project=prod, provider="manual", plan_code="flex"
+    )
+    assert owner.get(root + "events/").json()["recovery_policy"]["max_auto_per_event"] == 3
+
+    def event(target, status):
+        response = owner.post(
+            root + "events/",
+            {
+                "request_id": str(uuid4()),
+                "destination_id": target["id"],
+                "event_type": "test.event",
+                "payload": {},
+                "http_status": status,
+            },
+            format="json",
+        )
+        assert response.status_code == 201
+        return response.json()["receipt"]["deliveries"][0]["id"]
+
+    delivery = event(receiver, 400)
+    endpoint = root + "recovery/" + delivery + "/"
+    assert (
+        owner.post(
+            endpoint,
+            {"request_id": str(uuid4()), "kind": "auto_sweep", "http_status": 400},
+            format="json",
+        ).status_code
+        == 403
+    )
+    wrong = event(other, 200)
+
+    def action(evidence):
+        return owner.post(
+            endpoint,
+            {
+                "request_id": str(uuid4()),
+                "kind": "auto_recovery",
+                "http_status": 400,
+                "recovery_evidence": evidence,
+            },
+            format="json",
+        )
+
+    assert action(wrong).status_code == 400
+    for _ in range(3):
+        proof = event(receiver, 200)
+        assert action(proof).status_code == 201
+        if _ < 2:
+            assert action(proof).status_code == 400
+    assert action(event(receiver, 200)).status_code == 409
+    subscription.plan_code = "team"
+    subscription.save(update_fields=["plan_code"])
+    assert owner.get(root + "events/").json()["recovery_policy"]["max_auto_per_event"] == 10
+    for _ in range(7):
+        assert (
+            owner.post(
+                endpoint,
+                {"request_id": str(uuid4()), "kind": "auto_sweep", "http_status": 400},
+                format="json",
+            ).status_code
+            == 201
+        )
+    assert (
+        owner.post(
+            endpoint,
+            {"request_id": str(uuid4()), "kind": "auto_sweep", "http_status": 400},
+            format="json",
+        ).status_code
+        == 409
+    )
+
+
+def test_testing_recovery_denies_viewer_revoked_membership_and_token_even_for_duplicate(
+    workspace,  # noqa: F811
+    settings,
+):
+    from django.utils import timezone
+
+    from apps.controlplane.models import ControlToken
+    from apps.ingress.models import TestingWorkspaceSimulationAttempt
+
+    owner, _, root = setup_workspace(workspace, settings)
+    receiver = create(
+        owner,
+        root,
+        "destinations",
+        {
+            "name": "Recovery receiver",
+            "url": "https://fixture.invalid",
+        },
+    )["resource"]
+    simulation = owner.post(
+        root + "events/",
+        {
+            "request_id": str(uuid4()),
+            "destination_id": receiver["id"],
+            "event_type": "test.event",
+            "payload": {},
+            "http_status": 400,
+        },
+        format="json",
+    )
+    assert simulation.status_code == 201
+    delivery = simulation.json()["receipt"]["deliveries"][0]["id"]
+    endpoint = root + "recovery/" + delivery + "/"
+    payload = {"request_id": str(uuid4()), "kind": "manual", "http_status": 400}
+    dev, membership, _ = client(workspace, AccountMembership.Role.DEVELOPER)
+    viewer, _, _ = client(workspace, AccountMembership.Role.VIEWER)
+    other, token_member, _ = client(workspace, AccountMembership.Role.DEVELOPER)
+
+    def deny(actor, body, status, count):
+        response = actor.post(endpoint, body, format="json")
+        assert response.status_code == status, response.data
+        assert "attempts" not in response.json()
+        assert (
+            TestingWorkspaceSimulationAttempt.objects.filter(delivery_id=delivery).count() == count
+        )
+
+    # The actual viewer cannot create or retrieve an attempt, even knowing an exact ID.
+    deny(viewer, payload, 403, 0)
+    assert dev.post(endpoint, payload, format="json").status_code == 201
+    assert dev.post(endpoint, payload, format="json").json()["already_recorded"] is True
+    deny(viewer, payload, 403, 1)
+    membership.is_active = False
+    membership.save(update_fields=["is_active"])
+    deny(dev, payload, 404, 1)
+    deny(dev, {**payload, "request_id": str(uuid4())}, 404, 1)
+
+    # Another active developer legitimately records a second attempt, then loses the token.
+    next_payload = {**payload, "request_id": str(uuid4())}
+    assert other.post(endpoint, next_payload, format="json").status_code == 201
+    assert other.post(endpoint, next_payload, format="json").json()["already_recorded"] is True
+    assert (
+        ControlToken.objects.filter(user_id=token_member.user_id, is_active=True).update(
+            is_active=False,
+            revoked_at=timezone.now(),
+        )
+        == 1
+    )
+    deny(other, next_payload, 401, 2)
+    deny(other, {**payload, "request_id": str(uuid4())}, 401, 2)
