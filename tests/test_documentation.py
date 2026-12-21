@@ -119,13 +119,16 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "full-access")
         self.assertContains(response, "legacy")
         self.assertContains(response, "Create an HTTPS destination")
-        self.assertContains(response, "/api/v1/endpoints/")
-        self.assertContains(response, "/api/v1/routes/")
+        self.assertContains(response, "/control/v2/projects/PROJECT_UUID/destinations/")
+        self.assertContains(response, "/control/v2/projects/PROJECT_UUID/incoming/sources/")
         self.assertContains(
-            response, '"source":"SOURCE_UUID","endpoint":"DESTINATION_UUID"'
+            response, '"default_destination":"DESTINATION_UUID"'
         )
-        self.assertContains(response, "routed: 0")
-        self.assertContains(response, "Activate only after the destination, route")
+        self.assertContains(response, "go_custom_enabled")
+        self.assertIn(
+            "Check the source lifecycle and exact route publication before sending",
+            _visible_text(response),
+        )
 
     def test_documentation_templates_do_not_leak_unrendered_variables(self):
         content = self.client.get("/docs/").content.decode("utf-8")
@@ -146,11 +149,10 @@ class DocumentationTests(SimpleTestCase):
     def test_reference_covers_both_api_families(self):
         catalog = get_catalog()
         groups = {entry["group"] for entry in catalog["endpoints"]}
-        self.assertEqual(groups, {"control", "webhook", "ingress", "legacy"})
+        self.assertEqual(groups, {"control", "webhook", "ingress"})
         self.assertEqual(catalog["version"], "v2")
         self.assertTrue(all(
-            entry["group"] == "legacy" for entry in catalog["endpoints"]
-            if entry["path"].startswith("/api/v1/")
+            "/v1/" not in entry["path"] for entry in catalog["endpoints"]
         ))
         endpoints = {(entry["method"], entry["path"]) for entry in catalog["endpoints"]}
         self.assertEqual(len(endpoints), len(catalog["endpoints"]))
@@ -160,13 +162,13 @@ class DocumentationTests(SimpleTestCase):
     def test_inbound_reference_is_hidden_by_default(self):
         response = self.client.get("/docs/")
         self.assertNotContains(response, "One URL. Multiple destinations.")
-        self.assertNotContains(response, "/api/v1/sources/")
+        self.assertNotContains(response, "/control/v2/projects/{project_id}/incoming/sources/")
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_inbound_reference_is_visible_when_enabled(self):
         response = self.client.get("/docs/")
         self.assertContains(response, "One URL. Multiple destinations.")
-        self.assertContains(response, "/api/v1/sources/")
+        self.assertContains(response, "/control/v2/projects/{project_id}/incoming/sources/")
         self.assertContains(response, "Trusted reference")
         self.assertContains(response, "Register trusted reference")
         self.assertNotContains(response, "/ingest/v1/register-reference/")

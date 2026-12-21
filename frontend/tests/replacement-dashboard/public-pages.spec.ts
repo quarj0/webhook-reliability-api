@@ -108,7 +108,7 @@ test("API reference uses canonical v2 paths and control-token configuration snip
   await event.locator("summary").click();
   await expect(event.locator(".auth-badge")).toHaveText("Project key");
   await page.goto("/docs", { waitUntil: "domcontentloaded" });
-  const reference = page.getByRole("link", { name: "Register a trusted reference" });
+  const reference = page.getByRole("link", { name: "Register a trusted reference →", exact: true });
   await expect(reference).toHaveAttribute("href", "#endpoint-post-control-v2-projects-project-id-incoming-bindings");
   await expect(page.locator("#endpoint-post-control-v2-projects-project-id-incoming-bindings")).toHaveCount(1);
 });

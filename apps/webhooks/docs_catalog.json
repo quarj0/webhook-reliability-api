@@ -15,11 +15,6 @@
       "id": "control",
       "title": "Account API (advanced)",
       "subtitle": "Automate workspace setup if needed"
-    },
-    {
-      "id": "legacy",
-      "title": "Legacy v1 configuration",
-      "subtitle": "Existing project-key configuration only; prefer v2 control APIs."
     }
   ],
   "endpoints": [
@@ -348,138 +343,6 @@
       "status": 204
     },
     {
-      "group": "legacy",
-      "method": "GET",
-      "path": "/api/v1/project/",
-      "title": "Project",
-      "description": "Get the project associated with your project API key.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "id": "PROJECT_UUID",
-        "name": "Production",
-        "slug": "production",
-        "monthly_event_quota": 1000
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "GET",
-      "path": "/api/v1/usage/",
-      "title": "Usage",
-      "description": "Return calendar-month project delivery counters and the current combined spendable workspace balance (including eligible Flex credits). allowance_window identifies calendar_month, prepaid_period or credits; plan_events_remaining and flex_credits_remaining expose the separate balances.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "period_start": "2026-10-01",
-        "events_ingested": 125,
-        "delivery_attempts": 142,
-        "events_delivered": 120,
-        "events_failed": 3,
-        "event_quota": 1000,
-        "events_remaining": 875,
-        "workspace_plan": "free",
-        "workspace_monthly_events": 125,
-        "allowance_window": "calendar_month",
-        "flex_credits_remaining": null,
-        "plan_events_remaining": 875
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "GET",
-      "path": "/api/v1/endpoints/",
-      "title": "List endpoints",
-      "description": "List paginated delivery destinations for the current project. Control-token alternative: GET /control/v2/projects/{project_id}/destinations/ (workspace member; 50 rows per page).",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "count": 1,
-        "next": null,
-        "previous": null,
-        "results": [
-          {
-            "id": "ENDPOINT_UUID",
-            "name": "Production receiver",
-            "url": "https://example.com/webhooks",
-            "is_active": true
-          }
-        ]
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "POST",
-      "path": "/api/v1/endpoints/",
-      "title": "Create endpoint",
-      "description": "Register a public HTTPS webhook destination. The signing secret appears only in this response. Control-token alternative: POST /control/v2/projects/{project_id}/destinations/ (developer or higher); returns {destination, signing_secret} with status 201. Reachability checks may apply.",
-      "auth": "project",
-      "body": {
-        "name": "Production receiver",
-        "url": "https://example.com/webhooks"
-      },
-      "response": {
-        "id": "ENDPOINT_UUID",
-        "name": "Production receiver",
-        "url": "https://example.com/webhooks",
-        "is_active": true,
-        "signing_secret": "SECRET_SAVE_ONCE"
-      },
-      "status": 201
-    },
-    {
-      "group": "legacy",
-      "method": "GET",
-      "path": "/api/v1/endpoints/{id}/",
-      "title": "Endpoint details",
-      "description": "Inspect one destination belonging to the authenticated project. Control-token alternative: GET /control/v2/projects/{project_id}/destinations/{destination_id}/ (workspace member).",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "id": "ENDPOINT_UUID",
-        "name": "Production receiver",
-        "url": "https://example.com/webhooks",
-        "is_active": true
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "PATCH",
-      "path": "/api/v1/endpoints/{id}/",
-      "title": "Update endpoint",
-      "description": "Change a destination's name, URL, or active status. Control-token alternative: PATCH /control/v2/projects/{project_id}/destinations/{destination_id}/ (developer or higher). Pause with is_active=false; retained history remains.",
-      "auth": "project",
-      "body": {
-        "name": "Updated receiver",
-        "is_active": true
-      },
-      "response": {
-        "id": "ENDPOINT_UUID",
-        "name": "Updated receiver",
-        "url": "https://example.com/webhooks",
-        "is_active": true
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "POST",
-      "path": "/api/v1/endpoints/{id}/rotate-secret/",
-      "title": "Rotate signing secret",
-      "description": "Issue a new endpoint signing secret. Rotation takes effect immediately. Control-token alternative: POST /control/v2/projects/{project_id}/destinations/{destination_id}/rotate-secret/ (developer or higher); the replacement secret is shown once.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "endpoint": "ENDPOINT_UUID",
-        "signing_secret": "NEW_SECRET_SAVE_ONCE"
-      },
-      "status": 200
-    },
-    {
       "group": "webhook",
       "method": "GET",
       "path": "/api/v2/events/",
@@ -673,245 +536,6 @@
       "status": 200
     },
     {
-      "group": "legacy",
-      "method": "GET",
-      "path": "/api/v1/sources/",
-      "title": "List connected sources",
-      "description": "Retrieve your project's external and custom webhook sources.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "results": [
-          {
-            "id": "SOURCE_UUID",
-            "name": "Shared provider",
-            "provider": "custom",
-            "routing": "rules"
-          }
-        ]
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "POST",
-      "path": "/api/v1/sources/",
-      "title": "Connect a webhook source",
-      "description": "Register a signed sender. Copy the returned ingress URL into its webhook settings.",
-      "auth": "project",
-      "body": {
-        "name": "Shared sender",
-        "provider": "custom",
-        "routing": "rules"
-      },
-      "response": {
-        "id": "SOURCE_UUID",
-        "name": "Shared sender",
-        "ingest_url": "https://example.com/ingest/v2/SOURCE_UUID/",
-        "signing_secret": "ONE_TIME_SECRET"
-      },
-      "status": 201
-    },
-    {
-      "group": "legacy",
-      "method": "PATCH",
-      "path": "/api/v1/sources/{id}/",
-      "title": "Update source",
-      "description": "Pause or rename an existing incoming source.",
-      "auth": "project",
-      "body": {
-        "is_active": false
-      },
-      "response": {
-        "id": "SOURCE_UUID",
-        "name": "Shared sender",
-        "is_active": false
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "POST",
-      "path": "/api/v1/sources/{id}/rotate-secret/",
-      "title": "Rotate source secret",
-      "description": "Replace the stored source signing secret; sender updates must be coordinated.",
-      "auth": "project",
-      "body": {},
-      "response": {
-        "id": "SOURCE_UUID",
-        "rotated": true,
-        "signing_secret": "ONE_TIME_SECRET_FOR_CUSTOM"
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "POST",
-      "path": "/api/v1/routes/",
-      "title": "Create event routing rule",
-      "description": "Forward verified incoming events to a project-owned destination matching an event type and optional legacy field selector. For capability-enabled advanced conditions, use the Account Control API after checking the source's advertised capability; do not send conditions to older project API deployments.",
-      "auth": "project",
-      "body": {
-        "source": "SOURCE_UUID",
-        "endpoint": "DESTINATION_UUID",
-        "event_pattern": "order.*"
-      },
-      "response": {
-        "id": "RULE_UUID",
-        "source": "SOURCE_UUID",
-        "endpoint": "ENDPOINT_UUID"
-      },
-      "status": 201
-    },
-    {
-      "group": "legacy",
-      "method": "GET",
-      "path": "/api/v1/routes/",
-      "title": "List event routing rules",
-      "description": "Review subscriptions controlling inbound fan-out.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "results": []
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "POST",
-      "path": "/api/v1/reference-bindings/",
-      "title": "Register trusted reference",
-      "description": "Bind an external reference to one destination before the external event is created.",
-      "auth": "project",
-      "body": {
-        "source": "SOURCE_UUID",
-        "endpoint": "ENDPOINT_UUID",
-        "reference": "ORDER-123"
-      },
-      "response": {
-        "id": "BINDING_UUID",
-        "reference": "ORDER-123"
-      },
-      "status": 201
-    },
-    {
-      "group": "legacy",
-      "method": "GET",
-      "path": "/api/v1/reference-bindings/",
-      "title": "List trusted references",
-      "description": "View pre-registered event ownership bindings.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "results": []
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "POST",
-      "path": "/api/v1/reference-registration-keys/",
-      "title": "Create a limited registration key",
-      "description": "Issue a one-time key for exactly one external source and one destination. Store it only on that app's backend.",
-      "auth": "project",
-      "body": {
-        "source": "SOURCE_UUID",
-        "endpoint": "DESTINATION_UUID",
-        "name": "Voting app"
-      },
-      "response": {
-        "id": "KEY_UUID",
-        "masked_key": "whrr_...abcd",
-        "token": "ONE_TIME_RESTRICTED_KEY",
-        "expires_at": "2027-01-28T00:00:00Z"
-      },
-      "status": 201
-    },
-    {
-      "group": "legacy",
-      "method": "GET",
-      "path": "/api/v1/reference-registration-keys/",
-      "title": "List limited registration keys",
-      "description": "View masked, expiring credentials for each app without exposing token values.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "results": [
-          {
-            "id": "KEY_UUID",
-            "name": "Voting app",
-            "masked_key": "whrr_...abcd"
-          }
-        ]
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "POST",
-      "path": "/api/v1/reference-registration-keys/{id}/revoke/",
-      "title": "Revoke a limited registration key",
-      "description": "Immediately disable one app's registration access without affecting other destinations.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "id": "KEY_UUID",
-        "is_active": false
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "GET",
-      "path": "/api/v1/destinations/{id}/delivery/",
-      "title": "Inspect destination delivery format",
-      "description": "See how a destination receives JSON and which authentication mode is configured. Secrets are never returned. Control-token alternative: GET /control/v2/projects/{project_id}/destinations/{destination_id}/delivery/ (workspace member; ingress feature must be enabled).",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "endpoint": "DESTINATION_UUID",
-        "payload_format": "envelope",
-        "field_map": {},
-        "auth_mode": "signed",
-        "credential_configured": false
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "PUT",
-      "path": "/api/v1/destinations/{id}/delivery/",
-      "title": "Configure destination delivery",
-      "description": "Choose standard envelope, original JSON or bounded field mapping; optionally add an encrypted Bearer token or X-Api-Key. Every delivery still carries the destination's HMAC signature. Control-token alternative: POST /control/v2/projects/{project_id}/destinations/{destination_id}/delivery/ (developer or higher; ingress feature must be enabled). Mapped JSON supports 1–24 nonoverlapping destination paths; missing source fields become null. No executable code. Availability depends on the destination and project.",
-      "auth": "project",
-      "body": {
-        "payload_format": "mapped",
-        "field_map": {
-          "transaction.reference": "payload.data.reference",
-          "transaction.event": "event.type",
-          "app": {
-            "const": "my-application"
-          }
-        },
-        "auth_mode": "bearer",
-        "credential": "DESTINATION_TOKEN"
-      },
-      "response": {
-        "endpoint": "DESTINATION_UUID",
-        "payload_format": "mapped",
-        "field_map": {
-          "transaction.reference": "payload.data.reference",
-          "transaction.event": "event.type",
-          "app": {
-            "const": "my-application"
-          }
-        },
-        "auth_mode": "bearer",
-        "credential_configured": true
-      },
-      "status": 200
-    },
-    {
       "group": "control",
       "method": "DELETE",
       "path": "/control/v2/projects/{project_id}/destinations/{destination_id}/",
@@ -927,7 +551,7 @@
       "method": "GET",
       "path": "/control/v2/projects/{project_id}/destinations/{destination_id}/health/",
       "title": "Read destination recovery health",
-      "description": "Available only to eligible development projects with recovery measurements enabled. Read-only, no receiver probe; current pause takes precedence. Queue count is capped at 10,000 with an explicit capped flag. A cooldown is not a delivery guarantee. Returns 404 when unsupported or 503 when measurements are unavailable.",
+      "description": "Available when the commissioned runtime exposes recovery measurements for this project. Read-only, no receiver probe; current pause takes precedence. Queue count is capped at 10,000 with an explicit capped flag. A cooldown is not a delivery guarantee. Returns 404 when unsupported or 503 when measurements are unavailable.",
       "auth": "control",
       "body": null,
       "response": {
@@ -1084,87 +708,6 @@
       "status": 204
     },
     {
-      "group": "legacy",
-      "method": "GET",
-      "path": "/api/v1/routes/{id}/",
-      "title": "Read an event routing rule",
-      "description": "Inspect an existing supported project rule. Runtime-managed sources can require dashboard configuration; ingress availability depends on the environment.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "id": "RULE_UUID",
-        "source": "SOURCE_UUID",
-        "endpoint": "DESTINATION_UUID",
-        "event_pattern": "order.*",
-        "match_path": "",
-        "match_value": "",
-        "is_active": true,
-        "created_at": "2026-11-29T10:00:00Z"
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "PATCH",
-      "path": "/api/v1/routes/{id}/",
-      "title": "Update an event routing rule",
-      "description": "Update an existing supported project rule, including active status. This example does not configure advanced conditions. Runtime-managed sources require dashboard configuration.",
-      "auth": "project",
-      "body": {
-        "is_active": false
-      },
-      "response": {
-        "id": "RULE_UUID",
-        "source": "SOURCE_UUID",
-        "endpoint": "DESTINATION_UUID",
-        "event_pattern": "order.*",
-        "match_path": "",
-        "match_value": "",
-        "is_active": false,
-        "created_at": "2026-11-29T10:00:00Z"
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "DELETE",
-      "path": "/api/v1/routes/{id}/",
-      "title": "Delete an event routing rule",
-      "description": "Remove a supported project rule. Existing accepted deliveries are not recalled. Runtime-managed sources require dashboard configuration.",
-      "auth": "project",
-      "body": null,
-      "response": null,
-      "status": 204
-    },
-    {
-      "group": "legacy",
-      "method": "GET",
-      "path": "/api/v1/reference-bindings/{id}/",
-      "title": "Read a trusted reference binding",
-      "description": "Inspect a project-owned registered reference and destination.",
-      "auth": "project",
-      "body": null,
-      "response": {
-        "id": "BINDING_UUID",
-        "source": "SOURCE_UUID",
-        "endpoint": "DESTINATION_UUID",
-        "reference": "ORDER-123",
-        "created_at": "2026-11-29T10:00:00Z"
-      },
-      "status": 200
-    },
-    {
-      "group": "legacy",
-      "method": "DELETE",
-      "path": "/api/v1/reference-bindings/{id}/",
-      "title": "Remove a trusted reference binding",
-      "description": "Remove an existing project-owned reference binding; this does not recall deliveries already accepted.",
-      "auth": "project",
-      "body": null,
-      "response": null,
-      "status": 204
-    },
-    {
       "group": "ingress",
       "method": "POST",
       "path": "/control/v2/projects/{project_id}/incoming/routes/",
@@ -1273,6 +816,566 @@
           }
         ],
         "ingest_path": "/ingest/v2/<source_id>/"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/destinations/",
+      "title": "List destinations",
+      "description": "Workspace member. List paginated project-owned destinations; secrets are never returned.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "count": 1,
+        "next": null,
+        "previous": null,
+        "results": [
+          {
+            "id": "DESTINATION_UUID",
+            "name": "Production receiver",
+            "url": "https://example.com/webhooks",
+            "is_active": true,
+            "transport": "http"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/destinations/",
+      "title": "Create an HTTP destination",
+      "description": "Developer or higher. Register a public HTTPS receiver. Save the returned one-time signing secret securely. Reachability checks and plan capacity apply.",
+      "auth": "control",
+      "body": {
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks"
+      },
+      "response": {
+        "destination": {
+          "id": "DESTINATION_UUID",
+          "name": "Production receiver",
+          "url": "https://example.com/webhooks",
+          "is_active": true,
+          "transport": "http"
+        },
+        "signing_secret": "SECRET_SAVE_ONCE"
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/destinations/{destination_id}/",
+      "title": "Destination details",
+      "description": "Workspace member. Inspect a destination in the authorized project. No signing secret is returned.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "id": "DESTINATION_UUID",
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true,
+        "transport": "http"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "PATCH",
+      "path": "/control/v2/projects/{project_id}/destinations/{destination_id}/",
+      "title": "Update or pause a destination",
+      "description": "Developer or higher. Update name, public HTTPS URL or active state. Pausing preserves retained history.",
+      "auth": "control",
+      "body": {
+        "is_active": false
+      },
+      "response": {
+        "id": "DESTINATION_UUID",
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": false,
+        "transport": "http"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/destinations/{destination_id}/rotate-secret/",
+      "title": "Rotate destination signing secret",
+      "description": "Developer or higher. Rotate an HTTP destination secret and securely save its replacement. Coordinate the receiver update.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "endpoint": "DESTINATION_UUID",
+        "signing_secret": "NEW_SECRET_SAVE_ONCE"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/destinations/{destination_id}/delivery/",
+      "title": "Read destination delivery configuration",
+      "description": "Workspace member. Read the selected HTTP destination’s payload format and authentication mode, without exposing credentials. Requires supported delivery contracts.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "endpoint": "DESTINATION_UUID",
+        "payload_format": "envelope",
+        "field_map": {},
+        "auth_mode": "signed",
+        "credential_configured": false
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/destinations/{destination_id}/delivery/",
+      "title": "Configure destination delivery",
+      "description": "Developer or higher. Choose an envelope, original JSON or bounded field mapping, with optional encrypted authentication headers. The destination still signs every delivery. Availability depends on the current project/runtime.",
+      "auth": "control",
+      "body": {
+        "payload_format": "mapped",
+        "field_map": {
+          "transaction.reference": "payload.data.reference",
+          "transaction.event": "event.type",
+          "app": {
+            "const": "my-application"
+          }
+        },
+        "auth_mode": "bearer",
+        "credential": "DESTINATION_TOKEN"
+      },
+      "response": {
+        "endpoint": "DESTINATION_UUID",
+        "payload_format": "mapped",
+        "field_map": {
+          "transaction.reference": "payload.data.reference",
+          "transaction.event": "event.type",
+          "app": {
+            "const": "my-application"
+          }
+        },
+        "auth_mode": "bearer",
+        "credential_configured": true
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/incoming/sources/",
+      "title": "Connect a webhook source",
+      "description": "Developer or higher. For a commissioned Go Custom source, first confirm go_custom_enabled in the source inventory, then choose an active destination. Use the returned ingest_origin with the inventory’s /ingest/v2/<source_id>/ path. Save the Custom signing secret once. Other providers use their advertised setup capability, not a generic signature.",
+      "auth": "control",
+      "body": {
+        "name": "Shared sender",
+        "provider": "custom",
+        "routing": "rules",
+        "default_destination": "DESTINATION_UUID"
+      },
+      "response": {
+        "id": "SOURCE_UUID",
+        "name": "Shared sender",
+        "provider": "custom",
+        "routing": "rules",
+        "reference_path": "",
+        "is_active": true,
+        "advanced_conditions": false,
+        "runtime": "go",
+        "ingest_origin": "https://api-dev.hookstride.com",
+        "created_at": "2026-12-01T10:00:00Z",
+        "default_route": {
+          "id": "RULE_UUID",
+          "source": "SOURCE_UUID",
+          "endpoint": "DESTINATION_UUID",
+          "event_pattern": "*",
+          "match_path": "",
+          "match_value": "",
+          "is_active": true
+        },
+        "signing_secret": "ONE_TIME_SECRET"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "PATCH",
+      "path": "/control/v2/projects/{project_id}/incoming/sources/{source_id}/",
+      "title": "Rename a source",
+      "description": "Developer or higher. Change only the display name. Use the lifecycle route for pause/resume; renaming does not change ingress or deduplication.",
+      "auth": "control",
+      "body": {
+        "name": "Updated sender"
+      },
+      "response": {
+        "id": "SOURCE_UUID",
+        "name": "Updated sender"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/incoming/sources/{source_id}/lifecycle/",
+      "title": "Read source runtime state",
+      "description": "Workspace member. Read the desired state and exact published revision. pending or unavailable is not confirmation that Go has applied the change.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "id": "SOURCE_UUID",
+        "is_active": true,
+        "state": "active",
+        "revision": "2026-12-01T10:00:00+00:00"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "PATCH",
+      "path": "/control/v2/projects/{project_id}/incoming/sources/{source_id}/lifecycle/",
+      "title": "Pause or resume a source",
+      "description": "Developer or higher. Supply only an explicit boolean. HTTP 202 means the desired state is saved but not yet acknowledged; GET lifecycle until it reaches the requested state. Resume requires valid provider setup and applicable routing.",
+      "auth": "control",
+      "body": {
+        "is_active": false
+      },
+      "response": {
+        "id": "SOURCE_UUID",
+        "is_active": false,
+        "state": "paused",
+        "revision": "2026-12-01T10:00:00+00:00"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "DELETE",
+      "path": "/control/v2/projects/{project_id}/incoming/sources/{source_id}/lifecycle/",
+      "title": "Delete an unused paused source",
+      "description": "Developer or higher. Pause first and wait for the exact acknowledgement. Retained messages, receipts or reference credentials prevent deletion (409). Existing deliveries cannot be recalled.",
+      "auth": "control",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/incoming/sources/{source_id}/secret/",
+      "title": "Update a provider signing secret",
+      "description": "Developer or higher. Supply the current upstream provider signing secret for an eligible non-Custom source. This route does not rotate Custom HMAC secrets. Successful configuration activates the source; verify runtime state afterward.",
+      "auth": "control",
+      "body": {
+        "signing_secret": "PROVIDER_SIGNING_SECRET"
+      },
+      "response": {
+        "updated": true
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/incoming/route-lifecycle/",
+      "title": "List routing rules with revisions",
+      "description": "Workspace member. Read current event-rule connections and source_revision. Use this revision for an edit or deletion; there is no standalone GET detail route.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "routes": [
+          {
+            "id": "RULE_UUID",
+            "source": "SOURCE_UUID",
+            "endpoint": "DESTINATION_UUID",
+            "event_pattern": "order.*",
+            "conditions": {},
+            "is_active": true,
+            "match_path": "",
+            "match_value": "",
+            "source_revision": "2026-12-01T10:00:00+00:00"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/incoming/route-lifecycle/",
+      "title": "Create a routing connection",
+      "description": "Developer or higher. Create an exact event filter and conditions; for basic routing, use an empty object. Advanced conditions require the eligible plan and source capability. HTTP 201 saves the configuration, but verify publication.acknowledged before relying on the live rule.",
+      "auth": "control",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "event_pattern": "order.*",
+        "conditions": {}
+      },
+      "response": {
+        "id": "RULE_UUID",
+        "source": "SOURCE_UUID",
+        "deleted": false,
+        "route": {
+          "id": "RULE_UUID",
+          "source": "SOURCE_UUID",
+          "endpoint": "DESTINATION_UUID",
+          "event_pattern": "order.*",
+          "conditions": {},
+          "is_active": true,
+          "match_path": "",
+          "match_value": "",
+          "source_revision": "2026-12-01T10:00:00+00:00"
+        },
+        "publication": {
+          "id": "SOURCE_UUID",
+          "is_active": true,
+          "state": "active",
+          "revision": "2026-12-01T10:00:00+00:00",
+          "acknowledged": true
+        }
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "PATCH",
+      "path": "/control/v2/projects/{project_id}/incoming/route-lifecycle/{route_id}/",
+      "title": "Edit or pause a routing connection",
+      "description": "Developer or higher. Copy source_revision from the collection into expected_revision, and send the exact filter, conditions and active state. HTTP 409 means the revision has changed; refresh. HTTP 202 means publication is pending. A native active source must retain a publishable route.",
+      "auth": "control",
+      "body": {
+        "expected_revision": "2026-12-01T10:00:00+00:00",
+        "event_pattern": "order.*",
+        "conditions": {},
+        "is_active": false
+      },
+      "response": {
+        "id": "RULE_UUID",
+        "source": "SOURCE_UUID",
+        "deleted": false,
+        "route": {
+          "id": "RULE_UUID",
+          "source": "SOURCE_UUID",
+          "endpoint": "DESTINATION_UUID",
+          "event_pattern": "order.*",
+          "conditions": {},
+          "is_active": false,
+          "match_path": "",
+          "match_value": "",
+          "source_revision": "2026-12-01T10:00:00+00:00"
+        },
+        "publication": {
+          "id": "SOURCE_UUID",
+          "is_active": true,
+          "state": "active",
+          "revision": "2026-12-01T10:00:00+00:00",
+          "acknowledged": true
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "DELETE",
+      "path": "/control/v2/projects/{project_id}/incoming/route-lifecycle/{route_id}/",
+      "title": "Remove a routing connection",
+      "description": "Developer or higher. Send the exact current source revision. HTTP 409 means the revision has changed; HTTP 202 means the deletion is saved but publication is pending. Pause a native source before removing its final publishable route. Existing accepted deliveries are not recalled.",
+      "auth": "control",
+      "body": {
+        "expected_revision": "2026-12-01T10:00:00+00:00"
+      },
+      "response": {
+        "id": "RULE_UUID",
+        "source": "SOURCE_UUID",
+        "deleted": true,
+        "route": null,
+        "publication": {
+          "id": "SOURCE_UUID",
+          "is_active": true,
+          "state": "active",
+          "revision": "2026-12-01T10:00:00+00:00",
+          "acknowledged": true
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/incoming/bindings/",
+      "title": "List reference bindings",
+      "description": "Workspace member. Inspect existing reference-mode bindings in the project. This is legacy reference configuration; Go-managed event-rule sources do not support reference bindings. The API does not expose a v2 binding detail/delete route.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "bindings": [
+          {
+            "id": "BINDING_UUID",
+            "source": "SOURCE_UUID",
+            "endpoint": "DESTINATION_UUID",
+            "reference": "ORDER-123"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/incoming/bindings/",
+      "title": "Register a trusted reference",
+      "description": "Developer or higher. Register an operation against an existing reference-mode source and project-owned active destination. A duplicate same-destination binding returns 200, a conflicting destination returns 409. This does not enable Go reference routing.",
+      "auth": "control",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "reference": "ORDER-123"
+      },
+      "response": {
+        "id": "BINDING_UUID",
+        "created": true
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/incoming/registration-keys/",
+      "title": "List reference registration keys",
+      "description": "Workspace member. Read metadata for existing reference-mode registration keys; raw values are never returned. No canonical public v2 reference-registration callback exists yet.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "keys": [
+          {
+            "id": "KEY_UUID",
+            "source": "SOURCE_UUID",
+            "endpoint": "DESTINATION_UUID",
+            "name": "Example app",
+            "masked_key": "whrr_...abcd",
+            "expires_at": "2027-01-28T00:00:00Z",
+            "is_active": true
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/incoming/registration-keys/",
+      "title": "Issue a reference registration key",
+      "description": "Developer or higher. For existing reference-mode integrations only, issue an expiring credential for the exact source and destination. Save the key securely: it is returned once. A public v2 reference-registration callback is not available.",
+      "auth": "control",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "name": "Example app",
+        "expires_days": 90
+      },
+      "response": {
+        "id": "KEY_UUID",
+        "key": "ONE_TIME_RESTRICTED_KEY"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/incoming/registration-keys/{key_id}/revoke/",
+      "title": "Revoke reference registration key",
+      "description": "Developer or higher. Disable a registration key for an existing reference-mode integration within the authorized project.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "revoked": true
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v2/health/",
+      "title": "Check the Go API version",
+      "description": "Check whether this deployment exposes the canonical Go v2 data plane. A response does not grant authorization or prove a specific project capability.",
+      "auth": "none",
+      "body": null,
+      "response": {
+        "status": "ok",
+        "runtime": "go",
+        "api_version": "v2"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v2/sources/catalog/",
+      "title": "Discover provider signature metadata",
+      "description": "Public verifier metadata, not a guarantee of managed setup. Check the project’s incoming source inventory for the currently eligible providers. The response example is abbreviated; total counts the complete catalog.",
+      "auth": "none",
+      "body": null,
+      "response": {
+        "total": 102,
+        "sources": [
+          {
+            "slug": "adyen",
+            "display_name": "Adyen",
+            "category": "payments",
+            "docs_url": "https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures",
+            "scheme": "adyen_header",
+            "signature_header": "hmacsignature",
+            "requires_timestamp": false,
+            "verified": true
+          }
+        ],
+        "categories": {
+          "payments": [
+            {
+              "slug": "adyen",
+              "display_name": "Adyen",
+              "category": "payments",
+              "docs_url": "https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures",
+              "scheme": "adyen_header",
+              "signature_header": "hmacsignature",
+              "requires_timestamp": false,
+              "verified": true
+            }
+          ]
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/billing/catalog/",
+      "title": "Read public plan offers",
+      "description": "Read current server-advertised public plan quantities and prices in minor GHS units. Example values are illustrative; obtain the live catalog before displaying prices and use the workspace billing endpoint to verify entitlement and checkout.",
+      "auth": "none",
+      "body": null,
+      "response": {
+        "schema_version": 1,
+        "currency": "GHS",
+        "free": {
+          "monthly_event_quota": 50000
+        },
+        "team": {
+          "amount_minor": 19900,
+          "monthly_event_quota": 250000,
+          "period_days": 30
+        },
+        "flex": {
+          "amount_minor": 3000,
+          "credits_per_purchase": 25000
+        }
       },
       "status": 200
     }
