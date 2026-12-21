@@ -89,7 +89,7 @@
             <div class="art-orbit orbit-one"></div>
             <div class="art-orbit orbit-two"></div>
             <div class="art-card art-event"><span class="art-kicker">01 / EVENT ACCEPTED</span><span
-                class="art-event-name">booking.confirmed</span><span class="art-mini">POST /api/v1/events/</span></div>
+                class="art-event-name">booking.confirmed</span><span class="art-mini">POST /api/v2/events/</span></div>
             <div class="art-connector"><i></i><i></i><i></i></div>
             <div class="art-card art-delivered"><span class="art-success">● 200 OK</span><span>Webhook
                 delivered</span><small>Signed · Attempt 1 · 110 ms</small></div>
@@ -280,7 +280,7 @@ exit</code></pre>
             <h3 class="guide-subheading">cURL: send an booking-confirmed event <button type="button" class="mini-copy"
                 data-copy-target="guide-send-curl"
                 aria-label="Copy cURL: send an booking-confirmed event example">Copy</button></h3>
-            <pre class="guide-code"><code id="guide-send-curl">curl -X POST '{{ base_url }}/api/v1/events/' \
+            <pre class="guide-code"><code id="guide-send-curl">curl -X POST '{{ base_url }}/api/v2/events/' \
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: booking-BK-1042-confirmed' \
@@ -301,7 +301,7 @@ import requests
 
 def notify_booking_confirmed(booking):
     response = requests.post(
-        "{{ base_url }}/api/v1/events/",
+        "{{ base_url }}/api/v2/events/",
         headers={
             "Authorization": "Bearer " + os.environ["HOOKSTRIDE_API_KEY"],
             "Idempotency-Key": f"booking-{booking.pk}-confirmed",
@@ -325,7 +325,7 @@ def notify_booking_confirmed(booking):
             <h3 class="guide-subheading">JavaScript / Node.js backend <button type="button" class="mini-copy"
                 data-copy-target="guide-send-javascript"
                 aria-label="Copy JavaScript / Node.js backend example">Copy</button></h3>
-            <pre class="guide-code"><code id="guide-send-javascript">const response = await fetch("{{ base_url }}/api/v1/events/", {
+            <pre class="guide-code"><code id="guide-send-javascript">const response = await fetch("{{ base_url }}/api/v2/events/", {
   method: "POST",
   headers: {
     Authorization: "Bearer " + process.env.HOOKSTRIDE_API_KEY,
@@ -616,7 +616,7 @@ abort(503); // Replace only after durable receipt storage is implemented.</code>
                     <td>Hookstride project API key <code>whrk_...</code></td>
                     <td>Generate in <a class="guide-link" href="/app/#keys">Dashboard → API keys</a>. Store in the
                       <strong>sending backend</strong> as <code>HOOKSTRIDE_API_KEY</code>, used in the
-                      <code>Authorization: Bearer</code> header for <code>POST /api/v1/events/</code>.</td>
+                      <code>Authorization: Bearer</code> header for <code>POST /api/v2/events/</code>.</td>
                   </tr>
                   <tr>
                     <td>Hookstride destination signing secret</td>
@@ -663,7 +663,7 @@ abort(503); // Replace only after durable receipt storage is implemented.</code>
             </p>
             <ol class="guide-ordered">
               <li><strong>Stripe:</strong> create the incoming source with the signing secret blank. Hookstride creates
-                an <strong>inactive</strong> source and shows its <code>/ingest/v1/SOURCE_UUID/</code> URL. Register
+                an <strong>inactive</strong> source in existing legacy-compatible setups. Only use the exact callback URL advertised by that source. Register
                 that URL under Stripe's webhook/event destinations, select your event types, and reveal the
                 <code>whsec_...</code> secret there. Back in Hookstride, select <strong>Finish setup: enter provider
                   signing secret</strong>, paste <code>whsec_...</code>, and click <strong>Save secret &amp;
@@ -681,47 +681,32 @@ abort(503); // Replace only after durable receipt storage is implemented.</code>
             {% endif %}
             {% if ingress_enabled %}
             <details class="guide-framework">
-              <summary>Prefer the API? Two-step Stripe source configuration</summary>
-              <p>Use a project API key for each request. <strong>First create a receiving destination</strong> (or reuse
-                its UUID), then create an inactive Stripe source and an <strong>event route</strong> connecting that
-                source to your destination. Register the generated <code>ingest_url</code> in Stripe to obtain its
-                <code>whsec_...</code> signing secret, then save the secret and activate the source. <strong>Without an
-                  active route to a destination, a valid incoming event can be acknowledged with <code>routed: 0</code>
-                  and will not be forwarded.</strong></p>
-              <pre class="guide-code"><code># 1. Create an HTTPS destination; copy its id as DESTINATION_UUID
-curl -X POST '{{ base_url }}/api/v1/endpoints/' \
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
+              <summary>Prefer the API? Commissioned Custom HMAC source setup</summary>
+              <p>Use a short-lived <strong>control token</strong> for configuration and an explicit project UUID.
+                Read the incoming source inventory and check <code>go_custom_enabled</code> before using the
+                following v2 example. Provider-specific setup must be advertised by the current project.</p>
+              <pre class="guide-code"><code># 1. Create an HTTPS destination; copy destination.id as DESTINATION_UUID
+curl -X POST '{{ base_url }}/control/v2/projects/PROJECT_UUID/destinations/' \
+  -H "Authorization: Bearer $CONTROL_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"name":"Orders backend","url":"https://api.shop.example/webhooks/hookstride/"}'
 
-# 2. Reserve an inactive Stripe source; copy id and ingest_url as SOURCE_UUID / URL
-curl -X POST '{{ base_url }}/api/v1/sources/' \
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"Stripe payments","provider":"stripe","routing":"rules"}'
+# 2. Check source capabilities and the ingress path
+curl '{{ base_url }}/control/v2/projects/PROJECT_UUID/incoming/sources/' \
+  -H "Authorization: Bearer $CONTROL_TOKEN"
 
-# 3. Create an active route BEFORE activation; replace both UUID placeholders
-curl -X POST '{{ base_url }}/api/v1/routes/' \
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
+# 3. If go_custom_enabled is true, create a Custom source with an initial route
+curl -X POST '{{ base_url }}/control/v2/projects/PROJECT_UUID/incoming/sources/' \
+  -H "Authorization: Bearer $CONTROL_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"source":"SOURCE_UUID","endpoint":"DESTINATION_UUID","event_pattern":"*"}'
+  -d '{"name":"Orders sender","provider":"custom","routing":"rules","default_destination":"DESTINATION_UUID"}'
 
-# 4. Register ingest_url in Stripe, select events, and reveal whsec_...
-# 5. Save the Stripe endpoint signing secret for the source
-curl -X POST '{{ base_url }}/api/v1/sources/SOURCE_UUID/rotate-secret/' \
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{"signing_secret":"whsec_FROM_STRIPE"}'
-
-# 6. Activate only after the destination, route and signing secret are set
-curl -X PATCH '{{ base_url }}/api/v1/sources/SOURCE_UUID/' \
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{"is_active":true}'</code></pre>
-              <p class="muted-caption">The HTTP API requires an explicit route; the dashboard can create a catch-all
-                route when you choose a default destination. After activation, send a Stripe test event and confirm that
-                it was routed to your backend. The sample <code>api.shop.example</code> URL is illustrative: you must
-                implement the receiver yourself.</p>
+# 4. Save the Custom signing_secret once. Use the returned ingest_origin
+#    with the inventory's /ingest/v2/SOURCE_UUID/ path for signed callbacks.</code></pre>
+              <p class="muted-caption">Check the source lifecycle and exact route publication before sending. A
+                saved configuration is not always a live Go projection. For a provider without an advertised
+                managed setup, verify the upstream signature in your backend and send an event to the outgoing
+                v2 API instead. The receiver URL is illustrative: implement the receiver yourself.</p>
             </details>
             {% endif %}
             <div class="guide-grid">
@@ -809,8 +794,8 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
             </div>
             <div class="info-card">
               <h3>Gateway URL format</h3>
-              <div class="inline-code multi-line">{{ base_url }}/ingest/v1/SOURCE_UUID/</div>
-              <p class="muted-caption">Use a documented signed incoming format, or verify external events in your backend before forwarding them through the outgoing API.</p>
+              <div class="inline-code multi-line">{{ base_url }}/ingest/v2/SOURCE_UUID/</div>
+              <p class="muted-caption">For managed sources, use the origin and callback path advertised by the source inventory. Use a documented signed incoming format, or verify external events in your backend before forwarding them through the outgoing API.</p>
             </div>
             <div class="info-card">
               <h3>Advanced routing conditions and payload preview</h3>
@@ -822,12 +807,10 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
             </div>
             <div class="info-card">
               <h3>Trusted reference routing</h3>
-              <p>Sharing one sender account across several applications? Register each operation's reference from its
-                owning backend before the sender creates it. When a signed webhook arrives, the gateway routes it only
-                to the destination bound to that reference—not to every application.</p>
-              <p class="muted-caption">Use a project API key or a limited registration key (REGISTRATION_KEY) for the
-                trusted registration request. An untrusted application ID in a webhook payload cannot select the
-                destination.</p><a href="#post-ingest-v1-register-reference">Register an application reference <span
+              <p>Existing reference-mode integrations may bind operations to a destination. Go-managed event-rule sources
+                do not support reference-mode routing.</p>
+              <p class="muted-caption">Use a control token and explicit project ID for reference configuration. No public v2 reference-registration
+                callback or binding deletion API is available; preserve existing integrations until migration.</p><a href="#post-control-v2-projects-project-id-incoming-bindings">Register an application reference <span
                   aria-hidden="true">→</span></a>
             </div>
           </section>
@@ -865,6 +848,7 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
               <div><span class="section-overline">API REFERENCE</span>
                 <h2>The API reference</h2>
                 <p>Everything you need to integrate, manage, and troubleshoot.</p>
+                <p class="muted-caption">For migration from legacy configuration, use a control token and explicit project ID. Verify v2 health before updating older clients. This reference does not advertise private service routes.</p>
               </div>
             </div>
             <div class="reference-toolbar">
@@ -920,7 +904,7 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
                         hidden><code>{{ endpoint.snippets.javascript }}</code></pre>
                       <pre class="snippet-preview" data-snippet="python"
                         hidden><code>{{ endpoint.snippets.python }}</code></pre>
-                      {% if endpoint.path == "/api/v1/events/" and endpoint.method == "POST" %}<p class="snippet-tip">
+                      {% if endpoint.path == "/api/v2/events/" and endpoint.method == "POST" %}<p class="snippet-tip">
                         Tip: identical idempotency keys and payloads return the original event with HTTP 200;
                         conflicting data returns HTTP 409.</p>{% endif %}
                     </div>
