@@ -115,9 +115,17 @@ confirming the dedicated test workspace UUID.
    the exact opaque value in `test-subject.txt`. The fixture passcode is
    entered only in the HTTPS test IdP browser form.
 
-4. Sign out of the ordinary Hookstride session, open the dev login screen,
-   choose Enterprise SSO, enter the test workspace UUID, authenticate with the
-   disposable fixture passcode, click Return to Hookstride dev, then enter the
+4. If you have an authorized disposable DNS domain for this fixture, first
+   verify its exact TXT challenge in Workspace & Team → Enterprise SAML SSO
+   as described in Company email domain discovery below. Sign out of the
+   ordinary Hookstride session, open the dev login screen, choose Enterprise
+   SSO, and enter a work-email address at that verified test domain. This
+   exercises discovery without sending the email local part. Without an
+   authorized disposable DNS domain, exercise the backward-compatible
+   workspace-only start directly at
+   `https://hookstride-dev.quarjoba.workers.dev/api/auth/saml/start?workspace=<disposable-dev-workspace-uuid>`;
+   this bypasses discovery only, not SAML signatures or MFA. Authenticate with
+   the disposable fixture passcode, click Return to Hookstride dev, then enter the
    owner's existing authenticator code. Verify the dashboard lists only this
    workspace and its projects; attempt a distinct authorized test workspace
    ID, global management-token route and old SSO handoff and verify denial.
