@@ -12,7 +12,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestManagedNativeSetupRollout(t *testing.T) {
@@ -53,12 +56,16 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 	for _, tc := range []struct{ provider, signature, algorithm, eventType, payload string }{
 		{"checkout", "Cko-Signature", "", "payment_approved", `{"id":"evt_checkout","type":"payment_approved"}`},
 		{"sumsub", "X-Payload-Digest", "HMAC_SHA256_HEX", "applicantReviewed", `{"type":"applicantReviewed","reviewStatus":"completed"}`},
+		{"standard_webhooks", "Webhook-Signature", "", "standard.event", `{"type":"standard.event","id":42}`},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			tenant := seedTenant(t, ctx, pool, 8)
 			source := inboundSource{
 				ID: tenant.endpoints[1], Project: tenant.project, Provider: tc.provider,
 				Secret: "fixture-only-" + tc.provider, Routes: []inboundRoute{{Pattern: "*", Destination: tenant.endpoints[0]}},
+			}
+			if tc.provider == "standard_webhooks" {
+				source.Secret = "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{15}, 32))
 			}
 			data, err := json.Marshal(source)
 			if err != nil {
@@ -78,13 +85,25 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 				mac.Write(body)
 				req := httptest.NewRequest(http.MethodPost, "/ingest/v2/"+source.ID+"/", bytes.NewReader(body))
 				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set(tc.signature, hex.EncodeToString(mac.Sum(nil)))
+				if tc.provider == "standard_webhooks" {
+					raw, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
+					ts := strconv.FormatInt(time.Now().Unix(), 10)
+					id := "msg_native_fixture"
+					mac = hmac.New(sha256.New, raw)
+					mac.Write([]byte(id + "." + ts + "."))
+					mac.Write(body)
+					req.Header.Set("Webhook-Id", id)
+					req.Header.Set("Webhook-Timestamp", ts)
+					req.Header.Set(tc.signature, "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+				} else {
+					req.Header.Set(tc.signature, hex.EncodeToString(mac.Sum(nil)))
+				}
 				if algorithm != "" {
 					req.Header.Set("X-Payload-Digest-Alg", algorithm)
 				}
 				rr := httptest.NewRecorder()
 				handler.ServeHTTP(rr, req)
-				if rr.Code != want || rr.Header().Get("X-Hookstride-Native-Setup") != "checkout,sumsub" {
+				if rr.Code != want || rr.Header().Get("X-Hookstride-Native-Setup") != "checkout,sumsub,standard_webhooks" {
 					t.Fatalf("status=%d want=%d: %s", rr.Code, want, rr.Body.String())
 				}
 			}
@@ -151,7 +170,7 @@ func TestManagedNewProviderSetupIsStagingAndProjectBound(t *testing.T) {
 	if err := addManagedNativePreview(receiver, allowed, "", "staging-serve-public-ingress"); err != nil {
 		t.Fatal(err)
 	}
-	if receiver.acceptsProvider(src, allowed) || receiver.nativeSetupHeader() != "checkout,sumsub" {
+	if receiver.acceptsProvider(src, allowed) || receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks" {
 		t.Fatal("managed provider preview unexpectedly enabled by default")
 	}
 	if addManagedNativePreview(receiver, allowed, "gitbucket", "serve-public-ingress") == nil {
@@ -168,13 +187,13 @@ func TestManagedNewProviderSetupIsStagingAndProjectBound(t *testing.T) {
 	if addManagedNativePreview(receiver, "", "gitbucket", "staging-serve-public-ingress") == nil {
 		t.Fatal("preview was accepted without a project")
 	}
-	if receiver.nativeSetupHeader() != "checkout,sumsub" {
+	if receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks" {
 		t.Fatal("invalid selectors changed the default provider advertisement")
 	}
 	if err := addManagedNativePreview(receiver, allowed, "gitbucket", "staging-serve-public-ingress"); err != nil {
 		t.Fatal(err)
 	}
-	if receiver.nativeSetupHeader() != "checkout,sumsub,gitbucket" ||
+	if receiver.nativeSetupHeader() != "checkout,sumsub,standard_webhooks,gitbucket" ||
 		!receiver.acceptsProvider(src, allowed) || receiver.acceptsProvider(src, other) {
 		t.Fatal("preview setup crossed project boundaries")
 	}

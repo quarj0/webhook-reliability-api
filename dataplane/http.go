@@ -155,6 +155,9 @@ func bounded(slots chan struct{}, next http.HandlerFunc) http.HandlerFunc {
 }
 
 func keyDigest(r *http.Request) ([32]byte, bool) {
+	if identity, ok := boundMTLSFromContext(r.Context()); ok {
+		return identity.internal, true
+	}
 	scheme, token, present := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !present || !strings.EqualFold(scheme, "Bearer") || len(token) > 256 ||
 		!strings.HasPrefix(token, "whrk_") || strings.ContainsAny(token, " \t\r\n") {
