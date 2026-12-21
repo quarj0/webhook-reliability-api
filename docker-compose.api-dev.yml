@@ -24,6 +24,8 @@ x-app-env: &app-env
   # The Cloudflare beta frontend URL is used for Paystack checkout redirects.
   HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride-dev.quarjoba.workers.dev}"
   HOOKSTRIDE_SAML_SP_ORIGIN: "${HOOKSTRIDE_SAML_SP_ORIGIN:-https://api-dev.hookstride.com}"
+  # Opt-in development acceptance only; never enable via a default.
+  HOOKSTRIDE_BACKUP_PASSKEY_RECOVERY_ENABLED: "${HOOKSTRIDE_BACKUP_PASSKEY_RECOVERY_ENABLED:-0}"
   # Staff Access credentials are deployment security configuration, not commercial settings.
   HOOKSTRIDE_OPS_ACCESS_ISSUER: "${HOOKSTRIDE_OPS_ACCESS_ISSUER:-}"
   HOOKSTRIDE_OPS_ACCESS_AUD: "${HOOKSTRIDE_OPS_ACCESS_AUD:-}"

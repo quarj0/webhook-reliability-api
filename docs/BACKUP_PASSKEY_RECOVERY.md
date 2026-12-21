@@ -8,7 +8,12 @@ development deployment after verifying the canonical HTTPS frontend origin
 The RP ID is that exact hostname, not the API host, a wildcard, an
 untrusted Host or a project identifier. Production is a distinct origin and
 requires independent reviewed deployment and positive acceptance. A key
-enrolled on dev is not a production authenticator.
+enrolled on dev is not a production authenticator. The three development Compose manifests explicitly
+forward the setting with a default of `0`; the production manifest does not
+forward this development switch. Verify the effective settings inside the
+actual development API container before and after any authorized change.
+Set the development variable back to `0` and redeploy after isolated
+acceptance if commissioning is not yet authorized.
 
 ## User path
 
