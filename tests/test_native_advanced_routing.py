@@ -3,6 +3,7 @@
 import base64
 import json
 from datetime import timedelta
+from unittest.mock import patch
 from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -13,7 +14,7 @@ from rest_framework.test import APIClient
 
 from apps.controlplane.go_inbound_sync import seal_managed_source_projection
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
-from apps.ingress.models import IncomingSource
+from apps.ingress.models import EventRoute, IncomingSource
 from apps.ingress.route_conditions import advanced_route_available
 from apps.webhooks.models import Account, Endpoint, Project
 
@@ -100,6 +101,73 @@ class ManagedNativeAdvancedRoutingTests(TestCase):
         self.assertEqual(seal_managed_source_projection(
             self.project.pk, self.key, fleet=True,
         )[0], ())
+
+    def test_last_native_route_respects_actual_publishability_after_plan_downgrade(self):
+        source = self.source("checkout")
+        path = f"/control/v2/projects/{self.project.pk}/incoming/route-lifecycle/"
+        request = {"source": str(source.pk), "endpoint": str(self.destination.pk)}
+
+        def published_routes():
+            rows, revisions = seal_managed_source_projection(self.project.pk, self.key, fleet=True)
+            source.refresh_from_db()
+            self.assertEqual(revisions[source.pk], source.updated_at)
+            blob = dict(rows)[source.pk]
+            aad = f"hookstride:go-inbound:v1:{self.project.pk}:{source.pk}".encode()
+            return json.loads(AESGCM(self.key).decrypt(blob[:12], blob[12:], aad))["routes"]
+
+        with patch("apps.ingress.source_lifecycle.go_history._read", return_value={}):
+            plain = self.api.post(path, {**request, "event_pattern": "*", "conditions": {}},
+                                  format="json")
+            self.assertEqual(plain.status_code, 201, plain.data)
+            typed = self.api.post(path, {
+                **request, "event_pattern": "*", "conditions": self.conditions,
+            }, format="json")
+            self.assertEqual(typed.status_code, 201, typed.data)
+            self.assertEqual(len(published_routes()), 2)
+            plain_path = path + f"{plain.data['id']}/"
+            typed_path = path + f"{typed.data['id']}/"
+            revision = source.updated_at.isoformat()
+
+            self.paid.status = "canceled"
+            self.paid.save(update_fields=["status"])
+            self.assertEqual(published_routes(), [{
+                "event_pattern": "*", "destination": str(self.destination.pk),
+            }])
+            deleted = self.api.delete(plain_path, {"expected_revision": revision}, format="json")
+            self.assertEqual(deleted.status_code, 400, deleted.data)
+            paused = self.api.patch(plain_path, {
+                "expected_revision": revision, "event_pattern": "*", "conditions": {},
+                "is_active": False,
+            }, format="json")
+            self.assertEqual(paused.status_code, 400, paused.data)
+            source.refresh_from_db()
+            self.assertEqual(source.updated_at.isoformat(), revision)
+            self.assertTrue(source.is_active)
+            self.assertTrue(EventRoute.objects.get(pk=plain.data["id"]).is_active)
+            self.assertEqual(len(published_routes()), 1)
+
+            # Restoring the plan alone is not enough if a stored typed signature
+            # is corrupt. Projection and the lifecycle guard must agree again.
+            self.paid.status = "active"
+            self.paid.save(update_fields=["status"])
+            saved = EventRoute.objects.get(pk=typed.data["id"])
+            EventRoute.objects.filter(pk=saved.pk).update(condition_signature="invalid")
+            self.assertEqual(len(published_routes()), 1)
+            self.assertEqual(self.api.delete(
+                plain_path, {"expected_revision": revision}, format="json",
+            ).status_code, 400)
+            EventRoute.objects.filter(pk=saved.pk).update(condition_signature=saved.condition_signature)
+            self.assertEqual(len(published_routes()), 2)
+            # A valid typed route on an eligible source really can survive alone.
+            deleted = self.api.delete(plain_path, {"expected_revision": revision}, format="json")
+            self.assertEqual(deleted.status_code, 202, deleted.data)
+            self.assertEqual(published_routes(), [{
+                "event_pattern": "*", "destination": str(self.destination.pk),
+                "conditions": self.conditions,
+            }])
+            self.assertEqual(self.api.delete(typed_path, {
+                "expected_revision": source.updated_at.isoformat(),
+            }, format="json").status_code, 400)
 
     def test_pilot_never_expands_to_another_project_or_catalog_only_provider(self):
         source = self.source("gitbucket")

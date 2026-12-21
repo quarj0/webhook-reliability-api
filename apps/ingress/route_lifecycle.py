@@ -11,6 +11,11 @@ from rest_framework.response import Response
 
 from apps.billing.ingress_capacity import require_ingress_slot
 from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.go_inbound_sync import (
+    MANAGED_ROUTE_FIELDS,
+    managed_route_payload,
+    managed_route_rows,
+)
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.events.go_history import uses_go_history
 from apps.ingress.control_api import _project
@@ -133,12 +138,15 @@ def _guard_last_route(project, source, route):
     if (
         source.uses_go and source.is_active and source.provider != "custom"
         and route.is_active and route.endpoint.is_active
-        and not _routes(project).filter(
-            source=source, is_active=True, endpoint__is_active=True,
-            match_path="", match_value="",
-        ).exclude(pk=route.pk).exists()
     ):
-        raise ValidationError("Pause this source before removing its last active route.")
+        # A stored active row is not necessarily a live route: publication also
+        # checks typed condition eligibility and the current workspace plan.
+        survivors = managed_route_rows(project.pk, [source]).exclude(pk=route.pk)
+        if not any(
+            managed_route_payload(source, *fields) is not None
+            for fields in survivors.values_list(*MANAGED_ROUTE_FIELDS).iterator()
+        ):
+            raise ValidationError("Pause this source before removing its last active route.")
 
 
 def _locked_route(request, project, route_id, expected):

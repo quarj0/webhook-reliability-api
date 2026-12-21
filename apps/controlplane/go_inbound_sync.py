@@ -33,6 +33,52 @@ def inbound_config_key(encoded):
     return key
 
 
+MANAGED_ROUTE_FIELDS = (
+    "event_pattern", "endpoint_id", "conditions", "condition_pattern", "condition_signature",
+)
+
+
+def managed_route_rows(project_id, sources):
+    """The scoped, active route candidates accepted by the publication path."""
+    return EventRoute.objects.filter(
+        source__in=sources,
+        is_active=True,
+        endpoint__is_active=True,
+        endpoint__project_id=project_id,
+        match_path="",
+        match_value="",
+    ).filter(
+        ~Q(source__provider="shopify")
+        | Q(event_pattern__in=("*", "shopify.event"))
+        | Q(condition_pattern__in=("*", "shopify.event")),
+    ).order_by("source_id", "event_pattern", "endpoint_id")
+
+
+def managed_route_payload(source, pattern, destination, conditions, typed_pattern, signature,
+                          *, fleet=False):
+    """Return the exact publishable rule, or None for an ineligible candidate."""
+    route = {"event_pattern": pattern, "destination": str(destination)}
+    if conditions or typed_pattern or signature:
+        if pattern or not typed_pattern or not signature or not conditions:
+            return None
+        if not advanced_route_available(source, fleet_preparation=fleet):
+            return None
+        try:
+            normalized = validate_conditions(conditions)
+        except ValueError:
+            return None
+        if (
+            signature != condition_signature(normalized)
+            or not valid_event_pattern(typed_pattern)
+        ):
+            return None
+        route["event_pattern"] = typed_pattern
+        route["conditions"] = normalized
+    elif not valid_event_pattern(pattern):
+        return None
+    return route
+
+
 def seal_managed_sources(project_id, key, *, fleet=False):
     return seal_managed_source_projection(project_id, key, fleet=fleet)[0]
 
@@ -64,42 +110,12 @@ def seal_managed_source_projection(project_id, key, *, fleet=False):
         if source.is_active and source.routing == IncomingSource.Routing.RULES
         and not source.reference_path
     ]
-    routes = EventRoute.objects.filter(
-        source__in=sources,
-        is_active=True,
-        endpoint__is_active=True,
-        endpoint__project_id=project_id,
-        match_path="",
-        match_value="",
-    ).filter(
-        ~Q(source__provider="shopify")
-        | Q(event_pattern__in=("*", "shopify.event"))
-        | Q(condition_pattern__in=("*", "shopify.event")),
-    ).order_by("source_id", "event_pattern", "endpoint_id")
+    routes = managed_route_rows(project_id, sources)
     source_by_id = {source.id: source for source in sources}
     by_source = {}
-    for source, pattern, destination, conditions, typed_pattern, signature in routes.values_list(
-        "source_id", "event_pattern", "endpoint_id", "conditions",
-        "condition_pattern", "condition_signature",
-    ):
-        route = {"event_pattern": pattern, "destination": str(destination)}
-        if conditions or typed_pattern or signature:
-            if pattern or not typed_pattern or not signature or not conditions:
-                continue
-            if not advanced_route_available(source_by_id[source], fleet_preparation=fleet):
-                continue
-            try:
-                normalized = validate_conditions(conditions)
-            except ValueError:
-                continue
-            if (
-                signature != condition_signature(normalized)
-                or not valid_event_pattern(typed_pattern)
-            ):
-                continue
-            route["event_pattern"] = typed_pattern
-            route["conditions"] = normalized
-        elif not valid_event_pattern(pattern):
+    for source, *fields in routes.values_list("source_id", *MANAGED_ROUTE_FIELDS):
+        route = managed_route_payload(source_by_id[source], *fields, fleet=fleet)
+        if route is None:
             continue
         canonical = json.dumps(route, sort_keys=True, separators=(",", ":"))
         by_source.setdefault(source, set()).add(canonical)
