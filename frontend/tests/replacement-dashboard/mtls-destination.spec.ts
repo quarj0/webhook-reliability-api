@@ -71,3 +71,57 @@ test("Production destination certificate UI is capability gated, never persists 
   await page.locator("aside").getByRole("button",{name:"Testing",exact:true}).click();
   await expect(button).toHaveCount(0);
 });
+
+test("inbound mTLS credential relay rejects unauthenticated and cross-origin writes",async({request})=>{
+  const inbound=`/api/projects/${projectId}/mtls/inbound`;
+  const unauth=await request.get(inbound);
+  expect(unauth.status()).toBe(401);
+  expect(unauth.headers()["cache-control"]).toContain("no-store");
+  const cross=await request.post(inbound,{headers:{Origin:"https://unrelated.example"},data:{name:"fixture",certificate_pem:"fixture",expires_days:90}});
+  expect(cross.status()).toBe(403);
+  expect((await request.delete(inbound+"/credentials/"+destinationId,{headers:{Origin:"https://unrelated.example"}})).status()).toBe(403);
+});
+
+test("inbound mTLS preparation stays scoped and reveals token once without activation",async({page,context})=>{
+  await context.addCookies([{name:"hookstride_web_session",value:cookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
+  const inbound=`/api/projects/${projectId}/mtls/inbound`;
+  let capability=false;
+  const cert="-----BEGIN CERTIFICATE-----\nSYNTHETIC-PUBLIC-FIXTURE\n-----END CERTIFICATE-----";
+  const token="whmtls_"+"b".repeat(64);
+  const credential={id:destinationId,name:"QA client",masked_key:token.slice(0,15)+"…"+token.slice(-4),certificate_fingerprint:"a".repeat(64),certificate_expires_at:"2030-01-01T00:00:00Z",expires_at:"2030-01-01T00:00:00Z",created_at:"2026-12-21T00:00:00Z",revoked_at:null as string|null};
+  let credentials:typeof credential[]=[];
+  const writes:unknown[]=[];
+  await page.route("**/api/dashboard/live**",async route=>{
+    const url=new URL(route.request().url());
+    if(url.searchParams.get("section")==="security")return route.fulfill({json:{keys:[],catalog:null,canManage:true,create:true,edit:false,remove:false,inboundMtls:capability}});
+    if(url.searchParams.has("section"))return route.fulfill({json:{usage:{allowance:{effective_plan:"team",events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:"fixture@example.invalid"},capabilities:{},memberships:[{account_id:workspaceId,account_name:"Fixture Workspace",role:"owner"}],projects:[{id:projectId,account_id:workspaceId,account_name:"Fixture Workspace",name:"Backend Project",slug:"backend-project",environment:"production",role:"owner",is_active:true}]}});
+  });
+  await page.route("**"+inbound+"**",async route=>{
+    const req=route.request();
+    if(req.method()==="POST"){writes.push(req.postDataJSON());credentials=[credential];return route.fulfill({status:201,json:{credential,token,runtime_available:false}});}
+    if(req.method()==="DELETE"){writes.push("revoke");credential.revoked_at="2026-12-21T01:00:00Z";return route.fulfill({json:credential});}
+    return route.fulfill({json:{project_id:projectId,environment:"production",entitled:true,runtime_available:false,credentials}});
+  });
+  await page.goto("/dashboard");
+  await page.locator("nav").getByRole("button",{name:/API Keys/}).click();
+  const section=page.getByRole("region",{name:"Inbound mutual TLS"});
+  await expect(section).toHaveCount(0);
+  capability=true; await page.reload();await expect(section).toBeVisible();
+  await section.getByLabel("Credential name").fill("QA client");
+  await section.getByLabel("Public client-authentication leaf certificate (PEM)").fill(cert);
+  await section.getByRole("button",{name:"Prepare inbound credential"}).click();
+  const dialog=section.getByRole("dialog",{name:"One-time inbound credential"});
+  await expect(dialog).toContainText(token);
+  await expect(dialog).toContainText("not yet usable");
+  await expect(section.getByLabel("Public client-authentication leaf certificate (PEM)")).toHaveValue("");
+  await dialog.getByRole("button",{name:"Done"}).click();
+  await expect(section).not.toContainText(token);
+  await section.getByRole("button",{name:"Revoke credential"}).click();
+  await section.getByRole("button",{name:"Confirm revocation"}).click();
+  await expect(section).toContainText("QA client · Revoked");
+  expect(writes).toEqual([{name:"QA client",certificate_pem:cert,expires_days:90},"revoke"]);
+  expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain(token);
+  await page.locator("aside").getByRole("button",{name:"Testing",exact:true}).click();
+  await expect(section).toHaveCount(0);
+});
