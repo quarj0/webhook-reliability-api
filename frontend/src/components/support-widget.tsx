@@ -398,7 +398,7 @@ function LiveSupportWidget() {
   }
 
   function startNewChat() {
-    if (busy || ticketBusy || historyDeleting || savedProjectStatus !== "ready")
+    if (busy || ticketBusy || historyDeleting || handoffFlight.current || savedProjectStatus !== "ready")
       return;
     resetConversation();
   }
@@ -416,6 +416,8 @@ function LiveSupportWidget() {
     setConversation("");
     setMessages([]);
     setHandoff(null);
+    setAutoHandoff(null);
+    handoffRequest.current = null;
     setTicketDraft("");
     setQuestion("");
     setShowTicket(false);
@@ -1012,7 +1014,19 @@ function LiveSupportWidget() {
               key={humanTicket}
               initialTicket={humanTicket}
               initialDraft={humanTicket ? unsentHumanMessage : ""}
-              onBack={() => { setUnsentHumanMessage(""); setHumanTicket(null); }}
+              onStatus={({ id, status, assigned }) => {
+                if (status !== "open" && status !== "in_progress" && status !== "resolved" && status !== "closed") return;
+                setAutoHandoff(previous => previous?.scope === scope && previous.stage === "queued" &&
+                  previous.receipt.ticket_id === id &&
+                  (previous.receipt.status !== status || previous.receipt.assigned !== assigned)
+                  ? { ...previous, receipt: { ...previous.receipt, status, assigned } }
+                  : previous);
+              }}
+              onBack={() => {
+                setUnsentHumanMessage("");
+                setHumanTicket(null);
+                if (activeAutoHandoff?.stage === "queued" && !activeTicketState) resetConversation();
+              }}
             />
           ) : showHistory ? (
             <div

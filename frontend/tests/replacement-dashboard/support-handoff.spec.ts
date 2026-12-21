@@ -113,6 +113,7 @@ test("unverified explicit human request shows verification without a ticket", as
 test("verified handoff keeps one attempt id on retry and stops AI only on the actual queue receipt", async ({ page }) => {
   const attempts: unknown[] = [];
   let claimed = false;
+  let resolved = false;
   await page.clock.install();
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
@@ -135,7 +136,7 @@ test("verified handoff keeps one attempt id on retry and stops AI only on the ac
         return route.fulfill({ json: {
           id: "8f03990f-4663-4b67-af48-5ae3ade35290", reference: "HS-AABBCCDDEEFF",
           subject: "Human support request", description: "Support request fixture",
-          updated_at: "2026-12-21T10:00:00Z", status: claimed ? "in_progress" : "open",
+          updated_at: "2026-12-21T10:00:00Z", status: resolved ? "resolved" : claimed ? "in_progress" : "open",
           assigned: claimed, unread: false, email_required: false, messages: [], transcript: [],
           next_page: null, satisfaction: null,
         } });
@@ -160,6 +161,11 @@ test("verified handoff keeps one attempt id on retry and stops AI only on the ac
   claimed = true;
   await page.clock.runFor(15_100);
   await expect(dialog.getByText("Assigned to a support agent.")).toBeVisible();
+  resolved = true;
+  await page.clock.runFor(15_100);
+  await expect(dialog.getByText("This support request is closed or resolved.")).toBeVisible();
+  await dialog.getByRole("button", { name: /Back to AI support/ }).click();
+  await expect(dialog.getByLabel("Your support question")).toBeEnabled();
   await expect(dialog.getByRole("button", { name: "Helpful answer" })).toHaveCount(0);
   expect(attempts).toHaveLength(2);
   expect(attempts[0]).toEqual({message: HUMAN_HANDOFF_MESSAGE, handoff_request_id: expect.stringMatching(/^[a-f0-9-]{36}$/)});
