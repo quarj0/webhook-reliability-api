@@ -169,6 +169,51 @@ class ManagedNativeAdvancedRoutingTests(TestCase):
                 "expected_revision": source.updated_at.isoformat(),
             }, format="json").status_code, 400)
 
+    def test_paused_native_source_cannot_resume_with_only_unpublishable_routes(self):
+        source = self.source("checkout")
+        path = f"/control/v2/projects/{self.project.pk}/incoming/route-lifecycle/"
+        lifecycle = (
+            f"/control/v2/projects/{self.project.pk}/incoming/sources/{source.pk}/lifecycle/"
+        )
+        with (
+            patch("apps.ingress.source_lifecycle.go_history._read", return_value={}),
+            patch("apps.ingress.control_api._native_setup",
+                  return_value=("https://fixture.example.invalid", ("checkout",))),
+        ):
+            typed = self.api.post(path, {
+                "source": str(source.pk), "endpoint": str(self.destination.pk),
+                "event_pattern": "*", "conditions": self.conditions,
+            }, format="json")
+            self.assertEqual(typed.status_code, 201, typed.data)
+            self.assertEqual(self.api.patch(lifecycle, {
+                "is_active": False,
+            }, format="json").status_code, 202)
+            source.refresh_from_db()
+            paused_revision = source.updated_at
+            self.assertFalse(source.is_active)
+            self.paid.status = "canceled"
+            self.paid.save(update_fields=["status"])
+            denied = self.api.patch(lifecycle, {"is_active": True}, format="json")
+            self.assertEqual(denied.status_code, 400, denied.data)
+            self.assertIn("is_active", denied.data)
+            source.refresh_from_db()
+            self.assertFalse(source.is_active)
+            self.assertEqual(source.updated_at, paused_revision)
+            rows, revisions = seal_managed_source_projection(self.project.pk, self.key, fleet=True)
+            self.assertNotIn(source.pk, dict(rows))
+            self.assertEqual(revisions[source.pk], paused_revision)
+            # Test the proposed active state, not the current paused object's
+            # eligibility; restoring a paid plan should permit this valid route.
+            self.paid.status = "active"
+            self.paid.save(update_fields=["status"])
+            resumed = self.api.patch(lifecycle, {"is_active": True}, format="json")
+            self.assertEqual(resumed.status_code, 202, resumed.data)
+            source.refresh_from_db()
+            self.assertTrue(source.is_active)
+            rows, revisions = seal_managed_source_projection(self.project.pk, self.key, fleet=True)
+            self.assertIn(source.pk, dict(rows))
+            self.assertEqual(revisions[source.pk], source.updated_at)
+
     def test_pilot_never_expands_to_another_project_or_catalog_only_provider(self):
         source = self.source("gitbucket")
         other = self.source("gitbucket", project=self.foreign)
