@@ -2,6 +2,8 @@
 // @ts-nocheck
 'use client';
 
+import { useState } from 'react';
+import { SignedDestinationTest } from './signed-destination-test';
 import { Check, Copy, Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
 
@@ -12,7 +14,10 @@ export function DestinationsSection({
   handleToggleEndpoint, handleSimulateRecovery, live, revealedSecrets,
   setLiveSecrets, activeProjectId, setRevealedSecrets,
   handleRotateEndpointSecret, handleUpdateEndpointAutoReplay, copyToClipboard, copiedId,
+  testRequestIds,
 }) {
+  const [testDestination, setTestDestination] = useState(null);
+  const testKey = testDestination ? `${testDestination.projectId}:${testDestination.id}` : null;
   return (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -132,9 +137,16 @@ export function DestinationsSection({
                               </button>
                               <button
                                 disabled={
-                                  ep.status === "Paused" || !isSandboxEnv
+                                  ep.status === "Paused" || (live ? !canDestination("test") : !isSandboxEnv)
                                 }
                                 onClick={() => {
+                                  if (live) {
+                                    if (!canDestination("test")) return;
+                                    const key = `${activeProjectId}:${ep.id}`;
+                                    if (!testRequestIds.current.has(key)) testRequestIds.current.set(key, crypto.randomUUID());
+                                    setTestDestination({ ...ep, projectId: activeProjectId, requestId: testRequestIds.current.get(key) });
+                                    return;
+                                  }
                                   setTestDestId(ep.id);
                                   setTestEventType("webhook.test");
                                   setActiveNav("test-studio");
@@ -371,6 +383,16 @@ export function DestinationsSection({
                       );
                     })}
                   </div>
+                  {live && testDestination && testKey && testDestination.projectId === activeProjectId && canDestination("test") &&
+                    endpoints.some(ep => ep.id === testDestination.id && ep.status !== "Paused") && (
+                    <SignedDestinationTest key={testKey} projectId={testDestination.projectId}
+                      destinationId={testDestination.id} destinationName={testDestination.name}
+                      requestId={testDestination.requestId}
+                      onAccepted={() => {
+                        if (testRequestIds.current.get(testKey) === testDestination.requestId) testRequestIds.current.delete(testKey);
+                      }}
+                      onClose={() => setTestDestination(null)} />
+                  )}
                 </div>
   );
 }
