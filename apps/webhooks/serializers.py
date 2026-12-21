@@ -191,8 +191,10 @@ class EndpointSerializer(serializers.ModelSerializer):
             require_destination_slot(project)
         if validated_data.get("signing_protocol") == Endpoint.SigningProtocol.STANDARD_WEBHOOKS:
             # The existing workspace-capacity lock precedes the project lock.
-            # Only commissioned Go projects opt in; old Go workers reject
-            # the versioned config and never deliver an incorrect signature.
+            # Standard signing is available for every plan after the normal
+            # automatic Go handoff and encrypted storage are ready. The epoch
+            # is an authority fence, not a project license or manual opt-in.
+            # Old Go workers reject the versioned config instead of signing incorrectly.
             current = Project.objects.select_for_update().get(
                 pk=project.pk, account_id=project.account_id,
             )
