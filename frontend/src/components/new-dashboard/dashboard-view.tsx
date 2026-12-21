@@ -486,7 +486,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         {/* MAIN VIEWPORT                                                       */}
         {/* =================================================================== */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
-          {live && activeNav !== 'account' &&
+          {(live || (testing && activeNav === 'workspace')) && activeNav !== 'account' &&
             (liveInventory.status !== "ready" ? (
               <div
                 role="status"
@@ -507,7 +507,33 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
               </div>
             ) : null)}
-          {testing && activeNav !== "account" && <ManagedTestingContent
+                {/* Workspace profile and team management */}
+                {activeNav === "workspace" && (!authenticated || liveInventory.status === "ready") && (
+                  <WorkspaceTeamSection
+                    key={activeWorkspaceTeamId ?? "workspace"}
+                    inventory={liveInventory}
+                    onWorkspaceChanged={liveInventory.refresh}
+                    workspaceNameInput={workspaceNameInput}
+                    setWorkspaceNameInput={setWorkspaceNameInput}
+                    triggerToast={triggerToast}
+                    activeWorkspaceTeamId={activeWorkspaceTeamId}
+                    onSaveWorkspace={handleSaveWorkspace}
+                    canRenameWorkspace={canRenameWorkspace}
+                    workspaceSaving={workspaceSaving}
+                    live={authenticated}
+                    workspace={workspace}
+                    inviteEmail={inviteEmail}
+                    setInviteEmail={setInviteEmail}
+                    userAccount={userAccount}
+                    teamMembers={teamMembers}
+                    setTeamMembers={setTeamMembers}
+                    inviteRole={inviteRole}
+                    setInviteRole={setInviteRole}
+                    setMemberToRemove={setMemberToRemove}
+                  />
+                )}
+
+          {testing && activeNav !== "account" && activeNav !== "workspace" && <ManagedTestingContent
             state={testing} nav={activeNav} navTitle={pageTitles[activeNav]}
             inventoryLoading={liveInventory.status === "loading"} onNavigate={setActiveNav}
           />}
@@ -864,29 +890,6 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     setProjectToDelete={setProjectToDelete}
                     setDeleteConfirmSlug={setDeleteConfirmSlug}
                     liveInventory={liveInventory}
-                  />
-                )}
-
-                {/* Workspace profile and team management */}
-                {activeNav === "workspace" && (
-                  <WorkspaceTeamSection
-                    workspaceNameInput={workspaceNameInput}
-                    setWorkspaceNameInput={setWorkspaceNameInput}
-                    triggerToast={triggerToast}
-                    activeWorkspaceTeamId={activeWorkspaceTeamId}
-                    onSaveWorkspace={handleSaveWorkspace}
-                    canRenameWorkspace={canRenameWorkspace}
-                    workspaceSaving={workspaceSaving}
-                    live={live}
-                    workspace={workspace}
-                    inviteEmail={inviteEmail}
-                    setInviteEmail={setInviteEmail}
-                    userAccount={userAccount}
-                    teamMembers={teamMembers}
-                    setTeamMembers={setTeamMembers}
-                    inviteRole={inviteRole}
-                    setInviteRole={setInviteRole}
-                    setMemberToRemove={setMemberToRemove}
                   />
                 )}
 

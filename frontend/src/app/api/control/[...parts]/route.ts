@@ -86,7 +86,7 @@ async function writeJson(
       "/control/v2/" + route,
       {
         method,
-        ...(method === "POST" && (route === "projects/" || route === "workspaces/") ? {headers: {"X-Hookstride-Initial-Key": "1"}} : {}),
+        ...(method === "POST" && route === "projects/" ? {headers: {"X-Hookstride-Initial-Key": "1"}} : {}),
         body: JSON.stringify(payload),
       },
       token,

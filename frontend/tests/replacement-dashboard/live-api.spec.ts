@@ -724,7 +724,7 @@ test('the existing workspace team table and invite form use the live roster',asy
   await send.click();
   const row=page.getByRole('row',{name:/member@example.invalid.*Pending Invite/});
   await expect(row).toBeVisible();
-  await expect(row.getByRole('button',{name:/Remove member/})).toBeDisabled();
+  await expect(row.getByRole('button',{name:/Remove member/})).toBeEnabled();
   await expect(field).toHaveValue('');
   expect(writes).toEqual([{email:'member@example.invalid',role:'viewer'},{email:'member@example.invalid',role:'viewer'}]);
   inviteAllowed=false;
@@ -1317,4 +1317,176 @@ test('mounted security panel distinguishes real worker observation from Testing 
   await expect(panel).toContainText('Simulation only');
   await expect(panel).not.toContainText('Recent ordinary HTTP worker observation');
   expect(reads).toBe(1);
+});
+
+test('Workspace & Team uses scoped writes for role change, removal, and invitation cancellation', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const ownerId='33333333-3333-4333-8333-333333333333';
+  const adminId='44444444-4444-4444-8444-444444444444';
+  const memberId='55555555-5555-4555-8555-555555555555';
+  const inviteId='66666666-6666-4666-8666-666666666666';
+  const root='/api/control/workspaces/'+workspaceId;
+  let actor='admin';
+  let memberRole='developer';
+  let invitation=true;
+  let member=true;
+  let reject=true;
+  const writes: unknown[]=[];
+  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},
+    memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:actor}],projects:[],capabilities:{}}}));
+  await page.route('**/api/dashboard/testing**',route=>{
+    const query=new URL(route.request().url()).searchParams;
+    return route.fulfill({json:query.get('section')==='workspaces'?{user:{id:12,email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:actor}],projects:[],capabilities:{}}:{projects:[],limit:1}});
+  });
+  await page.route('**/api/control/workspaces/**', route => {
+    const req=route.request();
+    const path=new URL(req.url()).pathname;
+    if (path===root+'/team' && req.method()==='GET') return route.fulfill({json:{
+      id:workspaceId,role:actor,canInvite:false,members:[
+        {id:ownerId,email:'owner@example.invalid',role:'owner'},
+        {id:adminId,email:'admin@example.invalid',role:'admin'},
+        ...(member?[{id:memberId,email:'member@example.invalid',role:memberRole}]:[]),
+      ],invitations:invitation?[{id:inviteId,email:'pending@example.invalid',role:'developer'}]:[],
+    }});
+    if (req.method()==='GET' && path===root+'/saml') return route.fulfill({status:404,json:{}});
+    const body=req.postDataJSON();
+    writes.push({path,method:req.method(),body});
+    if (path===root+'/members/'+memberId) {
+      if (body.action==='role') {
+        if (reject) return route.fulfill({status:403,json:{detail:'Role change denied.'}});
+        memberRole=body.role;
+      } else if (body.action==='remove') member=false;
+      return route.fulfill({json:{updated:true}});
+    }
+    if (path===root+'/invitations/'+inviteId+'/revoke') {
+      invitation=false;
+      return route.fulfill({json:{revoked:true}});
+    }
+    return route.fulfill({status:404,json:{detail:'Unexpected workspace request.'}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/^Workspace & Team/}).click();
+  const role=page.getByRole('combobox',{name:'Role for member@example.invalid'});
+  const dialog=page.getByRole('dialog',{name:'Remove team member'});
+  await expect(role).toHaveValue('Developer');
+  await expect(role.getByRole('option',{name:'Admin',exact:true})).toBeDisabled();
+  await expect(page.getByRole('combobox',{name:'Role for admin@example.invalid'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Remove member admin@example.invalid'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Remove member owner@example.invalid'})).toHaveCount(0);
+  await expect(page.getByRole('combobox',{name:'Role for pending@example.invalid'})).toBeDisabled();
+  await role.selectOption('Viewer');
+  await expect(page.getByText('Role change not confirmed',{exact:true})).toBeVisible();
+  await expect(role).toHaveValue('Developer');
+  reject=false;
+  await role.selectOption('Viewer');
+  await expect(role).toHaveValue('Viewer');
+  await expect(role).toBeEnabled();
+  await page.getByRole('button',{name:'Remove member pending@example.invalid'}).click();
+  await expect(dialog.getByRole('heading',{name:'Cancel invitation?'})).toBeVisible();
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  expect(writes).toHaveLength(2);
+  await page.getByRole('button',{name:'Remove member pending@example.invalid'}).click();
+  await dialog.getByRole('button',{name:'Confirm Removal'}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('row',{name:/pending@example.invalid/})).toHaveCount(0);
+  await page.getByRole('button',{name:'Remove member member@example.invalid'}).click();
+  await dialog.getByRole('button',{name:'Confirm Removal'}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('row',{name:/member@example.invalid/})).toHaveCount(0);
+  expect(writes).toEqual([
+    {path:root+'/members/'+memberId,method:'POST',body:{action:'role',role:'viewer'}},
+    {path:root+'/members/'+memberId,method:'POST',body:{action:'role',role:'viewer'}},
+    {path:root+'/invitations/'+inviteId+'/revoke',method:'POST',body:{}},
+    {path:root+'/members/'+memberId,method:'POST',body:{action:'remove'}},
+  ]);
+  actor='owner';
+  await page.reload();
+  await page.locator('nav').getByRole('button',{name:/^Workspace & Team/}).click();
+  await expect(page.getByRole('combobox',{name:'Role for admin@example.invalid'})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'Remove member admin@example.invalid'})).toBeEnabled();
+  await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
+  await expect(page.getByRole('row',{name:/admin@example.invalid/})).toBeVisible();
+  expect(writes).toHaveLength(4);
+});
+
+test('workspace member mutations require origin and sign-in at the relay', async ({request}) => {
+  for (const suffix of ['/members/'+projectId, '/invitations/'+projectId+'/revoke', '/invitations/'+projectId+'/resend','/owner/transfer']) {
+    const path='/api/control/workspaces/'+workspaceId+suffix;
+    const data=suffix.startsWith('/members')?{action:'remove'}:{};
+    expect((await request.post(path,{headers:{origin:'https://other.example.invalid'},data})).status()).toBe(403);
+    expect((await request.post(path,{headers:{origin:'https://127.0.0.1:3213'},data})).status()).toBe(401);
+  }
+});
+
+
+test('Workspace lifecycle requires exact name and preserves backend settlement denial', async ({page,context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  let owner=true;
+  const writes: unknown[]=[];
+  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:owner?[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}]:[],projects:[],capabilities:{}}}));
+  await page.route('**/api/control/workspaces/'+workspaceId+'/team',route=>route.fulfill({json:{id:workspaceId, role:'owner',canInvite:false,members:[],invitations:[]}}));
+  await page.route('**/api/workspaces/'+workspaceId,route=>{
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({status:400,json:{detail:'Resolve pending payments, refunds or delivery allocations first.'}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/^Workspace & Team/}).click();
+  await page.getByRole('button',{name:'Delete workspace',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Delete workspace',exact:true});
+  const confirm=dialog.getByRole('button',{name:'Confirm workspace deletion'});
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('textbox').fill('Fixture Workspace ');
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('textbox').fill('Fixture Workspace');
+  await confirm.click();
+  await expect(dialog.getByRole('alert')).toHaveText('Resolve pending payments, refunds or delivery allocations first.');
+  expect(writes).toEqual([{confirmation_name:'Fixture Workspace'}]);
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  owner=false;await page.reload();
+  await page.locator('nav').getByRole('button',{name:/^Workspace & Team/}).click();
+  await expect(page.getByRole('button',{name:'Create workspace',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Delete workspace',exact:true})).toHaveCount(0);
+  await page.route('**/api/control/workspaces',route=>{
+    writes.push(route.request().postDataJSON());
+    if(writes.length===2)return route.fulfill({status:503,json:{detail:'Unconfirmed request.'}});
+    owner=true;return route.fulfill({status:201,json:{account_id:workspaceId,project_id:projectId}});
+  });
+  await page.getByLabel('New workspace name').fill('Fixture Workspace');
+  await page.getByRole('button',{name:'Create workspace',exact:true}).click();
+  await expect(page.getByRole('alert').filter({hasText:'Unconfirmed request.'})).toBeVisible();
+  await page.getByRole('button',{name:'Create workspace',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Delete workspace',exact:true})).toBeVisible();
+  expect(writes[2]).toEqual(writes[1]);
+});
+
+
+test('owner transfer uses exact recipient and fresh MFA; resend confirms replacement invite', async ({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const root='/api/control/workspaces/'+workspaceId, member='55555555-5555-4555-8555-555555555555', initial='66666666-6666-4666-8666-666666666666', renewed='77777777-7777-4777-8777-777777777777';
+  let invitation=initial;const writes:unknown[]=[];
+  await page.route('**/api/dashboard/live',route=>route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[],capabilities:{}}}));
+  await page.route('**/api/control/workspaces/**',route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
+    if(path===root+'/team')return route.fulfill({json:{id:workspaceId,role:'owner',canInvite:true,members:[{id:member,email:'recipient@example.invalid',role:'viewer'}],invitations:[{id:invitation,email:'pending@example.invalid',role:'viewer'}]}});
+    if(req.method()!=='POST')return route.fulfill({status:404,json:{}});
+    writes.push({path,body:req.postDataJSON()});
+    if(path===root+'/invitations/'+initial+'/resend'){invitation=renewed;return route.fulfill({status:201,json:{id:renewed,sent:true}});}
+    if(path===root+'/owner/transfer')return route.fulfill({status:400,json:{detail:'The new owner must enable an authenticator before transfer.'}});
+    return route.fulfill({status:404,json:{}});
+  });
+  await page.goto('/dashboard');
+  await page.locator('nav').getByRole('button',{name:/^Workspace & Team/}).click();
+  await page.getByRole('button',{name:'Resend',exact:true}).click();
+  await expect(page.getByText('Invitation resent',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Transfer ownership',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Transfer workspace ownership'});
+  const submit=dialog.getByRole('button',{name:'Confirm transfer'});
+  await dialog.getByLabel(/recipient email/).fill('wrong@example.invalid');
+  await dialog.getByLabel('Authenticator or recovery code').fill('123456');
+  await expect(submit).toBeDisabled();
+  await dialog.getByLabel(/recipient email/).fill('recipient@example.invalid');
+  await submit.click();
+  await expect(dialog.getByRole('alert')).toHaveText('The new owner must enable an authenticator before transfer.');
+  await expect(dialog.getByLabel('Authenticator or recovery code')).toHaveValue('');
+  expect(writes).toEqual([{path:root+'/invitations/'+initial+'/resend',body:{}},{path:root+'/owner/transfer',body:{member_id:member,confirm_email:'recipient@example.invalid',code:'123456'}}]);
 });

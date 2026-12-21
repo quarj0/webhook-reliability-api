@@ -281,7 +281,7 @@ function EnvironmentDashboard({
   );
 
   const hasProjects = projects.length > 0 && activeProject !== null;
-  const liveMembership =
+  const liveMembership = managedTesting ? testing.workspace :
     liveInventory.memberships.find(
       (m) => m.account_id === activeProject?.accountId,
     ) ||
@@ -289,8 +289,8 @@ function EnvironmentDashboard({
       ? liveInventory.memberships[0]
       : null);
   const workspaceDisplayName =
-    (live ? liveMembership?.account_name : workspace.name)?.trim() || "Workspace";
-  const canRenameWorkspace = !live ||
+    (authenticated ? liveMembership?.account_name : workspace.name)?.trim() || "Workspace";
+  const canRenameWorkspace = !authenticated ||
     (liveInventory.status === "ready" && liveMembership?.role === "owner");
   const [workspaceSaving, setWorkspaceSaving] = useState(false);
   const workspaceWrite = useRef(false);
@@ -330,11 +330,10 @@ function EnvironmentDashboard({
     [currentPlanId, live],
   );
   useEffect(() => {
-    if (live) setWorkspaceNameInput(liveMembership?.account_name || "");
+    if (authenticated) setWorkspaceNameInput(liveMembership?.account_name || "");
     if (authenticated)
       setProfileNameInput(userAccount.fullName || "");
   }, [
-    live,
     authenticated,
     liveMembership?.account_name,
     userAccount.fullName,
@@ -402,7 +401,7 @@ function EnvironmentDashboard({
       return;
     }
     if (!canRenameWorkspace || workspaceWrite.current) return;
-    if (live) {
+    if (authenticated) {
       const accountId = liveMembership.account_id;
       workspaceWrite.current = true;
       setWorkspaceSaving(true);
