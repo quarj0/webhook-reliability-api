@@ -57,7 +57,7 @@ export function resolvePlanUpgradeContext(live: boolean, testing: boolean, plan:
 }
 
 export function PlanUpgradeProvider({ live, testing, plan, features, role, onBilling, children }: {
-  live: boolean; testing: boolean; plan: unknown; features: unknown; role?: string; onBilling: () => void; children: ReactNode;
+  live: boolean; testing: boolean; plan: unknown; features: unknown; role?: string; onBilling?: () => void; children: ReactNode;
 }) {
   return <PlanContext.Provider value={{...resolvePlanUpgradeContext(live, testing, plan, features), role, onBilling}}>
     {children}
@@ -84,8 +84,8 @@ export function usePreviewPlanRestriction(feature: PlanFeature) {
 
 export function usePlanIsLive() { return useContext(PlanContext).live; }
 
-export function PlanUpgradeNotice({ feature, included, className = "", onBeforeBilling, runtimeNote }: {
-  feature: PlanFeature; included?: boolean; className?: string; onBeforeBilling?: () => void; runtimeNote?: string;
+export function PlanUpgradeNotice({ feature, included, className = "", onBeforeBilling, runtimeNote, testingRehearsal }: {
+  feature: PlanFeature; included?: boolean; className?: string; onBeforeBilling?: () => void; runtimeNote?: string; testingRehearsal?: boolean;
 }) {
   const restricted = usePlanRestriction(feature, included);
   const context = useContext(PlanContext);
@@ -93,6 +93,15 @@ export function PlanUpgradeNotice({ feature, included, className = "", onBeforeB
   if (!restricted) return null;
   const gate = gates[feature];
   const tier = gate.plans.length === 1 ? "Team" : "Flex or Team";
+  // The caller must supply the actual Testing recovery policy, not a preview
+  // plan. This copy and destination never imply a background scheduler.
+  const rehearsal = testingRehearsal === true && context.testing === true &&
+    (feature === "automatic_replay" || feature === "scheduled_replay");
+  const title = rehearsal ? feature === "automatic_replay" ? "Rehearse automatic recovery" : "Rehearse scheduled recovery sweeps" : gate.title;
+  const description = rehearsal ? feature === "automatic_replay"
+    ? "Rehearse the recovery policy with synthetic failure and successful-receiver evidence. Manual rehearsal remains available on Free."
+    : "Rehearse the scheduled-sweep policy with synthetic failed delivery outcomes."
+    : gate.description;
   return (
     <section aria-labelledby={labelId} aria-describedby={detailId}
       className={"w-full min-w-0 rounded-lg border border-indigo-500/30 bg-indigo-500/[0.07] p-3 text-left " + className}
@@ -101,15 +110,15 @@ export function PlanUpgradeNotice({ feature, included, className = "", onBeforeB
         <div className="flex min-w-0 flex-1 gap-2.5">
           <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-300"><LockKeyhole className="h-4 w-4"/></span>
           <div className="min-w-0 space-y-1">
-            <p id={labelId} className="text-xs font-semibold leading-5 text-zinc-100">{gate.title}</p>
+            <p id={labelId} className="text-xs font-semibold leading-5 text-zinc-100">{title}</p>
             <p className="text-[11px] font-medium text-indigo-300">Requires {tier}</p>
-            <p id={detailId} className="text-xs leading-relaxed text-zinc-400">{gate.description}</p>
+            <p id={detailId} className="text-xs leading-relaxed text-zinc-400">{description}</p>
             {runtimeNote && <p className="text-xs leading-relaxed text-zinc-400">{runtimeNote}</p>}
             {context.live && context.role && !["owner", "admin"].includes(context.role) && <p className="text-xs text-zinc-400">Ask a workspace owner about changing plans.</p>}
           </div>
         </div>
-        <a href="/dashboard?section=billing" onClick={e => {
-          if (context.onBilling) { e.preventDefault(); onBeforeBilling?.(); context.onBilling(); }
+        <a href={rehearsal ? "/dashboard?mode=production&section=billing" : "/dashboard?section=billing"} onClick={e => {
+          if (!rehearsal && context.onBilling) { e.preventDefault(); onBeforeBilling?.(); context.onBilling(); }
         }} className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border border-indigo-400/40 bg-indigo-500/15 px-3 py-2 text-xs font-medium text-indigo-100 hover:bg-indigo-500/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400">
           View upgrade options <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5"/>
         </a>

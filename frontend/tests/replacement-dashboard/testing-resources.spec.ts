@@ -16,17 +16,25 @@ test("persisted Testing resources and signed simulations remain isolated from Pr
   const inv={project_id:project,account_id:workspace,environment:"testing",providers:["custom","stripe"],key_scopes:["events:read","events:write"],can_manage:true,can_manage_keys:true,
     sources:[{...base,id:source,name:"QA source",provider:"stripe"}],destinations:[{...base,id:destination,name:"QA receiver",url:"https://receiver.invalid",signing_protocol:"legacy"}],routes:[] as unknown[],keys:[] as unknown[]};
   const secret="whtest_"+"a".repeat(64);
-  const persisted={id:receiptId,project_id:project,environment:"testing",status:"simulated",event_type:"test.event",source_id:source,submitted_at:updated,expires_at:expires,deliveries:[{id:deliveryId,destination_id:destination,destination_name:"QA receiver",route_id:null,status:"simulated_delivered",http_status:200,body_digest:"a".repeat(64),body_size:2}]};
+  const recoveryPolicy={plan:"free",max_retries:5,max_manual:20,max_auto_per_event:0,auto_triggers:[]};
+  const initialRecovery={latest_http_status:400,status:"simulated_failed",retry_count:0,manual_count:0,attempts:[] as unknown[]};
+  const persisted={id:receiptId,project_id:project,environment:"testing",status:"simulated",event_type:"test.event",source_id:source,submitted_at:updated,expires_at:expires,deliveries:[{id:deliveryId,destination_id:destination,destination_name:"QA receiver",route_id:null,status:"simulated_failed",http_status:400,body_digest:"a".repeat(64),body_size:2,recovery:initialRecovery}]};
   let recorded=false;const writes:unknown[]=[];let productionCalls=0;
   await context.route("**/api/dashboard/live**",route=>{productionCalls++;return route.fulfill({status:503});});
   await context.route("**/api/dashboard/testing**",route=>{
     const request=route.request(),url=new URL(request.url());
     if(url.pathname.endsWith("/resources")){
-      if(request.method()==="GET")return route.fulfill({json:url.searchParams.get("section")==="resources"?inv:{results:recorded?[persisted]:[],next_after:null}});
+      if(request.method()==="GET")return route.fulfill({json:url.searchParams.get("section")==="resources"?inv:{results:recorded?[persisted]:[],next_after:null,recovery_policy:recoveryPolicy}});
       const body=request.postDataJSON();expect(body.workspace_id).toBe(workspace);expect(body.project_id).toBe(project);writes.push(body);
       if(body.action==="create"&&body.kind==="keys"){
         const created={id:keyId,project_id:project,environment:"testing",name:body.fields.name,masked_key:secret.slice(0,15)+"…"+secret.slice(-4),scopes:body.fields.scopes,expires_at:expires,revoked_at:null};
         inv.keys=[created];return route.fulfill({status:201,json:{resource:created,secret}});
+      }
+      if(body.action==="recover"){
+        expect(body.id).toBe(deliveryId);expect(body.fields.kind).toBe("manual");
+        const recovery={latest_http_status:200,status:"simulated_delivered",retry_count:0,manual_count:1,attempts:[{id:"88888888-8888-8888-8888-888888888888",kind:"manual",http_status:200,submitted_at:updated,recovery_evidence:null}]};
+        persisted.deliveries[0].recovery=recovery;
+        return route.fulfill({status:201,json:{...recovery,project_id:project,delivery_id:deliveryId,environment:"testing",expires_at:expires,network_sent:false,already_recorded:false}});
       }
       if(body.action==="run"){
         recorded=true;return route.fulfill({status:201,json:{receipt:persisted,already_recorded:false,preview:[{destination_id:destination,headers:{"X-Webhook-Timestamp":"1","X-Webhook-Signature":"v1=fixture"},body:"{}",network_sent:false}]}});
@@ -47,12 +55,20 @@ test("persisted Testing resources and signed simulations remain isolated from Pr
   await reveal.getByRole("button",{name:"Done"}).click();
   await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
   await page.getByRole("button",{name:"Send Test Event",exact:true}).click();
+  await page.getByLabel("Simulated receiver response").selectOption("400");
   await page.getByRole("button",{name:"Dispatch signed simulation"}).click();
   await expect(page.getByText("Simulation recorded. No webhook was sent.")).toBeVisible();
   await expect(page.getByText("Computed signed preview · no network sent")).toBeVisible();
+  await page.locator("nav").getByRole("button",{name:/^DLQ & Auto-Replay/}).click();
+  await expect(page.getByText("Rehearse automatic recovery",{exact:true})).toBeVisible();
+  await expect(page.getByRole("link",{name:"View upgrade options"})).toHaveAttribute("href","/dashboard?mode=production&section=billing");
   await page.locator("nav").getByRole("button",{name:/^Delivery Inspector/}).click();
   await expect(page.getByText(receiptId,{exact:true})).toBeVisible();
-  await expect(page.getByText(/QA receiver · Simulated delivered · HTTP 200/)).toBeVisible();
-  expect(writes).toHaveLength(2);expect(productionCalls).toBe(0);
+  await expect(page.getByText(/QA receiver · Simulated failed · HTTP 400/)).toBeVisible();
+  await expect(page.getByText(/Latest simulated outcome: failed/)).toBeVisible();
+  await page.getByRole("button",{name:"Record rehearsal"}).click();
+  await expect(page.getByText(/Latest simulated outcome: delivered/)).toBeVisible();
+  await expect(page.getByText("Rehearsal recorded. No payload was resent and no network delivery took place.")).toBeVisible();
+  expect(writes).toHaveLength(3);expect(productionCalls).toBe(0);
   expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain(secret);
 });

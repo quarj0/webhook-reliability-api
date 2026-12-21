@@ -15,6 +15,8 @@ const timestamp="2026-12-21T00:00:00Z";
 const dest={id,project_id:project,environment:"testing",name:"Receiver",is_active:true,updated_at:timestamp,url:"https://fixture.invalid",signing_protocol:"legacy",raw_hidden:"do not relay"};
 const key={id,project_id:project,environment:"testing",name:"Testing key",masked_key:secret.slice(0,15)+"…"+secret.slice(-4),scopes:["events:write"],expires_at:"2030-01-01T00:00:00Z",revoked_at:null};
 const saved={id:receiptId,project_id:project,environment:"testing",status:"simulated",event_type:"test.event",source_id:null,submitted_at:timestamp,expires_at:"2026-12-23T00:00:00Z",deliveries:[{id:deliveryId,destination_id:id,destination_name:"Receiver",route_id:null,http_status:200,status:"simulated_delivered",body_digest:"b".repeat(64),body_size:2}]};
+const recoveryPolicy={plan:"free",max_retries:5,max_manual:20,max_auto_per_event:0,auto_triggers:[]};
+const recoveryState={latest_http_status:200,status:"simulated_delivered",retry_count:0,manual_count:1,attempts:[{id:requestId,kind:"manual",http_status:200,submitted_at:timestamp,recovery_evidence:null}]};
 let wrongScope=false,networkSent=false,badRotation=false;
 const seen=[];
 const fixture=createServer(async(req,res)=>{
@@ -29,7 +31,8 @@ const fixture=createServer(async(req,res)=>{
   if(path===root+"resources/keys/"+id+"/"&&method==="DELETE")return send(200,{resource:{...key,revoked_at:timestamp}});
   if(path===root+"resources/destinations/"+id+"/"&&method==="PATCH")return send(200,{resource:dest,secret:"must never relay"});
   if(path===root+"resources/destinations/"+id+"/"&&method==="DELETE")return send(204);
-  if(path===root+"events/"&&method==="GET")return send(200,{results:[saved],next_after:null});
+  if(path===root+"events/"&&method==="GET")return send(200,{results:[saved],next_after:null,recovery_policy:recoveryPolicy});
+  if(path===root+"recovery/"+deliveryId+"/"&&method==="POST")return send(201,{...recoveryState,project_id:wrongScope?id:project,delivery_id:deliveryId,environment:"testing",expires_at:saved.expires_at,network_sent:networkSent,already_recorded:false});
   if(path===root+"events/"&&method==="POST")return send(201,{receipt:saved,already_recorded:false,preview:[{destination_id:id,headers:{"X-Webhook-Timestamp":"1","X-Webhook-Signature":"v1=fixture"},body:"{}",network_sent:networkSent}]});
   return send(404);
 });
@@ -67,7 +70,12 @@ try{
   const simulation=await mutate(run);
   assert.equal(simulation.status,201);assert.equal((await simulation.json()).preview[0].network_sent,false);
   networkSent=true;assert.equal((await mutate(run)).status,503);
-  const history=await fetch(url+query+"&section=events",{headers});assert.equal(history.status,200);assert.equal((await history.json()).results[0].project_id,project);
+  const history=await fetch(url+query+"&section=events",{headers});assert.equal(history.status,200);const historyData=await history.json();assert.equal(historyData.results[0].project_id,project);assert.equal(historyData.recovery_policy.max_auto_per_event,0);
+  const recover={action:"recover",id:deliveryId,fields:{request_id:requestId,kind:"manual",http_status:200}};
+  networkSent=false;const recovery=await mutate(recover);assert.equal(recovery.status,201);assert.equal((await recovery.json()).manual_count,1);
+  wrongScope=true;assert.equal((await mutate(recover)).status,503);wrongScope=false;
+  networkSent=true;assert.equal((await mutate(recover)).status,503);networkSent=false;
+  assert.equal((await mutate({...recover,fields:{...recover.fields,recovery_evidence:id}})).status,400);
   assert(seen.every(row=>row.path.startsWith(root)));
   console.log("Testing resource BFF verified session, origin, exact scope, one-time secret, simulated no-egress and retained history.");
 }finally{server.kill();fixture.close();}
