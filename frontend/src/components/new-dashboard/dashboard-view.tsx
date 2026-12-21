@@ -853,6 +853,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {!showNoProjectEmptyState && activeNav === "security" && (
                   <SecuritySection
                     live={live}
+                    authenticated={authenticated}
                     scope={scope}
                     activeProjectId={activeProjectId}
                     activeEnvironment={activeEnvironment}
