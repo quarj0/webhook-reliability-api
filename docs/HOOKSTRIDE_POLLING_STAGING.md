@@ -5,6 +5,18 @@ destination fences or project/transport projection requirements. whpc_
 consumer credentials are not project API keys and are one-time disclosure.
 A missing or unverified database role/target will not advertise a capability.
 
+The role/TLS/target installation is **global to the dev runtime**, not a
+workspace or project license. Once these prerequisites and the safe transport
+fence are installed, the ordinary fleet reconciliation discovers every active,
+eligible Production workspace and publishes its exact current project
+allocations; no tenant UUID allowlist or manual per-project feature activation
+is required. Free, Flex and Team have 1, 3 and 10 independent consumer groups
+per polling destination respectively, subject to the existing destination and
+project capacity rules. Standard Webhooks signing likewise does not require a
+paid plan; its normal Go handoff/encrypted-key requirements are runtime security
+guards. Scope/epoch, current grant, role identity and environment checks remain
+mandatory even when product eligibility is global.
+
 ## Operator preparation after reviewed deployment
 
 - Use the verified Go staging target identity already used by
