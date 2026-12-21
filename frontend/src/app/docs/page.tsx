@@ -1,7 +1,6 @@
 import { DocsCopyGlyph } from "@/components/docs-copy-glyph";
 import type { Metadata } from "next";
 import { ArrowRight, ExternalLink, ShieldCheck } from "lucide-react";
-import { ISSUABLE_EVENT_KEY_SCOPES } from "@/lib/scoped-event-keys";
 import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 import { DocsShell } from "@/components/docs-shell";
@@ -415,13 +414,12 @@ export default async function DocsPage() {
             Administrative <code className="font-mono text-orange-300">/control/v2/</code> routes use a separate short-lived control token. Owners and administrators must complete MFA before receiving privileged credentials.
           </p>
           <div id="api-key-scopes" className="min-w-0 max-w-full overflow-x-auto rounded-xl border border-zinc-800/90 bg-[#111113] scroll-mt-24">
-            <p className="px-3 py-2 text-xs text-zinc-400">A standard key has full project access within its own project, subject to endpoint and plan limits. Restricted event keys can grant read, write, or both only when your project advertises scoped issuance. The dashboard shows the choices for your project; an authorized control token can also read <code className="break-all">/control/v2/projects/{"{project_id}"}/api-keys/scopes/</code>. Catalog-only entries below are not selectable for a restricted key. Project keys never grant account or workspace administration.</p>
+            <p className="px-3 py-2 text-xs text-zinc-400">Available permissions are shown when creating a project API key. Keys are limited to their issuing project, subject to endpoint and plan limits, and never grant account or workspace administration.</p>
             <table className="min-w-full divide-y divide-zinc-800/80 text-left text-xs">
               <thead className="bg-[#0c0c0e] font-mono text-[10px] uppercase text-zinc-500">
                 <tr>
                   <th className="px-4 py-2.5">Scope</th>
                   <th className="px-4 py-2.5">Display name</th>
-                  <th className="px-4 py-2.5">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/60">
@@ -429,9 +427,6 @@ export default async function DocsPage() {
                   <tr key={scope}>
                     <td className="px-4 py-2 font-mono text-orange-300">{scope}</td>
                     <td className="px-4 py-2 text-zinc-300">{label}</td>
-                    <td className="px-4 py-2 text-xs text-zinc-400">{ISSUABLE_EVENT_KEY_SCOPES.some(id => id === scope)
-                      ? "Selectable when enabled for this project"
-                      : "Catalog only"}</td>
                   </tr>
                 ))}
               </tbody>

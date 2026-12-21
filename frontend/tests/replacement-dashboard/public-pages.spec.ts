@@ -56,14 +56,13 @@ test("source homepage direct navigation and docs remain reachable", async ({ pag
   await nav.getByRole("link",{name:"Docs",exact:true}).click();
   await expect(page).toHaveURL(/\/docs$/);
   const scopes = page.locator("#api-key-scopes");
-  await expect(scopes).toContainText("full project access within its own project");
-  await expect(scopes).toContainText("only when your project advertises scoped issuance");
+  await expect(scopes).toContainText("Available permissions are shown when creating a project API key.");
+  await expect(scopes).toContainText("limited to their issuing project");
+  await expect(scopes.getByRole("columnheader")).toHaveText(["Scope", "Display name"]);
   await expect(scopes.locator("tbody tr")).toHaveCount(13);
-  for (const scope of ["events:read", "events:write"]) {
-    await expect(scopes.getByRole("row", { name: new RegExp(scope) })).toContainText("Selectable when enabled for this project");
-  }
-  await expect(scopes.getByRole("cell", { name: "Catalog only", exact: true })).toHaveCount(11);
-  await expect(scopes).toContainText("/control/v2/projects/{project_id}/api-keys/scopes/");
+  await expect(scopes.getByRole("row", { name: /events:read/ })).toContainText("Read events and delivery history");
+  await expect(scopes.getByRole("row", { name: /events:write/ })).toContainText("Send webhook events");
+  await expect(scopes.getByText(/Requires backend support|Catalog only|Not enabled/i)).toHaveCount(0);
   await page.goto("/docs/reference",{waitUntil:"domcontentloaded"});
   await expect(page.locator("#endpoint-search")).toBeVisible();
 });
