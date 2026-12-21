@@ -53,7 +53,13 @@ from .followups import contextual_answer, followup_kind
 from .intents import canned_answer, requests_human_support, usage_policy_answer
 from .knowledge import PROVIDERS, STORE, direct_reviewed_reply, retrieve, reviewed_reply
 from .lifecycle import conflicting_handover, lock_staff_ticket
-from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
+from .models import (
+    SupportConversation,
+    SupportHandoffReceipt,
+    SupportMessage,
+    SupportTicket,
+    SupportTicketNote,
+)
 from .policy import (
     AUTH_HEADER_CREDENTIAL_RE,
     PRIVATE_REPLY,
@@ -167,20 +173,21 @@ def conversation_token(conversation):
     return signing.dumps({"id": str(conversation.pk)}, salt=SALT, compress=True)
 
 
-def get_conversation(request, token, *, project=None):
+def _signed_conversation_id(request, token):
     try:
         data = signing.loads(
             token, salt=SALT,
             max_age=30 * 24 * 3600 if request.user.is_authenticated else 24 * 3600,
         )
-        conv = SupportConversation.objects.get(pk=uuid.UUID(data["id"]))
-    except (
-        signing.BadSignature,
-        KeyError,
-        ValueError,
-        TypeError,
-        SupportConversation.DoesNotExist,
-    ):
+        return uuid.UUID(data["id"])
+    except (signing.BadSignature, KeyError, ValueError, TypeError):
+        raise PermissionDenied("Conversation expired or unavailable.") from None
+
+
+def get_conversation(request, token, *, project=None):
+    try:
+        conv = SupportConversation.objects.get(pk=_signed_conversation_id(request, token))
+    except SupportConversation.DoesNotExist:
         raise PermissionDenied("Conversation expired or unavailable.") from None
     requested_user = request.user.pk if request.user.is_authenticated else None
     if conv.user_id != requested_user or not readable_lookup_scope(request.user, conv):
@@ -338,50 +345,55 @@ def _human_handoff(request, data):
     project_id = project.pk if project else None
     account_id = project.account_id if project else None
     signed = data.get("conversation")
-    request_id = data.get("handoff_request_id")
-    if not signed and not request_id:
-        raise serializers.ValidationError({"handoff_request_id": "A retry key is required."})
-    original = get_conversation(request, signed, project=project) if signed else None
-    if original and (original.project_id != project_id or original.account_id != account_id):
-        raise PermissionDenied("Conversation unavailable.")
+    signed_id = _signed_conversation_id(request, signed) if signed else None
+    request_id = data["handoff_request_id"]
+    # Receipt first, followed by conversation/ticket. A retry must not bind
+    # the same request ID to a different thread, even after transcript erasure.
+    from .human import owned_tickets, ticket_scope_is_readable
+
     description = _handoff_context(project, data.get("event_id"))
     with transaction.atomic():
-        if original is None:
-            # A DB-backed unique constraint serializes ambiguous first POSTs.
-            original, _ = SupportConversation.objects.get_or_create(
-                user=user, first_handoff_request_id=request_id,
-                defaults={"account_id": account_id, "project_id": project_id},
-            )
-        conv = SupportConversation.objects.select_for_update().filter(
-            pk=original.pk, user=user,
-        ).first()
-        if (not conv or conv.project_id != project_id or conv.account_id != account_id
-                or not readable_lookup_scope(user, conv)):
+        receipt, _ = SupportHandoffReceipt.objects.get_or_create(
+            user=user, request_id=request_id, defaults={"requested_conversation_id": signed_id},
+        )
+        receipt = SupportHandoffReceipt.objects.select_for_update().get(pk=receipt.pk)
+        if receipt.requested_conversation_id != signed_id:
             raise PermissionDenied("Conversation unavailable.")
-        ticket = None
-        if not signed or (request_id and request_id == conv.first_handoff_request_id):
-            # A retry of the same first request cannot revive a closed ticket.
-            ticket = SupportTicket.objects.filter(
-                user=user, conversation=conv, in_app=True, transcript_shared=False,
-            ).order_by("created_at").first()
-            if ticket:
-                from .human import ticket_scope_is_readable
-
-                if not ticket_scope_is_readable(user, ticket):
+        if receipt.ticket_id:
+            ticket = owned_tickets(user).select_related("conversation").filter(
+                pk=receipt.ticket_id, project_id=project_id, account_id=account_id,
+            ).first()
+            if not ticket or not ticket_scope_is_readable(user, ticket):
+                raise PermissionDenied("Conversation unavailable.")
+            conv = ticket.conversation
+        else:
+            if signed_id:
+                conv = SupportConversation.objects.select_for_update().filter(
+                    pk=signed_id, user=user,
+                ).first()
+                if (not conv or conv.project_id != project_id or conv.account_id != account_id
+                        or not readable_lookup_scope(user, conv)):
                     raise PermissionDenied("Conversation unavailable.")
-        if ticket is None:
+            else:
+                if project_id and not readable_project_scope(user, [str(project_id)]):
+                    raise PermissionDenied("Conversation unavailable.")
+                conv = SupportConversation.objects.create(
+                    user=user, account_id=account_id, project_id=project_id,
+                )
             ticket = _visible_active_ticket(user, conv)
-        if ticket is None:
-            email = user.email or user.username
-            if not email:
-                raise PermissionDenied("Support cannot verify the signed-in account.")
-            ticket = SupportTicket.objects.create(
-                user=user, account_id=account_id, project_id=project_id, conversation=conv,
-                attached_project_ids=conversation_project_scope(conv),
-                in_app=True, transcript_shared=False, email=email,
-                category=SupportTicket.Category.OTHER, subject="Human support requested",
-                description=description,
-            )
+            if ticket is None:
+                email = user.email or user.username
+                if not email:
+                    raise PermissionDenied("Support cannot verify the signed-in account.")
+                ticket = SupportTicket.objects.create(
+                    user=user, account_id=account_id, project_id=project_id, conversation=conv,
+                    attached_project_ids=conversation_project_scope(conv),
+                    in_app=True, transcript_shared=False, email=email,
+                    category=SupportTicket.Category.OTHER, subject="Human support requested",
+                    description=description,
+                )
+            receipt.ticket = ticket
+            receipt.save(update_fields=["ticket"])
     # Acknowledgment follows commit. Do not claim a person is present or
     # guarantee a response time. No email or AI callback for this channel.
     payload = {"kind": "human_handoff", "ticket_id": str(ticket.pk),
@@ -393,7 +405,9 @@ def _human_handoff(request, data):
         else "Open your support ticket to continue."
     )
     return chat_stream(iter((
-        sse("start", {"conversation": conversation_token(conv), "references": []}),
+        sse("start", {
+            "conversation": conversation_token(conv) if conv else None, "references": [],
+        }),
         sse("action", payload),
         sse("delta", {"text": message}),
         sse("done", {"id": str(ticket.pk)}),
@@ -488,10 +502,7 @@ class SupportChatView(APIView):
             })
         active_ticket = None
         if request.user.is_authenticated:
-            active_ticket = SupportTicket.objects.filter(
-                user=request.user, conversation=conv, in_app=True,
-                status__in=[SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS],
-            ).order_by("-created_at").first()
+            active_ticket = _visible_active_ticket(request.user, conv)
         response = Response({"messages": history, "conversation": token,
                              "human_ticket_id": str(active_ticket.pk) if active_ticket else None})
         response["Cache-Control"] = "no-store"
@@ -547,9 +558,12 @@ class SupportChatView(APIView):
         form = ChatInput(data=request.data)
         form.is_valid(raise_exception=True)
         data = form.validated_data
-        if requests_human_support(data["message"]):
+        explicit_human = requests_human_support(data["message"])
+        # A retry key is also a protocol opt-in: legacy widget builds cannot
+        # consume human_handoff SSE and must not accidentally file a ticket.
+        if explicit_human and data.get("handoff_request_id"):
             return _human_handoff(request, data)
-        if not settings.SUPPORT_AI_API_KEY:
+        if not settings.SUPPORT_AI_API_KEY and not explicit_human:
             return Response(
                 {"detail": "AI support is not configured. Please contact Hookstride support."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -611,10 +625,17 @@ class SupportChatView(APIView):
             )
             if not blocked and not policy_answer and not summary_mode and not followup else None
         )
-        friendly = (
-            None if blocked or intent or summary_mode
-            else policy_answer or (None if followup else canned_answer(question))
-        )
+        if explicit_human:
+            # Keep unauthenticated/legacy prompts deterministic and read-only.
+            # Older intent helpers may otherwise emit a UI action intended
+            # for the retired support contact widget.
+            intent = None
+            friendly = canned_answer(question)
+        else:
+            friendly = (
+                None if blocked or intent or summary_mode
+                else policy_answer or (None if followup else canned_answer(question))
+            )
         safe_diagnostics = (
             not blocked and not intent and not summary_mode
             and is_diagnostics_question(question)

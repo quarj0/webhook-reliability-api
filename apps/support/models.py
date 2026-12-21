@@ -14,22 +14,12 @@ class SupportConversation(models.Model):
     )
     account = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL)
     project = models.ForeignKey(Project, null=True, blank=True, on_delete=models.SET_NULL)
-    first_handoff_request_id = models.UUIDField(null=True, blank=True)
     prompt_tokens = models.PositiveIntegerField(default=0)
     completion_tokens = models.PositiveIntegerField(default=0)
     # Stable, non-secret candidate IDs for a pending Support selection.
     lookup_context = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(
-                fields=["user", "first_handoff_request_id"],
-                name="support_first_handoff_per_user",
-            )
-        ]
 
 
 class SupportMessage(models.Model):
@@ -121,6 +111,22 @@ class SupportTicket(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class SupportHandoffReceipt(models.Model):
+    """Committed request identity survives voluntary AI transcript deletion."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    requested_conversation_id = models.UUIDField(null=True)
+    ticket = models.ForeignKey(SupportTicket, null=True, on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "request_id"], name="support_handoff_request_per_user",
+            )
+        ]
 
 
 class SupportGuestAccess(models.Model):

@@ -100,12 +100,8 @@ class GuidanceTests(TestCase):
         self.assertIn("ecommerce", str(model.call_args.kwargs["messages"]))
         self.ask("What if my server goes offline?", chat)
         self.assertIn("retries", model.call_args.kwargs["references"][0]["title"])
-        guest = self.client.post(
-            "/control/v2/support/ai/", {"message": "Talk to a human"},
-            content_type="application/json",
-        )
-        self.assertEqual(guest.status_code, 403)
-        self.assertIn("contact form", guest.json()["detail"])
+        guest = self.ask("Talk to a human", chat)
+        self.assertIn("contact form", guest.content)
         self.assertFalse(SupportTicket.objects.exists())
 
     def test_provider_and_private_topics_remain_distinct(self):

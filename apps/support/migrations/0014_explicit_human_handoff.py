@@ -1,24 +1,39 @@
+import django.db.models.deletion
+from django.conf import settings
 from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("support", "0013_recovery_unverified_hold")]
+    dependencies = [
+        ("support", "0013_recovery_unverified_hold"),
+        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
+    ]
     operations = [
-        migrations.AddField(
-            model_name="supportconversation",
-            name="first_handoff_request_id",
-            field=models.UUIDField(blank=True, null=True),
-        ),
-        migrations.AddConstraint(
-            model_name="supportconversation",
-            constraint=models.UniqueConstraint(
-                fields=("user", "first_handoff_request_id"),
-                name="support_first_handoff_per_user",
-            ),
-        ),
         migrations.AddField(
             model_name="supportticket",
             name="transcript_shared",
             field=models.BooleanField(default=True),
+        ),
+        migrations.CreateModel(
+            name="SupportHandoffReceipt",
+            fields=[
+                ("id", models.BigAutoField(
+                    auto_created=True, primary_key=True, serialize=False, verbose_name="ID",
+                )),
+                ("request_id", models.UUIDField()),
+                ("requested_conversation_id", models.UUIDField(null=True)),
+                ("ticket", models.ForeignKey(
+                    null=True, on_delete=django.db.models.deletion.CASCADE,
+                    to="support.supportticket",
+                )),
+                ("user", models.ForeignKey(
+                    on_delete=django.db.models.deletion.CASCADE, to=settings.AUTH_USER_MODEL,
+                )),
+            ],
+            options={"constraints": [
+                models.UniqueConstraint(
+                    fields=("user", "request_id"), name="support_handoff_request_per_user",
+                ),
+            ]},
         ),
     ]

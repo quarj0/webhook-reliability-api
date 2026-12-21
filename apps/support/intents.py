@@ -148,6 +148,11 @@ def requests_human_support(question):
 
 
 def canned_answer(question):
+    if requests_human_support(question):
+        return (
+            "Use the support contact form to reach a person. "
+            "This chat has not created a support ticket."
+        )
     text = question.casefold().strip().rstrip("?! .")
     if (
         re.search(r"\bproject[- ]?(?:id|uuid|identifier)\b|"

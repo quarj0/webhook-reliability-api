@@ -18,6 +18,7 @@ from apps.support.intents import requests_human_support
 from apps.support.models import (
     SupportConversation,
     SupportEmailOutbox,
+    SupportHandoffReceipt,
     SupportMessage,
     SupportTicket,
 )
@@ -83,6 +84,12 @@ class HumanHandoffTest(TestCase):
                               project_id=str(self.project.pk)).status_code, 403)
         ticket.status = "closed"
         ticket.save(update_fields=["status"])
+        erased = self.client.delete(
+            CHAT, {"conversation": initial["start"]["conversation"]},
+            content_type="application/json", **self.auth,
+        )
+        self.assertEqual(erased.status_code, 200)
+        self.assertFalse(SupportConversation.objects.exists())
         retry = events(post(self.client, self.auth, handoff_request_id=key))["action"]
         self.assertEqual(retry["ticket_id"], action["ticket_id"])
         self.assertEqual(retry["status"], "closed")
@@ -94,10 +101,12 @@ class HumanHandoffTest(TestCase):
         )
         sensitive = "An unrelated private transcript this customer did not agree to share."
         SupportMessage.objects.create(conversation=chat, role="user", content=sensitive)
-        fields = {"conversation": conversation_token(chat), "project_id": str(self.project.pk)}
+        fields = {"conversation": conversation_token(chat), "project_id": str(self.project.pk),
+                  "handoff_request_id": str(uuid4())}
         self.assertEqual(post(self.client, self.other_auth, **fields).status_code, 404)
         self.assertEqual(post(self.client, self.auth,
-                              conversation=fields["conversation"]).status_code, 403)
+                              conversation=fields["conversation"],
+                              handoff_request_id=fields["handoff_request_id"]).status_code, 403)
         action = events(post(self.client, self.auth, **fields))["action"]
         ticket = SupportTicket.objects.get(pk=action["ticket_id"])
         self.assertEqual(ticket.attached_project_ids, [str(self.project.pk)])
@@ -117,6 +126,35 @@ class HumanHandoffTest(TestCase):
         self.assertEqual(post(self.client, self.auth, **fields).status_code, 404)
         self.assertEqual(self.client.get(detail, **self.auth).status_code, 404)
 
+    def test_exact_signed_retry_after_history_deletion_keeps_receipt(self):
+        chat = SupportConversation.objects.create(
+            user=self.user, account=self.account, project=self.project,
+        )
+        fields = {"conversation": conversation_token(chat), "project_id": str(self.project.pk),
+                  "handoff_request_id": str(uuid4())}
+        action = events(post(self.client, self.auth, **fields))["action"]
+        deleted = self.client.delete(
+            CHAT, {key: value for key, value in fields.items() if key != "handoff_request_id"},
+            content_type="application/json", **self.auth,
+        )
+        self.assertEqual(deleted.status_code, 200)
+        self.assertFalse(SupportConversation.objects.filter(pk=chat.pk).exists())
+        retry = events(post(self.client, self.auth, **fields))
+        self.assertEqual(retry["action"], action)
+        self.assertIsNone(retry["start"]["conversation"])
+        self.assertEqual(SupportTicket.objects.count(), 1)
+        other = SupportConversation.objects.create(
+            user=self.user, account=self.account, project=self.project,
+        )
+        self.assertEqual(post(
+            self.client, self.auth, **{**fields, "conversation": conversation_token(other)},
+        ).status_code, 403)
+        self.membership.is_active = False
+        self.membership.save(update_fields=["is_active"])
+        self.assertEqual(post(self.client, self.auth, **fields).status_code, 404)
+        SupportTicket.objects.get().delete()
+        self.assertFalse(SupportHandoffReceipt.objects.exists())
+
     @override_settings(SUPPORT_AI_API_KEY="isolated-fixture")
     def test_handoff_during_an_inflight_reply_discloses_no_answer_or_transcript(self):
         chat = SupportConversation.objects.create(user=self.user)
@@ -126,7 +164,9 @@ class HumanHandoffTest(TestCase):
         self.assertTrue(pending.streaming)
 
         def during_model(**kwargs):
-            events(post(self.client, self.auth, conversation=token))
+            events(post(
+                self.client, self.auth, conversation=token, handoff_request_id=str(uuid4()),
+            ))
             yield "delta", "This unfinished answer must not appear."
 
         with patch("apps.support.api.stream_answer", side_effect=during_model):
@@ -167,7 +207,13 @@ class HumanHandoffTest(TestCase):
     def test_guest_missing_key_incidental_offers_and_quoted_text_never_queue(self):
         key = str(uuid4())
         self.assertEqual(post(self.client, {}, handoff_request_id=key).status_code, 403)
-        self.assertEqual(post(self.client, self.auth).status_code, 400)
+        legacy = events(post(self.client, self.auth))
+        self.assertIn("contact form", legacy["delta"]["text"])
+        self.assertNotIn("action", legacy)
+        legacy_again = events(post(
+            self.client, self.auth, conversation=legacy["start"]["conversation"],
+        ))
+        self.assertNotIn("action", legacy_again)
         for message in (
             "I had a delivery incident.",
             "My MFA reset failed.",
@@ -180,7 +226,7 @@ class HumanHandoffTest(TestCase):
             self.assertEqual(post(self.client, self.auth, message=message,
                                   handoff_request_id=key).status_code, 503)
         self.assertFalse(SupportTicket.objects.exists())
-        self.assertFalse(SupportConversation.objects.exists())
+        self.assertEqual(SupportConversation.objects.count(), 1)
 
 
 @override_settings(SUPPORT_AI_API_KEY="")
@@ -191,8 +237,10 @@ class ConcurrentHandoffTest(TransactionTestCase):
         cache.clear()
         user, auth = credentials("parallel")
         existing = SupportConversation.objects.create(user=user)
-        for fields in ({"handoff_request_id": str(uuid4())},
-                       {"conversation": conversation_token(existing)}):
+        for fields in (
+            {"handoff_request_id": str(uuid4())},
+            {"conversation": conversation_token(existing), "handoff_request_id": str(uuid4())},
+        ):
             barrier = Barrier(2)
 
             def submit(barrier=barrier, fields=fields):
