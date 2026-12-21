@@ -3,6 +3,7 @@
 import { Check, ChevronDown, Download, RotateCcw, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { HighlightText, StatusPill } from "./ui-primitives";
+import { deliveryStreamLabel, type DeliveryStreamStatus } from "./use-delivery-stream";
 
 export interface LogEndpointOption {
   id: string;
@@ -21,6 +22,8 @@ export interface SearchableEvent {
   httpCode: number;
   latencyMs: number | string;
   attemptCount?: number;
+  transport?: "http"|"polling"|null;
+  polling?: {consumer_groups:number;acknowledged_groups:number} | null;
   attempts: unknown[];
 }
 
@@ -46,6 +49,9 @@ export interface SearchableLogsSectionProps {
   onReplayEvent: (id: string) => void;
   canLiveReplay?: (id:string)=>boolean;
   live?: boolean;
+  liveStreamActive?: boolean;
+  deliveryStreamStatus?: DeliveryStreamStatus;
+  onToggleStream?: () => void;
 }
 
 type FilterOption = readonly [value: string, label: string];
@@ -219,6 +225,9 @@ export function SearchableLogsSection({
   onReplayEvent,
   canLiveReplay,
   live = false,
+  liveStreamActive = true,
+  deliveryStreamStatus,
+  onToggleStream,
 }: SearchableLogsSectionProps) {
   return (
     <div className="space-y-4">
@@ -339,9 +348,11 @@ export function SearchableLogsSection({
             of <span className="font-mono">{totalEventsCount}</span> indexed
             events ({historyDays}-day retention)
           </span>
-          <span className="font-mono text-[11px] text-zinc-500">
-            Click any row to inspect payload & attempts
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {live && deliveryStreamStatus && <span role="status" className="text-[11px] text-zinc-400">{deliveryStreamLabel(deliveryStreamStatus)}</span>}
+            {live && onToggleStream && <button type="button" aria-pressed={liveStreamActive} onClick={onToggleStream} className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-mono text-zinc-300">{liveStreamActive ? "Pause" : "Resume"}</button>}
+            <span className="font-mono text-[11px] text-zinc-500">Click any row to inspect payload & attempts</span>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -401,6 +412,9 @@ export function SearchableLogsSection({
                       </div>
                     </td>
                     <td className="py-3 px-4 align-top font-mono">
+                      {ev.transport === "polling" ? <span className="text-zinc-400 text-xs">
+                        {ev.polling?.acknowledged_groups ?? "—"} / {ev.polling?.consumer_groups ?? "—"} groups acknowledged
+                      </span> : <>
                       <span
                         className={
                           ev.httpCode >= 200 && ev.httpCode < 300
@@ -418,10 +432,10 @@ export function SearchableLogsSection({
                           : ev.latencyMs}{" "}
                         • {live ? (ev.attemptCount ?? "—") : ev.attempts.length}{" "}
                         att
-                      </div>
+                      </div></>}
                     </td>
                     <td className="py-3 px-4 align-top text-right">
-                      <button
+                      {ev.transport !== "polling" && <button
                         disabled={live && !canLiveReplay?.(ev.id)}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -431,7 +445,7 @@ export function SearchableLogsSection({
                       >
                         <RotateCcw className="w-3 h-3 text-indigo-400" />
                         Replay
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 );

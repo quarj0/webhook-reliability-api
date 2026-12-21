@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 "use client";
+import { pollingStatus } from "@/lib/activity-read";
 
 import { availableEventScopes } from "@/lib/scoped-event-keys";
 
@@ -9,6 +10,7 @@ import { useState, useEffect, useCallback } from "react";
 import { destinationObservationDisplay } from "@/lib/destination-observability";
 import { ApiKeysSection } from "./api-keys-section";
 import { dashboardRecoveryDisplay, parseDashboardRecoverySettings } from "@/lib/project-recovery";
+import { InboundMTLS } from "./inbound-mtls";
 import { parseReplayCapabilities } from "@/lib/dashboard-manual-replay";
 import { LiveDestinations } from "./live-destinations";
 import { LiveIngress } from "./live-ingress";
@@ -523,6 +525,7 @@ export function LiveKeys({ projectId, initial }) {
           mutate,
         }}
       />
+      {snapshot.inboundMtls === true && <InboundMTLS key={projectId} projectId={projectId} />}
     </div>
   );
 }
@@ -552,7 +555,9 @@ export function liveEventRecord(event, detail) {
     destinationId: event.endpoint,
     destinationName: event.destination_name ?? "—",
     destinationUrl: detail?.endpoint_url ?? "—",
-    status:
+    transport: event.transport === "polling" || event.transport === "http" ? event.transport : null,
+    polling: event.transport === "polling" ? event.polling : null,
+    status: event.transport === "polling" ? (pollingStatus(event) ?? "Polling · Unavailable") :
       {
         delivered: "Delivered",
         failed: "Failed / DLQ",
@@ -657,7 +662,8 @@ export function useLiveResources(enabled, projectId) {
         status: ep.is_active ? "Active" : "Paused",
         ...destinationObservationDisplay(ep.observation, ep.id),
         secret: "",
-        signingProtocol: ep.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
+        transport: ep.transport === "http" || ep.transport === "polling" ? ep.transport : null,
+        signingProtocol: ep.transport === "polling" ? null : ep.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
         lastDelivery: "—",
         subscribedTypes: [],
         autoReplayAvailable: ep.auto_replay_available === true,
@@ -702,10 +708,20 @@ export function useLiveResources(enabled, projectId) {
     });
     return () => controller.abort();
   }, [enabled, projectId, version]);
+  const refreshEvents = useCallback(async (signal) => {
+    if (!enabled || !projectId || signal?.aborted) return;
+    const data = await liveRequest(root + "?" + new URLSearchParams({section:"logs",project:projectId}), {signal});
+    if (!Array.isArray(data?.results) || typeof data.count!=="number") throw Error("Delivery history unavailable.");
+    if (signal?.aborted) return;
+    setSnapshot(prev => prev?.projectId===projectId ? {
+      ...prev, events:data.results.map(ev=>liveEventRecord(ev)), eventCount:data.count,
+    } : prev);
+  },[enabled,projectId]);
   return {
     ...(snapshot?.projectId === projectId
       ? snapshot
       : { ...noResources, loading: enabled && !!projectId }),
     refresh,
+    refreshEvents,
   };
 }

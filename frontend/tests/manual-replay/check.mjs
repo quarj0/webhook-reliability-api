@@ -8,6 +8,7 @@ import {setTimeout as wait} from "node:timers/promises";
 const project="11111111-1111-1111-1111-111111111111", workspace="22222222-2222-2222-2222-222222222222";
 const first="33333333-3333-3333-3333-333333333333", second="44444444-4444-4444-4444-444444444444";
 const requestID="55555555-5555-5555-5555-555555555555", accepted="66666666-6666-6666-6666-666666666666";
+const pollingEvent="77777777-7777-7777-7777-777777777777";
 const token="whrctl_fixture_test_only_replay";
 const prefix="/control/v2/projects/"+project+"/events/";
 let role="developer", eligible=true, manual=true, malformed=false, writes=[];
@@ -20,6 +21,7 @@ const fixture=createServer(async(req,res)=>{
   if(url.pathname===prefix+"bulk-replay/"&&req.method==="GET"){
     return send(200,{runtime:"go",manual_available:manual,available:eligible,included:eligible,max_batch:25,secret:"not-for-browser"});
   }
+  if(req.method==="POST"&&url.pathname===prefix+pollingEvent+"/replay/")return send(409,{code:"EVENT_NOT_REPLAYABLE",private_detail:"not-for-browser"});
   if(req.method==="POST"&&(url.pathname===prefix+first+"/replay/"||url.pathname===prefix+"bulk-replay/")){
     let raw="";for await(const chunk of req)raw+=chunk;
     writes.push({path:url.pathname,body:JSON.parse(raw)});
@@ -63,6 +65,9 @@ try{
   role="developer";eligible=false;
   assert.equal((await post({replay_action:"bulk",event_ids:[first,second]})).status,403);
   assert.equal(writes.length,0);
+  const polling=await post({event_ids:[pollingEvent]});
+  assert.equal(polling.status,409);
+  assert.ok(!(await polling.text()).includes("not-for-browser"));
   const single=await post();
   assert.equal(single.status,201);
   assert.deepEqual(await single.json(),{project,request_id:requestID,results:[{source_id:first,id:accepted,status:201}],queued:1});

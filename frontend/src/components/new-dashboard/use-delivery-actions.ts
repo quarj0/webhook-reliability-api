@@ -48,11 +48,13 @@ export function useDeliveryActions({
   const liveReady = !!(live && durableScope && hydratedScope===durableScope && activeProjectId && !liveResources.loading &&
     liveResources.projectId === activeProjectId && liveResources.replayCapabilities?.manual_available === true);
   const pendingBulk = live ? bulkPendingState[durableScope] : undefined;
-  const bulkCount = pendingBulk?.ids.length ?? Math.min(25,events.filter(ev=>ev.status === "Failed / DLQ" && isDeliveryID(ev.id)).length);
+  const eligibleBulk = events.filter(ev=>ev.transport === "http" && ev.status === "Failed / DLQ" && isDeliveryID(ev.id));
+  const bulkCount = pendingBulk?.ids.length ?? Math.min(25,eligibleBulk.length);
   const canLiveReplay = eventId => liveReady && !replayBusy && isDeliveryID(eventId) &&
-    events.some(ev=>ev.id === eventId && ["Delivered","Failed / DLQ"].includes(ev.status));
+    events.some(ev=>ev.id === eventId && ev.transport === "http" && ["Delivered","Failed / DLQ"].includes(ev.status));
   const canLiveBulk = liveReady && !replayBusy &&
-    liveResources.replayCapabilities?.available === true && bulkCount > 0;
+    liveResources.replayCapabilities?.available === true && bulkCount > 0 &&
+    !pendingBulk?.ids.some(id=>events.some(ev=>ev.id===id && ev.transport!=="http"));
   const clearBulkResult = () => {
     if (replayWriting.current) return;
     try {sessionStorage.removeItem(bulkStorageKey);} catch {return;}
@@ -241,7 +243,7 @@ export function useDeliveryActions({
       if(!canLiveBulk || replayWriting.current) return;
       const project=activeProjectId,replayScope=scope;
       const pending=bulkRequests.current.get(durableScope) ?? {key:crypto.randomUUID(),
-        ids:events.filter(ev=>ev.status==="Failed / DLQ" && isDeliveryID(ev.id)).map(ev=>ev.id).slice(0,25).sort()};
+        ids:eligibleBulk.map(ev=>ev.id).slice(0,25).sort()};
       if(!pending.ids.length)return;
       try {storePendingReplay(sessionStorage,bulkStorageKey,pending);} catch {
         triggerToast("Replay unavailable","Cannot preserve the bulk replay request in this browser tab.");

@@ -7,6 +7,7 @@ const destination="33333333-3333-3333-3333-333333333333";
 const failed1="44444444-4444-4444-4444-444444444444",failed2="55555555-5555-5555-5555-555555555555";
 const pending="66666666-6666-6666-6666-666666666666";
 const accepted="77777777-7777-7777-7777-777777777777";
+const polling="99999999-9999-9999-9999-999999999999",unknownTransport="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const secondAccepted="88888888-8888-8888-8888-888888888888";
 const capabilities={runtime:"go",manual_available:true,available:true,included:true,max_batch:25};
 function cookie(){
@@ -39,8 +40,9 @@ test("Production replay retries exact IDs across reload, displays partial receip
   const denied=await request.post("/api/dashboard/live",{headers:{origin:"https://unrelated.example"},data:{replay_action:"single"}});
   expect(denied.status()).toBe(403);
   await context.addCookies([{name:"hookstride_web_session",value:cookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
-  const rows=[{id:failed1,status:"failed"},{id:failed2,status:"failed"},{id:pending,status:"pending"}].map(row=>({
-    ...row,event_type:"payment.succeeded",endpoint:destination,destination_name:"Replay receiver",origin:"api",attempt_count:1,created_at:"2026-12-16T12:00:00Z",
+  const rows=[{id:failed1,status:"failed",transport:"http"},{id:failed2,status:"failed",transport:"http"},{id:pending,status:"pending",transport:"http"},
+    {id:unknownTransport,status:"failed"},{id:polling,status:"pending",transport:"polling",polling:{position:"1",consumer_groups:1,polled_groups:1,acknowledged_groups:1,state:"acknowledged"}}].map(row=>({
+    ...row,event_type:"payment.succeeded",endpoint:destination,destination_name:"Replay receiver",origin:"api",attempt_count:row.transport==="polling"?0:1,delivered_at:null,created_at:"2026-12-16T12:00:00Z",
   }));
   const writes:Array<{replay_action:string;project_id:string;request_id:string;event_ids:string[]}>=[];
   let singleAttempts=0,bulkAttempts=0;
@@ -63,7 +65,7 @@ test("Production replay retries exact IDs across reload, displays partial receip
       ]}});
     }
     if(section==="replay-capabilities")return route.fulfill({json:{project,capabilities}});
-    if(section==="logs")return route.fulfill({json:{results:rows,count:3,hasNext:false}});
+    if(section==="logs")return route.fulfill({json:{results:rows,count:rows.length,hasNext:false}});
     if(section==="destinations")return route.fulfill({json:{results:[{id:destination,name:"Replay receiver",url:"https://receiver.example.invalid",is_active:true}],count:1,hasNext:false,capabilities:{}}});
     if(section==="sources")return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
     if(section==="overview")return route.fulfill({json:{usage:{allowance:{effective_plan:"team",events_remaining:37}},metrics:null}});
@@ -76,6 +78,9 @@ test("Production replay retries exact IDs across reload, displays partial receip
   const row=page.getByRole("row").filter({hasText:failed1});
   const blocked=page.getByRole("row").filter({hasText:pending});
   await expect(blocked.getByRole("button",{name:"Replay",exact:true})).toBeDisabled();
+  await expect(page.getByRole("row").filter({hasText:polling}).getByText("Polling · Acknowledged")).toBeVisible();
+  await expect(page.getByRole("row").filter({hasText:polling}).getByRole("button",{name:"Replay",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("row").filter({hasText:unknownTransport}).getByRole("button",{name:"Replay",exact:true})).toBeDisabled();
   await row.getByRole("button",{name:"Replay",exact:true}).click();
   await expect.poll(()=>writes.length).toBe(1);
   await expect(page.getByText("Replay not confirmed",{exact:true})).toBeVisible();
@@ -95,5 +100,13 @@ test("Production replay retries exact IDs across reload, displays partial receip
   await expect.poll(()=>writes.length).toBe(4);
   expect(writes[2].request_id).toBe(writes[3].request_id);
   await expect(page.getByText(/Accepted — new event/)).toHaveCount(2);
-  expect(writes.every(x=>!x.event_ids.includes(pending))).toBeTruthy();
+  expect(writes.every(x=>[pending,polling,unknownTransport].every(id=>!x.event_ids.includes(id)))).toBeTruthy();
+  await page.route("**/api/dashboard/testing**",route=>{
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({status:503,json:{detail:"Testing unavailable."}});
+  });
+  await page.goto("/dashboard?mode=testing&section=logs");
+  await expect(page.getByText("Testing is unavailable for this workspace.",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Replay",exact:true})).toHaveCount(0);
+  expect(writes).toHaveLength(4);
 });
