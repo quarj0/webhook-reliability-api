@@ -156,3 +156,40 @@ def test_testing_expiry_is_exact_and_prunes_inactive_workspaces(workspace, setti
     assert prune_testing_simulations() == 1
     assert not TestingWorkspaceSimulation.objects.filter(pk=row.pk).exists()
     assert TestingWorkspaceSimulation.objects.filter(pk=remaining.pk).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_testing_rechecks_committed_revocation_after_http_authentication(workspace, monkeypatch):
+    """The actor's identity alone is insufficient once the session is revoked."""
+    from threading import Thread
+
+    from django.db import close_old_connections
+
+    from apps.ingress import testing_workspace_api
+
+    owner, _, _ = client(workspace, AccountMembership.Role.OWNER)
+    original = testing_workspace_api._workspace
+    revoked = []
+
+    def commit_revocation(request, *args, **kwargs):
+        token_id = request.auth.pk
+
+        def revoke():
+            close_old_connections()
+            try:
+                revoked.append(ControlToken.objects.filter(pk=token_id).update(
+                    is_active=False, revoked_at=timezone.now(),
+                ))
+            finally:
+                close_old_connections()
+
+        worker = Thread(target=revoke)
+        worker.start()
+        worker.join(timeout=5)
+        assert not worker.is_alive() and revoked == [1]
+        return original(request, *args, **kwargs)
+
+    monkeypatch.setattr(testing_workspace_api, "_workspace", commit_revocation)
+    response = owner.post(project_url(workspace), {"name": "Must not create"}, format="json")
+    assert response.status_code == 401
+    assert not TestingWorkspaceProject.objects.filter(account=workspace).exists()

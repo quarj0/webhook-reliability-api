@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 
 from django.utils import timezone
@@ -87,7 +88,11 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
 
         raw_key = raw_key.strip()
         parts = raw_key.split("_", 2)
-        if len(parts) != 3 or parts[0] != "whrk" or not parts[1]:
+        if len(parts) != 3 or parts[0] not in {"whrk", "whrks"} or not parts[1]:
+            raise AuthenticationFailed("Invalid API key.")
+        if parts[0] == "whrks" and not re.fullmatch(
+            r"whrks_[a-f0-9]{16}_[A-Za-z0-9_-]{43}", raw_key,
+        ):
             raise AuthenticationFailed("Invalid API key.")
 
         try:
@@ -97,7 +102,10 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
         except APIKey.DoesNotExist as exc:
             raise AuthenticationFailed("Invalid API key.") from exc
 
-        if not api_key.is_usable() or not api_key.matches(raw_key):
+        if (
+            (parts[0] == "whrks") != (api_key.scopes is not None)
+            or not api_key.is_usable() or not api_key.matches(raw_key)
+        ):
             raise AuthenticationFailed("Invalid or inactive API key.")
 
         match = getattr(request, "resolver_match", None)
@@ -116,13 +124,6 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
         route = match.view_name if match else None
         if api_key.scopes is None:
             _require_legacy_project_operation(route, request.method)
-        elif route == "destination-delivery-contract" and request.method in {"PUT", "PATCH"}:
-            # This combined form can write field maps or receiver credentials.
-            # Do not grant either by implying it from ordinary destination writes.
-            raise PermissionDenied({
-                "detail": "Scoped credentials cannot change delivery contracts.",
-                "code": "API_KEY_SCOPE_REQUIRED",
-            })
         require_django_key_scope(api_key.scopes, route_name=route, method=request.method)
 
         now = timezone.now()

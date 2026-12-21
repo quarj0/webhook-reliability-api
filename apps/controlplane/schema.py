@@ -9,6 +9,6 @@ class ControlPlaneTokenAuthenticationScheme(OpenApiAuthenticationExtension):
         return {
             "type": "http",
             "scheme": "bearer",
-            "bearerFormat": "whrctl_<prefix>_<secret>",
+            "bearerFormat": "whrctl_<prefix>_<secret> or whrsam_<prefix>_<secret>",
             "description": "Dashboard/control-plane bearer token.",
         }

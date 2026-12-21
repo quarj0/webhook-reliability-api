@@ -1,0 +1,280 @@
+"""Actual control API regression: no tenant or login activation bypass."""
+
+import io
+from datetime import timedelta
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.controlplane.base import _issue_control_token
+from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, WorkspaceAuditEvent
+from apps.security.models import WorkspaceSAMLConfiguration
+from apps.webhooks.models import Account
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(scope="module")
+def certificate():
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Local test IdP")])
+    now = timezone.now()
+    return (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+        .public_bytes(serialization.Encoding.PEM)
+        .decode("ascii")
+    )
+
+
+@pytest.fixture
+def owner():
+    user = get_user_model().objects.create_user("owner@example.invalid")
+    account = Account.objects.create(name="Owner workspace", slug="owner")
+    AccountMembership.objects.create(account=account, user=user, role=AccountMembership.Role.OWNER)
+    UserMFA.objects.create(
+        user=user,
+        encrypted_secret="test-only-no-runtime-decrypt",
+        confirmed_at=timezone.now(),
+    )
+    client, token = client_for(user)
+    return user, account, client, token
+
+
+def client_for(user, name="Dashboard session"):
+    token, raw = _issue_control_token(user, name=name, mfa_verified=True)
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+    return client, token
+
+
+def route(account):
+    return f"/control/v2/workspaces/{account.id}/saml/"
+
+
+def grant(account, *, expired=False):
+    return WorkspaceSAMLConfiguration.objects.create(
+        account=account,
+        contract_expires_at=timezone.now() + timedelta(days=-1 if expired else 1),
+    )
+
+
+def payload(certificate):
+    return {
+        "idp_entity_id": "urn:example:company:idp",
+        "idp_sso_url": "https://idp.example.invalid/sso",
+        "idp_signing_certificate": certificate,
+    }
+
+
+def test_owner_can_stage_only_and_no_certificate_or_login_is_returned(owner, certificate):
+    user, account, client, _ = owner
+    config = grant(account)
+    get = client.get(route(account), secure=True)
+    assert get.status_code == 200
+    assert get.data["status"] == "unconfigured"
+    assert get.data["runtime_available"] is False
+
+    put = client.put(route(account), payload(certificate), format="json", secure=True)
+    assert put.status_code == 200, put.content
+    assert put["Cache-Control"] == "private, no-store"
+    assert put.data["status"] == "draft" and not put.data["runtime_available"]
+    assert "idp_signing_certificate" not in put.data
+    assert "BEGIN CERTIFICATE" not in str(put.data)
+    assert "token" not in put.data
+    config.refresh_from_db()
+    assert config.idp_signing_certificate == certificate
+    assert put.data["certificate_sha256"] == config.certificate_sha256
+    assert config.idp_sso_url == payload(certificate)["idp_sso_url"]
+    assert (
+        WorkspaceAuditEvent.objects.filter(
+            account=account,
+            actor=user,
+            action="saml.configuration.updated",
+        ).count()
+        == 1
+    )
+    assert client.get(route(account), secure=True).data == put.data
+
+
+def test_requires_explicit_unexpired_custom_contract(owner, certificate):
+    _, account, client, _ = owner
+    assert client.get(route(account), secure=True).status_code == 403
+    assert (
+        client.put(route(account), payload(certificate), format="json", secure=True).status_code
+        == 403
+    )
+    grant(account, expired=True)
+    assert client.get(route(account), secure=True).status_code == 403
+
+
+def test_does_not_allow_cross_workspace_or_admin(owner, certificate):
+    user, account, client, _ = owner
+    other = Account.objects.create(name="Other workspace", slug="other")
+    other_config = grant(other)
+    grant(account)
+    assert client.get(route(other), secure=True).status_code == 404
+    assert (
+        client.put(route(other), payload(certificate), format="json", secure=True).status_code
+        == 404
+    )
+    other_config.refresh_from_db()
+    assert not other_config.idp_signing_certificate
+    membership = AccountMembership.objects.get(account=account, user=user)
+    membership.role = AccountMembership.Role.ADMIN
+    membership.save(update_fields=["role"])
+    assert client.get(route(account), secure=True).status_code == 403
+    assert (
+        client.put(route(account), payload(certificate), format="json", secure=True).status_code
+        == 403
+    )
+
+
+def test_management_tokens_and_stale_sessions_denied(owner):
+    user, account, client, token = owner
+    grant(account)
+    management, _ = client_for(user, "Management API access")
+    assert management.get(route(account), secure=True).status_code == 403
+    ControlToken.objects.filter(pk=token.pk).update(
+        mfa_verified_at=timezone.now() - timedelta(minutes=21),
+    )
+    assert client.get(route(account), secure=True).status_code == 403
+    token.revoke()
+    assert client.get(route(account), secure=True).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("idp_entity_id", "not an absolute URI"),
+        ("idp_sso_url", "http://idp.example.invalid/sso"),
+        ("idp_sso_url", "https://u:p@idp.example.invalid/sso"),
+        ("idp_sso_url", "https://idp.example.invalid/sso#fragment"),
+        ("idp_sso_url", "https://idp.example.invalid/sso?RelayState=attacker"),
+        ("idp_signing_certificate", "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"),
+        ("runtime_available", True),
+        ("contract_expires_at", "2099-01-01T00:00:00Z"),
+        ("account_id", "attacker-selected-workspace"),
+    ],
+)
+def test_rejects_untrusted_configuration_without_mutation(owner, certificate, field, value):
+    _, account, client, _ = owner
+    config = grant(account)
+    data = payload(certificate)
+    data[field] = value
+    assert client.put(route(account), data, format="json", secure=True).status_code == 400
+    config.refresh_from_db()
+    assert not config.idp_signing_certificate
+    assert WorkspaceAuditEvent.objects.filter(account=account).count() == 0
+
+
+def test_rejects_multiple_certificates(owner, certificate):
+    _, account, client, _ = owner
+    grant(account)
+    assert (
+        client.put(
+            route(account),
+            payload(certificate + certificate),
+            format="json",
+            secure=True,
+        ).status_code
+        == 400
+    )
+
+
+def test_operator_contract_entitlement_is_expiring_and_revocable(owner):
+    _, account, client, _ = owner
+    with pytest.raises(CommandError):
+        call_command("stage_workspace_saml", account.id, contract_expires_at="bad")
+    call_command(
+        "stage_workspace_saml",
+        account.id,
+        contract_expires_at=(timezone.now() + timedelta(days=1)).isoformat(),
+        stdout=io.StringIO(),
+    )
+    assert client.get(route(account), secure=True).status_code == 200
+    call_command("stage_workspace_saml", account.id, revoke=True, stdout=io.StringIO())
+    assert client.get(route(account), secure=True).status_code == 403
+    assert WorkspaceAuditEvent.objects.filter(
+        account=account, action="saml.entitlement.revoked"
+    ).exists()
+
+
+@pytest.mark.parametrize("kind", ["expired", "future", "weak_key", "wrong_usage"])
+def test_rejects_unsafe_signing_certificate(owner, kind):
+    _, account, client, _ = owner
+    config = grant(account)
+    now = timezone.now()
+    start = now - timedelta(days=2) if kind != "future" else now + timedelta(days=1)
+    end = now - timedelta(days=1) if kind == "expired" else now + timedelta(days=2)
+    key = rsa.generate_private_key(
+        public_exponent=65537,
+        key_size=1024 if kind == "weak_key" else 2048,
+    )
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Local test IdP")])
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(start)
+        .not_valid_after(end)
+    )
+    if kind == "wrong_usage":
+        builder = builder.add_extension(
+            x509.KeyUsage(
+                digital_signature=False,
+                content_commitment=False,
+                key_encipherment=True,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=False,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+    cert = (
+        builder.sign(key, hashes.SHA256())
+        .public_bytes(
+            serialization.Encoding.PEM,
+        )
+        .decode("ascii")
+    )
+    response = client.put(route(account), payload(cert), format="json", secure=True)
+    assert response.status_code == 400
+    config.refresh_from_db()
+    assert not config.idp_signing_certificate
+
+
+def test_inactive_membership_and_workspace_are_denied(owner, certificate):
+    user, account, client, _ = owner
+    grant(account)
+    membership = AccountMembership.objects.get(account=account, user=user)
+    membership.is_active = False
+    membership.save(update_fields=["is_active"])
+    assert (
+        client.put(route(account), payload(certificate), format="json", secure=True).status_code
+        == 404
+    )
+    membership.is_active = True
+    membership.save(update_fields=["is_active"])
+    account.is_active = False
+    account.save(update_fields=["is_active"])
+    assert client.get(route(account), secure=True).status_code == 404

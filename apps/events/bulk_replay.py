@@ -10,6 +10,7 @@ from apps.billing.workspace_entitlements import effective_resource_plan, lock_wo
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
+from apps.events import go_dashboard_replay, go_history
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.webhooks.models import Event
 from apps.webhooks.tasks import deliver_event
@@ -41,6 +42,12 @@ class ProjectBulkReplayView(ControlPlaneAuthenticatedView):
         project, member = get_project_membership(request.user, project_id)
         require_role(member, AccountMembership.Role.DEVELOPER)
         included = eligible(project)
+        if go_history.uses_go_history(project):
+            capabilities = go_dashboard_replay.capability(project)
+            return Response({
+                **capabilities, "included": included, "runtime": "go",
+                "available": included and capabilities["available"],
+            }, headers={"Cache-Control": "private, no-store"})
         try:
             require_django_delivery(project.pk)
             writable = True
@@ -48,6 +55,8 @@ class ProjectBulkReplayView(ControlPlaneAuthenticatedView):
             writable = False
         return Response({
             "included": included,
+            "runtime": "django",
+            "manual_available": writable,
             "available": included and writable,
             "max_batch": MAX_BATCH,
         }, headers={"Cache-Control": "private, no-store"})
@@ -64,6 +73,21 @@ class ProjectBulkReplayView(ControlPlaneAuthenticatedView):
         lock_workspace(project.account_id)
         project, member = get_project_membership(request.user, project_id)
         require_role(member, AccountMembership.Role.DEVELOPER)
+        if go_history.uses_go_history(project):
+            project = go_dashboard_replay.locked_replay_project(request, project_id)
+            if not eligible(project):
+                raise PermissionDenied("Bulk replay requires Flex or Team.")
+            if len(ids) > go_dashboard_replay.MAX_GO_BATCH:
+                raise ValidationError("Choose at most 25 failed events.")
+            go_dashboard_replay.reserve_selection(
+                project, request.user, request_id, ids, bulk=True,
+            )
+            try:
+                result = go_dashboard_replay.bulk_replay(project, ids, request_id)
+            except go_dashboard_replay.GoReplayUnavailable as exc:
+                return Response({"detail": str(exc.detail)}, status=503,
+                                headers={"Cache-Control": "private, no-store"})
+            return Response(result, headers={"Cache-Control": "private, no-store"})
         prior = WorkspaceAuditEvent.objects.filter(
             account_id=project.account_id, actor=request.user,
             action=ACTION, subject=request_id,

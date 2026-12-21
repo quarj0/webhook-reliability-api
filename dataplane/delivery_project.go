@@ -79,6 +79,16 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		}
 	}
 
+	goReplay, err := commissionedReplayMode(startup, pool, os.Getenv("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY"), fleet)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if goReplay {
+		if err := refreshReplayWorkerReceipt(startup, pool); err != nil {
+			log.Fatal(err)
+		}
+	}
+
 	extendedRecovery:=os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
 	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
 		log.Fatal("extended recovery requires circuit breaking and adaptive destination concurrency")
@@ -90,6 +100,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		client: client, notify: deliveryNotificationsEnabled(),
 		circuit: circuitBreakerEnabled(),
 		commissioned: epoch != "",
+		commissionedReplay: goReplay,
 		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
 		extendedRecovery: extendedRecovery,
@@ -201,6 +212,9 @@ func (s postgresStore) projectWorkerReady(ctx context.Context, projects []string
 		  AND EXISTS (SELECT 1 FROM information_schema.columns
 		    WHERE table_schema = 'hookstride_data' AND table_name = 'delivery_outbox'
 		      AND column_name = 'payload_contract_snapshot')
+		  AND EXISTS (SELECT 1 FROM information_schema.columns
+		    WHERE table_schema = 'hookstride_data' AND table_name = 'events'
+		      AND column_name = 'recovery_replay_count')
 		  AND EXISTS (
 		    -- A delivery-only login does not read recovery notices. Inspect
 		    -- the schema without requiring access to another role's data.

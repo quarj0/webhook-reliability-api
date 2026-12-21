@@ -21,20 +21,26 @@ type ingressStore interface {
 }
 
 type api struct {
-	sources                 map[string]inboundSource
-	managedSources          *managedInboundSources
-	publicManagedIngress    bool
-	publicProjectAPI        bool
-	publicV2API             bool
-	inbound                 inboundAcceptor
-	writes                  ingressStore
-	reads                   ingressStore
-	metrics                 deliveryMetricsStore
-	destinationHealthReader destinationHealthStore
-	recoveryNoticeReader    recoveryNoticeStore
-	admission               *projectAdmission
-	ready                   func(context.Context) error
-	previewAuthorization    func(context.Context, [32]byte, string) error
+	sources                        map[string]inboundSource
+	managedSources                 *managedInboundSources
+	publicManagedIngress           bool
+	publicProjectAPI               bool
+	publicV2API                    bool
+	scopedKeyCapability            func(context.Context, [32]byte, string) (bool, error)
+	inbound                        inboundAcceptor
+	writes                         ingressStore
+	reads                          ingressStore
+	metrics                        deliveryMetricsStore
+	inboundVolumeReader            inboundVolumeStore
+	sourceStateReader              sourceStateStore
+	destinationHealthReader        destinationHealthStore
+	destinationObservabilityReader destinationObservabilityStore
+	throughputReader               throughputReader
+	recoveryNoticeReader           recoveryNoticeStore
+	admission                      *projectAdmission
+	ready                          func(context.Context) error
+	previewAuthorization           func(context.Context, [32]byte, string) error
+	dashboardReplayAuthorization   func(context.Context, [32]byte, dashboardReplayScope, bool) (string, error)
 }
 
 func (a api) routes() http.Handler {
@@ -69,12 +75,29 @@ func (a api) routes() http.Handler {
 		mux.HandleFunc("GET /api/v2/sources/catalog/{$}", a.sourceCatalog)
 	}
 	// Private dashboard route: never add a /go public alias.
+	if a.scopedKeyCapability != nil {
+		mux.HandleFunc("GET /api/v1/scoped-event-key-capability/{$}",
+			bounded(make(chan struct{}, 2), a.scopedEventKeyCapabilityView))
+	}
 	if a.previewAuthorization != nil {
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
 	}
+	// Distinct private routes only. Do not register with projectRoute, which
+	// creates public aliases and accepts ordinary customer API credentials.
+	if a.dashboardReplayAuthorization != nil && a.admission != nil {
+		mux.HandleFunc("GET /api/v1/dashboard/replay-capability/{$}", bounded(make(chan struct{}, 2), a.dashboardReplayCapability))
+		mux.HandleFunc("POST /api/v1/dashboard/replay/{$}", bounded(make(chan struct{}, 4), func(w http.ResponseWriter, r *http.Request) { a.dashboardReplay(w, r, false) }))
+		mux.HandleFunc("POST /api/v1/dashboard/bulk-replay/{$}", bounded(make(chan struct{}, 2), func(w http.ResponseWriter, r *http.Request) { a.dashboardReplay(w, r, true) }))
+	}
+	if a.inboundVolumeReader != nil {
+		mux.HandleFunc("GET /api/v1/inbound-source-volume/{$}", bounded(make(chan struct{}, 1), a.inboundVolume))
+	}
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
+	if a.publicV2API {
+		mux.HandleFunc("GET /api/v2/events/export/{$}", bounded(make(chan struct{}, 1), a.exportProjectHistory))
+	}
 	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
@@ -104,6 +127,13 @@ func (a api) routes() http.Handler {
 			mux.HandleFunc(method+" "+strings.Replace(path, "/api/v1/", "/api/v2/", 1), publicHandler)
 		}
 	}
+	if a.publicV2API {
+		test := bounded(make(chan struct{}, 2), a.sendScopedDestinationTest)
+		if a.admission != nil {
+			test = a.admission.wrap(admissionDestinationTestScope, test)
+		}
+		mux.HandleFunc("POST /api/v2/destinations/{id}/test/{$}", test)
+	}
 	projectRoute("POST", "/api/v1/events/{$}", admissionWriteScope, intakeTiming(bounded(singles, a.acceptSingle)))
 	projectRoute("POST", "/api/v1/events/fanout/{$}", admissionWriteScope, intakeTiming(bounded(fanouts, a.acceptFanout)))
 	projectRoute("POST", "/api/v1/events/{id}/replay/{$}", admissionReplayScope, intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
@@ -113,6 +143,9 @@ func (a api) routes() http.Handler {
 	projectRoute("GET", "/api/v1/events/{id}/{$}", "events:read", bounded(reads, a.lookup))
 	projectRoute("GET", "/api/v1/stats/{$}", "metrics:read", bounded(make(chan struct{}, 1), a.eventStats))
 	projectRoute("GET", "/api/v1/delivery-metrics/{$}", "metrics:read", bounded(make(chan struct{}, 2), a.deliveryMetrics))
+	mux.HandleFunc("GET /api/v1/delivery-throughput/{$}", bounded(make(chan struct{}, 2), a.deliveryThroughput))
+	mux.HandleFunc("GET /api/v1/destinations/observability/{$}", bounded(make(chan struct{}, 2), a.destinationObservability))
+	mux.HandleFunc("GET /api/v1/inbound-sources/{id}/state/{$}", bounded(make(chan struct{}, 2), a.sourceState))
 	mux.HandleFunc("GET /api/v1/destinations/{id}/health/{$}", bounded(make(chan struct{}, 2), a.destinationHealth))
 	mux.HandleFunc("GET /api/v1/recovery-notices/{$}", bounded(make(chan struct{}, 2), a.recoveryNoticeHistory))
 	if a.publicProjectAPI {
@@ -123,6 +156,9 @@ func (a api) routes() http.Handler {
 	}
 	if a.publicV2API {
 		mux.HandleFunc("GET /api/v2/health/{$}", func(w http.ResponseWriter, r *http.Request) {
+			if a.scopedKeyCapability != nil {
+				w.Header().Set("X-Hookstride-Scoped-Event-Keys", "whrks-v1")
+			}
 			writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "runtime": "go", "api_version": "v2"})
 		})
 	}
@@ -149,12 +185,21 @@ func bounded(slots chan struct{}, next http.HandlerFunc) http.HandlerFunc {
 }
 
 func keyDigest(r *http.Request) ([32]byte, bool) {
+	if identity, ok := boundMTLSFromContext(r.Context()); ok {
+		return identity.internal, true
+	}
 	scheme, token, present := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !present || !strings.EqualFold(scheme, "Bearer") || len(token) > 256 ||
-		!strings.HasPrefix(token, "whrk_") || strings.ContainsAny(token, " \t\r\n") {
+		(!strings.HasPrefix(token, "whrk_") && !scopedEventKeyPattern.MatchString(token)) || strings.ContainsAny(token, " \t\r\n") {
 		return [32]byte{}, false
 	}
-	return sha256.Sum256([]byte(token)), true
+	digest := sha256.Sum256([]byte(token))
+	if scopedEventKeyPattern.MatchString(token) {
+		// Old publishers know only the raw SHA256, so even a legacy NULL
+		// projection under that digest cannot authorize a scoped token.
+		digest = sha256.Sum256(append([]byte("hookstride:scoped-event-key:v1\x00"), digest[:]...))
+	}
+	return digest, true
 }
 
 func writeStoreError(w http.ResponseWriter, err error) {

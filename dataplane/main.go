@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-worker-network}"
+	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-mtls-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|staging-serve|staging-serve-public-ingress|staging-deliver-project|check-health|check-probe-health|check-worker-network}"
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
@@ -33,12 +33,17 @@ func main() {
 			log.Fatal("Go data plane health check failed")
 		}
 		return
+	case "check-probe-health":
+		if err := checkDestinationProbeHealth(); err != nil {
+			log.Fatal("Go destination probe health check failed")
+		}
+		return
 	case "check-worker-network":
 		if err := checkWorkerNetwork(); err != nil {
 			log.Fatal(err)
 		}
 		return
-	case "serve", "serve-public-ingress", "init-schema", "deliver-synthetic", "deliver-project":
+	case "serve", "serve-public-ingress", "serve-mtls-ingress", "init-schema", "deliver-synthetic", "deliver-project":
 	default:
 		log.Fatal(usage)
 	}
@@ -50,6 +55,11 @@ func main() {
 	defer stop()
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+
+	if os.Args[1] == "serve-mtls-ingress" {
+		runInboundMTLSIngress(ctx, startup, dsn)
+		return
+	}
 
 	if os.Args[1] == "deliver-synthetic" {
 		runSyntheticWorker(ctx, startup, dsn)
@@ -176,17 +186,27 @@ func main() {
 	if !idleSelection {
 		previewAuthorization = (postgresStore{ingressReader}).authorizeDeliveryPreview
 	}
+	var dashboardReplayAuthorization func(context.Context, [32]byte, dashboardReplayScope, bool) (string, error)
+	if fleet && publicV2 && admission != nil {
+		dashboardReplayAuthorization = (postgresStore{ingressReader}).resolveDashboardReplayProject
+	}
 	srv := http.Server{
 		Addr: listen,
 		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
 			publicManagedIngress: os.Args[1] == "serve-public-ingress",
 			previewAuthorization: previewAuthorization,
+			scopedKeyCapability:  (postgresStore{ingressReader}).scopedEventKeyCapability,
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
-			admission:               admission,
-			destinationHealthReader: postgresStore{metrics},
-			recoveryNoticeReader:    postgresStore{metrics},
+			admission:                      admission,
+			inboundVolumeReader:            postgresStore{metrics},
+			sourceStateReader:              postgresStore{metrics},
+			destinationHealthReader:        postgresStore{metrics},
+			destinationObservabilityReader: postgresStore{metrics},
+			throughputReader:               postgresStore{metrics},
+			recoveryNoticeReader:           postgresStore{metrics},
+			dashboardReplayAuthorization:   dashboardReplayAuthorization,
 			ready: func(ctx context.Context) error {
 				if err := writer.Ping(ctx); err != nil {
 					return err

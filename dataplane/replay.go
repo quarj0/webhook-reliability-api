@@ -38,7 +38,7 @@ func (a api) replay(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, accepted[0].submissionRecord(key))
 }
 
-func readReplaySource(ctx context.Context, tx pgx.Tx, project, source string) (delivery, error) {
+func readReplaySource(ctx context.Context, tx pgx.Tx, project, source string, failedOnly bool) (delivery, error) {
 	var item delivery
 	var status string
 	err := tx.QueryRow(ctx, `
@@ -52,7 +52,7 @@ func readReplaySource(ctx context.Context, tx pgx.Tx, project, source string) (d
 	if err != nil {
 		return delivery{}, err
 	}
-	if status != "delivered" && status != "failed" {
+	if (failedOnly && status != "failed") || (status != "delivered" && status != "failed") {
 		return delivery{}, errNotReplayable
 	}
 	return item, nil

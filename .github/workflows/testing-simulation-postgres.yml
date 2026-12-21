@@ -49,6 +49,6 @@ jobs:
           import sys
           from xml.etree import ElementTree
           report = ElementTree.parse(sys.argv[1])
-          assert len(report.findall(".//testcase")) == 9
+          assert len(report.findall(".//testcase")) == 10
           assert not report.findall(".//skipped")
           PY

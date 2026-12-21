@@ -6,12 +6,17 @@ from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import (
+    AuthenticationFailed,
+    NotFound,
+    PermissionDenied,
+    ValidationError,
+)
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, ControlToken
 from apps.ingress.models import TestingWorkspaceProject, TestingWorkspaceSimulation
 from apps.ingress.testing_simulation import MAX_READ_PAGE, MAX_RETAINED_PER_PROJECT, RETENTION
 from apps.webhooks.models import Account
@@ -64,15 +69,15 @@ class TestingWorkspaceView(ControlPlaneAuthenticatedView):
         return response
 
 
-def _workspace(actor_id, workspace_id, roles=None):
+def _workspace(request, workspace_id, roles=None):
     # Serialize workspace project budgets and revalidate actor and membership
     # under lock. No raw workspace or role value from the body is trusted.
     user = get_user_model().objects.select_for_update().filter(
-        pk=actor_id, is_active=True,
+        pk=request.user.pk, is_active=True,
     ).first()
     if user is None:
         raise NotFound()
-    workspace = Account.objects.select_for_update().filter(
+    workspace = Account.objects.select_for_update(no_key=True).filter(
         pk=workspace_id, is_active=True,
     ).first()
     if workspace is None:
@@ -84,6 +89,15 @@ def _workspace(actor_id, workspace_id, roles=None):
         raise NotFound()
     if roles is not None and member.role not in roles:
         raise PermissionDenied()
+    token = ControlToken.objects.select_for_update().filter(
+        pk=request.auth.pk, user_id=user.pk,
+    ).first()
+    if token is None or not token.is_usable():
+        raise AuthenticationFailed("Session expired or revoked.")
+    if token.login_method == ControlToken.LoginMethod.SAML:
+        # This separately staged project namespace is not covered by the
+        # Production SAML project allowlist. No identity-only fallback.
+        raise PermissionDenied("Testing is not commissioned for scoped SAML sessions.")
     return workspace, member.role
 
 
@@ -121,7 +135,7 @@ class TestingProjectListView(TestingWorkspaceView):
     @extend_schema(responses={200: dict})
     @transaction.atomic
     def get(self, request, workspace_id):
-        workspace, role = _workspace(request.user.pk, workspace_id)
+        workspace, role = _workspace(request, workspace_id)
         projects = TestingWorkspaceProject.objects.filter(account=workspace).order_by("created_at")
         return Response({
             "projects": [_project_json(project, role) for project in projects[:PROJECT_LIMIT]],
@@ -131,7 +145,7 @@ class TestingProjectListView(TestingWorkspaceView):
     @extend_schema(request=ProjectInput, responses={201: dict, 409: dict})
     @transaction.atomic
     def post(self, request, workspace_id):
-        workspace, role = _workspace(request.user.pk, workspace_id, MANAGERS)
+        workspace, role = _workspace(request, workspace_id, MANAGERS)
         serializer = ProjectInput(data=request.data)
         serializer.is_valid(raise_exception=True)
         name = serializer.validated_data["name"]
@@ -146,13 +160,13 @@ class TestingProjectDetailView(TestingWorkspaceView):
     @extend_schema(responses={200: dict})
     @transaction.atomic
     def get(self, request, workspace_id, project_id):
-        workspace, role = _workspace(request.user.pk, workspace_id)
+        workspace, role = _workspace(request, workspace_id)
         return Response(_project_json(_project(workspace, project_id), role))
 
     @extend_schema(request=ProjectInput, responses={200: dict, 409: dict})
     @transaction.atomic
     def patch(self, request, workspace_id, project_id):
-        workspace, role = _workspace(request.user.pk, workspace_id, MANAGERS)
+        workspace, role = _workspace(request, workspace_id, MANAGERS)
         project = _project(workspace, project_id)
         serializer = ProjectInput(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -169,7 +183,7 @@ class TestingProjectDetailView(TestingWorkspaceView):
     @extend_schema(request=ProjectInput, responses={204: None, 409: dict})
     @transaction.atomic
     def delete(self, request, workspace_id, project_id):
-        workspace, _ = _workspace(request.user.pk, workspace_id, MANAGERS)
+        workspace, _ = _workspace(request, workspace_id, MANAGERS)
         project = _project(workspace, project_id)
         serializer = ProjectInput(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -183,7 +197,7 @@ class TestingSimulationListView(TestingWorkspaceView):
     @extend_schema(parameters=[CursorInput], responses={200: dict})
     @transaction.atomic
     def get(self, request, workspace_id, project_id):
-        workspace, _ = _workspace(request.user.pk, workspace_id)
+        workspace, _ = _workspace(request, workspace_id)
         project = _project(workspace, project_id)
         serializer = CursorInput(data=request.query_params)
         serializer.is_valid(raise_exception=True)
@@ -204,7 +218,7 @@ class TestingSimulationListView(TestingWorkspaceView):
     @extend_schema(request=SimulationInput, responses={200: dict, 201: dict, 429: dict})
     @transaction.atomic
     def post(self, request, workspace_id, project_id):
-        workspace, _ = _workspace(request.user.pk, workspace_id, SIMULATORS)
+        workspace, _ = _workspace(request, workspace_id, SIMULATORS)
         project = _project(workspace, project_id)
         serializer = SimulationInput(data=request.data)
         serializer.is_valid(raise_exception=True)

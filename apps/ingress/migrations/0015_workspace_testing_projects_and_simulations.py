@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("ingress", "0013_testing_simulation_receipt")]
+    dependencies = [("ingress", "0014_testing_simulation_receipt")]
 
     operations = [
         migrations.CreateModel(

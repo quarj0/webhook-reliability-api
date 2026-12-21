@@ -13,10 +13,11 @@ def generate_signing_secret() -> str:
     return secrets.token_urlsafe(48)
 
 
-def generate_api_key_material() -> tuple[str, str, str]:
+def generate_api_key_material(*, scoped=False) -> tuple[str, str, str]:
     prefix = secrets.token_hex(8)
     secret = secrets.token_urlsafe(32)
-    raw_key = f"whrk_{prefix}_{secret}"
+    family = "whrks" if scoped else "whrk"
+    raw_key = f"{family}_{prefix}_{secret}"
     digest = hashlib.sha256(raw_key.encode()).hexdigest()
     return raw_key, prefix, digest
 
@@ -89,7 +90,7 @@ class APIKey(models.Model):
     key_hash = models.CharField(max_length=64, unique=True, editable=False)
     last_four = models.CharField(max_length=4, editable=False)
     # NULL means the existing legacy credential, not an unrestricted new grant.
-    # Explicit grants stay fenced until every Go authorization path is upgraded.
+    # Explicit event grants are immutable; all other grants remain fenced.
     scopes = models.JSONField(null=True, editable=False)
     is_active = models.BooleanField(default=True)
     expires_at = models.DateTimeField(null=True, blank=True)
@@ -101,8 +102,13 @@ class APIKey(models.Model):
         ordering = ["-created_at"]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(scopes__isnull=True),
-                name="wh_api_key_legacy_scope_only",
+                condition=(
+                    models.Q(scopes__isnull=True)
+                    | models.Q(scopes=["events:read"])
+                    | models.Q(scopes=["events:write"])
+                    | models.Q(scopes=["events:read", "events:write"])
+                ),
+                name="wh_api_key_event_scopes_only",
             ),
         ]
 
@@ -115,12 +121,19 @@ class APIKey(models.Model):
 
         from apps.billing.resource_limits import lock_api_key_capacity, require_api_key_slot
 
-        if scopes is not None:
-            raise PermissionDenied({
-                "detail": "Scoped API key issuance requires cross-stack authorization.",
-                "code": "SCOPED_API_KEYS_UNAVAILABLE",
-            })
         lock_api_key_capacity(project)
+        if scopes is not None:
+            from apps.api_keys.capabilities import require_scoped_event_keys
+
+            # Re-read the exact project while holding account capacity lock;
+            # capability must match its commissioned environment, not a peer.
+            current = Project.objects.select_related("account").get(pk=project.pk)
+            scopes = require_scoped_event_keys(current, scopes)
+            if expires_at is None or expires_at <= timezone.now():
+                raise PermissionDenied({
+                    "detail": "Scoped event credentials require a future expiration.",
+                    "code": "SCOPED_API_KEY_EXPIRY_REQUIRED",
+                })
         if replacing is None:
             require_api_key_slot(project)
         else:
@@ -133,13 +146,13 @@ class APIKey(models.Model):
                     "detail": "Cannot replace an expired, revoked or foreign API key.",
                     "code": "API_KEY_REPLACEMENT_INVALID",
                 })
-            if old.scopes is not None:
+            if old.scopes != scopes:
                 raise PermissionDenied({
-                    "detail": "Cannot replace a scoped credential with an unrestricted key.",
+                    "detail": "Rotation cannot change the API key's exact grants.",
                     "code": "API_KEY_SCOPE_REPLACEMENT_INVALID",
                 })
             old.revoke()
-        raw_key, prefix, digest = generate_api_key_material()
+        raw_key, prefix, digest = generate_api_key_material(scoped=scopes is not None)
         api_key = cls.objects.create(
             project=project,
             name=name,
@@ -147,6 +160,7 @@ class APIKey(models.Model):
             key_hash=digest,
             last_four=raw_key[-4:],
             expires_at=expires_at,
+            scopes=scopes,
         )
         return api_key, raw_key
 
@@ -159,11 +173,17 @@ class APIKey(models.Model):
             return False
         if self.expires_at is not None and self.expires_at <= timezone.now():
             return False
+        if self.scopes is not None and (
+            self.project.environment != Project.Environment.PRODUCTION
+            or not self.project.django_admission_epoch
+        ):
+            return False
         return self.project.is_active and self.project.account.is_active
 
     @property
     def masked_key(self) -> str:
-        return f"whrk_{self.prefix}_...{self.last_four}"
+        family = "whrks" if self.scopes is not None else "whrk"
+        return f"{family}_{self.prefix}_...{self.last_four}"
 
     def revoke(self) -> None:
         self.is_active = False
@@ -195,6 +215,10 @@ class Endpoint(models.Model):
         HTTP = "http", "HTTP"
         POLLING = "polling", "Polling"
 
+    class AutoReplayTrigger(models.TextChoices):
+        SUCCESSFUL_DELIVERY = "successful_delivery", "Successful delivery"
+        SCHEDULED_SWEEPS = "scheduled_sweeps", "Scheduled sweeps"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="endpoints")
     name = models.CharField(max_length=120)
@@ -221,6 +245,16 @@ class Endpoint(models.Model):
 
     auto_replay_epoch = models.UUIDField(null=True, default=uuid.uuid4, editable=False)
     auto_replay_preference = models.BooleanField(null=True, default=None, editable=False)
+    # Preserve the existing single-replay semantics for old rows and mixed
+    # application versions. Runtime policy projection is a separate rollout.
+    auto_replay_trigger = models.CharField(
+        max_length=24, choices=AutoReplayTrigger.choices,
+        default=AutoReplayTrigger.SUCCESSFUL_DELIVERY,
+        db_default=AutoReplayTrigger.SUCCESSFUL_DELIVERY, editable=False,
+    )
+    auto_replay_max_replays = models.PositiveSmallIntegerField(
+        default=1, db_default=1, editable=False,
+    )
 
     @property
     def auto_replay_enabled(self) -> bool:
@@ -316,6 +350,16 @@ class Endpoint(models.Model):
             models.CheckConstraint(
                 condition=models.Q(transport="http"),
                 name="wh_endpoint_http_transport_only",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(auto_replay_trigger__in=[
+                    "successful_delivery", "scheduled_sweeps",
+                ]),
+                name="wh_endpoint_auto_replay_trigger_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(auto_replay_max_replays__gte=1, auto_replay_max_replays__lte=10),
+                name="wh_endpoint_auto_replay_cap_valid",
             ),
         ]
 

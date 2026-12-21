@@ -20,6 +20,8 @@ from apps.billing.go_escrow import (
     renew_workspace_allowance,
 )
 from apps.billing.models import WorkspaceGoAllocation
+from apps.billing.plan_policy import FEATURE_PLANS
+from apps.controlplane.go_dashboard_replay_key import publish_dashboard_replay_key
 from apps.controlplane.go_delivery_sync import sync_destination_delivery
 from apps.controlplane.go_history_key import (
     fleet_history_token,
@@ -32,6 +34,7 @@ from apps.controlplane.go_paid_pending_publisher import (
     prepare_paid_workspace,
 )
 from apps.controlplane.go_project_sync import (
+    mark_scoped_event_key_projection,
     read_locked_configuration,
     sync_api_keys,
     sync_destinations,
@@ -325,10 +328,17 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                     sync_history_key(cursor, project_id, history_key_digest(token, project_id))
                 else:
                     sync_history_key(cursor, project_id, None)
+                publish_dashboard_replay_key(
+                    cursor, project_id, workspace_id, epoch,
+                    bulk_allowed=allocation.source in FEATURE_PLANS["bulk_replay"],
+                )
                 sync_api_keys(cursor, project_id, config.keys, key_scopes=config.key_scopes)
                 sync_destinations(cursor, project_id, config.destinations)
                 sync_destination_delivery(
                     cursor, project_id, config.delivery, config.delivery_replay_policies,
                 )
-                if not sync_inbound_sources(cursor, project_id, config.inbound):
+                if not sync_inbound_sources(
+                    cursor, project_id, config.inbound, revisions=config.inbound_revisions,
+                ):
                     raise GoEscrowConflict("An inbound source belongs to another project.")
+                mark_scoped_event_key_projection(cursor, project_id)
