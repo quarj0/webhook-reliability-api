@@ -91,6 +91,14 @@ class SupportTicket(models.Model):
     satisfaction = models.PositiveSmallIntegerField(null=True, blank=True)
     resolution_at = models.DateTimeField(null=True, blank=True)
     recovery_state = models.CharField(max_length=20, blank=True, default="")
+    # Triage-only metadata. Neither a hold nor an operator note proves identity.
+    recovery_evidence_requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    recovery_hold_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    recovery_hold_until = models.DateTimeField(null=True)
     notification_sent_at = models.DateTimeField(null=True, blank=True)
     confirmation_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
