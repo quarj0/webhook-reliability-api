@@ -3,6 +3,14 @@ import type { ReactNode } from "react";
 import { CookieNotice } from "@/components/cookie-notice";
 import { StatusAnnouncement } from "@/components/status-announcement";
 
+const publicNavigation = [
+  ["/how-it-works", "How it works"],
+  ["/integrations", "Integrations"],
+  ["/#pricing", "Pricing"],
+  ["/docs", "Docs"],
+  ["/compare", "Compare"],
+] as const;
+
 export function PublicShell({ children }: { children: ReactNode }) {
   return (
     <div className="public-site public-shell min-h-screen bg-[#09090b] text-zinc-100 flex flex-col">
@@ -16,7 +24,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
       <StatusAnnouncement />
 
       <header className="sticky top-0 z-40 h-16 border-b border-zinc-800/80 bg-[#09090b]/90 backdrop-blur-md">
-        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 px-6">
+        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           <Link
             href="/"
             className="inline-flex shrink-0 items-center gap-2.5 text-sm font-semibold tracking-tight text-zinc-50"
@@ -37,24 +45,14 @@ export function PublicShell({ children }: { children: ReactNode }) {
             className="hidden items-center gap-6 text-sm text-zinc-400 md:flex"
             aria-label="Main navigation"
           >
-            <Link href="/how-it-works" className="hover:text-zinc-100 transition-colors">
-              How it works
-            </Link>
-            <Link href="/integrations" className="hover:text-zinc-100 transition-colors">
-              Integrations
-            </Link>
-            <Link href="/#pricing" className="hover:text-zinc-100 transition-colors">
-              Pricing
-            </Link>
-            <Link href="/docs" className="hover:text-zinc-100 transition-colors">
-              Docs
-            </Link>
-            <Link href="/compare" className="hover:text-zinc-100 transition-colors">
-              Compare
-            </Link>
+            {publicNavigation.map(([href, label]) => (
+              <Link key={href} href={href} className="hover:text-zinc-100 transition-colors">
+                {label}
+              </Link>
+            ))}
           </nav>
 
-          <div className="flex shrink-0 items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <Link
               href="/login"
               className="hidden text-sm text-zinc-300 transition-colors hover:text-zinc-50 sm:inline-flex"
@@ -67,6 +65,17 @@ export function PublicShell({ children }: { children: ReactNode }) {
             >
               Get started <span aria-hidden="true">→</span>
             </Link>
+            <details className="public-mobile-nav md:hidden">
+              <summary aria-label="Open site navigation">
+                <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <path d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+              </summary>
+              <nav aria-label="Mobile navigation">
+                {publicNavigation.map(([href, label]) => <Link key={href} href={href}>{label}</Link>)}
+                <Link href="/login">Sign in</Link>
+              </nav>
+            </details>
           </div>
         </div>
       </header>

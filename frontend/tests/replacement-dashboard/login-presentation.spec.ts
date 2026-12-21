@@ -40,16 +40,17 @@ test("the redesigned signup sends only workspace and email, then verifies the su
 });
 
 for (const [width, height, theme] of [[1361, 647, "light"], [1361, 647, "dark"], [375, 812, "light"]] as const) {
-  test(`signup matches the dark preview at ${width}×${height} with ${theme} preference`, async ({ page }) => {
-    await page.addInitScript(value => localStorage.setItem("webhook-docs-theme", value), theme);
+  test(`signup follows the OS at ${width}×${height} in ${theme} mode`, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem("webhook-docs-theme", value), theme === "dark" ? "light" : "dark");
+    await page.emulateMedia({ colorScheme: theme });
     await page.setViewportSize({ width, height });
     await page.goto("/login?signup=1");
     const shell = page.locator('[data-auth-view="signup"]');
     const grid = shell.locator(".hs-auth-grid");
     const panel = shell.locator(".hs-auth-panel");
-    await expect(shell).toHaveCSS("background-color", "rgb(9, 9, 11)");
+    await expect(shell).toHaveCSS("background-color", theme === "dark" ? "rgb(9, 9, 11)" : "rgb(247, 246, 244)");
     await expect(shell).toHaveCSS("background-image", /radial-gradient/);
-    await expect(panel).toHaveCSS("background-color", "rgb(17, 17, 20)");
+    await expect(panel).toHaveCSS("background-color", theme === "dark" ? "rgb(17, 17, 20)" : "rgb(255, 255, 255)");
     for (const label of ["Email address", "Organization name"]) {
       const field = page.getByLabel(label);
       await expect(field).toHaveCSS("background-color", "rgb(255, 255, 255)");

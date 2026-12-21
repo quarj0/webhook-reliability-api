@@ -4,22 +4,15 @@ import { CheckCircle2, ShieldCheck } from "lucide-react";
 import { PublicShell } from "@/components/public-shell";
 import { fetchPublicSourceCatalog } from "@/lib/backend";
 import { parsePublicSourceCatalog } from "@/lib/public-source-catalog";
+import { fixedIntegrationDetails, fixedIntegrationSlugs } from "@/lib/public-integration-details";
 import { publicMetadata } from "@/lib/public-metadata";
 
-const fallback = {
-  stripe: ["Stripe", "Payments", "Stripe-Signature", "Timestamped HMAC-SHA256", ["payment_intent.succeeded", "invoice.paid"]],
-  paystack: ["Paystack", "Payments", "Provider signing header", "Endpoint signing secret; legacy HMAC-SHA512", ["charge.success"]],
-  github: ["GitHub", "Developer Tools", "X-Hub-Signature-256", "HMAC-SHA256", ["push", "pull_request"]],
-  shopify: ["Shopify", "Commerce", "X-Shopify-Hmac-Sha256", "Base64 HMAC-SHA256", ["orders/paid"]],
-  resend: ["Resend", "Messaging & Email", "Svix-Signature", "Standard Webhooks", ["email.delivered", "email.bounced"]],
-  custom: ["Custom HMAC", "Platform & custom", "X-Webhook-Signature", "Timestamped HMAC-SHA256", []],
-} as const;
-export function generateStaticParams() { return [...Object.keys(fallback), "custom-hmac"].map(slug => ({ slug })); }
+export function generateStaticParams() { return [...fixedIntegrationSlugs, "custom-hmac"].map(slug => ({ slug })); }
 
 async function resolveProvider(slug: string) {
   if (slug === "custom-hmac") slug = "custom";
   if (!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(slug)) return null;
-  const fixed = Object.hasOwn(fallback, slug) ? fallback[slug as keyof typeof fallback] : null;
+  const fixed = Object.hasOwn(fixedIntegrationDetails, slug) ? fixedIntegrationDetails[slug as keyof typeof fixedIntegrationDetails] : null;
   if (fixed) return {
     name: fixed[0], category: fixed[1], header: fixed[2], algorithm: fixed[3],
     replayWindow: "See project settings",
@@ -47,7 +40,7 @@ export async function generateMetadata({ params }: Props) {
   const { slug } = await params;
   const provider = await resolveProvider(slug);
   if (!provider) notFound();
-  return publicMetadata(provider.name + " Webhook Integration", provider.summary, "/integrations/" + slug);
+  return publicMetadata(provider.name + " Webhook Integration", provider.summary, "/integrations/" + (slug === "custom-hmac" ? "custom" : slug));
 }
 export default async function IntegrationDetailPage({ params }: Props) {
   const provider = await resolveProvider((await params).slug);

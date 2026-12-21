@@ -6,7 +6,6 @@ import { FormEvent, Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { emailCompanyDomain } from "@/lib/saml-domain";
-import { ThemeToggle } from "@/components/theme-toggle";
 
 export default function SAMLLoginPage() {
   return <Suspense fallback={null}><SAMLLoginForm /></Suspense>;
@@ -33,7 +32,6 @@ function SAMLLoginForm() {
           <img src="/mark.svg" alt="" width={30} height={30} className="h-[30px] w-[30px] rounded-lg" />
           <span>Hookstride<span className="text-[#ff8b65]">.</span></span>
         </Link>
-        <ThemeToggle className="hs-auth-theme-toggle" />
       </header>
       <main className="hs-auth-grid">
         <section className="hs-auth-intro">
