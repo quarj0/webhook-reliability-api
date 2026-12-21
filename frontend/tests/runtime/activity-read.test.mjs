@@ -66,3 +66,25 @@ test("definitive replay rejection retains quota feedback but transport failures 
   assert.match(form, /replayRejection\(response.status, data\)/);
   assert.match(form, /toast.error\(rejection\);\s*return;/);
 });
+
+
+test("mixed funded and held/expired receipts remain available without permitting unknown or contradictory state", () => {
+  const hold = { ...row(2), status: "held_for_credits", attempt_count: 0, credit_hold_expires_at: "2026-12-22T00:00:00Z" };
+  const expired = { ...hold, id: row(3).id, status: "expired_for_credits" };
+  const rows = [row(1), hold, expired];
+  assert.equal(parseEventPage(page(rows)).results.length, 3);
+  for (const event of [hold, expired]) {
+    assert.equal(parseEventDetail({ ...event, attempts: [] }, event.id).credit_hold_expires_at, hold.credit_hold_expires_at);
+    assert.equal(parseEventDetail({ ...event, attempts: [{ attempt_number: 1, created_at: hold.created_at }] }, event.id), null);
+    for (const bad of [
+      {...event, credit_hold_expires_at: undefined},
+      {...event, credit_hold_expires_at: "invalid"},
+      {...event, attempt_count: 1},
+      {...event, delivered_at: event.created_at},
+    ]) assert.equal(parseEventPage(page([row(1), bad])), null);
+  }
+  const {guidanceForDelivery} = load("../../src/lib/delivery-diagnostics.ts");
+  assert.equal(guidanceForDelivery(hold.status, null, false).title, "Held for credits");
+  assert.match(guidanceForDelivery(expired.status, null, false).detail, /without delivery or charge/);
+  assert.equal(parseEventPage(page([{...hold, status:"arbitrary_future_status"}])), null);
+});
