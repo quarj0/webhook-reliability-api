@@ -194,11 +194,13 @@ func main() {
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
-			admission:               admission,
-			inboundVolumeReader:     postgresStore{metrics},
-			sourceStateReader:       postgresStore{metrics},
-			destinationHealthReader: postgresStore{metrics},
-			recoveryNoticeReader:    postgresStore{metrics},
+			admission:                      admission,
+			inboundVolumeReader:            postgresStore{metrics},
+			sourceStateReader:              postgresStore{metrics},
+			destinationHealthReader:        postgresStore{metrics},
+			destinationObservabilityReader: postgresStore{metrics},
+			throughputReader:               postgresStore{metrics},
+			recoveryNoticeReader:           postgresStore{metrics},
 			ready: func(ctx context.Context) error {
 				if err := writer.Ping(ctx); err != nil {
 					return err
