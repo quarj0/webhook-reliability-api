@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 CODE_LIFETIME = timedelta(minutes=15)
 SESSION_FRESHNESS = timedelta(minutes=20)
 MAX_ATTEMPTS = 5
+DIGEST_VERSION = "g:"
 
 
 class EmailDeliveryUnavailable(APIException):
@@ -97,10 +98,10 @@ def _target_taken(user, target):
 
 def _code_digest(user, pending, code):
     # Bind the proof to its exact generation, session, identity and destination.
-    return digest(
+    return DIGEST_VERSION + digest(
         f"email-change:v1:{pending.pk}:{user.pk}:{pending.session_id}:"
         f"{email_address(user.email)}:{user.get_session_auth_hash()}:{pending.new_email}:{code}"
-    )
+    )[:62]
 
 
 def _generation(pending):
@@ -129,9 +130,18 @@ def _notify_previous_email(old_email):
         logger.warning("Email change security notification failed (%s)", type(exc).__name__)
 
 
-class AccountEmailChangeStartView(ControlPlaneAuthenticatedView):
+class AccountEmailChangeView(ControlPlaneAuthenticatedView):
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "account_email_change"
+
+    def get_throttles(self):
+        # Read/cancel/capability discovery must not exhaust the code-attempt budget.
+        if self.request.method in ("GET", "HEAD", "OPTIONS", "DELETE"):
+            self.throttle_scope = "account_email_change_read"
+        return super().get_throttles()
+
+
+class AccountEmailChangeStartView(AccountEmailChangeView):
 
     @extend_schema(responses={200: OpenApiTypes.OBJECT})
     @transaction.atomic
@@ -139,6 +149,7 @@ class AccountEmailChangeStartView(ControlPlaneAuthenticatedView):
         user, session, now = _locked_identity(request, fresh=False)
         pending = AccountEmailChange.objects.filter(
             user=user, session=session, expires_at__gt=now, attempts__lt=MAX_ATTEMPTS,
+            code_digest__startswith=DIGEST_VERSION,
         ).first()
         return _response({"pending": _summary(pending) if pending else None})
 
@@ -203,9 +214,7 @@ class AccountEmailChangeStartView(ControlPlaneAuthenticatedView):
         return _response(_summary(pending), code=status.HTTP_202_ACCEPTED)
 
 
-class AccountEmailChangeConfirmView(ControlPlaneAuthenticatedView):
-    throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "account_email_change"
+class AccountEmailChangeConfirmView(AccountEmailChangeView):
 
     @extend_schema(
         request=ConfirmEmailChangeSerializer, responses={200: OpenApiTypes.OBJECT}
@@ -226,7 +235,8 @@ class AccountEmailChangeConfirmView(ControlPlaneAuthenticatedView):
                     {"code": ["No pending email change found for this session."]},
                     code=status.HTTP_400_BAD_REQUEST,
                 )
-            if pending.expires_at <= now or pending.attempts >= MAX_ATTEMPTS:
+            if (pending.expires_at <= now or pending.attempts >= MAX_ATTEMPTS
+                    or not pending.code_digest.startswith(DIGEST_VERSION)):
                 pending.delete()
                 return _response(
                     {"code": ["Verification code expired. Request a new code."]},

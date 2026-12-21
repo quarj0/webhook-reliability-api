@@ -346,6 +346,7 @@ REST_FRAMEWORK = {
         "mfa_rotation": "5/hour",
         "account_erasure": "20/hour",
         "account_email_change": "10/hour",
+        "account_email_change_read": "120/min",
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }

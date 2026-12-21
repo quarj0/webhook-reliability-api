@@ -126,18 +126,20 @@ def test_rejects_stale_session():
     assert res.status_code == 403
 
 
-def test_wrong_code_locks_out_after_five_attempts():
+def test_wrong_code_locks_out_after_five_attempts(monkeypatch, django_capture_on_commit_callbacks):
     user = User.objects.create_user(
         username="lock@example.com", email="lock@example.com"
     )
-    client, session = _authed_client(user)
-    pending = AccountEmailChange.objects.create(
-        user=user,
-        session=session,
-        new_email="next@example.com",
-        code_digest=digest("123456"),
-        expires_at=timezone.now() + timedelta(minutes=10),
-    )
+    client, _ = _authed_client(user)
+    monkeypatch.setattr("apps.security.email_change_api._mail", lambda *args: None)
+    monkeypatch.setattr("apps.security.email_change_api.secrets.randbelow", lambda _: 123456)
+    with django_capture_on_commit_callbacks(execute=True):
+        result = client.post(
+            "/control/v2/account/email-change/", {"email": "next@example.com"},
+            format="json", secure=True,
+        )
+    assert result.status_code == 202
+    pending = AccountEmailChange.objects.get(user=user)
 
     for _ in range(5):
         res = client.post(
@@ -456,3 +458,71 @@ def test_concurrent_cancellation_and_confirmation_are_linearized(monkeypatch):
     user.refresh_from_db()
     assert user.email == (target if confirm == 200 else old)
     assert not AccountEmailChange.objects.filter(user=user).exists()
+
+def test_legacy_pending_is_not_advertised_or_confirmable():
+    user = User.objects.create_user(username="original@example.test", email="original@example.test")
+    client, session = _authed_client(user)
+    pending = AccountEmailChange.objects.create(
+        user=user, session=session, new_email="changed@example.test",
+        code_digest=digest("123456"), expires_at=timezone.now() + timedelta(minutes=10),
+    )
+    url = "/control/v2/account/email-change/"
+    assert client.get(url, secure=True).data == {"pending": None}
+    assert client.post(
+        url + "confirm/", {"code": "123456", "challenge": _generation(pending)},
+        format="json", secure=True,
+    ).status_code == 400
+    assert not AccountEmailChange.objects.filter(user=user).exists()
+    user.refresh_from_db()
+    assert user.email == "original@example.test"
+
+
+def test_read_discovery_and_cancellation_do_not_exhaust_code_budget(
+    monkeypatch, django_capture_on_commit_callbacks,
+):
+    monkeypatch.setattr("apps.security.email_change_api._mail", lambda *args: None)
+    monkeypatch.setattr("apps.security.email_change_api.secrets.randbelow", lambda _: 123456)
+    user = User.objects.create_user(username="reader@example.test", email="reader@example.test")
+    client, _ = _authed_client(user)
+    url = "/control/v2/account/email-change/"
+    for _ in range(12):
+        assert client.get(url, secure=True).status_code == 200
+        assert client.options(url, secure=True).status_code == 200
+    with django_capture_on_commit_callbacks(execute=True):
+        start = client.post(url, {"email": "changed@example.test"}, format="json", secure=True)
+    assert start.status_code == 202
+    assert client.delete(
+        url, {"challenge": start.data["challenge"]}, format="json", secure=True,
+    ).status_code == 204
+    assert not AccountEmailChange.objects.filter(user=user).exists()
+
+
+def test_new_saml_binding_blocks_pending_email_change(
+    monkeypatch, django_capture_on_commit_callbacks,
+):
+    from apps.security.models import WorkspaceSAMLBinding, WorkspaceSAMLConfiguration
+
+    monkeypatch.setattr("apps.security.email_change_api._mail", lambda *args: None)
+    monkeypatch.setattr("apps.security.email_change_api.secrets.randbelow", lambda _: 123456)
+    user = User.objects.create_user(username="member@example.test", email="member@example.test")
+    client, _ = _authed_client(user)
+    url = "/control/v2/account/email-change/"
+    with django_capture_on_commit_callbacks(execute=True):
+        start = client.post(url, {"email": "changed@example.test"}, format="json", secure=True)
+    assert start.status_code == 202
+    account = Account.objects.create(name="Enterprise fixture", slug="enterprise-fixture")
+    member = AccountMembership.objects.create(
+        user=user, account=account, role=AccountMembership.Role.DEVELOPER,
+    )
+    config = WorkspaceSAMLConfiguration.objects.create(account=account)
+    WorkspaceSAMLBinding.objects.create(
+        membership=member, configuration=config, configuration_revision=config.revision,
+        trust_updated_at=config.updated_at, membership_updated_at=member.updated_at,
+        subject_digest="a" * 64,
+    )
+    assert client.post(
+        url + "confirm/", {"code": "123456", "challenge": start.data["challenge"]},
+        format="json", secure=True,
+    ).status_code == 403
+    user.refresh_from_db()
+    assert user.email == "member@example.test"

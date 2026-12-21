@@ -66,5 +66,5 @@ jobs:
               "test_stale_generation_cannot_confirm_or_cancel_replacement",
           }
           assert expected <= {case.attrib["name"] for case in cases}
-          assert len(cases) == 13 and all(len(case) == 0 for case in cases)
+          assert len(cases) == 16 and all(len(case) == 0 for case in cases)
           PY
