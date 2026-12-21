@@ -22,6 +22,8 @@ from rest_framework.exceptions import (
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 
+from apps.billing.plan_policy import plan_resource_limits
+from apps.billing.workspace_entitlements import effective_resource_plan
 from apps.ingress.delivery_contracts import validate_field_map
 from apps.ingress.models import (
     IncomingSource,
@@ -49,6 +51,12 @@ PROVIDERS = sorted(
 )
 SCOPE_OPTIONS = ("events:write", "events:read")
 LIMITS = {"sources": 25, "destinations": 25, "routes": 100, "keys": 25}
+CAPACITY = {
+    "sources": ("active_sources", "ACTIVE_SOURCE_LIMIT"),
+    "destinations": ("active_destinations", "ACTIVE_DESTINATION_LIMIT"),
+    "routes": ("active_routes", "ACTIVE_ROUTE_LIMIT"),
+    "keys": ("active_api_keys", "ACTIVE_API_KEY_LIMIT"),
+}
 MODELS = {
     "sources": TestingWorkspaceSource,
     "destinations": TestingWorkspaceDestination,
@@ -276,6 +284,17 @@ def _authorize(request, workspace_id, project_id, kind=None, *, write=False):
     return _project(workspace, project_id), role
 
 
+def _active_slot(project, kind):
+    limits = plan_resource_limits(*CAPACITY[kind])
+    limit = limits[effective_resource_plan(project.account_id)]
+    rows = MODELS[kind].objects.filter(project=project)
+    if kind == "keys":
+        rows = rows.filter(revoked_at__isnull=True, expires_at__gt=timezone.now())
+    else:
+        rows = rows.filter(is_active=True)
+    return limit is None or rows.count() < limit
+
+
 class TestingResourceInventoryView(TestingResourceView):
     @extend_schema(responses={200: dict})
     @transaction.atomic
@@ -304,7 +323,9 @@ class TestingResourceCreateView(TestingResourceView):
         project, _ = _authorize(request, workspace_id, project_id, kind, write=True)
         fields = _input(kind, request)
         rows = MODELS[kind].objects.filter(project=project)
-        if rows.count() >= LIMITS[kind]:
+        if rows.count() >= LIMITS[kind] or (
+            (kind == "keys" or fields["is_active"]) and not _active_slot(project, kind)
+        ):
             return Response({"detail": "Testing resource limit reached."}, status=409)
         if kind in ("sources", "destinations") and rows.filter(name=fields["name"]).exists():
             return Response({"detail": "Testing resource name already exists."}, status=409)
@@ -333,6 +354,8 @@ class TestingResourceDetailView(TestingResourceView):
         if kind == "keys":
             raise PermissionDenied("Testing keys must be rotated or revoked.")
         fields = _input(kind, request)
+        if fields["is_active"] and not row.is_active and not _active_slot(project, kind):
+            return Response({"detail": "Testing active resource limit reached."}, status=409)
         if (
             kind in ("sources", "destinations")
             and MODELS[kind]

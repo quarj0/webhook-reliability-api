@@ -15,13 +15,13 @@ from rest_framework.exceptions import (
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 
+from apps.billing.workspace_entitlements import workspace_project_allowance
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken
 from apps.ingress.models import TestingWorkspaceProject, TestingWorkspaceSimulation
 from apps.ingress.testing_simulation import MAX_READ_PAGE, MAX_RETAINED_PER_PROJECT, RETENTION
 from apps.webhooks.models import Account
 
-PROJECT_LIMIT = 5
 Role = AccountMembership.Role
 MANAGERS = frozenset((Role.OWNER, Role.ADMIN))
 SIMULATORS = MANAGERS | {Role.DEVELOPER}
@@ -56,9 +56,7 @@ class TestingWorkspaceView(ControlPlaneAuthenticatedView):
 
     def initial(self, request, *args, **kwargs):
         if not (
-            settings.TESTING_WORKSPACE_STAGING
-            and settings.TESTING_WORKSPACE_SIMULATION_ENABLED
-            and kwargs.get("workspace_id") in settings.TESTING_WORKSPACE_ALLOWED_IDS
+            settings.TESTING_WORKSPACE_STAGING and settings.TESTING_WORKSPACE_SIMULATION_ENABLED
         ):
             raise NotFound()
         super().initial(request, *args, **kwargs)
@@ -72,26 +70,48 @@ class TestingWorkspaceView(ControlPlaneAuthenticatedView):
 def _workspace(request, workspace_id, roles=None):
     # Serialize workspace project budgets and revalidate actor and membership
     # under lock. No raw workspace or role value from the body is trusted.
-    user = get_user_model().objects.select_for_update().filter(
-        pk=request.user.pk, is_active=True,
-    ).first()
+    user = (
+        get_user_model()
+        .objects.select_for_update()
+        .filter(
+            pk=request.user.pk,
+            is_active=True,
+        )
+        .first()
+    )
     if user is None:
         raise NotFound()
-    workspace = Account.objects.select_for_update(no_key=True).filter(
-        pk=workspace_id, is_active=True,
-    ).first()
+    workspace = (
+        Account.objects.select_for_update(no_key=True)
+        .filter(
+            pk=workspace_id,
+            is_active=True,
+        )
+        .first()
+    )
     if workspace is None:
         raise NotFound()
-    member = AccountMembership.objects.select_for_update().filter(
-        user_id=user.pk, account=workspace, is_active=True,
-    ).first()
+    member = (
+        AccountMembership.objects.select_for_update()
+        .filter(
+            user_id=user.pk,
+            account=workspace,
+            is_active=True,
+        )
+        .first()
+    )
     if member is None:
         raise NotFound()
     if roles is not None and member.role not in roles:
         raise PermissionDenied()
-    token = ControlToken.objects.select_for_update().filter(
-        pk=request.auth.pk, user_id=user.pk,
-    ).first()
+    token = (
+        ControlToken.objects.select_for_update()
+        .filter(
+            pk=request.auth.pk,
+            user_id=user.pk,
+        )
+        .first()
+    )
     if token is None or not token.is_usable():
         raise AuthenticationFailed("Session expired or revoked.")
     if token.login_method == ControlToken.LoginMethod.SAML:
@@ -102,9 +122,14 @@ def _workspace(request, workspace_id, roles=None):
 
 
 def _project(workspace, project_id):
-    project = TestingWorkspaceProject.objects.select_for_update().filter(
-        account=workspace, pk=project_id,
-    ).first()
+    project = (
+        TestingWorkspaceProject.objects.select_for_update()
+        .filter(
+            account=workspace,
+            pk=project_id,
+        )
+        .first()
+    )
     if project is None:
         raise NotFound()
     return project
@@ -137,10 +162,13 @@ class TestingProjectListView(TestingWorkspaceView):
     def get(self, request, workspace_id):
         workspace, role = _workspace(request, workspace_id)
         projects = TestingWorkspaceProject.objects.filter(account=workspace).order_by("created_at")
-        return Response({
-            "projects": [_project_json(project, role) for project in projects[:PROJECT_LIMIT]],
-            "limit": PROJECT_LIMIT,
-        })
+        limit = workspace_project_allowance(workspace.pk).limit
+        return Response(
+            {
+                "projects": [_project_json(project, role) for project in projects],
+                "limit": limit,
+            }
+        )
 
     @extend_schema(request=ProjectInput, responses={201: dict, 409: dict})
     @transaction.atomic
@@ -150,7 +178,8 @@ class TestingProjectListView(TestingWorkspaceView):
         serializer.is_valid(raise_exception=True)
         name = serializer.validated_data["name"]
         projects = TestingWorkspaceProject.objects.filter(account=workspace)
-        if projects.filter(name=name).exists() or projects.count() >= PROJECT_LIMIT:
+        limit = workspace_project_allowance(workspace.pk).limit
+        if projects.filter(name=name).exists() or (limit is not None and projects.count() >= limit):
             return Response({"detail": "Testing project name or limit unavailable."}, status=409)
         project = projects.create(account=workspace, name=name)
         return Response(_project_json(project, role), status=201)
@@ -171,9 +200,14 @@ class TestingProjectDetailView(TestingWorkspaceView):
         serializer = ProjectInput(data=request.data)
         serializer.is_valid(raise_exception=True)
         name = serializer.validated_data["name"]
-        if TestingWorkspaceProject.objects.filter(
-            account=workspace, name=name,
-        ).exclude(pk=project.pk).exists():
+        if (
+            TestingWorkspaceProject.objects.filter(
+                account=workspace,
+                name=name,
+            )
+            .exclude(pk=project.pk)
+            .exists()
+        ):
             return Response({"detail": "Testing project name unavailable."}, status=409)
         if name != project.name:
             project.name = name
@@ -202,18 +236,21 @@ class TestingSimulationListView(TestingWorkspaceView):
         serializer = CursorInput(data=request.query_params)
         serializer.is_valid(raise_exception=True)
         rows = TestingWorkspaceSimulation.objects.filter(
-            project=project, expires_at__gt=timezone.now(),
+            project=project,
+            expires_at__gt=timezone.now(),
         )
         after = serializer.validated_data.get("after")
         if after is not None:
             if not rows.filter(pk=after).exists():
                 raise NotFound()
             rows = rows.filter(pk__gt=after)
-        page = list(rows.order_by("pk")[:MAX_READ_PAGE + 1])
-        return Response({
-            "results": [_receipt_json(row) for row in page[:MAX_READ_PAGE]],
-            "next_after": page[MAX_READ_PAGE - 1].pk if len(page) > MAX_READ_PAGE else None,
-        })
+        page = list(rows.order_by("pk")[: MAX_READ_PAGE + 1])
+        return Response(
+            {
+                "results": [_receipt_json(row) for row in page[:MAX_READ_PAGE]],
+                "next_after": page[MAX_READ_PAGE - 1].pk if len(page) > MAX_READ_PAGE else None,
+            }
+        )
 
     @extend_schema(request=SimulationInput, responses={200: dict, 201: dict, 429: dict})
     @transaction.atomic
@@ -233,6 +270,9 @@ class TestingSimulationListView(TestingWorkspaceView):
             return Response({"detail": "Testing simulation allowance reached."}, status=429)
         rows.filter(expires_at__lte=now).delete()
         receipt = rows.create(
-            project=project, request_id=key, submitted_at=now, expires_at=now + RETENTION,
+            project=project,
+            request_id=key,
+            submitted_at=now,
+            expires_at=now + RETENTION,
         )
         return Response(_receipt_json(receipt), status=201)
