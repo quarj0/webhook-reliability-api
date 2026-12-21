@@ -150,3 +150,34 @@ func TestWave1ProvidersVerify(t *testing.T) {
 		t.Fatalf("discord ed25519 valid failed: %v", err)
 	}
 }
+
+func TestGenericStandardWebhooksStrictHeaders(t *testing.T) {
+	reg := DefaultRegistry()
+	now := time.Unix(1766100000, 0)
+	ts := strconv.FormatInt(now.Unix(), 10)
+	body := []byte(`{ "type":"event.test" }`)
+	key := []byte("0123456789abcdef0123456789abcdef")
+	secret := "whsec_" + base64.StdEncoding.EncodeToString(key)
+	verify := func(id, stamp, credential string, alter func(http.Header), want bool) {
+		t.Helper()
+		h := http.Header{}
+		h.Set("Webhook-Id", id)
+		h.Set("Webhook-Timestamp", stamp)
+		h.Set("Webhook-Signature", "v1,invalid v1,"+hmacB64(key, append([]byte(id+"."+stamp+"."), body...)))
+		if alter != nil {
+			alter(h)
+		}
+		err := reg.Verify("standard_webhooks", credential, h, body, now)
+		if (err == nil) != want {
+			t.Fatalf("verification success=%v want=%v: %v", err == nil, want, err)
+		}
+	}
+	verify("msg_123", ts, secret, nil, true)
+	verify("msg.123", ts, secret, nil, false)
+	verify("msg 123", ts, secret, nil, false)
+	verify("msg_123", ts, secret[6:], nil, false)
+	verify("msg_123", strconv.FormatInt(now.Unix()-301, 10), secret, nil, false)
+	for _, field := range []string{"Webhook-Id", "Webhook-Timestamp", "Webhook-Signature"} {
+		verify("msg_123", ts, secret, func(h http.Header) { h.Add(field, h.Get(field)) }, false)
+	}
+}
