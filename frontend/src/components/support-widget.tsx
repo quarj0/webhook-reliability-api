@@ -221,6 +221,7 @@ function LiveSupportWidget() {
               // Authorization or the inbox endpoint was removed; close the thread.
               setUnreadCount(null);
               setHumanTicket(null);
+              setAutoHandoff(previous => previous?.stage === "queued" ? null : previous);
             }
           }
         } catch {
@@ -398,7 +399,7 @@ function LiveSupportWidget() {
   }
 
   function startNewChat() {
-    if (busy || ticketBusy || historyDeleting || handoffFlight.current || savedProjectStatus !== "ready")
+    if (busy || ticketBusy || historyDeleting || handoffFlight.current || activeAutoHandoff?.stage === "retry" || savedProjectStatus !== "ready")
       return;
     resetConversation();
   }
@@ -416,8 +417,12 @@ function LiveSupportWidget() {
     setConversation("");
     setMessages([]);
     setHandoff(null);
-    setAutoHandoff(null);
-    handoffRequest.current = null;
+    // A failed response may still represent a committed ticket. Preserve the
+    // same retry identity until a canonical receipt is known.
+    if (activeAutoHandoff?.stage !== "retry" && !handoffFlight.current) {
+      setAutoHandoff(null);
+      handoffRequest.current = null;
+    }
     setTicketDraft("");
     setQuestion("");
     setShowTicket(false);
@@ -976,7 +981,7 @@ function LiveSupportWidget() {
                     type="button"
                     className="hs-support-new-chat"
                     onClick={startNewChat}
-                    disabled={busy || ticketBusy || historyDeleting}
+                    disabled={busy || ticketBusy || historyDeleting || activeAutoHandoff?.stage === "retry" || activeAutoHandoff?.stage === "queuing"}
                     aria-label="New chat"
                     title="Start a new conversation"
                   >
@@ -1014,6 +1019,7 @@ function LiveSupportWidget() {
               key={humanTicket}
               initialTicket={humanTicket}
               initialDraft={humanTicket ? unsentHumanMessage : ""}
+              canReturn={!activeTicketState || activeAutoHandoff?.stage !== "queued" || activeAutoHandoff.receipt.ticket_id !== humanTicket}
               onStatus={({ id, status, assigned }) => {
                 if (status !== "open" && status !== "in_progress" && status !== "resolved" && status !== "closed") return;
                 setAutoHandoff(previous => previous?.scope === scope && previous.stage === "queued" &&

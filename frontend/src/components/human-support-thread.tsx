@@ -21,10 +21,11 @@ async function load<T>(query: string, signal?: AbortSignal, body?: object): Prom
   return data as T;
 }
 
-export function HumanSupportThread({ initialTicket, initialDraft = "", onBack, onStatus }: {
+export function HumanSupportThread({ initialTicket, initialDraft = "", onBack, onStatus, canReturn = true }: {
   initialTicket: string;
   initialDraft?: string;
   onBack: () => void;
+  canReturn?: boolean;
   onStatus?: (ticket: Pick<Ticket, "id" | "status" | "assigned">) => void;
 }) {
   const publishStatus = useEffectEvent((ticket: Ticket) => {
@@ -157,7 +158,7 @@ export function HumanSupportThread({ initialTicket, initialDraft = "", onBack, o
   return (
     <div className="hs-support-ticket-view">
       <div className="hs-support-quick-actions hs-support-ticket-toolbar" role="group" aria-label="Support ticket navigation">
-        <button type="button" disabled={busy} onClick={onBack}>← Back to AI support</button>
+        <button type="button" disabled={busy || !canReturn} onClick={onBack}>← Back to AI support</button>
         {selected && <button type="button" disabled={busy} onClick={() => select("")}>All tickets</button>}
         <button type="button" disabled={busy} onClick={() => setRefresh(x => x + 1)}>Refresh</button>
       </div>

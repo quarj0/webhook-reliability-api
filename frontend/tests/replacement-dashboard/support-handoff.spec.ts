@@ -156,6 +156,7 @@ test("verified handoff keeps one attempt id on retry and stops AI only on the ac
   await expect(dialog.getByText(/couldn’t confirm/)).toBeVisible();
   await dialog.getByRole("button", { name: "Retry handoff" }).click();
   await expect(dialog.getByText("Waiting for a support agent.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /Back to AI support/ })).toBeDisabled();
   await expect(question).toHaveCount(0);
   await expect(dialog.getByText("Assigned to a support agent.")).toHaveCount(0);
   claimed = true;
