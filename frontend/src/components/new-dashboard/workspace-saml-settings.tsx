@@ -79,7 +79,7 @@ export function WorkspaceSAMLSettings({ team }: { team: WorkspaceTeam }) {
 
   async function bind(e: FormEvent) {
     e.preventDefault();
-    if (!membership || busy || !team.members.some(row => row.id === membership)) return;
+    if (!membership || busy || bound === null || !team.members.some(row => row.id === membership)) return;
     setBusy(true); setStatus("");
     try {
       const value = await operation(base(id) + "/members/" + membership, "PUT", { subject });
@@ -124,15 +124,15 @@ export function WorkspaceSAMLSettings({ team }: { team: WorkspaceTeam }) {
         {config.certificate_sha256 && <form className="grid gap-2 border-t border-zinc-800 pt-3" onSubmit={bind}>
           <h3 className="font-semibold text-zinc-100">Assign persistent IdP subject</h3>
           <label className="text-zinc-400">Existing member<select className={input}
-            value={membership} required onChange={e => { setMembership(e.target.value); setBound(null); setSubject(""); }}>
+            value={membership} required disabled={busy} onChange={e => { setMembership(e.target.value); setBound(null); setSubject(""); }}>
             <option value="">Select member</option>
             {team.members.map(row => <option key={row.id} value={row.id}>{row.email}</option>)}
           </select></label>
           <label className="text-zinc-400">Persistent NameID (exact IdP identifier, not the user's email)<input
-            className={input} value={subject} required maxLength={512} onChange={e => setSubject(e.target.value)}/></label>
+            className={input} value={subject} required disabled={busy} maxLength={512} onChange={e => setSubject(e.target.value)}/></label>
           <p className="text-zinc-400">{bound === true ? "Bound" : bound === false ? "Not bound" : "Select a member to view binding status."}</p>
           <div className="flex flex-wrap gap-2">
-            <button className={button} disabled={busy || !membership || !subject} type="submit">Bind member</button>
+            <button className={button} disabled={busy || bound === null || !membership || !subject} type="submit">Bind member</button>
             <button className="px-3 py-2 rounded-lg border border-rose-800/90 text-rose-300 disabled:opacity-50" disabled={busy || !bound} type="button" onClick={revoke}>Revoke SSO access</button>
           </div>
         </form>}

@@ -57,6 +57,8 @@ test("only live workspace owner sees SAML settings and binds an exact persistent
   const workspace = "22222222-2222-2222-2222-222222222222";
   const member = "33333333-3333-4333-8333-333333333333";
   let role = "owner", reads = 0, bound = false;
+  let revokePending = false;
+  let releaseRevoke: () => void = () => {};
   let writes: unknown[] = [];
   await page.route("**/api/dashboard/live", route => route.fulfill({ json: {
     user: { id: 12, email: "owner@example.invalid" },
@@ -77,10 +79,12 @@ test("only live workspace owner sees SAML settings and binds an exact persistent
       sign_in_url: "https://api.example.invalid/start",
     }});
   });
-  await page.route("**/api/control/workspaces/" + workspace + "/saml/members/" + member, route => {
+  await page.route("**/api/control/workspaces/" + workspace + "/saml/members/" + member, async route => {
     if (route.request().method() === "PUT") {
       writes = [...writes, route.request().postDataJSON()]; bound = true;
     } else if (route.request().method() === "DELETE") {
+      revokePending = true;
+      await new Promise<void>(resolve => { releaseRevoke = resolve; });
       bound = false;
       return route.fulfill({ json: { success: true }});
     }
@@ -97,11 +101,15 @@ test("only live workspace owner sees SAML settings and binds an exact persistent
   await expect(page.getByText("Bound", { exact: true })).toBeVisible();
   expect(writes).toEqual([{ subject: "stable-idp-subject" }]);
   await page.getByRole("button", { name: "Revoke SSO access" }).click();
+  await expect.poll(() => revokePending).toBe(true);
+  await expect(page.getByLabel("Existing member")).toBeDisabled();
+  releaseRevoke();
   await expect(page.getByText("Not bound", { exact: true })).toBeVisible();
   role = "admin";
   const before = reads;
   await page.reload();
   await openTeam();
+  await expect(page.getByRole("row", { name: /owner@example.invalid/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Enterprise SAML SSO" })).toHaveCount(0);
   expect(reads).toBe(before);
 });
