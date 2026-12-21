@@ -27,7 +27,8 @@ func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSou
 	}
 	defer tx.Rollback(ctx)
 	var limit *int64
-	err = tx.QueryRow(ctx, `SELECT monthly_limit FROM hookstride_data.projects WHERE id=$1 AND active AND ((NOT $2 AND config_expires_at IS NULL) OR config_expires_at>transaction_timestamp()) FOR SHARE`, source.Project, source.snapshot != nil).Scan(&limit)
+	var pollingCommissioned bool
+	err = tx.QueryRow(ctx, `SELECT monthly_limit,(environment='production' AND polling_admission_epoch IS NOT NULL) FROM hookstride_data.projects WHERE id=$1 AND active AND ((NOT $2 AND config_expires_at IS NULL) OR config_expires_at>transaction_timestamp()) FOR SHARE`, source.Project, source.snapshot != nil).Scan(&limit, &pollingCommissioned)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errDestination
 	}
@@ -60,6 +61,30 @@ func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSou
 			return nil, errDestination
 		}
 		if err != nil {
+			return nil, err
+		}
+	}
+	// All inbound callers (including a single message) lock any polling
+	// streams in the same order before receipt reservation. A multi-message
+	// batch can hold more than one stream; acquiring them up front prevents
+	// inverted stream locks across overlapping source batches.
+	var destinationIDs []string
+	for _, msg := range messages {
+		destinationIDs = append(destinationIDs, msg.Destinations...)
+	}
+	if pollingCommissioned && len(destinationIDs) > 0 {
+		rows, err := tx.Query(ctx, `
+            SELECT s.destination_id FROM hookstride_data.polling_streams s
+            JOIN hookstride_data.destinations d ON d.project_id=s.project_id AND d.id=s.destination_id
+            WHERE s.project_id=$1::uuid AND s.destination_id=ANY($2::text[]::uuid[])
+                AND d.active AND d.transport='polling' ORDER BY s.destination_id FOR UPDATE OF s
+        `, source.Project, destinationIDs)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+		}
+		if err := rows.Err(); err != nil {
 			return nil, err
 		}
 	}
