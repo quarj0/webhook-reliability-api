@@ -30,17 +30,29 @@ projects. Ops is primarily the staff support desk at `/`, with aggregate busines
    in `hookstride --json projects list` for a project in that workspace.
 3. In **Workers & Pages**, connect the repository to a new Worker called
    `hookstride-operator`. Set the production branch to `main`, root directory
-   to `ops/operator`, leave the build command blank, and use this deploy command:
+   to `ops/operator`, use Node.js 24 (`NODE_VERSION=24`), and set the build command to:
+
+   ```sh
+   cd web && corepack enable && pnpm install --frozen-lockfile && pnpm build
+   ```
+
+   This exports the five existing, fixed-route legacy static assets from
+   `public/` into `web/out/` without changing their content or adding runtime
+   dependencies. The build does not publish anything. Use this deploy command:
 
    ```sh
    npx --yes wrangler@4.160.0 deploy --config wrangler.jsonc
    ```
 
+   The Next operator redesign in `frontend-dev` is not the production operator
+   yet; its complete live API/authorization and UI acceptance are separate
+   prerequisites. Do not point this production Worker at a preview branch.
+
    The config pins the production account, declares the custom domain, disables
    `workers.dev` and preview URLs, and binds the existing private
    `hookstride-backups` R2 bucket. Create the Access policy before deploying
-   the Worker. From an authenticated terminal the same command can be run in
-   `ops/operator`. Use a production account identity and never put a deployment
+   the Worker. From an authenticated terminal the build command must run first in
+   `ops/operator`, then the deploy command from `ops/operator`. Use a production account identity and never put a deployment
    credential in the source, Cloudflare Worker variables, or chat.
 4. For the backup signal, rebuild the separate backup image from the deployed
    revision using the [existing setup](/docs/COOLIFY_R2_BACKUPS.md). Set

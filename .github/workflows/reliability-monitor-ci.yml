@@ -54,6 +54,11 @@ jobs:
         run: npx wrangler deploy --config wrangler.capacity.jsonc --dry-run --outdir="${RUNNER_TEMP}/hookstride-capacity-bundle"
       - name: Bundle the isolated alert canary without publishing
         run: npx wrangler deploy --config wrangler.canary.jsonc --dry-run --outdir="${RUNNER_TEMP}/hookstride-canary-bundle"
+      - name: Build the operator assets with the production build command
+        working-directory: ops/operator
+        run: |
+          cd web && corepack enable && pnpm install --frozen-lockfile && pnpm build
+          pnpm test
       - name: Check and bundle the operator dashboard without publishing
         run: |
           node --test ../../operator/worker.test.mjs ../../operator/frontend.test.mjs ../../operator/stress.test.mjs
