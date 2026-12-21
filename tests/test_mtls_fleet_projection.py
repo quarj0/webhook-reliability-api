@@ -303,7 +303,7 @@ def test_mtls_scoped_fleet_projection_and_revoke(
         assert standard["secret"] == endpoint.signing_secret
         assert len(prepared.mtls.inbound) == 1
 
-        def publish(config):
+        def publish(config, *, allocation_expiry=now + timedelta(hours=1), listener=auth_role):
             with target.transaction(), target.cursor() as cursor:
                 cursor.execute(
                     "UPDATE hookstride_data.projects SET "
@@ -324,8 +324,8 @@ def test_mtls_scoped_fleet_projection_and_revoke(
                     config.mtls,
                     publisher_login=role,
                     worker_login=worker_role,
-                    allocation_expires_at=now + timedelta(hours=1),
-                    listener_login=auth_role,
+                    allocation_expires_at=allocation_expiry,
+                    listener_login=listener,
                     writer_login=worker_role,
                 )
                 assert commissioned
@@ -343,6 +343,53 @@ def test_mtls_scoped_fleet_projection_and_revoke(
             "SELECT scopes FROM hookstride_data.api_keys WHERE digest=%s",
             (bytes.fromhex(internal),),
         ).fetchone() == (["events:write"],)
+        # Final minute of an allocation: bounded authority expiry must shorten
+        # the same live token/config, not permanently revoke it at rollover.
+        rollover = timezone.now() + timedelta(seconds=45)
+        short = read_locked_configuration(
+            project.pk,
+            key,
+            None,
+            fleet=True,
+            mtls_authority_deadline=rollover,
+        )
+        assert short.mtls.required[0].ciphertext and short.mtls.required[0].expires_at <= rollover
+        publish(short, allocation_expiry=rollover)
+        binding = target.execute(
+            "SELECT expires_at,revoked_at FROM hookstride_data.inbound_mtls_keys "
+            "WHERE external_digest=%s",
+            (bytes.fromhex(external),),
+        ).fetchone()
+        assert binding[0] <= rollover and binding[1] is None
+        assert target.execute(
+            "SELECT octet_length(config)>0 FROM hookstride_data.destination_delivery "
+            "WHERE project_id=%s AND destination_id=%s",
+            (project.pk, endpoint.pk),
+        ).fetchone() == (True,)
+        publish(snapshot())
+        assert target.execute(
+            "SELECT expires_at>%s,revoked_at IS NULL FROM hookstride_data.inbound_mtls_keys "
+            "WHERE external_digest=%s",
+            (rollover, bytes.fromhex(external)),
+        ).fetchone() == (True, True)
+        # A missing globally configured listener role suspends acceptance, but
+        # once readiness returns the still-authorized token is restored.
+        publish(snapshot(), listener=None)
+        assert target.execute(
+            "SELECT inbound_enabled FROM hookstride_data.mtls_runtime_authority "
+            "WHERE project_id=%s",
+            (project.pk,),
+        ).fetchone() == (False,)
+        assert target.execute(
+            "SELECT revoked_at IS NULL FROM hookstride_data.inbound_mtls_keys "
+            "WHERE external_digest=%s",
+            (bytes.fromhex(external),),
+        ).fetchone() == (True,)
+        publish(snapshot())
+        assert target.execute(
+            "SELECT revoked_at IS NULL FROM hookstride_data.api_keys WHERE digest=%s",
+            (bytes.fromhex(internal),),
+        ).fetchone() == (True,)
         # Revocation never falls back to ordinary signed delivery.
         cred.revoked_at = timezone.now()
         cred.credential_ciphertext = ""

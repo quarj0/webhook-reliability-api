@@ -117,8 +117,11 @@ def _require_guards(cursor, worker_login):
         raise GoEscrowConflict("Go ownership guards or compatible worker credentials are missing.")
 
 
-def _configuration(project_id, delivery_key, inbound_key, *, initial):
-    config = read_locked_configuration(project_id, delivery_key, inbound_key, fleet=True)
+def _configuration(project_id, delivery_key, inbound_key, *, initial, mtls_authority_deadline=None):
+    config = read_locked_configuration(
+        project_id, delivery_key, inbound_key, fleet=True,
+        mtls_authority_deadline=mtls_authority_deadline,
+    )
     if config.disabled_reason:
         raise GoEscrowConflict(config.disabled_reason)
     required = {record.destination for record in config.mtls.required}
@@ -333,7 +336,10 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 "team": settings.WEBHOOK_TEAM_LOG_RETENTION_DAYS,
             }[allocation.source]
             for project_id in scope:
-                config = _configuration(project_id, delivery_key, inbound_key, initial=initial)
+                config = _configuration(
+                    project_id, delivery_key, inbound_key, initial=initial,
+                    mtls_authority_deadline=allocation.expires_at,
+                )
                 preserve_polling = polling_publisher is not None and _polling_snapshot_unchanged(
                     cursor, allocation, project_id, epoch, config.polling_destinations,
                 )

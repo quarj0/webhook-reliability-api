@@ -50,7 +50,9 @@ def staging_mtls_enabled():
     return os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS") == "1"
 
 
-def mtls_snapshot(project, active_destinations, ordinary_configs, delivery_key, *, fleet):
+def mtls_snapshot(
+    project, active_destinations, ordinary_configs, delivery_key, *, fleet, authority_deadline=None
+):
     now = timezone.now()
     grant = mtls_contract(project, now=now)
     runtime = ProjectMTLSEntitlement.objects.filter(
@@ -89,12 +91,18 @@ def mtls_snapshot(project, active_destinations, ordinary_configs, delivery_key, 
                     ordinary[credential.endpoint_id],
                     delivery_key,
                     now=now,
+                    authority_deadline=authority_deadline,
                 )
                 expiry = datetime.fromtimestamp(
                     min(
                         int(now.timestamp()) + PROJECTION_LIFETIME,
                         int(grant.valid_until.timestamp()),
                         int(credential.valid_until.timestamp()),
+                        (
+                            int(authority_deadline.timestamp())
+                            if authority_deadline
+                            else int(now.timestamp()) + PROJECTION_LIFETIME
+                        ),
                     ),
                     UTC,
                 )
@@ -209,6 +217,9 @@ def commission_mtls_scope(
             return None
         return replace(
             config,
+            # A temporary allocation/readiness lapse is not credential revocation.
+            # Only loss of the canonical agreement is authoritative absence.
+            inbound_runtime=config.inbound_runtime and config.contract_expires_at is None,
             inbound=(),
             required=tuple(
                 RequiredMTLSDelivery(record.destination, record.generation)
@@ -223,6 +234,8 @@ def commission_mtls_scope(
         and _role_can_execute(cursor, listener_login, (_PROOF,), restricted=True)
         and _role_can_execute(cursor, writer_login, (_PROOF,))
     )
+    if inbound and any(binding.expires_at <= now for binding in config.inbound):
+        inbound = False
     if inbound:
         cursor.execute(
             """SELECT NOT has_table_privilege(to_regrole(%s), 'hookstride_data.api_keys', 'SELECT')
@@ -271,10 +284,19 @@ def commission_mtls_scope(
         else RequiredMTLSDelivery(record.destination, record.generation)
         for record in config.required
     )
+    # Clamp rather than omit a still-valid credential at allocation rollover.
+    # Omission in an active publication would permanently revoke its token.
     bindings = tuple(
-        binding for binding in config.inbound if inbound and binding.expires_at <= expires
+        replace(binding, expires_at=min(binding.expires_at, expires))
+        for binding in config.inbound
+        if inbound
     )
-    return replace(config, required=required, inbound=bindings)
+    return replace(
+        config,
+        required=required,
+        inbound=bindings,
+        inbound_runtime=config.inbound_runtime and bool(inbound),
+    )
 
 
 def publish_mtls_snapshot(cursor, config, *, publisher_login):

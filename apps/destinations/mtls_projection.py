@@ -42,7 +42,9 @@ def _bound_replay_policy(key, project, destination, generation, policy):
 
 
 @sensitive_variables("inner_config", "raw", "material", "config", "key")
-def seal_mtls_projection(endpoint, credential, entitlement, inner_config, key, *, now):
+def seal_mtls_projection(
+    endpoint, credential, entitlement, inner_config, key, *, now, authority_deadline=None
+):
     project = endpoint.project
     if (
         len(key) != 32
@@ -99,6 +101,7 @@ def seal_mtls_projection(endpoint, credential, entitlement, inner_config, key, *
         issued + PROJECTION_LIFETIME,
         int(credential.valid_until.timestamp()),
         int(entitlement.valid_until.timestamp()),
+        int(authority_deadline.timestamp()) if authority_deadline else issued + PROJECTION_LIFETIME,
     )
     if expires <= issued:
         raise ValueError(INVALID_CREDENTIAL)
