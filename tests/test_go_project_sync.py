@@ -1352,7 +1352,9 @@ def test_native_source_setup_requires_project_authority_and_capable_edge(
     origin_hash = hashlib.sha256(settings.GO_INBOUND_ORIGIN.encode()).hexdigest()
     cache.delete("go-native-setup:" + origin_hash)
     headers["X-Hookstride-Native-Setup"] = "checkout,sumsub,standard_webhooks,unknown"
-    assert client.get(path).json()["native_setup_providers"] == ["checkout", "standard_webhooks", "sumsub"]
+    assert client.get(path).json()["native_setup_providers"] == [
+        "checkout", "standard_webhooks", "sumsub",
+    ]
     assert client_for(viewer).post(path, payload, format="json").status_code == 403
     for changes, expected in [
         ({"provider": "cloudinary"}, 400),
@@ -1394,5 +1396,7 @@ def test_native_source_rollout_does_not_expand_legacy_create_serializer():
 
     legacy = IncomingSourceCreateSerializer().fields["provider"].choices
     managed = control_api.SourceInput().fields["provider"].choices
-    assert set(managed) - set(legacy) == {"checkout", "sumsub", "gitbucket", "medusa_cloud", "standard_webhooks"}
+    assert set(managed) - set(legacy) == {
+        "checkout", "sumsub", "gitbucket", "medusa_cloud", "standard_webhooks",
+    }
     assert "gitbucket" not in legacy and "medusa_cloud" not in legacy

@@ -285,10 +285,15 @@ def _require_native_credential(project, provider, secret, *, origin):
         try:
             encoded = secret.removeprefix("whsec_")
             decoded = b64decode(encoded, validate=True)
-            if not secret.startswith("whsec_") or not 24 <= len(decoded) <= 64 or b64encode(decoded).decode() != encoded:
+            if (
+                not secret.startswith("whsec_") or not 24 <= len(decoded) <= 64
+                or b64encode(decoded).decode() != encoded
+            ):
                 raise ValueError
         except (ValueError, Base64Error):
-            raise ValidationError({"signing_secret": "Enter a valid whsec_ Standard Webhooks signing secret."}) from None
+            raise ValidationError({
+                "signing_secret": "Enter a valid whsec_ Standard Webhooks signing secret.",
+            }) from None
     return base
 
 
