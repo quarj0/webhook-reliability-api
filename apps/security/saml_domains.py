@@ -98,14 +98,22 @@ def _summary(config, claim):
         }
     valid = current_claim(claim, now)
     pending = (
-        claim.verified_at is None
+        bool(claim.proof)
         and claim.proof_expires_at > now
         and claim.configuration_revision == config.revision
         and _valid_config(config, now)
     )
     return {
         "domain": claim.domain,
-        "status": "verified" if valid else "pending" if pending else "expired",
+        "status": (
+            "renewing"
+            if valid and pending
+            else "verified"
+            if valid
+            else "pending"
+            if pending
+            else "expired"
+        ),
         "txt_name": LABEL + claim.domain if pending else "",
         "txt_value": TOKEN_PREFIX + claim.proof if pending else "",
         "proof_expires_at": claim.proof_expires_at if pending else None,
@@ -119,7 +127,9 @@ class DomainInput(serializers.Serializer):
 
 class ClaimSummary(serializers.Serializer):
     domain = serializers.CharField(allow_blank=True)
-    status = serializers.ChoiceField(choices=["unconfigured", "pending", "verified", "expired"])
+    status = serializers.ChoiceField(
+        choices=["unconfigured", "pending", "verified", "renewing", "expired"]
+    )
     txt_name = serializers.CharField(allow_blank=True)
     txt_value = serializers.CharField(allow_blank=True)
     proof_expires_at = serializers.DateTimeField(allow_null=True)
@@ -171,6 +181,10 @@ class WorkspaceSAMLDomainView(ControlPlaneAuthenticatedView):
         except ValueError:
             raise ValidationError("Provide a valid company email domain.") from None
         now = timezone.now()
+        old = WorkspaceSAMLDomain.objects.select_for_update().filter(configuration=config).first()
+        # A fresh challenge for the same canonical domain and current exact trust
+        # leaves the existing expiry intact. A different domain never keeps old proof.
+        preserve = bool(old and old.domain == domain and current_claim(old, now))
         claim, _ = WorkspaceSAMLDomain.objects.update_or_create(
             configuration=config,
             defaults={
@@ -178,8 +192,8 @@ class WorkspaceSAMLDomainView(ControlPlaneAuthenticatedView):
                 "configuration_revision": config.revision,
                 "proof": secrets.token_urlsafe(32),
                 "proof_expires_at": now + PROOF_TTL,
-                "verified_at": None,
-                "verified_until": None,
+                "verified_at": old.verified_at if preserve else None,
+                "verified_until": old.verified_until if preserve else None,
             },
         )
         _audit(config, request, "saml.domain.proof_requested")
@@ -190,7 +204,11 @@ class WorkspaceSAMLDomainView(ControlPlaneAuthenticatedView):
         # DNS resolution occurs outside the transaction, after initial strong authorization.
         config = _authorize(request, account_id)
         claim = WorkspaceSAMLDomain.objects.filter(configuration=config).first()
-        if request.data or not claim or _summary(config, claim)["status"] != "pending":
+        if (
+            request.data
+            or not claim
+            or _summary(config, claim)["status"] not in {"pending", "renewing"}
+        ):
             raise ValidationError("Request a current domain proof first.")
         if not _proof_present(claim.domain, claim.proof):
             raise ValidationError("Domain proof could not be verified.")
@@ -209,7 +227,7 @@ class WorkspaceSAMLDomainView(ControlPlaneAuthenticatedView):
             .first()
         )
         now = timezone.now()
-        if not claim or _summary(config, claim)["status"] != "pending":
+        if not claim or _summary(config, claim)["status"] not in {"pending", "renewing"}:
             raise ValidationError("Domain proof is no longer current.")
         # Expired claims may be replaced, never an active current claim. The partial
         # unique constraint is also the race fence when two owners verify concurrently.
@@ -223,7 +241,9 @@ class WorkspaceSAMLDomainView(ControlPlaneAuthenticatedView):
                 claim.verified_until = min(
                     now + VERIFIED_TTL, config.contract_expires_at, config.certificate_expires_at
                 )
-                claim.save(update_fields=["verified_at", "verified_until"])
+                # Consume this exact challenge; it cannot be replayed to extend the lease.
+                claim.proof = ""
+                claim.save(update_fields=["verified_at", "verified_until", "proof"])
         except IntegrityError:
             raise ValidationError("Domain proof could not be verified.") from None
         _audit(config, request, "saml.domain.verified")

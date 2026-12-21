@@ -175,7 +175,10 @@ is not identity verification, account creation, or account linking. Only one
 currently verified association can own an exact domain; pending proof reserves
 nothing. Associations are bounded to 30 days, contract expiry or certificate
 expiry, whichever comes first; request and verify a new proof to renew.
-Requesting replacement proof pauses domain discovery until it is verified.
+Requesting renewal proof for the same exact domain leaves the still-current
+association available until its original expiry; only successful new DNS proof
+can extend that expiry. Changing domains removes the old association until the
+new domain is verified.
 Removing discovery, changing the IdP or its certificate, or revoking the SAML
 contract removes the association. Current account and trust state are always
 checked again before starting SAML.

@@ -269,3 +269,46 @@ def test_foreign_entitled_domain_is_not_readable_or_mutable(configured, monkeypa
     assert foreign_client.post(route, {}, format="json", secure=True).status_code == 404
     claim.refresh_from_db()
     assert claim.verified_at is None and claim.verified_until is None
+
+
+def test_same_domain_renewal_keeps_original_expiry_and_consumes_new_proof(configured, monkeypatch):  # noqa: F811
+    workspace, _, _, _, _, _, _, owner, _ = configured
+    route = f"/control/v2/workspaces/{workspace.id}/saml/domain/"
+    visitor = APIClient()
+    denied = "https://frontend.example.invalid/login/saml?unavailable=1"
+    # Use a shorter first verified deadline to prove a successful renewal differs.
+    now = timezone.now()
+    config = WorkspaceSAMLConfiguration.objects.get(account=workspace)
+    first = owner.put(route, {"domain": "example.com"}, format="json", secure=True)
+    first_proof = first.data["txt_value"]
+    monkeypatch.setattr("apps.security.saml_domains._proof_present", lambda *a: True)
+    assert owner.post(route, {}, format="json", secure=True).status_code == 200
+    claim = WorkspaceSAMLDomain.objects.get(configuration=config)
+    assert claim.proof == ""
+    old_deadline = now + timedelta(minutes=10)
+    WorkspaceSAMLDomain.objects.filter(pk=claim.pk).update(verified_until=old_deadline)
+    renewal = owner.put(route, {"domain": "EXAMPLE.COM"}, format="json", secure=True)
+    assert renewal.status_code == 200 and renewal.data["status"] == "renewing"
+    assert renewal.data["txt_value"] != first_proof
+    claim.refresh_from_db()
+    assert claim.verified_until == old_deadline
+    assert visitor.get(DISCOVER, {"domain": "example.com"}, secure=True)["Location"] != denied
+    monkeypatch.setattr("apps.security.saml_domains._proof_present", lambda *a: False)
+    assert owner.post(route, {}, format="json", secure=True).status_code == 400
+    claim.refresh_from_db()
+    assert claim.verified_until == old_deadline
+    # No old proof may authorize discovery after the lease actually expires.
+    WorkspaceSAMLDomain.objects.filter(pk=claim.pk).update(
+        verified_until=now - timedelta(seconds=1)
+    )
+    assert visitor.get(DISCOVER, {"domain": "example.com"}, secure=True)["Location"] == denied
+    monkeypatch.setattr("apps.security.saml_domains._proof_present", lambda *a: True)
+    verified = owner.post(route, {}, format="json", secure=True)
+    assert verified.status_code == 200 and verified.data["status"] == "verified"
+    claim.refresh_from_db()
+    assert claim.verified_until > old_deadline and claim.proof == ""
+    assert owner.post(route, {}, format="json", secure=True).status_code == 400
+    different = owner.put(route, {"domain": "different.com"}, format="json", secure=True)
+    assert different.data["status"] == "pending"
+    assert visitor.get(DISCOVER, {"domain": "example.com"}, secure=True)["Location"] == denied
+    assert visitor.get(DISCOVER, {"domain": "different.com"}, secure=True)["Location"] == denied
