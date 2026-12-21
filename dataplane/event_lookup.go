@@ -54,7 +54,7 @@ func queryEventDetail(ctx context.Context, db eventDetailQuerier, digest [32]byt
 	var authorized bool
 	err := db.QueryRow(ctx, eventDetailSQL+`
 SELECT EXISTS (SELECT 1 FROM authorized), (SELECT record FROM detail);`,
-		digest[:], []pgtype.UUID{eventID}).Scan(&authorized, &record)
+		digest[:], []pgtype.UUID{eventID}, false).Scan(&authorized, &record)
 	if err != nil {
 		return nil, err
 	}

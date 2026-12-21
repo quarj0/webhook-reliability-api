@@ -284,6 +284,26 @@ func verifyStandardWebhooks(spec ProviderSpec, secret string, headers http.Heade
 	id := strings.TrimSpace(headers.Get(spec.IDHeader))
 	rawTS := strings.TrimSpace(headers.Get(spec.TimestampHeader))
 	sigHeader := strings.TrimSpace(headers.Get(spec.SignatureHeader))
+	if spec.Slug == "standard_webhooks" {
+		// Do not allow duplicate fields, ambiguous signed delimiters, or
+		// noncanonical values which could be interpreted differently downstream.
+		for _, field := range []string{spec.IDHeader, spec.TimestampHeader, spec.SignatureHeader} {
+			values := headers.Values(field)
+			if len(values) != 1 || values[0] != strings.TrimSpace(values[0]) {
+				return ErrInvalidSignature
+			}
+		}
+		if len(id) > 255 || strings.ContainsFunc(id, func(r rune) bool { return r <= 32 || r >= 127 || r == '.' || r == ',' }) ||
+			len(rawTS) > 12 || strings.ContainsFunc(rawTS, func(r rune) bool { return r < '0' || r > '9' }) ||
+			len(sigHeader) > 4096 || len(strings.Fields(sigHeader)) > 32 || !strings.HasPrefix(secret, "whsec_") {
+			return ErrInvalidSignature
+		}
+		encoded := strings.TrimPrefix(secret, "whsec_")
+		key, err := base64.StdEncoding.Strict().DecodeString(encoded)
+		if err != nil || len(key) < 24 || len(key) > 64 || base64.StdEncoding.EncodeToString(key) != encoded {
+			return ErrInvalidSignature
+		}
+	}
 	if id == "" || sigHeader == "" {
 		return ErrMissingSignature
 	}

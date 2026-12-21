@@ -21,7 +21,9 @@ func TestDatabaseKeyScopePolicy(t *testing.T) {
 		{"write denied", []string{"events:read"}, "events:write", false},
 		{"legacy bulk replay", nil, admissionBulkReplayScope, true},
 		{"single replay does not imply bulk", []string{"events:replay"}, admissionBulkReplayScope, false},
-		{"unregistered bulk grant denied", []string{admissionBulkReplayScope}, admissionBulkReplayScope, false},
+		{"standalone bulk grant", []string{admissionBulkReplayScope}, admissionBulkReplayScope, true},
+		{"bulk does not imply single", []string{admissionBulkReplayScope}, admissionReplayScope, false},
+		{"legacy unknown operation denied", nil, "unknown", false},
 		{"replay denied", []string{"events:write"}, "events:replay", false},
 		{"empty", []string{}, "events:read", false},
 		{"duplicate", []string{"events:read", "events:read"}, "events:read", false},
@@ -118,7 +120,7 @@ func TestDatabaseKeyScopePolicy(t *testing.T) {
 	`, tenant.project)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23514" ||
-		pgErr.ConstraintName != "go_api_key_legacy_scope_only" {
-		t.Fatalf("restricted grants must stay fenced during rollout: %v", err)
+		pgErr.ConstraintName != "immutable_project_key_grants" {
+		t.Fatalf("legacy key grants must remain immutable: %v", err)
 	}
 }
