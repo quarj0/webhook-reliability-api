@@ -89,6 +89,9 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	tenant := seedTenant(t, ctx, admin, 10)
 	foreign := seedTenant(t, ctx, admin, 10)
 	event := seedDelivery(t, ctx, postgresStore{admin}, tenant)
+	// An older metered original whose initial receiver 503 was followed by
+	// a permanent 400 must not head-of-line block the next eligible original.
+	blocker := seedDelivery(t, ctx, postgresStore{admin}, tenant)
 	dest := tenant.endpoints[0]
 	workerName := "scheduled_reservation_worker_fixture"
 	publisherName := "scheduled_replay_publisher_fixture"
@@ -103,7 +106,7 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	exec(`INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES ($1,$2)`, tenant.project, workspace)
 	exec(`INSERT INTO hookstride_data.workspace_intake_grants
 		(workspace_id,month,allocated,consumed,expires_at,allocation_id,allocation_epoch)
-		VALUES ($1,date_trunc('month',CURRENT_DATE)::date,10,1,clock_timestamp()+interval '1 hour',$2,1)`, workspace, allocation)
+		VALUES ($1,date_trunc('month',CURRENT_DATE)::date,10,2,clock_timestamp()+interval '1 hour',$2,1)`, workspace, allocation)
 	exec(`INSERT INTO hookstride_data.workspace_intake_grant_projects(allocation_id,project_id) VALUES ($1,$2)`, allocation, tenant.project)
 	t.Cleanup(func() {
 		end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -158,6 +161,15 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 	exec(`INSERT INTO hookstride_data.delivery_attempts
 		(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,failure_type,finished_at)
 		VALUES($1,1,503,'failed',0,0,'receiver_http',clock_timestamp()-interval '1 minute')`, event)
+	exec(`UPDATE hookstride_data.events SET status='failed', recovery_replay_count=1,
+		recovery_policy=decode(repeat('11',32),'hex'), recovery_failed_at=clock_timestamp()-interval '3 minutes',
+		recovery_replayed_at=clock_timestamp()-interval '2 minutes',
+		recovery_due_at=clock_timestamp()-interval '2 minutes' WHERE id=$1`, blocker)
+	exec(`DELETE FROM hookstride_data.delivery_outbox WHERE event_id=$1`, blocker)
+	exec(`INSERT INTO hookstride_data.delivery_attempts
+		(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,failure_type,finished_at)
+		VALUES($1,1,503,'failed',0,0,'receiver_http',clock_timestamp()-interval '3 minutes'),
+		      ($1,2,400,'failed',0,0,'receiver_http',clock_timestamp()-interval '2 minutes')`, blocker)
 
 	{
 		// Confirm that the repeated-event index supports the exact predicate and
@@ -280,8 +292,14 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 		(SELECT count(*) FROM hookstride_data.delivery_outbox WHERE event_id=e.id AND completed_attempts=1),
 		(SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=e.project_id)
 		FROM hookstride_data.events e WHERE id=$1`, event).Scan(&count, &queued, &accepted); err != nil ||
-		reservations != 1 || count != 10 || queued != 1 || accepted != 1 {
+		reservations != 1 || count != 10 || queued != 1 || accepted != 2 {
 		t.Fatalf("reservations=%d count=%d queued=%d accepted=%d error=%v", reservations, count, queued, accepted, err)
+	}
+
+	var blockedCount int
+	var blockedStatus string
+	if err := admin.QueryRow(ctx, "SELECT recovery_replay_count,status FROM hookstride_data.events WHERE id=$1", blocker).Scan(&blockedCount, &blockedStatus); err != nil || blockedCount != 1 || blockedStatus != "failed" {
+		t.Fatalf("permanent latest attempt was incorrectly reserved: count=%d status=%s error=%v", blockedCount, blockedStatus, err)
 	}
 
 	// Use a persisted 2xx with a new live lease. The older event has already
@@ -324,11 +342,11 @@ func TestScheduledReservationRestrictedWorker(t *testing.T) {
 			t.Fatalf("%s exceeded replay cap: %t %v", policy.name, changed, err)
 		}
 	}
-	if err := admin.QueryRow(ctx, `SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=$1`, tenant.project).Scan(&accepted); err != nil || accepted != 2 {
+	if err := admin.QueryRow(ctx, `SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=$1`, tenant.project).Scan(&accepted); err != nil || accepted != 3 {
 		t.Fatalf("recovery altered original event meter: %d %v", accepted, err)
 	}
 	var consumed int
-	if err := admin.QueryRow(ctx, `SELECT consumed FROM hookstride_data.workspace_intake_grants WHERE allocation_id=$1`, allocation).Scan(&consumed); err != nil || consumed != 2 {
+	if err := admin.QueryRow(ctx, `SELECT consumed FROM hookstride_data.workspace_intake_grants WHERE allocation_id=$1`, allocation).Scan(&consumed); err != nil || consumed != 3 {
 		t.Fatalf("recovery altered the workspace grant: %d %v", consumed, err)
 	}
 	exec(`UPDATE hookstride_data.workspace_intake_grants SET sealed_at=clock_timestamp() WHERE allocation_id=$1`, allocation)

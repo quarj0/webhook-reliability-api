@@ -95,6 +95,12 @@ BEGIN
        ) THEN RETURN false; END IF;
 
     SELECT e.id INTO candidate FROM hookstride_data.events e
+    JOIN LATERAL (
+        SELECT a.outcome, a.failure_type, a.http_status
+        FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id
+        ORDER BY a.attempt_number DESC LIMIT 1
+    ) latest ON latest.outcome='failed' AND latest.failure_type='receiver_http'
+        AND latest.http_status BETWEEN 500 AND 599
     WHERE e.project_id = p AND e.destination_id = d AND e.status = 'failed'
        AND e.replayed_from IS NULL
        AND e.recovery_policy = policy.policy
