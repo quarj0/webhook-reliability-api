@@ -138,7 +138,6 @@ def test_testing_persisted_routing_transforms_signing_and_metadata_only(workspac
 def test_testing_key_audience_scope_rotation_revoke_and_cross_workspace(workspace, settings):  # noqa: F811
     owner, testing_id, root = setup_workspace(workspace, settings)
     foreign_workspace = Account.objects.create(name="Foreign", slug="foreign-testing")
-    settings.TESTING_WORKSPACE_ALLOWED_IDS = {workspace.pk, foreign_workspace.pk}
     foreign, foreign_id, foreign_root = setup_workspace(foreign_workspace, settings)
     destination = create(
         owner, root, "destinations", {"name": "One", "url": "https://receiver.invalid"}
@@ -213,7 +212,7 @@ def test_testing_key_audience_scope_rotation_revoke_and_cross_workspace(workspac
 
 def test_testing_route_scope_is_enforced_in_postgresql_and_api(workspace, settings):  # noqa: F811
     owner, testing_id, root = setup_workspace(workspace, settings)
-    second = owner.post(project_url(workspace), {"name": "Second"}, format="json").json()["id"]
+    second = str(TestingWorkspaceProject.objects.create(account=workspace, name="Legacy Second").pk)
     second_root = project_url(workspace) + second + "/"
     source = create(owner, root, "sources", {"name": "Source", "provider": "custom"})["resource"]
     foreign = create(
@@ -406,7 +405,6 @@ def test_testing_metadata_recovery_retry_manual_scope_and_original_expiry(worksp
     assert history["results"][0]["deliveries"][0]["recovery"]["status"] == "simulated_delivered"
     assert "do-not-store" not in json.dumps(history)
     foreign_account = Account.objects.create(name="Recovery Foreign", slug="recovery-foreign")
-    settings.TESTING_WORKSPACE_ALLOWED_IDS = {workspace.pk, foreign_account.pk}
     foreign, _, foreign_root = setup_workspace(foreign_account, settings)
     assert (
         foreign.post(
@@ -586,3 +584,44 @@ def test_testing_recovery_denies_viewer_revoked_membership_and_token_even_for_du
     )
     deny(other, next_payload, 401, 2)
     deny(other, {**payload, "request_id": str(uuid4())}, 401, 2)
+
+
+def test_global_testing_resource_capacity_follows_plan(workspace, settings):  # noqa: F811
+    from apps.controlplane.models import ProjectSubscription
+
+    owner, _, root = setup_workspace(workspace, settings)
+    for index in range(2):
+        create(owner, root, "sources", {"name": f"Source {index}", "provider": "custom"})
+    assert (
+        owner.post(
+            root + "resources/sources/", {"name": "Third", "provider": "custom"}, format="json"
+        ).status_code
+        == 409
+    )
+    paused = create(
+        owner, root, "sources", {"name": "Paused", "provider": "custom", "is_active": False}
+    )["resource"]
+    path = root + "resources/sources/" + paused["id"] + "/"
+    fields = {"name": "Paused", "provider": "custom", "is_active": True}
+    assert owner.patch(path, fields, format="json").status_code == 409
+    prod = Project.objects.create(
+        account=workspace, name="Billing reference", slug="resource-billing-reference"
+    )
+    subscription = ProjectSubscription.objects.create(
+        project=prod,
+        provider="manual",
+        plan_code="flex",
+        status="active",
+        metadata={"flex_credits": 100},
+    )
+    assert owner.patch(path, fields, format="json").status_code == 200
+    subscription.status = "cancelled"
+    subscription.save(update_fields=["status"])
+    assert owner.get(root + "resources/").status_code == 200
+    assert (
+        owner.post(
+            root + "resources/sources/", {"name": "New", "provider": "custom"}, format="json"
+        ).status_code
+        == 409
+    )
+    assert IncomingSource.objects.filter(project=prod).count() == 0

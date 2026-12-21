@@ -22,7 +22,6 @@ def workspace(settings):
     settings.TESTING_WORKSPACE_SIMULATION_ENABLED = True
     clear_url_caches()
     account = Account.objects.create(name="Isolated Testing", slug="workspace-testing-api")
-    settings.TESTING_WORKSPACE_ALLOWED_IDS = {account.pk}
     return account
 
 
@@ -31,10 +30,14 @@ def client(workspace, role):
     member = AccountMembership.objects.create(account=workspace, user=user, role=role)
     if role == AccountMembership.Role.OWNER:
         UserMFA.objects.create(
-            user=user, encrypted_secret="not-a-provider-key", confirmed_at=timezone.now(),
+            user=user,
+            encrypted_secret="not-a-provider-key",
+            confirmed_at=timezone.now(),
         )
     _, token = ControlToken.issue(
-        user=user, name="Testing API fixture", expires_at=timezone.now() + timedelta(hours=4),
+        user=user,
+        name="Testing API fixture",
+        expires_at=timezone.now() + timedelta(hours=4),
         mfa_verified=role == AccountMembership.Role.OWNER,
     )
     browser = APIClient()
@@ -53,8 +56,12 @@ def test_testing_projects_use_persisted_isolated_ids(workspace, settings):
     assert owner.get(projects).status_code == 404
     settings.TESTING_WORKSPACE_SIMULATION_ENABLED = True
     assert APIClient().get(projects).status_code == 401
-    assert owner.post(projects, {"name": "One", "environment": "production"},
-                      format="json").status_code == 400
+    assert (
+        owner.post(
+            projects, {"name": "One", "environment": "production"}, format="json"
+        ).status_code
+        == 400
+    )
     created = owner.post(projects, {"name": "One"}, format="json")
     assert created.status_code == 201, created.data
     assert created["Cache-Control"] == "private, no-store"
@@ -85,14 +92,15 @@ def test_testing_projects_use_persisted_isolated_ids(workspace, settings):
 
 
 def test_testing_project_and_receipt_authority_revocation_and_limits(
-    workspace, monkeypatch, settings,
+    workspace,
+    monkeypatch,
+    settings,
 ):
     owner, _, _ = client(workspace, AccountMembership.Role.OWNER)
     dev, membership, _ = client(workspace, AccountMembership.Role.DEVELOPER)
     viewer, _, _ = client(workspace, AccountMembership.Role.VIEWER)
     another = Account.objects.create(name="Another workspace", slug="another-testing-workspace")
     foreign, _, _ = client(another, AccountMembership.Role.DEVELOPER)
-    settings.TESTING_WORKSPACE_ALLOWED_IDS = {workspace.pk, another.pk}
     projects = project_url(workspace)
     assert dev.post(projects, {"name": "One"}, format="json").status_code == 403
     assert foreign.get(projects).status_code == 404
@@ -105,10 +113,14 @@ def test_testing_project_and_receipt_authority_revocation_and_limits(
     assert foreign.get(cross).status_code == 404
     request_id = str(uuid4())
     assert viewer.post(receipts, {"request_id": request_id}, format="json").status_code == 403
-    assert dev.post(
-        receipts, {"request_id": request_id, "destination": "https://somewhere.invalid"},
-        format="json",
-    ).status_code == 400
+    assert (
+        dev.post(
+            receipts,
+            {"request_id": request_id, "destination": "https://somewhere.invalid"},
+            format="json",
+        ).status_code
+        == 400
+    )
     monkeypatch.setattr("apps.ingress.testing_workspace_api.MAX_RETAINED_PER_PROJECT", 1)
     count = Event.objects.count()
     before = dev.post(receipts, {"request_id": request_id}, format="json")
@@ -133,10 +145,15 @@ def test_testing_expiry_is_exact_and_prunes_inactive_workspaces(workspace, setti
     receipts = project_url(workspace) + str(project.pk) + "/simulations/"
     cutoff = clock + timedelta(hours=48)
     row = TestingWorkspaceSimulation.objects.create(
-        project=project, request_id=uuid4(), submitted_at=clock, expires_at=cutoff,
+        project=project,
+        request_id=uuid4(),
+        submitted_at=clock,
+        expires_at=cutoff,
     )
     remaining = TestingWorkspaceSimulation.objects.create(
-        project=project, request_id=uuid4(), submitted_at=clock + timedelta(seconds=1),
+        project=project,
+        request_id=uuid4(),
+        submitted_at=clock + timedelta(seconds=1),
         expires_at=cutoff + timedelta(seconds=1),
     )
     clock = cutoff - timedelta(microseconds=1)
@@ -177,9 +194,12 @@ def test_testing_rechecks_committed_revocation_after_http_authentication(workspa
         def revoke():
             close_old_connections()
             try:
-                revoked.append(ControlToken.objects.filter(pk=token_id).update(
-                    is_active=False, revoked_at=timezone.now(),
-                ))
+                revoked.append(
+                    ControlToken.objects.filter(pk=token_id).update(
+                        is_active=False,
+                        revoked_at=timezone.now(),
+                    )
+                )
             finally:
                 close_old_connections()
 
@@ -193,3 +213,41 @@ def test_testing_rechecks_committed_revocation_after_http_authentication(workspa
     response = owner.post(project_url(workspace), {"name": "Must not create"}, format="json")
     assert response.status_code == 401
     assert not TestingWorkspaceProject.objects.filter(account=workspace).exists()
+
+
+def test_global_testing_same_plan_and_paid_workspace_capacity(workspace, settings):
+    from apps.controlplane.models import ProjectSubscription
+
+    another = Account.objects.create(
+        name="Second Free workspace", slug="global-testing-second-free"
+    )
+    paid = Account.objects.create(name="Flex workspace", slug="global-testing-flex")
+    prod = Project.objects.create(account=paid, name="Billing reference", slug="billing-reference")
+    ProjectSubscription.objects.create(
+        project=prod,
+        provider="manual",
+        plan_code="flex",
+        status="active",
+        metadata={"flex_credits": 100},
+    )
+    first, _, _ = client(workspace, AccountMembership.Role.OWNER)
+    second, membership, _ = client(another, AccountMembership.Role.OWNER)
+    flex, _, _ = client(paid, AccountMembership.Role.OWNER)
+    for account, browser in ((workspace, first), (another, second)):
+        root = project_url(account)
+        assert browser.get(root).json()["limit"] == 1
+        assert browser.post(root, {"name": "Testing"}, format="json").status_code == 201
+        assert browser.post(root, {"name": "Over limit"}, format="json").status_code == 409
+    assert first.get(project_url(another)).status_code == 404
+    assert second.get(project_url(workspace)).status_code == 404
+    assert flex.get(project_url(paid)).json()["limit"] == 3
+    for index in range(3):
+        assert (
+            flex.post(project_url(paid), {"name": f"Testing {index}"}, format="json").status_code
+            == 201
+        )
+    assert flex.post(project_url(paid), {"name": "Over limit"}, format="json").status_code == 409
+    assert Project.objects.filter(account=paid).count() == 1
+    membership.is_active = False
+    membership.save(update_fields=["is_active"])
+    assert second.get(project_url(another)).status_code == 404
