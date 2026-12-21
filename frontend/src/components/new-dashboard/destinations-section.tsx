@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { PlanUpgradeNotice, usePlanRestriction } from './plan-upgrade';
 import { DestinationMTLS } from './destination-mtls';
 import { SignedDestinationTest } from './signed-destination-test';
+import { PollingDestinationCard } from './polling-destination-card';
 import { Check, Copy, Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
 import { formatSuccessLatency, formatQueueDepth } from '@/lib/destination-observability';
@@ -81,6 +82,12 @@ export function DestinationsSection({
 
                   <div className="space-y-3">
                     {endpoints.map((ep) => {
+                      if (live && ep.transport === "polling") return (
+                        <PollingDestinationCard key={activeProjectId + ":" + ep.id}
+                          projectId={activeProjectId} item={ep} canEdit={canDestination("edit")}
+                          onEdit={()=>setResourceEdit({kind:"destination",item:ep})}
+                          onToggle={()=>handleToggleEndpoint(ep.id)} />
+                      );
                       const isRevealed = !!revealedSecrets[ep.id];
                       const copyId = "destination-secret:" + ep.id;
                       const hasSecret = typeof ep.secret === "string" && ep.secret.length > 0;

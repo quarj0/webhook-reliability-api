@@ -1,4 +1,5 @@
 import { parseInboundMTLS } from "@/lib/inbound-mtls";
+import { pollingProgress } from "@/lib/activity-read";
 import { allowedEventScopes, issuedKeyMatches, requestedEventScopes, scopeCatalogMetadata } from "@/lib/scoped-event-keys";
 import { sourceMetric } from "@/lib/source-inventory-metrics";
 import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source-setup";
@@ -21,7 +22,9 @@ const failure = (status: number) => reply({ detail: status === 401 ? "Session ex
 async function read(token: string, path: string) {
   try {
     const response = await djangoFetch(path, { signal: AbortSignal.timeout(5000) }, token);
-    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1" };
+    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
+      pollingGroupLimit: [1,3,10].includes(Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")))
+        ? Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")) : 0 };
   } catch { return { status: 503, data: null }; }
 }
 function productionProjects(value: unknown): Row[] | null {
@@ -179,7 +182,9 @@ export async function GET(request: NextRequest) {
     const canManage = projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role)));
     const first = payload.results[0];
     const firstHTTP = payload.results.find(destination => destination.transport === "http");
-    const ids = payload.results.map(destination => destination.id);
+    // Polling has its own leased progress, not HTTP observations. Legacy unknown
+    // transport retains existing observability but never enables mTLS.
+    const ids = payload.results.filter(destination => destination.transport !== "polling").map(destination => destination.id);
     // Destination inventory pages contain at most 50 rows. Do not accept
     // arbitrary caller-chosen IDs for the observability fan-out.
     const observationRequest = ids.length > 0 && ids.length <= 50 && new Set(ids).size === ids.length
@@ -203,7 +208,7 @@ export async function GET(request: NextRequest) {
       ...destinationMetadata(destination), observation: observations?.get(destination.id) ?? null,
     })), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
-      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true, standardWebhooks: !!create && result.standardWebhooks === true, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)} });
+      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true, standardWebhooks: !!create && result.standardWebhooks === true, pollingCreate: !!create && !!result.pollingGroupLimit, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)}, pollingGroupLimit: result.pollingGroupLimit ?? 0 });
   }
   const path = section === "billing" ? "usage/" : "events/?page_size=25";
   const result = await read(token, root + path);
@@ -355,13 +360,17 @@ async function keyMutation(token: string, body: Row) {
 function validDestination(value: unknown): value is Row & {id: string; name: string; url: string; is_active: boolean} {
   return record(value) && typeof value.id === "string" && uuid.test(value.id) &&
     typeof value.name === "string" && typeof value.url === "string" && typeof value.is_active === "boolean" &&
-    (value.signing_protocol === undefined || value.signing_protocol === "hookstride_hmac" || value.signing_protocol === "standard_webhooks") &&
-    (value.transport === undefined || value.transport === "http" || value.transport === "polling");
+    (value.transport === "polling"
+      ? value.url === "" && value.signing_protocol === null &&
+        value.auto_replay_available === false && value.auto_replay_enabled === false
+      : (value.transport === undefined || value.transport === "http") &&
+        (value.signing_protocol === undefined || value.signing_protocol === "hookstride_hmac" ||
+          value.signing_protocol === "standard_webhooks"));
 }
 function destinationMetadata(value: Row) {
   return { id: value.id, name: value.name, url: value.url, is_active: value.is_active,
     transport: value.transport === "http" || value.transport === "polling" ? value.transport : null,
-    signing_protocol: value.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
+    signing_protocol: value.transport === "polling" ? null : value.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
     auto_replay_available: value.auto_replay_available, auto_replay_enabled: value.auto_replay_enabled,
     created_at: value.created_at, updated_at: value.updated_at };
 }
@@ -414,7 +423,7 @@ async function destinationMutation(token: string, body: Row) {
   if (typeof projectId !== "string" || !uuid.test(projectId) ||
       !["create", "edit", "status", "auto_replay", "delete", "rotate"].includes(String(action))) return failure(400);
   const common = ["destination_action", "project_id"];
-  const allowed = action === "create" ? [...common, "name", "url", "signing_protocol"] :
+  const allowed = action === "create" ? [...common, "name", "url", "signing_protocol", "transport"] :
     [...common, "destination_id", ...(action === "edit" ? ["name", "url"] :
       action === "status" ? ["is_active"] : action === "auto_replay" ? ["auto_replay_enabled"] :
       action === "delete" ? ["confirmation_name"] : [])];
@@ -422,8 +431,14 @@ async function destinationMutation(token: string, body: Row) {
   const id = body.destination_id;
   if (action !== "create" && (typeof id !== "string" || !uuid.test(id))) return failure(400);
   if ((action === "create" || action === "edit") &&
-      (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120 || !destinationUrl(body.url)))
-    return reply({detail:"A name and valid HTTPS receiver URL are required."}, 400);
+      (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120))
+    return reply({detail:"A destination name is required."}, 400);
+  if (action === "create" && body.transport !== undefined && body.transport !== "http" && body.transport !== "polling")
+    return failure(400);
+  let polling = action === "create" && body.transport === "polling";
+  if (polling && ("url" in body || "signing_protocol" in body)) return failure(400);
+  if (action === "create" && !polling && !destinationUrl(body.url))
+    return reply({detail:"A valid HTTPS receiver URL is required."}, 400);
   if (action === "create" && body.signing_protocol !== undefined &&
       (body.signing_protocol !== "hookstride_hmac" && body.signing_protocol !== "standard_webhooks")) return failure(400);
   if (action === "status" && typeof body.is_active !== "boolean") return failure(400);
@@ -441,23 +456,32 @@ async function destinationMutation(token: string, body: Row) {
   const root = "/control/v2/projects/" + projectId + "/destinations/";
   const detail = root + id + "/";
   let standard = body.signing_protocol === "standard_webhooks";
-  if (action === "create" && standard) {
+  if (action === "create" && (standard || polling)) {
     const available = await read(token, root);
     if (available.status !== 200) return failure(available.status);
-    if (available.standardWebhooks !== true) return reply({detail:"Standard Webhooks is unavailable for this project."}, 409);
+    if (standard && available.standardWebhooks !== true) return reply({detail:"Standard Webhooks is unavailable for this project."}, 409);
+    if (polling && !available.pollingGroupLimit) return reply({detail:"Polling Streams are unavailable for this project."}, 409);
   }
   if (action !== "create") {
     const existing = await read(token, detail);
     if (existing.status !== 200) return failure(existing.status);
     if (!validDestination(existing.data) || existing.data.id !== id) return failure(502);
     standard = existing.data.signing_protocol === "standard_webhooks";
+    polling = existing.data.transport === "polling";
+    if (polling && ["rotate","auto_replay","delete"].includes(String(action)))
+      return reply({detail:"Use polling consumer management or pause this stream to preserve history."}, 409);
+    if (action === "edit" && (polling ? "url" in body : !destinationUrl(body.url))) return failure(400);
     if (action === "delete" && body.confirmation_name !== existing.data.name) return failure(400);
     if (action === "auto_replay" && existing.data.auto_replay_available !== true) return reply({detail:"Automatic replay is unavailable for this destination."}, 409);
   }
   const path = action === "create" ? root : action === "rotate" ? detail + "rotate-secret/" : detail;
   const method = action === "create" || action === "rotate" ? "POST" : action === "delete" ? "DELETE" : "PATCH";
   if (!await supportsMethod(token, path, method)) return failure(405);
-  const payload = action === "create" || action === "edit" ? {name: (body.name as string).trim(), url: body.url, ...(action === "create" && standard ? {signing_protocol:"standard_webhooks"} : {})} :
+  const payload = action === "create" || action === "edit" ? {
+    name: (body.name as string).trim(),
+    ...(polling ? (action === "create" ? {transport:"polling"} : {}) : {url:body.url}),
+    ...(action === "create" && standard ? {signing_protocol:"standard_webhooks"} : {}),
+  } :
     action === "status" ? {is_active: body.is_active} : action === "auto_replay" ? {auto_replay_enabled: body.auto_replay_enabled} : {};
   try {
     const response = await djangoFetch(path, {method, signal: AbortSignal.timeout(15000),
@@ -469,7 +493,12 @@ async function destinationMutation(token: string, body: Row) {
     if (response.status !== (action === "create" ? 201 : 200)) return failure(response.status);
     const data: unknown = await response.json();
     if (action === "create") {
-      if (!record(data) || !validDestination(data.destination) ||
+      if (polling) {
+        if (!record(data) || !validDestination(data.destination) || data.destination.transport !== "polling" ||
+            "signing_secret" in data) return failure(502);
+        return reply({destination:destinationMetadata(data.destination)},201);
+      }
+      if (!record(data) || !validDestination(data.destination) || data.destination.transport === "polling" ||
           typeof data.signing_secret !== "string" || !data.signing_secret ||
           (standard && (data.destination.signing_protocol !== "standard_webhooks" || !data.signing_secret.startsWith("whsec_"))) ||
           (!standard && data.destination.signing_protocol === "standard_webhooks")) return failure(502);
@@ -777,9 +806,9 @@ async function readContract(token:string,path:string,destination:string){
 const eventStates=["pending","delivering","delivered","failed"];
 function eventSummary(value:unknown) {
   if(!record(value)||typeof value.id!=="string"||!uuid.test(value.id)||
-    typeof value.event_type!=="string"||!eventStates.includes(String(value.status)))return null;
+    typeof value.event_type!=="string"||!eventStates.includes(String(value.status))||!pollingProgress(value))return null;
   const keys=["id","endpoint","destination_name","replayed_from","event_type","status","attempt_count","last_error",
-    "next_attempt_at","created_at","delivered_at","origin","api_key_name","api_key_identifier","client_user_agent","auto_replayed_at"];
+    "next_attempt_at","created_at","delivered_at","origin","api_key_name","api_key_identifier","client_user_agent","auto_replayed_at","transport","polling"];
   return Object.fromEntries(keys.filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]));
 }
 async function inspectorRead(token:string,projectId:string,section:string,query:URLSearchParams){
@@ -796,7 +825,8 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
       const response=await djangoFetch(root+event+"/",{signal:AbortSignal.timeout(8000)},token);
       if(response.status!==200)return failure(response.status);
       const raw=await response.text(), data:unknown=JSON.parse(raw);
-      if(!record(data)||data.id!==event||!Array.isArray(data.attempts)||!data.attempts.every(record))return failure(502);
+      if(!record(data)||data.id!==event||!Array.isArray(data.attempts)||!data.attempts.every(record)||
+        (data.transport==="polling"&&data.attempts.length!==0))return failure(502);
       const summary=eventSummary(data);
       if(!summary)return failure(502);
       const fields=["attempt_number","status_code","duration_ms","internal_pre_dispatch_ms","receiver_response_ms","due_wait_ms",

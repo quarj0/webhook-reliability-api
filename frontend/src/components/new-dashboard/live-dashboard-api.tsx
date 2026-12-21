@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 "use client";
+import { pollingStatus } from "@/lib/activity-read";
 
 import { availableEventScopes } from "@/lib/scoped-event-keys";
 
@@ -553,7 +554,9 @@ export function liveEventRecord(event, detail) {
     destinationId: event.endpoint,
     destinationName: event.destination_name ?? "—",
     destinationUrl: detail?.endpoint_url ?? "—",
-    status:
+    transport: event.transport === "polling" ? "polling" : "http",
+    polling: event.transport === "polling" ? event.polling : null,
+    status: event.transport === "polling" ? (pollingStatus(event) ?? "Polling · Unavailable") :
       {
         delivered: "Delivered",
         failed: "Failed / DLQ",
@@ -657,7 +660,7 @@ export function useLiveResources(enabled, projectId) {
         ...destinationObservationDisplay(ep.observation, ep.id),
         secret: "",
         transport: ep.transport === "http" || ep.transport === "polling" ? ep.transport : null,
-        signingProtocol: ep.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
+        signingProtocol: ep.transport === "polling" ? null : ep.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
         lastDelivery: "—",
         subscribedTypes: [],
         autoReplayAvailable: ep.auto_replay_available === true,

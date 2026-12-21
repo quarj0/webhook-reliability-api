@@ -9,12 +9,31 @@ export function isDeliveryID(value: unknown): value is string {
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
 const count = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+export function pollingProgress(v:Record<string,unknown>) {
+  if (v.transport === undefined || v.transport === "http") return v.polling === undefined || v.polling === null;
+  if (v.transport !== "polling" || !object(v.polling) || v.status !== "pending" ||
+      v.attempt_count !== 0 || v.delivered_at !== null) return false;
+  const p=v.polling;
+  if (typeof p.position !== "string" || !/^[1-9][0-9]{0,18}$/.test(p.position) ||
+      (p.position.length===19&&p.position>"9223372036854775807") || !count(p.consumer_groups) ||
+      !count(p.polled_groups) || !count(p.acknowledged_groups) ||
+      p.acknowledged_groups>p.polled_groups || p.polled_groups>p.consumer_groups) return false;
+  const state=p.consumer_groups===0?"no_consumers":p.acknowledged_groups===p.consumer_groups?"acknowledged":
+    p.polled_groups>0?"polled":"queued";
+  return p.state===state && Object.keys(p).every(k=>["position","consumer_groups","polled_groups","acknowledged_groups","state"].includes(k));
+}
+
+export function pollingStatus(event: Pick<DeliveryEvent,"status"|"transport"|"polling">) {
+  if (event.transport!=="polling") return null;
+  return event.polling ? {queued:"Polling · Queued",polled:"Polling · Polled",acknowledged:"Polling · Acknowledged",no_consumers:"Polling · No consumers"}[event.polling.state] : "Polling · Unavailable";
+}
+
 function eventRow(v: unknown): v is DeliveryEvent {
   return object(v) && isDeliveryID(v.id) && typeof v.event_type === "string" &&
     typeof v.destination_name === "string" && typeof v.created_at === "string" &&
     Number.isFinite(Date.parse(v.created_at)) &&
     (v.delivered_at === null || (typeof v.delivered_at === "string" && Number.isFinite(Date.parse(v.delivered_at)))) &&
-    typeof v.status === "string" && ["pending", "delivering", "delivered", "failed"].includes(v.status) && count(v.attempt_count);
+    typeof v.status === "string" && ["pending", "delivering", "delivered", "failed"].includes(v.status) && count(v.attempt_count) && pollingProgress(v);
 }
 export function parseEventPage(v: unknown): PageResult<DeliveryEvent> | null {
   if (!object(v) || !count(v.count) || !Array.isArray(v.results) || v.results.length > 100 ||
@@ -27,7 +46,7 @@ export function parseEventPage(v: unknown): PageResult<DeliveryEvent> | null {
 export function parseEventDetail(v: unknown, id: string): DeliveryEventDetail | null {
   if (!eventRow(v) || v.id !== id) return null;
   const d = v as unknown as Record<string, unknown>;
-  if (!Array.isArray(d.attempts) || !d.attempts.every(a => object(a) &&
+  if (!Array.isArray(d.attempts) || (v.transport==="polling" && d.attempts.length>0) || !d.attempts.every(a => object(a) &&
       count(a.attempt_number) && a.attempt_number > 0 && typeof a.created_at === "string" &&
       Number.isFinite(Date.parse(a.created_at)))) return null;
   return v as DeliveryEventDetail;

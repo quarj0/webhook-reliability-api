@@ -188,6 +188,20 @@ export function useDestinationActions({
 
   const handleCreateDestination = async (e) => {
     e.preventDefault();
+    const method = new FormData(e.currentTarget).get("delivery-method");
+    if (method === "polling") {
+      if (!live || !canDestination("pollingCreate") || !newDestName.trim()) return;
+      try {
+        await mutateDestination("create", {name:newDestName.trim(),transport:"polling"});
+        setNewDestName("");
+        setNewDestUrl("");
+        setShowAddDestModal(false);
+        triggerToast("Polling Stream Registered", "Consumer management becomes available after stream configuration is published.");
+      } catch (error) {
+        triggerToast("Destination creation failed", error.message);
+      }
+      return;
+    }
     if (!newDestName.trim() || !newDestUrl.trim()) return;
     try {
       const url = new URL(newDestUrl.trim());

@@ -21,6 +21,8 @@ export interface SearchableEvent {
   httpCode: number;
   latencyMs: number | string;
   attemptCount?: number;
+  transport?: "http"|"polling";
+  polling?: {consumer_groups:number;acknowledged_groups:number} | null;
   attempts: unknown[];
 }
 
@@ -399,6 +401,9 @@ export function SearchableLogsSection({
                       </div>
                     </td>
                     <td className="py-3 px-4 align-top font-mono">
+                      {ev.transport === "polling" ? <span className="text-zinc-400 text-xs">
+                        {ev.polling?.acknowledged_groups ?? "—"} / {ev.polling?.consumer_groups ?? "—"} groups acknowledged
+                      </span> : <>
                       <span
                         className={
                           ev.httpCode >= 200 && ev.httpCode < 300
@@ -416,10 +421,10 @@ export function SearchableLogsSection({
                           : ev.latencyMs}{" "}
                         • {live ? (ev.attemptCount ?? "—") : ev.attempts.length}{" "}
                         att
-                      </div>
+                      </div></>}
                     </td>
                     <td className="py-3 px-4 align-top text-right">
-                      <button
+                      {ev.transport !== "polling" && <button
                         disabled={live}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -429,7 +434,7 @@ export function SearchableLogsSection({
                       >
                         <RotateCcw className="w-3 h-3 text-indigo-400" />
                         Replay
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 );
