@@ -68,26 +68,35 @@ RETURNS bigint LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
     SELECT COALESCE(sum(h.units),0)::bigint
     FROM hookstride_data.credit_holds h
     JOIN hookstride_data.workspace_intake_projects b ON b.project_id=h.project_id AND b.workspace_id=h.workspace_id
+    JOIN hookstride_data.workspace_intake_grants g ON g.workspace_id=h.workspace_id
+        AND g.month=date_trunc('month',clock_timestamp() AT TIME ZONE 'UTC')::date
+        AND g.sealed_at IS NULL AND g.expires_at>clock_timestamp()
+    JOIN hookstride_data.workspace_intake_grant_projects gp
+        ON gp.allocation_id=g.allocation_id AND gp.project_id=h.project_id
     JOIN hookstride_data.projects p ON p.id=h.project_id AND p.active AND p.environment='production'
-        AND p.config_expires_at>statement_timestamp()
-    WHERE h.workspace_id=owner_id AND h.state='held' AND h.expires_at>statement_timestamp()
+        AND p.config_expires_at>clock_timestamp()
+    WHERE h.workspace_id=owner_id AND h.state='held' AND h.expires_at>clock_timestamp()
       AND NOT EXISTS (
         SELECT 1 FROM hookstride_data.events e
         LEFT JOIN hookstride_data.destinations d ON d.project_id=e.project_id AND d.id=e.destination_id
         WHERE e.project_id=h.project_id AND e.credit_hold_id=h.id AND
-          (d.id IS NULL OR NOT d.active OR (d.transport='polling' AND p.polling_admission_epoch IS NULL))
+          (d.id IS NULL OR NOT d.active OR d.transport NOT IN ('http','polling') OR
+            (d.transport='polling' AND (p.polling_admission_epoch IS NULL OR NOT EXISTS (
+                SELECT 1 FROM hookstride_data.polling_streams stream
+                WHERE stream.project_id=e.project_id AND stream.destination_id=e.destination_id
+            ))))
       )
       AND (
         h.source_activation IS NULL OR EXISTS (
             SELECT 1 FROM hookstride_data.managed_inbound_authority a WHERE a.project_id=h.project_id
               AND a.activation_id=h.source_activation AND a.prepared_allocation_id IS NULL
-              AND a.expires_at>statement_timestamp()
+              AND a.expires_at>clock_timestamp()
         )
       )
       AND NOT EXISTS (
         SELECT 1 FROM hookstride_data.inbound_receipts r WHERE r.project_id=h.project_id AND r.credit_hold_id=h.id
           AND NOT EXISTS (SELECT 1 FROM hookstride_data.inbound_source_configs s WHERE s.project_id=r.project_id
-                           AND s.id=r.source_id AND s.expires_at>statement_timestamp())
+                           AND s.id=r.source_id AND s.expires_at>clock_timestamp())
       );
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.credit_hold_priority_units(uuid) FROM PUBLIC;
@@ -136,6 +145,25 @@ BEGIN
     IF capacity.admission_contract_version<>1 OR capacity.worker_until IS NULL OR capacity.worker_until<=now_at THEN
         RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='credit hold worker unavailable';
     END IF;
+    -- The capacity lock can wait; the already-locked authority must still
+    -- have a fresh lease at the actual persistence decision.
+    IF NOT EXISTS (
+        SELECT 1 FROM hookstride_data.projects p
+        JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
+        JOIN hookstride_data.workspace_intake_grants g ON g.workspace_id=b.workspace_id
+          AND g.month=date_trunc('month',now_at AT TIME ZONE 'UTC')::date
+        JOIN hookstride_data.workspace_intake_grant_projects gp
+          ON gp.allocation_id=g.allocation_id AND gp.project_id=p.id
+        WHERE p.id=target AND b.workspace_id=owner_id AND p.active AND p.environment='production'
+          AND p.config_expires_at>now_at AND g.sealed_at IS NULL AND g.expires_at>now_at
+          AND g.allocated-g.consumed-hookstride_data.credit_hold_priority_units(owner_id)<quantity
+    ) OR (inbound_activation IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM hookstride_data.managed_inbound_authority a WHERE a.project_id=target
+          AND a.activation_id=inbound_activation AND a.prepared_allocation_id IS NULL AND a.expires_at>now_at
+    )) THEN
+        RAISE EXCEPTION USING ERRCODE='HS429',MESSAGE='credit hold authority is no longer current';
+    END IF;
+
 
     SELECT COALESCE(sum(h.items),0) AS items,COALESCE(sum(h.stored_bytes),0) AS bytes
     INTO totals FROM hookstride_data.credit_holds h WHERE h.workspace_id=owner_id AND h.state='held';
@@ -164,15 +192,21 @@ RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 DECLARE
     h hookstride_data.credit_holds%ROWTYPE;
     allowance bigint;
+    candidate_project uuid;
+    candidate_workspace uuid;
     endpoint record;
 BEGIN
-    SELECT * INTO h FROM hookstride_data.credit_holds WHERE id=target AND state='held' FOR UPDATE;
-    IF NOT FOUND OR h.expires_at<=clock_timestamp() THEN RETURN false; END IF;
+    SELECT project_id,workspace_id INTO candidate_project,candidate_workspace
+      FROM hookstride_data.credit_holds WHERE id=target AND state='held';
+    IF NOT FOUND THEN RETURN false; END IF;
     SELECT p.monthly_limit INTO allowance FROM hookstride_data.projects p
     JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
-    WHERE p.id=h.project_id AND b.workspace_id=h.workspace_id AND p.active
+    WHERE p.id=candidate_project AND b.workspace_id=candidate_workspace AND p.active
       AND p.environment='production' AND p.config_expires_at>clock_timestamp() FOR SHARE OF p,b;
     IF NOT FOUND THEN RETURN false; END IF;
+    SELECT * INTO h FROM hookstride_data.credit_holds WHERE id=target AND state='held'
+      AND project_id=candidate_project AND workspace_id=candidate_workspace FOR UPDATE SKIP LOCKED;
+    IF NOT FOUND OR h.expires_at<=clock_timestamp() THEN RETURN false; END IF;
     IF (SELECT count(*) FROM hookstride_data.events e
         WHERE e.project_id=h.project_id AND e.credit_hold_id=h.id AND e.status='held_for_credits') <> h.routed_items
        OR EXISTS (SELECT 1 FROM hookstride_data.events e WHERE e.project_id=h.project_id
@@ -191,8 +225,11 @@ BEGIN
           WHERE e.project_id=h.project_id AND e.credit_hold_id=h.id AND e.status='held_for_credits'
       ) ORDER BY d.id FOR SHARE OF d
     LOOP
-      IF NOT endpoint.active OR (endpoint.transport='polling' AND endpoint.polling_admission_epoch IS NULL)
-         OR endpoint.transport NOT IN ('http','polling') THEN RETURN false; END IF;
+      IF NOT endpoint.active OR endpoint.transport NOT IN ('http','polling')
+         OR (endpoint.transport='polling' AND (endpoint.polling_admission_epoch IS NULL OR NOT EXISTS (
+             SELECT 1 FROM hookstride_data.polling_streams s
+             WHERE s.project_id=h.project_id AND s.destination_id=endpoint.id
+         ))) THEN RETURN false; END IF;
     END LOOP;
     IF h.source_activation IS NOT NULL THEN
         PERFORM 1 FROM hookstride_data.managed_inbound_authority a WHERE a.project_id=h.project_id
@@ -269,6 +306,24 @@ BEGIN
         WHERE project_id=h.project_id AND credit_hold_id=h.id;
       UPDATE hookstride_data.credit_hold_runtime
         SET active_items=active_items-h.items,active_bytes=active_bytes-h.stored_bytes WHERE singleton;
+      -- A grant or capacity lock can have delayed this transaction.
+      -- Recheck current project/source time-bounded authority before the
+      -- single final release decision, not just at the start of the sweep.
+      IF NOT EXISTS (SELECT 1 FROM hookstride_data.projects p WHERE p.id=h.project_id
+            AND p.active AND p.environment='production' AND p.config_expires_at>clock_timestamp())
+         OR (h.source_activation IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM hookstride_data.managed_inbound_authority a WHERE a.project_id=h.project_id
+              AND a.activation_id=h.source_activation AND a.prepared_allocation_id IS NULL
+              AND a.expires_at>clock_timestamp()
+         )) OR EXISTS (
+            SELECT 1 FROM hookstride_data.inbound_receipts r WHERE r.project_id=h.project_id
+              AND r.credit_hold_id=h.id AND NOT EXISTS (
+                SELECT 1 FROM hookstride_data.inbound_source_configs s WHERE s.project_id=r.project_id
+                  AND s.id=r.source_id AND s.expires_at>clock_timestamp()
+              )
+         ) THEN
+          RAISE EXCEPTION USING ERRCODE='HS431',MESSAGE='credit hold authority expired during funding';
+      END IF;
       UPDATE hookstride_data.credit_holds SET state='released',finalized_at=clock_timestamp()
         WHERE id=h.id AND expires_at>clock_timestamp();
       IF NOT FOUND THEN
@@ -287,8 +342,15 @@ DECLARE
     h hookstride_data.credit_holds%ROWTYPE;
     now_at timestamptz;
     routed bigint;
+    candidate_project uuid;
 BEGIN
-    SELECT * INTO h FROM hookstride_data.credit_holds WHERE id=target AND state='held' FOR UPDATE;
+    SELECT project_id INTO candidate_project FROM hookstride_data.credit_holds
+     WHERE id=target AND state='held';
+    IF NOT FOUND THEN RETURN false; END IF;
+    PERFORM 1 FROM hookstride_data.projects WHERE id=candidate_project FOR SHARE;
+    IF NOT FOUND THEN RETURN false; END IF;
+    SELECT * INTO h FROM hookstride_data.credit_holds
+      WHERE id=target AND project_id=candidate_project AND state='held' FOR UPDATE SKIP LOCKED;
     now_at:=clock_timestamp();
     IF NOT FOUND OR h.expires_at>now_at THEN RETURN false; END IF;
     -- No outbox exists for held events. Scrub payload and retain only metadata
@@ -341,6 +403,10 @@ CREATE OR REPLACE FUNCTION hookstride_data.release_deleted_credit_hold_capacity(
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 BEGIN
     IF OLD.state='held' THEN
+        IF EXISTS (SELECT 1 FROM hookstride_data.projects p WHERE p.id=OLD.project_id AND p.active) THEN
+            RAISE EXCEPTION USING ERRCODE='23514',
+                MESSAGE='active acknowledged credit hold cannot be deleted';
+        END IF;
         UPDATE hookstride_data.credit_hold_runtime SET active_items=active_items-OLD.items,
             active_bytes=active_bytes-OLD.stored_bytes WHERE singleton;
     END IF;

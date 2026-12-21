@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -46,6 +47,8 @@ func seedCreditHoldWorkspace(t *testing.T, ctx context.Context, pool *pgxpool.Po
 		// Other tests exercise the uncommissioned runtime in the same
 		// disposable database, so never leave a ready hold lease behind.
 		c := context.Background()
+		_, _ = pool.Exec(c, "UPDATE hookstride_data.projects SET active=false WHERE id IN (SELECT project_id FROM hookstride_data.workspace_intake_projects WHERE workspace_id=$1::uuid)", workspace)
+		_, _ = pool.Exec(c, "DELETE FROM hookstride_data.events WHERE credit_hold_id IN (SELECT id FROM hookstride_data.credit_holds WHERE workspace_id=$1::uuid AND state='held')", workspace)
 		_, _ = pool.Exec(c, "DELETE FROM hookstride_data.credit_holds WHERE workspace_id=$1::uuid", workspace)
 		_, _ = pool.Exec(c, "UPDATE hookstride_data.credit_hold_runtime SET admission_contract_version=0,worker_until=NULL,workspace_items=1000 WHERE singleton")
 	})
@@ -544,4 +547,125 @@ func TestCreditHoldMixedFanoutDoesNotPublishPollingPositionBeforeFunding(t *test
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.polling_items WHERE project_id=$1", tenant.project).Scan(&positions); err != nil || positions != 1 {
 		t.Fatalf("funded polling publication %d %v", positions, err)
 	}
+}
+
+func TestCreditHoldBatchCountsZeroRouteReceiptsAndFanoutCopies(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	tenant := seedTenant(t, ctx, pool, 0)
+	workspace := seedCreditHoldWorkspace(t, ctx, pool, 0, 2, tenant)
+	store := postgresStore{pool}
+	source := inboundSource{ID: tenant.endpoints[1], Project: tenant.project, Provider: "gocardless",
+		Routes: []inboundRoute{{Pattern: "payments.confirmed", Destination: tenant.endpoints[0]}, {Pattern: "payments.confirmed", Destination: tenant.endpoints[1]}}}
+	if err := pool.QueryRow(ctx, `INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at)
+		VALUES($1,clock_timestamp()+interval '1 hour') RETURNING activation_id::text`, tenant.project).Scan(&source.activation); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := parseInboundBatch(source, []byte(`{"events":[{"id":"EV-hold-1","resource_type":"payments","action":"confirmed"},{"id":"EV-hold-2","resource_type":"payments","action":"failed"}]}`))
+	if err != nil || len(msgs) != 2 || len(msgs[0].Destinations) != 2 || len(msgs[1].Destinations) != 0 {
+		t.Fatalf("batch shape %+v %v", msgs, err)
+	}
+	if _, err = store.acceptInboundBatch(ctx, source, msgs); !errors.Is(err, errCreditHoldFull) {
+		t.Fatalf("mixed batch undercounted capacity: %v", err)
+	}
+	expectCreditCounts(t, ctx, pool, workspace, 0, 0, 0)
+	var receipts int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.inbound_receipts WHERE project_id=$1", tenant.project).Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatalf("rejected batch recorded receipts %d %v", receipts, err)
+	}
+}
+
+func TestCreditHoldAccountErasureAndFundingUseSameLockOrder(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	tenant := seedTenant(t, ctx, pool, 0)
+	workspace := seedCreditHoldWorkspace(t, ctx, pool, 0, 5, tenant)
+	store := postgresStore{pool}
+	events, _, err := store.accept(ctx, sha256.Sum256([]byte(tenant.key)), acceptance{
+		AllowCreditHold: true, Deliveries: []delivery{{tenant.endpoints[0], "fixture.erasure", json.RawMessage(`{"id":"synthetic"}`)}}})
+	if err != nil || len(events) != 1 {
+		t.Fatalf("hold failed %v", err)
+	}
+	var holdID string
+	if err := pool.QueryRow(ctx, "SELECT credit_hold_id::text FROM hookstride_data.events WHERE id=$1", events[0].ID).Scan(&holdID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM hookstride_data.credit_holds WHERE id=$1", holdID); err == nil {
+		t.Fatal("active acknowledged hold was deleted")
+	}
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.workspace_intake_grants SET allocated=1 WHERE workspace_id=$1", workspace); err != nil {
+		t.Fatal(err)
+	}
+	erase, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer erase.Rollback(ctx)
+	if _, err = erase.Exec(ctx, "UPDATE hookstride_data.projects SET active=false WHERE id=$1", tenant.project); err != nil {
+		t.Fatal(err)
+	}
+	reply := make(chan error, 1)
+	go func() {
+		var ok bool
+		err := pool.QueryRow(ctx, "SELECT hookstride_data.fund_credit_hold($1)", holdID).Scan(&ok)
+		if err == nil && ok {
+			err = fmt.Errorf("funded an erased project")
+		}
+		reply <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	// Erasure takes the project lock before deleting hold/receipt/event data.
+	if _, err = erase.Exec(ctx, "DELETE FROM hookstride_data.events WHERE id=$1", events[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = erase.Exec(ctx, "DELETE FROM hookstride_data.credit_holds WHERE id=$1", holdID); err != nil {
+		t.Fatal(err)
+	}
+	if err = erase.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-reply; err != nil {
+		t.Fatal(err)
+	}
+	expectCreditCounts(t, ctx, pool, workspace, 0, 0, 0)
+}
+
+func TestCreditHoldPausedDestinationDoesNotReserveUnrelatedFundedTraffic(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	tenant := seedTenant(t, ctx, pool, 0)
+	workspace := seedCreditHoldWorkspace(t, ctx, pool, 0, 5, tenant)
+	store := postgresStore{pool}
+	h := (api{publicV2API: true, writes: store, reads: store}).routes()
+	send := func(destination, key string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"endpoint":"%s","event_type":"hold.pause","payload":{}}`, destination)
+		return creditRequest(h, "POST", "/api/v2/events/", tenant.key, key, body)
+	}
+	held := creditEvent(t, send(tenant.endpoints[0], "held-paused"), 202)
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.destinations SET active=false WHERE project_id=$1 AND id=$2", tenant.project, tenant.endpoints[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.workspace_intake_grants SET allocated=1 WHERE workspace_id=$1", workspace); err != nil {
+		t.Fatal(err)
+	}
+	funded := creditEvent(t, send(tenant.endpoints[1], "still-funded"), 201)
+	if funded.Status != "pending" {
+		t.Fatal("unrelated funded route was held")
+	}
+	expectCreditCounts(t, ctx, pool, workspace, 1, 1, 1)
+	var holdID string
+	if err := pool.QueryRow(ctx, "SELECT credit_hold_id::text FROM hookstride_data.events WHERE id=$1", held.ID).Scan(&holdID); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	if err := pool.QueryRow(ctx, "SELECT hookstride_data.fund_credit_hold($1)", holdID).Scan(&ok); err != nil || ok {
+		t.Fatalf("paused destination released %v %v", ok, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.destinations SET active=true WHERE project_id=$1 AND id=$2", tenant.project, tenant.endpoints[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.workspace_intake_grants SET allocated=2 WHERE workspace_id=$1", workspace); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT hookstride_data.fund_credit_hold($1)", holdID).Scan(&ok); err != nil || !ok {
+		t.Fatalf("resumed hold unavailable %v %v", ok, err)
+	}
+	expectCreditCounts(t, ctx, pool, workspace, 2, 0, 2)
 }

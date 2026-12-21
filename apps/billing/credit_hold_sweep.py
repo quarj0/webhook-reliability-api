@@ -37,7 +37,7 @@ def _process_one(target, hold_id):
         target.execute("SET LOCAL statement_timeout='5s'")
         row = target.execute("""
             SELECT expires_at<=clock_timestamp() FROM hookstride_data.credit_holds
-            WHERE id=%s AND state='held' FOR UPDATE SKIP LOCKED
+            WHERE id=%s AND state='held'
         """, (hold_id,)).fetchone()
         if row is None:
             return
@@ -51,7 +51,10 @@ def _process_one(target, hold_id):
                 target.execute("""
                     UPDATE hookstride_data.credit_holds
                     SET next_check_at=clock_timestamp()+interval '60 seconds'
-                    WHERE id=%s AND state='held'
+                    WHERE id IN (
+                        SELECT id FROM hookstride_data.credit_holds
+                        WHERE id=%s AND state='held' FOR UPDATE SKIP LOCKED
+                    )
                 """, (hold_id,))
 
 

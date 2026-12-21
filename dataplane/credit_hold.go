@@ -35,7 +35,7 @@ func creditHoldFailure(err error) error {
 // Reserve the bounded workspace buffer only after normal metering rejected
 // the authorized transaction. Bound actual canonical JSON expansion, fanout
 // and metadata. A batch with zero routed destinations still occupies a slot.
-func reserveCreditHold(ctx context.Context, tx pgx.Tx, project string, units int, items []delivery, extraBytes int, activation string) (creditHold, error) {
+func reserveCreditHold(ctx context.Context, tx pgx.Tx, project string, units, slots int, items []delivery, extraBytes int, activation string) (creditHold, error) {
 	var hold creditHold
 	raw, err := json.Marshal(items)
 	if err != nil {
@@ -53,7 +53,7 @@ func reserveCreditHold(ctx context.Context, tx pgx.Tx, project string, units int
 	}
 	stored += int64(extraBytes) + int64(units)*256
 	err = tx.QueryRow(ctx, `SELECT hold_id::text,deadline FROM
-		hookstride_data.reserve_credit_hold($1::uuid,$2,$3,$4,$5,NULLIF($6,'')::uuid)`, project, units, max(units, len(items)), len(items), stored, activation).Scan(&hold.id, &hold.expires)
+		hookstride_data.reserve_credit_hold($1::uuid,$2,$3,$4,$5,NULLIF($6,'')::uuid)`, project, units, slots, len(items), stored, activation).Scan(&hold.id, &hold.expires)
 	return hold, creditHoldFailure(err)
 }
 
@@ -98,7 +98,7 @@ func writeCreditHoldEvents(ctx context.Context, tx pgx.Tx, project string, items
 }
 
 func holdOutbound(ctx context.Context, tx pgx.Tx, project string, items []delivery, input acceptance) ([]event, error) {
-	hold, err := reserveCreditHold(ctx, tx, project, len(items), items, len(input.Key)+len(input.Scope), "")
+	hold, err := reserveCreditHold(ctx, tx, project, len(items), len(items), items, len(input.Key)+len(input.Scope), "")
 	if err != nil {
 		return nil, err
 	}

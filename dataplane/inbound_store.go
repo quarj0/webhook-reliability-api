@@ -155,7 +155,7 @@ func holdInboundItems(ctx context.Context, tx pgx.Tx, source inboundSource, mess
 	results := make([]inboundResult, len(messages))
 	itemGroups := make([][]delivery, len(messages))
 	var allItems []delivery
-	units, extraBytes := 0, 0
+	units, slots, extraBytes := 0, 0, 0
 	for _, i := range order {
 		result, items, err := reserveInboundItem(ctx, tx, source, messages[i])
 		if err != nil {
@@ -166,6 +166,7 @@ func holdInboundItems(ctx context.Context, tx pgx.Tx, source inboundSource, mess
 			continue
 		}
 		units++
+		slots += max(1, len(items))
 		extraBytes += len(messages[i].Key) + len(messages[i].Type)
 		itemGroups[i] = items
 		allItems = append(allItems, items...)
@@ -173,7 +174,7 @@ func holdInboundItems(ctx context.Context, tx pgx.Tx, source inboundSource, mess
 	if units == 0 {
 		return results, nil
 	}
-	hold, err := reserveCreditHold(ctx, tx, source.Project, units, allItems, extraBytes, source.activation)
+	hold, err := reserveCreditHold(ctx, tx, source.Project, units, slots, allItems, extraBytes, source.activation)
 	if err != nil {
 		return nil, err
 	}
