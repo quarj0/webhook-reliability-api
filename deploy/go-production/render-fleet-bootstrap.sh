@@ -1,12 +1,18 @@
 #!/bin/sh
 # Render an operator-reviewed transaction only; never connect to PostgreSQL.
 set -eu
-if [ "$#" -ne 2 ]; then
-    echo "Usage: $0 EXPECTED_PRODUCTION_DATABASE EXPECTED_GO_TARGET_UUID" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    echo "Usage: $0 EXPECTED_PRODUCTION_DATABASE EXPECTED_GO_TARGET_UUID [--create-roles|--precreated-roles]" >&2
     exit 2
 fi
 database=$1
 target=$2
+mode=${3:-combined}
+case "$mode" in
+    combined|--create-roles) precreated=false ;;
+    --precreated-roles) precreated=true ;;
+    *) echo "Unknown bootstrap mode." >&2; exit 2 ;;
+esac
 if ! printf '%s\n' "$database" | grep -Eq '^[a-zA-Z_][a-zA-Z0-9_]{0,62}$' ||
     [ "$database" = hookstride_go_staging ]; then
     echo "Expected a production database identifier, not staging." >&2
@@ -24,6 +30,49 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 SET LOCAL hookstride.bootstrap_database = '$database';
 SET LOCAL hookstride.bootstrap_target = '$target';
+SET LOCAL hookstride.bootstrap_precreated = '$precreated';
+SQL
+if [ "$mode" = --create-roles ]; then
+    # Separate authenticated database administrator: no application role escalation.
+    cat <<'SQL'
+SET LOCAL search_path = pg_catalog;
+DO $$
+BEGIN
+    IF current_database() <> current_setting('hookstride.bootstrap_database')
+       OR current_user <> session_user
+       OR current_setting('session_replication_role') <> 'origin'
+       OR NOT EXISTS (SELECT FROM pg_roles WHERE rolname = current_user
+                      AND (rolsuper OR rolcreaterole))
+       OR to_regclass('public.webhooks_account') IS NULL
+       OR to_regclass('public.webhooks_project') IS NULL
+       OR to_regclass('public.billing_workspacegoallocation') IS NULL
+       OR to_regclass('hookstride_data.workspace_escrow_authority') IS NULL
+       OR current_user = (SELECT pg_get_userbyid(relowner)
+                          FROM pg_class WHERE oid = 'hookstride_data.projects'::regclass)
+       OR (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
+          IS DISTINCT FROM current_setting('hookstride.bootstrap_target')::uuid
+       OR to_regclass('hookstride_data.compatible_delivery_logins') IS NOT NULL
+       OR EXISTS (SELECT FROM hookstride_data.projects)
+       OR EXISTS (SELECT FROM hookstride_data.events)
+       OR EXISTS (SELECT FROM hookstride_data.delivery_outbox)
+       OR EXISTS (SELECT FROM hookstride_data.workspace_intake_grants)
+       OR EXISTS (SELECT FROM hookstride_data.api_keys)
+       OR EXISTS (SELECT FROM hookstride_data.acceptance_receipts)
+       OR EXISTS (SELECT FROM hookstride_data.inbound_receipts)
+       OR EXISTS (SELECT FROM pg_roles WHERE rolname IN (
+           'hookstride_prod_go_api', 'hookstride_prod_go_worker',
+           'hookstride_prod_go_legacy', 'hookstride_prod_go_publisher'
+       )) THEN
+        RAISE EXCEPTION 'Wrong administrator, database, pin or existing fleet roles';
+    END IF;
+END;
+$$;
+SQL
+    cat "$root/deploy/go-production/fleet-roles.sql"
+    printf '\nCOMMIT;\n'
+    exit 0
+fi
+cat <<SQL
 DO \$\$
 BEGIN
     IF current_database() <> current_setting('hookstride.bootstrap_database')
@@ -61,10 +110,49 @@ BEGIN
        OR EXISTS (SELECT FROM hookstride_data.inbound_receipts) THEN
         RAISE EXCEPTION 'Nonempty Go schema requires explicit reconciliation';
     END IF;
-    IF EXISTS (SELECT FROM pg_roles WHERE rolname IN (
+    -- A separate administrator can precreate only the four pristine logins.
+    -- Reject partial sets, privileged attributes, memberships/role settings,
+    -- or existing object ownership or explicit ACLs anywhere in the cluster.
+    IF current_setting('hookstride.bootstrap_precreated')::boolean THEN
+        IF (SELECT count(*) FROM pg_roles WHERE rolname IN (
+                'hookstride_prod_go_api', 'hookstride_prod_go_worker',
+                'hookstride_prod_go_legacy', 'hookstride_prod_go_publisher'
+            )) <> 4
+            OR EXISTS (
+                SELECT FROM pg_roles r WHERE r.rolname IN (
+                    'hookstride_prod_go_api', 'hookstride_prod_go_worker',
+                    'hookstride_prod_go_legacy', 'hookstride_prod_go_publisher'
+                ) AND (
+                    NOT r.rolcanlogin OR r.rolsuper OR r.rolcreaterole
+                    OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls OR r.rolinherit
+                    OR EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid)
+                    -- PostgreSQL 16+ may grant the creator ADMIN OPTION only.
+                    -- Never allow direct/indirect use of the runtime role by others.
+                    OR EXISTS (
+                        SELECT FROM pg_auth_members m
+                        WHERE m.roleid = r.oid AND (
+                            m.inherit_option OR m.set_option OR NOT m.admin_option
+                            OR NOT EXISTS (SELECT FROM pg_roles a WHERE a.oid = m.member
+                                           AND (a.rolsuper OR a.rolcreaterole))
+                        )
+                    )
+                    OR EXISTS (SELECT FROM pg_db_role_setting s WHERE s.setrole = r.oid)
+                    OR EXISTS (
+                        SELECT FROM pg_shdepend d
+                        WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = r.oid
+                          AND d.classid <> 'pg_auth_members'::regclass
+                    )
+                )
+            ) THEN
+            RAISE EXCEPTION 'Precreated fleet logins must be complete, restricted and pristine';
+        END IF;
+    ELSIF EXISTS (SELECT FROM pg_roles WHERE rolname IN (
         'hookstride_prod_go_worker', 'hookstride_prod_go_legacy',
         'hookstride_prod_go_publisher', 'hookstride_prod_go_api'
-    )) OR to_regclass('hookstride_data.compatible_delivery_logins') IS NOT NULL
+    )) THEN
+        RAISE EXCEPTION 'Existing fleet roles require inspection; refusing partial bootstrap';
+    END IF;
+    IF to_regclass('hookstride_data.compatible_delivery_logins') IS NOT NULL
        OR to_regprocedure('hookstride_data.prune_commissioned_history(uuid)') IS NOT NULL
        OR EXISTS (SELECT FROM pg_constraint
           WHERE conrelid = 'hookstride_data.projects'::regclass
@@ -87,14 +175,11 @@ CREATE INDEX IF NOT EXISTS workspace_intake_projects_workspace_idx
 -- No passwords or worker compatibility attestation are installed here.
 -- API login receives only target-identity and scoped routine execution.
 -- Never extend it with direct operational table grants.
-CREATE ROLE hookstride_prod_go_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
-    NOINHERIT NOREPLICATION NOBYPASSRLS;
-CREATE ROLE hookstride_prod_go_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
-    NOINHERIT NOREPLICATION NOBYPASSRLS;
-CREATE ROLE hookstride_prod_go_legacy LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
-    NOINHERIT NOREPLICATION NOBYPASSRLS;
-CREATE ROLE hookstride_prod_go_publisher LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
-    NOINHERIT NOREPLICATION NOBYPASSRLS;
+SQL
+if [ "$mode" = combined ]; then
+    cat "$root/deploy/go-production/fleet-roles.sql"
+fi
+cat <<'SQL'
 GRANT USAGE ON SCHEMA hookstride_data TO hookstride_prod_go_api, hookstride_prod_go_worker;
 GRANT SELECT (singleton, id) ON hookstride_data.workspace_escrow_authority
     TO hookstride_prod_go_api, hookstride_prod_go_worker;
