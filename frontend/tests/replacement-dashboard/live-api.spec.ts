@@ -206,8 +206,8 @@ test('live destination controls persist only accepted backend changes and displa
   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3213'});
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   const destinationId='55555555-5555-5555-5555-555555555555';
-  const secret='fixture-signing-secret-not-real';
-  const rotated='fixture-rotated-signing-secret-not-real';
+  const secret='whsec_' + Buffer.alloc(32,9).toString('base64');
+  const rotated='whsec_' + Buffer.alloc(32,8).toString('base64');
   let items: Record<string,unknown>[]=[];
   let protectedDelete=true;
   const writes: Record<string,unknown>[]=[];
@@ -219,7 +219,7 @@ test('live destination controls persist only accepted backend changes and displa
       writes.push(body);
       switch(body.destination_action){
         case 'create':
-          items=[{id:destinationId,name:body.name,url:body.url,is_active:true,auto_replay_available:true,auto_replay_enabled:false}];
+          items=[{id:destinationId,name:body.name,url:body.url,is_active:true,signing_protocol:body.signing_protocol,auto_replay_available:true,auto_replay_enabled:false}];
           return route.fulfill({status:201,json:{destination:items[0],signing_secret:secret}});
         case 'edit':
           items=[{...items[0],name:body.name,url:body.url}];
@@ -239,7 +239,7 @@ test('live destination controls persist only accepted backend changes and displa
       }
       return route.fulfill({status:400,json:{detail:'Unknown action'}});
     }
-    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true,test:true}}});
+    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true,test:true,standardWebhooks:true}}});
     if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
     return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
@@ -249,6 +249,8 @@ test('live destination controls persist only accepted backend changes and displa
   const dialog=page.getByRole('dialog');
   await dialog.getByLabel('Destination Name').fill('Live Receiver');
   await dialog.getByLabel('HTTPS Receiver URL').fill('https://receiver.example.invalid/webhook');
+  await expect(dialog.getByLabel('Signing Protocol')).toHaveValue('hookstride_hmac');
+  await dialog.getByLabel('Signing Protocol').selectOption('standard_webhooks');
   await dialog.getByRole('button',{name:'Create Destination',exact:true}).click();
   await expect(page.getByTestId('one-time-destination-secret')).toHaveText(secret);
   const copy=page.getByRole('button',{name:'Copy Signing Secret',exact:true});
@@ -318,6 +320,8 @@ test('live destination controls persist only accepted backend changes and displa
   await expect(page.getByRole('heading',{name:'No outbound destinations yet'})).toBeVisible();
   expect(writes.map(x=>x.destination_action)).toEqual(['create','status','status','auto_replay','edit','rotate','delete','delete']);
   expect(writes.every(x=>x.project_id===projectId)).toBe(true);
+  expect(writes[0].signing_protocol).toBe('standard_webhooks');
+  expect(writes.slice(1).some(x=>x.signing_protocol!==undefined)).toBe(false);
   const stored=await page.evaluate(()=>JSON.stringify(localStorage));
   expect(stored).not.toContain(secret);
   expect(stored).not.toContain(rotated);

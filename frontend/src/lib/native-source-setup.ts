@@ -3,6 +3,7 @@
 export const MANAGED_SOURCE_OPTIONS = [
   ["checkout", "Checkout.com"],
   ["sumsub", "Sumsub"],
+  ["standard_webhooks", "Standard Webhooks"],
   ["gitbucket", "GitBucket"],
   ["medusa_cloud", "Medusa Cloud"],
 ] as const;
