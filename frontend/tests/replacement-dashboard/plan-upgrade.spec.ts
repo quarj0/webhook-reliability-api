@@ -7,7 +7,7 @@ const stamp={trigger:"successful_delivery",eligible_failure:"receiver_http_5xx",
 function session(){
   const iv=randomBytes(12),secret=process.env.HOOKSTRIDE_SESSION_SECRET||"replacement-dashboard-test-only-session-secret-123456789";
   const cipher=createCipheriv("aes-256-gcm",createHash("sha256").update(secret).digest(),iv);
-  const data=Buffer.concat([cipher.update(JSON.stringify({version:1,token:"whrctl_fixture_upgrade_overlay",expiresAt:Date.now()+3600000})),cipher.final()]);
+  const data=Buffer.concat([cipher.update(JSON.stringify({version:1,token:"whrctl_fixture_not_a_real_token",expiresAt:Date.now()+3600000})),cipher.final()]);
   return Buffer.concat([iv,cipher.getAuthTag(),data]).toString("base64url");
 }
 async function navigate(page:Page,name:string,mobile:boolean){
@@ -77,9 +77,9 @@ for(const width of [1366,390]){
   });
 }
 
-test("persisted Testing Free plan exposes accurate upgrade notices without enabling premium controls",async({page})=>{
+test("isolated test-only preview Free plan exposes accurate upgrade notices without enabling premium controls",async({page})=>{
   await page.setViewportSize({width:390,height:844});
-  await page.goto("/dashboard");
+  await page.goto("http://127.0.0.1:3214/dashboard");
   await navigate(page,"Billing & Quota",true);
   await page.getByRole("button",{name:"Switch to Free",exact:true}).click();
   await page.reload();
@@ -124,4 +124,29 @@ test("paid or unknown runtime and permission-denied controls are not mislabeled 
   await navigate(page,"Alerts & Issues",false);
   await expect(page.getByText("Notification configuration is not yet connected in Production.",{exact:false})).toBeVisible();
   await expect(page.locator('[data-plan-upgrade="slack_alerts"]')).toHaveCount(0);
+});
+
+test("authenticated managed Testing remains API-backed and does not upsell uncommissioned features",async({page,context})=>{
+  const writes=await liveFixture(page,context,{plan:"free",role:"owner",catalog:true});
+  const testProject="44444444-4444-4444-4444-444444444444";
+  let testingReads=0;
+  await page.route("**/api/dashboard/testing**",route=>{
+    expect(route.request().method()).toBe("GET");
+    const query=new URL(route.request().url()).searchParams;
+    if(query.get("section")==="workspaces")return route.fulfill({json:{user:{id:12,email:"fixture@example.invalid"},memberships:[{account_id:workspace,account_name:"Fixture Workspace",role:"owner"}],projects:[],capabilities:{}}});
+    expect(query.get("workspace")).toBe(workspace);
+    testingReads++;
+    return route.fulfill({json:{projects:[{id:testProject,name:"Managed Testing fixture",account_id:workspace,role:"owner",environment:"testing",is_active:true}],limit:5}});
+  });
+  await page.goto("/dashboard?mode=testing&section=projects");
+  await expect(page.getByRole("button",{name:/Managed Testing fixture/})).toBeVisible();
+  await expect(page.locator("[data-plan-upgrade]")).toHaveCount(0);
+  await navigate(page,"Destinations",false);
+  await expect(page.getByText("This feature is unavailable in Testing.",{exact:true})).toBeVisible();
+  await expect(page.locator("[data-plan-upgrade]")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("This feature is unavailable in Testing.",{exact:true})).toBeVisible();
+  await expect(page.locator("[data-plan-upgrade]")).toHaveCount(0);
+  expect(testingReads).toBeGreaterThan(0);
+  expect(writes()).toBe(0);
 });
