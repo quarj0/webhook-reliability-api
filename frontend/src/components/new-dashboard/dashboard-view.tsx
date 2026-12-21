@@ -24,6 +24,7 @@ import { SecuritySection } from "./security-section";
 import { BillingSection } from "./billing-section";
 import { AccountSection } from "./account-section";
 import { DashboardOverlays } from "./dashboard-overlays";
+import { PlanUpgradeProvider } from "./plan-upgrade";
 
 type DashboardViewProps = { dashboard: Record<string, unknown> };
 
@@ -327,6 +328,10 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
   }
 
   return (
+    <PlanUpgradeProvider live={live} testing={isSandboxEnv} plan={currentPlanId}
+      features={liveInventory.status === "ready" ? liveInventory.projects.find(p => p.id === activeProjectId)?.planFeatures : null}
+      role={liveInventory.status === "ready" ? liveInventory.projects.find(p => p.id === activeProjectId)?.role : undefined}
+      onBilling={() => setActiveNav("billing")}>
     <div
       data-dashboard-preview
       className="hs-dashboard min-h-screen lg:h-screen lg:overflow-hidden bg-[#09090b] text-zinc-100 flex flex-col lg:flex-row font-sans selection:bg-indigo-500/30 selection:text-indigo-200"
@@ -945,6 +950,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         newSourceName={newSourceName}
         setNewSourceName={setNewSourceName}
         showAddDestModal={showAddDestModal}
+        destinationCapacityFeature={isSandboxEnv && ["free","flex"].includes(currentPlan.id) && endpoints.length >= currentPlan.destinationLimit ? (currentPlan.id==="free"?"destination_capacity":"team_destination_capacity") : null}
         handleCreateDestination={handleCreateDestination}
         setShowAddDestModal={setShowAddDestModal}
         newDestName={newDestName}
@@ -979,5 +985,6 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         setDeleteConfirmSlug={setDeleteConfirmSlug}
       />
     </div>
+    </PlanUpgradeProvider>
   );
 }

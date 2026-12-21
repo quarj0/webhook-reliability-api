@@ -2,6 +2,7 @@
 // @ts-nocheck
 'use client';
 
+import { PlanUpgradeNotice } from "./plan-upgrade";
 import { sourceProviderDisplayName } from './native-source-catalog';
 import { ShieldAlert, X } from 'lucide-react';
 import { CompactSelect } from './compact-select';
@@ -23,7 +24,7 @@ export function DashboardOverlays({
   handleCreateProject, projectSaving, setShowCreateProjectModal, newProjectName,
   setNewProjectName, showDeleteAccountModal, handleConfirmDeleteAccount, accountBusy, authenticated,
   setShowDeleteAccountModal, deleteAccountConfirmText, setDeleteAccountConfirmText,
-  userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug,
+  userAccount, projectToDelete, setProjectToDelete, handleConfirmDeleteProject, deleteConfirmSlug, destinationCapacityFeature,
   setDeleteConfirmSlug,
 }) {
   return (
@@ -300,6 +301,9 @@ export function DashboardOverlays({
                   </button>
                 </div>
 
+                <PlanUpgradeNotice feature="automatic_replay" onBeforeBilling={() => setShowAddDestModal(false)} />
+                {destinationCapacityFeature && <PlanUpgradeNotice feature={destinationCapacityFeature} onBeforeBilling={()=>setShowAddDestModal(false)}/>}
+
                 {!live &&
                   replayAccess.automatic &&
                   newDestAutoReplayEnabled && (
@@ -343,7 +347,7 @@ export function DashboardOverlays({
               </button>
               <button
                 type="submit"
-                disabled={!canDestination("create")}
+                disabled={!canDestination("create") || !!destinationCapacityFeature}
                 className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white cursor-pointer"
               >
                 Create Destination

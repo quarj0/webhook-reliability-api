@@ -4,6 +4,7 @@
 
 import { ConnectionsSection } from './connections-section';
 import { RoutingPreview } from './routing-preview';
+import { PlanUpgradeNotice, usePreviewPlanRestriction } from './plan-upgrade';
 
 export function RoutingSection({
   live, sources, endpoints, connections, setConnections, scope,
@@ -11,8 +12,10 @@ export function RoutingSection({
   setTransformEnvelopeMode, transformTopicRename, setTransformTopicRename,
   transformedOutputPreview,
 }) {
+  const transformLocked = usePreviewPlanRestriction("payload_transformations");
   return (
                   <div className="space-y-4">
+                    {live && <p role="status" className="rounded-lg border border-zinc-800 bg-[#111113] p-3 text-xs text-zinc-400">Routing configuration is not yet connected in Production. Controls remain read-only.</p>}
                     <ConnectionsSection
                       key={"routing:" + scope}
                       sources={sources}
@@ -27,6 +30,8 @@ export function RoutingSection({
                       connections={connections}
                     />
 
+                    {!live && <PlanUpgradeNotice feature="payload_transformations" />}
+                    <fieldset disabled={transformLocked} className="contents">
                     <div className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 flex flex-wrap items-center gap-3 text-xs">
                       <div>
                         <label
@@ -91,10 +96,11 @@ export function RoutingSection({
                           Live Transformed Output Preview
                         </div>
                         <pre className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 font-mono text-[11px] text-emerald-300 overflow-x-auto h-[218px]">
-                          {live ? "—" : transformedOutputPreview}
+                          {live || transformLocked ? "—" : transformedOutputPreview}
                         </pre>
                       </div>
                     </div>
+                    </fieldset>
                   </div>
   );
 }

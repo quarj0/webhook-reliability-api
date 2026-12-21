@@ -121,6 +121,7 @@ export function dashboardRecoveryDisplay(
     active && inventoryAvailable && inventoryEnabled);
   return {
     enabled, effective, status, policyKnown: !!row, configurable,
+    included: row && state ? state.included : undefined,
     mode: row && state?.included ? (row.trigger === "scheduled_sweeps" ? "scheduled" : "on-recovery") : "",
     maxAttempts: row && state?.included ? row.max_replays_per_event ?? state.max_replays_per_event : "",
     windowHours: row && state?.included ? state.window_hours : null,
