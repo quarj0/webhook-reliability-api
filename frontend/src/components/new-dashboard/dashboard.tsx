@@ -653,6 +653,7 @@ function EnvironmentDashboard({
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
+    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
   } = useDeliveryActions({
     isSandboxEnv,
     triggerToast,
@@ -668,6 +669,10 @@ function EnvironmentDashboard({
     setSelectedEventId,
     events,
     replayAccess,
+    live, scope, activeScopeRef, activeProjectId, liveResources, liveRequest,
+    replayIdentity: liveInventory.status==="ready" && liveInventory.account.id &&
+      projects.find(p=>p.id===activeProjectId)?.accountId
+      ? String(liveInventory.account.id)+":"+projects.find(p=>p.id===activeProjectId).accountId : "",
   });
 
   const {
@@ -882,6 +887,7 @@ function EnvironmentDashboard({
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
+    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
     canDestination,
     handleToggleEndpoint,
     handleUpdateEndpointAutoReplay,

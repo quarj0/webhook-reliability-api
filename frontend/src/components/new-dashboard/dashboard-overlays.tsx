@@ -11,7 +11,7 @@ import { ResourceEditDialog } from './resource-edit-dialog';
 export function DashboardOverlays({
   previewProviders,
   activeEnvironment, canCreateLive, canDestination,
-  selectedEvent, copiedId, copyToClipboard, handleReplayEvent, setSelectedEventId, live,
+  selectedEvent, copiedId, copyToClipboard, handleReplayEvent, canLiveReplay, setSelectedEventId, live,
   memberToRemove, setMemberToRemove, setTeamMembers, resourceEdit, scope, liveSourceBusy,
   setResourceEdit, saveResourceEdit, resourceDelete, setResourceDelete, confirmResourceDeletion,
   showAddSourceModal, handleCreateSource, setShowAddSourceModal, newSourceProvider,
@@ -34,6 +34,7 @@ export function DashboardOverlays({
         copiedId={copiedId}
         onCopy={copyToClipboard}
         onReplay={handleReplayEvent}
+        canLiveReplay={canLiveReplay}
         onClose={() => setSelectedEventId(null)}
         live={live}
       />

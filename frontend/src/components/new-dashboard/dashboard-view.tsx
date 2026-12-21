@@ -57,6 +57,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
+    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
     canDestination,
     handleToggleEndpoint,
     handleUpdateEndpointAutoReplay,
@@ -625,6 +626,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     onExportLogs={handleExportLogs}
                     onSelectEvent={setSelectedEventId}
                     onReplayEvent={handleReplayEvent}
+                    canLiveReplay={canLiveReplay}
                     live={live}
                   />
                 )}
@@ -641,6 +643,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     setSelectedEventId={setSelectedEventId}
                     live={live}
                     handleReplayEvent={handleReplayEvent}
+                    canLiveReplay={canLiveReplay} canLiveBulk={canLiveBulk} bulkCount={bulkCount}
+                    pendingBulkRetry={pendingBulkRetry} bulkReplayReceipts={bulkReplayReceipts}
+                    clearBulkResult={clearBulkResult}
                     liveResources={liveResources}
                   />
                 )}
@@ -924,6 +929,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         copiedId={copiedId}
         copyToClipboard={copyToClipboard}
         handleReplayEvent={handleReplayEvent}
+        canLiveReplay={canLiveReplay}
         setSelectedEventId={setSelectedEventId}
         live={live}
         memberToRemove={memberToRemove}

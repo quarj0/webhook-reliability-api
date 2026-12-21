@@ -44,6 +44,7 @@ export interface SearchableLogsSectionProps {
   onExportLogs: () => void;
   onSelectEvent: (id: string) => void;
   onReplayEvent: (id: string) => void;
+  canLiveReplay?: (id:string)=>boolean;
   live?: boolean;
 }
 
@@ -216,6 +217,7 @@ export function SearchableLogsSection({
   onExportLogs,
   onSelectEvent,
   onReplayEvent,
+  canLiveReplay,
   live = false,
 }: SearchableLogsSectionProps) {
   return (
@@ -420,10 +422,10 @@ export function SearchableLogsSection({
                     </td>
                     <td className="py-3 px-4 align-top text-right">
                       <button
-                        disabled={live}
+                        disabled={live && !canLiveReplay?.(ev.id)}
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (!live) onReplayEvent(ev.id);
+                          if (!live || canLiveReplay?.(ev.id)) onReplayEvent(ev.id);
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] text-zinc-200 cursor-pointer"
                       >
