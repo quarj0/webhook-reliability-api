@@ -122,6 +122,10 @@ def enforce_saml_scope(request, token):
     elif route == "control-projects" and request.method in {"GET", "POST", "OPTIONS"}:
         # Listing and creation explicitly check this attribute in their views.
         pass
+    elif route == "control-login-metadata" and request.method == "POST":
+        # This accepts only a fresh server HMAC for the exact current bearer;
+        # it cannot read or mutate another session, account or workspace.
+        pass
     elif route == "control-logout" and request.method == "POST":
         pass
     else:
