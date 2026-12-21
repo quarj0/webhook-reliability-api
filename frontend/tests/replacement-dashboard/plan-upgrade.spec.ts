@@ -112,17 +112,20 @@ test("isolated test-only preview Free plan exposes accurate upgrade notices with
   const dialog=page.getByRole("dialog",{name:"Edit Connection"});
   await dialog.getByText("Advanced conditions & mapping",{exact:true}).click();
   await expect(dialog.locator('[data-plan-upgrade="advanced_routing"]')).toContainText("Requires Flex or Team");
+  await expect(dialog.getByRole("link",{name:"View upgrade options"})).toHaveCount(1);
   await expect(dialog.getByLabel("Payload conditions (JSON)")).toBeDisabled();
   await expect(dialog.getByLabel("Output mapping (JSON)")).toBeDisabled();
   await dialog.getByRole("button",{name:"Close connection dialog"}).click();
   await navigate(page,"Alerts & Issues",true);
   await expect(page.locator('[data-plan-upgrade="slack_alerts"]')).toContainText("Requires Flex or Team");
   await expect(page.locator('[data-plan-upgrade="custom_webhook_alerts"]')).toContainText("Requires Team");
+  await expect(page.locator('[data-plan-upgrade="slack_alerts"]').getByRole("link")).toHaveCount(0);
   await page.getByRole("button",{name:"Add Channel"}).click();
   const channel=page.getByRole("dialog",{name:"Configure notification channel"});
   // Chromium exposes the disabled attribute on native options; Playwright’s
   // role-disabled predicate only checks the select in this version.
   await expect(channel.getByRole("option",{name:"Slack"})).toHaveAttribute("disabled","");
+  await expect(channel.getByRole("link",{name:"View upgrade options"})).toHaveCount(1);
   await channel.getByRole("button",{name:"Close channel form"}).click();
   await navigate(page,"Workspace & Team",true);
   await expect(page.locator('[data-plan-upgrade="team_invitations"]')).toContainText("Requires Flex or Team");

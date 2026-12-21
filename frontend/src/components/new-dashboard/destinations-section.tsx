@@ -100,6 +100,7 @@ export function DestinationsSection({
                         windowHours: 24,
                       };
                       const automaticReplayLocked = isPlanRestricted("automatic_replay", live ? autoPolicy.included : undefined);
+                      const scheduledReplayLocked = !automaticReplayLocked && sweepsLocked && live && autoPolicy.configurable;
                       const policyKey = activeProjectId + ":" + ep.id;
                       const policyDraft = live ? policyDrafts[policyKey] : undefined;
                       const selectedMode = policyDraft?.mode ?? autoPolicy.mode;
@@ -329,7 +330,7 @@ export function DestinationsSection({
                             </div>
                           </div>
 
-                          <PlanUpgradeNotice feature="advanced_recovery" showBillingLink={!automaticReplayLocked} />
+                          <PlanUpgradeNotice feature="advanced_recovery" showBillingLink={!automaticReplayLocked && !scheduledReplayLocked} />
 
                           {/* Replace a confirmed plan-locked control with its upgrade path. */}
                           {automaticReplayLocked ? <PlanUpgradeNotice feature="automatic_replay" included={live ? autoPolicy.included : undefined} /> : <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800/90 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -451,7 +452,7 @@ export function DestinationsSection({
                               </div>
                             )}
                           </div> }
-                          {sweepsLocked && live && autoPolicy.configurable && <PlanUpgradeNotice feature="scheduled_replay" included={false} />}
+                          {scheduledReplayLocked && <PlanUpgradeNotice feature="scheduled_replay" included={false} />}
                         </div>
                       );
                     })}
