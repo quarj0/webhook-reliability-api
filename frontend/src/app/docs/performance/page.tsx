@@ -94,7 +94,7 @@ export default function PerformancePage() {
             </li>
             <li>
               Use seven projects and one fixture destination per project. Submit
-              small JSON events with unique idempotency keys to <code>/api/v1/events/</code>.
+              small JSON events with unique idempotency keys to <code>/api/v2/events/</code>.
               Schedule five projects at 100 requests per second each and two at
               10 each. Use 128 generator workers and a bounded 1,024-entry queue;
               count any dropped offer as a miss.
