@@ -32,12 +32,12 @@ All stages must pass focused and full backend/Go tests, exact-head review and CI
 
 ### Credential preparation checkpoint
 
-Preparation is available to an MFA-verified workspace owner/admin with a fresh local-authenticator session (20 minutes) only after an
-operator issues the scoped, time-limited custom-contract entitlement through
-`stage_project_mtls`. The existing billing system has not yet implemented
-custom Enterprise contracts: neither an unknown plan nor Team automatically
-grants access. This entitlement does not activate mTLS and must only represent
-an existing approved commercial contract.
+Preparation is available to an MFA-verified workspace owner/admin with a fresh local-authenticator session (20 minutes) only with a current approved canonical Enterprise agreement. No project- or
+workspace-specific feature rollout grant is needed. The agreement includes mTLS
+for every eligible project; Free, Flex, Team, expired or unapproved agreements
+do not grant it. The retired `stage_project_mtls` cannot issue commercial
+entitlements. Existing staged rows and legacy credentials are not backfilled as
+commercial agreements. Credential preparation is not runtime activation.
 
 The preparation API is `GET/PUT/DELETE /control/v2/projects/{project_id}/destinations/{destination_id}/mtls/`.
 PUT receives `certificate_pem` and `private_key_pem` over HTTPS; no arbitrary
@@ -46,7 +46,7 @@ state, entitlement status, fingerprint and dates. The UI should label
 `prepared` explicitly; activation is unavailable and delivery authentication
 does not change. DELETE revokes and erases stored ciphertext (without deleting
 the destination). A credential binds to account, project, persisted
-environment, destination, exact receiver URL digest and generation using the
+environment, destination, exact receiver URL digest, agreement identity and generation using the
 existing deployment-managed ingress encryption key. A URL change invalidates
 the preparation. Deployment-key rotation must preserve or intentionally
 re-provision this encrypted material; never copy the ciphertext into logs or
@@ -80,19 +80,21 @@ cannot be observed as mutually authenticated during mixed-version rollout.
 
 ### Staging runtime commissioning (operator-only; default off)
 
-The independently installed `mtls_runtime_authority` row must bind the exact
-canonical Go project/workspace, staging publisher role, worker role, mode and
-expiry. Grant the scoped publisher EXECUTE only for the four publish and
-tombstone functions. The owner fleet transaction takes its normal workspace
-lock then SET LOCAL ROLE to that explicitly provisioned role; an unrelated
-valid project/workspace pair still fails. The ordinary publisher cannot forge
+On globally commissioned staging, the existing owner fleet transaction derives
+short-lived `mtls_runtime_authority` rows automatically for all current eligible
+Enterprise projects from canonical billing and the verified Go allocation. Each
+row still binds the exact project/workspace, staging publisher and worker roles,
+mode and expiry. No operator workspace allowlist or manual commercial grant.
+Globally grant the scoped publisher EXECUTE only for the four publish and
+tombstone functions; the owner checks role readiness, locks the verified workspace
+then SET LOCAL ROLE. An unrelated project/workspace pair remains forbidden. The ordinary publisher cannot forge
 a new nonce to bypass the configuration guard. The worker's only additional
 permission is EXECUTE on `verify_mtls_delivery_claim` for its assigned role.
 
 The separately approved staging database must be named
 `hookstride_go_staging`, match the pinned target, and use explicitly set
 `HOOKSTRIDE_GO_STAGING_MTLS=1` and
-`HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN`. Before resuming a receiver,
+`HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN`. No deployment role grants are made automatically. Before resuming a receiver,
 `prepare_mtls_staging_runtime` requires an existing commissioned Production
 project in that dev database, exact confirmations, valid contract and
 credential, and an already paused and drained Go destination. It commits

@@ -31,7 +31,11 @@ from apps.controlplane.go_history_key import (
     sync_history_key,
 )
 from apps.controlplane.go_inbound_sync import sync_inbound_sources
-from apps.controlplane.go_mtls_sync import publish_mtls_snapshot, staging_mtls_enabled
+from apps.controlplane.go_mtls_sync import (
+    commission_mtls_scope,
+    publish_mtls_snapshot,
+    staging_mtls_enabled,
+)
 from apps.controlplane.go_paid_pending_publisher import (
     _require_dormant_guard,
     prepare_paid_workspace,
@@ -399,20 +403,23 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 sync_destinations(cursor, project_id, config.destinations)
                 # Ordinary publication may expire a required config but
                 # it must never overwrite it or refresh its TLS credentials.
-                mtls_enabled = staging_mtls_enabled()
-                required = (
-                    tuple(record.destination for record in config.mtls.required)
-                    if mtls_enabled else ()
+                mtls_enabled = (
+                    staging_mtls_enabled() and target.info.dbname == "hookstride_go_staging"
                 )
+                mtls_publisher = os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN")
+                mtls = commission_mtls_scope(
+                    cursor, config.mtls, publisher_login=mtls_publisher, worker_login=worker_login,
+                    allocation_expires_at=allocation.expires_at,
+                    listener_login=os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_LISTENER_LOGIN"),
+                    writer_login=os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_INGRESS_WRITER_LOGIN"),
+                ) if mtls_enabled else None
+                required = tuple(record.destination for record in mtls.required) if mtls else ()
                 sync_destination_delivery(
                     cursor, project_id, config.delivery, config.delivery_replay_policies,
                     preserve_required=required,
                 )
-                if mtls_enabled:
-                    publish_mtls_snapshot(
-                        cursor, config.mtls,
-                        publisher_login=os.environ.get("HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN"),
-                    )
+                if mtls:
+                    publish_mtls_snapshot(cursor, mtls, publisher_login=mtls_publisher)
                 if not sync_inbound_sources(
                     cursor, project_id, config.inbound, revisions=config.inbound_revisions,
                 ):

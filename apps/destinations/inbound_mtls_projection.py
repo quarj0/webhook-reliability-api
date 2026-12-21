@@ -4,7 +4,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from apps.destinations.models import InboundMTLSCredential, ProjectMTLSEntitlement
+from apps.destinations.models import InboundMTLSCredential
+from apps.destinations.mtls_entitlement import mtls_contract
 from apps.webhooks.models import Project
 
 
@@ -28,13 +29,7 @@ def read_inbound_mtls_projection(project, *, now):
         or project.environment != Project.Environment.PRODUCTION
     ):
         return ()
-    grant = ProjectMTLSEntitlement.objects.filter(
-        account_id=project.account_id,
-        project_id=project.pk,
-        environment=project.environment,
-        revoked_at__isnull=True,
-        expires_at__gt=now,
-    ).first()
+    grant = mtls_contract(project, now=now)
     if grant is None:
         return ()
     rows = list(
@@ -43,6 +38,7 @@ def read_inbound_mtls_projection(project, *, now):
             project_id=project.pk,
             environment=project.environment,
             revoked_at__isnull=True,
+            enterprise_contract_id=grant.pk,
             expires_at__gt=now,
             certificate_expires_at__gt=now,
         ).order_by("id")[:11]
@@ -73,7 +69,7 @@ def read_inbound_mtls_projection(project, *, now):
                 credential.generation,
                 min(
                     now + timedelta(minutes=2),
-                    grant.expires_at,
+                    grant.valid_until,
                     credential.expires_at,
                     credential.certificate_expires_at,
                 ),
@@ -85,8 +81,8 @@ def read_inbound_mtls_projection(project, *, now):
 def sync_inbound_mtls_bindings(cursor, project, *, now, projections=None):
     """Execute-only publication inside existing trusted fleet transaction.
 
-    Not automatically invoked yet. The operator must authorize the exact
-    publisher role and coordinate the synthetic digest sweep before activation.
+    The trusted owner fleet transaction commissions the exact current
+    canonical-plan scope and coordinates synthetic key revocation.
     """
     if projections is None:
         projections = read_inbound_mtls_projection(project, now=now)

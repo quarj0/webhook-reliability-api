@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
-from apps.destinations.models import EndpointMTLSCredential, ProjectMTLSEntitlement
+from apps.destinations.models import EndpointMTLSCredential
 from apps.security.models import WorkspaceSAMLBinding, WorkspaceSAMLConfiguration
 from apps.security.saml_identity import subject_digest
 from apps.security.saml_login import _issue_scoped_token
@@ -57,12 +57,6 @@ def test_real_saml_binding_revocation_after_authentication_denies_mtls_delete():
         membership_updated_at=member.updated_at,
     )
     raw = _issue_scoped_token(binding, None)["token"]
-    ProjectMTLSEntitlement.objects.create(
-        project=project,
-        account=account,
-        environment="production",
-        expires_at=now + timedelta(hours=1),
-    )
     url = f"/control/v2/projects/{project.pk}/destinations/{endpoint.pk}/mtls/"
     client = APIClient()
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")

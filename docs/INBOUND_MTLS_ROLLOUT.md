@@ -66,7 +66,8 @@ database or certificates.
 The project-scoped control API prepares a public client-authentication leaf
 certificate and a distinct one-time `whmtls_` token. A fresh local MFA
 workspace administrator session, exact Production project/workspace and
-approved mTLS contract are required. Token readback is masked metadata only.
+current approved canonical Enterprise agreement are required; every eligible
+project of that plan can use it without a workspace deployment allowlist. Token readback is masked metadata only.
 Revocation does not delete the existing project; no public listener activation
 or customer private key upload is part of this preparation slice.
 
@@ -87,7 +88,14 @@ dedicated TLS hostname, actual server certificate and customer-client CA
 trust, exact restricted reader/writer privileges and dev-only acceptance.
 No existing provider hostname, certificate or ordinary API key changes.
 
-The independent Go runtime authority also pins the exact dedicated listener
+The owner fleet transaction automatically derives the exact scoped Go authority
+for every current eligible Enterprise project when the global dev runtime and
+role prerequisites are configured. No individual workspace commissioning list.
+Set the globally approved role names `HOOKSTRIDE_GO_STAGING_MTLS_LISTENER_LOGIN`
+and `HOOKSTRIDE_GO_STAGING_MTLS_INGRESS_WRITER_LOGIN` alongside the restricted
+publisher and existing staging worker login; the underlying EXECUTE grants must
+already exist. Missing grants fail closed without enabling a project. The
+independent Go runtime authority also pins the exact dedicated listener
 login, project and workspace. The authenticated mutation rechecks and locks
 that authority before the event write, so operator scope revocation blocks
 even a previously authenticated connection. No public caller can substitute
@@ -111,8 +119,9 @@ never commit, copy into an image or share real CA/private material.
 The operator must first configure the existing ingress proxy's API bridge,
 dedicated DNS name with raw TCP passthrough (a standard Cloudflare HTTP
 proxy terminates TLS and therefore cannot provide this end-to-end client
-certificate), deploy server certificate/CA trust, and separately install
-the exact project authority. The overlay does not grant database access or
+certificate), deploy server certificate/CA trust, and globally configure the restricted
+role mapping. The verified fleet owner automatically scopes current eligible
+projects; the overlay does not grant privileges or confer commercial eligibility. The overlay does not grant database access or
 enable a project. Configure the staging writer and authentication DSNs as
 deployment-managed secrets and grant the auth login only USAGE on schema and
 EXECUTE on the proof function signature

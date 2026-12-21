@@ -129,20 +129,22 @@ def validate_client_identity(certificate_pem, private_key_pem, *, now):
         raise ValueError(INVALID_CREDENTIAL) from None
 
 
-def _associated_identity(endpoint, generation):
+def _associated_identity(endpoint, generation, enterprise_contract_id):
     project = endpoint.project
     digest = receiver_url_digest(endpoint.url)
     return (
-        f"hookstride:delivery-mtls:v1:{project.account_id}:{project.pk}:"
-        f"{project.environment}:{endpoint.pk}:{digest}:{generation}"
+        f"hookstride:delivery-mtls:v2:{project.account_id}:{project.pk}:"
+        f"{project.environment}:{endpoint.pk}:{digest}:{generation}:{enterprise_contract_id}"
     )
 
 
 @sensitive_variables("certificate_pem", "private_key_pem")
-def encrypt_client_identity(endpoint, generation, certificate_pem, private_key_pem):
+def encrypt_client_identity(
+    endpoint, generation, certificate_pem, private_key_pem, *, enterprise_contract_id
+):
     return encrypt_secret(
         json.dumps({"certificate_pem": certificate_pem, "private_key_pem": private_key_pem}),
-        _associated_identity(endpoint, generation),
+        _associated_identity(endpoint, generation, enterprise_contract_id),
     )
 
 
@@ -153,12 +155,13 @@ def decrypt_client_identity(endpoint, credential):
     # ciphertext cannot be opened under the new context.
     if (
         credential.endpoint_id != endpoint.pk
+        or credential.enterprise_contract_id is None
         or credential.revoked_at is not None
         or credential.receiver_url_digest != receiver_url_digest(endpoint.url)
     ):
         raise ValueError(INVALID_CREDENTIAL)
     raw = decrypt_secret(
         credential.credential_ciphertext,
-        _associated_identity(endpoint, credential.generation),
+        _associated_identity(endpoint, credential.generation, credential.enterprise_contract_id),
     )
     return json.loads(raw)

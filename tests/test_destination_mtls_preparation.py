@@ -23,6 +23,7 @@ from apps.destinations.models import EndpointMTLSCredential, ProjectMTLSEntitlem
 from apps.destinations.mtls_credentials import decrypt_client_identity
 from apps.destinations.mtls_projection import seal_mtls_projection
 from apps.webhooks.models import Account, APIKey, Endpoint, Project
+from tests.enterprise_fixtures import enterprise_contract
 
 
 def identity(*, expired=False, client=True):
@@ -117,19 +118,8 @@ class DestinationMTLSPreparationTests(TestCase):
         endpoint = endpoint or self.endpoint
         return f"/control/v2/projects/{project.pk}/destinations/{endpoint.pk}/mtls/"
 
-    def grant(self, **overrides):
-        defaults = {
-            "account": self.account,
-            "environment": self.project.environment,
-            "expires_at": timezone.now() + timedelta(days=1),
-        }
-        return ProjectMTLSEntitlement.objects.create(
-            project=self.project,
-            **{
-                **defaults,
-                **overrides,
-            },
-        )
+    def grant(self):
+        return enterprise_contract(self.account)
 
     def test_prepare_rotate_revoke_and_redact(self):
         self.grant()
@@ -184,18 +174,17 @@ class DestinationMTLSPreparationTests(TestCase):
         self.assertEqual(
             self.client.put(self.url(), sample, format="json", secure=True).status_code, 403
         )
-        grant = self.grant(environment=Project.Environment.TESTING)
+        ProjectMTLSEntitlement.objects.create(
+            project=self.project,
+            account=self.account,
+            environment=self.project.environment,
+            expires_at=timezone.now() + timedelta(days=1),
+        )
+        enterprise_contract(self.foreign)
         self.assertEqual(
             self.client.put(self.url(), sample, format="json", secure=True).status_code, 403
         )
-        grant.environment = self.project.environment
-        grant.account = self.foreign
-        grant.save()
-        self.assertEqual(
-            self.client.put(self.url(), sample, format="json", secure=True).status_code, 403
-        )
-        grant.account = self.account
-        grant.save()
+        self.grant()
         for path in (
             self.url(self.other_project, self.other_endpoint),
             self.url(self.project, self.sibling_endpoint),
@@ -226,13 +215,18 @@ class DestinationMTLSPreparationTests(TestCase):
         self.project.django_admission_epoch = uuid4()
         self.project.save(update_fields=["django_admission_epoch"])
         polling = Endpoint.objects.create(
-            project=self.project, name="Polling", url="", transport=Endpoint.Transport.POLLING,
-            auto_replay_epoch=None, auto_replay_preference=False,
+            project=self.project,
+            name="Polling",
+            url="",
+            transport=Endpoint.Transport.POLLING,
+            auto_replay_epoch=None,
+            auto_replay_preference=False,
         )
         path = self.url(self.project, polling)
         self.assertEqual(self.client.get(path, secure=True).status_code, 404)
         self.assertEqual(
-            self.client.put(path, identity(), format="json", secure=True).status_code, 404,
+            self.client.put(path, identity(), format="json", secure=True).status_code,
+            404,
         )
         self.assertEqual(self.client.delete(path, secure=True).status_code, 404)
         self.assertFalse(EndpointMTLSCredential.objects.filter(endpoint=polling).exists())
@@ -275,47 +269,59 @@ class DestinationMTLSPreparationTests(TestCase):
         self.assertEqual(
             self.client.put(self.url(), identity(), format="json", secure=True).status_code, 200
         )
-        grant.expires_at = timezone.now() - timedelta(seconds=1)
-        grant.save()
+        grant.status = grant.Status.REVOKED
+        grant.save(update_fields=["status"])
         self.assertEqual(
             self.client.put(self.url(), identity(), format="json", secure=True).status_code, 403
         )
         self.assertFalse(self.client.get(self.url(), secure=True).data["entitled"])
         self.assertEqual(self.client.delete(self.url(), secure=True).data["state"], "revoked")
 
-    def test_operator_grant_requires_exact_scope_and_confirmation(self):
-        args = [
-            "--workspace",
-            str(self.account.pk),
-            "--project",
-            str(self.project.pk),
-            "--environment",
-            self.project.environment,
-            "--confirm-project",
-            str(self.project.pk),
-        ]
-        with self.assertRaises(CommandError):
-            call_command("stage_project_mtls", *args, "--days", "0")
-        with self.assertRaises(CommandError):
-            call_command(
-                "stage_project_mtls", *args, "--days", "30", "--workspace", str(self.foreign.pk)
-            )
+    def test_legacy_stage_command_cannot_create_commercial_entitlement(self):
         with self.assertRaises(CommandError):
             call_command(
                 "stage_project_mtls",
-                *args,
+                "--workspace",
+                str(self.account.pk),
+                "--project",
+                str(self.project.pk),
                 "--days",
                 "30",
-                "--confirm-project",
-                str(self.other_project.pk),
             )
-        call_command("stage_project_mtls", *args, "--days", "30")
-        grant = ProjectMTLSEntitlement.objects.get(project=self.project)
-        self.assertEqual(grant.account_id, self.account.pk)
-        self.assertIsNone(grant.revoked_at)
-        call_command("stage_project_mtls", *args, "--revoke")
-        grant.refresh_from_db()
-        self.assertIsNotNone(grant.revoked_at)
+        self.assertFalse(ProjectMTLSEntitlement.objects.exists())
+
+    def test_same_enterprise_plan_is_not_restricted_to_selected_workspace_or_project(self):
+        self.grant()
+        enterprise_contract(self.foreign)
+        self.assertFalse(ProjectMTLSEntitlement.objects.exists())
+        for project, endpoint in (
+            (self.project, self.endpoint),
+            (self.sibling, self.sibling_endpoint),
+        ):
+            path = self.url(project, endpoint)
+            self.assertTrue(self.client.get(path, secure=True).data["entitled"])
+            self.assertEqual(
+                self.client.put(path, identity(), format="json", secure=True).status_code, 200
+            )
+        self.assertEqual(
+            self.client.get(
+                self.url(self.other_project, self.other_endpoint), secure=True
+            ).status_code,
+            404,
+        )
+        AccountMembership.objects.create(
+            account=self.foreign, user=self.admin, role=AccountMembership.Role.ADMIN
+        )
+        self.assertEqual(
+            self.client.put(
+                self.url(self.other_project, self.other_endpoint),
+                identity(),
+                format="json",
+                secure=True,
+            ).status_code,
+            200,
+        )
+        self.assertFalse(ProjectMTLSEntitlement.objects.exists())
 
     def test_mtls_projection_scope_and_short_expiry(self):
         grant = self.grant()
@@ -366,14 +372,35 @@ class DestinationMTLSPreparationTests(TestCase):
                 key,
                 now=now,
             )
-        grant.account = self.foreign
+        grant.workspace = self.foreign
         with self.assertRaises(ValueError):
             seal_mtls_projection(self.endpoint, credential, grant, inner, key, now=now)
-        grant.account = self.account
-        grant.revoked_at = now
+        grant.workspace = self.account
+        grant.status = grant.Status.REVOKED
         with self.assertRaises(ValueError):
             seal_mtls_projection(self.endpoint, credential, grant, inner, key, now=now)
-        grant.revoked_at = None
+        grant.status = grant.Status.APPROVED
         self.endpoint.url = "https://receiver.example.com/changed"
         with self.assertRaises(ValueError):
             seal_mtls_projection(self.endpoint, credential, grant, inner, key, now=now)
+
+    def test_replaced_contract_cannot_reuse_earlier_or_legacy_credential(self):
+        first = self.grant()
+        self.assertEqual(
+            self.client.put(self.url(), identity(), format="json", secure=True).status_code, 200
+        )
+        credential = EndpointMTLSCredential.objects.get(endpoint=self.endpoint)
+        self.assertEqual(credential.enterprise_contract_id, first.pk)
+        first.status = first.Status.SUPERSEDED
+        first.save(update_fields=["status"])
+        replacement = self.grant()
+        self.assertEqual(self.client.get(self.url(), secure=True).data["state"], "expired")
+        # Even metadata relabelling cannot decrypt a former agreement's identity.
+        credential.enterprise_contract = replacement
+        with self.assertRaises(ValueError):
+            decrypt_client_identity(self.endpoint, credential)
+        self.assertEqual(
+            self.client.put(self.url(), identity(), format="json", secure=True).status_code, 200
+        )
+        credential.refresh_from_db()
+        self.assertEqual(credential.enterprise_contract_id, replacement.pk)

@@ -1,11 +1,13 @@
 # Explicit dev-only overlay, never part of default deployment.
 # Use alongside the accepted registry staging Compose after separate operator
-# approval of DNS, TLS material, exact project grants and restricted logins.
+# approval of DNS, TLS material and globally restricted logins.
 services:
   config-sync:
     environment:
       HOOKSTRIDE_GO_STAGING_MTLS: "${HOOKSTRIDE_GO_STAGING_MTLS:-0}"
       HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN: "${HOOKSTRIDE_GO_STAGING_MTLS_PUBLISHER_LOGIN:-}"
+      HOOKSTRIDE_GO_STAGING_MTLS_LISTENER_LOGIN: "${HOOKSTRIDE_GO_STAGING_MTLS_LISTENER_LOGIN:-}"
+      HOOKSTRIDE_GO_STAGING_MTLS_INGRESS_WRITER_LOGIN: "${HOOKSTRIDE_GO_STAGING_MTLS_INGRESS_WRITER_LOGIN:-}"
   go-inbound-mtls:
     profiles: [mtls-staging]
     image: ${HOOKSTRIDE_STAGING_GO_IMAGE:?Set verified Go image digest}
