@@ -396,7 +396,8 @@ def test_saml_binding_fails_closed_on_busy_member(owner, certificate):
         pytest.skip("PostgreSQL row locks required")
     _, account, client, _ = owner
     grant(account)
-    assert client.put(route(account), payload(certificate), format="json", secure=True).status_code == 200
+    result = client.put(route(account), payload(certificate), format="json", secure=True)
+    assert result.status_code == 200
     member_user = get_user_model().objects.create_user("busy-member@example.invalid")
     member = AccountMembership.objects.create(
         account=account, user=member_user, role=AccountMembership.Role.DEVELOPER,
@@ -412,10 +413,9 @@ def test_saml_binding_fails_closed_on_busy_member(owner, certificate):
         finally:
             connections.close_all()
 
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        with transaction.atomic():
-            get_user_model().objects.select_for_update().get(pk=member_user.pk)
-            assert pool.submit(bind).result(timeout=5) == 400
+    with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
+        get_user_model().objects.select_for_update().get(pk=member_user.pk)
+        assert pool.submit(bind).result(timeout=5) == 400
     assert not WorkspaceSAMLBinding.objects.filter(membership=member).exists()
 
 
@@ -441,7 +441,6 @@ def test_public_saml_start_fails_closed_on_busy_workspace(owner, settings):
         finally:
             connections.close_all()
 
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        with transaction.atomic():
-            Account.objects.select_for_update().get(pk=account.pk)
-            assert pool.submit(start).result(timeout=5) == 400
+    with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
+        Account.objects.select_for_update().get(pk=account.pk)
+        assert pool.submit(start).result(timeout=5) == 400
