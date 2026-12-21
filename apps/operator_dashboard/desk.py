@@ -1,5 +1,6 @@
 """Human customer operations. Never use customer tokens or return credential material."""
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.admin.models import CHANGE, LogEntry
@@ -123,6 +124,9 @@ def ticket_row(ticket, actor=None):
         "created_at": ticket.created_at, "updated_at": ticket.updated_at,
         "satisfaction": ticket.satisfaction,
         "recovery_state": ticket.recovery_state,
+        "recovery_hold_until": ticket.recovery_hold_until,
+        "recovery_identity_verified": False,
+        "recovery_reset_available": False,
     }
 
 
@@ -145,7 +149,10 @@ class TicketsView(StaffOpsView):
             if value:
                 tickets = tickets.filter(**{name: value})
         recovery = choice(
-            request, "recovery", {"not_started", "awaiting_evidence", "review_required", "declined"}
+            request, "recovery", {
+                "not_started", "awaiting_evidence", "review_required",
+                "unverified_hold", "declined", "cancelled",
+            }
         )
         if recovery:
             tickets = tickets.filter(
@@ -181,9 +188,26 @@ class TicketUpdate(serializers.Serializer):
     )
     assignee_id = serializers.IntegerField(min_value=1, required=False)
     recovery_state = serializers.ChoiceField(
-        choices=["awaiting_evidence", "review_required", "declined"], required=False
+        choices=[
+            "awaiting_evidence", "review_required", "unverified_hold", "declined", "cancelled",
+        ],
+        required=False
     )
     email_required = serializers.BooleanField(required=False)
+
+
+def _recovery_hold_eligible(ticket, actor):
+    requester = ticket.recovery_evidence_requested_by
+    linked_scope = bool(ticket.user_id and (
+        not ticket.account_id or AccountMembership.objects.filter(
+            user_id=ticket.user_id, account_id=ticket.account_id, is_active=True,
+            account__is_active=True,
+        ).exists()
+    ))
+    return bool(
+        actor.is_superuser and linked_scope and ticket.recovery_state == "review_required"
+        and requester and requester.pk != actor.pk and requester.is_active and requester.is_staff
+    )
 
 
 class TicketView(StaffOpsView):
@@ -204,6 +228,7 @@ class TicketView(StaffOpsView):
                 {"id": str(user.pk), "email": user.email} for user in eligible_operators()
             ] if request.user.is_superuser or ticket.assigned_to_id == request.user.pk else [],
             "can_review_recovery": request.user.is_superuser,
+            "recovery_hold_eligible": _recovery_hold_eligible(ticket, request.user),
             "notes": [{"content": redact_stored_text(n.content), "public": n.is_public,
                 "customer": n.is_customer,
                 "created_at": n.created_at}
@@ -260,9 +285,43 @@ class TicketView(StaffOpsView):
                     )
                 if not request.user.is_superuser and ticket.assigned_to_id != request.user.pk:
                     raise PermissionDenied("Only the assigned operator may record triage.")
-                if data["recovery_state"] != "awaiting_evidence" and not request.user.is_superuser:
+                next_state = data["recovery_state"]
+                if ticket.recovery_state in ("declined", "cancelled"):
+                    raise serializers.ValidationError(
+                        "Open a new recovery request for a closed case."
+                    )
+                if (next_state not in ("awaiting_evidence", "cancelled")
+                        and not request.user.is_superuser):
                     raise PermissionDenied("Recovery decisions require a supervisor.")
-                ticket.recovery_state = data["recovery_state"]
+                if next_state == "awaiting_evidence":
+                    if ticket.recovery_state == "unverified_hold":
+                        raise serializers.ValidationError("Cancel or decline the existing hold.")
+                    if ticket.recovery_evidence_requested_by_id is None:
+                        ticket.recovery_evidence_requested_by = request.user
+                        changes.append("recovery_evidence_requested_by")
+                if next_state == "review_required" and ticket.recovery_state not in (
+                    "awaiting_evidence", "review_required",
+                ):
+                    raise serializers.ValidationError("Record independent evidence request first.")
+                if next_state == "unverified_hold":
+                    # A second supervisor may record a non-authorizing review hold.
+                    # No proof authority exists, so time alone never approves recovery.
+                    if not _recovery_hold_eligible(ticket, request.user):
+                        raise PermissionDenied(
+                            "A linked account and distinct evidence requester are required."
+                        )
+                    ticket.recovery_hold_by = request.user
+                    ticket.recovery_hold_until = timezone.now() + timedelta(hours=72)
+                    changes.extend(["recovery_hold_by", "recovery_hold_until"])
+                if next_state in ("unverified_hold", "cancelled") and (
+                    assignment not in (None, "keep") or "email_required" in changes
+                    or data.get("status", ticket.status) != ticket.status
+                    or data.get("priority", ticket.priority) != ticket.priority
+                ):
+                    raise serializers.ValidationError(
+                        "Record recovery hold or cancellation separately from ticket changes."
+                    )
+                ticket.recovery_state = next_state
                 changes.append("recovery_state")
                 audit(request.user, ticket, "recovery.triage:" + ticket.recovery_state)
             if assignment == "claim" and ticket.assigned_to_id not in (None, request.user.pk):

@@ -107,7 +107,7 @@ const flatten = node => [node, ...node.children.flatMap(flatten)];
 const findText = (node, text) => flatten(node).find(item => item.textContent === text);
 const field = (node, name) => flatten(node).find(item => item.name === name);
 
-function startDesk({ supervisor = false } = {}) {
+function startDesk({ supervisor = false, ticketData = ticket } = {}) {
   const nodes = Object.fromEntries([...deskHtml.matchAll(/\bid="([^"]+)"/g)]
     .map(match => [match[1],new DeskNode("div")]));
   const tabs = ["tickets","customers","announcements","support-reports","audit"]
@@ -148,8 +148,8 @@ function startDesk({ supervisor = false } = {}) {
         if (body?.action === "withdraw") notices[0].withdrawn_at=analytics.as_of;
         return Response.json({announcements:notices,next_page:null,can_publish:supervisor});
       }
-      if (path === "/api/tickets/"+ticketId) return Response.json(ticket);
-      return Response.json({tickets:[ticket],next_page:null});
+      if (path === "/api/tickets/"+ticketId) return Response.json(ticketData);
+      return Response.json({tickets:[ticketData],next_page:null});
     },
   });
   return {
@@ -249,4 +249,21 @@ test("desk distinguishes an API outage from denied access and retries without si
   assert.ok(findText(app.nodes["desk-list"],"No announcements."));
   assert.equal(app.nodes["desk-message"].textContent,"");
   assert.equal(app.calls.filter(call=>call.body).length,0);
+});
+
+test("support recovery hold is explicitly unverified and offered only to an eligible supervisor", async () => {
+  const staff=startDesk({ticketData:{...ticket,recovery_state:"review_required"}});
+  await settle();
+  await staff.openTicket();
+  const staffOptions=field(staff.nodes["desk-detail"],"recovery_state").querySelectorAll("option");
+  assert.equal(staffOptions.some(item=>item.value==="unverified_hold"),false);
+  const supervisor=startDesk({supervisor:true,ticketData:{...ticket,can_review_recovery:true,
+    recovery_hold_eligible:true,recovery_state:"review_required"}});
+  await settle();
+  await supervisor.openTicket();
+  const detail=supervisor.nodes["desk-detail"];
+  const options=field(detail,"recovery_state").querySelectorAll("option");
+  assert.equal(options.some(item=>item.value==="unverified_hold"),true);
+  assert.equal(options.some(item=>item.value==="approved"),false);
+  assert.ok(findText(detail,"An unverified hold is not approval. Expiry of a hold or a second staff note cannot reset MFA."));
 });
