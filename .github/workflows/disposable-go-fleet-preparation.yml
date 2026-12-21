@@ -17,6 +17,11 @@ on:
       - tests/test_backup_passkey_recovery.py
       - apps/controlplane/management/commands/prepare_go_fleet.py
       - tests/test_go_fleet_preparation.py
+      - apps/destinations/polling*.py
+      - apps/destinations/api_views.py
+      - apps/destinations/observability.py
+      - tests/test_polling_*.py
+      - deploy/go-staging/render-polling-*.sh
       - dataplane/**
 permissions:
   contents: read
