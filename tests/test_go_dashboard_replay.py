@@ -14,7 +14,12 @@ from apps.controlplane.go_dashboard_replay_key import (
     publish_dashboard_replay_key,
     replay_credential,
 )
-from apps.controlplane.models import AccountMembership, ControlToken, WorkspaceAuditEvent
+from apps.controlplane.models import (
+    AccountMembership,
+    ControlToken,
+    ProjectSubscription,
+    WorkspaceAuditEvent,
+)
 from apps.webhooks.models import Account, Event, Project
 from tests.project_fixtures import grant_test_team
 
@@ -97,6 +102,60 @@ class GoDashboardReplayTests(TestCase):
         self.assertEqual(WorkspaceAuditEvent.objects.filter(
             account=self.account, action="project.go_manual_replay_requested",
         ).count(), 1)
+
+    def test_global_replay_secret_authorizes_every_commissioned_plan_without_pilot(self):
+        projects = []
+        for i, plan in enumerate(("free", "flex", "team", "free", "flex", "team")):
+            user = get_user_model().objects.create_user(username=f"plan-wide-replay-{i}")
+            account = Account.objects.create(name=f"Tenant {i}", slug=f"tenant-replay-{i}")
+            AccountMembership.objects.create(account=account, user=user, role="developer")
+            project = Project.objects.create(
+                account=account, name="Project", slug="project", django_admission_epoch=uuid4(),
+            )
+            if plan != "free":
+                ProjectSubscription.objects.create(
+                    project=project, provider="direct", plan_code=plan, status="active",
+                )
+            _, raw = ControlToken.issue(user=user, name="Dashboard", expires_at=(
+                timezone.now() + timedelta(minutes=5)
+            ))
+            client = APIClient()
+            client.credentials(HTTP_AUTHORIZATION="Bearer " + raw)
+            projects.append((project, plan, client))
+
+        seen = []
+        def bridge(request):
+            project_id = request.headers["X-Hookstride-Project"]
+            project, plan, _ = next(row for row in projects if str(row[0].pk) == project_id)
+            token, digest = replay_credential(
+                project.pk, project.account_id, project.django_admission_epoch,
+            )
+            self.assertEqual(request.headers["Authorization"], "Bearer " + token)
+            self.assertEqual(request.headers["X-Hookstride-Workspace"], str(project.account_id))
+            self.assertEqual(
+                request.headers["X-Hookstride-Handoff"], str(project.django_admission_epoch),
+            )
+            seen.append(digest)
+            return httpx.Response(200, headers={"X-Hookstride-Data-Plane": "go"}, json={
+                "project": project_id, "single": True, "bulk": plan != "free", "max_batch": 25,
+            })
+
+        with override_settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)), patch(
+            "apps.events.go_dashboard_replay._client",
+            httpx.Client(transport=httpx.MockTransport(bridge)),
+        ):
+            for project, plan, client in projects:
+                caps = client.get(f"/control/v2/projects/{project.pk}/events/bulk-replay/")
+                self.assertEqual(caps.status_code, 200)
+                self.assertTrue(caps.data["manual_available"])
+                self.assertEqual(caps.data["available"], plan != "free")
+                self.assertEqual(caps.data["included"], plan != "free")
+            foreign = projects[0][2].get(
+                f"/control/v2/projects/{projects[1][0].pk}/events/bulk-replay/",
+            )
+            self.assertEqual(foreign.status_code, 404)
+        self.assertEqual(len(seen), 6)
+        self.assertEqual(len(set(seen)), 6)
 
     def test_wrong_role_foreign_workspace_and_revocation_block_before_go(self):
         other = Account.objects.create(name="Other", slug="replay-other")

@@ -530,7 +530,7 @@ def test_auto_replay_default_and_explicit_off_require_real_commissioning(
     assert replay_epochs(destinations, available=True) == {fresh.pk: fresh.auto_replay_epoch}
     assert replay_epochs(destinations, available=False) == {}
 
-    assert eligible_for_auto_replay(project, pilot_allowed=True) is False
+    assert eligible_for_auto_replay(project) is False
     result = read_configuration(project.id, bytes(range(32)))
     assert result.disabled_reason is None
     assert not result.delivery_replay_policies
@@ -539,7 +539,6 @@ def test_auto_replay_default_and_explicit_off_require_real_commissioning(
         status=ProjectSubscription.Status.ACTIVE,
         metadata={"flex_credits": 100} if paid_plan == "flex" else {},
     )
-    assert eligible_for_auto_replay(project, pilot_allowed=True) is True
     assert eligible_for_auto_replay(project) is False
     assert read_configuration(project.id, bytes(range(32))).disabled_reason == (
         "The Go pilot project has a paid plan."
@@ -1616,3 +1615,61 @@ def test_scoped_event_key_control_to_go_projection(
             target.execute(
                 "ALTER TABLE hookstride_data.projects DROP COLUMN delivery_authority_handoff_epoch",
             )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_customer_auto_replay_is_plan_wide_and_not_pilot_selected(
+    staging_project, settings, monkeypatch,
+):
+    from apps.destinations.auto_replay import replay_policy_identity
+    from apps.destinations.models import ProjectReplayRuntime
+    from apps.destinations.recovery_settings import snapshot
+
+    projects = [(staging_project(), plan) for plan in ("free", "flex", "team") for _ in range(2)]
+    # Legacy pilot may name any project; it must never grant a customer feature.
+    settings.GO_DASHBOARD_PROJECT_ID = str(projects[2][0].pk)
+    monkeypatch.setenv("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY", "1")
+    policies = {}
+    for project, plan in projects:
+        if plan != "free":
+            ProjectSubscription.objects.create(
+                project=project, provider="direct", plan_code=plan, status="active",
+                metadata={"flex_credits": 100} if plan == "flex" else {},
+            )
+        endpoint = Endpoint.objects.create(
+            project=project, name="Receiver", url="https://example.com/",
+            auto_replay_trigger="scheduled_sweeps" if plan == "team" else "successful_delivery",
+            auto_replay_max_replays={"free": 1, "flex": 3, "team": 10}[plan],
+        )
+        # A configured paid destination with no commissioned runtime remains
+        # unavailable uniformly, even when it is the deprecated pilot.
+        assert not eligible_for_auto_replay(project)
+        assert not snapshot(project)["available"]
+        project.django_admission_epoch = uuid4()
+        project.save(update_fields=["django_admission_epoch"])
+        config = read_locked_configuration(project.pk, b"x" * 32, None, fleet=True)
+        assert config.disabled_reason is None
+        if plan == "free":
+            assert config.delivery_replay_policies == {}
+            assert snapshot(project)["plan_max_replays_per_event"] == 0
+            continue
+        assert set(config.delivery_replay_policies) == {endpoint.pk}
+        policies[project.pk] = config.delivery_replay_policies[endpoint.pk]
+        # Fixture represents the independent, generation-bound worker readback.
+        ProjectReplayRuntime.objects.create(
+            project=project, handoff_epoch=project.django_admission_epoch, plan=plan,
+            verified_until=timezone.now() + timedelta(minutes=2),
+            policies={str(endpoint.pk): replay_policy_identity(endpoint)},
+        )
+        policy = snapshot(project)
+        assert policy["available"] and policy["configurable"]
+        assert policy["plan_max_replays_per_event"] == {"flex": 3, "team": 10}[plan]
+        assert policy["destinations"][0]["effective"]
+        assert eligible_for_auto_replay(project)
+
+    assert len(set(policies.values())) == 4  # each tenant's policy is separately bound
+    monkeypatch.setenv("HOOKSTRIDE_GO_STAGING_AUTO_REPLAY", "0")
+    for project, _ in projects:
+        config = read_locked_configuration(project.pk, b"x" * 32, None, fleet=True)
+        assert config.disabled_reason is None
+        assert config.delivery_replay_policies == {}

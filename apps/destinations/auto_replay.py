@@ -11,9 +11,8 @@ from apps.billing.plan_policy import (
     AUTO_REPLAY_WINDOW_HOURS,
     auto_replay_plan_limits,
 )
-from apps.billing.workspace_entitlements import effective_resource_plan, workspace_entitlement
+from apps.billing.workspace_entitlements import effective_resource_plan
 from apps.destinations.models import ProjectReplayRuntime
-from apps.events.go_history import uses_go_history
 
 AUTO_REPLAY_PLANS = frozenset(
     plan for plan, limits in AUTO_REPLAY_PLAN_LIMITS.items() if limits.max_replays_per_event
@@ -90,23 +89,11 @@ def replay_policy_identity(endpoint):
     }
 
 
-def eligible_for_auto_replay(project, *, pilot_allowed=None):
-    if (
-        not project.is_active or not uses_go_history(project)
-        or effective_resource_plan(project.account_id) not in AUTO_REPLAY_PLANS
-    ):
-        return False
-    if project.django_admission_epoch and pilot_allowed is None:
-        return runtime_replay_receipt(project) is not None
-    if pilot_allowed is None:
-        from apps.controlplane.go_project_sync import go_pilot_disabled_reason
-
-        pilot_allowed = (
-            project.account.is_active
-            and go_pilot_disabled_reason(project) is None
-            and workspace_entitlement(project).monthly_limit is not None
-        )
-    return pilot_allowed
+def eligible_for_auto_replay(project):
+    # Every commissioned Production tenant uses the same current plan and
+    # short-lived independent worker readback. A legacy single-project pilot
+    # is not a commercial entitlement or evidence of a commissioned runtime.
+    return runtime_replay_receipt(project) is not None
 
 
 def replay_epochs(destinations, *, available):
