@@ -27,6 +27,23 @@ The production API and all Django workers remain unchanged during preparation.
   `sh deploy/go-production/render-fleet-bootstrap.sh EXPECTED_DATABASE EXPECTED_TARGET_UUID`
   emits SQL for private operator review, not execution. It refuses an existing
   Go inventory, wrong pin, wrong schema owner and partial authority setup.
+  When the authenticated application/schema owner has no `CREATEROLE` (as
+  intended for production), do **not** grant it role-administration privileges.
+  After the approved backup, Django forward migrations and empty Go schema
+  initialization, render `--create-roles` and `--precreated-roles` as separate
+  transactions with the same expected database and pinned Go target UUID.
+  The split path requires PostgreSQL 16 or newer. Review both before execution.
+  The first must run as the separate authenticated
+  database administrator and creates only the four restricted logins with null
+  passwords and no object grants. The second must run as the authenticated
+  schema owner, rejects partial, privileged or non-pristine login inventories,
+  and installs the existing scoped grants and authority contract. The combined
+  invocation remains available for the disposable rehearsal; production uses
+  the split mode when role administration is separated. Do not install runtime
+  passwords or start workers until both transactions and actual privilege/TLS
+  verification succeed. If the second transaction fails, retain the inert
+  logins for explicit operator inspection; do not elevate the application
+  role or rerun the role-creation transaction.
   Its worker grants are explicit. The API login receives only bounded,
   credential-scoped read, event intake, replay, fan-out, admission and
   source-capability-scoped inbound entrypoints. It cannot read or modify

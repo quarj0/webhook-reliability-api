@@ -180,7 +180,19 @@ for _ in {1..60}; do
   sleep 1
 done
 [[ "$ready" == 1 ]]
-docker run --rm --network "$network" -e HOOKSTRIDE_DATA_PLANE_DATABASE_URL="postgresql://postgres:$password@fixture-db:5432/fixture?sslmode=disable" "$go_image" init-schema
+# Match production: the application/schema owner can create schemas but cannot
+# create roles. Role administration stays on the separate fixture administrator.
+owner_password="$(openssl rand -hex 24)"
+docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
+  -c "CREATE ROLE fixture_owner LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD '$owner_password'" \
+  -c 'GRANT CREATE ON DATABASE fixture TO fixture_owner' \
+  -c 'GRANT USAGE, CREATE ON SCHEMA public TO fixture_owner'
+owner_sql() {
+  docker exec -e "PGPASSWORD=$owner_password" -i "$db" psql -X -h 127.0.0.1 \
+    -U fixture_owner -d fixture -v ON_ERROR_STOP=1 "$@"
+}
+[[ "$(owner_sql -Atc "SELECT NOT (rolcreaterole OR rolsuper) FROM pg_roles WHERE rolname = current_user")" == t ]]
+docker run --rm --network "$network" -e HOOKSTRIDE_DATA_PLANE_DATABASE_URL="postgresql://fixture_owner:$owner_password@fixture-db:5432/fixture?sslmode=disable" "$go_image" init-schema
 [[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc "SELECT to_regclass('hookstride_data.events') IS NOT NULL")" == t ]]
 # Rehearse the production worker using a real, restricted SQL login and TLS.
 # The fixture is empty, on a disposable internal network, with no tenant
@@ -206,7 +218,7 @@ done
 # installs real Django migrations and exercises publication. Give this empty
 # image fixture the source relations and column types needed by the exact
 # production bootstrap, rather than weakening its shared-database guard.
-docker exec -i "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 <<'SQL'
+owner_sql <<'SQL'
 CREATE TABLE public.webhooks_account (
     id uuid PRIMARY KEY, is_active boolean NOT NULL
 );
@@ -222,8 +234,34 @@ CREATE TABLE public.billing_workspacegoallocation (
 );
 SQL
 target="$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton')"
-sh deploy/go-production/render-fleet-bootstrap.sh fixture "$target" | \
-  docker exec -i "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1
+sh deploy/go-production/render-fleet-bootstrap.sh fixture "$target" --create-roles > "$work/fleet-roles.sql"
+sh deploy/go-production/render-fleet-bootstrap.sh fixture "$target" --precreated-roles > "$work/fleet-owner.sql"
+admin_sql() { docker exec -i "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 "$@"; }
+# The owner cannot create the logins; missing, partial and dirty sets cannot
+# reach the schema mutation. The admin cannot execute the owner phase.
+if owner_sql < "$work/fleet-roles.sql"; then exit 1; fi
+if owner_sql < "$work/fleet-owner.sql"; then exit 1; fi
+admin_sql -c 'CREATE ROLE hookstride_prod_go_api LOGIN NOINHERIT'
+if admin_sql < "$work/fleet-roles.sql"; then exit 1; fi
+if owner_sql < "$work/fleet-owner.sql"; then exit 1; fi
+admin_sql -c 'DROP ROLE hookstride_prod_go_api'
+admin_sql < "$work/fleet-roles.sql"
+if admin_sql < "$work/fleet-roles.sql"; then exit 1; fi
+if admin_sql < "$work/fleet-owner.sql"; then exit 1; fi
+admin_sql -c 'GRANT SELECT ON public.webhooks_project TO hookstride_prod_go_api'
+if owner_sql < "$work/fleet-owner.sql"; then exit 1; fi
+admin_sql -c 'REVOKE SELECT ON public.webhooks_project FROM hookstride_prod_go_api'
+admin_sql -c 'GRANT fixture_owner TO hookstride_prod_go_api'
+if owner_sql < "$work/fleet-owner.sql"; then exit 1; fi
+admin_sql -c 'REVOKE fixture_owner FROM hookstride_prod_go_api'
+admin_sql -c 'GRANT hookstride_prod_go_worker TO fixture_owner'
+if owner_sql < "$work/fleet-owner.sql"; then exit 1; fi
+admin_sql -c 'REVOKE hookstride_prod_go_worker FROM fixture_owner'
+[[ "$(admin_sql -Atc "SELECT to_regclass('hookstride_data.compatible_delivery_logins') IS NULL")" == t ]]
+owner_sql < "$work/fleet-owner.sql"
+if owner_sql < "$work/fleet-owner.sql"; then exit 1; fi
+[[ "$(owner_sql -Atc "SELECT NOT (rolcreaterole OR rolsuper) FROM pg_roles WHERE rolname = current_user")" == t ]]
+echo "PASS: split administrator/schema-owner bootstrap rejects partial roles and existing grants/memberships"
 worker_password="$(openssl rand -hex 24)"
 docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
   -c "ALTER ROLE hookstride_prod_go_worker PASSWORD '$worker_password'"
@@ -269,7 +307,8 @@ unset worker worker_password worker_dsn worker_args probe_dsn
 echo "PASS: production worker rejects wrong target/plaintext; restricted TLS worker becomes ready and drains"
 # Exercise the production API binary with its real TLS runtime login. A
 # deliberately broadened grant must revoke readiness without a restart.
-docker exec -i "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 < scripts/ci/rehearse-production-api-image.sql
+owner_sql < scripts/ci/rehearse-production-api-image.sql
+unset owner_password
 api_password="$(openssl rand -hex 24)"
 docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
   -c "ALTER ROLE hookstride_prod_go_api PASSWORD '$api_password'"
