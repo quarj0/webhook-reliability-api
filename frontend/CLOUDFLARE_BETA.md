@@ -53,6 +53,12 @@ The `deploy:dev:vinext` preflight now prints the Cloudflare Git branch and abbre
    - `HOOKSTRIDE_SESSION_SECRET`: **required** secret, at least 32 random characters.
      The Worker explicitly declares it with `bindings.secret()`; keep its value
      only in Cloudflare, never in Git. Set it before deployment.
+   - `HOOKSTRIDE_LOGIN_METADATA_SECRET`: independent paired runtime secret
+     (at least 32 random characters). Set the identical value in the development
+     Django API environment and the `hookstride-dev` Worker. No Git build
+     variable or dashboard/plan toggle is needed; current `cf` deploy retains
+     the encrypted optional binding automatically. IP observations stay unknown
+     until the matching secret is installed and a fresh session is issued.
    - `NEXT_PUBLIC_LEGACY_DASHBOARD_URL`: optional legacy fallback.
    - `HOOKSTRIDE_PUBLIC_API_ORIGIN` and `HOOKSTRIDE_BACKEND_ORIGIN` are
      source-controlled text bindings; do not override them with production values.

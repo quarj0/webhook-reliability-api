@@ -45,7 +45,11 @@ jobs:
         run: node tests/scoped-event-keys/check.mjs
       - name: Verify login-session metadata and visitor IP attestation
         working-directory: frontend
-        run: node --experimental-strip-types tests/login-session-metadata/check.mjs
+        run: |
+          node --experimental-strip-types tests/login-session-metadata/check.mjs
+          node --experimental-strip-types tests/login-session-metadata/check.mjs --without-secret
+      - name: Verify optional metadata secret retention by pinned Cloudflare deployment tool
+        run: node --experimental-strip-types tests/login-session-metadata/secret-retention.mjs
       - name: Verify polling destination and credential adapter
         working-directory: frontend
         run: node tests/polling-destinations/check.mjs
