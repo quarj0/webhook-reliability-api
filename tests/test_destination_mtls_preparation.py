@@ -1,0 +1,292 @@
+"""Disposable control-plane tests for dormant outbound mTLS preparation."""
+
+import base64
+from datetime import timedelta
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, WorkspaceAuditEvent
+from apps.destinations.models import EndpointMTLSCredential, ProjectMTLSEntitlement
+from apps.destinations.mtls_credentials import decrypt_client_identity
+from apps.webhooks.models import Account, APIKey, Endpoint, Project
+
+
+def identity(*, expired=False, client=True):
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test-client")])
+    now = timezone.now()
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(hours=2))
+        .not_valid_after(now - timedelta(hours=1) if expired else now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.ExtendedKeyUsage(
+                [
+                    ExtendedKeyUsageOID.CLIENT_AUTH if client else ExtendedKeyUsageOID.SERVER_AUTH,
+                ]
+            ),
+            critical=False,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    return {
+        "certificate_pem": cert.public_bytes(serialization.Encoding.PEM).decode("ascii"),
+        "private_key_pem": key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ).decode("ascii"),
+    }
+
+
+@override_settings(WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.urlsafe_b64encode(b"m" * 32).decode())
+class DestinationMTLSPreparationTests(TestCase):
+    def setUp(self):
+        users = get_user_model()
+        self.admin = users.objects.create_user(username="mtls-admin")
+        self.developer = users.objects.create_user(username="mtls-dev")
+        self.account = Account.objects.create(name="Workspace A", slug="mtls-a")
+        self.foreign = Account.objects.create(name="Workspace B", slug="mtls-b")
+        self.project = Project.objects.create(account=self.account, name="A", slug="a")
+        self.sibling = Project.objects.create(account=self.account, name="Sibling", slug="sibling")
+        self.other_project = Project.objects.create(account=self.foreign, name="B", slug="b")
+        self.endpoint = Endpoint.objects.create(
+            project=self.project,
+            name="receiver",
+            url="https://receiver.example.com/webhook",
+        )
+        self.other_endpoint = Endpoint.objects.create(
+            project=self.other_project,
+            name="other",
+            url="https://receiver.example.com/webhook",
+        )
+        self.sibling_endpoint = Endpoint.objects.create(
+            project=self.sibling,
+            name="sibling",
+            url="https://receiver.example.com/webhook",
+        )
+        AccountMembership.objects.create(
+            account=self.account,
+            user=self.admin,
+            role=AccountMembership.Role.ADMIN,
+        )
+        AccountMembership.objects.create(
+            account=self.account,
+            user=self.developer,
+            role=AccountMembership.Role.DEVELOPER,
+        )
+        UserMFA.objects.create(
+            user=self.admin,
+            encrypted_secret="fixture",
+            confirmed_at=timezone.now(),
+        )
+        self.client = APIClient()
+        self.authenticate(self.admin)
+
+    def authenticate(self, user, *, mfa=True):
+        token, raw = ControlToken.issue(
+            user=user,
+            name="Dashboard session",
+            expires_at=timezone.now() + timedelta(hours=1),
+            mfa_verified=mfa,
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+        return token
+
+    def url(self, project=None, endpoint=None):
+        project = project or self.project
+        endpoint = endpoint or self.endpoint
+        return f"/control/v2/projects/{project.pk}/destinations/{endpoint.pk}/mtls/"
+
+    def grant(self, **overrides):
+        defaults = {
+            "account": self.account,
+            "environment": self.project.environment,
+            "expires_at": timezone.now() + timedelta(days=1),
+        }
+        return ProjectMTLSEntitlement.objects.create(
+            project=self.project,
+            **{
+                **defaults,
+                **overrides,
+            },
+        )
+
+    def test_prepare_rotate_revoke_and_redact(self):
+        self.grant()
+        first = identity()
+        response = self.client.put(self.url(), first, format="json", secure=True)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["state"], "prepared")
+        self.assertFalse(response.data["activation_available"])
+        self.assertFalse(response.data["delivery_authentication_enforced"])
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        credential = EndpointMTLSCredential.objects.get(endpoint=self.endpoint)
+        self.assertNotIn("BEGIN", credential.credential_ciphertext)
+        self.assertNotIn(first["private_key_pem"], credential.credential_ciphertext)
+        self.assertEqual(decrypt_client_identity(self.endpoint, credential), first)
+        for data in (response.content, self.client.get(self.url(), secure=True).content):
+            self.assertNotIn(b"PRIVATE KEY", data)
+            self.assertNotIn(b"BEGIN CERTIFICATE", data)
+        before = credential.generation
+
+        replacement = identity()
+        rotated = self.client.put(self.url(), replacement, format="json", secure=True)
+        self.assertEqual(rotated.status_code, 200, rotated.data)
+        credential.refresh_from_db()
+        self.assertNotEqual(credential.generation, before)
+        self.assertEqual(decrypt_client_identity(self.endpoint, credential), replacement)
+        with self.assertRaises(ValueError):
+            decrypt_client_identity(self.sibling_endpoint, credential)
+
+        self.endpoint.url = "https://receiver.example.com/new-path"
+        self.endpoint.save()
+        self.assertEqual(self.client.get(self.url(), secure=True).data["state"], "receiver_changed")
+        with self.assertRaises(ValueError):
+            decrypt_client_identity(self.endpoint, credential)
+
+        revoked = self.client.delete(self.url(), secure=True)
+        self.assertEqual(revoked.status_code, 200, revoked.data)
+        self.assertEqual(revoked.data["state"], "revoked")
+        credential.refresh_from_db()
+        self.assertEqual(credential.credential_ciphertext, "")
+        with self.assertRaises(ValueError):
+            decrypt_client_identity(self.endpoint, credential)
+        events = WorkspaceAuditEvent.objects.filter(account=self.account).values_list(
+            "metadata",
+            flat=True,
+        )
+        self.assertEqual(len(events), 3)
+        self.assertNotIn("PRIVATE KEY", str(list(events)))
+
+    def test_entitlement_and_tenant_role_scope(self):
+        sample = identity()
+        self.assertEqual(
+            self.client.put(self.url(), sample, format="json", secure=True).status_code, 403
+        )
+        grant = self.grant(environment=Project.Environment.TESTING)
+        self.assertEqual(
+            self.client.put(self.url(), sample, format="json", secure=True).status_code, 403
+        )
+        grant.environment = self.project.environment
+        grant.account = self.foreign
+        grant.save()
+        self.assertEqual(
+            self.client.put(self.url(), sample, format="json", secure=True).status_code, 403
+        )
+        grant.account = self.account
+        grant.save()
+        for path in (
+            self.url(self.other_project, self.other_endpoint),
+            self.url(self.project, self.sibling_endpoint),
+            self.url(self.project, self.other_endpoint),
+        ):
+            self.assertEqual(
+                self.client.put(path, sample, format="json", secure=True).status_code, 404
+            )
+            self.assertEqual(self.client.get(path, secure=True).status_code, 404)
+        self.authenticate(self.developer)
+        self.assertEqual(
+            self.client.put(self.url(), sample, format="json", secure=True).status_code, 403
+        )
+        self.assertEqual(self.client.get(self.url(), secure=True).status_code, 403)
+        self.authenticate(self.admin, mfa=False)
+        self.assertIn(
+            self.client.put(self.url(), sample, format="json", secure=True).status_code, [401, 403]
+        )
+        _, api_key = APIKey.issue(project=self.project, name="project key")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {api_key}")
+        self.assertEqual(
+            self.client.put(self.url(), sample, format="json", secure=True).status_code, 401
+        )
+        self.assertEqual(EndpointMTLSCredential.objects.count(), 0)
+
+    def test_stale_session_and_insecure_transport_deny_credential_changes(self):
+        self.grant()
+        self.assertEqual(self.client.put(self.url(), identity(), format="json").status_code, 400)
+        token = self.authenticate(self.admin)
+        ControlToken.objects.filter(pk=token.pk).update(
+            mfa_verified_at=timezone.now() - timedelta(minutes=25),
+        )
+        self.assertEqual(
+            self.client.put(self.url(), identity(), format="json", secure=True).status_code,
+            403,
+        )
+        self.assertEqual(EndpointMTLSCredential.objects.count(), 0)
+
+    def test_invalid_material_rejected_without_secret_echo(self):
+        self.grant()
+        sample = identity()
+        for data in (
+            identity(expired=True),
+            identity(client=False),
+            {**sample, "private_key_pem": identity()["private_key_pem"]},
+            {**sample, "private_key_pem": "garbage"},
+            {**sample, "certificate_pem": "x" * 65537},
+            {**sample, "activate": True},
+        ):
+            response = self.client.put(self.url(), data, format="json", secure=True)
+            self.assertEqual(response.status_code, 400, response.data)
+            self.assertNotIn(b"BEGIN PRIVATE KEY", response.content)
+        self.assertEqual(EndpointMTLSCredential.objects.count(), 0)
+
+    def test_entitlement_expiry_blocks_rotation_but_not_safe_revocation(self):
+        grant = self.grant()
+        self.assertEqual(
+            self.client.put(self.url(), identity(), format="json", secure=True).status_code, 200
+        )
+        grant.expires_at = timezone.now() - timedelta(seconds=1)
+        grant.save()
+        self.assertEqual(
+            self.client.put(self.url(), identity(), format="json", secure=True).status_code, 403
+        )
+        self.assertFalse(self.client.get(self.url(), secure=True).data["entitled"])
+        self.assertEqual(self.client.delete(self.url(), secure=True).data["state"], "revoked")
+
+    def test_operator_grant_requires_exact_scope_and_confirmation(self):
+        args = [
+            "--workspace",
+            str(self.account.pk),
+            "--project",
+            str(self.project.pk),
+            "--environment",
+            self.project.environment,
+            "--confirm-project",
+            str(self.project.pk),
+        ]
+        with self.assertRaises(CommandError):
+            call_command("stage_project_mtls", *args, "--days", "0")
+        with self.assertRaises(CommandError):
+            call_command(
+                "stage_project_mtls", *args, "--days", "30", "--workspace", str(self.foreign.pk)
+            )
+        with self.assertRaises(CommandError):
+            call_command(
+                "stage_project_mtls",
+                *args,
+                "--days",
+                "30",
+                "--confirm-project",
+                str(self.other_project.pk),
+            )
+        call_command("stage_project_mtls", *args, "--days", "30")
+        grant = ProjectMTLSEntitlement.objects.get(project=self.project)
+        self.assertEqual(grant.account_id, self.account.pk)
+        self.assertIsNone(grant.revoked_at)
+        call_command("stage_project_mtls", *args, "--revoke")
+        grant.refresh_from_db()
+        self.assertIsNotNone(grant.revoked_at)

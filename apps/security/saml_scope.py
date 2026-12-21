@@ -24,6 +24,7 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-destination-detail",
         "control-destination-go-test",
         "control-destination-list",
+        "control-destination-mtls-preparation",
         "control-destination-reachability",
         "control-destination-recovery-health",
         "control-destination-rotate",
