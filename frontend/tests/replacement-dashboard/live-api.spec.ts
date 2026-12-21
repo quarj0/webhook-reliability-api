@@ -908,6 +908,8 @@ test('signed-in MFA honors backend policy and only displays new recovery codes o
   let canDisable = false;
   let canEnable = false;
   let statusAvailable = false;
+  let enrollments = 0;
+  const attempts: unknown[]=[];
   const codes = ['test-recovery-code-one','test-recovery-code-two'];
   const writes: unknown[] = [];
   await page.route('**/api/dashboard/live**', route => route.fulfill({json:{user,memberships:[],projects:[],capabilities:{create:false,deletion:false}}}));
@@ -930,11 +932,16 @@ test('signed-in MFA honors backend policy and only displays new recovery codes o
     if (payload.action === 'disable') enabled = false;
     return route.fulfill({json:{success:true}});
   });
-  await page.route('**/api/auth/mfa/status', route => route.fulfill({json:{pending:true,enrollment_required:true}}));
-  await page.route('**/api/auth/mfa/enroll', route => route.fulfill({json:{
-    uri:'otpauth://totp/Fixture?secret=JBSWY3DPEHPK3PXP',secret:'JBSWY3DPEHPK3PXP',
-  }}));
+  await page.route('**/api/auth/mfa/enroll', route => {
+    enrollments++;
+    return route.fulfill({json:{
+      uri:'otpauth://totp/Fixture?secret=JBSWY3DPEHPK3PXP',secret:'JBSWY3DPEHPK3PXP',
+    }});
+  });
   await page.route('**/api/auth/mfa/complete', route => {
+    const request=route.request().postDataJSON();
+    attempts.push(request);
+    if (request.code === '111111') return route.fulfill({status:400,json:{detail:'Invalid verification code.'}});
     enabled = true;
     return route.fulfill({json:{success:true,recovery_codes:['fixture-enrollment-recovery']}});
   });
@@ -964,15 +971,66 @@ test('signed-in MFA honors backend policy and only displays new recovery codes o
   canEnable = true;
   await page.reload();
   await expect(page.getByRole('button',{name:'Turn on two-step verification'})).toBeVisible();
-  await page.getByRole('button',{name:'Turn on two-step verification'}).click();
-  await expect(page).toHaveURL(/\/mfa\?settings=1/);
-  await page.getByLabel('Verification or recovery code').fill('123456');
-  await page.getByRole('button',{name:'Verify and continue'}).click();
+  const originalUrl=page.url();
+  const launch=page.getByRole('button',{name:'Turn on two-step verification'});
+  await launch.click();
+  const setup=page.getByRole('dialog',{name:'Enable two-step verification'});
+  await expect(setup).toBeVisible();
+  await expect(page).toHaveURL(originalUrl);
+  await setup.getByRole('button',{name:'Continue to MFA setup'}).click();
+  await expect(setup.getByRole('img',{name:/scan this QR code/i})).toBeVisible();
+  await expect(setup.getByText('JBSWY3DPEHPK3PXP',{exact:true})).toBeVisible();
+  await setup.getByLabel('Authenticator code').fill('111111');
+  await setup.getByRole('button',{name:'Verify and enable'}).click();
+  await expect(setup.getByRole('alert')).toHaveText('Invalid verification code.');
+  await setup.getByLabel('Authenticator code').fill('123456');
+  await setup.getByRole('button',{name:'Verify and enable'}).click();
   const enrollment = page.getByRole('dialog',{name:'Save your recovery codes'});
   await expect(enrollment).toContainText('fixture-enrollment-recovery');
   await enrollment.getByRole('button',{name:'Done'}).click();
-  await expect(page).toHaveURL(/\/dashboard\?section=account/);
+  await expect(page).toHaveURL(originalUrl);
+  await expect(page.getByTestId('totp-status')).toHaveText('Enabled');
+  await expect(enrollment).toHaveCount(0);
+  await expect(page.getByText('JBSWY3DPEHPK3PXP',{exact:true})).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.stringify(localStorage) + JSON.stringify(sessionStorage))).not.toMatch(/JBSWY3DPEHPK3PXP|fixture-enrollment-recovery/);
+  expect(enrollments).toBe(1);
+  expect(attempts).toEqual([{code:'111111'},{code:'123456'}]);
   expect(writes).toEqual([{code:'123456'},{action:'disable',code:'654321'},{action:'enable'}]);
+});
+
+test('mobile Testing account MFA setup cancels without navigation or activation',async({page,context})=>{
+  await page.setViewportSize({width:390,height:844});
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  const user={id:12,email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'};
+  await page.route('**/api/dashboard/testing**',route=>route.fulfill({json:{user,memberships:[],projects:[],capabilities:{}}}));
+  await page.route('**/api/dashboard/account**',route=>route.fulfill({json:{user,capabilities:{},session_page:{sessions:[],has_more:false,next_page:null}}}));
+  await page.route('**/api/account/authenticator',route=>route.fulfill({json:{enabled:false,can_enable:true,can_disable:false}}));
+  let starts=0,completions=0;
+  await page.route('**/api/auth/mfa/settings',route=>{starts++;return route.fulfill({json:{success:true}});});
+  await page.route('**/api/auth/mfa/enroll',route=>route.fulfill({json:{uri:'otpauth://totp/Fixture?secret=JBSWY3DPEHPK3PXP',secret:'JBSWY3DPEHPK3PXP'}}));
+  await page.route('**/api/auth/mfa/complete',route=>{completions++;return route.fulfill({status:400,json:{}});});
+  await page.goto('/dashboard?mode=testing&section=account');
+  const original=page.url(), launch=page.getByRole('button',{name:'Turn on two-step verification'});
+  await launch.click();
+  const setup=page.getByRole('dialog',{name:'Enable two-step verification'});
+  await expect(setup).toBeVisible();
+  const box=await setup.boundingBox();
+  expect(box && box.x>=0 && box.x+box.width<=390 && box.height<844).toBeTruthy();
+  await setup.getByRole('button',{name:'Cancel'}).click();
+  await expect(setup).toHaveCount(0);
+  await expect(launch).toBeFocused();
+  expect(starts).toBe(0);
+  await launch.click();
+  await setup.getByRole('button',{name:'Continue to MFA setup'}).click();
+  await expect(setup.getByRole('img',{name:/scan this QR code/i})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(setup).toHaveCount(0);
+  await expect(launch).toBeFocused();
+  await expect(page).toHaveURL(original);
+  await expect(page.getByTestId('totp-status')).toHaveText('Disabled');
+  await expect(page.getByText('JBSWY3DPEHPK3PXP',{exact:true})).toHaveCount(0);
+  expect(starts).toBe(1);
+  expect(completions).toBe(0);
 });
 
 test('authenticator routes reject anonymous access and cross-origin rotation', async ({request}) => {
