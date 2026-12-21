@@ -26,6 +26,7 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(supported_paths({
             "apps/webhooks/usage.py", "apps/ingress/views.py", "uv.lock",
             ".github/workflows/ci.yml", "frontend/src/app/docs/page.tsx",
+            "README.md", ".github/workflows/codeql.yml",
             "scripts/ops/production_full_stack_host.py",
         }))
 
@@ -37,7 +38,7 @@ class ScopeTests(unittest.TestCase):
             "scripts/ops/unknown_tool.py",
         ):
             with self.subTest(path=path):
-                self.assertFalse(supported_paths({"apps/webhooks/views.py", path}))
+                self.assertFalse(supported_paths({"apps/webhooks/views.py", "README.md", path}))
 
 
     def test_expansion_policy_does_not_accept_historical_edits(self):
@@ -324,10 +325,13 @@ class RuntimeEntryTests(unittest.TestCase):
 
     def test_go_application_changes_are_eligible_but_not_authority_or_sql(self):
         self.assertTrue(supported_runtime_paths({"dataplane/delivery.go"}))
-        self.assertTrue(supported_runtime_paths({"dataplane/main.go", "apps/webhooks/views.py"}))
+        self.assertTrue(supported_runtime_paths({
+            "dataplane/main.go", "apps/webhooks/views.py", "README.md",
+            ".github/workflows/codeql.yml", "frontend/package.json",
+        }))
         for path in ("dataplane/schema.sql", "dataplane/authority.go", "dataplane/Dockerfile",
                      "deploy/egress/squid.conf", "config/settings.py"):
-            self.assertFalse(supported_runtime_paths({path}))
+            self.assertFalse(supported_runtime_paths({path, "README.md", "dataplane/main.go"}))
 
     def test_shadow_runtime_never_prepares_or_applies(self):
         host = Mock()

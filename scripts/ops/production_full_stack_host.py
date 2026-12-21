@@ -15,7 +15,9 @@ import time
 
 from discover_production_candidate import discover_runtime_release, main_revision
 from production_deploy_host import ProductionHost, discover_release
-from production_deploy_orchestration import HOST_CONTROL, _revision_tree, changed_paths, run_once
+from production_deploy_orchestration import (
+    HOST_CONTROL, NON_RUNTIME, _revision_tree, changed_paths, run_once,
+)
 from production_deploy_private import (
     MANAGED_LABEL,
     _docker,
@@ -125,7 +127,7 @@ def supported_paths(paths, *, allow_expansion=False):
     for path in paths:
         if allow_expansion and MIGRATION_PATH.fullmatch(path):
             continue
-        if path in HOST_CONTROL or path in HOST_FILES:
+        if path in HOST_CONTROL or path in HOST_FILES or path in NON_RUNTIME:
             continue
         if path.startswith(("frontend/", ".github/", "scripts/ci/", "tests/", "docs/")):
             continue
