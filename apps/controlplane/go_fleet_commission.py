@@ -330,5 +330,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 sync_destination_delivery(
                     cursor, project_id, config.delivery, config.delivery_replay_policies,
                 )
-                if not sync_inbound_sources(cursor, project_id, config.inbound):
+                if not sync_inbound_sources(
+                    cursor, project_id, config.inbound, revisions=config.inbound_revisions,
+                ):
                     raise GoEscrowConflict("An inbound source belongs to another project.")

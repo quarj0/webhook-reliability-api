@@ -10,7 +10,7 @@ from apps.api_keys.scopes import valid_explicit_scopes
 from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
 from apps.controlplane.go_history_key import sync_history_key
-from apps.controlplane.go_inbound_sync import seal_managed_sources, sync_inbound_sources
+from apps.controlplane.go_inbound_sync import seal_managed_source_projection, sync_inbound_sources
 from apps.controlplane.models import ProjectSubscription
 from apps.destinations.capabilities import go_destination_payload_available
 from apps.ingress.models import EndpointDeliveryContract
@@ -29,6 +29,7 @@ class IntakeConfiguration:
     delivery: tuple[tuple[UUID, bytes], ...] = ()
     delivery_replay_policies: dict[UUID, bytes] = field(default_factory=dict)
     inbound: tuple[tuple[UUID, bytes], ...] = ()
+    inbound_revisions: dict[UUID, datetime] = field(default_factory=dict)
     environment: str = Project.Environment.PRODUCTION
     key_scopes: dict[bytes, list[str] | None] = field(default_factory=dict)
 
@@ -158,13 +159,18 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         )
     except ValidationError as exc:
         return IntakeConfiguration(disabled_reason=exc.messages[0])
+    inbound, revisions = (
+        seal_managed_source_projection(project_id, inbound_key, fleet=fleet)
+        if inbound_key else ((), {})
+    )
     return IntakeConfiguration(
         limit=limit,
         keys=active_keys,
         destinations=destination_names,
         delivery=delivery,
         delivery_replay_policies=replay_policies,
-        inbound=seal_managed_sources(project_id, inbound_key, fleet=fleet) if inbound_key else (),
+        inbound=inbound,
+        inbound_revisions=revisions,
         environment=project.environment,
         key_scopes=key_scopes,
     )
@@ -230,7 +236,9 @@ def sync_project(
             cursor, project_id, config.delivery, config.delivery_replay_policies,
         )
         sync_history_key(cursor, project_id, history_key)
-        if not sync_inbound_sources(cursor, project_id, config.inbound):
+        if not sync_inbound_sources(
+            cursor, project_id, config.inbound, revisions=config.inbound_revisions,
+        ):
             raise ProjectSyncConflict("An inbound source belongs to a different Go project.")
         return config
 

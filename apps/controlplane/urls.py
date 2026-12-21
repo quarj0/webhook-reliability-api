@@ -68,6 +68,7 @@ from apps.ingress.forwarding_api import (
     LocalSessionPollView,
     LocalSessionRevokeView,
 )
+from apps.ingress.source_lifecycle import IncomingSourceLifecycleView
 from apps.security.account_erasure_api import (
     AccountErasureStartView,
 )
@@ -379,6 +380,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/",
         IncomingSourceDetailView.as_view(),
         name="control-incoming-source-detail",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/lifecycle/",
+        IncomingSourceLifecycleView.as_view(),
+        name="control-incoming-source-lifecycle",
     ),
     path(
         "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",

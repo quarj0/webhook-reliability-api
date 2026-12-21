@@ -30,6 +30,8 @@ type api struct {
 	writes                  ingressStore
 	reads                   ingressStore
 	metrics                 deliveryMetricsStore
+	inboundVolumeReader     inboundVolumeStore
+	sourceStateReader       sourceStateStore
 	destinationHealthReader destinationHealthStore
 	recoveryNoticeReader    recoveryNoticeStore
 	admission               *projectAdmission
@@ -74,6 +76,9 @@ func (a api) routes() http.Handler {
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
 	}
+	if a.inboundVolumeReader != nil {
+		mux.HandleFunc("GET /api/v1/inbound-source-volume/{$}", bounded(make(chan struct{}, 1), a.inboundVolume))
+	}
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
 	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
@@ -113,6 +118,7 @@ func (a api) routes() http.Handler {
 	projectRoute("GET", "/api/v1/events/{id}/{$}", "events:read", bounded(reads, a.lookup))
 	projectRoute("GET", "/api/v1/stats/{$}", "metrics:read", bounded(make(chan struct{}, 1), a.eventStats))
 	projectRoute("GET", "/api/v1/delivery-metrics/{$}", "metrics:read", bounded(make(chan struct{}, 2), a.deliveryMetrics))
+	mux.HandleFunc("GET /api/v1/inbound-sources/{id}/state/{$}", bounded(make(chan struct{}, 2), a.sourceState))
 	mux.HandleFunc("GET /api/v1/destinations/{id}/health/{$}", bounded(make(chan struct{}, 2), a.destinationHealth))
 	mux.HandleFunc("GET /api/v1/recovery-notices/{$}", bounded(make(chan struct{}, 2), a.recoveryNoticeHistory))
 	if a.publicProjectAPI {

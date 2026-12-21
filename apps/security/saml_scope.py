@@ -34,6 +34,7 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-incoming-route-conditions",
         "control-incoming-routes",
         "control-incoming-source-detail",
+        "control-incoming-source-lifecycle",
         "control-incoming-source-secret",
         "control-incoming-sources",
         "control-project-alert-channel-kind",
