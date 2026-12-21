@@ -38,49 +38,79 @@ export function LegalShell({
   children: ReactNode;
   lastUpdated?: string;
 }) {
+  const currentHref = policyRoutes[title];
+
   return (
     <PublicShell>
-      <main id="main">
-        <section className="page-hero">
-          <div className="container narrow">
-            <span className="eyebrow">POLICIES · HOOKSTRIDE</span>
-            <h1>{title}</h1>
-            <p>
+      <main id="main" className="min-h-screen bg-[#09090b] text-zinc-100">
+        {/* Hero Header */}
+        <section className="relative z-10 border-b border-zinc-800/80 bg-[#0c0c0f] py-12 sm:py-16">
+          <div className="mx-auto max-w-5xl px-4 sm:px-6">
+            <div className="inline-flex items-center rounded-full border border-orange-500/30 bg-orange-500/10 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-orange-300">
+              Policies · Hookstride<span className="text-[#ff8b65]">.</span>
+            </div>
+            <h1 className="mt-4 text-3xl font-bold tracking-tight text-zinc-50 sm:text-4xl">
+              {title}
+            </h1>
+            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-400 sm:text-base">
               {intro ||
                 "Clear terms and practices for using Hookstride's event-delivery services."}
             </p>
-            <span className="updated">Last updated {lastUpdated}</span>
+            <div className="mt-4 font-mono text-xs text-zinc-500">
+              Last updated {lastUpdated}
+            </div>
           </div>
         </section>
-        <div className="container narrow">
-          <nav aria-label="Legal and policy pages" className="explainer-jump">
-            {policies.map((policy) => (
-              <Link
-                key={policy.href}
-                href={policy.href}
-                aria-current={
-                  policyRoutes[title] === policy.href ? "page" : undefined
-                }
-              >
-                {policy.name}
-              </Link>
-            ))}
-          </nav>
+
+        {/* Policy Switcher */}
+        <div className="border-b border-zinc-800/80 bg-[#09090b]">
+          <div className="mx-auto max-w-5xl px-4 py-3.5 sm:px-6">
+            <nav
+              aria-label="Legal and policy pages"
+              className="flex flex-wrap items-center gap-2"
+            >
+              {policies.map((policy) => {
+                const isCurrent = currentHref === policy.href;
+                return (
+                  <Link
+                    key={policy.href}
+                    href={policy.href}
+                    aria-current={isCurrent ? "page" : undefined}
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                      isCurrent
+                        ? "border-indigo-500 bg-orange-500 text-white"
+                        : "border-zinc-800 bg-[#111114] text-zinc-300 hover:border-zinc-700 hover:text-zinc-100"
+                    }`}
+                  >
+                    {policy.name}
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
         </div>
-        <article className="container narrow page-copy py-16">
-          {children}
-          <section aria-label="Legal enquiries">
-            <h2>Questions about these policies?</h2>
-            <p>
-              Send a message through{" "}
-              <Link href="/support" className="underline">
-                Hookstride Support
-              </Link>
-              . Choose billing, security or privacy as appropriate. Never
-              include passwords, API keys, recovery codes, or personal data from
-              an event payload in your message.
-            </p>
-          </section>
+
+        {/* Legal Body */}
+        <article className="mx-auto max-w-5xl px-4 py-12 sm:px-6">
+          <div className="space-y-8 text-sm leading-relaxed text-zinc-300 [&_a]:text-orange-400 [&_a:hover]:text-orange-300 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h2]:text-zinc-50 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:text-zinc-100 [&_p+p]:mt-3">
+            {children}
+
+            <section
+              aria-label="Legal enquiries"
+              className="rounded-2xl border border-zinc-800 bg-[#111114] p-6"
+            >
+              <h2>Questions about these policies?</h2>
+              <p className="mt-2 text-zinc-400">
+                Send a message through{" "}
+                <Link href="/support" className="underline">
+                  Hookstride Support
+                </Link>
+                . Choose billing, security or privacy as appropriate. Never
+                include passwords, API keys, recovery codes, or personal data
+                from an event payload in your message.
+              </p>
+            </section>
+          </div>
         </article>
       </main>
     </PublicShell>
@@ -97,9 +127,12 @@ export function LegalSection({
   children: ReactNode;
 }) {
   return (
-    <section id={id}>
-      <h2>{title}</h2>
-      <div>{children}</div>
+    <section
+      id={id}
+      className="border-b border-zinc-800/70 pb-8 last:border-b-0"
+    >
+      <h2 className="mb-3">{title}</h2>
+      <div className="space-y-3 text-zinc-300">{children}</div>
     </section>
   );
 }
@@ -115,36 +148,43 @@ export function LegalOperatorDetails() {
     process.env.NEXT_PUBLIC_HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER?.trim();
   const dataProtectionRegistration =
     process.env.NEXT_PUBLIC_HOOKSTRIDE_DPC_REGISTRATION_NUMBER?.trim();
+
   return (
-    <div>
+    <div className="space-y-2 rounded-xl border border-zinc-800 bg-[#111114] p-4 text-xs sm:text-sm">
       <p>
-        <strong>Service/operator name:</strong> {name}
+        <strong className="text-zinc-100">Service/operator name:</strong> {name}
       </p>
       {businessRegistration && (
         <p>
-          <strong>Business registration:</strong> {businessRegistration}
+          <strong className="text-zinc-100">Business registration:</strong>{" "}
+          {businessRegistration}
         </p>
       )}
       {dataProtectionRegistration && (
         <p>
-          <strong>Data protection registration:</strong>{" "}
+          <strong className="text-zinc-100">
+            Data protection registration:
+          </strong>{" "}
           {dataProtectionRegistration}
         </p>
       )}
       {address && (
         <p>
-          <strong>Postal address for legal notices:</strong> {address}
+          <strong className="text-zinc-100">
+            Postal address for legal notices:
+          </strong>{" "}
+          {address}
         </p>
       )}
       {email && (
         <p>
-          <strong>Legal and privacy contact:</strong>{" "}
+          <strong className="text-zinc-100">Legal and privacy contact:</strong>{" "}
           <a className="underline" href={"mailto:" + email}>
             {email}
           </a>
         </p>
       )}
-      <p>
+      <p className="pt-1 text-zinc-400">
         For formal notices, privacy requests or the verified registered
         particulars of the contracting operator,{" "}
         <Link href="/support?topic=privacy#send-message" className="underline">

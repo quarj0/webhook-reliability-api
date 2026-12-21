@@ -1,143 +1,120 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { CookieNotice } from "@/components/cookie-notice";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { PublicProductNav, PublicDevelopersNav } from "@/components/public-explore-nav";
 import { StatusAnnouncement } from "@/components/status-announcement";
-import {
-  PublicDevelopersNav,
-  PublicProductNav,
-} from "@/components/public-explore-nav";
 
 export function PublicShell({ children }: { children: ReactNode }) {
   return (
-    <div className="public-site">
-      <a className="skip-link" href="#main">
+    <div className="public-site public-shell min-h-screen bg-[#09090b] text-zinc-100 flex flex-col">
+      <a
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#ff8b65] focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-[#172532]"
+        href="#main"
+      >
         Skip to content
       </a>
+
       <StatusAnnouncement />
-      <header className="site-header">
-        <div className="container header-inner">
-          <Link href="/" className="site-brand" aria-label="Hookstride home">
+
+      <header className="sticky top-0 z-40 min-h-16 border-b border-zinc-800/80 bg-[#09090b]/90 backdrop-blur-md">
+        <div className="mx-auto flex min-h-16 max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
+          <Link
+            href="/"
+            className="inline-flex shrink-0 items-center gap-2.5 text-sm font-semibold tracking-tight text-zinc-50"
+            aria-label="Hookstride home"
+          >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/mark.svg" alt="" width={37} height={37} />
-            <span>
-              Hookstride<span className="brand-dot">.</span>
-            </span>
+            <img
+              src="/mark.svg"
+              alt=""
+              width={28}
+              height={28}
+              className="h-7 w-7 rounded-lg"
+            />
+            <span>Hookstride<span className="text-[#ff8b65]">.</span></span>
           </Link>
-          <nav className="site-nav" aria-label="Main navigation">
+
+          <nav className="order-3 flex w-full items-center justify-between gap-3 text-xs text-zinc-400 md:order-none md:w-auto md:gap-5" aria-label="Main navigation">
             <PublicProductNav />
             <PublicDevelopersNav />
-            <Link href="/#pricing">Pricing</Link>
-            <Link href="/support">Support</Link>
+            <Link href="/pricing" className="hover:text-zinc-100 transition-colors">Pricing</Link>
+            <Link href="/support" className="hover:text-zinc-100 transition-colors">Support</Link>
           </nav>
-          <div className="header-actions">
+
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <ThemeToggle className="public-theme-toggle" />
-            <Link href="/login" className="login-link">
+            <Link
+              href="/login"
+              className="text-xs text-zinc-300 transition-colors hover:text-zinc-50 sm:text-sm"
+            >
               Sign in
             </Link>
-            <Link href="/login" className="button button-dark header-cta">
-              Get started <span aria-hidden="true">↗</span>
+            <Link
+              href="/login?signup=1"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff8b65] px-2.5 py-2 text-xs sm:text-sm font-semibold text-[#172532] transition-colors hover:bg-[#ff9b79]"
+            >
+              Get started <span aria-hidden="true">→</span>
             </Link>
           </div>
         </div>
       </header>
-      {children}
-      <footer className="site-footer">
-        <div className="container footer-inner">
-          <div className="footer-intro">
-            <Link href="/" className="footer-brand">
-              Hookstride<span>.</span>
-            </Link>
-            <p>Reliable webhook infrastructure for event-driven applications.</p>
-            {/* The footer stays dark in both site themes. Match its background. */}
-            <iframe
-              src="https://status.hookstride.com/badge?theme=dark"
-              title="Hookstride production status"
-              width={250}
-              height={30}
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              sandbox="allow-scripts allow-same-origin allow-popups"
-              style={{
-                display: "block",
-                border: 0,
-                colorScheme: "normal",
-                maxWidth: "100%",
-                marginTop: 12,
-                flexShrink: 0,
-              }}
-            />
+
+      <div className="flex-1">{children}</div>
+
+      <footer className="border-t border-zinc-800/80 bg-[#09090b]">
+        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-6 py-6 text-xs text-zinc-500 sm:flex-row sm:items-center">
+          <div>
+          <p>Hookstride — Bidirectional webhook delivery &amp; replay.</p>
+          <div style={{backgroundColor:"#09090b",borderRadius:8,padding:4,marginTop:8,maxWidth:"100%"}}>
+            <iframe src="https://status.hookstride.com/badge?theme=dark" title="Hookstride production status" width={250} height={30} loading="lazy" referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups" style={{display:"block",border:0,colorScheme:"normal",maxWidth:"100%",flexShrink:0}} />
           </div>
-          <nav className="footer-group footer-product" aria-label="Product and docs">
-            <h2>Product &amp; docs</h2>
-            <ul>
-              <li>
-                <Link href="/how-it-works">How it works</Link>
-              </li>
-              <li>
-                <Link href="/integrations">Integrations &amp; routing</Link>
-              </li>
-              <li>
-                <Link href="/docs">Developer docs</Link>
-              </li>
-              <li>
-                <Link href="/docs/reference">API reference</Link>
-              </li>
-              <li><Link href="/docs/performance">Intake performance</Link></li>
-              <li><Link href="/security">Security model</Link></li>
-              <li><Link href="/compare">Compare</Link></li>
-              <li><Link href="/tools">Developer tools</Link></li>
-              <li><Link href="/use-cases">Use cases</Link></li>
-              <li><Link href="/guides/at-least-once-delivery-and-idempotency">Delivery and idempotency guide</Link></li>
-            </ul>
-          </nav>
-          <nav className="footer-group footer-community" aria-label="Support and community">
-            <h2>Support &amp; community</h2>
-            <ul>
-              <li>
-                <a href="https://status.hookstride.com/">Service status</a>
-              </li>
-              <li>
-                <Link href="/support">Support</Link>
-              </li>
-              <li>
-                <a href="https://discord.gg/G9TPsSbcrf" target="_blank" rel="noopener noreferrer">
-                  Discord community
-                </a>
-              </li>
-            </ul>
-          </nav>
-          <nav className="footer-group footer-policies" aria-label="Policies">
-            <h2>Policies</h2>
-            <ul>
-              <li>
-                <Link href="/terms">Terms</Link>
-              </li>
-              <li>
-                <Link href="/privacy">Privacy</Link>
-              </li>
-              <li>
-                <Link href="/billing-policy">Billing &amp; refunds</Link>
-              </li>
-              <li>
-                <Link href="/acceptable-use">Acceptable use</Link>
-              </li>
-              <li>
-                <Link href="/cookies">Cookies</Link>
-              </li>
-              <li>
-                <Link href="/data-processing">Data processing</Link>
-              </li>
-              <li>
-                <Link href="/subprocessors">Service providers</Link>
-              </li>
-              <li>
-                <Link href="/security-policy">Security</Link>
-              </li>
-            </ul>
+          </div>
+          <nav
+            aria-label="Footer navigation"
+            className="flex flex-wrap items-center gap-5"
+          >
+
+            <Link href="/tools" className="hover:text-zinc-200 transition-colors">
+              Tools
+            </Link>
+            <Link href="/support" className="hover:text-zinc-200 transition-colors">
+              Support
+            </Link>
+            <a
+              href="https://discord.gg/G9TPsSbcrf"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-zinc-200 transition-colors"
+            >
+              Discord
+            </a>
+            <Link href="/security" className="hover:text-zinc-200 transition-colors">
+              Security model
+            </Link>
+            <a
+              href="https://status.hookstride.com/"
+              className="hover:text-zinc-200 transition-colors"
+            >
+              Service status
+            </a>
+            <Link href="/terms" className="hover:text-zinc-200 transition-colors">
+              Terms
+            </Link>
+            <Link href="/billing-policy" className="hover:text-zinc-200 transition-colors">Billing &amp; refunds</Link>
+            <Link href="/acceptable-use" className="hover:text-zinc-200 transition-colors">Acceptable use</Link>
+            <Link href="/cookies" className="hover:text-zinc-200 transition-colors">Cookies</Link>
+            <Link href="/data-processing" className="hover:text-zinc-200 transition-colors">Data processing</Link>
+            <Link href="/subprocessors" className="hover:text-zinc-200 transition-colors">Service providers</Link>
+            <Link href="/security-policy" className="hover:text-zinc-200 transition-colors">Security policy</Link>
+            <Link href="/docs/reference" className="hover:text-zinc-200 transition-colors">API reference</Link>
+            <Link href="/privacy" className="hover:text-zinc-200 transition-colors">
+              Privacy
+            </Link>
           </nav>
         </div>
       </footer>
+
       <CookieNotice />
     </div>
   );

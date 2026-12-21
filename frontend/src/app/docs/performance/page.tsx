@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PublicShell } from "@/components/public-shell";
+import { DocsBenchmarkChart } from "@/components/docs-benchmark-chart";
 import { publicMetadata } from "@/lib/public-metadata";
 import styles from "./performance.module.css";
 
@@ -48,6 +49,7 @@ export default function PerformancePage() {
             the full HTTP response, including any wait in the load generator.
             Percentiles are calculated per project, not pooled.
           </p>
+          <DocsBenchmarkChart results={results} />
           <table className={styles.table}>
             <caption>Accepted requests and latency by project (milliseconds)</caption>
             <thead>

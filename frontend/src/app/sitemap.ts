@@ -5,6 +5,7 @@ import { competitorComparisons } from "@/lib/competitor-comparisons";
 const siteOrigin = "https://hookstride.com";
 const publicPaths = [
   "/",
+  "/pricing",
   "/docs",
   "/docs/reference",
   "/docs/performance",

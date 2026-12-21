@@ -13,6 +13,7 @@ const guides: DocsSection[] = [
   ["/docs#concepts", "What & why"],
   ["/docs#event-use-cases", "Use cases"],
   ["/docs#quickstart", "Quickstart"],
+  ["/docs#interactive-workbench", "Interactive examples"],
   ["/docs#cli-console", "CLI & console"],
   ["/docs#language-sdks", "Language SDKs"],
   ["/docs#send-events", "Send events"],
