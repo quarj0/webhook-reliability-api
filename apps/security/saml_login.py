@@ -6,7 +6,7 @@ from datetime import timedelta
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.http import HttpResponseRedirect
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -40,6 +40,16 @@ COOKIE = "__Host-hookstride-saml-browser"
 TX_TTL = timedelta(minutes=5)
 MAX_ATTEMPTS = 5
 DENIAL = "Unable to complete workspace SAML sign-in."
+
+
+def _locked_first(query):
+    # Public SAML discovers the subject only after the configuration is read.
+    # Never wait on joined user/workspace rows in reverse mutation lock order.
+    try:
+        with transaction.atomic():
+            return query.select_for_update(nowait=True).first()
+    except OperationalError:
+        raise ValidationError(DENIAL) from None
 
 
 def _origin(value):
@@ -127,11 +137,9 @@ class SAMLStartView(SAMLPublicView):
     @extend_schema(responses={302: None})
     @transaction.atomic
     def get(self, request, account_id):
-        config = (
+        config = _locked_first(
             WorkspaceSAMLConfiguration.objects.select_related("account")
-            .select_for_update()
             .filter(account_id=account_id)
-            .first()
         )
         now = timezone.now()
         if not _valid_config(config, now):
@@ -211,11 +219,9 @@ class SAMLACSView(SAMLPublicView):
         browser = request.COOKIES[COOKIE]
         if len(browser) > 128:
             raise ValidationError(DENIAL)
-        config = (
+        config = _locked_first(
             WorkspaceSAMLConfiguration.objects.select_related("account")
-            .select_for_update()
             .filter(account_id=account_id)
-            .first()
         )
         if not _valid_config(config, now):
             raise ValidationError(DENIAL)
@@ -245,17 +251,15 @@ class SAMLACSView(SAMLPublicView):
             )
         except SAMLRejected:
             raise ValidationError(DENIAL) from None
-        binding = (
+        binding = _locked_first(
             WorkspaceSAMLBinding.objects.select_related(
                 "configuration__account",
                 "membership__user",
             )
-            .select_for_update()
             .filter(
                 configuration=config,
                 subject_digest=subject_digest(proof.subject),
             )
-            .first()
         )
         if (
             not binding
@@ -352,19 +356,17 @@ class SAMLCompleteView(SAMLPublicView):
         data = serializer.validated_data
         now = timezone.now()
         with transaction.atomic():
-            handoff = (
+            handoff = _locked_first(
                 WorkspaceSAMLHandoff.objects.select_related(
                     "binding__configuration__account",
                     "binding__membership__user",
                 )
-                .select_for_update()
                 .filter(
                     challenge_digest=_digest("handoff", data["challenge"]),
                     expires_at__gt=now,
                     consumed_at__isnull=True,
                     attempts__lt=MAX_ATTEMPTS,
                 )
-                .first()
             )
             if (
                 handoff is None

@@ -6,7 +6,7 @@ There is no user lookup or creation by IdP email.
 
 import hashlib
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -77,7 +77,14 @@ class WorkspaceSAMLBindingView(ControlPlaneAuthenticatedView):
             pk=member_id,
         )
         if lock:
-            members = members.select_for_update()
+            # The actor and workspace are already locked. A different member
+            # may be holding their user row while waiting for this workspace.
+            # Fail closed on that contention rather than inverting the order.
+            try:
+                with transaction.atomic():
+                    return get_object_or_404(members.select_for_update(nowait=True))
+            except OperationalError:
+                raise ValidationError("Workspace membership is busy. Retry the change.") from None
         return get_object_or_404(members)
 
     @extend_schema(responses=SAMLBindingSummary)

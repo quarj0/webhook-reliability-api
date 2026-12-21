@@ -34,6 +34,10 @@ on:
       - apps/security/migrations/**
       - tests/test_backup_passkey_recovery.py
       - apps/security/saml_domains.py
+      - apps/security/saml_configuration.py
+      - apps/security/saml_identity.py
+      - apps/security/saml_login.py
+      - tests/test_workspace_saml_configuration.py
       - apps/security/saml_entitlement.py
       - apps/billing/enterprise_contracts.py
       - apps/billing/migrations/**
@@ -324,11 +328,14 @@ jobs:
             tests/test_saml_testing_workspace_scope.py::test_signed_saml_exact_testing_workspace_and_no_production_or_global_escape \
             tests/test_saml_testing_workspace_scope.py::test_testing_rechecks_exact_contract_after_authentication_before_mutation \
             tests/test_workspace_transfer_invite_resend.py::WorkspaceTransferLockOrderTests::test_transfer_does_not_lock_unrelated_admin_user \
-            tests/test_saml_testing_workspace_scope.py::test_workspace_mutation_rechecks_contract_after_authentication
+            tests/test_saml_testing_workspace_scope.py::test_workspace_mutation_rechecks_contract_after_authentication \
+            tests/test_workspace_saml_configuration.py::test_saml_configuration_waits_for_owner_before_workspace \
+            tests/test_workspace_saml_configuration.py::test_saml_binding_fails_closed_on_busy_member \
+            tests/test_workspace_saml_configuration.py::test_public_saml_start_fails_closed_on_busy_workspace
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
-          assert len(cases) == 20 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, network posture, mTLS and team lock-order fixtures did not pass"
+          assert len(cases) == 23 and all(len(case) == 0 for case in cases), "sync, passkey, Enterprise, SAML, Testing, network posture, mTLS and team lock-order fixtures did not pass"
           PY

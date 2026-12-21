@@ -9,6 +9,7 @@ from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -18,6 +19,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.billing.enterprise_contracts import contract_for_enterprise_feature
+from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
@@ -145,9 +147,18 @@ def _authorize(request, account_id, *, lock=False):
         is_active=True,
         account__is_active=True,
     )
-    # The workspace row serializes commercial lifecycle and config initialization.
-    memberships = memberships.select_for_update()
     membership = get_object_or_404(memberships)
+    if membership.role != AccountMembership.Role.OWNER:
+        raise PermissionDenied("Only a workspace owner can manage its SAML configuration.")
+    # Use the same user -> workspace -> membership -> token order as
+    # workspace mutations and account provisioning. Never lock joined rows
+    # implicitly: the session query formerly acquired the user last.
+    if not get_user_model().objects.select_for_update().filter(
+        pk=request.user.pk, is_active=True,
+    ).exists():
+        raise PermissionDenied("Sign in again with your authenticator to manage SAML settings.")
+    lock_workspace(account_id, require_active=True)
+    membership = get_object_or_404(memberships.select_for_update(of=("self",)))
     if membership.role != AccountMembership.Role.OWNER:
         raise PermissionDenied("Only a workspace owner can manage its SAML configuration.")
     session_query = ControlToken.objects.filter(
@@ -162,7 +173,7 @@ def _authorize(request, account_id, *, lock=False):
         created_at__gt=timezone.now() - FRESHNESS,
         mfa_verified_at__gt=timezone.now() - FRESHNESS,
     )
-    session_query = session_query.select_for_update()
+    session_query = session_query.select_for_update(of=("self",))
     if not list(session_query[:1]):
         raise PermissionDenied("Sign in again with your authenticator to manage SAML settings.")
     mfa = UserMFA.objects.filter(user_id=request.user.pk, confirmed_at__isnull=False)
