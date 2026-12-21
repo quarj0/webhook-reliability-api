@@ -4,6 +4,7 @@ import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
 import { parseDashboardRecoverySettings } from "@/lib/project-recovery";
+import { parseDestinationMTLS } from "@/lib/destination-mtls";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { validateThroughput, isThroughputWindow } from "@/lib/delivery-throughput";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
@@ -174,6 +175,7 @@ export async function GET(request: NextRequest) {
         !(payload.previous === null || typeof payload.previous === "string")) return failure(502);
     const canManage = projects.some(p => p.id === projectId && ["owner", "admin", "developer"].includes(String(p.role)));
     const first = payload.results[0];
+    const firstHTTP = payload.results.find(destination => destination.transport === "http");
     const ids = payload.results.map(destination => destination.id);
     // Destination inventory pages contain at most 50 rows. Do not accept
     // arbitrary caller-chosen IDs for the observability fan-out.
@@ -181,14 +183,16 @@ export async function GET(request: NextRequest) {
       ? read(token, root + "destinations/observability/?" +
         new URLSearchParams(ids.map(id => ["destination", id])))
       : Promise.resolve(null);
-    const [create, edit, remove, rotate, observed] = await Promise.all([
+    const canAdmin = projects.some(p => p.id === projectId && ["owner","admin"].includes(String(p.role)));
+    const [create, edit, remove, rotate, observed, mtls] = await Promise.all([
       canManage && supportsMethod(token, root + "destinations/", "POST"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/", "PATCH"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/", "DELETE"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/rotate-secret/", "POST"),
       observationRequest,
+      canAdmin && firstHTTP ? read(token, root + "destinations/" + firstHTTP.id + "/mtls/") : null,
     ]);
-    if (observed?.status === 401) return failure(401);
+    if (observed?.status === 401 || mtls?.status === 401) return failure(401);
     const observations = observed?.status === 200
       ? validateDestinationObservations(observed.data, projectId, ids)
       : null;
@@ -196,7 +200,7 @@ export async function GET(request: NextRequest) {
       ...destinationMetadata(destination), observation: observations?.get(destination.id) ?? null,
     })), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
-      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true, standardWebhooks: !!create && result.standardWebhooks === true} });
+      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage && result.destinationTest === true, standardWebhooks: !!create && result.standardWebhooks === true, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)} });
   }
   const path = section === "billing" ? "usage/" : "events/?page_size=25";
   const result = await read(token, root + path);
@@ -348,10 +352,12 @@ async function keyMutation(token: string, body: Row) {
 function validDestination(value: unknown): value is Row & {id: string; name: string; url: string; is_active: boolean} {
   return record(value) && typeof value.id === "string" && uuid.test(value.id) &&
     typeof value.name === "string" && typeof value.url === "string" && typeof value.is_active === "boolean" &&
-    (value.signing_protocol === undefined || value.signing_protocol === "hookstride_hmac" || value.signing_protocol === "standard_webhooks");
+    (value.signing_protocol === undefined || value.signing_protocol === "hookstride_hmac" || value.signing_protocol === "standard_webhooks") &&
+    (value.transport === undefined || value.transport === "http" || value.transport === "polling");
 }
 function destinationMetadata(value: Row) {
   return { id: value.id, name: value.name, url: value.url, is_active: value.is_active,
+    transport: value.transport === "http" || value.transport === "polling" ? value.transport : null,
     signing_protocol: value.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
     auto_replay_available: value.auto_replay_available, auto_replay_enabled: value.auto_replay_enabled,
     created_at: value.created_at, updated_at: value.updated_at };

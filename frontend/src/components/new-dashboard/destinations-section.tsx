@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { PlanUpgradeNotice, usePlanRestriction } from './plan-upgrade';
+import { DestinationMTLS } from './destination-mtls';
 import { SignedDestinationTest } from './signed-destination-test';
 import { Check, Copy, Eye, EyeOff, Pause, Play, Plus, RefreshCw, Send, Trash2, Webhook } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
@@ -24,6 +25,7 @@ export function DestinationsSection({
     ? (currentPlan.id === "free" ? "destination_capacity" : "team_destination_capacity") : null;
   const sweepsLocked = usePlanRestriction("scheduled_replay", false);
   const [testDestination, setTestDestination] = useState(null);
+  const [mtlsDestination, setMTLSDestination] = useState(null);
   const testKey = testDestination ? `${testDestination.projectId}:${testDestination.id}` : null;
   return (
                 <div className="space-y-4">
@@ -131,6 +133,13 @@ export function DestinationsSection({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2">
+                              {live && ep.transport === "http" && canDestination("mtls") && (
+                                <button type="button" className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-xs"
+                                  aria-label={"Client certificate " + ep.name}
+                                  onClick={() => setMTLSDestination({id:ep.id,name:ep.name,projectId:activeProjectId})}>
+                                  Client certificate
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={!canDestination("edit")}
@@ -439,6 +448,11 @@ export function DestinationsSection({
                       );
                     })}
                   </div>
+                  {live && mtlsDestination && mtlsDestination.projectId === activeProjectId && canDestination("mtls") &&
+                    endpoints.some(ep => ep.id === mtlsDestination.id && ep.transport === "http") &&
+                    <DestinationMTLS key={mtlsDestination.projectId+":"+mtlsDestination.id}
+                      projectId={mtlsDestination.projectId} destinationId={mtlsDestination.id}
+                      destinationName={mtlsDestination.name} onClose={()=>setMTLSDestination(null)} />}
                   {live && testDestination && testKey && testDestination.projectId === activeProjectId && canDestination("test") &&
                     endpoints.some(ep => ep.id === testDestination.id && ep.status !== "Paused") && (
                     <SignedDestinationTest key={testKey} projectId={testDestination.projectId}

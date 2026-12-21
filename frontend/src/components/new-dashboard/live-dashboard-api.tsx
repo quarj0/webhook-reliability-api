@@ -654,6 +654,7 @@ export function useLiveResources(enabled, projectId) {
         status: ep.is_active ? "Active" : "Paused",
         ...destinationObservationDisplay(ep.observation, ep.id),
         secret: "",
+        transport: ep.transport === "http" || ep.transport === "polling" ? ep.transport : null,
         signingProtocol: ep.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
         lastDelivery: "—",
         subscribedTypes: [],

@@ -1,0 +1,73 @@
+import { test, expect } from "@playwright/test";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
+
+const workspaceId="22222222-2222-2222-2222-222222222222";
+const projectId="11111111-1111-1111-1111-111111111111";
+const destinationId="55555555-5555-5555-5555-555555555555";
+const path=`/api/projects/${projectId}/destinations/${destinationId}/mtls`;
+function cookie() {
+  const secret=process.env.HOOKSTRIDE_SESSION_SECRET||"replacement-dashboard-test-only-session-secret-123456789";
+  const iv=randomBytes(12);
+  const cipher=createCipheriv("aes-256-gcm",createHash("sha256").update(secret).digest(),iv);
+  const encrypted=Buffer.concat([cipher.update(JSON.stringify({version:1,token:"whrctl_fixture_not_a_real_token",expiresAt:Date.now()+1800000}),"utf8"),cipher.final()]);
+  return Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString("base64url");
+}
+
+test("client certificate relay rejects unauthenticated and cross-origin writes",async ({request})=>{
+  const unauth=await request.get(path);
+  expect(unauth.status()).toBe(401);
+  expect(unauth.headers()["cache-control"]).toContain("no-store");
+  const cross=await request.put(path,{headers:{Origin:"https://unrelated.example"},data:{certificate_pem:"fixture",private_key_pem:"fixture"}});
+  expect(cross.status()).toBe(403);
+});
+
+test("Production destination certificate UI is capability gated, never persists keys or claims active mutual TLS",async ({page,context})=>{
+  await context.addCookies([{name:"hookstride_web_session",value:cookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
+  const receiver={id:destinationId,name:"Enterprise Receiver",transport:"http",url:"https://receiver.example.invalid/webhook",is_active:true,auto_replay_available:false,auto_replay_enabled:false};
+  const polling={...receiver,id:"66666666-6666-6666-6666-666666666666",name:"Polling Receiver",transport:"polling",url:""};
+  let capability=false;
+  await page.route("**/api/dashboard/live**",async route=>{
+    const url=new URL(route.request().url());
+    if(url.searchParams.get("section")==="destinations")return route.fulfill({json:{results:[polling,receiver],count:2,page:1,hasNext:false,hasPrevious:false,capabilities:{edit:true,mtls:capability}}});
+    if(url.searchParams.has("section"))return route.fulfill({json:{usage:{allowance:{effective_plan:"team",events_remaining:37}},metrics:null}});
+    return route.fulfill({json:{user:{id:12,email:"fixture@example.invalid"},capabilities:{},memberships:[{account_id:workspaceId,account_name:"Fixture Workspace",role:"owner"}],projects:[{id:projectId,account_id:workspaceId,account_name:"Fixture Workspace",name:"Backend Project",slug:"backend-project",environment:"production",role:"owner",is_active:true}]}});
+  });
+  await page.goto("/dashboard");
+  const nav=page.locator("nav");
+  await nav.getByRole("button",{name:/Destinations/}).click();
+  const button=page.getByRole("button",{name:"Client certificate Enterprise Receiver"});
+  await expect(page.getByRole("heading",{name:"Enterprise Receiver"})).toBeVisible();
+  await expect(button).toHaveCount(0);
+  capability=true;
+  await page.reload();
+  await expect(button).toBeVisible();
+  await expect(page.getByRole("button",{name:"Client certificate Polling Receiver"})).toHaveCount(0);
+  let state="not_configured";
+  const certificate="-----BEGIN CERTIFICATE-----\nPUBLIC-FIXTURE\n-----END CERTIFICATE-----";
+  const privateKey="-----BEGIN PRIVATE KEY-----\nSYNTHETIC-FIXTURE-ONLY\n-----END PRIVATE KEY-----";
+  const writes:unknown[]=[];
+  await page.route("**"+path,async route=>{
+    const req=route.request();
+    if(req.method()==="PUT") {writes.push(req.postDataJSON());state="prepared";}
+    if(req.method()==="DELETE") {writes.push("revoke");state="revoked";}
+    return route.fulfill({json:{entitled:true,state,activation_available:false,delivery_authentication_enforced:false,
+      fingerprint:state==="not_configured"?null:"a".repeat(64),valid_until:state==="not_configured"?null:"2030-01-01T00:00:00Z",updated_at:null}});
+  });
+  await button.click();
+  const dialog=page.getByRole("dialog",{name:"Client certificate settings"});
+  await dialog.getByLabel("PEM certificate chain").fill(certificate);
+  await dialog.getByLabel("Matching PEM private key").fill(privateKey);
+  await dialog.getByRole("button",{name:"Prepare certificate",exact:true}).click();
+  await expect(dialog.getByRole("status")).toContainText("Delivery authentication has not changed.");
+  await expect(dialog.getByLabel("Matching PEM private key")).toHaveValue("");
+  await expect(dialog.getByLabel("PEM certificate chain")).toHaveValue("");
+  await dialog.getByRole("button",{name:"Revoke certificate"}).click();
+  await dialog.getByRole("button",{name:"Confirm revocation"}).click();
+  await expect(dialog.getByRole("status")).toContainText("Stored client identity revoked.");
+  expect(writes).toEqual([{certificate_pem:certificate,private_key_pem:privateKey},"revoke"]);
+  const storage=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]));
+  expect(storage).not.toContain("SYNTHETIC-FIXTURE-ONLY");
+  await dialog.getByRole("button",{name:"Done"}).click();
+  await page.locator("aside").getByRole("button",{name:"Testing",exact:true}).click();
+  await expect(button).toHaveCount(0);
+});
